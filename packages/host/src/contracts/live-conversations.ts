@@ -590,6 +590,8 @@ export interface LiveSummary {
    * Git as that host reads them, naming the conversation, since a path there can be another conversation's too.
    */
   elsewhere?: string
+  /** The account lists this Session in its own row. A Fin opened through its parent has no such row. */
+  accountListed?: true
   /**
    * The kind of the account's device `elsewhere` names (`desktop`, `runtime`), where whoever listed it knows: a
    * machine of the person's own is marked apart from a Mac. Absent for the cloud, and from a host before it.
@@ -684,6 +686,11 @@ export interface LiveSummary {
  * version 14 on).
  */
 export type ListedRail = Pick<ReportedSession, "project" | "worktree" | "lineage" | "background" | "openElsewhere" | "forkOf">
+
+// Live batches carry the Session's cwd. Only the owner's listing says which project and branch that checkout belongs to.
+export function sameListedFolder(left: ListedRail | undefined, right: ListedRail | undefined): boolean {
+  return left?.project?.folder === right?.project?.folder && left?.worktree?.branch === right?.worktree?.branch
+}
 
 /**
  * Whether a quiet device's Thread may continue in the cloud now (no `refusal` when it may), the tree of agents a

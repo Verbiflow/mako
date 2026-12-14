@@ -1,10 +1,12 @@
+import { SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRunBoundAnswerSchema, ApiRunBoundAskSchema, ApiRunHandedAnswerSchema, ApiRunHandedSchema, type ApiRunBoundAnswer, type ApiRunBoundAsk, type ApiRunHanded, type ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
 import { AccountPullsSchema, AUTOMATIONS_PATH, AUTOMATIONS_RUNS_VERSION, CloudClaimSchema, CloudHookSchema, CloudRunSchema, PullClaimAnswerSchema, PULLS_PATH, type AccountPull, type PullClaimAnswer, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
-import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
+import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer } from "@mako/protocol/account-usage"
+import type { UsageDestination } from "./account-digest.js"
 import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadDesktopPath, ThreadDesktopSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadDesktop, type ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
@@ -507,7 +509,7 @@ export class CloudAccounts {
   #finLimitsAttempt: { epoch: number; at: number } | undefined
   /** The revision the account said last, and the epoch of the read asked for it. */
   #finLimitsAsked: { epoch: number; revision: number } | undefined
-  #finLimitsPending: { epoch: number; task: Promise<CloudFinStatus | null> } | undefined
+  #finLimitsPending: { epoch: number; task: Promise<CloudFinStatus | null>; again?: Promise<CloudFinStatus | null> } | undefined
   #finLimits: { account: string; refreshAt: number; status: CloudFinStatus } | undefined
   #state: CloudAccountState = { status: "signed-out" }
   #stored: Stored | undefined
@@ -799,6 +801,21 @@ export class CloudAccounts {
     return SessionListingsSchema.parse(await (await this.#call("sessions.list", "GET", "/v1/sessions")).json())
   }
 
+  async historyHeads(check: HistoryHeads): Promise<HistoryReceipt | undefined> {
+    const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH + "/heads", check, false, [404])
+    return response.status === 404 ? undefined : HistoryReceiptSchema.parse(await response.json())
+  }
+
+  async publishHistory(page: HistoryWrite): Promise<HistoryReceipt> {
+    const response = await this.#call("sessions.list", "PUT", SESSION_HISTORY_PATH, page)
+    return HistoryReceiptSchema.parse(await response.json())
+  }
+
+  async historyPage(query: HistoryQuery): Promise<HistoryResults | undefined> {
+    const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH, query, false, [404])
+    return response.status === 404 ? undefined : HistoryResultsSchema.parse(await response.json())
+  }
+
   /** A message for a Session whose owner is off, kept by the account until its owner takes it (`waiting.ts`). */
   async waitMessage(session: string, id: string, input: WaitingInput): Promise<WaitingMessage[]> {
     const answer = await this.#call("messages.wait", "PUT", `/v1/sessions/${encodeURIComponent(session)}/waiting/${encodeURIComponent(id)}`, WaitingInputSchema.parse(input))
@@ -906,20 +923,31 @@ export class CloudAccounts {
     await this.#call("borrow.revoke", "DELETE", `${BORROW_PATHS.grants}/${encodeURIComponent(grant)}`)
   }
 
-  /** What this device spent, told to the account (`@mako/protocol/account-usage`); `unserved` from a cloud that doesn't keep it, or signed out. */
-  async putUsageDigest(digest: UsageDigest): Promise<"sent" | "unserved"> {
-    await this.#ready
-    if (this.#state.status !== "signed-in") return "unserved"
-    const response = await this.#call("usage.put", "PUT", ACCOUNT_USAGE_PATH, digest, false, [404])
-    return response.status === 404 ? "unserved" : "sent"
+  /** Keep the same enrollment from before the ledger read through delivery, even across token rotation. */
+  usageDestination(): UsageDestination | undefined {
+    if (!this.#stored || this.#closed) return undefined
+    const scope = eventScope(this.#stored)
+    const since = Date.parse(scope.createdAt)
+    if (!Number.isFinite(since)) return undefined
+    return {
+      name: this.#stored.device.name,
+      since,
+      send: async (digest) => {
+        if (!this.#stored || !hasEventScope(this.#stored, scope) || this.#closed) return "unserved"
+        const response = await this.#call("usage.put", "PUT", ACCOUNT_USAGE_PATH, digest, false, [404])
+        return response.status === 404 ? "unserved" : "sent"
+      },
+    }
   }
 
-  /** Every place's usage as the account keeps it; null from a cloud that doesn't keep it, or signed out. */
+  /** A read started under another enrollment can no longer fill this window. */
   async accountUsage(): Promise<AccountUsageAnswer | null> {
     await this.#ready
-    if (this.#state.status !== "signed-in") return null
+    if (!this.#stored) return null
+    const scope = eventScope(this.#stored)
     const response = await this.#call("usage.read", "GET", ACCOUNT_USAGE_PATH, undefined, false, [404])
-    return response.status === 404 ? null : AccountUsageAnswerSchema.parse(await response.json())
+    const answer = response.status === 404 ? null : AccountUsageAnswerSchema.parse(await response.json())
+    return this.#stored && hasEventScope(this.#stored, scope) ? answer : null
   }
 
   /** The account's cloud machine time by Thread over the last week; null from a cloud that doesn't keep it, or signed out. */
@@ -971,7 +999,7 @@ export class CloudAccounts {
     const account = this.#state.status === "signed-in" ? this.#state.account.id : undefined
     if (!account) return null
     const epoch = this.#finLimitsEpoch
-    if (this.#finLimitsPending?.epoch === epoch) return this.#finLimitsPending.task
+    if (this.#finLimitsPending?.epoch === epoch) return this.#finLimitsPending.again ?? this.#finLimitsPending.task
     const held = this.heldCloudFinLimits()
     if (held && (this.#finLimits?.refreshAt ?? 0) > Date.now() + dueWithinMs) return held
     if (this.#finLimitsAttempt?.epoch === epoch && Date.now() - this.#finLimitsAttempt.at < CLOUD_FIN_LIMITS_MS) return held ?? null
@@ -981,7 +1009,7 @@ export class CloudAccounts {
       try {
         const response = await this.#call("cloud.fins.read", "GET", CLOUD_FINS_PATH, undefined, false, [404])
         const status = response.status === 404 ? null : CloudFinStatusSchema.parse(await response.json())
-        if (epoch !== this.#finLimitsEpoch || this.#state.status !== "signed-in" || this.#state.account.id !== account) return null
+        if (epoch !== this.#finLimitsEpoch || this.#closed || this.#finLimitsPending?.again || this.#state.status !== "signed-in" || this.#state.account.id !== account) return null
         this.#finLimits = status ? { account, refreshAt: finLimitsRefreshAt(status, Date.now()), status } : undefined
         if (status) this.#finLimitsAttempt = undefined
         this.#options.onFinLimitsChanged?.()
@@ -992,7 +1020,7 @@ export class CloudAccounts {
         }
         throw error
       } finally {
-        if (this.#finLimitsPending?.epoch === epoch) this.#finLimitsPending = undefined
+        if (this.#finLimitsPending?.epoch === epoch && !this.#finLimitsPending.again) this.#finLimitsPending = undefined
       }
     })
     this.#finLimitsPending = { epoch, task }
@@ -1008,10 +1036,23 @@ export class CloudAccounts {
     if (held?.revision !== undefined && revision !== undefined && revision <= held.revision) return
     // A read already asked for after this revision was said reads it: the same word twice reads once.
     if (revision !== undefined && this.#finLimitsAsked?.epoch === this.#finLimitsEpoch && revision <= this.#finLimitsAsked.revision) return
-    // A read already on its way may have been answered before the change: it's left behind, as a reserve leaves it.
-    this.#finLimitsEpoch += 1
-    if (revision !== undefined) this.#finLimitsAsked = { epoch: this.#finLimitsEpoch, revision }
     if (this.#finLimits) this.#finLimits.refreshAt = 0
+    const epoch = this.#finLimitsEpoch
+    if (revision !== undefined) this.#finLimitsAsked = { epoch, revision }
+    const pending = this.#finLimitsPending
+    if (pending?.epoch === epoch) {
+      // Replaying a backlog can announce thousands of revisions before one read returns.
+      // Discard its stale answer and take one fresh reading after it settles, even if it failed.
+      if (pending.again) return
+      pending.again = pending.task.catch(() => null).then(() => {
+        if (this.#finLimitsPending === pending) this.#finLimitsPending = undefined
+        if (this.#closed || this.#finLimitsEpoch !== epoch) return null
+        this.#finLimitsAttempt = undefined
+        return this.cloudFinLimits()
+      })
+      void pending.again.catch(() => {})
+      return
+    }
     this.#finLimitsAttempt = undefined
     void this.cloudFinLimits().catch(() => {})
   }
@@ -1168,6 +1209,11 @@ export class CloudAccounts {
   /** The cloud this Mac is signed in to, by its origin: what every device-trust object names as its `env`. */
   cloudOrigin(): string | undefined {
     return this.#stored ? this.#cloud?.origin : undefined
+  }
+
+  /** The device that can withdraw a publication, even if its compute grant is temporarily absent. */
+  signInEnrollment(): string | undefined {
+    return this.#stored && JSON.stringify(eventScope(this.#stored))
   }
 
   /**
@@ -2536,6 +2582,7 @@ export class CloudAccounts {
     })
     if (response.status === 401) {
       const reused = /used somewhere else/.test(await problemOf(response, ""))
+      if (this.#stored !== stored) throw new Removed()
       await this.#removed(reused ? REUSED : REMOVED)
       throw new Removed()
     }
@@ -2570,9 +2617,14 @@ export class CloudAccounts {
    * the one a caller keeps, else a fresh one.
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string): Promise<CloudResponse> {
+    const usageScope = path === ACCOUNT_USAGE_PATH && this.#stored && eventScope(this.#stored)
     const token = await this.#connectionToken().catch((error) => {
       throw error instanceof Removed ? new CloudAccountError(localWords("This Mac isn't signed in to Mako.")) : error
     })
+    // A sign-out while acquiring the token invalidates it even before the first dispatch.
+    const signIn = route.startsWith("sign-ins.")
+    const signInScope = signIn && this.#stored && eventScope(this.#stored)
+    if (signIn && (!signInScope || this.#token?.token !== token)) throw new Removed()
     const init: CloudRequest = {
       method,
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
@@ -2594,8 +2646,12 @@ export class CloudAccounts {
       init.body = JSON.stringify(body)
     }
     const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers)
+    // A 401 can renew the same enrollment, never dispatch the previous device's request as its replacement.
+    if (signInScope && (!this.#stored || !hasEventScope(this.#stored, signInScope))) throw new Removed()
     // The token can lapse between being handed out and arriving; one fresh one settles it.
     if (response.status === 401 && !retried) {
+      // A fresh token for a different sign-in must never carry the previous device's usage.
+      if (usageScope && (!this.#stored || !hasEventScope(this.#stored, usageScope))) throw new Removed()
       if (this.#token?.token === token) this.#token = undefined
       return this.#call(route, method, path, body, true, answers, correlationId)
     }

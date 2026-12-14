@@ -334,6 +334,8 @@ export interface ConversationChildren {
   ruleLines(conversation: string): RoleRuleLines & import("../contracts/apexes.js").ApexStandingLines
   /** Whether a turn of the conversation a usage limit cut may go on now: a Fin's takes a place as anything else does. */
   mayWake?(conversation: string): boolean
+  /** Hold a local Fin's automatic restart until it has a place. */
+  deferRestart?(conversation: string, resume: () => void): boolean
   /**
    * At a request's handoff: whether a message Mako sent a Fin by itself (a pull request's outcome) still holds. False
    * refuses it with nothing sent; any other request is always admitted.
@@ -654,6 +656,7 @@ export interface LiveAccess {
     bindingId: string,
     start: () => Promise<LiveSessionState>
   ): Promise<LiveSessionState>
+  driverAttachments(attachments: PromptAttachment[]): Promise<PromptAttachment[]>
   /** `key`: the request the attachments were held for ahead of this (`LiveAssets.hold`), whose kept files are taken. */
   retainAttachments(attachments: PromptAttachment[], key?: string): PromptAttachment[]
   /** Keep a request's attachments off this turn, for `retainAttachments` under the same key. */

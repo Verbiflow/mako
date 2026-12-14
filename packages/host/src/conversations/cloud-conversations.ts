@@ -1,3 +1,7 @@
+import { HostCallInputs } from "../contracts/host-call-inputs.js"
+import { prepareFiles, type UploadCall } from "./prompt-files.js"
+import type { PromptAttachment } from "../contracts/providers-acp.js"
+import { remotePromptArgs } from "./remote-prompt.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -19,9 +23,9 @@ import { hostClient, hostHistoryPaging, withHostClient } from "../base/host-clie
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
-import { OwnerUnavailableError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, OwnerUnavailableError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
-import { sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
+import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { ListedContinue } from "@mako/protocol/continues"
 import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLine, type EncodedValue, type RuntimeEvent } from "../contracts/runtime-value.js"
@@ -40,7 +44,10 @@ import { OwnerCheck } from "./owner-check.js"
 import { CloudPreviews } from "./cloud-previews.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import type { ConversationRoutingResult } from "./shared-conversations.js"
-import { COPY_PAGE, CopyHistory, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
+import { LiveHistoryChunkSchema, readHistoryParts } from "../contracts/live-history.js"
+import { CHILDREN_BINDING } from "../contracts/native-agents.js"
+import { finLocation, FinLocationSchema, LegacyFinPage } from "./fin-location.js"
+import { COPY_PAGE, CopyHistory, copyRefusals, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { localWords } from "@mako/protocol/computer-words"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
@@ -172,7 +179,13 @@ const EntrySchema = z.lazy(() => z.object({
   brought: z.string().optional(),
 }))
 
-type Entry = z.infer<typeof EntrySchema>
+// A Fin resolved from its parent's roster lives only as long as that owner. Never persist it as a cloud Thread.
+type Entry = z.infer<typeof EntrySchema> & { finOf?: Entry }
+
+/** Each open supersedes older lookups. Only a confirmed route can be used for the next offline read. */
+interface FinRoute {
+  last?: Entry
+}
 
 /** What a look's answer says of the app, read leniently: a view of any kind names its project. */
 const LookedAppSchema = z.lazy(() => z.object({
@@ -248,6 +261,8 @@ export type CloudConversationsOptions = {
   liveLag?(heard: { heardMs: number; prompt: boolean; compact: boolean }): void
   /** Where the cloud conversations this Mac started are remembered. */
   file: string
+  /** Only this host’s staging folder can supply bytes for a local composer. */
+  staged?: string
   /** Sends an event to this host's windows, as its own conversations' events go. */
   emit(event: RuntimeEvent): void
   /** The GitHub repository a folder of this Mac's works in, for a start that names none. */
@@ -430,6 +445,7 @@ export async function folderRepository(git: { output(cwd: string, args: readonly
  * one it relayed; nothing here wakes a machine except a call to it.
  */
 export class CloudConversations {
+  readonly #inputs = new HostCallInputs()
   readonly #options: CloudConversationsOptions
   #lookups = new WeakMap<Entry, Map<string, Promise<EncodedValue>>>()
   readonly #entries = new Map<string, Entry>()
@@ -449,6 +465,7 @@ export class CloudConversations {
   readonly #prepared = new Map<string, Prepared>()
   /** A Send that finishes checking the folder first cancels a preparation still checking it. */
   readonly #preparing = new Map<string, symbol>()
+  readonly #fileAttempts = new Map<string, AbortController>()
   /** By repository: how many made ahead in a row went unused. */
   readonly #unused = new Map<string, number>()
   #offering: Promise<CloudProjectsOffer> | undefined
@@ -498,6 +515,8 @@ export class CloudConversations {
   readonly #fromHead = new Set<string>()
   /** A listed session's capture on its device, in flight or done, by conversation (`#captureListed`). */
   readonly #capturing = new Map<string, Promise<void>>()
+  /** Only the most recent owner answer for this parent and Fin can identify a device copy. */
+  readonly #finRoutes = new WeakMap<Entry, Map<string, FinRoute>>()
   /** Devices found off (`owner-unavailable`), by runtime, until when their conversations are read from their copies. */
   readonly #asleep = new Map<string, number>()
   /** The next look at whether a device found off is back, while a window has one of its conversations open. */
@@ -570,6 +589,12 @@ export class CloudConversations {
 
   /** A call this router answers: a cloud start, or a call naming one of its conversations. */
   async route(channel: string, args: unknown[]): Promise<ConversationRoutingResult> {
+    if (channel === "mako:remote-fin") {
+      // SAFETY: the dispatcher checked both IDs against the remote-fin argument schema.
+      const [parent, thread] = args as [string, string]
+      await this.start()
+      return { handled: true, value: encodeRuntimeValue(await this.#remoteFin(parent, thread)) }
+    }
     if (channel === "mako:cloud-prepare") {
       // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-prepare`'s schema before routing it.
       const [folder, composingMs, launch] = args as [string, number, CloudPrepareLaunch | undefined]
@@ -603,6 +628,29 @@ export class CloudConversations {
       return { handled: true, value: encodeRuntimeValue(this.controlPreviews.preview(id)) }
     }
     if (channel === "mako:thread-move" || channel === "mako:thread-move-check") return this.#ownerMove(channel, args)
+    // Only this sender may open its staged paths. Neither preparation nor cancellation crosses the gateway.
+    if (channel === "mako:cancel-prompt-files") {
+      const [attempt] = this.#inputs.of(channel).parse(args)
+      this.#fileAttempts.get(JSON.stringify([hostClient(), attempt]))?.abort()
+      return { handled: true, value: undefined }
+    }
+    if (channel === "mako:prepare-prompt-files") {
+      const [id, , attempt] = this.#inputs.of(channel).parse(args)
+      const key = JSON.stringify([hostClient(), attempt])
+      const controller = new AbortController()
+      this.#fileAttempts.get(key)?.abort()
+      this.#fileAttempts.set(key, controller)
+      try {
+        await this.start()
+        const entry = await this.#current(id)
+        if (!entry) return { handled: false }
+        if (entry.runtime && (this.#asleep.get(entry.runtime) ?? 0) > Date.now()) throw new OwnerUnavailableError(false, id)
+        const how = { conversationId: id, runtime: entry.runtime, signal: controller.signal }
+        return { handled: true, value: await this.#callThread(entry.threadId, channel, args, how) }
+      } finally {
+        if (this.#fileAttempts.get(key) === controller) this.#fileAttempts.delete(key)
+      }
+    }
     const id = conversationCallId(channel, args)
     if (!id) return { handled: false }
     await this.start()
@@ -635,10 +683,98 @@ export class CloudConversations {
     } catch (error) {
       // Its device is off (the cloud refused the call unapplied): read from its copy for a while, and say so.
       if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !entry.runtime) throw error
-      this.#asleep.set(entry.runtime, Date.now() + (this.#options.asleepMs ?? ASLEEP_MS))
-      hostLog("cloud-conversations", "another device is off; its conversation is read from its copy", { conversationId: entry.conversationId, runtime: entry.runtime })
-      this.#watchForWaking()
+      this.#deviceOff(entry.runtime)
       return { handled: true, value: await this.#offCall(entry, channel, args) }
+    }
+  }
+
+  /**
+   * A Fin on its parent's host has no account row. Resolve it only on a click, from the owner's roster, never
+   * from a conversation ID or a native path supplied by a window. The usual history reader then follows just
+   * that Fin's stream on a device, or the existing Thread stream on a machine.
+   */
+  async #remoteFin(id: string, thread: string): Promise<LiveSummary | null> {
+    const parent = await this.#current(id)
+    if (!parent || parent.capture || this.#list.archived().has(parent.threadId)) return null
+    const account = this.#accountId
+    if (!account) return null
+    const source = parent.summary
+    if (!source?.threadId || !source.sessionId || thread === source.threadId) return null
+    const routes = this.#finRoutes.get(parent) ?? new Map<string, FinRoute>()
+    this.#finRoutes.set(parent, routes)
+    const previous = routes.get(thread)?.last
+    const opening: FinRoute = {}
+    routes.set(thread, opening)
+    const current = () => !this.#closed && this.#entries.get(id) === parent && this.#accountId === account &&
+      parent.summary?.threadId === source.threadId && parent.summary?.sessionId === source.sessionId &&
+      routes.get(thread) === opening && !this.#list.archived().has(parent.threadId)
+    try {
+      const location = await this.#finLocation(parent, thread, current)
+      if (!current() || !location || location.parent.thread !== source.threadId || location.parent.session !== source.sessionId) return null
+      const entry = this.#registerFin(parent, source, thread, location)
+      if (!entry) return null
+      opening.last = entry
+      if (parent.runtime) this.#deviceBack(parent.runtime)
+      return entry.summary ?? null
+    } catch (error) {
+      // The account still lists this Fin and the gateway confirms the device is off. The ordinary copy reader
+      // handles its history. A refusal, a withdrawn Fin or an uncertain answer cannot select an older Session.
+      if (!current() || !parent.runtime || !(error instanceof OwnerUnavailableError) || error.unconfirmed ||
+          previous?.finOf !== parent || this.#entries.get(previous.conversationId) !== previous ||
+          !this.#heardRows.get(id)?.fins?.some((fin) => fin.thread === thread)) throw error
+      opening.last = previous
+      this.#deviceOff(parent.runtime)
+      return previous.summary ?? null
+    } finally {
+      if (!opening.last && routes.get(thread) === opening) routes.delete(thread)
+    }
+  }
+
+  #registerFin(parent: Entry, source: LiveSummary, thread: string, location: z.infer<typeof FinLocationSchema>): Entry | null {
+    const { agent } = location
+    const child = agent.child
+    if (agent.bindingId !== CHILDREN_BINDING || child?.thread !== thread || !child.conversation || child.place) return null
+    const conversationId = child.conversation
+    const known = this.#entries.get(conversationId)
+    if (known) return known.finOf === parent && known.summary?.threadId === thread && known.summary.sessionId === child.session ? known : null
+    const summary: LiveSummary = {
+      session: { id: conversationId, harness: agent.provider, title: agent.title, cwd: "", status: "ready",
+        connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
+      revision: 0, createdAt: agent.startedAt ?? parent.createdAt,
+      threadId: thread, sessionId: child.session, parent: location.parent,
+      elsewhere: source.elsewhere, elsewhereKind: source.elsewhereKind, placedOn: source.placedOn,
+    }
+    const runtime = parent.runtime
+    const entry: Entry = {
+      conversationId, threadId: runtime ? sessionStream(runtime, conversationId) : parent.threadId,
+      runtime, finOf: parent, listed: true, created: true, seq: 0, harness: agent.provider,
+      nativeId: child.nativeId, createdAt: summary.createdAt, summary,
+    }
+    this.#entries.set(conversationId, entry)
+    return entry
+  }
+
+  /** An explicit open can wake a sleeping machine. A lookup on an awake owner never extends its lease. */
+  async #finLocation(parent: Entry, thread: string, current: () => boolean) {
+    const id = parent.conversationId
+    const ask = async (passive: boolean) => {
+      try {
+        return FinLocationSchema.nullable().parse(decodeRuntimeValue(await this.#call(parent, "mako:live-fin", [id, thread], passive)))
+      } catch (error) {
+        // Only an older host's explicit unknown-operation refusal permits the more expensive compatibility read.
+        if (!(error instanceof Error) || error.message !== "This host has no such call: host.live-fin") throw error
+        const page = await readHistoryParts<unknown>({ kind: "snapshot" }, async (part) => {
+          if (!current()) throw new Error("The Thread moved. Open it again.")
+          return LiveHistoryChunkSchema.parse(decodeRuntimeValue(await this.#call(parent, "mako:live-read", [id, part], passive)))
+        })
+        const owner = LegacyFinPage.safeParse(page).data
+        return owner?.session.id === id ? finLocation({ thread: owner.threadId, session: owner.sessionId }, owner.nativeAgents.agents, thread) : null
+      }
+    }
+    try { return await ask(true) }
+    catch (error) {
+      if (parent.runtime || !(error instanceof OwnerUnavailableError) || error.unconfirmed || !current()) throw error
+      return ask(false)
     }
   }
 
@@ -653,7 +789,28 @@ export class CloudConversations {
     await this.start()
     const entry = await this.#current(id)
     if (!entry?.runtime) return { handled: false }
-    return { handled: true, value: await this.#call(entry, channel, args) }
+    const runtime = entry.runtime
+    const off = this.#asleep.get(runtime)
+    const value = await this.#call(entry, channel, args)
+    // Even a refusal to move proves the owner answered. A move itself could have changed owners.
+    if (channel === "mako:thread-move-check" && off !== undefined && this.#asleep.get(runtime) === off && this.#entries.get(id) === entry)
+      this.#deviceBack(runtime)
+    return { handled: true, value }
+  }
+
+  #deviceOff(runtime: string): void {
+    this.#asleep.set(runtime, Date.now() + (this.#options.asleepMs ?? ASLEEP_MS))
+    hostLog("cloud-conversations", "another device is off; its conversation is read from its copy", { runtime })
+    this.#watchForWaking()
+  }
+
+  /** Tell windows reading copies to ask the device for their open conversations again. */
+  #deviceBack(runtime: string): void {
+    if (!this.#asleep.delete(runtime)) return
+    const open = [...this.#entries.values()].filter((entry) => entry.runtime === runtime && this.#following.has(entry.threadId))
+    const summaries = open.flatMap((entry) => (entry.summary ? [entry.summary] : []))
+    hostLog("cloud-conversations", "another device is back; its conversations are read there again", { runtime, open: open.length })
+    if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries }))
   }
 
   /**
@@ -674,9 +831,8 @@ export class CloudConversations {
   }
 
   async #lookForWaking(): Promise<void> {
-    for (const runtime of this.#asleep.keys()) {
-      const open = [...this.#entries.values()].filter((entry) => entry.runtime === runtime && this.#following.has(entry.threadId))
-      const asked = open[0]
+    for (const [runtime, off] of this.#asleep) {
+      const asked = [...this.#entries.values()].find((entry) => entry.runtime === runtime && this.#following.has(entry.threadId))
       if (!asked) {
         this.#asleep.delete(runtime)
         continue
@@ -684,14 +840,12 @@ export class CloudConversations {
       try {
         await this.#call(asked, "mako:live-state", [asked.conversationId])
       } catch (error) {
+        if (this.#asleep.get(runtime) !== off) continue
         if (error instanceof OwnerUnavailableError) this.#asleep.set(runtime, Date.now() + (this.#options.asleepMs ?? ASLEEP_MS))
         else hostWarn("cloud-conversations", "couldn't ask whether another device is back", { runtime, error: error instanceof Error ? error.message : String(error) })
         continue
       }
-      this.#asleep.delete(runtime)
-      const summaries = open.flatMap((entry) => (entry.summary ? [entry.summary] : []))
-      hostLog("cloud-conversations", "another device is back; its conversations are read there again", { runtime, open: open.length })
-      if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries }))
+      if (this.#asleep.get(runtime) === off) this.#deviceBack(runtime)
     }
   }
 
@@ -705,13 +859,17 @@ export class CloudConversations {
    * and a message to it kept by the account until that device takes it, under the request's own ID.
    */
   #copyCall(entry: Entry): CopyCall {
-    const session = entry.summary?.sessionId
+    const session = entry.finOf ? undefined : entry.summary?.sessionId
     const account = this.#account()
     const { waitMessage, editWaiting, unwaitMessage } = account
     return {
       conversationId: entry.conversationId,
       where: entry.summary?.elsewhere ?? "Its computer",
-      capture: () => this.#copyCapture(entry),
+      capture: async () => {
+        const copy = await this.#copyCapture(entry)
+        if (!copy && entry.finOf) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
+        return copy
+      },
       ...session && waitMessage && editWaiting && unwaitMessage && {
         waiting: {
           wait: async (requestId, text) => {
@@ -1560,6 +1718,8 @@ export class CloudConversations {
   /** No longer answered here, and its Thread no longer followed once none of its conversations is. */
   #forget(entry: Entry): void {
     this.#entries.delete(entry.conversationId)
+    for (const child of this.#entries.values()) if (child.finOf === entry) this.#forget(child)
+    this.#copyHistory.released(entry.conversationId)
     this.#ended.delete(entry.conversationId)
     this.#endHeard.delete(entry.conversationId)
     this.#open.delete(entry.conversationId)
@@ -1632,7 +1792,7 @@ export class CloudConversations {
   /** The cloud conversations of a cloud Thread: their harness and native session, as their machine last said. */
   /** `mode`: the access mode it runs in there, as its last update said. */
   threadConversations(threadId: string): Array<{ conversationId: string; harness: string; nativeId: string | undefined; mode?: string }> {
-    return [...this.#entries.values()].filter((entry) => entry.threadId === threadId)
+    return [...this.#entries.values()].filter((entry) => entry.threadId === threadId && !entry.finOf)
       .map((entry) => {
         const mode = entry.summary?.session.currentMode
         return { conversationId: entry.conversationId, harness: entry.harness, nativeId: entry.summary?.session.nativeId || undefined, ...mode && { mode } }
@@ -1677,18 +1837,14 @@ export class CloudConversations {
     return this.#callThread(threadId, channel, args, { ...conversationId && { conversationId }, ...options })
   }
 
-  /**
-   * One of its conversations' folders, on its machine, for a window to read: the calls go to that conversation's
-   * Thread, waking its machine if it sleeps, as any call to it would. Undefined for a conversation it doesn't have.
-   */
+  /** A window can keep the folder across a move. Each call resolves the current owner again. */
   async folder(conversationId: string): Promise<ElsewhereFolderRoute | undefined> {
     await this.start()
-    if (!this.#entries.has(conversationId)) return undefined
+    const owner = this.#entries.get(conversationId)
+    if (!owner) return undefined
     return {
       conversation: conversationId,
-      where: CLOUD_FOLDER_WHERE,
-      // Asked where it runs at each call, as a call naming the conversation is: a window keeps its folder across a move
-      // or a return until it hears of it, and its calls go where the conversation runs meanwhile, never where it ran.
+      where: owner.runtime ? owner.summary?.elsewhere ?? "another computer" : CLOUD_FOLDER_WHERE,
       call: async (channel, args, how) => {
         const entry = await this.#current(conversationId)
         if (!entry) {
@@ -1724,7 +1880,7 @@ export class CloudConversations {
   async #appView(entry: Entry, args: readonly unknown[]): Promise<EncodedValue> {
     let view: unknown
     try {
-      view = decodeRuntimeValue(await this.#callThread(entry.threadId, "mako:thread-app", args, { conversationId: entry.conversationId, passive: true }))
+      view = decodeRuntimeValue(await this.#call(entry, "mako:thread-app", args, true))
     } catch (error) {
       // Asleep is a look the cloud didn't apply; any other failure is the machine's, said as it is. Another device that's
       // off isn't asleep the same way: no call wakes it.
@@ -1732,13 +1888,15 @@ export class CloudConversations {
       this.#fellAsleep(entry.threadId)
       return encodeRuntimeValue(await this.#asleepView(entry))
     }
+    const ready = ReadyAddressSchema.safeParse(view)
+    // A device's loopback address points at the wrong computer here. Only cloud machines have a preview route.
+    if (entry.runtime) return encodeRuntimeValue(ready.success ? { ...ready.data, address: undefined } : view)
     const looked = LookedAppSchema.safeParse(view)
     const kept = looked.success ? keptApp(looked.data) : undefined
     if (kept && JSON.stringify(kept) !== JSON.stringify(entry.app)) {
       entry.app = kept
       this.#saveSoon()
     }
-    const ready = ReadyAddressSchema.safeParse(view)
     if (!ready.success) return encodeRuntimeValue(view)
     return encodeRuntimeValue({ ...ready.data, address: await this.#previews.address(entry.threadId, ready.data.address.port) })
   }
@@ -1875,7 +2033,7 @@ export class CloudConversations {
   }
 
   /** `#call` to a Thread by its ID, for its conversation when it has one, or made ahead of a person's message. */
-  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean }, connection?: Connection): Promise<EncodedValue> {
+  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean; signal?: AbortSignal }, connection?: Connection): Promise<EncodedValue> {
     const { session, deviceId } = connection ?? await this.#connected()
     const actor: Actor = { kind: "client", client: "desktop", deviceId }
     // Another device's conversation is answered by that device's runtime, through the cloud.
@@ -1883,7 +2041,26 @@ export class CloudConversations {
     if (how.ahead) calls.ahead = true
     if (how.passive) calls.passive = true
     if (how.refuseUnstarted) calls.refuseUnstarted = true
-    const send = gatewayHostCalls(session, calls).call(channel, args)
+    const gateway = gatewayHostCalls(session, calls)
+    const upload: UploadCall = (op, parts) => {
+      const send = gateway.call(op, parts)
+      return sendWithRepeats(op, attempt => {
+        how.signal?.throwIfAborted()
+        return send(attempt, how.signal)
+      }, { ...how, threadId, log: CALL_LOG })
+    }
+    upload.destination = { session, key: JSON.stringify([deviceId, how.runtime, how.runtime ? undefined : threadId]) }
+    if (channel === "mako:prepare-prompt-files") {
+      const [, staged] = this.#inputs.of(channel).parse(args)
+      if (staged.length > 100 || staged.some(file => !file.path || file.upload || file.data !== undefined))
+        throw new AdmissionRefusedError("Attach up to 100 files from this device.")
+      const files: PromptAttachment[] = []
+      await prepareFiles(files, staged, 0, { staged: this.#options.staged, upload, signal: how.signal })
+      // Keep the sender's path just until remotePromptArgs replaces its chip.
+      return encodeRuntimeValue(files.map((file, index) => ({ ...file, path: staged[index]?.path })))
+    }
+    const outgoing = await remotePromptArgs(this.#inputs, channel, args, this.#options.staged, upload)
+    const send = gateway.call(channel, outgoing)
     // A call kept for the machine's next wake (a close) neither wakes it nor, answered by the cloud, says it's awake.
     const wakes = !deferredWhenAsleep.has(channel)
     const ended = wakes && !how.passive ? this.#calling(threadId) : undefined
@@ -2164,6 +2341,7 @@ export class CloudConversations {
     if (!account?.onThreadListings) return this.#ownerCheck.none()
     this.#unlisten = account.onThreadListings((heard) => {
       if (heard === "account-changed") {
+        this.#accountId = undefined
         this.#list.clear()
         this.#reconcile()
         this.#ownerCheck.away("account")
@@ -2225,15 +2403,19 @@ export class CloudConversations {
   #readList(): Promise<void> {
     this.#listing ??= (async () => {
       for (;;) {
+        const generation = this.#ownerCheck.asking()
         const account = this.#options.account()
         const accountId = account?.sessionListings ? await account.id() : undefined
         if (this.#closed) return
+        if (this.#ownerCheck.behind(generation)) continue
         if (!account?.sessionListings || !accountId) return this.#ownerCheck.none()
-        const generation = this.#ownerCheck.asking()
         account.checkAccountWaiting?.()
         try {
-          this.#device = await account.deviceId()
+          const deviceId = await account.deviceId()
           const [listings, devices, blocked] = await Promise.all([account.sessionListings(), account.devices?.().catch(() => undefined), account.cloudBlocked?.()])
+          // A sign-in can change while the old account's response is in flight. Never restore its routes.
+          if (this.#ownerCheck.behind(generation)) continue
+          this.#device = deviceId
           for (const device of devices?.devices ?? []) this.#heardDevice(device)
           this.#accountId = accountId
           this.#continuable = blocked === undefined
@@ -2243,8 +2425,8 @@ export class CloudConversations {
           this.#ownerCheck.read(generation, this.#heldQuiet())
         } catch (error) {
           hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { error: error instanceof Error ? error.message : String(error) })
-          return
         }
+        // A newer link or wake joined this read. Its own request is still due even when the old link failed.
         if (!this.#ownerCheck.behind(generation)) return
       }
     })().finally(() => {
@@ -2308,9 +2490,12 @@ export class CloudConversations {
     const unlisted: string[] = []
     // Deleting from a Map as it's walked is safe: the walk goes on past what went.
     for (const entry of this.#entries.values()) {
-      if (!entry.listed || !picked(entry.conversationId) || undecided.has(entry.conversationId) || wanted.get(entry.conversationId)?.threadId === entry.threadId) continue
+      if (entry.finOf && !wanted.has(entry.conversationId)) {
+        if (this.#entries.get(entry.finOf.conversationId) === entry.finOf && this.#accountId && !this.#list.archived().has(entry.threadId)) continue
+      } else if (!entry.listed || !picked(entry.conversationId) || undecided.has(entry.conversationId) || wanted.get(entry.conversationId)?.threadId === entry.threadId) continue
       if (this.#awaitsList(entry.conversationId)) continue
       this.#entries.delete(entry.conversationId)
+      this.#copyHistory.released(entry.conversationId)
       this.#heardRows.delete(entry.conversationId)
       this.controlPreviews.forget(entry.conversationId)
       this.#capturing.delete(entry.conversationId)
@@ -2325,6 +2510,7 @@ export class CloudConversations {
     const quiet = this.#list.quiet()
     for (const [id, { row, threadId, runtime, where, quietSince, archived }] of wanted) {
       const known = this.#entries.get(id)
+      if (known?.finOf) delete known.finOf
       if (known && !known.listed) {
         // A cloud conversation this Mac started or moved: its machine's row says when the person last wrote to it, from
         // any device, which every rail ranks its project by. Its windows hear that in its batches while it's followed.
@@ -2359,14 +2545,16 @@ export class CloudConversations {
       if (known && this.#following.has(known.threadId)) {
         // A window follows it: its batches say the rest, but nothing comes from a device gone quiet, nor says it's back.
         const held = known.summary
-        if (held?.quietSince !== summary.quietSince || JSON.stringify(held?.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
+        if (held?.accountListed !== summary.accountListed || held?.quietSince !== summary.quietSince || JSON.stringify(held?.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
+          // The window reads again on this listing. Don't send it straight back to the copy it just left.
+          if (runtime && runtime === known.runtime && held?.quietSince !== undefined && summary.quietSince === undefined) this.#asleep.delete(runtime)
           known.summary = summary
           listed.push(summary)
           continue
         }
-        // Nor do they carry its Thread's name: the list is the one word on it on every device, followed or not.
-        if (!held || held.threadTitle === summary.threadTitle) continue
-        const named: LiveSummary = { ...held }
+        // Only the account lists its Thread's name and the project its checkout stands for, even while followed.
+        if (!held || (held.threadTitle === summary.threadTitle && sameListedFolder(held.rail, summary.rail))) continue
+        const named: LiveSummary = { ...held, rail: summary.rail }
         if (summary.threadTitle === undefined) delete named.threadTitle
         else named.threadTitle = summary.threadTitle
         known.summary = named
@@ -2608,11 +2796,14 @@ const nativeKey = (harness: string, nativeId: string) => `${harness}\n${nativeId
  */
 function summaryOf(snapshot: LiveSummary): LiveSummary {
   const summary: LiveSummary = { session: snapshot.session, revision: snapshot.revision, createdAt: snapshot.createdAt, elsewhere: snapshot.elsewhere ?? CLOUD_FOLDER_WHERE }
+  if (snapshot.accountListed) summary.accountListed = true
   if (snapshot.elsewhereKind) summary.elsewhereKind = snapshot.elsewhereKind
   // A Thread moved from this Mac has the same IDs in both stores: a window places its tabs by them.
+  if (snapshot.parent) summary.parent = snapshot.parent
   if (snapshot.threadId) summary.threadId = snapshot.threadId
   if (snapshot.sessionId) summary.sessionId = snapshot.sessionId
   if (snapshot.threadTitle) summary.threadTitle = snapshot.threadTitle
+  if (snapshot.rail) summary.rail = snapshot.rail
   if (snapshot.epoch) summary.epoch = snapshot.epoch
   if (snapshot.threadPath) summary.threadPath = snapshot.threadPath
   if (snapshot.nativePaths) summary.nativePaths = snapshot.nativePaths

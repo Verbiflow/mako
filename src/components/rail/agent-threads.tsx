@@ -65,6 +65,7 @@ import { actions, useCanChooseFolder, useSession } from "@/state/session"
 import { useTabs } from "@/state/tabs"
 import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
+import { useThreadTitleLookup } from "@/state/thread-titles"
 import { useRailAcp } from "@/state/acp-state"
 import { useApexes } from "@/state/apexes"
 import { runCommand, useCommandOffered } from "@/extend/commands"
@@ -260,8 +261,10 @@ export function AgentThreads() {
   // not the whole archive in one avalanche.
   const [pages, setPages] = useState<Record<string, number>>({})
   useEffect(() => threadAppDriver()?.watchMarks?.(), [])
-  const deferred = useSought()
-  const searchActive = Boolean(deferred.trim())
+  const threadOf = useThreadGroups((state) => state.threadOf)
+  const titleOf = useThreadTitleLookup()
+  const needle = useSought().trim().toLowerCase()
+  const searchActive = Boolean(needle)
   const nativeRefs = useThreads((state) => state.threads)
   const liveAgents = useRailAcp(selectAcpPresence, sameAcpPresence)
   const loaded = useThreads((state) => state.loaded)
@@ -302,7 +305,9 @@ export function AgentThreads() {
   // so nothing can change place under a click.
   // The folders' order is caught only where folders show: one caught under a search holds the rows alone.
   const [hold, setHold] = useState<{ ranks: RailRanks; folderRanks: FolderRanks | null } | null>(null)
-  const { cwd } = useWorkspaceFocus()
+  const focus = useWorkspaceFocus()
+  const listedProject = useRailAcp((state) => focus.elsewhere ? state.conversations[focus.elsewhere]?.rail?.project?.folder ?? focus.cwd : undefined)
+  const cwd = listedProject ?? focus.cwd
   const now = useLiveTime()
 
   // ⌘ held alone for 200 ms shows the first nine rows' keys; ⌘1–9 opens that row at once, held or not. With rows
@@ -398,13 +403,12 @@ export function AgentThreads() {
         (grouping === "archived" ? archivedLive(presence, archiveKeys) : !archivedLive(presence, archiveKeys) || presence.status === "running" || presence.status === "starting" || presence.status === "needs-permission") &&
         (!filter.length || filter.includes(presence.harness)) &&
         (scope !== "workspace" || threadBelongsToWorkspace(presence, cwd)) &&
-        (!deferred.trim() || `${presence.title ?? ""} ${presence.cwd} ${presence.harness}`.toLowerCase().includes(deferred.trim().toLowerCase())) &&
+        (!needle || `${titleOf(rowThread(presence, threadOf), presence.threadPath) ?? presence.title ?? ""} ${presence.cwd} ${presence.workspace ?? ""} ${presence.harness}`.toLowerCase().includes(needle)) &&
         !bound(presence)
     )
-  }, [all, liveAgents, filter, scope, cwd, deferred, archiveKeys, grouping])
+  }, [all, liveAgents, filter, scope, cwd, needle, archiveKeys, grouping, titleOf, threadOf])
 
   const matched = useMemo(() => {
-    const needle = deferred.trim().toLowerCase()
     const active = filter.length > 0 ? new Set(filter) : null
     const statusState = { ...threadsStore.get(), attention, working, externalActivity }
     return all.filter(
@@ -413,17 +417,16 @@ export function AgentThreads() {
         (scope !== "workspace" || threadBelongsToWorkspace(ref, cwd)) &&
         (!active || active.has(ref.harness)) &&
         (!needle ||
-          `${ref.title ?? ""} ${ref.cwd ?? ""} ${harnessLabel(ref.harness)} ${ref.model ?? ""}`
+          `${titleOf(rowThread(ref, threadOf), ref.path) ?? ref.title ?? ""} ${ref.cwd ?? ""} ${ref.workspace ?? ""} ${harnessLabel(ref.harness)} ${ref.model ?? ""}`
             .toLowerCase()
             .includes(needle))
     )
-  }, [all, cwd, deferred, filter, scope, archiveKeys, grouping, attention, working, externalActivity])
+  }, [all, cwd, needle, filter, scope, archiveKeys, grouping, attention, working, externalActivity, titleOf, threadOf])
 
   // A Thread with several Sessions is one row, wherever they run: its first
   // Session's row stands for the rest, which leave the list before anything
   // counts or ranks them.
   const groups = useThreadGroups((state) => state.groups)
-  const threadOf = useThreadGroups((state) => state.threadOf)
   const fold = useMemo((): ThreadFold => {
     const rows: FoldRow[] = [
       ...matched.map((ref): FoldRow => ({ kind: "native", key: ref.path, ref })),
@@ -482,13 +485,13 @@ export function AgentThreads() {
   const asks = useMemo((): RailAsk[] => [
     ...shownRefs.flatMap((ref): RailAsk[] => {
       const kind = statuses[ref.path]?.kind
-      return kind === "needs-permission" || kind === "failed" ? [{ key: ref.path, title: ref.title ?? "A thread", kind }] : []
+      return kind === "needs-permission" || kind === "failed" ? [{ key: ref.path, title: titleOf(rowThread(ref, threadOf), ref.path) ?? ref.title ?? "A thread", kind }] : []
     }),
     ...countedLive.flatMap((presence): RailAsk[] =>
       presence.status === "needs-permission" || presence.status === "failed"
-        ? [{ key: presence.key, title: presence.title ?? "A conversation", kind: presence.status }]
+        ? [{ key: presence.key, title: titleOf(rowThread(presence, threadOf), presence.threadPath) ?? presence.title ?? "A conversation", kind: presence.status }]
         : []),
-  ], [shownRefs, countedLive, statuses])
+  ], [shownRefs, countedLive, statuses, titleOf, threadOf])
 
   // Ranks from the last render decide this one, so a thread that is busy
   // keeps its place instead of climbing on every appended byte.
@@ -515,6 +518,7 @@ export function AgentThreads() {
             refs: shownRefs,
             live: countedLive,
             currentCwd: cwd,
+            listedProject,
             pinnedThreads: pinned,
             pinnedFolders: pinnedProjects,
             priorities,
@@ -524,7 +528,7 @@ export function AgentThreads() {
             folderMap,
           })
         : NO_FOLDERS,
-    [byProject, cwd, shownRefs, countedLive, pinned, pinnedProjects, priorities, shownRanks, sortBy, threadActivity, folderMap]
+    [byProject, cwd, listedProject, shownRefs, countedLive, pinned, pinnedProjects, priorities, shownRanks, sortBy, threadActivity, folderMap]
   )
   // A folder sits by when you last worked there, on any device: every Session counts, a Thread's folded ones too, so
   // agent output never moves one and every device puts them in the same order.
@@ -554,7 +558,7 @@ export function AgentThreads() {
     if (loaded) railRanksStore.set({ ranks })
   }, [loaded, ranks])
   // Only the unfiltered list says where a folder settled: a search or a harness filter ranks on part of it.
-  const unfiltered = !deferred.trim() && filter.length === 0 && scope === "all" && grouping === "project"
+  const unfiltered = !searchActive && filter.length === 0 && scope === "all" && grouping === "project"
   useEffect(() => {
     if (!loaded || !unfiltered) return
     keepFolderRanks(workedRanks)

@@ -41,6 +41,19 @@ Live [device connections](device-network.md) and provider resume need separate c
 | The desktop app | Yes | Yes | Yes: per-user installer, login item, `mako:` links, updates feed | `windows-release.yml`'s smoke, which also drives the window |
 | Arm64 | Apple silicon | x64 and arm64 hosts | Not built by CI | Nothing: GitHub's hosted Windows runners used here are x64 |
 
+## Session files
+
+Before sending Session originals or reading copies, Mako flushes the record store’s SQLite write-ahead log.
+Windows requires write access for that flush. Mako opens the existing log without truncating it and stops the
+push if the flush fails.
+
+A cached Session view is a completed SQLite database. On Windows each reader opens it through a private hard
+link. On volumes without hard links it makes a private copy instead, at the cost of extra disk space and I/O.
+Mako can then replace the published file while the reader finishes paging its previous version. Closing the
+reader removes its link or copy. A later sweep retries cleanup if the file is still locked or the process exits.
+The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
+`packages/sessions/test/session-files.mjs`.
+
 ## Joining an account from Windows
 
 Sign in to the same Mako account on both computers. With cloud access and sign-in sharing enabled, a fresh
@@ -61,6 +74,33 @@ uses the runner’s shell, with spaces in the executable, script and working fol
 output through exit and checks that only the originating Thread can stop a running command. Generated
 data exercises the Codex file store. The fixture supplies a device list and bypasses the account link
 and trust exchange. It cannot establish real sign-in, cross-device consent or handoff performance.
+
+## The taskbar
+
+The Windows desktop build makes `dist-electron/Mako.ico` from the current
+`public/icons/app-icon.png`. The process, desk windows and installed Start menu
+shortcut share `dev.mako.app`. Explorer can take a group's icon from the executable,
+so each development window points the group at the built icon instead of `electron.exe`.
+Development leaves the relaunch command alone because the launcher owns the dev server.
+The installed app uses the same fin embedded in `Mako.exe` and reopens without a
+sign-in switch or a previous link.
+
+To check on Windows, run `npm run desktop` and open a second window with taskbar
+buttons combined. Check the fin with and without a badge. Repeat on the installed
+app, then pin, close and reopen Mako. Also check an existing pin after an upgrade
+and the first window brought forward after sign-in.
+
+## Starting at sign-in
+
+The installed desktop registers `Mako.exe --at-login` on an ordinary launch if the executable has no login
+entry. A disabled entry in Windows Startup apps stays disabled. A development build, isolated profile or
+`--background` proof skips registration. A registration failure goes to the log so the desktop can still start.
+
+At sign-in the first window stays hidden with a live connection to the profile host. The singleton ignores a
+duplicate sign-in launch. Opening the app yourself brings the window forward, even during startup, and an explicit
+restart drops the sign-in switch and the original link. If an unattended launch fails, the desktop records
+the failure and exits so a later launch can take the singleton lock. Closing the last window ends the desktop.
+The host can stay running, but after the desktop exits it takes another launch to restore desktop features.
 
 ## The installed app, end to end
 

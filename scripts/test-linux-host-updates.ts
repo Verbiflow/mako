@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
@@ -47,9 +47,15 @@ if (${how.cli === true} && command !== undefined && command !== "launch") {
   if (command === "update") {
     const answer = fs.existsSync(home + "/answer") ? fs.readFileSync(home + "/answer", "utf8").trim() : "none"
     if (answer === "none") process.exit(2)
+    if (answer === "unknown") process.exit(1)
     console.log(answer)
-  } else if (command === "status") console.log("Links: account connected")
-  else fs.appendFileSync(home + "/calls", command + "\\n")
+  } else if (command === "status") {
+    if (fs.existsSync(home + "/starting")) fs.unlinkSync(home + "/starting")
+    else console.log("Links: account connected")
+  } else {
+    fs.appendFileSync(home + "/calls", command + "\\n")
+    if (command === "stop" && fs.existsSync(home + "/busy")) process.exit(1)
+  }
   process.exit(0)
 }
 if (${how.cli === true}) { fs.appendFileSync(home + "/calls", "launch " + path.basename(build) + "\\n"); process.exit(0) }
@@ -60,6 +66,12 @@ const { acts, swapTo } = JSON.parse(fs.readFileSync(path.join(build, "behave.jso
 const act = acts[started] ?? "up"
 if (act === "relaunch") process.exit(75)
 if (act === "fail") process.exit(1)
+if (act === "stop") {
+  process.on("SIGTERM", () => process.exit(75))
+  console.error("ready to stop")
+  setTimeout(() => process.exit(1), 5000)
+  return
+}
 if (act === "swap") {
   const next = path.join(root, "builds", swapTo)
   fs.writeFileSync(path.join(root, "trial.json"), JSON.stringify({ build: fs.realpathSync(next), previous: fs.realpathSync(build), attempts: 0 }))
@@ -81,14 +93,71 @@ function point(root: string, name: string, target: string): void {
   symlinkSync(target, join(root, name))
 }
 
-function launch(root: string, log: string, env: NodeJS.ProcessEnv = {}): Promise<number | null> {
+function launch(root: string, log: string, options: { recover?: boolean; stopAt?: string } = {}): Promise<number | null> {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [ENTRY, "launch"], { env: { ...process.env, MAKO_HOST_ROOT: root, TEST_LOG: log, ...env }, stdio: ["ignore", "ignore", "pipe"] })
+    const child = spawn(process.execPath, [ENTRY, "launch", ...(options.recover ? ["--recover"] : [])], { env: { ...process.env, MAKO_HOST_ROOT: root, TEST_LOG: log }, stdio: ["ignore", "ignore", "pipe"] })
+    child.stderr.on("data", (data: Buffer) => {
+      if (options.stopAt && data.toString().includes(options.stopAt)) child.kill("SIGTERM")
+    })
     child.on("exit", (code) => done(code))
   })
 }
 
 const starts = (log: string) => readFileSync(log, "utf8").trim().split("\n").map((line) => line.split(" ")[0])
+
+test("the launcher hands a crash to its supervisor, recovers without one and slows repeated restarts", async () => {
+  for (const [name, acts, recover] of [["service", ["fail"], false], ["fallback", ["fail"], true], ["loop", ["relaunch", "relaunch"], false]] as const) {
+    const root = join(folder, name)
+    point(root, "current", fakeBuild(root, "aaaa", { acts: [...acts] }))
+    const log = join(root, "log")
+    const start = performance.now()
+    assert.equal(await launch(root, log, { recover }), name === "service" ? 1 : 0)
+    assert.equal(starts(log).length, name === "service" ? 1 : acts.length + 1)
+    if (name !== "service") assert.ok(performance.now() - start >= 990, "the first backoff is one second")
+  }
+})
+
+test("a stop wins over both a restart request and a pending recovery", async () => {
+  for (const [act, stopAt] of [["stop", "ready to stop"], ["fail", "retrying"]] as const) {
+    const root = join(folder, act)
+    point(root, "current", fakeBuild(root, "aaaa", { acts: [act] }))
+    const log = join(root, "log")
+    assert.equal(await launch(root, log, { recover: true, stopAt }), 0)
+    assert.deepEqual(starts(log), ["aaaa"])
+  }
+})
+
+test("stop cancels a pending retry even while no host can answer it", async () => {
+  const root = join(folder, "cancel")
+  point(root, "current", fakeBuild(root, "aaaa", { acts: ["fail"] }))
+  const log = join(root, "log")
+  const env = { HOME: root, MAKO_HOST_ROOT: root, MAKO_DATA_ROOT: root, TMPDIR: ".", TEST_LOG: log }
+  const child = spawn(process.execPath, [ENTRY, "launch", "--recover"], { cwd: root, env, stdio: ["ignore", "ignore", "pipe"] })
+  const ended = new Promise((done) => child.on("exit", done))
+  for await (const message of child.stderr) {
+    if (String(message).includes("retrying")) {
+      execFileSync(process.execPath, [ENTRY, "stop"], { cwd: root, env })
+      break
+    }
+  }
+  assert.equal(await ended, 0)
+  assert.deepEqual(starts(log), ["aaaa"])
+  assert.equal(linked(root, "retry"), undefined)
+})
+
+test("only an absent socket lets update or stop tell setup that no host runs", () => {
+  const cwd = join(folder, "probe")
+  mkdirSync(cwd)
+  // A loop in the path makes a probe fail even as root. Keep the socket path short on macOS.
+  symlinkSync("loop", join(cwd, "loop"))
+  const run = (command: string, temp: string) => spawnSync(process.execPath, [ENTRY, command], {
+    cwd, env: { HOME: cwd, MAKO_DATA_ROOT: cwd, TMPDIR: temp }, stdio: "ignore",
+  }).status
+  assert.equal(run("update", "absent"), 2)
+  assert.equal(run("stop", "absent"), 0)
+  assert.equal(run("update", "loop"), 1)
+  assert.equal(run("stop", "loop"), 1)
+})
 
 test("the launcher starts the host again when it asks, and on the build an install swapped in", async () => {
   const root = join(folder, "launch-swap")
@@ -269,7 +338,7 @@ test("following a Mac: only the build it staged, never the release; a started bu
 })
 
 test("machine setup again lays the Mac's build beside a running host, which moves to it once idle; with none running it starts on it", () => {
-  const home = join(folder, "box")
+  const home = join(folder, "box with $spaces")
   const M = join(home, ".mako-host")
   // Builds already laid out (as an earlier install left them), so the install step only places them.
   const cli = { cli: true }
@@ -282,7 +351,10 @@ test("machine setup again lays the Mac's build beside a running host, which move
   // No systemd, cron or setsid of the machine's: the test's own, which change nothing.
   const tools = join(folder, "box-tools")
   mkdirSync(tools, { recursive: true })
-  for (const tool of ["systemctl", "loginctl", "crontab", "setsid"]) writeFileSync(join(tools, tool), tool === "setsid" ? "#!/bin/sh\nexec \"$@\"\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  const stub = (name: string, script: string) => writeFileSync(join(tools, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  for (const tool of ["systemctl", "loginctl", "crontab"]) stub(tool, "exit 1")
+  stub("setsid", `"$@" || echo rejected >>"$HOME/calls"`)
+  stub("sleep", `echo "$1" >>"$HOME/delays"`)
   const step = (...args: string[]) => execFileSync("sh", ["-s", "--", ...args], { input: MACHINE_SETUP_SCRIPT, env: { HOME: home, PATH: `${tools}:/usr/bin:/bin` }, encoding: "utf8" }).trim()
   const calls = () => (existsSync(join(home, "calls")) ? readFileSync(join(home, "calls"), "utf8").trim().split("\n") : [])
   const waitFor = (what: string) => {
@@ -306,6 +378,23 @@ test("machine setup again lays the Mac's build beside a running host, which move
   assert.equal(basename(linked(M, "staged")!), "bbbbbbbbbbbbbbbb", "the host moves to it itself, once idle")
   assert.match(readFileSync(join(M, "bin", "mako-host"), "utf8"), /set -- launch/, "the service runs the host through its launcher")
 
+  // A failed request, a failed update or an unconfirmed stop must not replace a running build.
+  for (const answer of ["unknown", JSON.stringify({ kind: "failed", why: "busy" })]) {
+    writeFileSync(join(home, "answer"), answer)
+    assert.throws(() => step("start"), { status: 3 })
+    assert.equal(linked(M, "current"), a)
+    assert.deepEqual(calls(), [])
+  }
+  writeFileSync(join(home, "busy"), "")
+  writeFileSync(join(home, "answer"), JSON.stringify({ kind: "unsupported", why: "old" }))
+  step("start")
+  waitFor("rejected")
+  assert.equal(linked(M, "current"), a)
+  assert.equal(basename(linked(M, "staged")!), "bbbbbbbbbbbbbbbb")
+  assert.deepEqual(calls(), ["stop", "rejected"])
+  rmSync(join(home, "busy"))
+  rmSync(join(home, "calls"))
+
   // A host from before the launcher: it quits once its turns end, through its own stop, and starts on the new build.
   writeFileSync(join(home, "answer"), JSON.stringify({ kind: "unsupported", why: "Mako there doesn't update itself." }))
   assert.equal(step("start"), 'MAKO-STARTED {"service":"process","linger":false,"update":"once-idle"}')
@@ -316,13 +405,30 @@ test("machine setup again lays the Mac's build beside a running host, which move
 
   // No host running: the new build is current at once, and started.
   rmSync(join(home, "calls"), { force: true })
-  rmSync(join(M, "host.pid"), { force: true })
+  stub("crontab", `if [ "$1" = -l ]; then echo "old # mako-host"; echo "# kept"; else cat >"$HOME/table"; fi`)
+  writeFileSync(join(home, "starting"), "")
   fakeBuild(M, "eeeeeeeeeeeeeeee", cli)
   step("install", "eeeeeeeeeeeeeeee", "24.23.0")
   writeFileSync(join(home, "answer"), "none")
-  assert.equal(step("start"), 'MAKO-STARTED {"service":"process","linger":false,"update":"restarted"}')
+  assert.equal(step("start"), 'MAKO-STARTED {"service":"process","linger":true,"update":"restarted"}')
+  assert.equal(readFileSync(join(home, "delays"), "utf8"), "0.25\n")
+  assert.equal(readFileSync(join(home, "table"), "utf8"), '# kept\n@reboot "$HOME/.mako-host/bin/mako-host" launch --recover >>"$HOME/.mako-host/host.log" 2>&1 # mako-host\n')
   waitFor("launch eeeeeeeeeeeeeeee")
   assert.equal(basename(linked(M, "current")!), "eeeeeeeeeeeeeeee")
   assert.equal(linked(M, "staged"), undefined)
   assert.equal(readlinkSync(join(home, ".local", "bin", "mako-host")), join(M, "bin", "mako-host"))
+  assert.deepEqual(calls(), ["launch eeeeeeeeeeeeeeee"])
+  assert.doesNotMatch(MACHINE_SETUP_SCRIPT, /host\.pid/)
+
+  stub("systemctl", `echo "$*" >>"$HOME/service"`)
+  stub("loginctl", "exit 0")
+  assert.equal(step("start"), 'MAKO-STARTED {"service":"systemd","linger":true,"update":"restarted"}')
+  const service = readFileSync(join(home, "service"), "utf8")
+  assert.match(service, /--user enable mako-host.service\n--user start mako-host.service/)
+  assert.doesNotMatch(service, /restart|stop/)
+  const unit = readFileSync(join(home, ".config/systemd/user/mako-host.service"), "utf8")
+  assert.match(unit, /ExecStart="%h\/\.mako-host\/bin\/mako-host"/)
+  for (const text of [unit, readFileSync("runtime/host/mako-host.service", "utf8")]) {
+    for (const line of ["KillMode=mixed", "Restart=on-failure", "RestartSec=5", "WantedBy=default.target"]) assert.ok(text.split("\n").includes(line))
+  }
 })

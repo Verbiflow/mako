@@ -8,8 +8,8 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { toast } from "sonner"
 import { z } from "zod"
-import type { LiveAction, LiveActionInput, LiveSnapshot } from "@/lib/types"
-import { CloudRecoveryError, HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import type { LiveAction, LiveActionInput, LiveSnapshot, PromptAttachment } from "@/lib/types"
+import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
 /**
@@ -38,7 +38,7 @@ Object.defineProperty(globalThis, "localStorage", {
     get length() {
       return Object.keys(kept()).length
     },
-    key: (index: number) => Object.keys(kept())[index] ?? null,
+    key: (index: number) => Object.keys(kept()).reverse()[index] ?? null,
     getItem: (key: string) => kept()[key] ?? null,
     setItem: (key: string, value: string) => writeFileSync(storage, JSON.stringify({ ...kept(), [key]: value })),
     removeItem: (key: string) => {
@@ -57,9 +57,9 @@ const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDo
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
 const { applyLiveSnapshot, checkCloudStatus } = await import("../src/state/live-recovery")
 const { cloudMovesStore } = await import("../src/state/cloud-moves")
-const { continueTurn, restorePendingMessages, sendTo, sendWaitingNow, steerTo } = await import("../src/state/acp-queue")
+const { continueTurn, discardWaiting, restorePendingMessages, sendTo, sendWaitingNow, steerTo } = await import("../src/state/acp-queue")
 const { cloudHold, releaseCloud } = await import("../src/state/cloud-recovery")
-const { pendingMessages, settleMessage } = await import("../src/state/message-outbox")
+const { beginDelivery, deliveryState, pendingMessages, saveMessage, settleMessage } = await import("../src/state/message-outbox")
 const { hostConnectionStore } = await import("../src/state/host-connection")
 const { promptDelivery } = await import("../src/state/prompt-delivery")
 installMockBridge()
@@ -336,6 +336,67 @@ if (!reloaded) {
     await sendWaitingNow(conversation, deferred)
     assert.deepEqual(host.took, [{ how: "prompt", id: deferred, text: "remember this" }])
     console.log("A hold stops the lane and keeps an earlier offline draft until explicitly sent")
+
+    // An older desk lost the first reply. Checking a snapshot with no receipt must never send it.
+    reset()
+    const [unknown, ready, last] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()] as const
+    const files = [{ name: "Pasted image 08:34 AM.png", mimeType: "image/png", path: "C:\\attachments\\abc-123-Pasted image 08:34 AM.png" }]
+    const now = Date.now()
+    const clock = mock.method(Date, "now", () => now)
+    for (const requestId of [unknown, ready, last])
+      saveMessage({ kind: "prompt", conversationId: conversation, requestId, text: requestId, attachments: requestId === last ? [] : files })
+    clock.mock.restore()
+    assert.deepEqual(outbox(), [unknown, ready, last])
+    assert.ok(await beginDelivery(unknown))
+    await restorePendingMessages()
+    await sendWaitingNow(conversation, unknown)
+    assert.equal(host.asked, 0)
+    assert.deepEqual([unknown, ready, last].map(deliveryState), ["checking", "ready", "ready"])
+    host.refusals.push(new AdmissionRefusedError("Attach the file again"))
+    assert.ok(discardWaiting(conversation, unknown))
+    await until(() => deliveryState(ready) === "refused")
+    await restorePendingMessages()
+    assert.equal(host.asked, 1, "a definite rejection keeps the restored file for explicit retry")
+    assert.deepEqual(outbox(), [ready, last])
+    await sendWaitingNow(conversation, ready)
+    assert.deepEqual(host.took.map(item => item.id), [ready, last])
+    assert.deepEqual(outbox(), [])
+
+    reset()
+    const large = crypto.randomUUID()
+    let interrupted = true
+    const transfer = mock.method(bridge, "preparePromptFiles", async () => {
+      assert.equal(deliveryState(large), "ready")
+      if (interrupted) throw new RuntimeDisconnectedError(true)
+      return files
+    })
+    await sendTo(conversation, "large", [{ ...files[0]!, size: 1024 * 1024 }], large)
+    assert.equal(host.asked, 0)
+    assert.equal(deliveryState(large), "ready")
+    interrupted = false
+    await sendWaitingNow(conversation, large)
+    assert.equal(transfer.mock.callCount(), 2)
+    transfer.mock.restore()
+    const cancelled = crypto.randomUUID()
+    const began = Promise.withResolvers<string>()
+    const finished = Promise.withResolvers<string>()
+    const blocked = mock.method(bridge, "preparePromptFiles", async (_id: string, _files: PromptAttachment[], attempt: string) => {
+      began.resolve(attempt)
+      await finished.promise
+      throw new Error("Cancelled")
+    })
+    const stop = mock.method(bridge, "cancelPromptFiles", async (attempt: string) => finished.resolve(attempt))
+    const pendingFile = sendTo(conversation, "cancelled", [{ ...files[0]!, size: 1024 * 1024 }], cancelled)
+    const attempt = await began.promise
+    assert.ok(discardWaiting(conversation, cancelled))
+    assert.equal(stop.mock.callCount(), 1)
+    assert.equal(await finished.promise, attempt)
+    await pendingFile
+    stop.mock.restore()
+    blocked.mock.restore()
+    assert.deepEqual(host.took.map(row => row.id), [large])
+    assert.deepEqual(outbox(), [])
+    console.log("Durable outbox: interrupted uploads resume before admission and removal cancels the exact attempt")
 
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
     reset()

@@ -11,14 +11,17 @@ import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
 import { typedRepository } from "../src/web-client/account"
-import { Gateway, GatewayError } from "../src/web-client/gateway"
+import { applyPreferenceWrites, PreferenceWritesSchema, type PreferencesAnswer } from "@mako/protocol/preferences"
+import { WebPreferences, webPreference, webPreferencesStore } from "../src/web-client/account-preferences"
+import { WebClient } from "../src/web-client/client"
+import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../src/web-client/gateway"
 import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
-import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, startable } from "../src/web-client/places"
+import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable } from "../src/web-client/places"
 import { placeLine } from "@mako/host/contracts/run-places"
-import { withInstead, type OfferedHarness } from "../src/web-client/start"
+import { startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -46,7 +49,8 @@ import { presenceThreadStatus } from "../src/lib/thread-fold"
 import { acpStore } from "../src/state/acp-state"
 import { readingLive, receivingLive } from "../src/state/live-door"
 import { failAroundTheDoor } from "./live-door-watch"
-import { applyLiveSnapshot, listLive } from "../src/state/live-recovery"
+import { threadFolderKey, threadBelongsToWorkspace } from "../src/lib/thread-folders"
+import { applyLiveSnapshot, hydrateLiveSummaries, listLive } from "../src/state/live-recovery"
 import type { ToolCall } from "../src/extend/slots"
 import { diagnose, diagnosisText, lastSeen, type ReachInput } from "../src/web-client/diagnosis"
 import { longestWaitingFirst, type WebFinAsk } from "../src/web-client/inbox"
@@ -580,7 +584,7 @@ test("a row swiped left opens on Archive past 42% of it, and archives past the f
 })
 
 /** A page's `localStorage`, for the drafts a composer keeps. */
-function withStorage<T>(run: (storage: Map<string, string>) => T): T {
+async function withStorage(run: (storage: Map<string, string>) => void | Promise<void>): Promise<void> {
   const storage = new Map<string, string>()
   const held = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
   Object.defineProperty(globalThis, "localStorage", {
@@ -588,16 +592,160 @@ function withStorage<T>(run: (storage: Map<string, string>) => T): T {
     value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
   })
   try {
-    return run(storage)
+    await run(storage)
   } finally {
     if (held) Object.defineProperty(globalThis, "localStorage", held)
     else Reflect.deleteProperty(globalThis, "localStorage")
   }
 }
 
-test("a list painted from this browser's last one answers for what it shows until the gateway's is followed, so a Thread opened by a reload is read at once", () => {
+test("a phone recovers unsent edits, keeps newer events over delayed reads, and refetches a gap once", () => withStorage(async (storage) => {
+  let state: PreferencesAnswer = { revision: 0, preferences: {} }
+  let online = false
+  let reads = 0
+  let writes = 0
+  const delayed = Promise.withResolvers<void>()
+  const reading = Promise.withResolvers<void>()
+  const account: Pick<Gateway, "rest"> = {
+    async rest(method, _path, body) {
+      if (!online) throw new Error("offline")
+      if (method === "PATCH") {
+        writes++
+        const { preferences } = applyPreferenceWrites(state.preferences, PreferenceWritesSchema.parse(body).preferences, Date.now())
+        state = { preferences, revision: state.revision + 1 }
+      } else if (++reads === 1) {
+        const before = state
+        reading.resolve()
+        await delayed.promise
+        return before
+      }
+      return state
+    },
+  }
+  const first = new WebPreferences(account, "ana")
+  await first.set("theme", "dark")
+  first.stop()
+  const phone = new WebPreferences(account, "ana")
+  assert.equal(webPreference("theme"), "dark")
+  online = true
+  await phone.sync()
+  assert.equal(writes, 1)
+  const pending = phone.sync()
+  await reading.promise
+  state = { revision: 2, preferences: { theme: { op: "desk", at: Date.now() + 1, value: "light" } } }
+  phone.heard(state)
+  delayed.resolve()
+  await pending
+  assert.equal(webPreference("theme"), "light")
+  state = { revision: 42, preferences: { theme: { op: "another", at: Date.now() + 2, value: null } } }
+  for (let revision = 4; revision <= 42; revision++) phone.heard({ revision, preferences: {} })
+  await phone.sync()
+  assert.equal(reads, 2)
+  assert.equal(writes, 1)
+  assert.equal(webPreference("theme"), undefined)
+  assert.ok(webPreferencesStore.get().held.has("theme"))
+  await phone.set("models.defaults", {})
+  assert.deepEqual(webPreference("models.defaults"), {}, "resetting the last choice has an explicit value for a desk")
+  const closing = phone.set("theme", "dark")
+  phone.stop()
+  const other = new WebPreferences(account, "ben")
+  await closing
+  phone.heard({ revision: 43, preferences: { theme: { op: "old", at: 1, value: "light" } } })
+  assert.equal(webPreference("theme"), undefined)
+  assert.equal(webPreferencesStore.get().read, false)
+  assert.equal(writes, 2, "the queued edit stays with its original account")
+  other.stop()
+  storage.set("mako:web:start", JSON.stringify({ place: "legacy" }))
+  rememberStart("ana", "here", { project: "demo", harness: "example", model: "small" })
+  assert.equal(readStartMemory("ana").loadouts.here?.model, "small")
+  assert.deepEqual(readStartMemory("ben"), { loadouts: {} })
+}))
+
+test("a fresh page reads no account cache until its one connection confirms the browser", (t) => withStorage(async (storage) => {
+  const account = { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] }
+  storage.set("mako:web:who", JSON.stringify({ account, deviceId: uuid(1) }))
+  storage.set("mako:web:theme", "dark")
+  const previous = `mako:web:preferences:${account.id}`
+  const edits = JSON.stringify({ held: {}, unsent: { theme: { value: "dark", at: 1, op: uuid(5) } } })
+  storage.set(previous, edits)
+  const reads = t.mock.method(localStorage, "getItem")
+  const follow = t.mock.method(AccountList.prototype, "start", () => {})
+  Object.assign(globalThis, { window: new EventTarget(), document: new EventTarget() })
+  try {
+    for (const failure of [new SignedOutError(), new Error("offline"), undefined]) {
+      const pending = Promise.withResolvers<WebConnection>()
+      const connect = t.mock.fn(() => pending.promise)
+      const opening = WebClient.start({ origin: "https://example.test", base: "/", connect, signOut: async () => {}, signInUrl: () => "/" })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.equal(reads.mock.callCount(), 0)
+      assert.equal(follow.mock.callCount(), 0)
+      if (failure) {
+        pending.reject(failure)
+        await assert.rejects(opening, failure)
+        assert.equal(reads.mock.callCount(), 0)
+        continue
+      }
+      const next = { ...account, id: uuid(4) }
+      pending.resolve({ token: "t", expiresAt: Date.now() + 600_000, account: next, deviceId: uuid(3) })
+      const client = await opening
+      try {
+        assert.equal(client.account.id, next.id)
+        assert.equal(follow.mock.callCount(), 1)
+        assert.ok(reads.mock.calls.every(({ arguments: [key] }) => key.endsWith(next.id)))
+        assert.equal(webPreferencesStore.get().values.theme, undefined)
+        await client.gateway.connection()
+        assert.equal(connect.mock.callCount(), 1)
+        t.mock.method(client.gateway, "rest", async () => { throw new Error("offline") })
+        await client.preferences.set("theme", "light")
+        assert.equal(webPreferencesStore.get().values.theme, "light")
+        assert.ok(storage.has(`mako:web:preferences:${next.id}`))
+        assert.equal(storage.get(previous), edits)
+      } finally {
+        client.stop()
+      }
+    }
+  } finally {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "document")
+  }
+}))
+
+test("a refused write cannot retry under another account or enrollment", async () => {
+  const real = globalThis.fetch
+  let writes = 0
+  globalThis.fetch = async () => {
+    writes++
+    return new Response("{}", { status: 401 })
+  }
+  try {
+    const account = { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] }
+    for (const changeAccount of [true, false]) {
+      let renewed = false
+      const gateway = new Gateway({
+        origin: "https://example.test",
+        connect: async () => {
+          const deviceId = renewed && !changeAccount ? uuid(3) : uuid(1)
+          const id = renewed && changeAccount ? uuid(4) : uuid(2)
+          renewed = true
+          return { token: "t", expiresAt: Date.now() + 600_000, deviceId, account: { ...account, id } }
+        },
+      })
+      try {
+        await assert.rejects(gateway.rest("PATCH", "/v1/preferences", {}), SignedOutError)
+        await assert.rejects(gateway.connection(), SignedOutError)
+      } finally {
+        gateway.close()
+      }
+    }
+    assert.equal(writes, 2)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a list painted from this browser's last one answers for what it shows until the gateway's is followed, so a Thread opened by a reload is read at once", async () => {
   const before = accountListStore.get()
-  withStorage((storage) => {
+  await withStorage((storage) => {
     const shown = row(40, { runsOn: { kind: "device", deviceId: STUDIO } })
     storage.set("mako:web:list:ana", JSON.stringify({ at: Date.parse(at(0)), listings: { sessions: [shown], seq: 7, quiet: [{ deviceId: STUDIO, since: at(-5) }] }, devices: [...devices.values()] }))
     try {
@@ -614,8 +762,8 @@ test("a list painted from this browser's last one answers for what it shows unti
   })
 })
 
-test("a draft is kept by place and by account, and outlives the composer until its message is confirmed sent", () => {
-  withStorage((storage) => {
+test("a draft is kept by place and by account, and outlives the composer until its message is confirmed sent", async () => {
+  await withStorage((storage) => {
     const here = threadDraftKey("ana", "c1")
     const elsewhere = threadDraftKey("ana", "c2")
     writeDraft(here, "Half a thought about")
@@ -1605,6 +1753,47 @@ const catalog: SessionModel[] = [
   { id: "sonnet", label: "Sonnet 5", options: [effortOption(["low", "medium", "high"])] },
   { id: "haiku", label: "Haiku 4.5", options: [] },
 ]
+test("a new Session uses the saved model and effort over a local recent, while a draft pick survives a handoff", () => {
+  const place = { harness: "example", available: true, pending: false, models: catalog, defaultModel: "haiku" }
+  const saved = { source: "saved" as const, settings: { model: "opus", options: { effort: "high" } } }
+  assert.deepEqual(startTuning(place, saved, undefined, "sonnet").settings, saved.settings)
+  assert.deepEqual(startTuning(place, saved, "sonnet", undefined).settings, { model: "sonnet" })
+  assert.equal(startTuning(place, undefined, undefined, "old").settings.model, "haiku")
+  const away = { ...place, models: catalog.slice(1) }
+  assert.equal(startTuning(away, saved, undefined, undefined).issues[0]?.kind, "model")
+  assert.equal(startTuning(away, undefined, "opus", undefined).issues[0]?.kind, "model")
+  assert.deepEqual(startTuning(away, saved, "haiku", undefined).issues, [])
+})
+
+const StartOptionsSchema = z.object({ tuning: z.unknown() })
+
+test("the model and reasoning on a new Session reach both hosts through live-start", async t => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const requests = t.mock.method(gateway, "rest", async () => undefined)
+  const launches: unknown[] = []
+  t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
+    if (operation.op === "host.live-start") {
+      const args = MacCallArgsSchema.parse(operation.input.decode()).args
+      launches.push(StartOptionsSchema.parse(args[2]?.value).tuning)
+    } else assert.equal(operation.op, "host.boot")
+    const answer = operation.op === "host.boot" ? { activeTabId: "a", tabs: [{ id: "a", session: { meta: { cwd: "/demo" } } }] } : { threadId: "demo" }
+    return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue(answer)!) }
+  })
+  try {
+    const settings = { model: "opus", options: { effort: "high" } }
+    const offered = { harness: "example", available: true, pending: false, models: catalog }
+    const tuning = startTuning(offered, { source: "saved", settings }, undefined, "haiku").settings
+    const start = { harness: offered.harness, tuning, mode: undefined, message: { text: "Hello", attachments: [] } }
+    await startOnDevice(gateway, uuid(1), STUDIO, { ...start, folder: "/demo" })
+    assert.equal(requests.mock.callCount(), 0, "a paired device needs no hosted resource")
+    await startInCloud(gateway, uuid(1), { ...start, repository: typedRepository("example/demo")! }, () => undefined)
+    assert.equal(requests.mock.callCount(), 1, "only the hosted start asks for a machine")
+    assert.deepEqual(launches, [settings, settings])
+  } finally {
+    gateway.close()
+  }
+})
+
 /** What the chip and sheet read when `model` is chosen at `effort`, as `useComposerSettings` resolves it. */
 function reading(model: SessionModel | undefined, effort?: string, models: readonly SessionModel[] = catalog): SettingsReading {
   return {
@@ -1738,10 +1927,31 @@ test("what a Mac's rail shows of a row reaches the desk's rail: its project and 
   assert.equal(quiet.rail?.background, undefined, "nothing on a quiet device is shown at work")
 })
 
+test("a single open Session takes its owner's project when an older listing only gave its checkout", () => {
+  const folder = "/Users/someone/.mako/worktrees/suite-1234/retry"
+  const project = "/Users/someone/suite"
+  const entry = row(63, { thread: uuid(630), runsOn: { kind: "device", deviceId: STUDIO }, folder })
+  const list = { rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map() }
+  const [old] = listedSummaries(list)
+  listLive([old!])
+  const presence = () => selectAcpPresence(acpStore.get()).find((each) => each.key === "c63")!
+  assert.equal(threadFolderKey(presence()), folder, "without an owner's project, never guess from a worktree name")
+  applyLiveSnapshot({ ...old!, session: { ...old!.session, connection: "connected", status: "running" }, revision: 2, base: null, permissions: [], requests: [], blocks: [] })
+  const corrected = listedSummaries({ ...list, rows: [{ ...entry, project: { folder: project }, worktree: { branch: "fix/retry" } }] })
+  hydrateLiveSummaries(corrected)
+  const live = presence()
+  assert.deepEqual([live.cwd, live.workspace, live.worktreeBranch, live.status], [folder, project, "fix/retry", "running"])
+  assert.equal(threadFolderKey(live, () => "D:/unrelated"), project, "a local mapping cannot reinterpret a remote project")
+  assert.equal(threadBelongsToWorkspace(live, project), true)
+  assert.equal(threadBelongsToWorkspace(live, "/home/someone/suite"), false)
+  hydrateLiveSummaries(corrected, true)
+  assert.equal(threadFolderKey(presence()), project, "a reconnect keeps the owner's project")
+})
+
 test("a browser reads a Mac's copy as a Mac's window does: its newest page from the account at once, earlier pages as it scrolls, and a message sent waits in the account", async () => {
   const mac = uuid(901)
   const session = uuid(31)
-  const listed = row(31, { session, conversation: "c31", harness: "codex", nativeId: "s-31", runsOn: { kind: "device", deviceId: mac } })
+  const listed = row(31, { session, conversation: "c31", harness: "codex", nativeId: "s-31", runsOn: { kind: "device", deviceId: mac }, folder: "/Users/someone/.mako/worktrees/suite-1234/retry", project: { folder: "/Users/someone/suite" }, worktree: { branch: "fix/retry" } })
   // A copy as a Mac's `ReadingCopies` writes it, cut at byte offsets that fall inside lines, some chunks zstd and some plain.
   const entries = Array.from({ length: 260 }, (_, n) => ({ id: `e-${n}`, type: "text" as const, text: `Answer ${n}: ${"the retry schema ".repeat(n % 7 + 1)}` }))
   const header = { copy: 1, harness: "codex", nativeId: "s-31", title: "Retry the webhooks", cwd: "/Users/ana/api", translator: "t-1", total: entries.length, stamp: "n:7", at: Date.parse(at(-20)) }
@@ -1791,8 +2001,9 @@ test("a browser reads a Mac's copy as a Mac's window does: its newest page from 
     return JsonSchema.parse(JSON.parse(data))
   }
   try {
-    const snapshot = z.object({ copy: z.object({ at: z.number() }), elsewhere: z.string(), session: z.object({ connection: z.string(), title: z.string() }), base: z.object({ start: z.number(), total: z.number(), entries: z.array(z.object({ id: z.string() })) }), history: z.object({ token: z.string(), before: z.object({ blocks: z.number(), base: z.number() }).nullable() }), requests: z.array(z.object({ id: z.string(), status: z.string() })) })
+    const snapshot = z.object({ copy: z.object({ at: z.number() }), elsewhere: z.string(), rail: z.object({ project: z.unknown(), worktree: z.unknown() }), session: z.object({ cwd: z.string(), connection: z.string(), title: z.string() }), base: z.object({ start: z.number(), total: z.number(), entries: z.array(z.object({ id: z.string() })) }), history: z.object({ token: z.string(), before: z.object({ blocks: z.number(), base: z.number() }).nullable() }), requests: z.array(z.object({ id: z.string(), status: z.string() })) })
     const opened = snapshot.parse(await copies.call(listed, "mako:live-snapshot", ["c31"]))
+    assert.deepEqual([opened.session.cwd, opened.rail.project, opened.rail.worktree], [listed.folder, listed.project, listed.worktree])
     assert.deepEqual([opened.copy.at, opened.elsewhere, opened.session.connection, opened.session.title], [header.at, "Studio", "hibernated", "Retry the webhooks"], "the Mac's copy, said as its, from when it was written")
     assert.equal(opened.base.total, 260)
     assert.equal(opened.base.entries.at(-1)?.id, "e-259", "it opens at the newest entry")

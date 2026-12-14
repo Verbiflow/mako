@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import {
   chosenBuild,
   dropLink,
@@ -27,6 +28,9 @@ import {
 
 /** A host started this many times on trial without proving itself goes back to the build before it. */
 const TRIAL_STARTS = 2
+// A fresh burst starts after a stable run. Give a broken fallback five retries, then leave it stopped.
+const STABLE_MS = 30_000
+const RETRIES = [0, 1, 2, 4, 8, 16]
 
 function log(message: string): void {
   process.stderr.write(`[mako-host launch] ${new Date().toISOString()} ${message}\n`)
@@ -51,18 +55,20 @@ function rollBack(root: string, previous: string, why: string): void {
   dropTrial(root)
 }
 
-export async function launchHost(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function launchHost(env: NodeJS.ProcessEnv = process.env, recover = false): Promise<number> {
   const root = env[HOST_ROOT_ENV]
   if (!root) {
     log(`${HOST_ROOT_ENV} names no layout to run the host from`)
     return 64
   }
   const image = env[HOST_IMAGE_BUILD_ENV] || undefined
-  let stopping: NodeJS.Signals | undefined
+  dropLink(root, "retry")
+  const stop = new AbortController()
+  let retries = 0
   let child: ReturnType<typeof spawn> | undefined
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     process.on(signal, () => {
-      stopping = signal
+      stop.abort()
       child?.kill(signal)
     })
   }
@@ -89,6 +95,7 @@ export async function launchHost(env: NodeJS.ProcessEnv = process.env): Promise<
     const entry = join(build, "packages/host/dist/mako-host.js")
     const node = nodeFor(root, build)
     log(`starting ${build} on ${node}${trial ? ` (on trial, start ${trial.attempts})` : ""}`)
+    const since = performance.now()
     const started = spawn(node, [...entryFlags(entry), entry], { stdio: "inherit", env: { ...env, [HOST_LAUNCHER_ENV]: "1" } })
     child = started
     const ended = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
@@ -99,16 +106,29 @@ export async function launchHost(env: NodeJS.ProcessEnv = process.env): Promise<
       started.on("exit", (code, signal) => resolve({ code, signal }))
     })
     child = undefined
-    if (stopping) return ended.code ?? 0
-    if (ended.code === HOST_RELAUNCH_CODE) continue
-    // Swapped in by the host that just left: started on it now.
+    if (stop.signal.aborted) return 0
     const next = chosenBuild(root, image)
-    if (ended.code === 0 && next && next !== build) continue
-    const unproven = readTrial(root)
-    if (unproven && unproven.build === build) {
-      rollBack(root, unproven.previous, `${build} ended (${ended.signal ?? `code ${ended.code}`}) before it came up`)
-      continue
+    if (performance.now() - since >= STABLE_MS || next !== build) retries = 0
+    if (ended.code !== HOST_RELAUNCH_CODE) {
+      if (ended.code === 0 && next && next !== build) continue
+      const unproven = readTrial(root)
+      if (unproven && unproven.build === build) {
+        rollBack(root, unproven.previous, `${build} ended (${ended.signal ?? `code ${ended.code}`}) before it came up`)
+        continue
+      }
+      // systemd and the container have their own restart policies. Only the SSH fallback runs unsupervised.
+      if (!recover || ended.code === 0) return ended.code ?? 1
+      // Only a requested restart gets an immediate first attempt.
+      if (!retries) retries = 1
     }
-    return ended.code ?? 1
+    const seconds = RETRIES[retries++]
+    if (seconds === undefined) return ended.code ?? 1
+    if (!seconds) continue
+    pointLink(root, "retry", build)
+    log(`host ended (${ended.signal ?? ended.code}), retrying in ${seconds}s`)
+    await delay(seconds * 1_000, undefined, { signal: stop.signal }).catch((error) => {
+      if (!stop.signal.aborted) throw error
+    })
+    if (!dropLink(root, "retry") || stop.signal.aborted) return 0
   }
 }

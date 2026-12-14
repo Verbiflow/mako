@@ -101,7 +101,7 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeEnrolled?: Promise<void>; finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>; tree?: boolean } = {}) {
+async function fakeCloud({ runtimeEnrolled, finLimits, tree = true, withdrawal }: { withdrawal?: () => Promise<number>; runtimeEnrolled?: Promise<void>; finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>; tree?: boolean } = {}) {
   const codes = new Map<string, { challenge: string; device: Pick<CloudDevice, "name" | "platform" | "appVersion"> }>()
   const devices = new Map<string, FakeDevice>()
   /** Every live socket: whose device, and whether it's the account's connection or the device's runtime's link. */
@@ -251,6 +251,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
       browsers.splice(at, 1)
       return send(204, "")
     }
+    if (withdrawal && request.method === "DELETE" && url.pathname === `/v1/accounts/${account.id}/sign-ins/claude/accounts/work`)
+      return send(await withdrawal(), "")
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, JSON.stringify({ signIns: [], kept: [] }))
     // Who the account's cloud commits are authored as, answered as the gateway answers it, with no token saved.
     if (url.pathname === `/v1/accounts/${account.id}/github-authorship`) {
@@ -1983,6 +1985,29 @@ test("another device removed from the account loses its direct connections to th
   stays.socket.close()
 })
 
+test("a late 401 never retries another enrollment’s sign-in withdrawal", async () => {
+  const entered = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<number>()
+  let sent = 0
+  const cloud = await fakeCloud({ withdrawal: async () => {
+    sent++
+    entered.resolve()
+    return answer.promise
+  } })
+  const mac = await signedIn(cloud)
+  const original = mac.accounts.signInEnrollment()
+  const removal = assert.rejects(mac.accounts.removeAccountSignIn("claude", "work"))
+  await entered.promise
+  await mac.accounts.signOut()
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1) ?? "")
+  await mac.until(connected, "re-enrolled")
+  assert.notEqual(mac.accounts.signInEnrollment(), original)
+  answer.resolve(401)
+  await removal
+  assert.equal(sent, 1)
+})
+
 test("a grant or a revoke while signed in reads the sign-ins again, with nothing else asking", async () => {
   const cloud = await fakeCloud()
   cloud.account.entitlements = []
@@ -2141,15 +2166,43 @@ test("cloud Fin refresh is single-flight and publishes on completion", async () 
 })
 
 
+test("replayed Fin changes share one follow-up read and publish only the new answer", async () => {
+  const pending = Promise.withResolvers<CloudFinStatus>()
+  const status: CloudFinStatus = { at: Date.now(), day: new Date().toISOString().slice(0, 10), unavailable: "usage", runningSandboxes: 0, reservedTodayCents: 0, revision: 20 }
+  let reads = 0
+  const cloud = await fakeCloud({ finLimits: () => ++reads === 1 ? pending.promise : status })
+  let pushes = 0
+  const mac = await signedIn(cloud, { onFinLimitsChanged: () => { pushes += 1 } })
+  const first = mac.accounts.cloudFinLimits()
+  await waitFor(() => reads === 1, "initial Fin read")
+  const before = pushes
+  for (let revision = 1; revision <= 20; revision += 1) {
+    mac.accounts.heardFinLimits(revision)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  mac.accounts.heardFinLimits()
+  const next = mac.accounts.cloudFinLimits()
+  pending.resolve({ ...status, revision: 0 })
+  assert.equal(await first, null)
+  assert.deepEqual(await next, status)
+  assert.equal(reads, 2)
+  assert.equal(pushes, before + 1)
+  assert.deepEqual(mac.accounts.heldCloudFinLimits(), status)
+})
+
 test("a late cloud Fin refresh after sign-out cannot restore the old account's limits", async () => {
   const pending = Promise.withResolvers<CloudFinStatus | null>()
   const cloud = await fakeCloud({ finLimits: () => pending.promise })
   const mac = await signedIn(cloud)
   const reading = mac.accounts.cloudFinLimits()
   await waitFor(() => cloud.calls.some((call) => call === "GET /v1/cloud/fins"), "the old account's request started")
+  mac.accounts.heardFinLimits(1)
+  const followUp = mac.accounts.cloudFinLimits()
   await mac.accounts.signOut()
   pending.resolve({ at: Date.now(), day: new Date().toISOString().slice(0, 10), unavailable: "policy", runningSandboxes: 0, reservedTodayCents: 0 })
   assert.equal(await reading, null)
+  assert.equal(await followUp, null)
+  assert.equal(cloud.calls.filter((call) => call === "GET /v1/cloud/fins").length, 1)
   assert.equal(mac.accounts.heldCloudFinLimits(), undefined)
 })
 

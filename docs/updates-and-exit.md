@@ -47,9 +47,10 @@ steering and device follow whenever the app is closed):
 - **The Dock icon** goes with the last window and comes back with the next. A Dock icon with no window reads as an
   app still open, which is just what Quit said it wasn't; menu bar apps hide theirs the same way, and the menu bar
   item is where Mako went. Launching Mako again, or Open Mako, brings a window and the Dock icon back.
-- **Leaving with no window**: when the host stops answering while only the menu bar is open (an automatic install,
-  a quit or restart asked from elsewhere), the desktop leaves too, relaunching for a restart, so an install never
-  waits on it; a system quit (logging out) quits without asking.
+- **Leaving with no window**. The menu bar follows an orderly host shutdown, relaunching for a restart. The last
+  lifecycle reply includes cancellations. A missed read while the desktop connection is still open leaves the
+  desktop running. If the connection breaks and the lifecycle read fails, the menu bar can bring back the
+  default host. A pending quit, restart or install takes precedence. A system quit (logging out) quits without asking.
 
 `scripts/prove-menu-bar.ts` runs it on a packaged scratch app: two turns at work, Quit to the menu bar, Quit Mako
 Completely, and the next start continuing both. `MAKO_MENU_BAR_PROOF` names a file whose `open` or `open-alt` opens
@@ -58,6 +59,23 @@ the pointer.
 
 Windows keeps its own behaviour: closing the last window closes the client and the host stays. A desktop started
 with `--background` (the packaged tests, `test-packaged-startup.mjs`) has no menu bar item, and Quit ends it as before.
+
+### Recovering the desktop host
+
+On Windows the installed app starts hidden at sign-in unless disabled in Startup apps (see [Windows](windows.md)).
+On macOS the desktop can open through the person's Login Items. Mako does not register the desktop there.
+A running desktop can recover its host. After the desktop itself exits, the next launch attaches to the existing
+host or starts one if absent. The independent sync service does not provide a desktop connection.
+
+Windows on the same desktop share an overlapping host launch and key exchange. Each window then opens its own
+event stream. The first attempt follows a drop by 500 ms. Repeated failed starts and hosts that answer and then
+immediately die back off from 2 seconds to 30 seconds. After 30 seconds connected, the next drop again gets the
+fast first attempt. **Try now** joins a pending launch or starts the next attempt immediately. The menu bar uses
+the same retry policy with no windows open. Development and named profiles can stop when idle. The separate
+agent views app never starts a host.
+
+`npm run test:window-boot` includes an eight-window crash benchmark with a simulated clock. The desktop channel
+test exercises interrupted and orderly closes over a socket. Neither test changes system login settings.
 
 Settings > Updates and the command palette share the same state actions.
 Local builds use an explicitly selected trusted checkout and a private copy with

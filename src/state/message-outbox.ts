@@ -32,6 +32,7 @@ export function durableAttachments(attachments: z.infer<typeof PromptAttachmentS
 }
 
 const known = new Set<string>()
+let lastCreatedAt = 0
 
 // One storage entry per command: simultaneous tabs cannot overwrite each other's
 // pending messages by saving competing copies of one array. Origins isolate web
@@ -64,7 +65,9 @@ export function saveMessage(command: OutboxCommand): void {
     return
   }
   if (!globalThis.localStorage) throw new Error("Message storage is unavailable. Your draft has not been sent.")
-  globalThis.localStorage.setItem(key, JSON.stringify({ version: 1, createdAt: Date.now(), delivery: "ready", command: CommandSchema.parse(command) }))
+  // Storage enumerates keys in arbitrary order, even when the desk queued several messages in one tick.
+  lastCreatedAt = Math.max(Date.now(), lastCreatedAt + 1)
+  globalThis.localStorage.setItem(key, JSON.stringify({ version: 1, createdAt: lastCreatedAt, delivery: "ready", command: CommandSchema.parse(command) }))
   known.add(commandId(command))
 }
 /** A crash after handing a message to the bridge is indistinguishable from a lost reply. Write the fence

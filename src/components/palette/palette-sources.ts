@@ -10,7 +10,10 @@ import { PROJECT_SETTINGS_COMMAND } from "@/desk/project-commands"
 import { actions, useSession } from "@/state/session"
 import { modelKey, noteModelUse, usePrefs } from "@/state/prefs"
 import { threads, threadsStore, threadStatus, useThreads } from "@/state/threads"
-import { archivedThread, useThreadArchives } from "@/state/thread-lifecycle"
+import { useRailAcp } from "@/state/acp-state"
+import { selectAcpPresence, type AcpPresence } from "@/state/acp-presence"
+import { threadTitle, useThreadTitleLookup } from "@/state/thread-titles"
+import { archivedLive, archivedThread, useThreadArchives } from "@/state/thread-lifecycle"
 import { recentProjects } from "@/state/open-project"
 import { useRailRanks } from "@/state/rail-ranks"
 import { useChatFolders } from "@/state/chat-folders"
@@ -19,7 +22,7 @@ import { settingsItems, type SettingsEntry } from "@/components/palette/settings
 import { useAutomations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { inboxModel, openInboxItem, useInbox, sameItems, type InboxAsk } from "@/state/inbox"
-import { windowRoutesStore } from "@/state/window-routes"
+import { openConversation, windowRoutesStore } from "@/state/window-routes"
 import { currentThreadTabs } from "@/state/thread-sessions"
 import { openInPane } from "@/state/session-panes"
 import { desktop } from "@/state/desktop"
@@ -155,34 +158,37 @@ function openBeside(ref: ThreadRef): void {
   void threads.view(ref)
 }
 
-const rowCache = new WeakMap<ThreadRef, { archived: boolean; apexTitle: string | undefined; item: PaletteItem }>()
+const rowCache = new WeakMap<ThreadRef, { archived: boolean; named: string | undefined; apexTitle: string | undefined; item: PaletteItem }>()
 
 /**
  * The catalog's Threads, one row a Thread (its newest Session stands for it), and its Fins, each under its Apex.
  * Archived Threads are found by a query, saying so, and never offered with nothing typed. A row's status is read
  * only for the newest 60, which are what the Recent list can show.
  */
-export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<string>): PaletteItem[] {
+export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<string>, name = threadTitle, live: readonly AcpPresence[] = []): PaletteItem[] {
   const newest = new Map<string, ThreadRef>()
-  const titles = new Map<string, string>()
   for (const ref of refs) {
     const key = ref.threadId ?? ref.path
-    if (ref.threadId && ref.title && listedAsThread(ref)) titles.set(ref.threadId, ref.title)
     const held = newest.get(key)
     if (!held || (ref.updatedAt ?? "") > (held.updatedAt ?? "")) newest.set(key, ref)
+  }
+  const parentTitle = (thread: string) => {
+    const ref = newest.get(thread)
+    return ref && listedAsThread(ref) ? name(thread, ref.path) ?? ref.title : name(thread)
   }
   const shown = [...newest.values()].filter((ref) => ref.nativeAgent?.kind !== "internal-review" && !ref.childOf)
   shown.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
   const state = threadsStore.get()
-  return shown.map((ref, index) => {
+  const items = shown.map((ref, index): PaletteItem => {
     const fin = ref.parent !== undefined
-    const apexTitle = fin ? titles.get(ref.parent?.thread ?? "") : undefined
+    const apexTitle = ref.parent ? parentTitle(ref.parent.thread) : undefined
     const archived = archivedThread(ref, archives)
     const held = rowCache.get(ref)
     let item: PaletteItem
-    if (held && held.archived === archived && held.apexTitle === apexTitle) item = held.item
+    const named = name(ref.threadId, ref.path)
+    if (held && held.archived === archived && held.apexTitle === apexTitle && held.named === named) item = held.item
     else {
-      const title = threadName(undefined, ref, harnessLabel)
+      const title = named ?? threadName(undefined, ref, harnessLabel)
       const project = ref.workspace ?? ref.cwd
       const projectName = project ? workspaceName(project) : undefined
       const agent = harnessLabel(ref.harness)
@@ -200,7 +206,7 @@ export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<s
         alternate: { label: "Open beside", run: () => openBeside(ref) },
         run: () => void threads.view(ref),
       }
-      rowCache.set(ref, { archived, apexTitle, item })
+      rowCache.set(ref, { archived, named, apexTitle, item })
     }
     if (index >= 60 || archived) return item
     // The newest rows wear their state, read now: what Recent orders by.
@@ -209,13 +215,33 @@ export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<s
     if (mark === "idle") return item
     return { ...item, icon: { kind: fin ? "fin" : "thread", harness: ref.harness, state: mark }, urgency: URGENCY[mark] }
   })
+  // Other devices have no local catalog file. Open their listed conversation by identity, just as the rail does.
+  const remote = new Map<string, ListedThread>()
+  for (const row of live) {
+    const id = row.threadId
+    if (!row.elsewhere || !id || newest.has(id)) continue
+    const at = row.promptedAt ?? row.movedAt ?? row.createdAt
+    const previous = remote.get(id)
+    if (previous && previous.at >= at) continue
+    remote.set(id, {
+      id, at, title: name(id, row.threadPath) ?? threadName(row.threadTitle, row, harnessLabel),
+      harness: row.harness, agents: harnessLabel(row.harness), where: row.elsewhere,
+      project: row.workspace ?? row.cwd, archived: archivedLive(row, archives),
+      standing: row.status === "needs-permission" ? "waiting" : row.status === "failed" ? "failed" : row.status === "ready" ? "idle" : "working",
+      apex: row.apex ? parentTitle(row.apex) ?? "Apex" : undefined,
+      open: () => openConversation(row),
+    })
+  }
+  return remote.size ? items.concat(listedThreadItems([...remote.values()])) : items
 }
 
 /** The catalog's Threads and Fins, while the palette is open. */
 export function useCatalogItems(open: boolean): PaletteItem[] {
   const refs = useThreads((state) => state.threads)
   const archives = useThreadArchives((state) => state.keys)
-  return useMemo(() => (open ? catalogItems(refs, archives) : []), [open, refs, archives])
+  const name = useThreadTitleLookup()
+  const live = useRailAcp((state) => open ? selectAcpPresence(state) : undefined)
+  return useMemo(() => (open ? catalogItems(refs, archives, name, live) : []), [open, refs, archives, name, live])
 }
 
 /** What waits on the person, as the Inbox lists it: each opens where it's answered. */

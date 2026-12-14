@@ -280,12 +280,10 @@ try {
       behaviours.delete(channel)
       return { outcome, lost, runs: received.length - before }
     }
-    for (const [channel, args] of [["mako:git-status", []], ["mako:live-transfer", hostCallSchema("mako:live-transfer").def.items.map(item => sample(item, "minimal", true))]] as const) {
-      const { outcome, lost, runs } = await dropMidCall(channel, args)
-      assert.deepEqual(outcome, { value: "second attempt" }, `${channel} is repeated once the runtime is back`)
-      assert.equal(lost, 1)
-      assert.equal(runs, 2)
-    }
+    const read = await dropMidCall("mako:git-status", [])
+    assert.deepEqual(read.outcome, { value: "second attempt" }, "a read repeats once the runtime is back")
+    assert.equal(read.lost, 1)
+    assert.equal(read.runs, 2)
     for (const [channel, input] of [
       ["mako:agents-respond", { request: randomUUID(), fin: randomUUID(), ask: "reviewed:v1:report:test", staged: true, option: 0 }],
       ["mako:agents-direct", { request: randomUUID(), to: randomUUID(), text: "Ship", exchange: { group: randomUUID() } }],
@@ -302,7 +300,7 @@ try {
     assert.equal(commit.runs, 1, "a commit whose answer was lost is never repeated")
     assert.equal(commit.lost, 0, "nor does it wait for a runtime to repeat it on")
     const repeats = gatewayLog.filter((line) => line.event === "operation" && line.attempt === 2)
-    assert.deepEqual(repeats.map((line) => [line.op, line.outcome, line.answeredBy]), [["host.git-status", "ok", "runtime"], ["host.live-transfer", "ok", "runtime"]])
+    assert.deepEqual(repeats.map((line) => [line.op, line.outcome, line.answeredBy]), [["host.git-status", "ok", "runtime"]])
     for (const repeat of repeats)
       assert.ok(gatewayLog.some((line) => line.operationId === repeat.operationId && line.correlationId === repeat.correlationId && line.attempt === 1), `${repeat.op} is repeated as the same operation`)
 
@@ -316,6 +314,7 @@ try {
       ["mako:agents-respond", ["conversation", { request: randomUUID(), fin: randomUUID(), ask: "report:test", option: 0 }]],
       ["mako:agents-direct", ["conversation", { request: randomUUID(), to: randomUUID(), text: "Check the result" }]],
       ["mako:live-prompt", ["conversation", randomUUID(), "hello"]],
+      ["mako:live-transfer", hostCallSchema("mako:live-transfer").def.items.map(item => sample(item, "minimal", true))],
       ["mako:live-continue-turn", ["conversation", randomUUID(), { reason: "handed-off", continues: randomUUID() }]],
     ] as const) {
       const delivery = await dropMidCall(channel, args)
@@ -338,7 +337,7 @@ try {
     assert.ok(unsent instanceof RuntimeDisconnectedError && unsent.unconfirmed, "a commit whose link dropped may have reached the gateway")
     drops = 1
     assert.deepEqual(decodeRuntimeValue(await invokeWithRecovery("mako:git-status", overDropping.call("mako:git-status", []), { dropped: async () => true })), { channel: "mako:git-status", args: [] })
-    console.log("Runtime loss: a read and a transfer repeat after reconnect. A prompt or a commit whose runtime or link dropped is reported unconfirmed and never repeated; a call nobody received is known not to have run")
+    console.log("Runtime loss: a read repeats after reconnect. A transfer, prompt or commit whose runtime or link dropped is reported unconfirmed and never repeated; a call nobody received is known not to have run")
   }
 
   // 7. One call is findable by its correlation ID at every hop.

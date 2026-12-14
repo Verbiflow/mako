@@ -18,6 +18,10 @@ import type { LiveUpdate } from "@mako/sessions/live-content"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
+import { CARRIED_FILE_BYTES, MOVE_INPUT_BYTES } from "./move-messages.js"
+import { hashPromptFile } from "../base/prompt-file.js"
+import type { PromptUpload } from "../contracts/prompt-attachments.js"
+import type { PromptUploads } from "../control/index.js"
 import { fileSha256 } from "../base/file-hash.js"
 import { hostWarn } from "../base/host-log.js"
 
@@ -34,7 +38,7 @@ export function promptFingerprint(
           attachment.name,
           attachment.mimeType,
           attachment.size,
-          attachment.data,
+          attachment.upload ? `upload:${attachment.upload}` : attachment.data,
           attachment.path,
         ]),
         ...(settings
@@ -110,6 +114,8 @@ const HASHES_KEPT = 256
 
 /** One of a prompt's attachments as `hold` kept it: what it came as, and where its bytes are now. */
 interface HeldAttachment {
+  reuse?: PromptAttachment
+  client: string
   from: PromptAttachment
   path?: string
   failure?: string
@@ -117,8 +123,19 @@ interface HeldAttachment {
 
 /** Only the local sender can name a local file. A remote attachment must bring its bytes. */
 function checkSource(attachment: PromptAttachment): void {
+  if (attachment.upload !== undefined && (attachment.path !== undefined || attachment.data !== undefined || attachment.size === undefined ||
+    !/^[a-f0-9]{64}$/.test(attachment.upload) || !hostClient().startsWith("gateway:desktop:")))
+    throw new AdmissionRefusedError("This upload cannot be used here. Attach the file again.")
   if (attachment.data === undefined && attachment.path && hostClient().startsWith(GATEWAY_CLIENT))
     throw new AdmissionRefusedError("Attach the file from this device before sending the message.")
+}
+
+/** Inline bytes sent by another device belong in the asset store, never in each replay of the receipt. */
+function retainedFile(attachment: PromptAttachment, path: string): PromptAttachment {
+  if (attachment.upload) return { name: attachment.name, mimeType: attachment.mimeType, size: attachment.size, path }
+  if (attachment.data === undefined || !hostClient().startsWith(GATEWAY_CLIENT)) return { ...attachment, path }
+  const { name, mimeType, size } = attachment
+  return { name, mimeType, ...size !== undefined && { size }, path, ...mimeType.startsWith("image/") && { inlineImage: true } }
 }
 
 const storedName = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100)
@@ -151,6 +168,7 @@ export class LiveAssets {
   private readonly root: string
   private readonly did: (work: AssetWork) => void
   private readonly held = new Map<string, HeldAttachment[]>()
+  private uploads?: PromptUploads
   private readonly hashes = new Map<string, string>()
   /** `did`: told of each piece of work on a file, for a test that counts it. */
   constructor(root: string, did: (work: AssetWork) => void = () => undefined) {
@@ -158,8 +176,17 @@ export class LiveAssets {
     this.did = did
   }
 
+  private async receiver() {
+    const { PromptUploads } = await import("../control/index.js")
+    return this.uploads ??= new PromptUploads(this.root)
+  }
+
+  async upload(input: PromptUpload) {
+    return (await this.receiver()).receive(input)
+  }
+
   /** Whether `path` is a file of this store already. */
-  private owns(path: string): boolean {
+  owns(path: string): boolean {
     const local = relative(this.root, path)
     return Boolean(local) && !local.startsWith("..") && !isAbsolute(local)
   }
@@ -169,16 +196,25 @@ export class LiveAssets {
    * cloned once under its hash, and inline bytes are decoded a piece at a time. `retainPrompt` under the same `key`
    * then only swaps the paths in. An attachment that can't be kept here is left for `retainPrompt` to refuse.
    */
-  async hold(key: string, attachments: readonly PromptAttachment[]): Promise<void> {
+  async hold(key: string, attachments: readonly PromptAttachment[], editing?: readonly PromptAttachment[]): Promise<void> {
     if (!attachments.length) return
-    for (const attachment of attachments) checkSource(attachment)
-    const kept = await mapLimit(attachments, 4, async (from): Promise<HeldAttachment> => {
+    const reused = new Map<PromptAttachment, PromptAttachment>()
+    for (const file of attachments) {
+      // An edit can keep a file already attached to that exact queued request. Never open a path from the edit.
+      const previous = editing && file.path && file.data === undefined && !file.upload && editing.find(item =>
+        item.path === file.path && item.name === file.name && item.mimeType === file.mimeType)
+      if (previous) reused.set(file, previous)
+      else checkSource(file)
+    }
+    const kept = await mapLimit(attachments, attachments.some(file => file.upload) ? 1 : 4, async (from): Promise<HeldAttachment> => {
+      const reuse = reused.get(from)
+      if (reuse) return { client: hostClient(), from, reuse }
       try {
-        return { from, path: await this.keep(from) }
+        return { client: hostClient(), from, path: await this.keep(from) }
       } catch (error) {
         // Admission cannot fall back to whatever has since appeared at a failed source path.
         const code = error instanceof Error && "code" in error ? ` (${String(error.code)})` : ""
-        return { from, failure: `${from.name} could not be read${code}` }
+        return { client: hostClient(), from, failure: `${from.name} could not be read${code}` }
       }
     })
     this.held.delete(key)
@@ -195,7 +231,7 @@ export class LiveAssets {
   }
 
   /** Only the exact content this store retained can travel. A journal path alone grants no file access. */
-  async forMove(attachment: PromptAttachment, limit: number): Promise<Buffer | "too-large" | undefined> {
+  async openRetained(attachment: PromptAttachment, held?: FileHandle) {
     const { path, name } = attachment
     if (!path) return undefined
     const digest = basename(path).slice(0, 64)
@@ -203,28 +239,55 @@ export class LiveAssets {
     if (!(await lstat(this.root)).isDirectory()) return undefined
     const named = await lstat(path)
     if (!named.isFile()) return undefined
-    if (named.size > limit) return "too-large"
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const file = held ?? await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const info = await file.stat()
-      if (!info.isFile() || info.dev !== named.dev || info.ino !== named.ino || info.size !== named.size) return undefined
-      // A file growing after stat cannot grow the allocation or extend the read.
-      const bytes = Buffer.alloc(info.size)
-      const hash = createHash("sha256")
-      for (let offset = 0; offset < bytes.length;) {
-        const { bytesRead } = await file.read(bytes, offset, Math.min(1 << 20, bytes.length - offset), offset)
-        if (!bytesRead) return undefined
-        hash.update(bytes.subarray(offset, offset + bytesRead))
-        offset += bytesRead
-      }
-      if ((await file.stat()).size !== bytes.length || hash.digest("hex") !== digest) return undefined
-      return bytes
+      if (info.isFile() && info.dev === named.dev && info.ino === named.ino && info.size === named.size) return { file, digest, info }
+    } catch (error) {
+      if (!held) await file.close()
+      throw error
+    }
+    if (!held) await file.close()
+    return undefined
+  }
+
+  async readRetained(attachment: PromptAttachment, limit: number, held?: FileHandle) {
+    const source = await this.openRetained(attachment, held)
+    if (!source) return undefined
+    const { file, digest, info } = source
+    try {
+      if (info.size > limit) return "too-large" as const
+      const result = await hashPromptFile(file, info.size, { prefix: held ? 2_000_000 : info.size })
+      const after = await file.stat()
+      if (result.digest !== digest || after.size !== info.size || after.ctimeMs !== info.ctimeMs || after.mtimeMs !== info.mtimeMs) return undefined
+      return result.prefix
     } finally {
-      await file.close()
+      if (!held) await file.close()
     }
   }
 
+  /** A move may have brought larger images than an ordinary prompt. Apply the same limits on the way out. */
+  async forDriver(attachments: PromptAttachment[]): Promise<PromptAttachment[]> {
+    const files: PromptAttachment[] = []
+    let left = MOVE_INPUT_BYTES
+    for (const file of attachments) {
+      if (!file.inlineImage || file.data !== undefined) {
+        files.push(file)
+        continue
+      }
+      const bytes = await this.readRetained(file, Math.min(CARRIED_FILE_BYTES, Math.floor(left / 4) * 3)).catch(() => undefined)
+      if (!Buffer.isBuffer(bytes)) throw new Error("The saved image is unavailable or changed. Attach it again.")
+      const data = bytes.toString("base64")
+      left -= data.length
+      const { name, mimeType, size, path } = file
+      files.push({ name, mimeType, size, path, data })
+    }
+    return files
+  }
+
   private async keep(attachment: PromptAttachment): Promise<string | undefined> {
+    if (attachment.upload && attachment.size !== undefined)
+      return (await this.receiver()).retain(attachment.upload, attachment.size, join(this.root, `${attachment.upload}-${storedName(attachment.name)}`))
     if (attachment.data !== undefined) return this.keepInline(attachment.name, attachment.data)
     if (!attachment.path) return undefined
     if (this.owns(attachment.path)) return attachment.path
@@ -333,19 +396,21 @@ export class LiveAssets {
     const held = key === undefined ? undefined : this.held.get(key)
     if (key !== undefined) this.held.delete(key)
     return attachments.map((attachment, index) => {
-      checkSource(attachment)
       const kept = held?.[index]
-      if (kept && kept.from.name === attachment.name && kept.from.path === attachment.path && kept.from.data === attachment.data) {
+      if (kept && kept.client === hostClient() && kept.from.upload === attachment.upload && kept.from.mimeType === attachment.mimeType && kept.from.size === attachment.size && kept.from.name === attachment.name && kept.from.path === attachment.path && kept.from.data === attachment.data) {
+        if (kept.reuse) return kept.reuse
         if (kept.failure) throw new AdmissionRefusedError(kept.failure)
-        if (kept.path) return { ...attachment, path: kept.path }
+        if (kept.path) return retainedFile(attachment, kept.path)
       }
+      checkSource(attachment)
+      if (attachment.upload) throw new AdmissionRefusedError("The attachment is no longer ready. Send it again.")
       if (attachment.data !== undefined) {
         const retained = this.save(
           attachment.name,
           attachment.mimeType,
           Buffer.from(attachment.data, "base64")
         )
-        return { ...attachment, path: retained.source.path }
+        return retainedFile(attachment, retained.source.path)
       }
       if (!attachment.path)
         throw new Error(`Attachment ${attachment.name} has no retained bytes`)

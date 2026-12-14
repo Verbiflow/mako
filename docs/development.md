@@ -4,6 +4,10 @@ This page holds lint, disk space, checks that hold on a loaded runner, and runni
 
 ## Zero lint debt
 
+Locally, `npm run lint` runs ESLint in one process and checks the repository
+rules in sequence. This keeps separate checkouts from each starting a
+worker per core. GitHub Actions runs the checks in parallel.
+
 Every source change must leave both ESLint and Oxlint clean. Run `npm run lint`
 before handoff; `npm run lint:anti-slop` must report zero warnings and zero
 errors. Do not disable, downgrade, or bypass anti-slop rules. A narrowly scoped
@@ -289,11 +293,9 @@ catches were mostly such layout shifts under a click and races on a slow runner,
 between reads of a condition is a poll. A check waits on what it means: a DOM state (`until`), an event, the page's
 own frames (`frames`), the page having run what it queued (`pageIdle`, for something that must not happen), or the
 page saying it settled (the transcript pane's `data-input-settling` while the reader's input is due to end). The files
-that still sleep are listed in the check by name, as they leave pull requests. Eight core flows of the UI suites kept
-on pull requests are the smoke set (`ci-suites.mjs --smoke`, each suite reading `MAKO_UI_SMOKE=1` to run its flow
-alone), which a pull request that reaches the UI runs once on one Mac with every
-page's CPU slowed four times (`suites-slow`, `MAKO_UI_CPU_THROTTLE=4`, applied by `navigate`). Set
-`MAKO_UI_CPU_THROTTLE` to run any check slowed on this Mac.
+that still sleep are listed in the check by name. Run the eight core flows locally with
+`MAKO_UI_CPU_THROTTLE=4 node scripts/ci-suites.mjs --pr --smoke 1 1`. The smoke set uses `MAKO_UI_SMOKE=1` to select each
+flow. Set `MAKO_UI_CPU_THROTTLE` to slow any check on this Mac.
 
 ### Timing-safe UI checks
 

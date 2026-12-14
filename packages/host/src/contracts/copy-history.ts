@@ -95,6 +95,7 @@ export function copySnapshot(conversation: CopyConversation, base: ThreadPage): 
     }),
   }
   if (listed?.elsewhere) snapshot.elsewhere = listed.elsewhere
+  if (listed?.rail) snapshot.rail = listed.rail
   if (listed?.threadId) snapshot.threadId = listed.threadId
   if (listed?.sessionId) snapshot.sessionId = listed.sessionId
   if (base.ref.title && !snapshot.session.title) snapshot.session.title = base.ref.title
@@ -243,7 +244,10 @@ export class CopyHistory {
     }
     const [, edit] = this.#inputs.of("mako:live-edit-queued").parse(args)
     if (edit.change.kind === "remove") await waiting.remove(edit.requestId)
-    else if (edit.change.kind === "edit") await waiting.edit(edit.requestId, edit.expectedText, edit.change.text)
+    else if (edit.change.kind === "edit") {
+      if (edit.change.attachments?.length) throw new Error(copyRefusals.files(where))
+      await waiting.edit(edit.requestId, edit.expectedText, edit.change.text)
+    }
     // Pausing and resuming a waiting message changes nothing: it waits for its device either way.
     call.retold()
     return (await this.#captured(call)).snapshot

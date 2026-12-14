@@ -10,6 +10,7 @@ import type { LiveSessionState } from "../contracts/providers-acp.js"
 import type { Actor } from "../contracts/thread-identity.js"
 import type { StartPurpose } from "../contracts/thread-purposes.js"
 import type { SessionSettings } from "@mako/sessions/settings"
+import { bindAttachments } from "./prompt-chips.js"
 import { promptFingerprint } from "./live-assets.js"
 import { LiveJournal, LiveRequestSchema } from "./live-journal.js"
 import { releaseHold } from "./live-ledger.js"
@@ -200,13 +201,14 @@ export class LiveLaunches {
           ]
         : [],
     }
+    if (snapshot.requests[0]) bindAttachments(snapshot.requests[0], options.initialRequest?.attachments)
     // Checked with no wait before the journal exists, so a move released
     // during the history read above is seen here.
     this.access.moves.assertOpens(snapshotFacts(snapshot))
     const resident = residentOf(snapshot, new LiveJournal(dependencies.root, id), hibernated ? {} : {
       driver,
       opening: true,
-      displayPrompt: options.displayPrompt,
+      displayPrompt: snapshot.requests[0]?.displayText ?? options.displayPrompt,
     })
     let held = false
     try {

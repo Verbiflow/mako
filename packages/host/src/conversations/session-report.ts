@@ -241,7 +241,7 @@ export function threadActivity(rows: readonly Pick<ReportedSession, "thread" | "
  * A Session that runs elsewhere is the other owner's to say; an archived conversation isn't listed, nor is a session
  * its harness deleted or archived.
  */
-export function ownedSessions(sources: ReportSources): ReportedSession[] {
+export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSession[]) => void): ReportedSession[] {
   const work = new Map(sources.work().map((item) => [item.id, item.status]))
   const now = sources.now()
   // Every path a conversation of this host reads, closed ones included: its session is that conversation's to list.
@@ -406,7 +406,13 @@ export function ownedSessions(sources: ReportSources): ReportedSession[] {
   // of them is at work or started within the window: ended weeks ago, they kept it listed, and uploaded, for good.
   const apexes = new Set(rows.flatMap((row) => (row.apex || row.fins?.some((fin) => finKeeps(fin, now)) ? [row.thread] : [])))
   const tiered = rows.filter((row) => apexes.has(row.thread) || syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now) !== undefined)
-  return tiered.sort((left, right) => syncOrder(left, right, threads)).slice(0, LISTED_PER_OWNER)
+  const recent = tiered.sort((left, right) => syncOrder(left, right, threads)).slice(0, LISTED_PER_OWNER)
+  if (quiet) {
+    // The cut can split a Thread. A backed-up Session below it still belongs in project history.
+    const listed = new Set(recent.map(row => row.session))
+    quiet(rows.filter(row => !listed.has(row.session) && !row.move && row.state !== "moving" && !!row.nativeId && !!row.project))
+  }
+  return recent
 }
 
 /**
@@ -1009,6 +1015,8 @@ export class SessionPublisher {
     const whole = this.#dirty || now - this.#wholeAt >= SWEEP_MS
     let some = whole ? undefined : this.#touched.size ? this.#withRowsOf(this.#touched) : this.#listed
     if (some && this.#touchedNative.size) some = this.#withNativeRows(some, this.#touchedNative)
+    // At capacity only a whole report can choose the row displaced by an arrival or refill an opening.
+    if (some && (some.length > LISTED_PER_OWNER || (this.#listed?.length === LISTED_PER_OWNER && some.length < LISTED_PER_OWNER))) some = undefined
     const all = some ?? this.#rows()
     if (!all) { this.#reportAfter(REPORT_MS); return }
     if (!some) this.#wholeAt = now

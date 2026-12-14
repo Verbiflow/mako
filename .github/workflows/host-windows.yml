@@ -1,8 +1,5 @@
 name: Host on Windows
 
-# The host on Windows runs after each merge to main whose paths reach it, and on a pull request only for the files that are Windows' own, or this workflow:
-# it took 13.8 minutes of a pull request's wait, and in the four weeks to 2026-12-04 it failed 9 pull requests
-# whose checks.yml passed. Run it by hand on a branch with workflow_dispatch.
 on:
   workflow_dispatch:
   push:
@@ -50,13 +47,6 @@ on:
       - packages/git/src/process-runner.ts
       - scripts/check-host-children.mjs
       - scripts/windows-host/**
-      - packages/host/src/harnesses/antigravity/account-directory.ts
-      - packages/host/src/harnesses/antigravity/accounts.ts
-      - packages/host/src/harnesses/antigravity/links.ts
-      - packages/host/src/harnesses/antigravity/run-directory.ts
-      - packages/host/src/harnesses/antigravity/resume.ts
-      - packages/sessions/src/providers/antigravity.ts
-      - scripts/test-antigravity-run-directories.ts
       - scripts/lib/host-processes.mjs
       - scripts/lib/process-starts.mjs
       - scripts/fixtures/process-starts-preload.cjs
@@ -81,28 +71,12 @@ on:
       - scripts/prove-antigravity-hooks-live.ts
       - package.json
       - package-lock.json
-  pull_request:
-    paths:
-      - .github/workflows/host-windows.yml
-      - native/windows-helper/**
-      - scripts/build-windows-helper.mjs
-      - scripts/windows-host/**
-      - packages/host/src/harnesses/antigravity/account-directory.ts
-      - packages/host/src/harnesses/antigravity/accounts.ts
-      - packages/host/src/harnesses/antigravity/links.ts
-      - packages/host/src/harnesses/antigravity/run-directory.ts
-      - packages/host/src/harnesses/antigravity/resume.ts
-      - packages/sessions/src/providers/antigravity.ts
-      - scripts/test-antigravity-run-directories.ts
-      - scripts/test-control-activation.mjs
-      - scripts/test-windows-launch.ts
-      - scripts/test-windows-pipes.ts
 
 permissions:
   contents: read
 
 concurrency:
-  group: host-windows-${{ github.event.pull_request.number || github.ref }}
+  group: host-windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

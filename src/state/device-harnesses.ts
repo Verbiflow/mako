@@ -1,5 +1,4 @@
 import { toast } from "sonner"
-import type { SessionSettings } from "@mako/sessions/settings"
 import type { PlaceHarnesses } from "@mako/host/contracts/place-harnesses"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -11,7 +10,7 @@ import { createHook, createStore } from "@/state/store"
  * Another of the person's devices' harnesses, as the composer offers them for a new Thread started there
  * (docs/device-network.md): read from that device's host (`mako:device-harnesses`), never this Mac's, with the model
  * and account the person chose for the next Thread there. A device that couldn't be asked (an older Mako there) has no
- * entry, and the chip lists this Mac's as it did.
+ * entry until it answers.
  */
 interface DeviceHarnessesState {
   byDevice: Readonly<Record<string, PlaceHarnesses>>
@@ -45,34 +44,10 @@ export async function readDeviceHarnesses(device: string): Promise<PlaceHarnesse
   return read
 }
 
-export function chooseDeviceModel(device: string, harness: string, model: string): void {
+export function chooseDeviceSetting(device: string, harness: string, field: "model" | "account", value?: string): void {
   const { chosen } = deviceHarnessesStore.get()
   const key = chosenKey(device, harness)
-  deviceHarnessesStore.set({ chosen: { ...chosen, [key]: { ...chosen[key], model } } })
-}
-
-export function chooseDeviceAccount(device: string, harness: string, account: string): void {
-  const { chosen } = deviceHarnessesStore.get()
-  const key = chosenKey(device, harness)
-  deviceHarnessesStore.set({ chosen: { ...chosen, [key]: { ...chosen[key], account } } })
-}
-
-/** The model (as settings) and account a start on a device runs with. */
-export interface DeviceLoadout {
-  tuning: SessionSettings
-  account?: string
-}
-
-/**
- * What a start there runs with: the model chosen for it there, else the device's default (empty settings), and the
- * account chosen there, else the one the device starts new Threads on. Nothing of this Mac's models or accounts.
- */
-export function deviceStartLoadout(device: string, harness: string): DeviceLoadout {
-  const chosen = deviceHarnessesStore.get().chosen[chosenKey(device, harness)]
-  const there = deviceHarnessesStore.get().byDevice[device]?.harnesses.find((each) => each.harness === harness)
-  const model = chosen?.model && there?.models.some((each) => each.id === chosen.model) ? chosen.model : undefined
-  const account = chosen?.account && there?.accounts.some((each) => each.name === chosen.account) ? chosen.account : undefined
-  return { tuning: model ? { model } : {}, ...(account && { account }) }
+  deviceHarnessesStore.set({ chosen: { ...chosen, [key]: { ...chosen[key], [field]: value } } })
 }
 
 /**

@@ -1516,6 +1516,22 @@ async function checkWindow() {
   await click(placeRow("here"))
   await until(`window.moveCalls.length === 1`, "the move asked")
   assert.deepEqual(await evaluate("window.moveCalls[0].to"), { device: "d1", name: "Ada's MacBook Pro" }, "asked of build-box, to this Mac")
+  assert.equal(await evaluate("window.moveCalls[0].options"), undefined, "a move between turns asks for no pause")
+
+  // The device weighs the move as a handoff. While a turn is running it needs that same request to carry it out.
+  await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore, updateAcpConversation }) => {
+    updateAcpConversation(acpStore.get().activeKey, (conversation) => ({ ...conversation, session: { ...conversation.session, status: "running", connection: "connected" } }))
+    return true
+  })`)
+  await recordMoves("refusal")
+  await click('button[data-run-place="device"]')
+  await weighed("here", "this Mac weighed during a turn")
+  assert.match(await text("[data-place-picker]"), /pauses this turn and resumes it there/)
+  await both("device-thread-handoff", ['[data-place-picker]', '[data-run-place]'])
+  await click(placeRow("here"))
+  await until(`window.moveCalls.length === 1`, "the handoff asked")
+  assert.deepEqual(await evaluate("window.moveCalls[0].options"), { why: "asked" })
+  assert.deepEqual(await evaluate("window.moveCalls[0].to"), { device: "d1", name: "Ada's MacBook Pro" })
 
   // 7. Settings: handing off as this Mac sleeps, and what quitting does while agents work.
   await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" })), true`)
