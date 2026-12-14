@@ -361,6 +361,7 @@ export interface CloudAccount {
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
 export interface HarnessSignInStore {
   scope?(): string | undefined
+  enrollment?(): string | undefined
   /** Why nothing can be sent now, or undefined when it can. */
   blocked(): Promise<CloudSignInsState["blocked"]>
   list(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }>
@@ -490,6 +491,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     dataRoot,
     store: {
       scope: () => standing,
+      enrollment: () => cloud.signInEnrollment(),
       blocked: () => cloud.signInsBlocked(),
       list: () => cloud.signIns(),
       put: (signIn) => cloud.saveSignIn(signIn),
