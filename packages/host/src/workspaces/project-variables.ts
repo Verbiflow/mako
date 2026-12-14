@@ -68,6 +68,8 @@ export class ProjectVariables {
   readonly #options: ProjectVariablesOptions
   readonly #taken = new Map<string, LaunchRead>()
   #sequence = 0
+  #listing = 0
+  #unsupported?: VariableAccount
 
   constructor(options: ProjectVariablesOptions) {
     this.#options = options
@@ -89,6 +91,15 @@ export class ProjectVariables {
     return { ...scope, account }
   }
 
+  /** Only a missing endpoint disables launch lookups. Settings always checks again, even after a rollout. */
+  async #list(scope: VariableAccount, repository: string | undefined, thread?: string) {
+    const request = ++this.#listing
+    const answer = await scope.store.list(repository, thread)
+    // A delayed missing response cannot override a newer successful listing.
+    if (request === this.#listing) this.#unsupported = answer === undefined ? scope : undefined
+    return answer
+  }
+
   /** The project's variables (the person's, the project's and its Threads'), never a value. */
   async view(folder: string, thread = "*"): Promise<ProjectVariablesView> {
     const project = await projectRoot(this.#options.git, folder)
@@ -98,7 +109,7 @@ export class ProjectVariables {
     if (!account) return { ...base, state: "signed-out" }
     let answer: VariablesAnswer | undefined
     try {
-      answer = await account.store.list(repository ?? undefined, thread)
+      answer = await this.#list(account, repository ?? undefined, thread)
     } catch {
       return { ...base, problem: "Couldn’t check variables. Reconnect and try again." }
     }
@@ -181,7 +192,7 @@ export class ProjectVariables {
     const { values, git, repositoryOf } = this.#options
     try {
       const scope = await this.#account()
-      if (!scope) return this.#clear(thread, started)
+      if (!scope || sameAccount(scope, this.#unsupported)) return this.#clear(thread, started)
       const repository = await repositoryOf(await projectRoot(git, checkout))
       if (!sameAccount(scope, await this.#account())) return this.#clear(thread, started)
       const previous = this.#taken.get(thread)
@@ -218,7 +229,7 @@ export class ProjectVariables {
     const close = () => { entry.through ??= this.#sequence }
     try {
       // The account enforces device approval on every take. A previous success saves only the listing trip.
-      const allowed = previouslyApproved || (await withDeadline(scope.store.list(repository), TAKE_WAIT_MS))?.local?.devices.includes(scope.device)
+      const allowed = previouslyApproved || (await withDeadline(this.#list(scope, repository), TAKE_WAIT_MS))?.local?.devices.includes(scope.device)
       if (!current()) return
       if (!allowed || !sameAccount(scope, await this.#account())) {
         if (current()) values.hold(thread, {})

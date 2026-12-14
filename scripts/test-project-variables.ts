@@ -217,6 +217,49 @@ test("a signed-in device needs project approval even when it can manage variable
   assert.equal(takes(), 1)
 })
 
+test("an unsupported gateway costs one lookup across launches and a fresh listing discovers support", async () => {
+  const { store, takes } = memoryAccount()
+  const root = await checkout()
+  let account = "owner"
+  store.accountId = () => account
+  let enabled = false
+  const list = store.list
+  let listings = 0
+  store.list = async (...args) => {
+    listings++
+    return enabled ? list(...args) : undefined
+  }
+  let projects = 0
+  const variables = new ProjectVariables({
+    git, values: new VariableValues(), account: async () => ({ store, device: DEVICE }),
+    repositoryOf: async () => { projects++; return REPOSITORY },
+  })
+  for (let i = 0; i < 40; i++) assert.deepEqual(await variables.prepare(root, `t-${i}`), {})
+  assert.equal(listings, 1)
+  assert.equal(projects, 1)
+  assert.equal(takes(), 0)
+
+  account = "another"
+  assert.deepEqual(await variables.prepare(root, LOCAL_THREAD), {})
+  assert.equal(listings, 2, "an account switch must check its own gateway")
+  assert.equal((await variables.view(root)).state, "unavailable")
+  enabled = true
+  assert.equal((await variables.view(root)).state, "ready")
+  assert.deepEqual(await variables.prepare(root, LOCAL_THREAD), {})
+  assert.equal(takes(), 0, "support does not grant permission")
+  const entered = Promise.withResolvers<void>()
+  const missing = Promise.withResolvers<undefined>()
+  store.list = async () => { entered.resolve(); return missing.promise }
+  const old = variables.view(root)
+  await entered.promise
+  store.list = list
+  await variables.setHere(root, true)
+  missing.resolve(undefined)
+  await old
+  await variables.prepare(root, LOCAL_THREAD)
+  assert.equal(takes(), 1, "a delayed missing response cannot hide a later approval")
+})
+
 test("a variable read belongs to one project and device, even across concurrent launches and revocation", async () => {
   const account = memoryAccount()
   const root = await checkout()

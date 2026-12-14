@@ -79,7 +79,9 @@ The host checks the account before and after Git resolves the project and checks
 before using the answer. If access changes or the account cannot answer, a new process starts without
 the old values. Existing processes keep their starting environment.
 Devices and hosted machines use the same scoped variable grants. A device takes values only
-for a project enabled on that computer. A hosted machine receives its authorized variables at
+for a project enabled on that computer. If the gateway has no variable endpoint, later
+launches on that device and account skip the lookup. Opening Environment checks again.
+A network failure leaves the next launch free to retry. A hosted machine receives its authorized variables at
 placement. Syncing the project grants neither permission and puts no values in the Git checkpoint.
 
 Settings matches a Thread to the local checkout or its mapped worktree. A matching
