@@ -278,7 +278,10 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   slow.resolve({ thread, title: "Slow response" })
   await older
   assert.equal(referenceName(target), "Build #2422")
-  assert.equal(composerMention("@Build #2422", 12)?.query, "Build #2422")
+  for (const text of ["@Build #2422", "@Bui #2422", "@Build #2422 ", "@ Bui #24"]) {
+    assert.equal(composerMention(text, text.length)?.query, text.slice(1))
+  }
+  assert.equal(composerMention("@Build #13", 10)?.sigil, "#")
   assert.equal(composerMention("@file.md #42", 12)?.sigil, "#")
   const exact = "AuthenticationServiceRefactor"
   const collisions = Array.from({ length: 9 }, (_, i) => ({

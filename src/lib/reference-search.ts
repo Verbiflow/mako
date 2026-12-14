@@ -1,4 +1,4 @@
-import { fuzzyScore } from "@/lib/fuzzy"
+import { fuzzyScore, mentionScorer } from "@/lib/fuzzy"
 import { handleProject, handleSearchKey } from "@/lib/thread-handle"
 import type { ThreadRef } from "@/lib/types"
 
@@ -46,13 +46,8 @@ export function matchingTranscripts(
   name: (id: string | undefined, path: string) => string | undefined,
 ) {
   const term = query.trim().toLowerCase()
-  const words = query.includes(" ") ? term.split(/\s+/) : undefined
-  const matches = (text: string | undefined) => {
-    if (!text) return null
-    if (text === term) return Number.MAX_SAFE_INTEGER
-    if (words) return words.every((word) => text.includes(word)) ? (text.startsWith(term) ? 1250 : 1000) : null
-    return fuzzyScore(term, text)
-  }
+  const score = mentionScorer(query)
+  const matches = (text: string | undefined) => text === term ? Number.MAX_SAFE_INTEGER : text ? score(text) : null
   return bestReferences(term ? index : index.slice(0, REFERENCE_LIMIT), (row) => {
     const title = name(row.id, row.ref.path) ?? row.ref.title
     if (title !== row.title) {
@@ -62,7 +57,7 @@ export function matchingTranscripts(
     if (!term) return 0
     const primary = matches(row.folded)
     const alias = row.folded !== row.native ? matches(row.native) : null
-    const detail = words ? null : fuzzyScore(term, row.detail)
+    const detail = query.includes(" ") ? null : fuzzyScore(term, row.detail)
     if (primary === null && alias === null && detail === null) return null
     return Math.max(primary ?? 0, (alias ?? 0) * 0.9, (detail ?? 0) * 0.8)
   })

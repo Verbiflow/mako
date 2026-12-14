@@ -290,6 +290,21 @@ on demand and ranks the cached keys before drawing the results. It never reads a
 A listing on another computer can name a catalog copy, but a listing alone gives no access to a transcript.
 Only picking a reference or sending a draft that contains one requests its transcript.
 
+### Spaces in the composer picker
+
+A single space can start or continue an `@` search or a leading slash command. After a space, each word must
+start a word in the result, in order. For example, `@ Payment retr` finds “Payment retry policy”,
+`@session rail` finds `session-rail.tsx` and `/ code rev` finds `/code-review`. Skills in a sentence start
+with the slash against the first word, as in `use /code rev`. A spaced slash in “yes / no” stays prose.
+Two spaces, a line break or sentence punctuation end the query. A separate `#` searches issues and pull
+requests unless it continues a matching transcript name such as `@Build #42`. Selecting a file or folder
+with spaces quotes the entire path, as in `@"reports/Q4 plan.md"`. The draft and prompt keep the same
+workspace reference. This does not upload the file or read its contents.
+
+Space never picks a row. In a spaced search, use Tab or click a row, or use the arrows then Enter. Enter
+without arrow navigation dismisses the suggestions and leaves the message unsent. Escape keeps the menu
+closed while you keep typing in that phrase. With no results the composer keeps its usual keys.
+
 ## The tab model
 
 A tab is something open in this window, across Threads:

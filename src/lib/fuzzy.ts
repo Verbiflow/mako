@@ -42,6 +42,33 @@ export function fuzzyScore(query: string, target: string, indices?: number[]): n
   return score
 }
 
+/** Once a space signals a phrase, require ordered word starts. This keeps
+ * "fix checks" useful for fix-checks without matching scattered prose. */
+export function mentionScorer(query: string) {
+  const term = query.trim().toLowerCase()
+  if (!term || !query.includes(" ")) return (key: string) => fuzzyScore(term, key)
+  const words = term.split(" ")
+  return (key: string) => {
+    let cursor = 0
+    for (const word of words) {
+      let at = key.indexOf(word, cursor)
+      while (at > 0 && /[\p{L}\p{N}]/u.test(key[at - 1]!)) at = key.indexOf(word, at + 1)
+      if (at < 0) return null
+      cursor = at + word.length
+    }
+    return key.startsWith(term) ? 1250 : 1000
+  }
+}
+
+export function mentionMatcher(query: string) {
+  if (!query.includes(" ")) return (label: string) => fuzzy(query, label)
+  const score = mentionScorer(query)
+  return (label: string): FuzzyMatch | null => {
+    const value = score(label.toLowerCase())
+    return value === null ? null : { score: value, indices: [] }
+  }
+}
+
 export function rank<T>(items: T[], query: string, key: (item: T) => string): T[] {
   if (!query.trim()) return items
   const scored: Array<{ item: T; score: number }> = []

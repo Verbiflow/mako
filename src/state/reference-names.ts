@@ -1,3 +1,4 @@
+import { mentionScorer } from "@/lib/fuzzy"
 import { mentionAt } from "@/lib/mentions"
 import { threadLabelKey } from "@/lib/thread-references"
 import type { ThreadRef } from "@/lib/types"
@@ -12,9 +13,10 @@ export function referenceName(ref: ThreadRef): string | undefined {
 /** A number after an @ can be part of a title or a separate pull request. */
 export function composerMention(text: string, caret: number) {
   return mentionAt(text, caret, (query) => {
-    const term = query.toLowerCase()
+    const score = mentionScorer(query)
+    const matches = (title?: string) => !!title && score(title.toLowerCase()) !== null
     return threadsStore.get().threads.some((ref) =>
-      ref.title?.toLowerCase().includes(term) || referenceName(ref)?.toLowerCase().includes(term))
+      matches(ref.title) || matches(referenceName(ref)))
   })
 }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { mentionScorer } from "../src/lib/fuzzy.ts"
 import {
   capabilityToken,
   hasReferences,
@@ -104,7 +105,7 @@ assert.deepEqual(mentionAt("See @New name", 13), { sigil: "@", query: "New name"
 for (const query of ["Node.js review", "v1.2 launch", "Build #2422"]) {
   assert.deepEqual(mentionAt("@" + query, query.length + 1), { sigil: "@", query, start: 0, end: query.length + 1 })
 }
-for (const text of ["@thread:example:id now", "@ctx:123 now", "@src/file.ts now", "@title\nmore", "test@example.com now"]) {
+for (const text of ["@thread:example:id now", "@ctx:123 now", "@title\nmore", "test@example.com now"]) {
   assert.equal(mentionAt(text, text.length), null, "a name never consumes prose after a token, path, newline or address")
 }
 assert.deepEqual(mentionAt("/", 1), { sigil: "/", query: "", start: 0, end: 1 })
@@ -114,7 +115,43 @@ assert.deepEqual(mentionAt("fix /this", 9), { sigil: "/", query: "this", start: 
 assert.equal(mentionAt("open /tmp/lo", 12), null, "a path opens nothing")
 assert.deepEqual(mentionAt("see #12", 7), { sigil: "#", query: "12", start: 4, end: 7 }, "a hash names a numbered thing")
 assert.equal(mentionAt("issue#12", 8), null)
-assert.equal(mentionAt("/unslop now", 11), null, "after the token the menu is closed")
+// Spaces require ordered word starts in a real local candidate. A parser
+// match without any matching rows leaves the composer in charge of Enter.
+for (const [text, key] of [
+  ["See @ ", "payment retry policy"],
+  ["/ ", "review"],
+  ["@ src/rail", "src/rail.ts"],
+  ["@reports/Q4 ", "reports/q4 plan.md"],
+  ["@ reports/Q4 plan", "reports/q4 plan.md"],
+  ["@ Payment retry", "payment retry policy"],
+  ["@pay ", "payment retry policy"],
+  ["@thread row", "src/components/thread-row.tsx"],
+  ["@App set", "app setup"],
+  ["@Inbox tri", "inbox triage"],
+  ["/ fix checks", "fix-checks"],
+  ["use /front des", "frontend-design"],
+  ["/ update from", "update from main"],
+] as const) {
+  const active = mentionAt(text, text.length)
+  assert.ok(active, text)
+  assert.notEqual(mentionScorer(active.query)(key), null, text)
+}
+for (const text of ["yes / no", "meet @ 5:30", "me@example.com", "https://example.com/team", "hello @Sam, thanks", "a /tmp/repo", "read @ctx:key more", "see @foo  then", "see @foo. done"]) {
+  assert.equal(mentionAt(text, text.length), null, text)
+}
+assert.equal(mentionScorer("src/file.ts now")("src/file.ts"), null)
+assert.equal(mentionScorer("unslop now")("unslop"), null)
+assert.equal(mentionScorer("name hi")("filename history"), null)
+assert.equal(mentionScorer("retry payment")("payment retry"), null)
+assert.equal(mentionAt("@one /two", 9)?.sigil, "/")
+assert.equal(mentionAt("/one @two", 9)?.sigil, "@")
+const middle = "See @ Payment retry, then continue"
+const at = mentionAt(middle, middle.indexOf("try,"))
+assert.ok(at)
+assert.equal(replaceMention(middle, at, "@thread:mock:id").text, "See @thread:mock:id, then continue")
+const beforeSpace = mentionAt("@ Build now", 7)
+assert.ok(beforeSpace)
+assert.equal(replaceMention("@ Build now", beforeSpace, "@thread:mock:id").text, "@thread:mock:id now")
 assert.equal(mentionAt("do $uns", 7), null, "a dollar opens nothing now; it still reads in old drafts")
 assert.equal(mentionAt("cost$5", 6), null, "a sigil needs a word boundary")
 assert.deepEqual(replaceMention("/fro", { sigil: "/", query: "fro", start: 0, end: 4 }, "/frontend-design"), {
@@ -294,40 +331,44 @@ assert.ok(
   "a provider's own server carries no provenance"
 )
 assert.ok(mcpItems(mcpSnapshot, "grok", mcpTransportsFor("acp")).some((item) => item.name === "events" && item.from === "cursor"))
-const browse = capabilityCatalog(skillsSnapshot, mcpSnapshot, "claude", CLAUDE, "")
-assert.deepEqual(browse.groups.map((group) => [group.label, group.matches.length, group.total]), [["Skills", 6, 6], ["MCP servers", 5, 5]])
+const catalog = capabilityCatalog(skillsSnapshot, mcpSnapshot, "claude", CLAUDE)
+const browse = catalog.search("")
+assert.deepEqual(browse.map((group) => [group.label, group.matches.length, group.total]), [["Skills", 6, 6], ["MCP servers", 5, 5]])
 const many: SkillRegistrySnapshot = { ...skillsSnapshot, skills: Array.from({ length: 9 }, (_, at) => skill(`skill-${at}`, [["agents", "user"]])) }
-const capped = capabilityCatalog(many, mcpSnapshot, "claude", CLAUDE, "")
-assert.deepEqual([capped.groups[0]?.matches.length, capped.groups[0]?.total], [6, 9], "browsing caps the list but reports the whole")
-assert.equal(capabilityCatalog(many, mcpSnapshot, "claude", CLAUDE, "skill-8").groups[0]?.matches[0]?.item.name, "skill-8", "typing reaches past the cap")
-assert.equal(browse.foreign, 1)
+const larger = capabilityCatalog(many, mcpSnapshot, "claude", CLAUDE)
+const capped = larger.search("")
+assert.deepEqual([capped[0]?.matches.length, capped[0]?.total], [6, 9], "browsing caps the list but reports the whole")
+assert.equal(larger.search("skill-8")[0]?.matches[0]?.item.name, "skill-8", "typing reaches past the cap")
+assert.equal(catalog.foreign, 1)
 
-const search = capabilityCatalog(skillsSnapshot, mcpSnapshot, "claude", CLAUDE, "docs")
-assert.deepEqual(search.groups.map((group) => group.label), ["MCP servers"], "an empty group is dropped")
+const search = catalog.search("docs")
+assert.deepEqual(search.map((group) => group.label), ["MCP servers"], "an empty group is dropped")
 assert.deepEqual(
-  search.groups[0]?.matches.map((match) => match.item.name),
+  search[0]?.matches.map((match) => match.item.name),
   ["docs"]
 )
-assert.deepEqual(search.groups[0]?.matches[0]?.indices, [0, 1, 2, 3], "name hits carry glyph positions for highlighting")
+assert.deepEqual(search[0]?.matches[0]?.indices, [0, 1, 2, 3], "name hits carry glyph positions for highlighting")
 
-const byDescription = capabilityCatalog(skillsSnapshot, mcpSnapshot, "claude", CLAUDE, "notes")
-assert.deepEqual(byDescription.groups[0]?.matches.map((match) => [match.item.name, match.indices]), [["docs", []]], "a description hit lists without highlighting")
+const byDescription = catalog.search("notes")
+assert.deepEqual(byDescription[0]?.matches.map((match) => [match.item.name, match.indices]), [["docs", []]], "a description hit lists without highlighting")
 
 const skillsFirst: SkillRegistrySnapshot = { ...skillsSnapshot, skills: [...skillsSnapshot.skills, skill("browser-tips", [["agents", "user"]], { description: "Notes on the docs servers" })] }
 assert.deepEqual(
-  capabilityCatalog(skillsFirst, mcpSnapshot, "claude", CLAUDE, "docs").groups.map((group) => group.label),
+  capabilityCatalog(skillsFirst, mcpSnapshot, "claude", CLAUDE).search("docs").map((group) => group.label),
   ["MCP servers", "Skills"],
   "a name hit leads a description hit across groups"
 )
 assert.deepEqual(
-  capabilityCatalog(skillsFirst, mcpSnapshot, "claude", CLAUDE, "mcp:docs").groups.map((group) => [group.label, group.matches.map((match) => match.item.name)]),
+  capabilityCatalog(skillsFirst, mcpSnapshot, "claude", CLAUDE).search("mcp:docs").map((group) => [group.label, group.matches.map((match) => match.item.name)]),
   [["MCP servers", ["docs"]]],
   "an mcp: prefix narrows to servers and matches the remainder"
 )
-const fuzzyHit = capabilityCatalog(skillsSnapshot, mcpSnapshot, "claude", CLAUDE, "fd")
-assert.equal(fuzzyHit.groups[0]?.matches[0]?.item.name, "frontend-design")
+assert.equal(catalog.search(" front design")[0]?.matches[0]?.item.name, "frontend-design")
+assert.equal(catalog.search(" mcp:docs")[0]?.matches[0]?.item.name, "docs")
+const fuzzyHit = catalog.search("fd")
+assert.equal(fuzzyHit[0]?.matches[0]?.item.name, "frontend-design")
 
-assert.deepEqual(capabilityCatalog(null, null, "claude", CLAUDE, "").groups, [], "before discovery nothing is known")
-assert.equal(capabilityCatalog(skillsSnapshot, mcpSnapshot, "claude", CLAUDE, "zzzz").groups.length, 0)
+assert.deepEqual(capabilityCatalog(null, null, "claude", CLAUDE).search(""), [], "before discovery nothing is known")
+assert.equal(catalog.search("zzzz").length, 0)
 
 console.log("composer capabilities ok")

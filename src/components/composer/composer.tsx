@@ -350,6 +350,15 @@ export function Composer() {
   const lastCaret = useRef<number | null>(null)
   const draftPlans = savedDraft?.plans
   const [mention, setMention] = useState<ActiveMention | null>(null)
+  // Escape and a completed pick finish this trigger. A later space or caret
+  // move inside the same phrase must not open it again.
+  const dismissed = useRef<ActiveMention | null>(null)
+  const offerMention = useCallback((next: ActiveMention | null) => {
+    const closed = dismissed.current
+    if (next && next.start === closed?.start && next.sigil === closed.sigil) return
+    dismissed.current = null
+    setMention(next)
+  }, [])
   // The menu can be open with nothing to show (`$5`); then the textarea keeps
   // its keys, so Enter still sends.
   const [menuVisible, setMenuVisible] = useState(false)
@@ -365,6 +374,7 @@ export function Composer() {
   const activeAttachmentDraft = useRef(draftKey)
   const preparingSends = useRef(new Set<string>())
   useLayoutEffect(() => {
+    dismissed.current = null
     activeAttachmentDraft.current = draftKey
   }, [draftKey])
 
@@ -560,8 +570,10 @@ export function Composer() {
   const syncMention = useCallback(() => {
     const node = textarea.current
     if (!node) return
-    setMention(mentionIn(draftRef.current, viewRef.current, node.selectionStart ?? 0))
-  }, [])
+    offerMention(node.selectionStart === node.selectionEnd
+      ? mentionIn(draftRef.current, viewRef.current, node.selectionStart)
+      : null)
+  }, [offerMention])
 
   useLayoutEffect(() => {
     const before = viewRef.current
@@ -1227,6 +1239,7 @@ export function Composer() {
         replacement = attachments.add([file])
         if (!replacement) return
       }
+      dismissed.current = mention
       const next = replaceMention(draft, mention, replacement)
       update(next.text)
       if (value.startsWith("@thread:")) {
@@ -1598,7 +1611,8 @@ export function Composer() {
         node.setSelectionRange(caret, caret)
       } else pendingCaret.current = caret
     }
-    setMention(mentionIn(typed.draft, next, caret))
+    if (dismissed.current && replaced && toDraftOffset(view, replaced.start, true) <= dismissed.current.start) dismissed.current = null
+    offerMention(mentionIn(typed.draft, next, caret))
   }
   useEffect(() => {
     editFromFieldRef.current = editFromField
@@ -1684,12 +1698,14 @@ export function Composer() {
           ) : null}
           {mention ? (
             <MentionMenuSlot
+              key={mention.start + mention.sigil}
               kind={mention.sigil}
               leading={!draft.slice(0, mention.start).trim()}
               query={mention.query}
               onPick={pick}
               onVisibility={setMenuVisible}
               onDismiss={() => {
+                dismissed.current = mention
                 setMention(null)
                 textarea.current?.focus()
               }}

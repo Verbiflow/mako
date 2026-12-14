@@ -11,13 +11,30 @@ import type { ContextDetail } from "../src/lib/context-detail"
 import { sentDraft, writeDraft } from "../src/lib/context/draft"
 import { readSent } from "../src/lib/context/sent"
 import { MARKER, readMessage } from "../src/lib/context/wire"
-import { contextAnchor, threadToken, tokenize } from "../src/lib/mentions"
+import { contextAnchor, fileToken, mentionAt, replaceMention, threadToken, tokenize } from "../src/lib/mentions"
 
 /**
  * Every kind of context through the one format: a draft written as the
  * message an agent receives, read back, and turned into the same draft.
  * Prompts from before the format read the same way.
  */
+
+const invalid = 'See @"bad\\q name"'
+assert.deepEqual(tokenize(invalid), [{ kind: "text", text: invalid }])
+
+// A selected path must stay distinct from an existing file at its first space.
+for (const path of ["reports/Q4 plan.md", "reports/Q4 plans/", 'reports/Q4 "draft" \\ @thread:mock:id']) {
+  const prose = "Please check @ Q4 plan then compare @reports/Q4"
+  const mention = mentionAt(prose, prose.indexOf(" then"))
+  assert.ok(mention)
+  const { text } = replaceMention(prose, mention, fileToken(path))
+  const written = writeDraft({ draft: text, records: [] })
+  assert.equal(written.text, "Please check @" + JSON.stringify(path) + " then compare @reports/Q4")
+  assert.deepEqual(written.files, [])
+  for (const body of [text, written.text, sentDraft(readSent(written.text)).text]) {
+    assert.deepEqual(tokenize(body).flatMap((part) => part.kind === "file" ? [part.path] : []), [path, "reports/Q4"])
+  }
+}
 
 const comment: ContextDetail = {
   kind: "comment",
