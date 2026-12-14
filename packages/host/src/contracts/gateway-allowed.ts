@@ -58,7 +58,6 @@ const ALLOWED: readonly string[] = [
   "mako:usage-shown",
   "mako:live-start",
   "mako:live-state",
-  "mako:live-fin",
   "mako:live-capture",
   "mako:live-close",
   "mako:thread-create-session",

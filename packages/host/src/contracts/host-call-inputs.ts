@@ -3246,7 +3246,6 @@ const inputs = {
         })
         .optional(),
     ]),
-  "mako:live-fin": () => z.tuple([z.string(), z.string()]),
   "mako:live-folder-choose": () => z.tuple([z.string(), z.string()]),
   "mako:live-folder-remake": () => z.tuple([z.string()]),
   "mako:live-fork": () =>
@@ -4737,7 +4736,6 @@ const inputs = {
   "mako:reconnect-host": () => z.tuple([]),
   "mako:relaunch": () => z.tuple([]),
   "mako:remembered": () => z.tuple([]),
-  "mako:remote-fin": () => z.tuple([z.string(), z.string()]),
   "mako:repo-avatar": () => z.tuple([z.string()]),
   "mako:report-crash": () =>
     z.tuple([
@@ -5989,7 +5987,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:live-files-find", "conversations"],
   ["mako:live-files-folders", "conversations"],
   ["mako:live-files-grep", "conversations"],
-  ["mako:live-fin", "conversations"],
   ["mako:live-folder-choose", "conversations"],
   ["mako:live-folder-remake", "conversations"],
   ["mako:live-fork", "conversations"],
@@ -6141,7 +6138,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:recipe-approve", "workspaces"],
   ["mako:relaunch", "application"],
   ["mako:remembered", "conversations"],
-  ["mako:remote-fin", "conversations"],
   ["mako:repo-avatar", "git"],
   ["mako:report-crash", "application"],
   ["mako:rerun-checks", "git"],

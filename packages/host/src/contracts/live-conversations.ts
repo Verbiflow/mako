@@ -590,8 +590,6 @@ export interface LiveSummary {
    * Git as that host reads them, naming the conversation, since a path there can be another conversation's too.
    */
   elsewhere?: string
-  /** The account lists this Session in its own row. A Fin opened through its parent has no such row. */
-  accountListed?: true
   /**
    * The kind of the account's device `elsewhere` names (`desktop`, `runtime`), where whoever listed it knows: a
    * machine of the person's own is marked apart from a Mac. Absent for the cloud, and from a host before it.

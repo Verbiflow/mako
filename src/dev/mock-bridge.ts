@@ -595,7 +595,6 @@ export function installMockBridge() {
   })
 
   // Node tests install the bridge on a bare `window` with no address.
-  const remoteApex = new URLSearchParams(globalThis.location?.search).get("apex") === "remote"
   const scene = "location" in window ? new URLSearchParams(window.location.search).get("app") : null
   const setupScene = scene === "setup" || scene === "setup-here" || scene === "setup-fallback"
   const benchScene = benchApexes(scene === "apex" ? Number(new URLSearchParams(window.location.search).get("apexes") ?? 0) : 0, 20)
@@ -655,10 +654,7 @@ export function installMockBridge() {
       liveSnapshots.set(snapshot.session.id, snapshot)
       acpSessions.set(snapshot.session.id, snapshot.session)
     }
-    if (remoteApex) {
-      boot.platform = "win32"
-      boot.live.push({ ...apexSummaries().at(-1)!, elsewhere: "Studio Mac", elsewhereKind: "desktop" })
-    } else boot.live.push(...apexSummaries(), ...benchScene.summaries)
+    boot.live.push(...apexSummaries(), ...benchScene.summaries)
     const setChildren = (agents: NativeAgent[]) => {
       const snapshot = liveSnapshots.get(APEX_CONVERSATION)
       if (!snapshot) return
@@ -2174,7 +2170,7 @@ export function installMockBridge() {
     },
     threads: async () => {
       const fixture = mockThreads()
-      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...fixture.threads]
+      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...fixture.threads]
       if (scene === "rail" && !railRunsSent) {
         railRunsSent = true
         setTimeout(() => {
@@ -3250,10 +3246,6 @@ export function installMockBridge() {
       truncated: false,
     }),
     liveAttach: async () => null,
-    remoteFin: async (parent: string, thread: string) => {
-      const fin = parent === APEX_CONVERSATION && remoteApex && apexSummaries().find((summary) => summary.threadId === thread && summary.parent)
-      return fin ? { ...fin, elsewhere: "Studio Mac", elsewhereKind: "desktop" } : null
-    },
     liveSnapshot: async (id: string) => liveSnapshots.get(id) ?? null,
     // `?prompt-suggestion`: the host's answer to a window asking for a turn's next prompt, said in a batch as it is.
     liveSuggest: async (id: string) => {

@@ -203,7 +203,6 @@ const reads = [
   "mako:read-file",
   "mako:capabilities",
   "mako:live-snapshot",
-  "mako:remote-fin",
   /** A Thread's children, a child's report or transcript, and a wait for the next report (`contracts/agent-tools.ts`). */
   "mako:agents-list",
   "mako:agents-read",
@@ -229,7 +228,6 @@ const reads = [
   "mako:live-attach",
   "mako:live-locate",
   "mako:live-state",
-  "mako:live-fin",
   "mako:harness-availability",
   /** Answers from the host's readings; a re-read it starts behind the answer is idempotent. */
   "mako:harness-updates",

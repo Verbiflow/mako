@@ -43,7 +43,6 @@ export function listedSummary(row: ListedSession, where: string, quietSince: str
     revision: 0,
     createdAt: Date.parse(row.createdAt),
     elsewhere: where,
-    accountListed: true,
     threadId: row.thread,
     sessionId: row.session,
     movedAt: Date.parse(row.activityAt),
