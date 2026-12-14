@@ -4059,10 +4059,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         stage: (records, sessions) => catalog.stageRecords(records, sessions),
         installed: (harness) => installedReading(harnesses.updates.restoreRuntime(harness)),
         learnSpan: (harness, span) => harnesses.updates.learnSpan(harness, span),
-        open: (session) => openArriving(live, (harness, folder, tuning) => harnesses.profiles.resolveLaunch(harness, folder, tuning), session),
+        open: (session) => openArriving(live, (harness, folder, tuning) => harnesses.profiles.resolveLaunch(harness, folder, tuning, { fromDevice: true }), session),
         take,
         warm: async (harness, at, tuning) => {
-          await harnesses.profiles.resolveLaunch(harness, at, tuning)
+          await harnesses.profiles.resolveLaunch(harness, at, tuning, { fromDevice: true })
         },
         signedIn: () => undefined,
         label: (harness) => opened.harnessLabel(harness),

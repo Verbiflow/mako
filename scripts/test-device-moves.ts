@@ -63,6 +63,7 @@ type Device = {
   handed?: z.infer<typeof DeviceHandOverInputSchema>
   readHead?: (path: string) => Promise<void>
   failOpen?: boolean
+  unavailableModel?: string
   failAttach?: boolean
   onArrived?: () => void
   restart: () => DeviceArrivals
@@ -97,7 +98,7 @@ type Device = {
   /** The version of device moves it says: none for a Mako from before them. */
   moves?: number
   /** Each conversation's session here as a move asks for it. */
-  sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null; title?: string }>
+  sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null; title?: string; settings?: import("@mako/sessions/settings").SessionSettings }>
   /** This device's one checkout finder, which a Thread started here and a Thread moved here both ask. */
   checkouts: PlacedCheckouts
   /** Run as the device takes `mako:move-ready`, before it gets ready. */
@@ -155,7 +156,9 @@ const device = (name: string): Device => {
       workspace: () => folder,
       workspaceProblem: () => undefined,
       workspaceSettled: async () => ({ path: folder }),
-      warm: async () => {},
+      warm: async (_harness, _folder, tuning) => {
+        if (made.unavailableModel && tuning?.model === made.unavailableModel) throw new Error("Choose another model")
+      },
       receive: async (_link, sessions) => {
         if (made.failNative && sessions.some((session) => session.nativeId === made.failNative)) throw new Error("Could not restore this Fin")
         if (made.failArrival) throw new Error(made.failArrival)
@@ -170,7 +173,7 @@ const device = (name: string): Device => {
       open: async (session) => {
         made.opened.push(`${session.harness} ${session.nativeId} in ${session.folder}${session.transcript ? ", from Mako's transcript" : ""}`)
         if (made.failOpen) throw new Error("The harness could not start")
-        made.sessions.set(session.conversationId, { harness: session.harness, nativeId: session.nativeId, nativePath: session.path, cwd: session.folder, currentMode: null })
+        made.sessions.set(session.conversationId, { harness: session.harness, nativeId: session.nativeId, nativePath: session.path, cwd: session.folder, currentMode: null, settings: session.tuning })
       },
       take,
       carryTree: (tree) => tree.fins.map((raw) => store.keepEdge(ThreadParentSchema.parse(raw))).length,
@@ -531,14 +534,21 @@ try {
   const conversation = randomUUID()
   const placed = mac.store.registerJournal({ conversationId: conversation, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1", path: "/codex/n-1.jsonl" }] }, mac.store.person())
   mac.store.attachWorktree({ path: checkout, thread: placed.thread, repoRoot: checkout, project: checkout, branch: "mako/fix", base: sh(checkout, "rev-parse", "HEAD") })
-  mac.sessions.set(conversation, { harness: "codex", nativeId: "n-1", nativePath: "/codex/n-1.jsonl", cwd: checkout, currentMode: null, title: "Fix the flaky test" })
+  const tuned = { model: "reported-model", options: { effort: "high" } }
+  mac.sessions.set(conversation, { settings: tuned, harness: "codex", nativeId: "n-1", nativePath: "/codex/n-1.jsonl", cwd: checkout, currentMode: null, title: "Fix the flaky test" })
   // The name it was started under, the Thread's own (`startNamesThread`): every device's list reads it from the owner's store.
   mac.store.keepThreadTitle(placed.thread, "Fix the flaky test")
 
   // Studio → build-box: the cloud's steps, the destination's store the keeper.
   {
     const steps: ThreadMoveStep[] = []
-    const moves = mover(mac, (id) => (id === conversation ? checkout : undefined), steps)
+    const named = mover(mac, () => checkout, [], { live: { handOff: async () => undefined, continueTurn: () => undefined, waitingPrompts: () => [], carried: () => undefined, pinnedAccount: () => "work" } })
+    const denied = await named.move(conversation, move(), undefined, { to: { device: linux.id, name: linux.name } })
+    assert.ok(denied.kind === "kept-here" && /named account/.test(denied.reason))
+    assert.equal(linux.took.length, 0, "a named pin cannot select a different device's same-named login")
+    const moves = mover(mac, (id) => (id === conversation ? checkout : undefined), steps, {
+      remembered: () => ({ modeId: "access:full", settings: { model: "earlier" } }),
+    })
     const id = move()
     const outcome = await heldCheckout(linux, id, join(root, "build-box", "worktrees", "fix"),
       () => moves.move(conversation, id, undefined, { to: { device: linux.id, name: linux.name } }))
@@ -548,6 +558,7 @@ try {
     const here = join(root, "build-box", "worktrees", "fix")
     assert.equal(readFileSync(join(here, "a.txt"), "utf8"), "one, changed by the Thread\n", "the change that wasn't committed came with it")
     assert.equal(sh(here, "symbolic-ref", "--short", "HEAD"), "mako/fix", "on its own branch")
+    assert.deepEqual(linux.sessions.get(conversation)?.settings, tuned, "resume the running model and effort over older memory")
     assert.deepEqual(linux.opened, [`codex n-1 in ${here}`], "resumed natively, in its folder there")
     const start = linux.invoked.find((each) => each.channel === "mako:live-start")
     assert.deepEqual(start?.args.slice(0, 2), ["codex", here], "started there in the folder there, not the Mac's")
@@ -565,7 +576,6 @@ try {
     assert.deepEqual(await moves.move(conversation, id), outcome, "asked again, the same answer, nothing done twice")
     assert.equal(linux.invoked.filter((each) => each.channel === "mako:live-start").length, 1)
     assert.equal(sh(checkout, "status", "--porcelain"), "M a.txt", "the Mac's own checkout is left as it was")
-    linux.sessions.set(conversation, { harness: "codex", nativeId: "n-1", nativePath: join(root, "build-box", "codex", "n-1"), cwd: here, currentMode: null })
   }
 
   // build-box → studio: the same move the other way, into the worktree the Thread left on the studio.
@@ -589,6 +599,13 @@ try {
   // An arrival that fails before the claim (its records can't be read there): refused in the destination's store, and
   // the Thread runs on the studio again.
   {
+    assert.deepEqual(mac.sessions.get(conversation)?.settings, tuned, "the return resumes the same tuning")
+    linux.unavailableModel = tuned.model
+    const retired = await mover(mac, () => checkout).move(conversation, move(), undefined, { to: { device: linux.id, name: linux.name } })
+    assert.ok(retired.kind === "kept-here" && /Choose another model/.test(retired.reason), JSON.stringify(retired))
+    assert.equal(mac.store.execution(placed.session)?.state, "here")
+    assert.equal(linux.opened.length, 1, "no second launch on the destination")
+    delete linux.unavailableModel
     linux.failArrival = "the originals answered 503"
     const id = move()
     const outcome = await mover(mac, (cid) => (cid === conversation ? checkout : undefined)).move(conversation, id, undefined, { to: { device: linux.id, name: linux.name } })

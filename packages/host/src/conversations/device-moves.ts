@@ -7,6 +7,7 @@ import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { decodeOperation } from "@mako/protocol"
 import { MOVE_ANSWER_WAIT_MS, MOVE_ARRIVAL_OP, MOVE_HANDOVER_OPS, MOVE_REASON_MAX, MoveHandOverRequestSchema, type MoveAnswer, type MoveHandOverRequest } from "@mako/protocol/moves"
+import { selectionOf } from "../contracts/accounts.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
@@ -397,7 +398,15 @@ export class DeviceArrivals {
         try {
           const input = MoveArrivalInputSchema.parse(arrival.args[0])
           if (input.move !== handoff.move || (input.handoff && input.handoff.move !== handoff.move)) throw new Error("The arrival names another move than its hand-over.")
-          await arriveMove(await this.#arrivalDeps(record), mapArrival(record, { ...input, handoff }))
+          const here = mapArrival(record, { ...input, handoff })
+          const deps = await this.#arrivalDeps(record)
+          // An older sender can still send a local account name. Validate before taking ownership, while a
+          // refusal can leave the Thread where it was. This joins the catalogue read started by readyForMove.
+          for (const { harness, open } of here.sessions) {
+            if (selectionOf(open?.account) !== null) throw new Error("Switch the Thread to its default account before moving it to another device.")
+            if (open?.tuning?.model) await deps.warm(harness, open.cwd ?? here.folder, open.tuning)
+          }
+          await arriveMove(deps, here)
         } catch (error) {
           const reason = errorMessage({ error }).slice(0, MOVE_REASON_MAX)
           // Claimed before it failed (a session that couldn't open after the store took it): the Thread is this device's.

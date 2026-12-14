@@ -291,6 +291,17 @@ a login and its active account isn't read signed out (`HarnessAccount.signedOut`
 login, so its own login with no credentials and no other provider in its config is read signed out. A key in the
 host's environment doesn't count, since no launch passes it on (docs/multiple-accounts.md, rule 5). The live proof found a Codex with no login there read ready.
 
+The desktop checks the chosen device again on Send. If it cannot answer, or a model or account chosen there is
+gone or signed out, the message stays in the composer. Choosing a replacement or accepting that device’s default
+for the missing choice keeps the other choice. The destination checks explicit choices again before starting.
+A paired device needs no cloud subscription for these checks.
+
+An open Thread takes its model and tuning from its owner. A matching local folder or native session ID says
+nothing about that remote Session. A move carries the running model and its options ahead of older saved settings.
+The receiving device checks that choice before it claims the move. A named account is local to one device.
+Switch the Thread to the harness’s default account before moving between devices. Cloud moves use their own
+provisioned sign-ins.
+
 ## 4. What stops a place, and the one action for each
 
 | What | Said in the picker | The action |

@@ -58,6 +58,9 @@ try {
   }
 
   // The isolated host sees none of it: every harness on its own login, and choosing writes only its own root.
+  await installed.accounts.requireDeviceAccount("codex", "work")
+  await assert.rejects(isolated.accounts.requireDeviceAccount("codex", "work"), /Choose another account/)
+  await assert.rejects(isolated.accounts.requireDeviceAccount("codex", "default"), /Choose another account/)
   const own = await isolated.accounts.launch("codex", {})
   assert.deepEqual(own.selection, { kind: "selectable", name: null })
   assert.equal(own.env.CODEX_HOME, undefined)

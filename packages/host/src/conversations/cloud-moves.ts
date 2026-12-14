@@ -401,7 +401,7 @@ export type CloudMovesOptions = {
   /** The records of the open Fins the Thread leads that report through the account, which its move carries (`Agents.carriedTree`). */
   carriedTree?(thread: ThreadId): MoveTree | undefined
   /** Resident or listed session metadata only: planning never loads or flushes a conversation journal. */
-  session(conversationId: string): Pick<LiveSnapshot["session"], "harness" | "nativeId" | "nativePath" | "cwd" | "currentMode" | "title"> | undefined
+  session(conversationId: string): Pick<LiveSnapshot["session"], "harness" | "nativeId" | "nativePath" | "cwd" | "currentMode" | "title" | "settings"> | undefined
   /** The Thread's own checkout here, its worktree (a folder of them, one a repository, in a project of several); undefined for a Thread in the main checkout. */
   checkout(conversationId: string): { path: string; worktrees: Array<{ path: string }>; project?: string } | undefined
   /**
@@ -1278,9 +1278,13 @@ export class CloudMoves {
       if (own && cwd && !sameFolder(cwd, folder)) planned.cwd = cwd
       const modeId = remembered?.modeId ?? session.currentMode ?? undefined
       if (modeId) planned.modeId = modeId
-      if (remembered?.settings) planned.tuning = remembered.settings
+      const tuning = session.settings?.model ? session.settings : remembered?.settings
+      if (tuning) planned.tuning = tuning
       if (session.title) planned.title = session.title
       const account = this.#options.live.pinnedAccount?.(conversation, harness)
+      // Account names belong to one device. Only the cloud has a provisioned sign-in for a named pin.
+      if (to && selectionOf(account) !== null)
+        throw new Error("This Thread uses a named account here. Switch it to the harness’s default account before moving it to another device.")
       if (account) planned.account = account
       sessions.push(planned)
     }
