@@ -374,9 +374,11 @@ use a listed reading copy, two chunks per step after checking its header. The re
 or fills an archive in the background. Discovery depends on the metadata available here and on the account.
 A missing listing, sleeping owner or missing copy can leave gaps. `partial` signals known gaps in a response.
 
-The recent feed keeps Threads active in the last seven days, including their older Sessions. A full owner
-report also identifies quiet Sessions with reading copies. The owner sends only coordinates, activity and
-a project key in pages of 32. A Thread's removal from the feed alone says nothing about why it left.
+The recent feed keeps Threads active in the last seven days, including their older Sessions, up to
+2,000 Sessions per owner. A full owner report also identifies backed-up Sessions outside the feed,
+including those beyond that limit. Even a search for today checks for those copies. A matching feed
+row hides the copy while listed. The owner sends only coordinates, activity and a project key in pages
+of 32. A Thread's removal from the feed alone says nothing about why it left.
 The account checks for a reading copy before indexing coordinates. The initial inventory replaces the
 previous one when complete. Unchanged confirmed rows remain readable during a replacement. Later reports
 send only changes, including explicit withdrawals for archived or removed Sessions. A report already in

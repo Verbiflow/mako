@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { MAX_EVENT_BYTES, NUMBERED_LIVE_VERSION, serveRuntime, type Payload } from "@mako/protocol"
-import { LISTED_FINS, ListedSessionSchema, ReportedSessionSchema, rowsForLink, type ListedFin, type ListedSession, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
+import { LISTED_FINS, LISTED_PER_OWNER, ListedSessionSchema, ReportedSessionSchema, rowsForLink, type ListedFin, type ListedSession, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
 import { randomUUID } from "node:crypto"
 import { entryState, type ChildState } from "@mako/host/contracts/agents"
 import { childLine, childStateOf, childWord, finsAsChildren, listedFins, orderedChildren, rollup } from "@mako/host/contracts/children"
@@ -500,6 +500,30 @@ test("a link hears everything owned first, then only what changed and what went;
   reporter.sent(changed)
   const fresh = reporter.reports(await newLink(), changed)
   assert.equal(fresh[0]?.owned?.length, 249, "a new link: everything again")
+})
+
+test("the owner limit can split a Thread without losing its overflow from history", async () => {
+  let now = NOW
+  const last = LISTED_PER_OWNER + 1
+  const sessions = Array.from({ length: last }, (_, i) => summary(`c-${i + 1}`, NOW - i, { nativeId: String(i + 1) }))
+  const overflow: string[][] = []
+  const report = () => ownedSessions(host(sessions), rows => overflow.push(rows.map(item => item.session)))
+  const publisher = new SessionPublisher({
+    rows: report,
+    rowsOf: () => ownedSessions(host([sessions[last - 1]!])),
+    now: () => now, schedule: () => {},
+  })
+  const link = { link: await newLink(), served: { version: 6, sessions: () => true, ephemeral: () => false, live: () => true } }
+  publisher.report(link)
+  assert.equal(publisher.listed()?.length, LISTED_PER_OWNER)
+  assert.deepEqual(overflow, [[uuid(last)]])
+  sessions[last - 1]!.createdAt = NOW + 1
+  publisher.conversationMoved(`c-${last}`)
+  now += 2_000
+  publisher.report(link)
+  assert.equal(publisher.listed()?.length, LISTED_PER_OWNER)
+  assert.equal(publisher.listed()?.[0]?.session, uuid(last))
+  assert.deepEqual(overflow, [[uuid(last)], [uuid(last - 1)]])
 })
 
 test("a publisher reports when something changed, reconciles every few minutes regardless, and relays a conversation's updates only while watched on that link", async () => {

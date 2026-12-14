@@ -4,7 +4,6 @@ import { projectKey, ProjectKeySchema } from "@mako/protocol/account-rules"
 import type { Entry } from "@mako/sessions/entries"
 import { pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { isPartial } from "../contracts/history-pages.js"
-import { SYNC_WINDOW_MS } from "./sync-window.js"
 import { rootThread } from "./thread-tree.js"
 import { access, historySlice, type HistoryPlaces, type HistoryPosition, type HistorySession, type HistorySlice, type LocalHistory } from "./history-pages.js"
 import type { ThreadHistoryDeps, ThreadHistoryInput } from "./thread-history.js"
@@ -110,7 +109,7 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
   const identity = JSON.stringify([caller, own.sessionId, callerThread, home, permission.account, permission.device])
   if (permission.account !== places?.cloud()?.accountId?.()) throw new Error("The account changed. List this project again.")
   async function older(range: Pick<HistoryQuery, "since" | "until" | "before" | "sessions">) {
-    if (range.since !== undefined && range.since >= Date.now() - SYNC_WINDOW_MS) return
+    // Even today's range may contain a copy beyond a device's recent feed limit.
     const cloud = places?.cloud()
     const { account, device, devices } = permission
     if (!account || !device || !places || !cloud?.historyPage) return
@@ -139,7 +138,7 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
   const missing = selected && [...selected].filter((session) => {
     if (current.has(session) || excluded.has(session)) return false
     const held = rows.get(session)
-    return !held || (held.nativeId && held.activity < Date.now() - SYNC_WINDOW_MS)
+    return !held || !!held.nativeId
   })
   if (missing?.length) await older({ sessions: missing })
   return { rows, identity, permission, older }

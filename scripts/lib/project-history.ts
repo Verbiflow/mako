@@ -147,13 +147,17 @@ export async function checkProjectHistory(own: LiveSummary, store: ReturnType<Th
     activity: backed.activity, device, generation: 1, conversation: backed.conversation, harness: backed.harness }
   let pages = 0
   hosted = false
+  const today = Date.now() - 60_000
   older = async (query) => {
-    pages++
     HistoryQuerySchema.parse(query)
     assert.ok(query.devices.includes(device))
     assert.equal(query.project, aged.project)
+    if (query.since === today) return { rows: [{ ...aged, activity: today }], through: 1, partial: false }
+    pages++
     return { rows: [aged], through: 1, partial: false }
   }
+  const todayList = await ask({ action: "list", since: new Date(today).toISOString(), until: new Date(today + 1).toISOString() })
+  assert.deepEqual(Listing.parse(JSON.parse(todayList)).sessions.map(item => item.session), [aged.session])
   const before = calls.length
   const started = performance.now()
   const quietList = await ask({ action: "list", since, until })
