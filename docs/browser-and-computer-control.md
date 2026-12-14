@@ -156,8 +156,15 @@ with no vault (a Mac) refuses to copy and points at `d.run` on the device
 (`test-device-copies.ts`). Where the account's cloud access gives the Thread an
 AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
 `MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
-and asks the device nothing: `aws` already works there. A copy made where no
-role is set says so in its `note`, pointing at Settings › Integrations.
+and never asks the device. A listed role awaiting refresh also prevents copying.
+If the host cannot read the role list, a requested copy warns that role status is
+unknown. A confirmed absence points to Settings › Integrations.
+
+A static AWS profile uses the requested lifetime. When AWS supplies an expiration,
+the earlier of that time and the requested deadline wins, even for the last few
+seconds. Invalid or expired dates prevent placement. A failed write or a copy
+that expires while being written leaves the previous copy intact and removes
+the new files.
 
 Settings › Integrations (`cloud-access.tsx`, one account page on the
 desktop, in a laptop's browser and, laid out for a finger, in a phone's or

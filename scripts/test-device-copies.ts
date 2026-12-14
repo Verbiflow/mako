@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { subscribe } from "node:diagnostics_channel"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -46,7 +47,11 @@ try {
   // Stand-in CLIs on the Mac, printing fake values as `aws configure export-credentials` and `gh auth token` do.
   const bin = join(root, "bin")
   mkdirSync(bin)
-  writeFileSync(join(bin, "aws"), `#!/bin/sh\nif [ "$2" = "export-credentials" ]; then [ "$4" = "work" ] || exit 255; echo '{"Version":1,"AccessKeyId":"${FAKE.awsKey}","SecretAccessKey":"${FAKE.awsSecret}","SessionToken":"${FAKE.awsSession}","Expiration":"${new Date(Date.now() + 3_600_000).toISOString()}"}'; else echo us-west-2; fi\n`)
+  const profile = (expiration?: string) => {
+    const reply = { Version: 1, AccessKeyId: FAKE.awsKey, SecretAccessKey: FAKE.awsSecret, SessionToken: FAKE.awsSession, Expiration: expiration }
+    writeFileSync(join(bin, "aws"), `#!/bin/sh\nif [ "$2" = "export-credentials" ]; then [ "$4" = "work" ] || exit 255; echo '${JSON.stringify(reply)}'; else echo us-west-2; fi\n`)
+  }
+  profile(new Date(Date.now() + 3_600_000).toISOString())
   writeFileSync(join(bin, "gh"), `#!/bin/sh\n[ "$4" = "github.com" ] || exit 1\necho ${FAKE.gh}\n`)
   chmodSync(join(bin, "aws"), 0o755)
   chmodSync(join(bin, "gh"), 0o755)
@@ -118,9 +123,18 @@ try {
   const roleArn = "arn:aws:iam::123456789012:role/mako-acme-web"
   writeFileSync(join(cloudAccess, "access.json"), JSON.stringify({ checkedAt: new Date().toISOString(), targets: [{ kind: "gcp", provider: "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/mako/providers/mako" }, { kind: "aws", roleArn, region: "us-west-2", expiresAt: new Date(Date.now() + 900_000).toISOString() }] }))
   await assert.rejects(onMac({ action: "credential", aws: "work" }), (error: Error) => error.message === `This Thread already reaches AWS as ${roleArn} through the account's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`)
+  writeFileSync(join(cloudAccess, "access.json"), JSON.stringify({ checkedAt: new Date().toISOString(), targets: [{ kind: "aws", roleArn, expiresAt: new Date(0).toISOString() }] }))
+  await assert.rejects(onMac({ action: "credential", aws: "work" }), /couldn't confirm its current access/)
   assert.equal((await access.recent(50)).some((entry) => entry.action === "secret-credential"), false, "the Mac was never asked")
   assert.deepEqual(z.array(Summary).parse(await onMac({ action: "copies" })).map((each) => each.name), ["cookies:example.com"], "nothing was copied")
   writeFileSync(join(cloudAccess, "access.json"), JSON.stringify({ checkedAt: new Date().toISOString(), targets: [{ kind: "vault" }] }))
+
+  profile("")
+  await assert.rejects(onMac({ action: "credential", aws: "work" }), /invalid expiration/)
+  profile(new Date(0).toISOString())
+  await assert.rejects(onMac({ action: "credential", aws: "work" }), /expired/)
+  assert.equal(readdirSync(vaultRoot).length, 1, "only the site, no expired profile even temporarily kept")
+  profile()
 
   // One AWS profile and one GitHub host, as the Mac's own CLIs give them.
   const aws = Summary.parse(await onMac({ action: "credential", aws: "work" }))
@@ -132,6 +146,9 @@ try {
   assert.equal(readFileSync(gh.files.token!, "utf8"), FAKE.gh)
   assert.equal(gh.note, undefined, "a GitHub token is no AWS profile")
   rmSync(cloudAccess, { recursive: true, force: true })
+  const unconfirmed = Summary.parse(await machine.call("other", "Mac", { action: "credential", aws: "work" }, signal))
+  assert.match(unconfirmed.note ?? "", /couldn't confirm/)
+  assert.equal(await vault.forget("other"), 1)
   await assert.rejects(onMac({ action: "credential", aws: "nope" }), /aws on this device couldn't give it: that profile or host isn't signed in there/)
   await assert.rejects(onMac({ action: "cookies", site: "https://example.com/path" }), /Invalid/, "a site is a host name")
   assert.deepEqual(z.array(Summary).parse(await onMac({ action: "copies" })).map((each) => each.name), ["cookies:example.com", "aws:work", "gh:github.com"])
@@ -168,6 +185,44 @@ try {
   await vault.wipe()
   assert.equal(existsSync(vaultRoot), false)
   assert.deepEqual(z.array(Summary).parse(await onMac({ action: "copies" })), [])
+
+  // Reading the region for the second file lets the test advance time after the first write.
+  const timed = new Vault(vaultRoot)
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
+  try {
+    const now = Date.now()
+    const copy = { kind: "aws", profile: "work", accessKeyId: FAKE.awsKey, secretAccessKey: FAKE.awsSecret } as const
+    const store = (expiration?: string, writingMs = 0) => timed.keepCredential("one", "Mac", {
+      ...copy,
+      expiration,
+      get region() {
+        mock.timers.tick(writingMs)
+        return undefined
+      },
+    }, 60_000)
+    for (const bad of ["invalid", "2099-02-30T12:00:00Z", "2099-01-01", new Date(now).toISOString()])
+      await assert.rejects(store(bad), /invalid expiration|expired/)
+    assert.equal(existsSync(vaultRoot), false)
+    const first = await store(undefined, 1_000)
+    assert.equal(Date.parse(first.expiresAt), now + 60_000, "a static profile keeps the requested deadline")
+    await assert.rejects(store(new Date(now + 2_000).toISOString(), 1_000), /expired/)
+    await assert.rejects(timed.keepCredential("one", "Mac", { ...copy, get region(): string { throw new Error("failed preparing config") } }, 60_000), /failed preparing config/)
+    assert.equal(readdirSync(vaultRoot).length, 1, "failed refreshes remove partial files")
+    assert.deepEqual(timed.list("one"), [first])
+    assert.ok(existsSync(first.files.credentials!))
+    const capped = await store(new Date(now + 120_000).toISOString())
+    assert.equal(Date.parse(capped.expiresAt), now + 62_000)
+    const short = await store(new Date(now + 12_000).toISOString(), 3_000)
+    assert.equal(Date.parse(short.expiresAt), now + 12_000)
+    mock.timers.tick(6_999)
+    assert.deepEqual(timed.list("one"), [short])
+    mock.timers.tick(1)
+    assert.deepEqual(timed.list("one"), [], "the timer counts time spent writing")
+  } finally {
+    mock.timers.reset()
+    await timed.wipe()
+  }
+
   mac.close()
   console.log("copies: no AWS profile where the project's role reaches AWS; one site's cookies and storage, one AWS profile and one GitHub token, each only in the vault, never in the program, the audit, a log or a record; full access and the switch required; forget and stop delete them")
 } finally {

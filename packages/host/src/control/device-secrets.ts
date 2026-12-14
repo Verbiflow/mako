@@ -5,7 +5,7 @@ import { z } from "zod"
 import { findExecutable } from "../base/executable.js"
 import { hostCommand } from "../base/host-command.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
-import { MACHINE_CLOUD_ACCESS_ENV, MachineAwsAccessSchema, MachineCloudAccessSchema } from "../contracts/machine-agent.js"
+import { MACHINE_CLOUD_ACCESS_ENV, MachineAwsAccessSchema, type MachineCloudAccess, MachineCloudAccessSchema } from "../contracts/machine-agent.js"
 
 /*
  * A device's sign-ins copied to a cloud Thread, one at a time, only when asked (`control.device(name).cookies(site)`,
@@ -117,7 +117,7 @@ export async function exportCredential(command: JsonObject): Promise<CredentialC
       accessKeyId: exported.AccessKeyId,
       secretAccessKey: exported.SecretAccessKey,
       ...(exported.SessionToken && { sessionToken: exported.SessionToken }),
-      ...(exported.Expiration && { expiration: exported.Expiration }),
+      ...(exported.Expiration !== undefined && { expiration: exported.Expiration }),
       ...(region && { region }),
     }
   }
@@ -127,28 +127,34 @@ export async function exportCredential(command: JsonObject): Promise<CredentialC
   return { kind: "gh", host, token }
 }
 
-/**
- * On a cloud machine, the AWS role its Thread already reaches AWS as through the account's cloud access, as its agent
- * lists it (`MACHINE_CLOUD_ACCESS_ENV`); undefined where the project has none for this Thread, or off a cloud machine.
- * A file that can't be read says none: the copy it would have prevented is still the person's to ask for.
- */
-export async function federatedAwsRole(folder = process.env[MACHINE_CLOUD_ACCESS_ENV]): Promise<{ roleArn: string; region?: string } | undefined> {
-  if (!folder) return undefined
+const UNCONFIRMED_ROLE = "Mako couldn't confirm this Thread's AWS role. This copy uses the device's profile. Check cloud access before using it."
+
+/** A listed role takes precedence even while it needs refreshing. Missing metadata can't establish that no role exists. */
+export async function awsCopyNote(folder = process.env[MACHINE_CLOUD_ACCESS_ENV]): Promise<string> {
+  if (!folder) return UNCONFIRMED_ROLE
+  let access: MachineCloudAccess
   try {
-    const access = MachineCloudAccessSchema.parse(JSON.parse(await readFile(join(folder, "access.json"), "utf8")))
-    const aws = MachineAwsAccessSchema.safeParse(access.targets.find((target) => target.kind === "aws")).data
-    return aws ? { roleArn: aws.roleArn, ...(aws.region && { region: aws.region }) } : undefined
+    access = MachineCloudAccessSchema.parse(JSON.parse(await readFile(join(folder, "access.json"), "utf8")))
   } catch {
-    return undefined
+    return UNCONFIRMED_ROLE
   }
+  const target = access.targets.find((each) => each.kind === "aws")
+  if (!target) return "No AWS role is set up for this Thread, so this is a copy of the device's profile. Connect AWS in Settings › Integrations to use 15-minute credentials instead."
+  const aws = MachineAwsAccessSchema.safeParse(target).data
+  if (!aws || (aws.expiresAt !== undefined && !(Date.parse(aws.expiresAt) > Date.now())))
+    throw new Error("This Thread has an AWS role listed but Mako couldn't confirm its current access. Check cloud access before trying again. Nothing was copied.")
+  throw new Error(`This Thread already reaches AWS as ${aws.roleArn} through the account's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`)
 }
 
-/** Why an AWS profile isn't copied where the project's role reaches AWS. */
-export const awsRoleRefusal = (roleArn: string) =>
-  `This Thread already reaches AWS as ${roleArn} through the account's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`
+const Expiration = z.lazy(() => z.iso.datetime({ offset: true }))
 
-/** What a copy of a device's AWS profile says, made only where the project has no AWS role. */
-export const AWS_COPY_NOTE = "No AWS role is set up for this Thread, so this is a copy of the device's profile. Connect AWS in Settings › Integrations to use 15-minute credentials instead."
+/** An explicit expiry is an upper bound. Only a profile with no expiration uses the requested lifetime alone. */
+function credentialDeadline(copy: CredentialCopy, asked: number): number {
+  const deadline = Date.now() + asked
+  if (copy.kind !== "aws" || copy.expiration === undefined) return deadline
+  if (!Expiration.safeParse(copy.expiration).success) throw new Error("AWS returned an invalid expiration. Refresh the profile on the device and try again.")
+  return Math.min(deadline, Date.parse(copy.expiration))
+}
 
 /** What a copy says of itself to the Thread: never a value. */
 export type CopySummary = {
@@ -166,7 +172,7 @@ export type CopySummary = {
   note?: string
 }
 
-type Held = { summary: CopySummary; name: string; folder: string; timer: NodeJS.Timeout }
+type Held = { summary: CopySummary; name: string; root: string; timer: NodeJS.Timeout }
 
 /** Netscape's cookie file, as curl and most tools read it. */
 function cookieJar(cookies: readonly CopiedCookie[]): string {
@@ -212,84 +218,92 @@ export class Vault {
     return this.#ready
   }
 
-  async #folder(owner: string, name: string): Promise<string> {
-    await this.#open()
-    const folder = join(this.#root, `${owner.replace(/[^\w-]/g, "_").slice(0, 80)}-${randomUUID().slice(0, 8)}`, name.replace(/[^\w.-]/g, "_"))
-    await mkdir(folder, { recursive: true, mode: 0o700 })
-    return folder
-  }
-
   async #write(folder: string, file: string, text: string): Promise<string> {
     const path = join(folder, file)
     await writeFile(path, text, { mode: 0o600 })
     return path
   }
 
-  #keep(owner: string, summary: CopySummary, folder: string, ms: number): CopySummary {
-    const key = `${owner}\u0000${summary.name}`
-    const before = this.#held.get(key)
-    if (before) void this.#drop(key, before)
-    const timer = setTimeout(() => {
-      const held = this.#held.get(key)
-      if (held) void this.#drop(key, held)
-    }, ms)
-    timer.unref()
-    this.#held.set(key, { summary, name: summary.name, folder, timer })
-    return summary
+  /** Publish only complete, live copies. A failed refresh leaves the earlier copy and its timer intact. */
+  async #keep(owner: string, name: string, deadline: number, write: (folder: string) => Promise<Omit<CopySummary, "name" | "expiresAt">>): Promise<CopySummary> {
+    const remaining = () => {
+      const ms = deadline - Date.now()
+      if (!(ms > 0)) throw new Error("The sign-in expired before it could be copied. Refresh it on the device and try again.")
+      return ms
+    }
+    remaining()
+    await this.#open()
+    const root = join(this.#root, `${owner.replace(/[^\w-]/g, "_").slice(0, 80)}-${randomUUID()}`)
+    const folder = join(root, name.replace(/[^\w.-]/g, "_"))
+    try {
+      await mkdir(folder, { recursive: true, mode: 0o700 })
+      remaining()
+      const summary = { ...await write(folder), name, expiresAt: new Date(deadline).toISOString() }
+      const ms = remaining()
+      const key = `${owner}\u0000${name}`
+      const before = this.#held.get(key)
+      if (before) void this.#drop(key, before)
+      const timer = setTimeout(() => {
+        const held = this.#held.get(key)
+        if (held) void this.#drop(key, held)
+      }, ms)
+      timer.unref()
+      this.#held.set(key, { summary, name, root, timer })
+      return summary
+    } catch (error) {
+      await rm(root, { recursive: true, force: true })
+      throw error
+    }
   }
 
   #drop(key: string, held: Held): Promise<void> {
     clearTimeout(held.timer)
     this.#held.delete(key)
-    return rm(join(held.folder, ".."), { recursive: true, force: true }).catch(() => undefined)
+    return rm(held.root, { recursive: true, force: true }).catch(() => undefined)
   }
 
   async keepSite(owner: string, from: string, copy: SiteCopy, ms: number): Promise<CopySummary> {
-    const folder = await this.#folder(owner, `cookies-${copy.site}`)
-    const jar = await this.#write(folder, "cookies.txt", cookieJar(copy.cookies))
-    const state = await this.#write(folder, "storage-state.json", storageState(copy))
-    return this.#keep(owner, {
-      name: `cookies:${copy.site}`,
-      kind: "cookies",
-      from,
-      expiresAt: new Date(Date.now() + ms).toISOString(),
-      files: { cookieJar: jar, storageState: state },
-      cookies: copy.cookies.length,
-      cookieNames: copy.cookies.map((cookie) => cookie.name).slice(0, 50),
-      localStorage: copy.localStorage.length,
-      use: `curl -b ${jar} https://${copy.site}/…; a browser context loads ${state} as its storage state. Never print either file.`,
-    }, folder, ms)
+    return this.#keep(owner, `cookies:${copy.site}`, Date.now() + ms, async (folder) => {
+      const jar = await this.#write(folder, "cookies.txt", cookieJar(copy.cookies))
+      const state = await this.#write(folder, "storage-state.json", storageState(copy))
+      return {
+        kind: "cookies",
+        from,
+        files: { cookieJar: jar, storageState: state },
+        cookies: copy.cookies.length,
+        cookieNames: copy.cookies.map((cookie) => cookie.name).slice(0, 50),
+        localStorage: copy.localStorage.length,
+        use: `curl -b ${jar} https://${copy.site}/…; a browser context loads ${state} as its storage state. Never print either file.`,
+      }
+    })
   }
 
-  async keepCredential(owner: string, from: string, copy: CredentialCopy, asked: number): Promise<CopySummary> {
+  async keepCredential(owner: string, from: string, copy: CredentialCopy, asked: number, note?: string): Promise<CopySummary> {
+    const deadline = credentialDeadline(copy, asked)
     if (copy.kind === "aws") {
-      const expires = copy.expiration ? Date.parse(copy.expiration) - Date.now() : Number.POSITIVE_INFINITY
-      const ms = Math.max(60_000, Math.min(asked, Number.isFinite(expires) ? expires : asked))
-      const folder = await this.#folder(owner, `aws-${copy.profile}`)
-      const credentials = await this.#write(folder, "credentials", `[${copy.profile}]\naws_access_key_id = ${copy.accessKeyId}\naws_secret_access_key = ${copy.secretAccessKey}\n${copy.sessionToken ? `aws_session_token = ${copy.sessionToken}\n` : ""}`)
-      const config = await this.#write(folder, "config", `[profile ${copy.profile}]\n${copy.region ? `region = ${copy.region}\n` : ""}`)
-      const env = { AWS_SHARED_CREDENTIALS_FILE: credentials, AWS_CONFIG_FILE: config, AWS_PROFILE: copy.profile }
-      return this.#keep(owner, {
-        name: `aws:${copy.profile}`,
-        kind: "aws",
-        from,
-        expiresAt: new Date(Date.now() + ms).toISOString(),
-        files: { credentials, config },
-        env,
-        use: `AWS_SHARED_CREDENTIALS_FILE=${credentials} AWS_CONFIG_FILE=${config} AWS_PROFILE=${copy.profile} aws …`,
-        note: AWS_COPY_NOTE,
-      }, folder, ms)
+      return this.#keep(owner, `aws:${copy.profile}`, deadline, async (folder) => {
+        const credentials = await this.#write(folder, "credentials", `[${copy.profile}]\naws_access_key_id = ${copy.accessKeyId}\naws_secret_access_key = ${copy.secretAccessKey}\n${copy.sessionToken ? `aws_session_token = ${copy.sessionToken}\n` : ""}`)
+        const config = await this.#write(folder, "config", `[profile ${copy.profile}]\n${copy.region ? `region = ${copy.region}\n` : ""}`)
+        const env = { AWS_SHARED_CREDENTIALS_FILE: credentials, AWS_CONFIG_FILE: config, AWS_PROFILE: copy.profile }
+        return {
+          kind: "aws",
+          from,
+          files: { credentials, config },
+          env,
+          use: `AWS_SHARED_CREDENTIALS_FILE=${credentials} AWS_CONFIG_FILE=${config} AWS_PROFILE=${copy.profile} aws …`,
+          note,
+        }
+      })
     }
-    const folder = await this.#folder(owner, `gh-${copy.host}`)
-    const token = await this.#write(folder, "token", copy.token)
-    return this.#keep(owner, {
-      name: `gh:${copy.host}`,
-      kind: "gh",
-      from,
-      expiresAt: new Date(Date.now() + asked).toISOString(),
-      files: { token },
-      use: `GH_TOKEN="$(cat ${token})" GH_HOST=${copy.host} gh …`,
-    }, folder, asked)
+    return this.#keep(owner, `gh:${copy.host}`, deadline, async (folder) => {
+      const token = await this.#write(folder, "token", copy.token)
+      return {
+        kind: "gh",
+        from,
+        files: { token },
+        use: `GH_TOKEN="$(cat ${token})" GH_HOST=${copy.host} gh …`,
+      }
+    })
   }
 
   list(owner: string): CopySummary[] {
