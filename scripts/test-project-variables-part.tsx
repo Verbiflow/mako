@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { ProjectVariableRemove, ProjectVariableRow, ProjectVariablesView, ProjectVariableWrite } from "@mako/host/contracts/project-variables"
 import { localWords } from "@mako/protocol/computer-words"
 import { acpStore, type LiveAcpConversation } from "@/state/acp-state"
+import { cloudAccountStore } from "@/state/cloud-account"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { VariablesPart } from "@/components/settings/project-variables"
 import {
@@ -169,3 +170,36 @@ bridge.projectVariables = async () => { throw new Error("offline") }
 await readProjectVariables(ROOT)
 assert.equal(projectVariablesStore.get().byFolder[ROOT], undefined)
 bridge.projectVariables = list
+
+// A folder can stay open while a different account or device signs in.
+function signedIn(id: string, device = "device") {
+  cloudAccountStore.set({ account: { cloud: "example.com", state: {
+    status: "signed-in", kept: "fixture", connection: "connected",
+    account: { id, name: "Example", email: "test@example.com", image: null, entitlements: ["devices"] },
+    device: { id: device, name: "Computer", kind: "desktop", platform: "linux", appVersion: null, enrolledBy: "browser", createdAt: "", lastSeenAt: "" },
+  } } })
+}
+signedIn("first")
+reset({ here: true })
+const firstView = await readProjectVariables(ROOT)
+assert.ok(firstView)
+const late = Promise.withResolvers<ProjectVariablesView>()
+bridge.projectVariables = () => late.promise
+const pending = readProjectVariables(ROOT)
+signedIn("second")
+const sentBefore = sent.length
+await setProjectVariablesHere(ROOT, true, { account: "first", device: "device", repository: firstView.repository })
+assert.equal(sent.length, sentBefore, "an old form cannot act as the new account")
+assert.equal(projectVariablesStore.get().byFolder[ROOT], undefined, "the previous account's rows and switch disappear immediately")
+late.resolve(firstView)
+await pending
+assert.equal(projectVariablesStore.get().byFolder[ROOT], undefined, "late rows stay gone")
+bridge.projectVariables = list
+const beforeSwitch = Promise.withResolvers<ProjectVariablesView>()
+bridge.projectVariablesHere = () => beforeSwitch.promise
+const setting = setProjectVariablesHere(ROOT, true)
+signedIn("second", "next-device")
+assert.equal(projectVariablesStore.get().busy[ROOT], undefined)
+beforeSwitch.resolve(firstView)
+await setting
+assert.equal(projectVariablesStore.get().byFolder[ROOT], undefined)

@@ -30,17 +30,23 @@ const SAID_MS = 8_000
  * writes a new value without reading the old.
  */
 export function VariablesPart({ root }: { root: string }) {
-  const view = useProjectVariables((state) => state.byFolder[root])
-  const failed = useProjectVariables((state) => state.failed[root])
-  const busy = useProjectVariables((state) => state.busy[root])
-  const said = useProjectVariables((state) => state.said[root])
-  const [adding, setAdding] = useState(false)
+  const session = useProjectVariables((state) => state.session)
+  const repository = useProjectVariables((state) => state.byFolder[root]?.repository)
   useEffect(() => {
     void readProjectVariables(root)
     const again = () => { if (document.visibilityState === "visible") void readProjectVariables(root) }
     window.addEventListener("focus", again)
     return () => window.removeEventListener("focus", again)
-  }, [root])
+  }, [root, session])
+  return <Environment key={JSON.stringify([session, root, repository])} root={root} />
+}
+
+function Environment({ root }: { root: string }) {
+  const view = useProjectVariables((state) => state.byFolder[root])
+  const failed = useProjectVariables((state) => state.failed[root])
+  const busy = useProjectVariables((state) => state.busy[root])
+  const said = useProjectVariables((state) => state.said[root])
+  const [adding, setAdding] = useState(false)
 
   if (!view) {
     return (
@@ -49,7 +55,7 @@ export function VariablesPart({ root }: { root: string }) {
       </Part>
     )
   }
-  // An account without the cloud, or a cloud that keeps none yet, has nothing here to do: the part stays away.
+  // Older hosts can report no-cloud when they cannot manage variables.
   if (view.state === "no-cloud" || view.state === "unavailable") return null
   if (view.state === "signed-out") {
     return (
@@ -76,7 +82,7 @@ export function VariablesPart({ root }: { root: string }) {
     >
       {adding ? <AddRow root={root} view={view} onDone={() => setAdding(false)} /> : null}
       {view.variables.length ? (
-        view.variables.map((row) => <VariableRow key={`${row.scope}:${row.thread ?? ""}:${row.name}`} root={root} row={row} busy={busy} />)
+        view.variables.map((row) => <VariableRow key={`${row.scope}:${row.thread ?? ""}:${row.name}`} root={root} row={row} target={view.target} busy={busy} />)
       ) : !adding ? (
         <Row>
           <p className="text-label leading-relaxed text-faint">
@@ -113,7 +119,7 @@ function Quiet({ said, failed, problem }: { said?: { words: string; at: number }
   )
 }
 
-function VariableRow({ root, row, busy }: { root: string; row: ProjectVariableRow; busy: string | undefined }) {
+function VariableRow({ root, row, busy, target }: { root: string; target: ProjectVariablesView["target"]; row: ProjectVariableRow; busy: string | undefined }) {
   const [mode, setMode] = useState<"view" | "replace" | "delete">("view")
   const title = useThreadTitle(row.thread)
   const key = `${row.scope}:${row.name}`
@@ -145,7 +151,7 @@ function VariableRow({ root, row, busy }: { root: string; row: ProjectVariableRo
           submit="Replace"
           onCancel={() => setMode("view")}
           onSubmit={async (value) => {
-            if (await writeProjectVariable(root, { name: row.name, scope: row.scope, value, thread: row.thread })) setMode("view")
+            if (await writeProjectVariable(root, { name: row.name, scope: row.scope, value, thread: row.thread }, target)) setMode("view")
           }}
         />
       ) : null}
@@ -159,7 +165,7 @@ function VariableRow({ root, row, busy }: { root: string; row: ProjectVariableRo
             className="text-negative"
             data-variable-action="delete-confirm"
             disabled={working}
-            onClick={() => void removeProjectVariable(root, { name: row.name, scope: row.scope, thread: row.thread }).then((done) => done && setMode("view"))}
+            onClick={() => void removeProjectVariable(root, { name: row.name, scope: row.scope, thread: row.thread }, target).then((done) => done && setMode("view"))}
           >
             {working ? "Deleting…" : "Delete"}
           </Action>
@@ -226,7 +232,7 @@ function AddRow({ root, view, onDone }: { root: string; view: ProjectVariablesVi
     setBusy(true)
     const typed = value
     setValue("")
-    const done = await writeProjectVariable(root, { name, scope, value: typed, thread: scope === "thread" ? thread : undefined })
+    const done = await writeProjectVariable(root, { name, scope, value: typed, thread: scope === "thread" ? thread : undefined }, view.target)
     setBusy(false)
     if (done) onDone()
     else nameRef.current?.focus()
@@ -291,7 +297,7 @@ function HereRow({ root, view, busy }: { root: string; view: ProjectVariablesVie
             {localWords("This Mac’s Threads of the project get them too, held in memory while each runs. Cloud Threads always do.")}
           </p>
         </div>
-        <Toggle label={localWords("Use on this Mac")} on={view.here} disabled={busy !== undefined} onChange={() => void setProjectVariablesHere(root, !view.here)} />
+        <Toggle label={localWords("Use on this Mac")} on={view.here} disabled={busy !== undefined} onChange={() => void setProjectVariablesHere(root, !view.here, view.target)} />
       </div>
     </ListCardRow>
   )

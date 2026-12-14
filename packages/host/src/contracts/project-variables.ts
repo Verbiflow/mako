@@ -17,7 +17,11 @@ export type ProjectVariableRow = VariableListing & { overridden?: "thread" | "pr
  */
 export type ProjectVariablesState = "ready" | "signed-out" | "no-cloud" | "no-repository" | "unavailable"
 
+/** An Environment form can only change the account, device and repository it opened on. */
+export type ProjectVariableTarget = { account: string; device: string; repository: string | null }
+
 export type ProjectVariablesView = {
+  target?: ProjectVariableTarget
   /** The project's main checkout. */
   project: string
   repository: string | null

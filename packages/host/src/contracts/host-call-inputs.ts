@@ -4675,7 +4675,18 @@ const inputs = {
       z.object({ baseBranch: z.union([z.null(), z.string()]) }),
     ]),
   "mako:project-variables": () => z.tuple([z.string()]),
-  "mako:project-variables-here": () => z.tuple([z.string(), z.boolean()]),
+  "mako:project-variables-here": () =>
+    z.tuple([
+      z.string(),
+      z.boolean(),
+      z
+        .object({
+          account: z.string(),
+          device: z.string(),
+          repository: z.union([z.null(), z.string()]),
+        })
+        .optional(),
+    ]),
   "mako:project-variables-remove": () =>
     z.tuple([
       z.string(),
@@ -4688,6 +4699,13 @@ const inputs = {
         ]),
         thread: z.string().optional(),
       }),
+      z
+        .object({
+          account: z.string(),
+          device: z.string(),
+          repository: z.union([z.null(), z.string()]),
+        })
+        .optional(),
     ]),
   "mako:project-variables-write": () =>
     z.tuple([
@@ -4702,6 +4720,13 @@ const inputs = {
         value: z.string(),
         thread: z.string().optional(),
       }),
+      z
+        .object({
+          account: z.string(),
+          device: z.string(),
+          repository: z.union([z.null(), z.string()]),
+        })
+        .optional(),
     ]),
   "mako:prompt": () =>
     z.tuple([

@@ -87,6 +87,9 @@ launches on that device and account skip the lookup. Opening Environment checks 
 A network failure leaves the next launch free to retry. A hosted machine receives its authorized variables at
 placement. Syncing the project grants neither permission and puts no values in the Git checkpoint.
 
+Environment discards open forms and pending replies when the account or device changes.
+The host checks each edit against the account, device and repository that supplied the form.
+
 Settings matches a Thread to the local checkout or its mapped worktree. A matching
 folder name on another server is insufficient. Changing access supersedes earlier
 listings still on the way. If a later read fails, Settings clears the previous listing.

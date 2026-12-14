@@ -2,8 +2,9 @@ import { pathInside } from "@mako/host/contracts/worktree-paths"
 import { worktreesStore } from "@/state/worktrees"
 import { toast } from "sonner"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
-import { variableValueProblem, type ProjectVariableRemove, type ProjectVariablesView, type ProjectVariableWrite, type VariablePut, type VariableScope } from "@mako/host/contracts/project-variables"
+import { variableValueProblem, type ProjectVariableRemove, type ProjectVariableTarget, type ProjectVariablesView, type ProjectVariableWrite, type VariablePut, type VariableScope } from "@mako/host/contracts/project-variables"
 import { getMako, hasBridge } from "@/lib/bridge"
+import { cloudAccountStore } from "@/state/cloud-account"
 import { acpStore } from "@/state/acp-state"
 import { createHook, createStore } from "@/state/store"
 import { threadTitle } from "@/state/thread-titles"
@@ -14,6 +15,7 @@ import { threadTitle } from "@/state/thread-titles"
  * nothing keeps it after: the field clears, and no answer brings it back.
  */
 interface ProjectVariablesState {
+  session: number
   byFolder: Record<string, ProjectVariablesView>
   /** A change asked and not answered yet, by folder: what it is, so its control says so. */
   busy: Record<string, string>
@@ -22,7 +24,7 @@ interface ProjectVariablesState {
   said: Record<string, { name: string; words: string; at: number }>
 }
 
-export const projectVariablesStore = createStore<ProjectVariablesState>({ byFolder: {}, busy: {}, failed: {}, said: {} })
+export const projectVariablesStore = createStore<ProjectVariablesState>({ session: 0, byFolder: {}, busy: {}, failed: {}, said: {} })
 export const useProjectVariables = createHook(projectVariablesStore)
 
 /** Writes one variable to the account: the desk's host (`mako:variables-put`), or a browser's own sign-in. */
@@ -55,38 +57,52 @@ function said(text: string): string {
   return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, "")
 }
 
-// A newer read or a change supersedes any response still on its way.
-const reading = new Map<string, symbol>()
+const pending = new Map<string, symbol>()
 
-/** Reads the project's variables again; undefined where the host can't keep them. */
-export async function readProjectVariables(folder: string): Promise<ProjectVariablesView | undefined> {
-  // A browser has no Mac's folders to read; it writes a card's values through the gateway alone.
-  if (!hasBridge() || browserWriter || projectVariablesStore.get().busy[folder]) return undefined
-  const request = Symbol()
-  reading.set(folder, request)
-  try {
-    const view = await getMako().projectVariables(folder)
-    if (reading.get(folder) !== request) return undefined
-    settled(folder, view)
-    return view
-  } catch (error) {
-    if (reading.get(folder) === request) settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
-    return undefined
-  } finally {
-    if (reading.get(folder) === request) reading.delete(folder)
-  }
+function owner() {
+  const state = cloudAccountStore.get().account?.state
+  return state?.status === "signed-in" ? JSON.stringify([state.account.id, state.device.id]) : state?.status
 }
 
-async function change(folder: string, what: string, work: () => Promise<ProjectVariablesView>): Promise<ProjectVariablesView | undefined> {
-  reading.delete(folder)
-  projectVariablesStore.set((state) => ({ busy: { ...state.busy, [folder]: what } }))
+function belongsHere(target?: ProjectVariableTarget) {
+  return !target || currentOwner === JSON.stringify([target.account, target.device])
+}
+
+let currentOwner = owner()
+cloudAccountStore.subscribe(() => {
+  const next = owner()
+  if (next === currentOwner) return
+  currentOwner = next
+  pending.clear()
+  projectVariablesStore.set(({ session }) => ({ session: session + 1, byFolder: {}, busy: {}, failed: {}, said: {} }))
+})
+
+/** Reads the project's variables again. Browsers only write cards through their own sign-in. */
+export async function readProjectVariables(folder: string): Promise<ProjectVariablesView | undefined> {
+  if (!hasBridge() || browserWriter) return undefined
+  return request(folder, () => getMako().projectVariables(folder))
+}
+
+/** A newer read, mutation or account change supersedes any response still on its way. */
+async function request(folder: string, work: () => Promise<ProjectVariablesView>, what?: string, target?: ProjectVariableTarget) {
+  if (projectVariablesStore.get().busy[folder] || !belongsHere(target)) return
+  const token = Symbol()
+  pending.set(folder, token)
+  if (what) projectVariablesStore.set((state) => ({ busy: { ...state.busy, [folder]: what } }))
   try {
     const view = await work()
+    if (pending.get(folder) !== token) return
+    if (!belongsHere(view.target)) {
+      settled(folder, undefined, "The account changed. Check the project again.")
+      return
+    }
     settled(folder, view)
     return view
   } catch (error) {
-    settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
+    if (pending.get(folder) === token) settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
     return undefined
+  } finally {
+    if (pending.get(folder) === token) pending.delete(folder)
   }
 }
 
@@ -102,12 +118,14 @@ function say(folder: string, name: string, words: string) {
  * After a write, the quiet word for it: the running Threads the new value reached, read again each second until every
  * one that holds the variable holds the new value, or there are none to wait for.
  */
-async function follow(folder: string, write: ProjectVariableWrite, began: number) {
+async function follow(folder: string, write: ProjectVariableWrite, began: number, session: number) {
   const reached = (view: ProjectVariablesView | undefined) => view?.variables.find((row) => row.name === write.name && row.scope === write.scope && (write.scope !== "thread" || row.thread === write.thread))?.reach
   let reach = reached(projectVariablesStore.get().byFolder[folder])
   while (reach && reach.current < reach.threads && Date.now() - began < FOLLOW_MS) {
     await new Promise((done) => setTimeout(done, FOLLOW_EVERY_MS))
+    if (session !== projectVariablesStore.get().session) return
     reach = reached(await readProjectVariables(folder))
+    if (session !== projectVariablesStore.get().session) return
   }
   const seconds = Math.max(1, Math.round((Date.now() - began) / 1000))
   if (!reach?.threads) say(folder, write.name, "Saved. Each Thread gets it as it starts.")
@@ -127,23 +145,26 @@ export function deleteQuestion(row: { name: string; scope: VariableScope }): str
 }
 
 /** Writes a variable, new or replacing; its value isn't kept here past this call. */
-export async function writeProjectVariable(folder: string, write: ProjectVariableWrite): Promise<boolean> {
+export async function writeProjectVariable(folder: string, write: ProjectVariableWrite, target?: ProjectVariableTarget): Promise<boolean> {
   const began = Date.now()
-  const view = await change(folder, `write:${write.scope}:${write.name}`, () => getMako().projectVariablesWrite(folder, write))
-  if (!view) return false
-  void follow(folder, { ...write, value: "" }, began)
+  const { session } = projectVariablesStore.get()
+  const view = await request(folder, () => getMako().projectVariablesWrite(folder, write, target), `write:${write.scope}:${write.name}`, target)
+  if (!view || session !== projectVariablesStore.get().session) return false
+  void follow(folder, { ...write, value: "" }, began, session)
   return true
 }
 
-export async function removeProjectVariable(folder: string, remove: ProjectVariableRemove): Promise<boolean> {
-  const view = await change(folder, `remove:${remove.scope}:${remove.name}`, () => getMako().projectVariablesRemove(folder, remove))
+export async function removeProjectVariable(folder: string, remove: ProjectVariableRemove, target?: ProjectVariableTarget): Promise<boolean> {
+  const { session } = projectVariablesStore.get()
+  const view = await request(folder, () => getMako().projectVariablesRemove(folder, remove, target), `remove:${remove.scope}:${remove.name}`, target)
+  if (session !== projectVariablesStore.get().session) return false
   if (view) say(folder, remove.name, `${remove.name} deleted. Threads lose it from their next command.`)
   return view !== undefined
 }
 
 /** Turns the project on (or off) for this Mac's own Threads of it. */
-export function setProjectVariablesHere(folder: string, on: boolean) {
-  return change(folder, on ? "here-on" : "here-off", () => getMako().projectVariablesHere(folder, on))
+export function setProjectVariablesHere(folder: string, on: boolean, target?: ProjectVariableTarget) {
+  return request(folder, () => getMako().projectVariablesHere(folder, on, target), on ? "here-on" : "here-off", target)
 }
 
 /** The project's Threads this window knows, for a Thread's own variable: by ID, with the name the person sees. */

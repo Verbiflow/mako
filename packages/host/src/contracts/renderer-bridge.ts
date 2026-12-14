@@ -122,7 +122,7 @@ import type { GitHubCliInstall, GitHubCloudAccount, GitHubConnectAnswer, GitHubD
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
 import type { GlobalInstructionsView } from "./cloud-global-instructions.js"
-import type { ProjectVariableRemove, ProjectVariablesView, ProjectVariableWrite, VariablePut } from "./project-variables.js"
+import type { ProjectVariableRemove, ProjectVariableTarget, ProjectVariablesView, ProjectVariableWrite, VariablePut } from "./project-variables.js"
 import type { EnvironmentSetupView } from "./environment-setup.js"
 import type { GitHubTokenListing } from "./github-person.js"
 import type { CloudAccessAnswer, CloudAccessTest, CloudConnection, CloudConnectionInput } from "./cloud-access.js"
@@ -847,7 +847,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     cloudGlobalInstructions: () => invokeTrustedHost<GlobalInstructionsView>("mako:cloud-global-instructions"),
     cloudGlobalInstructionsDecide: (allowed: boolean) => invokeTrustedHost<GlobalInstructionsView>("mako:cloud-global-instructions-decide", allowed),
     projectVariables: (folder: string) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables", folder),
-    projectVariablesWrite: (folder: string, write: ProjectVariableWrite) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-write", folder, write),
+    projectVariablesWrite: (folder: string, write: ProjectVariableWrite, target?: ProjectVariableTarget) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-write", folder, write, ...(target ? [target] : [])),
     /** A value an agent asked for, typed on its card: written to the account by the repository or Thread its ask named, never read back. */
     variablesPut: (put: VariablePut) => invokeTrustedHost<void>("mako:variables-put", put),
     /** A value an agent's MCP server asked for, typed on its card: kept for that server alone (a Thread's own with `thread`), never read back. */
@@ -855,8 +855,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** The person's Sign in to a server on Mako's list that signs in with OAuth: opens their default browser, answers once it's finished. */
     signInMcpServer: (server: string, thread?: string) => invokeTrustedHost<{ signedIn: boolean; why?: string }>("mako:mcp-list-sign-in", server, thread),
     signOutMcpServer: (server: string, thread?: string) => invokeTrustedHost<void>("mako:mcp-list-sign-out", server, thread),
-    projectVariablesRemove: (folder: string, remove: ProjectVariableRemove) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove),
-    projectVariablesHere: (folder: string, on: boolean) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-here", folder, on),
+    projectVariablesRemove: (folder: string, remove: ProjectVariableRemove, target?: ProjectVariableTarget) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-remove", folder, remove, ...(target ? [target] : [])),
+    projectVariablesHere: (folder: string, on: boolean, target?: ProjectVariableTarget) => invokeTrustedHost<ProjectVariablesView>("mako:project-variables-here", folder, on, ...(target ? [target] : [])),
     /** Settings › Projects & Git › Environment: the project's setup, refresh and cloud snapshot builds. */
     environmentSetup: (folder: string) => invokeTrustedHost<EnvironmentSetupView>("mako:environment-setup", folder),
     environmentSetupLog: (folder: string, build: string) => invokeTrustedHost<string>("mako:environment-setup-log", folder, build),

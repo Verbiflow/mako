@@ -135,6 +135,7 @@ test("the window's methods, through the host's method table and its argument sch
   ]
   for (const [index, answer] of answers.entries()) holdsNoValue(answer ?? "", `answer ${index}`)
   assert.equal(account.puts.length, 2)
+  await assert.rejects(methods.invoke("mako:project-variables-here", [root, true, { account: "other", device: DEVICE, repository: REPOSITORY }]), /changed/)
   await methods.invoke("mako:project-variables-write", [root, { name: "EXTRA", scope: "project", value: "a-value-of-its-own", extra: VALUES.project }])
   holdsNoValue(JSON.stringify(account.puts.at(-1)), "a write's own fields: anything more is left out before it reaches the account")
   await assert.rejects(methods.invoke("mako:project-variables-write", [root, { name: "A", scope: "project", value: "x".repeat(4_097) }]))
@@ -201,7 +202,7 @@ test("a signed-in device needs project approval even when it can manage variable
   assert.equal(written.here, false)
   assert.deepEqual(await launch(), [])
   assert.equal(takes(), 0)
-  await variables.setHere(root, true)
+  await variables.setHere(root, true, written.target)
   assert.deepEqual(await launch(), ["SHOP_KEY"])
   device = "other"
   assert.deepEqual(await launch(), [])
@@ -290,6 +291,38 @@ test("concurrent discovery retries errors and leaves every Thread its own take a
   offline = false
   assert.ok((await burst()).every((result, i) => result.THREAD === `launch-${i}`))
   assert.deepEqual([lookups, listings, threads.size], [42, 2, 40])
+})
+
+test("Environment edits cannot move to a different account, device or repository during a switch", async () => {
+  const root = await checkout()
+  const { store, puts } = memoryAccount()
+  let account = "first"
+  let device = DEVICE
+  let repository = REPOSITORY
+  store.accountId = () => account
+  let switchDuringGit = false
+  const variables = new ProjectVariables({
+    git, values: new VariableValues(), account: async () => ({ store, device }),
+    repositoryOf: async () => {
+      if (switchDuringGit) account = "second"
+      return repository
+    },
+  })
+  const { target } = await variables.view(root)
+  assert.ok(target)
+  account = "second"
+  await assert.rejects(variables.write(root, { name: "NAME", scope: "project", value: VALUES.project }, target), /changed/)
+  assert.equal(puts.length, 0)
+  account = "first"
+  device = "other"
+  await assert.rejects(variables.remove(root, { name: "NAME", scope: "project" }, target), /changed/)
+  device = DEVICE
+  repository = "https://github.com/other/shop"
+  await assert.rejects(variables.setHere(root, true, target), /changed/)
+  repository = REPOSITORY
+  switchDuringGit = true
+  await assert.rejects(variables.setHere(root, true, target), /changed/)
+  assert.deepEqual((await store.list(REPOSITORY))?.local?.devices, [])
 })
 
 test("a variable read belongs to one project and device, even across concurrent launches and revocation", async () => {

@@ -7,7 +7,7 @@ import { localWords } from "@mako/protocol/computer-words"
 import type { MethodTable } from "../base/methods.js"
 import { placedVariableNames, type VariableValues } from "../base/variable-values.js"
 import { namesWords, VARIABLES_ASKED_MAX, type AgentAsk, type VariablesWant } from "../contracts/agent-asks.js"
-import type { ProjectVariableRemove, ProjectVariableRow, ProjectVariablesView, ProjectVariableWrite } from "../contracts/project-variables.js"
+import type { ProjectVariableRemove, ProjectVariableRow, ProjectVariableTarget, ProjectVariablesView, ProjectVariableWrite } from "../contracts/project-variables.js"
 import { projectRoot } from "./thread-recipe.js"
 
 /**
@@ -124,6 +124,7 @@ export class ProjectVariables {
     const base: ProjectVariablesView = { project, repository, state: "ready", variables: [], here: false }
     const account = await this.#account()
     if (!account) return { ...base, state: "signed-out" }
+    if (account.account) base.target = { account: account.account, device: account.device, repository }
     let answer: VariablesAnswer | undefined
     try {
       answer = await this.#list(account, repository ?? undefined, thread)
@@ -139,10 +140,10 @@ export class ProjectVariables {
   }
 
   /** Writes a variable; its value goes to the account and is kept nowhere here. */
-  async write(folder: string, write: ProjectVariableWrite): Promise<ProjectVariablesView> {
+  async write(folder: string, write: ProjectVariableWrite, target?: ProjectVariableTarget): Promise<ProjectVariablesView> {
     const problem = variableNameProblem(write.name) ?? variableValueProblem(write.value)
     if (problem) throw new Error(problem)
-    const { account, repository } = await this.#ready(folder, write.scope)
+    const { account, repository } = await this.#ready(folder, write.scope, target)
     // Hidden from now on wherever this Mac records a session, before the account has it.
     await this.#options.values.saw(write.name, write.value)
     const put: VariablePut = { name: write.name, scope: write.scope, value: write.value }
@@ -172,8 +173,8 @@ export class ProjectVariables {
     this.#forget(put.repository, put.thread)
   }
 
-  async remove(folder: string, remove: ProjectVariableRemove): Promise<ProjectVariablesView> {
-    const { account, repository } = await this.#ready(folder, remove.scope)
+  async remove(folder: string, remove: ProjectVariableRemove, target?: ProjectVariableTarget): Promise<ProjectVariablesView> {
+    const { account, repository } = await this.#ready(folder, remove.scope, target)
     const where: VariableWhere = {}
     if (remove.scope === "project") where.repository = repository
     if (remove.scope === "thread") where.thread = remove.thread
@@ -183,14 +184,9 @@ export class ProjectVariables {
   }
 
   /** Turns the project on (or off) for this Mac's own Threads of it. */
-  async setHere(folder: string, on: boolean): Promise<ProjectVariablesView> {
-    const project = await projectRoot(this.#options.git, folder)
-    const repository = await this.#options.repositoryOf(project).catch(() => {
-      throw new Error("This project has no GitHub repository, so the account keeps no variables for it.")
-    })
-    const account = await this.#account()
-    if (!account) throw new Error("Sign in to Mako first.")
-    await account.store.here(repository, on)
+  async setHere(folder: string, on: boolean, target?: ProjectVariableTarget): Promise<ProjectVariablesView> {
+    const { account, repository } = await this.#ready(folder, "project", target)
+    await account.store.here(repository!, on)
     this.#forget(repository)
     return this.view(folder)
   }
@@ -286,12 +282,14 @@ export class ProjectVariables {
     return view.variables.filter((row) => !row.overridden && row.scope !== "thread").map(({ name, scope }) => ({ name, scope }))
   }
 
-  async #ready(folder: string, scope: VariableScope): Promise<{ account: VariableAccount; repository: string | undefined }> {
+  async #ready(folder: string, scope: VariableScope, target?: ProjectVariableTarget) {
+    const account = await this.#account()
+    if (!account) throw new Error("Sign in to Mako first.")
     const project = await projectRoot(this.#options.git, folder)
     const repository = await this.#options.repositoryOf(project).catch(() => undefined)
     if (scope === "project" && !repository) throw new Error("This project has no GitHub repository, so it can only have your own variables.")
-    const account = await this.#account()
-    if (!account) throw new Error("Sign in to Mako first.")
+    if ((target && (target.account !== account.account || target.device !== account.device || target.repository !== (repository ?? null))) ||
+        !sameAccount(account, await this.#account())) throw new Error("The account or project changed. Check the project again.")
     return { account, repository }
   }
 }
@@ -511,10 +509,10 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
 export function declareProjectVariablesMethods(methods: MethodTable, variables: ProjectVariables | undefined) {
   const unavailable = () => Promise.reject(new Error("This Mako can't keep a project's variables."))
   methods.handle("mako:project-variables", (folder: string): Promise<ProjectVariablesView> => variables?.view(folder) ?? unavailable())
-  methods.handle("mako:project-variables-write", (folder: string, write: ProjectVariableWrite): Promise<ProjectVariablesView> => variables?.write(folder, WriteSchema.parse(write)) ?? unavailable())
+  methods.handle("mako:project-variables-write", (folder: string, write: ProjectVariableWrite, target?: ProjectVariableTarget): Promise<ProjectVariablesView> => variables?.write(folder, WriteSchema.parse(write), target) ?? unavailable())
   methods.handle("mako:variables-put", (put: VariablePut): Promise<void> => variables?.put(PutSchema.parse(put)) ?? unavailable())
-  methods.handle("mako:project-variables-remove", (folder: string, remove: ProjectVariableRemove): Promise<ProjectVariablesView> => variables?.remove(folder, RemoveSchema.parse(remove)) ?? unavailable())
-  methods.handle("mako:project-variables-here", (folder: string, on: boolean): Promise<ProjectVariablesView> => variables?.setHere(folder, on === true) ?? unavailable())
+  methods.handle("mako:project-variables-remove", (folder: string, remove: ProjectVariableRemove, target?: ProjectVariableTarget): Promise<ProjectVariablesView> => variables?.remove(folder, RemoveSchema.parse(remove), target) ?? unavailable())
+  methods.handle("mako:project-variables-here", (folder: string, on: boolean, target?: ProjectVariableTarget): Promise<ProjectVariablesView> => variables?.setHere(folder, on === true, target) ?? unavailable())
 }
 
 const ScopeSchema = z.enum(["thread", "project", "personal"])
