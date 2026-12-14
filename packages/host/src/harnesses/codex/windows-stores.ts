@@ -1,6 +1,8 @@
-import type { BigIntStats } from "node:fs"
-import { appendFile, link, lstat, mkdir, mkdtemp, readdir, realpath, rename, rmdir, symlink, unlink } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { createReadStream, type BigIntStats } from "node:fs"
+import { appendFile, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, symlink, unlink } from "node:fs/promises"
 import { basename, dirname, join, relative, resolve } from "node:path"
+import { publishFile } from "../../base/published-files.js"
 import { withFileLock } from "../../base/file-lock.js"
 
 async function entry(path: string) {
@@ -13,6 +15,50 @@ async function entry(path: string) {
 
 function sameFile(a: BigIntStats | undefined, b: BigIntStats): boolean {
   return Boolean(a?.isFile() && a.dev === b.dev && a.ino === b.ino)
+}
+
+function recoveryFolder(dir: string) {
+  return mkdtemp(join(dirname(dir), `.recovered-${basename(dir)}-`))
+}
+
+/** Keep independent databases together with their sidecars, even if this account never launched. */
+export async function removeWindowsAccount(home: string, dir: string, directories: readonly string[], index: string) {
+  const account = await entry(dir)
+  if (!account) return
+  if (!account.isDirectory() || (await entry(home) && relative(await realpath(home), await realpath(dir)) === ""))
+    throw new Error("Choose a separate folder for this Codex account.")
+  const shared = await entry(join(home, index))
+  let keep = false
+  for (const item of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, item.name)
+    const name = item.name.toLowerCase()
+    if (item.isSymbolicLink()) await unlink(path)
+    else if (directories.includes(name) || (!name.startsWith("auth.json") && /\.sqlite(?:-|$)/.test(name))
+      || (name === index && (!shared || !sameFile(await entry(path), shared)))) keep = true
+    else await rm(path, { recursive: true, force: true })
+  }
+  if (keep) await rename(dir, join(await recoveryFolder(dir), "stores"))
+  else await rmdir(dir)
+}
+
+function identity(file: BigIntStats) {
+  return `${file.dev}:${file.ino}:${file.size}:`
+}
+
+async function digest(path: string) {
+  const hash = createHash("sha256")
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest("hex")
+}
+
+/** Keep the displaced file and switch names atomically, even when replacing the terminal path. */
+async function reconnect(source: string, target: string, dir: string) {
+  const folder = await recoveryFolder(dir)
+  await link(target, join(folder, basename(target)))
+  const staged = join(folder, "incoming")
+  await link(source, staged)
+  try { await rename(staged, target) }
+  catch (error) { await unlink(staged); throw error }
 }
 
 /**
@@ -56,7 +102,7 @@ export async function shareWindowsStores(
   // Keep conflicting originals outside the account so even removing that login won't delete them.
   let recovery: string | undefined
   async function preserve(path: string) {
-    recovery ??= await mkdtemp(join(dirname(dir), `.recovered-${basename(dir)}-`))
+    recovery ??= await recoveryFolder(dir)
     await rename(path, join(recovery, basename(path)))
   }
 
@@ -74,21 +120,43 @@ export async function shareWindowsStores(
     // LockFileEx lock. It rolls back without writing anything to the file.
     await withFileLock(lock, async () => {
       const shared = join(home, index)
-      if (!await entry(shared)) await appendFile(shared, "")
-      const names = await lstat(shared, { bigint: true })
+      const own = join(dir, index)
+      const marker = join(dir, ".mako-session-index")
+      const baseline = (await entry(marker))?.isFile() ? await readFile(marker, "utf8") : undefined
+      const local = await entry(own)
+      const conflict = () => new Error(`Codex session names diverged. Reconcile ${own} and ${shared} so their contents match, then try again.`)
+      const previous = await entry(shared)
+      if ((joined || baseline !== undefined) && Boolean(previous) !== Boolean(local)) throw conflict()
+      if (!previous) await appendFile(shared, "", { flag: "wx" })
+      const names = previous ?? await lstat(shared, { bigint: true })
       if (!names.isFile()) throw new Error("Codex's session index must be a regular file.")
       if (account.dev !== names.dev) throw new Error("Keep Codex and its saved accounts on the same drive, or choose the terminal account.")
-      const own = join(dir, index)
-      const local = await entry(own)
-      if (sameFile(local, names)) return
-      if (local?.isSymbolicLink()) await unlink(own)
-      else if (local) {
-        // Codex deletes a name by replacing the index. Once the lock is shared, a detached
-        // file is no longer a legacy log. Reimporting it would resurrect deleted names.
-        if (!joined && local.isFile() && local.nlink === 1n) await mergeNames(own, shared)
-        await preserve(own)
+      let hash: string | undefined
+      if (sameFile(local, names)) {
+        // Codex appends or replaces. Unchanged launches never scan the index.
+        if (baseline?.startsWith(identity(names))) return
+      } else if (local?.isFile() && (joined || baseline !== undefined)) {
+        // Either home can replace the index to delete a thread. Only displace a file we
+        // still recognize byte for byte. An append to the old inode can be a later edit.
+        const terminalHash = await digest(shared)
+        const managedHash = await digest(own)
+        if (terminalHash === managedHash || baseline === identity(local) + managedHash) {
+          await reconnect(shared, own, dir)
+          hash = terminalHash
+        } else if (baseline === identity(names) + terminalHash) {
+          await reconnect(own, shared, dir)
+          hash = managedHash
+        } else throw conflict()
+      } else {
+        if (local?.isSymbolicLink()) await unlink(own)
+        else if (local) {
+          if (local.isFile() && local.nlink === 1n) await mergeNames(own, shared)
+          await preserve(own)
+        }
+        await link(shared, own)
       }
-      await link(shared, own)
+      const current = await lstat(shared, { bigint: true })
+      await publishFile(marker, identity(current) + (hash ?? await digest(shared)), { mode: 0o600, foreignFolder: true })
     })
     if (!joined) {
       if (localLock?.isSymbolicLink()) await unlink(ownLock)

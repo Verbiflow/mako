@@ -410,14 +410,23 @@ indexes in hidden `.recovered-<account>-*` folders beside the account, outside t
 
 [Codex 0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/rollout/src/session_index.rs)
 appends names under a persistent lock. The index and its lock each have a hard link in the managed home, so these
-homes must share a volume. A legacy index contributes newer names once. Deleting a thread can replace the index
-and break a hard link. On the next launch Mako reconnects the terminal index and retains the detached file for
-recovery. An already running process can still have the previous file until it restarts.
+homes must share a volume. A legacy index contributes newer names once. Deleting a thread in either home can
+replace the index and break a hard link. Each managed home records the file identity, length and digest it last
+shared with the terminal. While the link holds, Codex only appends, so an unchanged length and identity let
+Mako skip reading the index on launch.
+
+On the next launch of that account, Mako reconnects identical files or replaces the unchanged original with
+a link to the changed file. It keeps the displaced original for recovery. Other accounts can still see the older
+index until they launch again. If both files changed, even an append on the original could have happened before
+or after a deletion. Mako leaves both files in place and asks for matching contents before it reconnects them.
+This also applies to different files with a shared lock but no recorded baseline.
 
 [Codex resolves its SQLite home](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/config/mod.rs#L4384-L4399)
 from its configuration, then `CODEX_SQLITE_HOME`, then `CODEX_HOME`. Mako supplies the terminal home as the Windows
 fallback and preserves configured database and log locations. All processes open each database with its own
 journal and WAL at the same path. Earlier independent account databases stay in place and are not merged.
+Removing a login keeps those databases and their sidecars together in a recovery folder beside the account,
+along with any detached index and real session directories. The login files and junctions are removed.
 `scripts/test-windows-codex-stores.ts` exercises this with synthetic homes and ordinary symlinks denied.
 
 ## Per harness

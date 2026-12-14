@@ -39,7 +39,7 @@ import {
 } from "../accounts-common.js"
 import { unheld, type CredentialHold } from "../credential-revisions.js"
 import { onWindows } from "../../base/platform.js"
-import { shareWindowsStores } from "./windows-stores.js"
+import { removeWindowsAccount, shareWindowsStores } from "./windows-stores.js"
 import { childProcessEnv } from "../../base/child-environment.js"
 import { publishFile, publisherFile } from "../../base/published-files.js"
 import type { JsonValue } from "../../contracts/json.js"
@@ -416,7 +416,9 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
 async function removeAccount(root: AccountRoot, name: string): Promise<AccountRemoval> {
   if (name === "default")
     throw new Error("The default account is the CLI's own login")
-  await rm(root.dir("codex", name), { recursive: true, force: true })
+  const dir = root.dir("codex", name)
+  if (onWindows()) await removeWindowsAccount(await managedAccountHome(dir, join(homedir(), HOME), "sessions"), dir, SHARED_DIRECTORIES, NAME_LOG)
+  else await rm(dir, { recursive: true, force: true })
   await rm(loginHome(root, name), { recursive: true, force: true })
   return {}
 }

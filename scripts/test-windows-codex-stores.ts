@@ -1,10 +1,11 @@
 // The platform switch exercises the Windows account path on POSIX too. Only directory junctions
 // may reach the filesystem, even on a Windows runner where the test user can create symlinks.
 import assert from "node:assert/strict"
+import streams from "node:fs"
 import fs, { appendFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { mock } from "node:test"
 import { parse } from "smol-toml"
@@ -84,6 +85,15 @@ try {
   await appendFile(join(two, index), line("same", "later", 4))
   assert.equal(await names(one), await names(home))
   assert.ok((await names(one)).includes("later"))
+  // Both accounts observe the append while still linked. Without this observation the old
+  // file could hold an append made after the deletion, covered separately below.
+  await Promise.all([launch("one"), launch("two")])
+  const reads = mock.method(streams, "createReadStream")
+  syncBuiltinESMExports()
+  await launch("one")
+  assert.equal(reads.mock.callCount(), 0, "an unchanged launch skips reading the index")
+  reads.mock.restore()
+  syncBuiltinESMExports()
   // Codex deletes a thread by replacing the index, breaking hard links to the previous file.
   await writeFile(join(home, "replacement"), line("new", "adopt", 3))
   await rename(join(home, "replacement"), join(home, index))
@@ -117,12 +127,77 @@ try {
   assert.equal(config.log_dir, join(home, "logs"))
   assert.equal(config.cli_auth_credentials_store, "file")
   assert.equal(denied, 0)
+  await writeFile(join(one, "managed-replacement"), line("new", "adopt", 3))
+  await rename(join(one, "managed-replacement"), join(one, index))
+  await appendFile(join(one, index), line("after", "managed rename", 6))
+  const replaced = line("new", "adopt", 3) + line("after", "managed rename", 6)
+  assert.equal(await names(one), replaced)
+  await launch("one")
+  assert.equal(await names(one), replaced)
+  assert.equal(await names(home), replaced)
+  await Promise.all([launch("one"), launch("two")])
+  assert.equal(await names(two), replaced)
+
+  // Keep later edits on either side in place. Matching the contents resolves a conflict.
+  for (const [changed, original] of [[one, home], [home, one]]) {
+    await writeFile(join(changed, "replacement"), line("new", "adopt", 3))
+    await rename(join(changed, "replacement"), join(changed, index))
+    await appendFile(join(original, index), line("other", "concurrent", 7))
+    const left = await names(original)
+    const right = await names(changed)
+    await Promise.all([1, 2].map(() => assert.rejects(launch("one"), /session names diverged/)))
+    assert.equal(await names(original), left)
+    assert.equal(await names(changed), right)
+    await writeFile(join(changed, index), left)
+    await launch("one")
+    assert.equal((await stat(join(one, index))).ino, (await stat(join(home, index))).ino)
+  }
+  // Rewrites on both sides, even with one file the same length as the last baseline.
+  const edited = (await names(home)).replace("adopt", "other")
+  await writeFile(join(home, index), edited)
+  await writeFile(join(one, "replacement"), replaced)
+  await rename(join(one, "replacement"), join(one, index))
+  await assert.rejects(launch("one"), /session names diverged/)
+  assert.equal(await names(one), replaced)
+  assert.equal(await names(home), edited)
+  await writeFile(join(one, index), edited)
+  await launch("one")
+  await writeFile(join(two, "replacement"), line("unique", "detached", 8))
+  await rename(join(two, "replacement"), join(two, index))
+  await assert.rejects(launch("two"), /session names diverged/)
+  await writeFile(join(two, "state_5.sqlite-shm"), "account shm")
   await accounts.removeAccount("two")
+  await assert.rejects(lstat(two), { code: "ENOENT" })
+  const folders = await readdir(root.provider("codex"), { recursive: true })
+  const stored = folders.find((path) => path.endsWith(join("stores", "state_5.sqlite")))
+  assert.ok(stored)
+  const stores = join(root.provider("codex"), dirname(stored))
+  assert.equal(await readFile(join(stores, "state_5.sqlite"), "utf8"), "account database")
+  assert.equal(await readFile(join(stores, "state_5.sqlite-wal"), "utf8"), "account journal")
+  assert.equal(await readFile(join(stores, "state_5.sqlite-shm"), "utf8"), "account shm")
+  assert.equal(await names(stores), line("unique", "detached", 8))
+  assert.equal(folders.some((path) => path.includes(".recovered-") && path.includes("auth.json")), false)
   assert.equal(await names(one), await names(home))
   assert.equal(await readFile(join(home, "sessions", "nested", "different.jsonl"), "utf8"), "account rollout")
-  const kept = (await readdir(root.provider("codex"), { recursive: true })).filter((entry) => entry.includes(".recovered-") && entry.endsWith("same.jsonl"))
+  const kept = folders.filter((entry) => entry.includes(".recovered-") && entry.endsWith("same.jsonl"))
   assert.equal(kept.length, 2)
   for (const item of kept) assert.equal(await readFile(join(root.provider("codex"), item), "utf8"), "conflict")
+  const cold = account("cold")
+  await mkdir(join(cold, "sessions"), { recursive: true })
+  await writeFile(join(cold, "auth.json"), "private")
+  await writeFile(join(cold, "sessions", "unfinished.jsonl"), "unsynced")
+  await writeFile(join(cold, index), "independent")
+  await accounts.removeAccount("cold")
+  const recovery = (await readdir(root.provider("codex"))).find((name) => name.startsWith(".recovered-cold-"))
+  assert.ok(recovery)
+  const saved = join(root.provider("codex"), recovery, "stores")
+  assert.equal(await names(saved), "independent")
+  assert.equal(await readFile(join(saved, "sessions", "unfinished.jsonl"), "utf8"), "unsynced")
+  await assert.rejects(lstat(join(saved, "auth.json")), { code: "ENOENT" })
+  await accounts.removeAccount("one")
+  await assert.rejects(lstat(one), { code: "ENOENT" })
+  assert.equal(await names(home), edited)
+  assert.equal(await readFile(join(home, "auth.json"), "utf8"), "terminal")
   console.log("PASS: managed Codex shares Windows sessions, writer locks, names and SQLite paths without ordinary symlinks")
 } finally {
   Object.defineProperty(process, "platform", platform)
