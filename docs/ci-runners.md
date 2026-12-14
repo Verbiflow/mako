@@ -7,7 +7,13 @@ machine costs real money from its first hour. It has to buy speed to be worth it
 This page records what was measured on 2026-12-08, the scripts that put runners on EC2 (`tools/ci-runners/`), and how
 to add, remove or tear down that capacity. Nothing in the workflows routes to these runners today.
 
-## Where a UI pull request's time goes
+## Before opening a pull request
+
+Run `npm run typecheck`, `npm run build`, `npm run lint` and the affected tests locally. The build, typecheck and
+test workflows run after a merge to main or on manual dispatch. Pull requests retain the public text privacy scan
+and GitHub's code scanning. The timing studies below describe the earlier pull request workflows.
+
+## Where a UI pull request's time went
 
 Four UI pull requests on 2026-12-08 took 422 to 627 s from push to the last check. The gate, lint and the Linux UI
 suites finished in about 2.5 minutes. The Mac UI suites took the rest. Each of their 18 jobs took 155 to 480 s. About
@@ -43,29 +49,10 @@ them (#2099) took 374 s from push to the last check, against 422 to 627 s before
 
 ## The merge queue
 
-`checks.yml` runs on `merge_group` as well, so main can land through GitHub's merge queue. A merge group is checked by
-the pull request gate and nothing else: `changes`, `checks`, the gate's 40 shards in `--pr` mode, the Mac's host parts
-when the group's paths reach them, and `pr-gate`, the check main requires. The UI suites ran on the pull request and run
-again on main after the merge; the benches and long proofs stay main's. The group's paths are what it adds to main
-(GitHub's compare of its base and head: its own pull request's and those of every entry ahead of it), so a group of
-prose alone runs nothing but `changes` and `pr-gate` and lands in about two minutes. With no queue on main, GitHub sends
-no `merge_group` event and none of this runs.
-
-CodeQL here is GitHub's default setup, which never reports on a merge group. A required `CodeQL` status check would
-hold every group until its timeout; with a queue, code scanning is required through the ruleset's code scanning rule
-instead, which GitHub checks on the pull request before it joins the queue.
-
-The harness bump's lander (`harness-bump-land.mjs`) queues a green bump rather than merging it on a base with a queue,
-and regenerates the other bumps once the queued one has landed. `pull_request_merge` queues too (`docs/providers.md`).
-
-Main has landed through the queue since 2026-12-11 (ruleset "main: merge queue"): squash, one pull request a merge, up to
-five groups checked at once, a group whose checks fail taken out (ALLGREEN), 30 minutes for its checks to report;
-`pr-gate` required there and in branch protection, and CodeQL through the ruleset's code scanning rule. The repository
-allows auto-merge because that's how `gh pr merge` and a Mac built before #2216 join the queue: without it they fail
-with "Auto merge is not allowed for this repository". The lander tries `enqueuePullRequest` first and auto-merge after,
-since GitHub doesn't document which App permission enqueuing needs, and the bot's App holds contents and pull requests.
-Merging several pull requests at once waits on two things: the performance job compares with HEAD^1 rather than the
-previous main, and `ci-main-watch.mjs` reverts main's tip, which in a batch may not be the change that broke it.
+GitHub queues one pull request per squash merge. Code scanning applies before a pull request joins the queue.
+The queue does not request another build or a status check on the temporary merge commit. The harness update bot
+still waits for its own release proofs and the privacy scan before it queues a bump. The full run on main feeds
+the updater and the main watch workflow.
 
 ## Shard counts after the test plan (2026-12-09)
 
