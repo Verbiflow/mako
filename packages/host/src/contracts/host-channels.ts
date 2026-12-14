@@ -353,6 +353,7 @@ export const HOST_CHANNELS = [
   "mako:live-files-find",
   "mako:live-files-folders",
   "mako:live-files-grep",
+  "mako:live-fin",
   "mako:live-folder-choose",
   "mako:live-folder-remake",
   "mako:live-fork",

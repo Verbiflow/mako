@@ -43,6 +43,7 @@ import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/cont
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
+import { finLocation } from "@mako/host/conversations/fin-location"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { LiveHistoryReadSchema } from "@mako/host/contracts/live-history"
@@ -2230,13 +2231,43 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   const owner = { ...listedSummary(row, where, undefined), elsewhere: undefined, elsewhereKind: undefined, fins: undefined }
   const agent = finsAsChildren(row.fins)[0]!
   const roster = { ...agent, child: { ...agent.child!, conversation, session, nativeId: "native-fin", path: "/Users/someone/fin.jsonl" } }
-  const snapshot: LiveSnapshot = { ...owner, nativeAgents: { agents: [roster], limited: false }, requests: [], permissions: [], blocks: [], base: null }
+  const agents = [...Array.from({ length: 94 }, () => ({ ...agent, child: { ...agent.child!, thread: randomUUID() } })), roster]
+  const requests: LiveSnapshot["requests"] = Array.from({ length: 512 }, (_, i) => ({
+    id: String(i), text: "x".repeat(8192), status: "completed", attachments: [], createdAt: i,
+  }))
+  const snapshot: LiveSnapshot = { ...owner, nativeAgents: { agents, limited: false }, requests, permissions: [], blocks: [], base: null }
   const fin: LiveSnapshot = {
     ...owner, threadId: thread, sessionId: session, parent: { thread: row.thread, session: row.session },
     session: { ...owner.session, harness: "codex", id: conversation }, requests: [], permissions: [],
     blocks: [{ id: "reply", type: "text", text: "Only this Fin" }], base: null,
   }
+  const next = { ...roster, child: { ...roster.child, session: randomUUID(), conversation: randomUUID(), nativeId: "next" } }
+  const second: LiveSnapshot = {
+    ...fin, sessionId: next.child.session, session: { ...fin.session, id: next.child.conversation },
+    blocks: [{ id: "new", type: "text", text: "Second Session" }],
+  }
   const calls: string[] = []
+  const passive: boolean[] = []
+  let response: "awake" | "asleep" | "legacy" | "refused" = "awake"
+  const open = account.session
+  account.session = () => {
+    const opened = open()
+    return { ...opened, call: async (operation, signal) => {
+      if (operation.op === "host.live-fin") {
+        passive.push(operation.passive === true)
+        if (response === "refused") return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("forbidden", "No access", operation.correlationId, "not-applied", { status: 403 }) }
+        if (response === "legacy") return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("not-found", "This host has no such call", operation.correlationId, "not-applied", { status: 404, detail: operation.op }) }
+        if (response === "asleep" && operation.passive) return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("owner-unavailable", "Asleep", operation.correlationId, "not-applied", { status: 503 }) }
+      }
+      return opened.call(operation, signal)
+    } }
+  }
+  const asking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let changing = false
   const bytes: number[] = []
   const reader = new LiveHistoryReader()
   const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
@@ -2244,8 +2275,20 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
     invoke: async (channel, args) => {
       const id = String(args[0])
       calls.push(`${channel} ${id}`)
+      if (channel === "mako:live-fin") {
+        assert.equal(id, parent)
+        const location = finLocation(row, agents, String(args[1]))
+        const encoded = encodeRuntimeValue(location)
+        if (changing) {
+          asking.resolve()
+          await release.promise
+        }
+        bytes.push(Buffer.byteLength(encoded!))
+        return encoded
+      }
       if (channel === "mako:live-read") {
-        const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => id === parent ? snapshot : id === conversation ? fin : null)
+        const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () =>
+          [snapshot, fin, second].find((item) => item.session.id === id) ?? null)
         bytes.push(Buffer.byteLength(chunk.data))
         return encodeRuntimeValue(chunk)
       }
@@ -2277,12 +2320,19 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   await router.start()
   await until("the parent listed", () => router.summaries().length === 1)
   const { acpStore } = await import("../src/state/acp-state")
-  const { finOpening, openFinInApex, threadChildren, apexViewStore } = await import("../src/state/apex-fins")
+  const { finOpening, openFinInApex, threadChildren, apexViewStore, backToApex } = await import("../src/state/apex-fins")
   const { listLive, applyLiveSnapshot, hydrateLive, loadEarlierLive } = await import("../src/state/live-recovery")
+  const held = Promise.withResolvers<void>()
+  const decided = Promise.withResolvers<void>()
+  let hold = false
   const bridge = createMakoBridge({
     async invoke<Result>(channel: string, ...args: unknown[]) {
       const result = await router.route(channel, args)
       assert.ok(result.handled)
+      if (channel === "mako:remote-fin" && hold) {
+        held.resolve()
+        await decided.promise
+      }
       // SAFETY: the same router and bridge pair these results in the desktop.
       return decodeRuntimeValue(result.value) as Result
     },
@@ -2299,8 +2349,8 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   assert.deepEqual(finOpening(acpStore.get(), child), { kind: "remote", parent })
   assert.deepEqual([calls, created, pages], [[], [], []], "listing reads no histories and starts no machine")
   if (destination === "device") {
-    applyLiveSnapshot(snapshot)
-    child = threadChildren(acpStore.get(), row.thread)[0]!
+    applyLiveSnapshot(structuredClone(snapshot))
+    child = threadChildren(acpStore.get(), row.thread).at(-1)!
     assert.equal(child.child?.path, roster.child.path)
     assert.deepEqual(finOpening(acpStore.get(), child), { kind: "remote", parent }, "the Mac path stays on the Mac")
   }
@@ -2311,9 +2361,15 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   assert.equal(opened.elsewhere, where)
   assert.equal(opened.parent?.thread, row.thread)
   assert.deepEqual(opened.blocks, fin.blocks)
-  assert.deepEqual(calls, [`mako:live-read ${parent}`, `mako:live-read ${conversation}`])
-  t.diagnostic(`Open read ${bytes.join(" + ")} bytes of history (parent + selected Fin)`)
+  assert.deepEqual(calls, [`mako:live-fin ${parent}`, `mako:live-read ${conversation}`])
+  assert.deepEqual(passive, [true])
+  assert.ok(bytes[0]! < 1024)
+  t.diagnostic(`95 agents, ${requests.length} requests: ${bytes[0]} bytes in one passive lookup + ${bytes[1]} bytes for the selected Fin`)
   assert.equal(await bridge.remoteFin(parent, randomUUID()), null, "unknown child has no route")
+  response = "refused"
+  await assert.rejects(bridge.remoteFin(parent, thread), /No access/)
+  assert.equal(calls.includes(`mako:live-read ${parent}`), false, "no fallback after a refusal")
+  response = "awake"
   change?.("linked")
   assert.ok((await router.route("mako:live-continue", [conversation, "binding", randomUUID(), "Next"])).handled)
   assert.equal(calls.at(-1), `mako:live-continue ${conversation}`)
@@ -2339,6 +2395,47 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
     assert.equal(calls.at(-1), `mako:live-read ${conversation}`)
     assert.deepEqual(created, [])
   }
+  // The owner changes the Fin's Session while A is still held. A late answer for B must not override a newer roster.
+  agents[agents.length - 1] = next
+  snapshot.requests = []
+  snapshot.revision++
+  backToApex()
+  await until("back at the updated parent", () => threadChildren(acpStore.get(), row.thread).at(-1)?.child?.session === next.child.session)
+  assert.equal(acpStore.get().activeKey, parent)
+  assert.deepEqual(finOpening(acpStore.get(), next), { kind: "remote", parent })
+  hold = true
+  openFinInApex(row.thread, "Parent", next)
+  await held.promise
+  applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 1, nativeAgents: { agents: [roster], limited: false } })
+  decided.resolve()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(acpStore.get().activeKey, parent)
+  assert.equal(acpStore.get().conversations[next.child.conversation], undefined)
+  hold = false
+  const sessionOnly = { ...next, child: { ...next.child, conversation: undefined } }
+  applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 2, nativeAgents: { agents: [sessionOnly], limited: false } })
+  assert.equal(threadChildren(acpStore.get(), row.thread)[0]?.child?.conversation, undefined, "the old conversation cannot fill the new Session")
+  applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 3 })
+  const start = calls.length
+  assert.equal(threadChildren(acpStore.get(), row.thread).at(-1)?.child?.session, next.child.session)
+  openFinInApex(row.thread, "Parent", next)
+  await until("the current Session hydrated", () => !!acpStore.get().conversations[next.child.conversation]?.hydrated)
+  assert.equal(acpStore.get().activeKey, next.child.conversation)
+  assert.deepEqual(acpStore.get().conversations[next.child.conversation]?.blocks, second.blocks)
+  assert.ok((await router.route("mako:live-continue", [acpStore.get().activeKey, "binding", randomUUID(), "Continue"])).handled)
+  assert.deepEqual(calls.slice(start), [`mako:live-fin ${parent}`, `mako:live-read ${next.child.conversation}`, `mako:live-continue ${next.child.conversation}`])
+  if (destination === "cloud") {
+    response = "asleep"
+    assert.equal((await bridge.remoteFin(parent, thread))?.session.id, next.child.conversation)
+    assert.deepEqual(passive.slice(-2), [true, false], "an explicit open can wake an asleep sandbox")
+  }
+  response = "legacy"
+  assert.equal((await bridge.remoteFin(parent, thread))?.session.id, next.child.conversation)
+  assert.equal(calls.at(-1), `mako:live-read ${parent}`)
+  response = "awake"
+  changing = true
+  const pending = bridge.remoteFin(parent, thread)
+  await asking.promise
   const oldList = Promise.withResolvers<void>()
   const requested = Promise.withResolvers<void>()
   const newList = Promise.withResolvers<void>()
@@ -2356,6 +2453,8 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   change?.("account-changed")
   const removed = events.length
   oldList.resolve()
+  release.resolve()
+  assert.equal(await pending, null, "a lookup that outlives its account cannot return a route")
   await newList.promise
   assert.equal(events.slice(removed).some((event) => event.type === "live-listed"), false, "a late listing cannot restore old routes")
   assert.equal((await router.route("mako:live-read", [conversation, { kind: "snapshot" }])).handled, false)

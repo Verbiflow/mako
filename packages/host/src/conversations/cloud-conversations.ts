@@ -41,7 +41,8 @@ import { CloudPreviews } from "./cloud-previews.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import type { ConversationRoutingResult } from "./shared-conversations.js"
 import { LiveHistoryChunkSchema, readHistoryParts } from "../contracts/live-history.js"
-import { CHILDREN_BINDING, NativeAgentSchema } from "../contracts/native-agents.js"
+import { CHILDREN_BINDING } from "../contracts/native-agents.js"
+import { finLocation, FinLocationSchema, LegacyFinPage } from "./fin-location.js"
 import { COPY_PAGE, CopyHistory, copyRefusals, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { localWords } from "@mako/protocol/computer-words"
@@ -96,21 +97,6 @@ const OfferedSchema = z.lazy(() => z.object({
   projects: z.record(z.string(), z.array(z.object({ folder: z.string(), repository: CloudRepositorySchema }))).optional(),
 }))
 type Offered = z.infer<typeof OfferedSchema>
-
-// Read just the routing fields from the owner's newest page. An older host may say less about a Fin's state.
-const ParentPage = z.lazy(() => z.object({
-  session: z.object({ id: z.string() }),
-  threadId: z.string(),
-  sessionId: z.string(),
-  nativeAgents: z.object({ agents: z.array(
-    NativeAgentSchema.pick({ bindingId: true, provider: true, title: true, startedAt: true }).extend({
-      child: z.object({
-        thread: z.string().uuid(), conversation: z.string().min(1).optional(), session: z.string().uuid().optional(),
-        nativeId: z.string().optional(), place: z.string().optional(),
-      }).optional(),
-    }),
-  ) }),
-}))
 
 const SummaryIdentitySchema = z.lazy(() => z.object({ session: z.object({ id: z.string(), status: z.string() }).loose(), revision: z.number(), createdAt: z.number() }).loose())
 /** A cloud host's own `LiveSummary`, checked for the identity and revision this router reads. */
@@ -676,26 +662,25 @@ export class CloudConversations {
     if (!parent || parent.capture || this.#list.archived().has(parent.threadId)) return null
     const account = this.#accountId
     if (!account) return null
-    const current = () => !this.#closed && this.#entries.get(id) === parent && this.#accountId === account
-    const page = await readHistoryParts<unknown>({ kind: "snapshot" }, async (part) => {
-      if (!current()) throw new Error("The Thread moved. Open it again.")
-      return LiveHistoryChunkSchema.parse(decodeRuntimeValue(await this.#call(parent, "mako:live-read", [id, part])))
-    })
-    const owner = ParentPage.safeParse(page).data
-    if (!current() || !owner || owner.session.id !== id || owner.threadId !== parent.summary?.threadId ||
-        owner.sessionId !== parent.summary.sessionId || thread === owner.threadId) return null
-    const agent = owner.nativeAgents.agents.find((item) => item.bindingId === CHILDREN_BINDING && item.child?.thread === thread)
-    const child = agent?.child
-    if (!agent || !child?.conversation || child.place) return null
+    const source = parent.summary
+    if (!source?.threadId || !source.sessionId || thread === source.threadId) return null
+    const current = () => !this.#closed && this.#entries.get(id) === parent && this.#accountId === account &&
+      parent.summary?.threadId === source.threadId && parent.summary?.sessionId === source.sessionId &&
+      !this.#list.archived().has(parent.threadId)
+    const location = await this.#finLocation(parent, thread, current)
+    if (!current() || !location || location.parent.thread !== source.threadId || location.parent.session !== source.sessionId) return null
+    const { agent } = location
+    const child = agent.child
+    if (agent.bindingId !== CHILDREN_BINDING || child?.thread !== thread || !child.conversation || child.place) return null
     const conversationId = child.conversation
     const known = this.#entries.get(conversationId)
-    if (known) return known.finOf === parent && known.summary?.threadId === thread ? known.summary : null
+    if (known) return known.finOf === parent && known.summary?.threadId === thread && known.summary.sessionId === child.session ? known.summary : null
     const summary: LiveSummary = {
       session: { id: conversationId, harness: agent.provider, title: agent.title, cwd: "", status: "ready",
         connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
       revision: 0, createdAt: agent.startedAt ?? parent.createdAt,
-      threadId: thread, sessionId: child.session, parent: { thread: owner.threadId, session: owner.sessionId },
-      elsewhere: parent.summary.elsewhere, elsewhereKind: parent.summary.elsewhereKind, placedOn: parent.summary.placedOn,
+      threadId: thread, sessionId: child.session, parent: location.parent,
+      elsewhere: source.elsewhere, elsewhereKind: source.elsewhereKind, placedOn: source.placedOn,
     }
     const runtime = parent.runtime
     this.#entries.set(conversationId, {
@@ -704,6 +689,30 @@ export class CloudConversations {
       nativeId: child.nativeId, createdAt: summary.createdAt, summary,
     })
     return summary
+  }
+
+  /** An explicit open can wake a sleeping machine. A lookup on an awake owner never extends its lease. */
+  async #finLocation(parent: Entry, thread: string, current: () => boolean) {
+    const id = parent.conversationId
+    const ask = async (passive: boolean) => {
+      try {
+        return FinLocationSchema.nullable().parse(decodeRuntimeValue(await this.#call(parent, "mako:live-fin", [id, thread], passive)))
+      } catch (error) {
+        // Only an older host's explicit unknown-operation refusal permits the more expensive compatibility read.
+        if (!(error instanceof Error) || error.message !== "This host has no such call: host.live-fin") throw error
+        const page = await readHistoryParts<unknown>({ kind: "snapshot" }, async (part) => {
+          if (!current()) throw new Error("The Thread moved. Open it again.")
+          return LiveHistoryChunkSchema.parse(decodeRuntimeValue(await this.#call(parent, "mako:live-read", [id, part], passive)))
+        })
+        const owner = LegacyFinPage.safeParse(page).data
+        return owner?.session.id === id ? finLocation({ thread: owner.threadId, session: owner.sessionId }, owner.nativeAgents.agents, thread) : null
+      }
+    }
+    try { return await ask(true) }
+    catch (error) {
+      if (parent.runtime || !(error instanceof OwnerUnavailableError) || error.unconfirmed || !current()) throw error
+      return ask(false)
+    }
   }
 
   /**

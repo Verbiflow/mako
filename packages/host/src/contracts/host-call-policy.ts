@@ -229,6 +229,7 @@ const reads = [
   "mako:live-attach",
   "mako:live-locate",
   "mako:live-state",
+  "mako:live-fin",
   "mako:harness-availability",
   /** Answers from the host's readings; a re-read it starts behind the answer is idempotent. */
   "mako:harness-updates",

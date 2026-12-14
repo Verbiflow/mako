@@ -28,21 +28,23 @@ export { threadAsking, threadChildren, threadRollup }
 export type FinOpening = { kind: "conversation"; key: string } | { kind: "remote"; parent: string } | { kind: "saved"; ref: ThreadRef } | { kind: "native"; ref: ThreadRef }
 
 export function finOpening(state: AcpState, child: NativeAgent): FinOpening | undefined {
-  const thread = child.child?.thread
-  if (!thread) return undefined
-  // Its conversation as its row names it; else, for a Fin on another device, that device's newest listed Session
-  // (`finSources`, the one ranking every roster reads); else any conversation of its Thread held here.
+  const target = child.child
+  if (!target) return undefined
+  const thread = target.thread
+  // The owner's current Session wins over a conversation held from a previous visit to the same Fin.
+  const named = target.conversation ? state.conversations[target.conversation] : undefined
+  const matches = (held: AcpConversation) => held.threadId === thread &&
+    (!target.conversation || target.conversation === held.key) && (!target.session || target.session === held.sessionId)
+  if (named && matches(named)) return { kind: "conversation", key: named.key }
   const source = finSources(state).get(thread)
-  const named = child.child?.conversation ? state.conversations[child.child.conversation] : undefined
-  if (named?.threadId === thread) return { kind: "conversation", key: named.key }
   const conversation = source?.kind === "device" ? source.listed : childConversation(state, thread)
-  if (conversation) return { kind: "conversation", key: conversation.key }
-  // A path from another host is never a path on this computer.
   const parent = remoteFinParent(state, thread)
-  if (parent) return child.child?.place || child.child?.state?.kind === "queued" ? undefined : { kind: "remote", parent }
+  if (conversation && (!parent || matches(conversation))) return { kind: "conversation", key: conversation.key }
+  // A path from another host is never a path on this computer.
+  if (parent) return target.place || target.state?.kind === "queued" ? undefined : { kind: "remote", parent }
   const saved = threadsStore.get().threads.find((ref) => ref.threadId === thread)
   if (saved) return { kind: "saved", ref: saved }
-  if (child.child?.path && child.child.nativeId) return { kind: "native", ref: { harness: child.provider, nativeId: child.child.nativeId, path: child.child.path, title: child.title, threadId: thread } }
+  if (target.path && target.nativeId) return { kind: "native", ref: { harness: child.provider, nativeId: target.nativeId, path: target.path, title: child.title, threadId: thread } }
   return undefined
 }
 
@@ -130,21 +132,32 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
     inboxView.close()
     return routes.fin(apex, child)
   }
-  const thread = child.child?.thread
-  if (!thread) return
+  const target = child.child
+  if (!target) return
+  const thread = target.thread
   // What will open is found first: a row with nothing behind it opens nothing, and sets no view.
   const state = acpStore.get()
   const opening = finOpening(state, child)
   if (!opening) return
   if (opening.kind === "remote") {
     const parent = opening.parent
-    if (state.conversations[parent]?.threadId !== apex || !hasBridge()) return
+    const owner = state.conversations[parent]
+    if (owner?.threadId !== apex || !hasBridge()) return
     const viewing = threadsStore.get().viewing
-    const current = () => choice === pick && acpStore.get().activeKey === state.activeKey &&
-      threadsStore.get().viewing === viewing && remoteFinParent(acpStore.get(), thread) === parent
+    const current = () => {
+      const now = acpStore.get()
+      const held = now.conversations[parent]
+      if (choice !== pick || now.activeKey !== state.activeKey || threadsStore.get().viewing !== viewing ||
+          remoteFinParent(now, thread) !== parent || held?.threadId !== apex || held.sessionId !== owner.sessionId ||
+          held.elsewhere !== owner.elsewhere || held.placedOn !== owner.placedOn) return false
+      const latest = threadChildren(now, apex).find((entry) => entry.child?.thread === thread)?.child
+      return latest && !latest.place && latest.state?.kind !== "queued" && latest.session === target.session && latest.conversation === target.conversation
+    }
+    if (!current()) return
     void getMako().remoteFin(parent, thread).then((summary) => {
       if (!current()) return
-      if (!summary || summary.threadId !== thread || summary.parent?.thread !== apex)
+      if (!summary || summary.threadId !== thread || summary.parent?.thread !== apex ||
+          (target.conversation && target.conversation !== summary.session.id) || (target.session && target.session !== summary.sessionId))
         throw new Error("The owner hasn’t listed a conversation for this Fin yet.")
       const held = acpStore.get().conversations[summary.session.id]
       if (held && held.threadId !== thread) throw new Error("The conversation changed. Open the Thread again.")

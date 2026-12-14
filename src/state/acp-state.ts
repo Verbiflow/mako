@@ -644,7 +644,7 @@ function fromSources(children: readonly NativeAgent[], sources: Map<string, FinS
     const thread = agent.child?.thread
     if (!thread || agent.child?.conversation) return
     const source = sources.get(thread)
-    if (source?.kind !== "device") return
+    if (source?.kind !== "device" || (agent.child?.session && agent.child.session !== source.listed.sessionId)) return
     over ??= [...children]
     over[index] = placedEntry(agent, source.listed)
   })
