@@ -1,3 +1,4 @@
+import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
@@ -146,6 +147,7 @@ export { CloudMoves, namedUuid } from "./cloud-moves.js"
 export { CloudStartPlans } from "./cloud-start-plan.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
+export { QuietSessions, historyProject } from "./quiet-sessions.js"
 export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
@@ -645,7 +647,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   const continueOn = continuing({
     live,
-    resolveLaunch: (provider, cwd, tuning) => harnesses.profiles.resolveLaunch(provider, cwd, tuning),
+    resolveLaunch: (provider, cwd, tuning, changedModel) => harnesses.profiles.resolveLaunch(provider, cwd, tuning,
+      changedModel && !deps.unattended && hostClient().startsWith(GATEWAY_CLIENT) ? { fromDevice: true } : undefined),
     carried: (provider, cwd, tuning) => harnesses.profiles.carried(provider, cwd, tuning),
     resumesUnderAccount: (harness) => host.liveDrivers.get(harness)?.accountContinuation?.kind === "resumes",
     switched: (provider) => deps.telemetry.feature("harness.switched", provider),
@@ -1199,16 +1202,17 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const startCwd = worktree?.cwd ?? chat ?? landed
     // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
     const opened = Boolean(live.snapshot(options.conversationId))
-    // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
-    if (!opened) await deps.ownCopyReady?.(harness)
-    trace("copy")
-    const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
-    trace("profile")
-    // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
-    if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
-    // A resume goes on in the mode its session ran in; a new session starts in the person's, unless its start said one.
-    const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
     try {
+      // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
+      if (!opened) await deps.ownCopyReady?.(harness)
+      trace("copy")
+      const device = fresh && !options.parent && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
+      const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings, device ? { fromDevice: true, account: options.account } : undefined)
+      trace("profile")
+      // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
+      if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
+      // A resume goes on in the mode its session ran in; a new session starts in the person's, unless its start said one.
+      const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
       // A Fin its Apex stopped while its worktree and profile were prepared writes no edge: its worktree goes back below.
       if (options.parent && !options.resume && conversations.agents && !conversations.agents.startWanted(options.parent.op)) throw new Error("The Thread that started it stopped it before it started.")
       await live.start(
@@ -1259,6 +1263,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return rewound
   })
   methods.handle("mako:live-rewind-recover", () => live.recoverRewinds())
+  // Only the remote router starts transfers. Local messages keep the staged paths they already have.
+  const localFiles: (id: string, files: PromptAttachment[], attempt: string) => PromptAttachment[] = (_id, files) => files
+  const nothingUploading: (attempt: string) => void = () => undefined
+  methods.handle("mako:prepare-prompt-files", localFiles)
+  methods.handle("mako:cancel-prompt-files", nothingUploading)
+  methods.handle("mako:prompt-upload", (input: PromptUpload) => live.uploadPrompt(input))
   methods.handle("mako:live-prompt-versions", (id: string) => live.promptVersions(id))
   methods.handle("mako:unopened-conversations", () => live.unopened())
   methods.handle("mako:live-action", async (id: string, input: LiveActionInput) => {
@@ -1285,15 +1295,21 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   methods.handle("mako:live-capture", (id: string, path: string) => live.capture(id, path))
   methods.handle("mako:live-transfer", async (id: string, input: TransferInput) => {
-    const transferred = await conversations.continueOn(id, { kind: "words", input: TransferInputSchema.parse(input) })
-    if (!transferred) throw new Error("This conversation is no longer available")
-    return transferred
+    const parsed = TransferInputSchema.parse(input)
+    await live.holdAttachments(parsed.id, parsed.attachments)
+    try {
+      const transferred = await conversations.continueOn(id, { kind: "words", input: parsed })
+      if (!transferred) throw new Error("This conversation is no longer available")
+      return transferred
+    } finally {
+      live.releaseAttachments(parsed.id)
+    }
   })
   methods.handle("mako:live-edit-queued", async (id: string, input: QueuedPromptEdit) => {
     if (input.change.kind !== "edit" || !input.change.attachments?.length) return live.editQueued(id, input)
     // An edit can attach a new file. Keep its bytes under their hash just as a newly admitted prompt does.
     const key = randomUUID()
-    await live.holdAttachments(key, input.change.attachments)
+    await live.holdEditAttachments(id, input.requestId, key, input.change.attachments)
     try {
       return live.editQueued(id, input, key)
     } finally {
@@ -1313,7 +1329,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const dataDir = environments ? () => environments.fileDataDir({ conversationId: id, cwd: session.cwd }) : undefined
     // Another device reads through the gateway: only the Thread's folders, never a path anywhere on this Mac.
     const kept = deps.keptMedia
-    return files.read(session.cwd, path, dataDir, purpose, hostClient().startsWith(GATEWAY_CLIENT), kept && ((real) => kept(id, real)))
+    return files.read(session.cwd, path, dataDir, purpose, hostClient().startsWith(GATEWAY_CLIENT), async real =>
+      live.keptPrompt(id, real) ?? Boolean(await kept?.(id, real)))
   })
   /** A conversation's folder, browsed from wherever its window is: another device's Files view. */
   const folderIndex = (id: string) => {
@@ -1373,7 +1390,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     deps.used?.(session.harness, tuning)
     // The settings and the attachments' files are readied together; the message is admitted in one turn after both.
     const held = live.holdAttachments(requestId, attachments)
-    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning)), held]).then(([selected]) => selected)
+    const changed = tuning?.model && tuning.model !== session.settings?.model && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
+    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning, changed ? { fromDevice: true } : undefined)), held]).then(([selected]) => selected)
     return live.admitInOrder(id, ready,
       (selected) => live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options?.actor,
         carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))

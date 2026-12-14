@@ -100,24 +100,25 @@ const StartMemorySchema = z.object({
   loadouts: z.record(z.string(), z.object({ project: z.string().optional(), harness: z.string().optional(), model: z.string().optional() })).default({}),
 })
 export type StartMemory = z.infer<typeof StartMemorySchema>
-const MEMORY_KEY = "mako:web:start"
+// The old unscoped key may hold another account's project paths. Never adopt it.
+const startKey = (account: string) => `mako:web:start:${account}`
 
-export function readStartMemory(): StartMemory {
+export function readStartMemory(account: string): StartMemory {
   try {
-    return StartMemorySchema.parse(JSON.parse(localStorage.getItem(MEMORY_KEY) ?? "{}"))
+    return StartMemorySchema.parse(JSON.parse(localStorage.getItem(startKey(account)) ?? "{}"))
   } catch {
     return StartMemorySchema.parse({})
   }
 }
 
 /** A start, remembered: its place becomes the default, and its project and loadout the defaults there. */
-export function rememberStart(place: PlaceKey, loadout: { project: string; harness: string; model: string | undefined }): void {
-  const memory = readStartMemory()
+export function rememberStart(account: string, place: PlaceKey, loadout: { project: string; harness: string; model: string | undefined }): void {
+  const memory = readStartMemory(account)
   memory.place = place
   const kept: StartMemory["loadouts"][string] = { project: loadout.project, harness: loadout.harness }
   if (loadout.model) kept.model = loadout.model
   memory.loadouts[place] = kept
-  localStorage.setItem(MEMORY_KEY, JSON.stringify(memory))
+  localStorage.setItem(startKey(account), JSON.stringify(memory))
 }
 
 /** A place's harnesses, signed-in first, in the desk's own order (`agentOrder`: recent on the account, then the person's). */

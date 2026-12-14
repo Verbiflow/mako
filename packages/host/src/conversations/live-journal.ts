@@ -32,7 +32,7 @@ import {
 } from "../contracts/conversation-control.js"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { z } from "zod"
 import { ExecutionContextSchema } from "../contracts/execution-context.js"
@@ -705,16 +705,22 @@ export function askedListing(asks: readonly AgentAsk[] | undefined): Pick<LiveSu
   return waiting ? { waitingOn: waiting.line, waitingFor: waiting.for } : {}
 }
 
+/** An older binding can name the same native session. Only the active one can supply its path and account. */
+export function bindingMetadata({ session, control }: Pick<LiveSnapshot, "session" | "control">) {
+  const binding = control?.bindings.find((each) => each.id === control.activeBindingId)
+  if (!binding || binding.provider !== session.harness || binding.nativeId !== session.nativeId)
+    return { path: undefined, pin: null }
+  return { path: binding.path, pin: binding.account === "" ? null : binding.account }
+}
+
 /** What a journal's metadata row says about the conversation, without its content. */
 export function journalSummary(metadata: string) {
   const { session, revision, threadPath, createdAt, control } =
     MetadataSchema.parse(JSON.parse(metadata))
-  // Session paths live on bindings in the stored metadata. Choose the active binding, never an older binding
-  // with the same provider/native ID: metadata readers must not load a journal to locate its current session.
-  const binding = control?.bindings.find((binding) => binding.id === control.activeBindingId)
-  const path = binding?.provider === session.harness && binding.nativeId === session.nativeId ? binding.path : undefined
+  const { path, pin } = bindingMetadata({ session, control })
   return {
     session: path ? { ...session, nativePath: path } : session,
+    pin,
     revision,
     threadPath,
     createdAt,
@@ -2069,6 +2075,43 @@ function dropRowsAhead(path: string): void {
     }
   } catch (error) {
     hostWarn("journal", "a journal's history rows couldn't be dropped", { path, error: errorMessage({ error }) })
+  }
+}
+
+/** Look up a retained file without reading any transcript blocks or waking an idle conversation. */
+export function promptFile(root: string, id: string, real: string, resident?: LiveSnapshot) {
+  const match = (file: { path?: string }) => file.path === real
+  const fromControl = (control: LiveSnapshot["control"]) => {
+    for (const transfer of control?.transfers ?? []) {
+      const file = transfer.input.attachments.find(match)
+      if (file) return file
+    }
+    for (const action of control?.actions ?? []) {
+      if (action.input.kind === "compact") continue
+      const file = action.input.attachments.find(match)
+      if (file) return file
+    }
+  }
+  if (resident) {
+    for (const request of resident.requests) {
+      const file = request.attachments.find(match)
+      if (file) return file
+    }
+    return fromControl(resident.control)
+  }
+  const path = join(root, `${id}.sqlite`)
+  if (!existsSync(path)) return
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const name = basename(real)
+    for (const row of db.prepare("SELECT value FROM requests WHERE instr(value, ?) > 0").iterate(name)) {
+      const file = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value)).attachments.find(match)
+      if (file) return file
+    }
+    const metadata = metadataRow(db)
+    if (metadata?.includes(name)) return fromControl(MetadataSchema.parse(JSON.parse(metadata)).control)
+  } finally {
+    db.close()
   }
 }
 

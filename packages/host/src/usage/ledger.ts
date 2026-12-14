@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite"
 import type { JsonValue } from "../contracts/json.js"
+import type { MovedSessions } from "./moved-sessions.js"
 import { DAYS, type UsageEvent } from "./scan.js"
 import { isBillingUnit } from "../contracts/usage-ledger.js"
 
@@ -223,23 +224,30 @@ export class UsageLedger {
    * call, a fork's copy of its parent's calls included; Mako's helper runs
    * are no session.
    */
-  *sessions(since: number): Generator<{ source: string; at: number }> {
-    for (const row of this.db.prepare("SELECT source, at FROM sessions WHERE at >= ? AND session NOT LIKE 'helper:%'").iterate(since))
-      yield { source: String(row.source), at: Number(row.at) }
+  *sessions(since: number, moved: MovedSessions): Generator<{ source: string; at: number }> {
+    for (const row of this.db.prepare("SELECT source, session, at FROM sessions WHERE at >= ? AND session NOT LIKE 'helper:%'").iterate(since)) {
+      const source = String(row.source)
+      // A return may have added a later call from elsewhere. Count this Session at its last local call instead.
+      const session = moved.get(source)?.get(String(row.session))
+      const at = session ? session.lastHere : Number(row.at)
+      if (at !== undefined) yield { source, at }
+    }
   }
 
-  /** Every event at or after `since`, oldest first. */
-  /**
-   * Every call kept since `since`, oldest first, as the summary sums them: its time as a number, never a string to
-   * parse again, and without the key and session it never reads. Over 90 days a busy ledger holds hundreds of thousands
-   * of calls, and making each a full `UsageEvent` was half of a read.
-   */
-  *events(since: number): Generator<LedgerEvent> {
-    const query = "SELECT source, at, model, cwd, input, output, cache_read, cache_write, cache_write_1h, cost, summed, fast, incomplete, estimate, price_table, reads, writes, billed.unit AS billed_unit, billed.amount AS billed_amount FROM events LEFT JOIN billed USING (key) LEFT JOIN cache_facts USING (key) WHERE at >= ? ORDER BY at"
+  /** Oldest first. Leave copied events in the ledger so a handoff learned after a scan needs no rescan. */
+  *events(since: number, moved: MovedSessions = new Map()): Generator<LedgerEvent> {
+    const query = `SELECT source, ${moved.size ? "session," : ""} at, model, cwd, input, output, cache_read, cache_write, cache_write_1h, cost, summed, fast, incomplete, estimate, price_table, reads, writes, billed.unit AS billed_unit, billed.amount AS billed_amount FROM events LEFT JOIN billed USING (key) LEFT JOIN cache_facts USING (key) WHERE at >= ? ORDER BY at`
     for (const row of this.db.prepare(query).iterate(since)) {
+      const source = String(row.source)
+      const at = Number(row.at)
+      const session = moved.get(source)?.get(String(row.session))
+      if (session) {
+        if (session.away.some((span) => at > span.after && at <= span.through)) continue
+        session.lastHere = at
+      }
       const event: LedgerEvent = {
-        source: String(row.source),
-        at: Number(row.at),
+        source,
+        at,
         model: String(row.model),
         cwd: String(row.cwd),
         input: Number(row.input),
