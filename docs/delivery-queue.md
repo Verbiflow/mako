@@ -57,8 +57,14 @@ or a cloud Thread. The encoded call with attachments must fit in 700 KiB. A larg
 or separate messages. A remote caller cannot use this path to request a local file.
 
 The call uses the existing inline attachment fields. File chips refer to their attachment number until the owner
-retains the bytes and fills in its own path. This needs no new wire field. Older owners still receive inline bytes.
-A remote preview of a retained attachment must match a file belonging to that conversation and its content hash.
+retains the bytes and fills in its own path. The owner fingerprints the original input before replacing it. Only
+the retained reference goes into new remote requests, transfers and steer receipts. An optional `inlineImage`
+flag tells the owner to restore the verified bytes for the harness call. Older readers can ignore the flag and
+still see the file, and old rows that already carry bytes still work. A transfer can also keep the original
+prompt digest for duplicate checks after reconnecting. Both additions are optional on existing records.
+
+A remote preview verifies membership in that conversation and the content hash on the same open file it
+reads. An idle conversation needs only matching request rows or the control record, never transcript blocks.
 
 An old row marked **Check status** might have reached the owner. Checking cannot send it again. **Dismiss**
 removes only the local row and resumes the messages behind it in order. A definite refusal during recovery

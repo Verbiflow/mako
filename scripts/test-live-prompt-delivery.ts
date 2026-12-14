@@ -1,3 +1,5 @@
+import { openConfined } from "@mako/host/workspaces/confined-read"
+import { promptFingerprint } from "@mako/host/conversations/live-assets"
 import { withHostClient } from "@mako/host/base/host-client"
 import { writeMessage } from "@mako/sessions/context-wire"
 import { registeredHarnessIds } from "./registered-harnesses.ts"
@@ -7,7 +9,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
-import { LiveJournal, LiveRequestSchema } from "@mako/host/conversations/live-journal"
+import { LiveJournal, LiveRequestSchema, promptFile } from "@mako/host/conversations/live-journal"
 import {
   advancePromptDelivery,
   type PromptDeliveryEvidence,
@@ -281,6 +283,8 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
   let emit: (event: LiveDriverEvent) => void = () => {}
   let state: LiveSessionState
   const calls: PromptDispatch[] = []
+  const received: string[] = []
+  let image = Promise.withResolvers<void>()
   let behaviour: "throw-running" | "refuse-running" | "accept" = "throw-running"
   const driver: ProviderLiveDriver = {
     ...noCapabilities,
@@ -310,8 +314,12 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
       }
       return state
     },
-    async prompt(_id, _text, _attachments, _settings, dispatch) {
+    async prompt(_id, _text, attachments, _settings, dispatch) {
       calls.push(dispatch)
+      if (attachments.length) {
+        received.push(attachments[0]?.data ?? "")
+        image.resolve()
+      }
       const running = () => emit({ type: "live-session", session: { ...state, status: "running" } })
       if (behaviour === "refuse-running") {
         preparePrompt(dispatch, () => {
@@ -333,6 +341,7 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
     root,
     appPath: root,
     driver: () => driver,
+    resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
     history: async () => null,
     emit(event: { type: string; batch?: LiveBatch }) {
       if (event.type === "live-batch" && event.batch) batches.push(event.batch)
@@ -376,20 +385,45 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
     await tick()
     assert.equal(request(waiting)?.status, "completed")
 
-    const remote = randomUUID()
-    const files = [{ name: "image.png", mimeType: "image/png", data: Buffer.from("small image").toString("base64") }]
+    const data = Buffer.alloc(8192, 12).toString("base64")
+    const files = [{ name: "image.png", mimeType: "image/png", data }]
     const text = writeMessage({ body: "Look", items: [{ n: 1, kind: "file", attrs: { name: "image.png", path: "mako:attachment:1" }, body: "Saved at mako:attachment:1" }] })
-    await withHostClient("gateway:desktop:fixture", async () => {
-      await owner.holdAttachments(remote, files)
-      const accepted = owner.submit(id, remote, text, files)
+    for (const resumed of [false, true]) {
+      if (resumed) await owner.close(id)
+      const remote = randomUUID()
+      image = Promise.withResolvers<void>()
+      const accepted = await withHostClient("gateway:desktop:fixture", async () => {
+        await owner.holdAttachments(remote, files)
+        return owner.submit(id, remote, text, files)
+      })
+      assert.equal(accepted.inputDigest, promptFingerprint(text, files))
       const path = accepted.attachments[0]?.path
-      assert.ok(path && accepted.text.includes(path))
-      assert.ok(await owner.keptPrompt(id, path))
-      assert.equal(await owner.keptPrompt(id, join(root, "other.png")), false)
-      assert.equal(await owner.keptPrompt(randomUUID(), path), false)
-      owner.submit(id, remote, text, files)
-      assert.equal(calls.length, 4, "the portable input still matches its receipt after the owner binds its own path")
-    })
+      assert.ok(path && accepted.text.includes(path) && !JSON.stringify(accepted).includes(data))
+      await image.promise
+      assert.equal(received.at(-1), data, "the harness sees the image in the original form")
+      const receipt = owner.submit(id, remote, text, files)
+      assert.equal(receipt.inputDigest, accepted.inputDigest)
+      assert.equal(received.length, resumed ? 2 : 1, "the original portable input matches its receipt")
+      const journal = new LiveJournal(root, id)
+      const saved = journal.read()
+      journal.close()
+      assert.ok(saved?.requests.find(item => item.id === remote)?.attachments[0]?.inlineImage)
+      if (resumed) {
+        const transfer = saved.control?.transfers.find(item => item.input.id === remote)
+        assert.equal(transfer?.requestDigest, accepted.inputDigest, "a reconnect keeps the original identity before binding its file")
+        assert.equal(transfer?.input.attachments[0]?.path, path)
+      }
+      assert.ok(!JSON.stringify([owner.snapshot(id), batches, saved, receipt]).includes(data))
+      assert.equal(promptFile(root, id, path)?.path, path, "a cold preview reads only request and control rows")
+      const preview = await openConfined(path, [], async real => owner.keptPrompt(id, real) ?? false)
+      assert.ok(preview)
+      try { assert.equal(preview.bytes?.toString("base64"), data) } finally { await preview.handle.close() }
+      assert.equal(owner.keptPrompt(id, join(root, "other.png")), undefined)
+      assert.equal(owner.keptPrompt(randomUUID(), path), false)
+      emit({ type: "live-session", session: { ...state!, status: "ready" } })
+      await tick()
+    }
+    console.log("Prompt delivery: fresh and resumed images reach the harness once and stay out of receipts, batches and journal rows")
   } finally {
     await stopped(owner)
     rmSync(root, { recursive: true, force: true })

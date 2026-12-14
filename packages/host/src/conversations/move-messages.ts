@@ -8,7 +8,7 @@ import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-valu
 export type WaitingPrompt = Pick<LiveRequest, "id" | "text" | "attachments" | "tuning" | "displayText"> & {
   hold?: RequestWake | "stop" | "mako"
   /** Supplied only by the local owner. A snapshot never provides a file reader. */
-  assets?: Pick<LiveAssets, "forMove">
+  assets?: Pick<LiveAssets, "readRetained">
 }
 
 /** Only the pause the handoff just imposed is released on arrival. */
@@ -20,7 +20,7 @@ export function promptDetails(prompt: WaitingPrompt, pausedHere?: readonly strin
 
 export type Waiting = Array<{ conversationId: string; prompts: WaitingPrompt[] }>
 
-const CARRIED_FILE_BYTES = 20 * 1024 * 1024
+export const CARRIED_FILE_BYTES = 20 * 1024 * 1024
 // Reserve the call envelope. A cloud owner keeps each prompt as one operation. A device takes the batch directly.
 export const MOVE_INPUT_BYTES = 32 * 1024 * 1024 - 4096
 const CLOUD_PROMPT_BYTES = 2 * 1024 * 1024 - 4096
@@ -56,7 +56,7 @@ export async function promptArgs(conversation: string, prompt: WaitingPrompt, op
     if (left < 0 || (data !== undefined && data.length > Math.min(left, 4 * Math.ceil(CARRIED_FILE_BYTES / 3)))) throw new Error(MOVE_SIZE_WORDS)
     const limit = Math.min(CARRIED_FILE_BYTES, Math.floor(left / 4) * 3)
     const bytes = data !== undefined ? Buffer.from(data, "base64")
-      : await prompt.assets?.forMove(attachment, limit).catch(() => undefined)
+      : await prompt.assets?.readRetained(attachment, limit).catch(() => undefined)
     if (!bytes) throw new Error(MISSING)
     if (bytes === "too-large" || bytes.length > limit) throw new Error(MOVE_SIZE_WORDS)
     const encoded = bytes.toString("base64")

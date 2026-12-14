@@ -6,6 +6,7 @@ export const PromptAttachmentSchema = z.lazy(() => z.object({
   size: z.number().nonnegative().optional(),
   data: z.string().optional(),
   path: z.string().optional(),
+  inlineImage: z.literal(true).optional(),
 }))
 
 /** Base64 and prompt metadata leave room for the gateway operation and history envelopes. */

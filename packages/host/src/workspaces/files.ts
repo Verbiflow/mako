@@ -1,6 +1,6 @@
 import { openStaged, REATTACH } from "../base/staged-attachments.js"
 import type { Git } from "@mako/git"
-import { confinedRoots, openConfined } from "./confined-read.js"
+import { confinedRoots, openConfined, type KeptFile } from "./confined-read.js"
 import { diagnosticFormat, officeFormat } from "../contracts/file-preview.js"
 import { fileContentType, mediaForContentType } from "./file-media.js"
 import type { ArtifactPreviews } from "./artifact-previews.js"
@@ -45,7 +45,7 @@ type ConversationDataDir = () => Promise<string | string[] | undefined>
  * else comes back `withheld`, so an answer's `![](~/.ssh/id_rsa)` stays a
  * link rather than a key on screen.
  */
-type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; preview?: boolean; confined?: boolean; kept?: (real: string) => Promise<boolean> }
+type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; preview?: boolean; confined?: boolean; kept?: KeptFile }
 
 /**
  * Said of a file another device asked for that resolves, after its symlinks, outside the Thread's folders (its folder,
@@ -180,7 +180,7 @@ export class WorkspaceFiles {
       : undefined
     if (options?.confined && !confined) return { path, contents: "", size: 0, binary: false, truncated: false, withheld: OUTSIDE_THREAD_WORDS }
     try {
-      return await this.readAt(path, confined?.real ?? located.absolute, options, confined?.handle)
+      return await this.readAt(path, confined?.real ?? located.absolute, options, confined?.handle, confined?.bytes)
     } finally {
       await confined?.handle.close()
     }
@@ -196,13 +196,13 @@ export class WorkspaceFiles {
     }
   }
 
-  private async readAt(path: string, absolute: string, options: FileReadOptions | undefined, held: FileHandle | undefined): Promise<FileContents> {
+  private async readAt(path: string, absolute: string, options: FileReadOptions | undefined, held: FileHandle | undefined, verified?: Buffer): Promise<FileContents> {
     const info = held ? await held.stat() : await stat(absolute)
     if (info.isDirectory()) throw new Error(`${path} is a directory`)
     const prefixFile = held ?? await open(absolute, "r")
-    const prefix = Buffer.alloc(Math.min(info.size, 4096))
+    const prefix = verified?.subarray(0, 4096) ?? Buffer.alloc(Math.min(info.size, 4096))
     try {
-      await prefixFile.read(prefix, 0, prefix.length, 0)
+      if (!verified) await prefixFile.read(prefix, 0, prefix.length, 0)
     } finally {
       if (!held) await prefixFile.close()
     }
@@ -248,8 +248,8 @@ export class WorkspaceFiles {
     const handle = held ?? await open(absolute, "r")
     try {
       const length = Math.min(info.size, FILE_VIEW_LIMIT)
-      const buffer = Buffer.alloc(length)
-      await handle.read(buffer, 0, length, 0)
+      const buffer = verified?.subarray(0, length) ?? Buffer.alloc(length)
+      if (!verified) await handle.read(buffer, 0, length, 0)
       // A NUL byte in the first few KB is the same heuristic git uses, and it
       // is right far more often than sniffing extensions.
       if (buffer.subarray(0, 8000).includes(0)) {
@@ -441,7 +441,7 @@ export class ConversationFiles {
 
   /** `confined`: the caller is another device, through the gateway, which reads only the Thread's folders. */
   /** `kept`: whether a resolved path outside the Thread's folders is one of its conversation's kept media copies. */
-  read(cwd: string, path: string, dataDir?: ConversationDataDir, purpose?: FileReadPurpose, confined = false, kept?: (real: string) => Promise<boolean>): Promise<FileContents> {
+  read(cwd: string, path: string, dataDir?: ConversationDataDir, purpose?: FileReadPurpose, confined = false, kept?: KeptFile): Promise<FileContents> {
     const key = resolve(cwd)
     const now = Date.now()
     for (const [folder, held] of this.held)

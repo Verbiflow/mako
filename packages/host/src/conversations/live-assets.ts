@@ -18,6 +18,7 @@ import type { LiveUpdate } from "@mako/sessions/live-content"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
+import { CARRIED_FILE_BYTES, MOVE_INPUT_BYTES } from "./move-messages.js"
 import { fileSha256 } from "../base/file-hash.js"
 import { hostWarn } from "../base/host-log.js"
 
@@ -121,6 +122,13 @@ function checkSource(attachment: PromptAttachment): void {
     throw new AdmissionRefusedError("Attach the file from this device before sending the message.")
 }
 
+/** Inline bytes sent by another device belong in the asset store, never in each replay of the receipt. */
+function retainedFile(attachment: PromptAttachment, path: string): PromptAttachment {
+  if (attachment.data === undefined || !hostClient().startsWith(GATEWAY_CLIENT)) return { ...attachment, path }
+  const { name, mimeType, size } = attachment
+  return { name, mimeType, ...size !== undefined && { size }, path, ...mimeType.startsWith("image/") && { inlineImage: true } }
+}
+
 const storedName = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100)
 
 /**
@@ -159,7 +167,7 @@ export class LiveAssets {
   }
 
   /** Whether `path` is a file of this store already. */
-  private owns(path: string): boolean {
+  owns(path: string): boolean {
     const local = relative(this.root, path)
     return Boolean(local) && !local.startsWith("..") && !isAbsolute(local)
   }
@@ -195,7 +203,7 @@ export class LiveAssets {
   }
 
   /** Only the exact content this store retained can travel. A journal path alone grants no file access. */
-  async forMove(attachment: PromptAttachment, limit: number): Promise<Buffer | "too-large" | undefined> {
+  async readRetained(attachment: PromptAttachment, limit: number, held?: FileHandle): Promise<Buffer | "too-large" | undefined> {
     const { path, name } = attachment
     if (!path) return undefined
     const digest = basename(path).slice(0, 64)
@@ -204,7 +212,7 @@ export class LiveAssets {
     const named = await lstat(path)
     if (!named.isFile()) return undefined
     if (named.size > limit) return "too-large"
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const file = held ?? await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const info = await file.stat()
       if (!info.isFile() || info.dev !== named.dev || info.ino !== named.ino || info.size !== named.size) return undefined
@@ -220,8 +228,27 @@ export class LiveAssets {
       if ((await file.stat()).size !== bytes.length || hash.digest("hex") !== digest) return undefined
       return bytes
     } finally {
-      await file.close()
+      if (!held) await file.close()
     }
+  }
+
+  /** A move may have brought larger images than an ordinary prompt. Apply the same limits on the way out. */
+  async forDriver(attachments: PromptAttachment[]): Promise<PromptAttachment[]> {
+    const files: PromptAttachment[] = []
+    let left = MOVE_INPUT_BYTES
+    for (const file of attachments) {
+      if (!file.inlineImage || file.data !== undefined) {
+        files.push(file)
+        continue
+      }
+      const bytes = await this.readRetained(file, Math.min(CARRIED_FILE_BYTES, Math.floor(left / 4) * 3)).catch(() => undefined)
+      if (!Buffer.isBuffer(bytes)) throw new Error("The saved image is unavailable or changed. Attach it again.")
+      const data = bytes.toString("base64")
+      left -= data.length
+      const { name, mimeType, size, path } = file
+      files.push({ name, mimeType, size, path, data })
+    }
+    return files
   }
 
   private async keep(attachment: PromptAttachment): Promise<string | undefined> {
@@ -337,7 +364,7 @@ export class LiveAssets {
       const kept = held?.[index]
       if (kept && kept.from.name === attachment.name && kept.from.path === attachment.path && kept.from.data === attachment.data) {
         if (kept.failure) throw new AdmissionRefusedError(kept.failure)
-        if (kept.path) return { ...attachment, path: kept.path }
+        if (kept.path) return retainedFile(attachment, kept.path)
       }
       if (attachment.data !== undefined) {
         const retained = this.save(
@@ -345,7 +372,7 @@ export class LiveAssets {
           attachment.mimeType,
           Buffer.from(attachment.data, "base64")
         )
-        return { ...attachment, path: retained.source.path }
+        return retainedFile(attachment, retained.source.path)
       }
       if (!attachment.path)
         throw new Error(`Attachment ${attachment.name} has no retained bytes`)

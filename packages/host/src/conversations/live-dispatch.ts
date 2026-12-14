@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { controlNote, notedPrompt } from "../base/control-launch.js"
-import { ExecutionAccountChanged, ExecutionIdentityMismatch, HandoffRefused, heldSubmission, resumes, TurnInProgressError, type PromptDispatch } from "../harnesses/index.js"
+import { ExecutionAccountChanged, ExecutionIdentityMismatch, HandoffRefused, heldSubmission, preparePromptAsync, resumes, TurnInProgressError, type PromptDispatch } from "../harnesses/index.js"
 import { digestAsks } from "../contracts/agents.js"
 import { isBusyProviderWork } from "../contracts/native-agents.js"
 import { FRONT_DOOR_GUIDANCE } from "../contracts/agent-tools.js"
@@ -238,7 +238,7 @@ async function briefInTranscript(snapshot: LiveSnapshot, control: ConversationCo
 
 type DispatchAccess = Pick<LiveAccess,
   "dependencies" | "epoch" | "admission" | "control" | "flush" | "noteWork" | "storageFailed" | "moves" | "switchAccount" |
-  "canHibernate" | "hibernate" | "goOn" | "wake" | "accountSwitchWait" | "signInHold" | "homeFromRemovedWorktree" | "readBase">
+  "driverAttachments" | "canHibernate" | "hibernate" | "goOn" | "wake" | "accountSwitchWait" | "signInHold" | "homeFromRemovedWorktree" | "readBase">
 
 /** The parts that can hold a conversation's next prompt back, or carry it. */
 export interface DispatchParts {
@@ -723,7 +723,10 @@ export class LiveDispatch {
         // code by itself waits for it here, as it is worded and before it is admitted.
         const held = heldSubmission(dependencies.writeHolds, driver.firstWrite?.submitRuns, active, text)
         if (held) await stagedWait(resident.snapshot.session.id, "held submission", () => held)
-        return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, text, request.attachments, request.tuning, dispatch))
+        const attachments = request.attachments.some(file => file.inlineImage)
+          ? await preparePromptAsync(dispatch, () => this.access.driverAttachments(request.attachments))
+          : request.attachments
+        return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, text, attachments, request.tuning, dispatch))
       })
       .catch(async (error) => {
         // The harness may not have heard the note: the next prompt carries what the transcript is known to lack (the

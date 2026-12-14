@@ -37,14 +37,14 @@ export class LiveActions {
   private readonly host: LiveAccess
   private readonly deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   /** Stops the running turn `running` and sends the steer's words as the next message (`LiveConversations.steerByRestart`). */
-  private readonly restart: (id: string, running: string, input: SteerInput) => void
+  private readonly restart: (id: string, running: string, input: SteerInput) => SteerInput
   /**
    * The queued message goes next, first in line; `stop`: the turn its harness started by itself is stopped for it, as
    * a steer that restarts stops a Mako turn (`LiveConversations.steerHarnessTurn`).
    */
   private readonly harnessTurn: (id: string, queued: string, stop: boolean) => void
   private readonly compactions: () => LiveCompactions
-  constructor(host: LiveAccess, restart: (id: string, running: string, input: SteerInput) => void, compactions: () => LiveCompactions, harnessTurn: (id: string, queued: string, stop: boolean) => void = () => {}) {
+  constructor(host: LiveAccess, restart: (id: string, running: string, input: SteerInput) => SteerInput, compactions: () => LiveCompactions, harnessTurn: (id: string, queued: string, stop: boolean) => void = () => {}) {
     this.compactions = compactions
     this.host = host
     this.restart = restart
@@ -304,11 +304,17 @@ export class LiveActions {
       const request = resident.snapshot.requests.find(
         (item) => item.id === input.requestId && item.status === "dispatching"
       )
+      if (input.kind === "steer-queued") {
+        queued = resident.snapshot.requests.find((item) => item.id === input.queuedRequestId)
+        if (!queued || (queued.status !== "queued" && queued.status !== "held"))
+          throw new AdmissionRefusedError("This queued message is no longer available for steering")
+        if (queued.targetBindingId && queued.targetBindingId !== bindingId)
+          throw new AdmissionRefusedError("This queued message belongs to a different agent session")
+        if (queued.text !== input.text || !isDeepStrictEqual(queued.attachments, input.attachments))
+          throw new AdmissionRefusedError("This queued message changed. Review it before steering")
+      }
       // A turn its harness started by itself has no Mako message running: "send now" goes into it all the same.
       if (input.kind === "steer-queued" && input.requestId === HARNESS_TURN) {
-        const queuedNow = resident.snapshot.requests.find((item) => item.id === input.queuedRequestId)
-        if (!queuedNow || (queuedNow.status !== "queued" && queuedNow.status !== "held"))
-          throw new AdmissionRefusedError("This queued message is no longer available for steering")
         const ownTurn = resident.snapshot.session.status === "running" && !resident.snapshot.requests.some((item) => item.status === "dispatching")
         const landing = steering.kind === "supported" ? (sender === "person" ? steering.landing ?? "native" : "native") : undefined
         const runId = resident.snapshot.session.nativeRunId
@@ -337,46 +343,46 @@ export class LiveActions {
         throw new AdmissionRefusedError(
           "The selected turn is no longer running or has not started yet"
         )
-      if (input.kind === "steer-queued") {
-        queued = resident.snapshot.requests.find((item) => item.id === input.queuedRequestId)
-        if (!queued || (queued.status !== "queued" && queued.status !== "held"))
-          throw new AdmissionRefusedError("This queued message is no longer available for steering")
-        if (queued.targetBindingId && queued.targetBindingId !== bindingId)
-          throw new AdmissionRefusedError("This queued message belongs to a different agent session")
-        if (queued.text !== input.text || !isDeepStrictEqual(queued.attachments, input.attachments))
-          throw new AdmissionRefusedError("This queued message changed. Review it before steering")
-      }
       const landing = sender === "person" ? steering.landing ?? "native" : "native"
       const running = request?.id
       if (landing === "restart" && running) {
         // Its words go as a message of their own, which retains its attachments; the receipt is the retry's answer.
-        this.restart(id, running, input)
+        const restartedInput = this.restart(id, running, input)
         hostLog("live", "a steer went as the next message, its turn stopped for it", { conversation: id, landing, provider: this.provider(resident) })
-        return this.receipt(resident, { input, digest, bindingId, createdAt: Date.now(), sender, state: { kind: "accepted" } })
+        return this.receipt(resident, { input: restartedInput, digest, bindingId, createdAt: Date.now(), sender, state: { kind: "accepted" } })
       }
       const expectedRunId = harnessRun ?? request?.nativeRun?.runId
       if (!expectedRunId) throw new AdmissionRefusedError("The selected turn is no longer running or has not started yet")
-      const attachments = this.host.retainAttachments(input.attachments, input.id)
+      // A queued steer uses the owner's exact request checked above. A fresh one must pass source validation.
+      const attachments = queued?.attachments ?? this.host.retainAttachments(input.attachments, input.id)
       retained = { ...input, attachments }
       bindAttachments(retained)
       const { text, displayText } = retained
-      const send = () => stagedCall(id, "driver.steer", () =>
+      const send = (files: SteerInput["attachments"]) => stagedCall(id, "driver.steer", () =>
         steer(bindingId, {
           id: input.id,
           expectedRunId,
           text,
           ...displayText !== undefined && displayText !== text && { shown: displayText },
-          attachments,
+          attachments: files,
         }))
-      const native = () => {
-        // A steer is submitted as a message is: one that runs the person's code by itself waits for the checkpoint
-        // its turn's writes still wait on.
-        const held = heldSubmission(this.host.dependencies.writeHolds, driver.firstWrite?.submitRuns, bindingId, input.text)
-        return held ? held.then(send) : send()
-      }
-      perform = landing === "native" ? native : async () => {
+      perform = async () => {
+        // A steer is submitted as a message is. Preparation must finish before the landing timer starts.
+        const held = heldSubmission(this.host.dependencies.writeHolds, driver.firstWrite?.submitRuns, bindingId, text)
+        if (held) await held
+        let files = attachments
+        if (attachments.some(file => file.inlineImage)) {
+          try {
+            files = await this.host.driverAttachments(attachments)
+          } catch (error) {
+            return { kind: "not-accepted", reason: errorMessage({ error }) }
+          }
+          if (resident.driver !== driver || resident.snapshot.session.status !== "running" || this.host.stopMark(id) !== action.owner?.stop)
+            return { kind: "not-accepted", reason: "The selected turn is no longer running" }
+        }
+        if (landing === "native") return send(files)
         const started = Date.now()
-        const answer = native()
+        const answer = send(files)
         let timer: ReturnType<typeof setTimeout> | undefined
         const answered = await Promise.race([answer, new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), STEER_LANDS_MS) })])
           .finally(() => clearTimeout(timer))
