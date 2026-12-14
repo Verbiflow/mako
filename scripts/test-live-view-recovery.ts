@@ -3,8 +3,9 @@
 // keeps answering behind the window is asked again less and less often, never in a loop.
 import assert from "node:assert/strict"
 import { mock } from "node:test"
-import { setTimeout as sleep } from "node:timers/promises"
+import { setImmediate as tick, setTimeout as sleep } from "node:timers/promises"
 import { toast } from "sonner"
+import { finsAsChildren } from "@mako/host/contracts/children"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
@@ -19,7 +20,7 @@ const { acpStore } = await import("../src/state/acp-state")
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
-const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive } = await import("../src/state/live-recovery")
+const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLive, refreshAfterGap, retryLiveRead } = await import("../src/state/live-recovery")
 const { loadLiveHistoryDetail } = await import("../src/state/live-history")
 installMockBridge()
 mock.method(toast, "error", () => "fixture")
@@ -150,5 +151,50 @@ const window = (id: string) => {
   await sleep(150)
   assert.equal(window(id).revision, revision, `the window caught up with the stream (${window(id).revision} of ${revision}, ${reads} reads)`)
   console.log(`PASS: a stream needing snapshots keeps up (${reads} reads for 40 batches)`)
+}
+{
+  // Only the owner knows what a gap covered. A retained view may be current or missing the end of a wait.
+  const reader = new LiveHistoryReader()
+  const owner = conversation(5, 2)
+  const id = owner.session.id
+  owner.turnWait = { wait: auditId(500), description: "Waiting for the Shiver", items: [], returnWhen: "any" }
+  const children = finsAsChildren([{ thread: auditId(501), name: "reader", harness: "codex", startedAt: new Date(0).toISOString(), state: { kind: "working" } }])
+  owner.nativeAgents = { agents: [...children], limited: false }
+  const calls: LiveHistoryRead[] = []
+  const release = Promise.withResolvers<void>()
+  mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
+    calls.push(input)
+    const reply = await reader.read(asked, input, async () => owner)
+    if (calls.length === 3) await release.promise
+    return reply
+  })
+  const sends = mock.method(getMako(), "livePrompt", async () => { throw new Error("Unexpected send") })
+  listLive([{ session: owner.session, revision: 0, createdAt: 1, elsewhere: "Studio" }])
+  refreshAfterGap(id)
+  assert.equal(calls.length, 0, "a listing alone never opens a history")
+  assert.ok(await hydrateLive(id))
+  refreshAfterGap(id)
+  await tick()
+  assert.ok(calls[1]?.kind === "snapshot" && calls[1].ifCurrent)
+  assert.equal(calls.length, 2, "unchanged is a successful answer")
+  assert.equal(window(id).turnWait?.wait, owner.turnWait.wait)
+
+  const outstanding = hydrateLive(id)
+  await tick()
+  owner.revision++
+  owner.turnWait = undefined
+  owner.nativeAgents = { agents: [], limited: false }
+  refreshAfterGap(id)
+  refreshAfterGap(id)
+  release.resolve()
+  await outstanding
+  await tick()
+  retryLiveRead(id)
+  assert.equal(calls.length, 4, "one read after the older one, with no retry left for the person")
+  assert.equal(window(id).revision, owner.revision)
+  assert.equal(window(id).turnWait, undefined)
+  assert.equal(window(id).nativeAgents?.agents.length, 0)
+  assert.equal(sends.mock.callCount(), 0)
+  console.log("PASS: device stream gaps check only held history and refresh a missed wait and roster once")
 }
 process.exit(0)

@@ -50,7 +50,7 @@ import { cloudAccountStore, heardAccountEvent } from "@/state/cloud-account"
 import { offerCloudProjects } from "@/state/cloud-projects"
 import { cloudTurnOn } from "@/state/cloud-turn-on"
 import { simulatorSetup } from "@/state/simulator-setup"
-import { applyLiveAhead, applyLiveBatch, hydrateLiveSummaries, hydrateLive, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
+import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
 import { recoverPendingPrompts, restorePendingMessages } from "@/state/acp-queue"
 import { watchPendingMessages } from "@/state/message-outbox"
 import { createHook, createStore, shallowEqual } from "@/state/store"
@@ -487,6 +487,10 @@ function apply(event: HostEvent) {
   }
   if (event.type === "browser-control") {
     mcpStore.set({ browsers: event.browsers })
+    return
+  }
+  if (event.type === "live-stream-gap") {
+    refreshAfterGap(event.id)
     return
   }
   if (event.type === "live-batch") {

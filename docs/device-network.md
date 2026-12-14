@@ -43,6 +43,12 @@ link. This is additive. Only an owner that explicitly reports the new call missi
 read of the parent’s newest history page. An empty answer, a refusal or a dropped connection never triggers
 that larger read.
 
+When a device stream has lost updates that the gateway can no longer replay, the desktop host tells its
+windows which conversation missed them. Each open view checks its history with the owner, who can confirm
+that nothing changed or return the current page with its roster and wait. A check already underway finishes
+before one more check covers the gap. This local host event adds no device or gateway operation. Older windows
+ignore the event and still refresh on open. A history check never resends a message.
+
 The desktop asks the current owner for app status, even when the window opened the folder before a move.
 A device answers on its runtime connection. The viewer shows the processes and checks but omits the device's
 loopback address, which would open a port on the viewing computer. Cloud machines use the preview route.

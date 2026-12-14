@@ -665,9 +665,10 @@ test("another device's conversation followed here picks up where it was: a dropp
   let n = 0
   // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
   const send = (revision: number) => studioRuntime.live(conversation, Payload.encoded(runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, updates: [], sessionChanges: { status: "running" } } } as never)).slice(0, -1)), { n: ++n })
-  const relayed = () => events.filter((event) => event.conversation === conversation).map((event) => z.object({ batch: z.object({ revision: z.number(), historyChanged: z.boolean().optional() }).loose() }).parse(JSON.parse(event.payload)).batch)
-  const revisions = () => relayed().filter((batch) => !batch.historyChanged).map((batch) => batch.revision)
-  const rereads = () => relayed().filter((batch) => batch.historyChanged).length
+  const revisions = () => events.filter((event) => event.conversation === conversation)
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "live-batch" }>>(event.payload).batch.revision)
+  const rereads = () => events.filter((event) => event.type === "live-stream-gap" &&
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-stream-gap" }>>(event.payload).id === conversation).length
   for (const revision of [2, 3, 4]) send(revision)
   await until("its batches relayed", () => revisions().length === 3)
 
@@ -687,6 +688,7 @@ test("another device's conversation followed here picks up where it was: a dropp
   machine.network!.cut()
   for (let revision = 7; revision < 7 + 600; revision++) send(revision)
   await until("windows told to read it again", () => rereads() === 1, 2_000)
+  assert.deepEqual(revisions(), [2, 3, 4, 5, 6], "a stream gap cannot invent an owner revision")
   // Stalled while it works: nothing moves on the link and nothing closes it. Silent for a few seconds, its connection
   // is asked whether it's alive, and replaced: the next batch arrives on the new one.
   const { waits: stallWaits } = await ranOut(async () => {
