@@ -7,7 +7,6 @@ import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { decodeOperation } from "@mako/protocol"
 import { MOVE_ANSWER_WAIT_MS, MOVE_ARRIVAL_OP, MOVE_HANDOVER_OPS, MOVE_REASON_MAX, MoveHandOverRequestSchema, type MoveAnswer, type MoveHandOverRequest } from "@mako/protocol/moves"
-import { selectionOf } from "../contracts/accounts.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
@@ -17,8 +16,8 @@ import { HandoffSchema, MoveIdSchema, type ClaimReceipt, type ExecutionOwner, ty
 import type { Actor, SessionId, ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout } from "../contracts/thread-worktrees.js"
 import { reattachWorktree } from "../workspaces/index.js"
-import { defaultSignIn, namedUuid } from "./cloud-moves.js"
-import { arriveMove, FollowingFinSchema, MoveArrivalInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalInput, type MoveReadyInput, type MoveStage, type MoveStageInput } from "./move-arrival.js"
+import { namedUuid } from "./cloud-moves.js"
+import { arriveMove, FollowingFinSchema, MoveArrivalInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveReadyInput, type MoveStage, type MoveStageInput } from "./move-arrival.js"
 
 /**
  * A Thread arriving from another of the account's devices (docs/device-network.md): this device takes it the way a
@@ -131,9 +130,7 @@ export type DeviceArrivalsDeps = {
    * A harness as a move here needs it: installed, signed in (`ready`, as `mako:place-harnesses` says it to the device
    * that weighs the move), and whether it resumes a session in a folder other than its own.
    */
-  harness(harness: string): Promise<{ label: string; installed: boolean; ready: boolean; defaultReady: boolean; resumesElsewhere: boolean }>
-  /** Recheck only the pinned harnesses after records arrive, just before claiming. */
-  defaultReady(harness: string): Promise<boolean>
+  harness(harness: string): Promise<{ label: string; installed: boolean; ready: boolean; resumesElsewhere: boolean }>
   /** This host's own methods, as a client calls them: each operation after the arrival. */
   received?(conversation: string, request: string): boolean
   invoke(channel: string, args: unknown[], client?: string): Promise<void>
@@ -194,7 +191,7 @@ export class DeviceArrivals {
     }
     const deps = await this.#arrivalDeps(record)
     // Its other repositories are made here already, each a worktree of this device's checkout: nothing more is cloned.
-    const ready = await readyForMove({ ...deps, signedIn: (harness) => readings.get(harness)?.defaultReady }, { ...input, folder: workspaceOf(record), repositories: [] })
+    const ready = await readyForMove(deps, { ...input, folder: workspaceOf(record), repositories: [] })
     hostLog("moves", "this device got ready for a Thread from another", { move: record.move, from: record.from, folder: record.here, reused: known !== undefined, ...record.project && { repositories: record.project.members.length } })
     return { ...ready, owner: threads.self, ...record.following && { following: true } }
   }
@@ -324,7 +321,7 @@ export class DeviceArrivals {
     await this.#deps.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("moves", failure, { error: error.message }))
   }
 
-  async #arrivalDeps(record: ArrivalRecord, sessions: MoveArrivalInput["sessions"] = []): Promise<MoveArrivalDeps> {
+  async #arrivalDeps(record: ArrivalRecord): Promise<MoveArrivalDeps> {
     const threads = this.#store()
     if (record.following) await this.#deps.finAccess?.load()
     const deps = await this.#deps.arrival({
@@ -333,9 +330,6 @@ export class DeviceArrivals {
       take: async (handoff, adopt) => {
         if (record.thread !== handoff.thread.id) throw new Error("This handoff names another Thread.")
         const attach = await this.#prepareWorktree(record, handoff.thread.id, threads)
-        for (const harness of new Set(sessions.filter((each) => each.open?.account === "default").map((each) => each.harness))) {
-          if (!await this.#deps.defaultReady(harness)) throw new Error(defaultSignIn(deps.label(harness), await this.#deps.name()))
-        }
         if (record.following && !this.#deps.finAccess?.allowed()) throw new Error("Device access changed before the Fin arrived.")
         threads.claim({
           ...record.following && { following: { ...record.following, from: record.from } },
@@ -403,15 +397,7 @@ export class DeviceArrivals {
         try {
           const input = MoveArrivalInputSchema.parse(arrival.args[0])
           if (input.move !== handoff.move || (input.handoff && input.handoff.move !== handoff.move)) throw new Error("The arrival names another move than its hand-over.")
-          const here = mapArrival(record, { ...input, handoff })
-          const deps = await this.#arrivalDeps(record, here.sessions)
-          // An older sender can still send a local account name. Validate before taking ownership, while a
-          // refusal can leave the Thread where it was. This joins the catalogue read started by readyForMove.
-          for (const { harness, open } of here.sessions) {
-            if (selectionOf(open?.account) !== null) throw new Error("Switch the Thread to its default account before moving it to another device.")
-            if (open?.tuning?.model) await deps.warm(harness, open.cwd ?? here.folder, open.tuning)
-          }
-          await arriveMove(deps, here)
+          await arriveMove(await this.#arrivalDeps(record), mapArrival(record, { ...input, handoff }))
         } catch (error) {
           const reason = errorMessage({ error }).slice(0, MOVE_REASON_MAX)
           // Claimed before it failed (a session that couldn't open after the store took it): the Thread is this device's.
@@ -556,7 +542,7 @@ function mapFolder(record: Pick<ArrivalRecord, "asked" | "here">, path: string):
   return path.startsWith(`${record.asked}/`) ? `${record.here}${path.slice(record.asked.length)}` : path
 }
 
-function mapArrival(record: ArrivalRecord, input: MoveArrivalInput): MoveArrivalInput {
+function mapArrival(record: ArrivalRecord, input: z.infer<typeof MoveArrivalInputSchema>): z.infer<typeof MoveArrivalInputSchema> {
   return {
     ...input,
     folder: mapFolder(record, input.folder),

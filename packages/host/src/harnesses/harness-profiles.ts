@@ -5,7 +5,7 @@ import { commonDirOf } from "@mako/git"
 import { workDefault } from "../contracts/harness-defaults.js"
 import { carriedTuning, resolveHarnessTuning, withCatalogDefaults } from "./harness-models.js"
 import type { NativeRunOptions } from "./native-runner.js"
-import { modelByIdentity, type SessionSettings } from "@mako/sessions/settings"
+import type { SessionSettings } from "@mako/sessions/settings"
 import type { ProviderHost } from "./host.js"
 import {
   pendingProviderProfile,
@@ -282,18 +282,10 @@ export class HarnessProfiles {
     return drain
   }
 
-  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, device?: { fromDevice: true; account?: string }): Promise<SessionSettings | undefined> {
-    if (device?.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, device.account))
-      throw new Error("The selected account is unavailable on this device. Choose another account and send again.")
+  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined): Promise<SessionSettings | undefined> {
     if (!tuning?.model) return tuning
-    if (!device && this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
+    if (this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
     const profile = await this.forSend(harness, cwd)
-    // Another device picked from a published catalogue. Even a native ID has to be available here at launch.
-    if (device) {
-      const model = modelByIdentity(profile.models, tuning.model)
-      if (!profile.available || profile.signInRequired || !model || model.unavailable)
-        throw new Error("The selected model is unavailable on this device. Choose another model and send again.")
-    }
     // A send needs the catalogue, not this minute's defaults. A profile whose
     // refresh failed or whose defaults went unreported still lists the models
     // the selection is validated against; the provider itself rejects a model

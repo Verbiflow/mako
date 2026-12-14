@@ -647,8 +647,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   const continueOn = continuing({
     live,
-    resolveLaunch: (provider, cwd, tuning, changedModel) => harnesses.profiles.resolveLaunch(provider, cwd, tuning,
-      changedModel && !deps.unattended && hostClient().startsWith(GATEWAY_CLIENT) ? { fromDevice: true } : undefined),
+    resolveLaunch: (provider, cwd, tuning) => harnesses.profiles.resolveLaunch(provider, cwd, tuning),
     carried: (provider, cwd, tuning) => harnesses.profiles.carried(provider, cwd, tuning),
     resumesUnderAccount: (harness) => host.liveDrivers.get(harness)?.accountContinuation?.kind === "resumes",
     switched: (provider) => deps.telemetry.feature("harness.switched", provider),
@@ -1202,17 +1201,16 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const startCwd = worktree?.cwd ?? chat ?? landed
     // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
     const opened = Boolean(live.snapshot(options.conversationId))
+    // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
+    if (!opened) await deps.ownCopyReady?.(harness)
+    trace("copy")
+    const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
+    trace("profile")
+    // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
+    if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
+    // A resume goes on in the mode its session ran in; a new session starts in the person's, unless its start said one.
+    const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
     try {
-      // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
-      if (!opened) await deps.ownCopyReady?.(harness)
-      trace("copy")
-      const device = fresh && !options.parent && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
-      const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings, device ? { fromDevice: true, account: options.account } : undefined)
-      trace("profile")
-      // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
-      if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
-      // A resume goes on in the mode its session ran in; a new session starts in the person's, unless its start said one.
-      const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
       // A Fin its Apex stopped while its worktree and profile were prepared writes no edge: its worktree goes back below.
       if (options.parent && !options.resume && conversations.agents && !conversations.agents.startWanted(options.parent.op)) throw new Error("The Thread that started it stopped it before it started.")
       await live.start(
@@ -1390,8 +1388,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     deps.used?.(session.harness, tuning)
     // The settings and the attachments' files are readied together; the message is admitted in one turn after both.
     const held = live.holdAttachments(requestId, attachments)
-    const changed = tuning?.model && tuning.model !== session.settings?.model && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
-    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning, changed ? { fromDevice: true } : undefined)), held]).then(([selected]) => selected)
+    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning)), held]).then(([selected]) => selected)
     return live.admitInOrder(id, ready,
       (selected) => live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options?.actor,
         carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))

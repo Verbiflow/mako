@@ -5,4 +5,5 @@
  */
 export * from "./cloud-start-line"
 export { DeviceChip } from "./device-harness-picker"
-export { deviceMoveFix, deviceStartLoadout, installForMove } from "@/state/device-harness-fix"
+export { deviceMoveFix, heldForDevice, installForMove } from "@/state/device-harness-fix"
+export { deviceStartLoadout } from "@/state/device-harnesses"

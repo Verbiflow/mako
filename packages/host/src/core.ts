@@ -2257,7 +2257,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       leaveContinuations: (conversationId) => live.leaveContinuations(conversationId),
       waitsDeparting: (conversationId, since) => late.conversations?.agents?.waitsDeparting(conversationId, since) ?? [],
       waitsStayed: (conversationId, since) => late.conversations?.agents?.waitsStayed(conversationId, since),
-      pinnedAccount: (conversationId, harness) => live.pinnedAccount(conversationId, harness, "move"),
+      pinnedAccount: (conversationId, harness) => live.pinnedAccount(conversationId, harness),
     },
     step: (conversationId, move, step) => {
       // Every device's list says the move from its first step; its window and a device watching it hear each step.
@@ -4059,10 +4059,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         stage: (records, sessions) => catalog.stageRecords(records, sessions),
         installed: (harness) => installedReading(harnesses.updates.restoreRuntime(harness)),
         learnSpan: (harness, span) => harnesses.updates.learnSpan(harness, span),
-        open: (session) => openArriving(live, (harness, folder, tuning) => harnesses.profiles.resolveLaunch(harness, folder, tuning, { fromDevice: true }), session),
+        open: (session) => openArriving(live, (harness, folder, tuning) => harnesses.profiles.resolveLaunch(harness, folder, tuning), session),
         take,
         warm: async (harness, at, tuning) => {
-          await harnesses.profiles.resolveLaunch(harness, at, tuning, { fromDevice: true })
+          await harnesses.profiles.resolveLaunch(harness, at, tuning)
         },
         signedIn: () => undefined,
         label: (harness) => opened.harnessLabel(harness),
@@ -4108,13 +4108,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         label: opened.harnessLabel(harness),
         installed,
         ready: placed?.ready ?? installed,
-        defaultReady: harnesses.host.accountCapabilities.get(harness)?.mode !== "selectable" ||
-          !!placed?.accounts.some((account) => account.name === "default" && !account.signedOut),
         resumesElsewhere: driver?.resume?.kind === "native" && driver.resume.elsewhere !== undefined,
       }
     },
-    defaultReady: async (harness) => harnesses.host.accountCapabilities.get(harness)?.mode !== "selectable" ||
-      harnesses.accounts.deviceAccountReady(harness, "default"),
     received: (conversation, request) => {
       const snapshot = live.snapshot(conversation)
       return !!snapshot && (snapshot.requests.some(row => row.id === request) ||

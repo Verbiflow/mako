@@ -705,22 +705,16 @@ export function askedListing(asks: readonly AgentAsk[] | undefined): Pick<LiveSu
   return waiting ? { waitingOn: waiting.line, waitingFor: waiting.for } : {}
 }
 
-/** An older binding can name the same native session. Only the active one can supply its path and account. */
-export function bindingMetadata({ session, control }: Pick<LiveSnapshot, "session" | "control">) {
-  const binding = control?.bindings.find((each) => each.id === control.activeBindingId)
-  if (!binding || binding.provider !== session.harness || binding.nativeId !== session.nativeId)
-    return { path: undefined, pin: null }
-  return { path: binding.path, pin: binding.account === "" ? null : binding.account }
-}
-
 /** What a journal's metadata row says about the conversation, without its content. */
 export function journalSummary(metadata: string) {
   const { session, revision, threadPath, createdAt, control } =
     MetadataSchema.parse(JSON.parse(metadata))
-  const { path, pin } = bindingMetadata({ session, control })
+  // Session paths live on bindings in the stored metadata. Choose the active binding, never an older binding
+  // with the same provider/native ID: metadata readers must not load a journal to locate its current session.
+  const binding = control?.bindings.find((binding) => binding.id === control.activeBindingId)
+  const path = binding?.provider === session.harness && binding.nativeId === session.nativeId ? binding.path : undefined
   return {
     session: path ? { ...session, nativePath: path } : session,
-    pin,
     revision,
     threadPath,
     createdAt,

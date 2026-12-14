@@ -349,9 +349,6 @@ try {
     await rm(root, { recursive: true, force: true })
   }
   loader.nativeModelIds = true
-  const tuned = { model: "fixture-model", options: { effort: "low" } }
-  assert.deepEqual(await profiles.resolveLaunch(profile.id, workspace("one"), tuned, { fromDevice: true }), tuned)
-  await assert.rejects(profiles.resolveLaunch(profile.id, workspace("one"), { model: "retired" }, { fromDevice: true }), /Choose another model/)
   const beforeNativeSelection = launchLoads
   const nativeSelection = { model: "provider-native-id", options: {} }
   assert.equal(

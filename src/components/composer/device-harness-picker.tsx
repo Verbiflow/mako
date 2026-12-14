@@ -1,4 +1,4 @@
-import { useEffect } from "react"
+import { useEffect, type ReactNode } from "react"
 import { CheckIcon, ChevronDownIcon, UserRoundIcon } from "lucide-react"
 import { placeHarnessBlock, placeHarnessWords, type PlaceHarness, type PlaceHarnesses } from "@mako/host/contracts/place-harnesses"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from "@/components/ui/menu"
@@ -8,7 +8,7 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { harnessLabel } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { useCloudAccount } from "@/state/cloud-account"
-import { chooseDeviceSetting, chosenKey, installOnDevice, readDeviceHarnesses, useDeviceHarnesses } from "@/state/device-harnesses"
+import { chooseDeviceAccount, chooseDeviceModel, chosenKey, installOnDevice, readDeviceHarnesses, useDeviceHarnesses } from "@/state/device-harnesses"
 import { placeHarnessFix } from "@/state/device-harness-fix"
 import { signInOnDevice, useDeviceSignIn } from "@/state/device-sign-in"
 import { DeviceSignInAnchor } from "./device-sign-in"
@@ -33,18 +33,20 @@ function ordered(catalog: PlaceHarnesses, order: readonly string[]): PlaceHarnes
 
 /** The model a start there runs on: the one chosen there, else the device's default for the harness. */
 function modelThere(there: PlaceHarness | undefined, chosen: string | undefined): PlaceHarness["models"][number] | undefined {
-  const id = chosen ?? there?.defaultModel
+  const id = chosen && there?.models.some((each) => each.id === chosen) ? chosen : there?.defaultModel
   return there?.models.find((each) => each.id === id)
 }
 
 /** The account a start there runs on: the one chosen there, else the one the device starts new Threads on. */
 function accountThere(there: PlaceHarness | undefined, chosen: string | undefined): PlaceHarness["accounts"][number] | undefined {
-  return there?.accounts.find((each) => !each.signedOut && (chosen === undefined ? each.active : each.name === chosen))
+  return there?.accounts.find((each) => each.name === chosen) ?? there?.accounts.find((each) => each.active)
 }
 
-export function DeviceChip({ device }: { device: string }) {
+/** The chip for a new Thread on `device`: its own harnesses once it answered, else `here`, this Mac's chip. */
+export function DeviceChip({ device, here }: { device: string; here: ReactNode }) {
   const catalog = useDeviceHarnesses((state) => state.byDevice[device])
-  return catalog ? <DeviceAgentModelPicker device={device} catalog={catalog} /> : <Action size="xs" onClick={() => void readDeviceHarnesses(device)}>Refresh models</Action>
+  useEffect(() => void readDeviceHarnesses(device), [device])
+  return catalog ? <DeviceAgentModelPicker device={device} catalog={catalog} /> : here
 }
 
 /**
@@ -60,7 +62,7 @@ export function DeviceAgentModelPicker({ device, catalog }: { device: string; ca
   const chosen = useDeviceHarnesses((state) => state.chosen[chosenKey(device, harness)])
   const there = catalog.harnesses.find((each) => each.harness === harness)
   const model = modelThere(there, chosen?.model)
-  const account = chosen?.account || (there?.accounts.length ?? 0) > 1 ? accountThere(there, chosen?.account) : undefined
+  const account = (there?.accounts.length ?? 0) > 1 ? accountThere(there, chosen?.account) : undefined
   const label = model?.label ?? harnessLabel(harness)
   return (
     <Menu modal={false} onOpenChange={(open) => void (open && readDeviceHarnesses(device))}>
@@ -89,7 +91,7 @@ export function DeviceAgentModelPicker({ device, catalog }: { device: string; ca
         {ordered(catalog, order).map((each) => (
           <DeviceHarnessRow key={each.harness} device={device} name={name} there={each} active={each.harness === harness} />
         ))}
-        {there && (there.accounts.length > 1 || chosen?.account) ? <DeviceAccountRow device={device} there={there} chosen={chosen?.account} /> : null}
+        {there && there.accounts.length > 1 ? <DeviceAccountRow device={device} there={there} chosen={chosen?.account} /> : null}
       </MenuContent>
     </Menu>
   )
@@ -147,10 +149,7 @@ function DeviceHarnessRow({ device, name, there, active }: { device: string; nam
       <MenuSubContent className="w-[16rem]">
         <MenuLabel>{label} models on {name}</MenuLabel>
         {there.models.length === 0 ? (
-          <MenuItem data-device-model="default" onSelect={() => {
-            setComposerHarness(there.harness)
-            chooseDeviceSetting(device, there.harness, "model")
-          }}>
+          <MenuItem data-device-model="default" onSelect={() => setComposerHarness(there.harness)}>
             <span className="flex-1 truncate">Its default</span>
           </MenuItem>
         ) : (
@@ -162,7 +161,7 @@ function DeviceHarnessRow({ device, name, there, active }: { device: string; nam
                 data-device-model={each.id}
                 onSelect={() => {
                   setComposerHarness(there.harness)
-                  chooseDeviceSetting(device, there.harness, "model", each.id)
+                  chooseDeviceModel(device, there.harness, each.id)
                 }}
               >
                 <span className={cn("flex-1 truncate", on && "font-medium text-foreground")}>{each.label}</span>
@@ -190,7 +189,7 @@ function DeviceAccountRow({ device, there, chosen }: { device: string; there: Pl
         <MenuSubContent className="w-[18rem]">
           <MenuLabel>{harnessLabel(there.harness)} accounts there</MenuLabel>
           {there.accounts.map((account) => (
-            <MenuItem disabled={account.signedOut} key={account.name} data-device-account={account.name} onSelect={() => chooseDeviceSetting(device, there.harness, "account", account.name)}>
+            <MenuItem key={account.name} data-device-account={account.name} onSelect={() => chooseDeviceAccount(device, there.harness, account.name)}>
               <span className="min-w-0 flex-1 truncate">{account.label}</span>
               <CheckIcon className={cn("size-3.5 shrink-0", account.name === using?.name ? "opacity-100" : "opacity-0")} />
             </MenuItem>
@@ -223,8 +222,7 @@ function DeviceHarnessLineOn({ device }: { device: string }) {
   const name = useDeviceName(device)
   const order = useHarnessOrder()
   useEffect(() => void readDeviceHarnesses(device), [device])
-  const chosen = useDeviceHarnesses((state) => state.chosen[chosenKey(device, harness)])
-  const block = catalog && placeHarnessBlock(catalog, harness, order, harnessLabel, name, chosen)
+  const block = catalog && placeHarnessBlock(catalog, harness, order, harnessLabel, name)
   if (!block) return null
   const words = placeHarnessWords(block, harnessLabel, name)
   const why = catalog.harnesses.find((each) => each.harness === harness)?.why

@@ -10,7 +10,6 @@ import { shallowEqual } from "@/state/store"
 export interface ThreadAccount {
   /** The live Thread of the harness in view, whose account a pick moves. */
   conversation?: string
-  elsewhere?: string
   account?: ProviderAccount
   /** The account is the Thread's pin rather than the selection. */
   pinned: boolean
@@ -19,16 +18,14 @@ export interface ThreadAccount {
 export function useThreadAccount(harness: string): ThreadAccount {
   const live = useAcp((state) => {
     const current = activeLiveAcp(state)
-    if (!current || current.harness !== harness) return null
-    if (current.copy && !current.elsewhere) return null
+    if (!current || current.harness !== harness || current.copy) return null
     const control = current.control
-    const pinned = current.elsewhere ? undefined : control?.bindings.find((binding) => binding.id === control.activeBindingId)?.account
-    return { key: current.key, elsewhere: current.elsewhere, pinned }
+    const pinned = control?.bindings.find((binding) => binding.id === control.activeBindingId)?.account
+    return { key: current.key, ...(pinned && { pinned }) }
   }, shallowEqual)
   const account = useAccounts((state) => {
-    if (live?.elsewhere) return undefined
     const named = live?.pinned
     return state.accounts.find((entry) => entry.harness === harness && !entry.missing && (named ? entry.name === named : entry.active))
   })
-  return { ...(live && { conversation: live.key, elsewhere: live.elsewhere }), ...(account && { account }), pinned: Boolean(live?.pinned) }
+  return { ...(live && { conversation: live.key }), ...(account && { account }), pinned: Boolean(live?.pinned) }
 }

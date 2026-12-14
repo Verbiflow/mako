@@ -51,7 +51,6 @@ export type PlaceHarnesses = z.infer<typeof PlaceHarnessesSchema>
  * switching to the nearest harness in the person's order that's ready there, or else starting it on this Mac.
  */
 export type PlaceHarnessBlock =
-  | { kind: "defaults"; choice: "model" | "account"; harness: string; line: string }
   | { kind: "install"; harness: string; line: string }
   | { kind: "sign-in"; harness: string; line: string }
   | { kind: "switch"; harness: string; line: string; instead: string }
@@ -64,15 +63,9 @@ export function nearestPlaceHarness(catalog: PlaceHarnesses, order: readonly str
 }
 
 /** The block for `harness` on the device named `device`, or undefined while it can start there. */
-export function placeHarnessBlock(catalog: PlaceHarnesses, harness: string, order: readonly string[], label: (harness: string) => string, device: string, chosen?: { model?: string; account?: string }): PlaceHarnessBlock | undefined {
+export function placeHarnessBlock(catalog: PlaceHarnesses, harness: string, order: readonly string[], label: (harness: string) => string, device: string): PlaceHarnessBlock | undefined {
   const there = catalog.harnesses.find((each) => each.harness === harness)
-  if (there?.ready) {
-    if (chosen?.model !== undefined && !there.models.some((model) => model.id === chosen.model))
-      return { kind: "defaults", choice: "model", harness, line: `Choose another model on ${device}` }
-    if (chosen?.account !== undefined && !there.accounts.some((account) => account.name === chosen.account && !account.signedOut))
-      return { kind: "defaults", choice: "account", harness, line: `Choose another account on ${device}` }
-    return undefined
-  }
+  if (there?.ready) return undefined
   const installed = there?.installed === true
   const line = installed ? `${label(harness)} isn't signed in on ${device}` : `${label(harness)} isn't installed on ${device}`
   if (!installed && there && (there.installable || there.installing)) return { kind: "install", harness, line }
@@ -89,7 +82,6 @@ export interface PlaceHarnessWords {
 
 /** The words a send held for a device's harness leaves, beside its one action. */
 export function placeHarnessWords(block: PlaceHarnessBlock, label: (harness: string) => string, device: string): PlaceHarnessWords {
-  if (block.kind === "defaults") return { line: `${block.line}.`, action: `Use default ${block.choice}` }
   const action = block.kind === "install" ? `Install on ${device}` : block.kind === "sign-in" ? `Sign in on ${device}` : block.kind === "switch" ? `Use ${label(block.instead)}` : localWords("Run on this Mac")
   return { line: `${block.line}.`, action }
 }

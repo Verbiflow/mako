@@ -37,7 +37,6 @@ export function useComposerSettings(provider?: string) {
       harness: conversation?.harness,
       cwd: conversation?.cwd,
       path: conversation?.threadPath,
-      elsewhere: conversation?.elsewhere,
       settingsTarget:
         conversation?.kind === "starting"
           ? conversation.settingsTarget
@@ -62,7 +61,7 @@ export function useComposerSettings(provider?: string) {
   // The conversation's own path first: one native id can name two stores
   // (a Cursor chats fork), and only the bound one holds this session.
   const nativeRef = useThreads((state) =>
-    live.nativeId && !live.elsewhere
+    live.nativeId
       ? (state.threads.find((entry) => entry.path === live.path) ??
         state.threads.find(
           (entry) =>
@@ -91,8 +90,8 @@ export function useComposerSettings(provider?: string) {
   // One read of what the host holds for this harness and folder. The host says what changes after it; the picker
   // opening is what asks the harness again.
   useEffect(() => {
-    if (!live.elsewhere) void providers.load(harness, false, target.cwd).catch(() => {})
-  }, [harness, target.cwd, live.elsewhere])
+    void providers.load(harness, false, target.cwd).catch(() => {})
+  }, [harness, target.cwd])
 
   const { resolved, model, options } = resolveComposerSettingsInput({
     target,
@@ -104,7 +103,7 @@ export function useComposerSettings(provider?: string) {
         ? undefined
         : live.harness === harness && live.active
           ? observedSessionSettings(
-              live.elsewhere ? undefined : ref ?? nativeRef,
+              ref ?? nativeRef,
               live.settings,
               profile?.models
             )
@@ -123,7 +122,7 @@ export function useComposerSettings(provider?: string) {
   const modelLabel =
     model?.label ??
     (resolved.model.kind === "known" ? resolved.model.value : undefined) ??
-    (live.elsewhere ? "Model not reported" : composerModelLabel({ target, profile, error, reporting }))
+    composerModelLabel({ target, profile, error, reporting })
   return {
     target,
     /** The conversation the composer answers, live or still starting. */

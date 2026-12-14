@@ -23,7 +23,7 @@ import { store } from "@/state/session"
 export type ComposerTarget = { harness: string; cwd: string } & (
   | { kind: "new" }
   | { kind: "thread"; path: string }
-  | { kind: "live"; id: string; elsewhere?: string }
+  | { kind: "live"; id: string }
 )
 
 export function settingsTargetKey(target: ComposerTarget): string {
@@ -51,11 +51,21 @@ export function liveSettingsTarget(
   conversation: AcpConversation
 ): ComposerTarget {
   const binding = conversation.control?.bindings.find((item) => item.id === conversation.replyBindingId)
+  const path = binding?.path ?? conversation.threadPath
   const harness = binding?.provider ?? conversation.harness
-  return resolveSettingsTarget({
-    harness,
-    live: { id: conversation.key, harness, cwd: conversation.cwd, path: binding?.path ?? conversation.threadPath, elsewhere: conversation.elsewhere },
-  })
+  return path
+    ? {
+        kind: "thread",
+        path,
+        harness,
+        cwd: conversation.cwd,
+      }
+    : {
+        kind: "live",
+        id: conversation.key,
+        harness,
+        cwd: conversation.cwd,
+      }
 }
 
 export function currentSettingsTarget(
@@ -66,10 +76,7 @@ export function currentSettingsTarget(
   const live = ref
     ? acpForThread(acpStore.get(), ref)
     : activeAcp(acpStore.get())
-  if (live?.replyBindingId) {
-    const target = liveSettingsTarget(live)
-    if (target.harness === harness) return target
-  }
+  if (live?.replyBindingId && liveSettingsTarget(live).harness === harness) return liveSettingsTarget(live)
   return resolveSettingsTarget({
     harness,
     ref,
@@ -79,7 +86,6 @@ export function currentSettingsTarget(
           harness: live.harness,
           cwd: live.cwd,
           path: live.threadPath,
-          elsewhere: live.elsewhere,
           settingsTarget:
             live.kind === "starting" ? live.settingsTarget : undefined,
         }
@@ -96,7 +102,6 @@ export function resolveSettingsTarget(input: {
     harness?: string
     cwd?: string
     path?: string
-    elsewhere?: string
     /** The target a starting conversation was sent with, until the provider reports its session. */
     settingsTarget?: ComposerTarget
   }
@@ -110,8 +115,6 @@ export function resolveSettingsTarget(input: {
     // model control would read "unavailable" until the provider answered.
     // The send target it carries is exactly what the user was shown.
     if (live.settingsTarget?.harness === harness) return live.settingsTarget
-    // A remote path names a folder on the owner. Never key preferences or local discovery by that path.
-    if (live.elsewhere) return { kind: "live", id: live.id, harness, cwd: "", elsewhere: live.elsewhere }
     return live.path
       ? { kind: "thread", path: live.path, harness, cwd: live.cwd ?? "" }
       : { kind: "live", id: live.id, harness, cwd: live.cwd ?? "" }
@@ -156,12 +159,10 @@ export function settingsSession(
 ): SessionSettings | undefined {
   if (target.kind === "new") return undefined
   const threads = threadsStore.get()
-  const conversation = settingsConversation(target)
-  const binding = conversation?.control?.bindings.find((item) => item.provider === target.harness &&
-    (target.kind === "thread" ? item.path === target.path : item.id === conversation.replyBindingId))
-  const reported = binding && binding.id !== conversation?.control?.activeBindingId ? binding.tuning
-    : conversation?.kind === "live" && conversation.harness === target.harness ? conversation.session.settings : undefined
-  if (conversation?.elsewhere) return reported
+  const conversation =
+    target.kind === "thread"
+      ? acpForThread(acpStore.get(), { path: target.path })
+      : acpStore.get().conversations[target.id]
   const ref =
     target.kind === "thread"
       ? threads.opening?.ref.path === target.path
@@ -176,9 +177,12 @@ export function settingsSession(
               entry.nativeId === conversation.session.nativeId
           )
         : undefined
+  const binding = conversation?.control?.bindings.find((item) => item.provider === target.harness &&
+    (target.kind === "thread" ? item.path === target.path : item.id === conversation.replyBindingId))
   return observedSessionSettings(
     ref,
-    reported,
+    binding && binding.id !== conversation?.control?.activeBindingId ? binding.tuning
+      : conversation?.kind === "live" && conversation.harness === target.harness ? conversation.session.settings : undefined,
     providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)]
       ?.models
   )
@@ -251,7 +255,7 @@ export function resolveComposerSettingsInput(input: ComposerSettingsInput) {
     phase: live ? "turn" : "launch",
     overrides: input.overrides,
     preference: input.preference,
-    defaults: target.kind === "live" && target.elsewhere ? undefined : profile?.settings,
+    defaults: profile?.settings,
     session,
   })
   const model = modelByIdentity(models, resolved.settings.model)
@@ -295,15 +299,31 @@ export function composerModelName(target: ComposerTarget): string | undefined {
 export async function settingsForSend(
   target: ComposerTarget
 ): Promise<SessionSettings> {
-  if (target.kind === "live" && target.elsewhere) {
-    // Leave the owner's exact model and tuning intact unless the person explicitly edited them.
-    if (!prefsStore.get().settingsOverrides[settingsTargetKey(target)]) return settingsSession(target) ?? {}
-  } else {
-    const cached = providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)]
-    // A catalogue kept through a failed refresh still validates the send. Its retry has its own clock.
-    if (!cached?.available || !cached.models.length) void providers.load(target.harness, false, target.cwd).catch(() => {})
-  }
-  const { resolved } = composerSettingsInput(target)
+  const prefs = prefsStore.get()
+  const overrides = prefs.settingsOverrides[settingsTargetKey(target)]
+  const session = settingsSession(target)
+  const conversation = settingsConversation(target)
+  const live =
+    conversation?.kind === "live" && conversation.harness === target.harness
+      ? { options: conversation.session.configOptions }
+      : undefined
+  const cached =
+    providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)]
+  // Only a harness with no catalogue to validate against is read again here. A catalogue kept through a failed
+  // refresh still validates the send, and its retry has its own clock: asking on every send for as long as the note
+  // stood started a discovery per message.
+  if (!cached?.available || !cached.models.length)
+    void providers.load(target.harness, false, target.cwd).catch(() => {})
+  const profile =
+    providerStore.get().contexts[providerProfileKey(target.harness, target.cwd)]
+  const { resolved } = resolveComposerSettingsInput({
+    target,
+    profile,
+    overrides,
+    session,
+    live,
+    preference: prefs.providerSettings[target.harness],
+  })
   if (resolved.issues.length)
     throw new Error(resolved.issues.map((issue) => issue.message).join(" "))
   // Access is `modeId` / `currentMode`, never a provider config option. Copying

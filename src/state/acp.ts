@@ -502,8 +502,6 @@ export const acp = {
       acp.activate(existing.key)
       return acp.send(prompt, attachments)
     }
-    const loadout = device ? await (await import("@/components/composer/start-elsewhere-code")).deviceStartLoadout(device, harness) : undefined
-    if (device && (!loadout || runPlaceStore.get().device !== device)) return false
     // Named from the first prompt, the way every other thread is; the
     // provider's own title replaces it once the session file reports one.
     // The start says the title is only that, so the harness still writes its own.
@@ -514,7 +512,6 @@ export const acp = {
       title,
       threadPath,
       placement,
-      deviceTuning: loadout?.tuning,
       blocks: displayPrompt ? [{ type: "user", text: displayPrompt }] : [],
       hiddenUserPrompt: displayPrompt === prompt ? null : prompt,
       worktree,
@@ -524,7 +521,12 @@ export const acp = {
     if (worktree) options.worktree = true
     if (worktree && worktreeStart) options.worktreeStart = worktreeStart
     if (cloud) options.cloud = runPlaceStore.get().bring ? { bring: true } : {}
-    if (loadout) Object.assign(options, loadout)
+    if (device) {
+      // The device's model and account, chosen in the chip from its own list: nothing of this Mac's goes there.
+      const { deviceStartLoadout } = await import("@/components/composer/start-elsewhere-code")
+      const loadout = deviceStartLoadout(device, harness)
+      Object.assign(options, { device, tuning: loadout.tuning }, loadout.account && { account: loadout.account })
+    }
     const sent = await launch(starting, options, prompt, attachments)
     if (sent && worktree) void refreshWorktrees().catch(() => {})
     return sent
@@ -828,7 +830,7 @@ export const acp = {
     if (current.kind === "starting") {
       const requestId = crypto.randomUUID()
       attachments = durableAttachments(attachments)
-      const tuning = current.deviceTuning ?? await settingsForSend(current.settingsTarget)
+      const tuning = await settingsForSend(current.settingsTarget)
       const deliver = (promoted: LiveAcpConversation) => {
         updateAcpConversation(promoted.key, (conversation) => ({ ...conversation,
           pendingPrompts: conversation.pendingPrompts?.filter((prompt) => prompt.id !== requestId),
