@@ -460,9 +460,9 @@ try {
     if (change === "untracked") assert.equal(readFileSync(join(s.checkout, "new.txt"), "utf8"), "local edit")
   }
 
-  // The secondary import races a new file in that member, before either checkout is written.
-  {
-    const s = setup("second-import")
+  // An edit in the second member before or during the first write must survive.
+  for (const when of ["second-import", "first-checkout"]) {
+    const s = setup(when)
     await s.sentNow()
     const lib = join(s.folder, "lib")
     sh(root, "clone", "--quiet", s.remote, lib)
@@ -483,13 +483,25 @@ try {
     let writes = 0
     git.before = (path, args) => {
       if (args.includes("checkout")) writes++
-      if (path === lib && args.includes("unbundle")) writeFileSync(join(lib, "new.txt"), "local edit")
+      if (when === "second-import" ? path === lib && args.includes("unbundle") : path === s.checkout && args.includes("checkout"))
+        writeFileSync(join(lib, "new.txt"), "local edit")
     }
-    const result = await s.returns.bringBack(s.conversation, move())
+    const id = move()
+    const result = await s.returns.bringBack(s.conversation, id)
     git.before = undefined
-    assert.match(result.kind === "stayed" ? result.reason : "", /checkout changed/)
-    assert.equal(writes, 0)
-    assert.deepEqual(s.files(), original)
+    const reason = result.kind === "stayed" ? result.reason : ""
+    if (when === "second-import") {
+      assert.match(reason, /checkout changed/)
+      assert.equal(writes, 0)
+      assert.deepEqual(s.files(), original)
+    } else {
+      assert.equal(writes, 1)
+      assert.equal(s.files()[0], "one, changed in the cloud\n")
+      assert.match(reason, /part of the project/)
+      assert.equal(reason.match(/Save your local changes/g)?.length, 1)
+      const plan = JSON.parse(readFileSync(join(s.folder, "returns", id + ".json"), "utf8"))
+      assert.ok(existsSync(plan.kept.file) && existsSync(plan.kept.others[0].file))
+    }
     assert.equal(readFileSync(join(lib, "new.txt"), "utf8"), "local edit")
     assert.equal(existsSync(join(lib, "b.txt")), false)
   }

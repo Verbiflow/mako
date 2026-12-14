@@ -1,6 +1,6 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -17,9 +17,9 @@ import { applyMoveCheckpoint, captureMoveCheckpoint, prepareMoveCheckpoint, veri
  */
 const root = await mkdtemp(join(tmpdir(), "mako-move-checkpoint-"))
 const git = new class extends Git {
-  atCheckout?: () => Promise<void>
+  before?: (options: Parameters<Git["run"]>[0]) => Promise<void>
   override async run(options: Parameters<Git["run"]>[0]) {
-    if (options.args.includes("checkout")) await this.atCheckout?.()
+    await this.before?.(options)
     return super.run(options)
   }
 }()
@@ -230,6 +230,47 @@ try {
     }
   }
 
+  // Only the staging area changes. A successful git add must survive. A writer
+  // after the last comparison must see Git's own lock until the new index is live.
+  for (const race of ["before-lock", "publication"]) {
+    const dest = await mkdtemp(join(root, "stage-"))
+    sh(root, "clone", "--quiet", remote, dest)
+    const before = await captureMoveCheckpoint(git, dest, again)
+    const apply = await prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true, before })
+    const path = join(dest, ".gitignore")
+    const original = await readFile(path)
+    let attempted = false
+    git.before = async ({ cwd, args, env }) => {
+      if (cwd !== dest) return
+      const preparing = args.includes("read-tree") && args.includes("--reset")
+      if (preparing) assert.ok(env?.GIT_INDEX_FILE, "no unconditional real-index reset")
+      const publishing = args.includes("symbolic-ref") && args.includes("refs/heads/mako/thread")
+      if (attempted || !(race === "before-lock" ? preparing : publishing)) return
+      attempted = true
+      await writeFile(path, "staged only")
+      const result = spawnSync("git", ["add", ".gitignore"], { cwd: dest, encoding: "utf8" })
+      await writeFile(path, original)
+      if (race === "before-lock") assert.equal(result.status, 0)
+      else {
+        assert.notEqual(result.status, 0)
+        assert.match(result.stderr, /index\.lock/)
+      }
+    }
+    if (race === "before-lock") {
+      await assert.rejects(apply(), { kind: "mismatch", message: /staging area/ })
+      assert.equal(sh(dest, "show", ":.gitignore"), "staged only")
+      assert.equal(sh(dest, "rev-parse", "HEAD"), before.checkpoint.head)
+      assert.equal(await readFile(join(dest, "a.txt"), "utf8"), "one\ntwo\nthree\n")
+    } else {
+      await apply()
+      assert.deepEqual(await reading(dest), macReading)
+    }
+    git.before = undefined
+    assert.ok(attempted)
+    sh(dest, "add", ".gitignore")
+    assert.equal(sh(dest, "show", ":.gitignore"), original.toString().trim(), "lock released")
+  }
+
   // A writer can beat the last inspection. Git must still refuse instead of
   // forcing the incoming checkout over a new file.
   {
@@ -238,9 +279,9 @@ try {
     const path = join(dest, "b.txt")
     await writeFile(join(dest, ".git", "info", "exclude"), "b.txt\n")
     const apply = await prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true })
-    git.atCheckout = () => writeFile(path, "independent")
+    git.before = async ({ args }) => { if (args.includes("checkout")) await writeFile(path, "independent") }
     await assert.rejects(apply())
-    git.atCheckout = undefined
+    git.before = undefined
     assert.equal(await readFile(path, "utf8"), "independent")
     assert.equal(sh(dest, "rev-parse", "--abbrev-ref", "HEAD"), "main")
     assert.equal(await readFile(join(dest, "a.txt"), "utf8"), "one\ntwo\nthree\n")

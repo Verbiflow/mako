@@ -294,6 +294,9 @@ at the destination. An ignored directory counts as one path, without reading its
 the incoming commit, staging area or files stops the move, as does a change to an ignore file above local
 files. Move the affected files aside before retrying. Git checks again when it writes the final files.
 A cold worktree can receive explicitly carried ignored files where nothing local would be replaced.
+Git's index lock protects the final staging comparison through checkout and publication. A competing
+writer either finishes before the comparison or sees Git's busy index. Mako prepares the incoming
+index on the same volume and publishes it with one rename.
 
 A Cloud return compares the branch, HEAD, staging area and files with the last local copy saved before
 import. The comparison includes files put here by an earlier follow that this device normally ignores.
@@ -302,6 +305,12 @@ tree, before it writes. After a restart it skips a write only when that exact re
 return fails, it can restore the saved copies only over verified results. Otherwise it leaves the current
 files alone and retains the original bundles with the return plan. A follow also stops on local edits
 made while importing a checkpoint.
+
+A device taking a Thread for the first time records the new linked worktree's Git directory and
+initial commit. It uses the same write journal. If the Thread stays in the cloud, cleanup checks
+each worktree against the expected branch, commit, staged changes and files, including untracked
+and ignored paths. It moves a matching copy into a private directory and checks it again before
+removing it. An unverifiable copy stays available for review.
 
 A returning device records the intended move, departure, path, origin and checkpoint before each replacement. After an interruption
 it skips a replacement only if that exact worktree has the expected branch, HEAD, index and files. An uncertain

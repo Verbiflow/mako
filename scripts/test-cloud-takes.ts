@@ -27,11 +27,17 @@ import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
  * device's handoff the cloud kept, `ThreadTaking`), clones the repository, asks the machine to release toward itself,
  * lays the machine's checkout in a worktree of its own, takes the records and claims the Thread in its store past every
  * generation the cloud knew. Device A, the one it came from, then hears the account list it on B and records it so
- * (`ThreadStore.movedOn`), once. A take that fails after the release gives it back, and B keeps nothing of it; one
+ * (`ThreadStore.movedOn`), once. A failed take gives it back and keeps local edits. One
  * begun in the cloud comes the same way from the list alone.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-takes-"))
-const git = new Git()
+const git = new class extends Git {
+  before?: (args: readonly string[]) => void
+  override async run(options: Parameters<Git["run"]>[0]) {
+    this.before?.(options.args)
+    return super.run(options)
+  }
+}()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
 const REPOSITORY = "https://github.com/octocat/Hello-World"
@@ -45,6 +51,7 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean;
   sh(root, "init", "--bare", "--quiet", remote)
   sh(root, "clone", "--quiet", remote, seed)
   writeFileSync(join(seed, "a.txt"), "one\n")
+  writeFileSync(join(seed, ".gitignore"), "build/\n")
   sh(seed, "add", ".")
   sh(seed, "commit", "--quiet", "-m", "base")
   sh(seed, "push", "--quiet", "origin", "main")
@@ -170,7 +177,8 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean;
   const arrived: string[][] = []
   const steps: ThreadReturnStep[] = []
   let restored: ReceivedRecords["restored"] | undefined
-  const returns = new CloudReturns({
+  let receiving: (() => void) | undefined
+  const fresh = () => new CloudReturns({
     folder: join(folder, "b-returns"),
     moves: join(folder, "b-moves"),
     git,
@@ -179,7 +187,10 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean;
     claim: (input) => b.claim(input),
     ready: () => Promise.reject(new Error("a take never readies a worktree of its own")),
     stageRecords: async () => [],
-    receiveRecords: async (_link, sessions) => sessions.map((session) => ({ harness: session.harness, nativeId: session.nativeId, pulled: { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 }, restored: restored ?? { kind: "restored", path: `/b/${session.harness}/${session.nativeId}.jsonl`, files: 1, rows: 0, ms: 1 } })),
+    receiveRecords: async (_link, sessions) => {
+      receiving?.()
+      return sessions.map((session) => ({ harness: session.harness, nativeId: session.nativeId, pulled: { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 }, restored: restored ?? { kind: "restored", path: `/b/${session.harness}/${session.nativeId}.jsonl`, files: 1, rows: 0, ms: 1 } }))
+    },
     cloud: { callThread, releaseThread: async () => [], threadConversations: () => [] },
     capture: async (conversationId, path, within) => void captured.push([conversationId, path, within]),
     step: (_conversationId, _move, next) => steps.push(next),
@@ -213,7 +224,7 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean;
       },
     },
   })
-  return { a, b, returns, row, rows, records, calls, captured, arrived, steps, clones, conversation, placed, cloudThread, runtime, deviceA, deviceB, aFolder, handoff, setRestored: (next: ReceivedRecords["restored"]) => (restored = next) }
+  return { a, b, returns: fresh(), fresh, account, onReceive: (action: () => void) => { receiving = action }, row, rows, records, calls, captured, arrived, steps, clones, conversation, placed, cloudThread, runtime, deviceA, deviceB, aFolder, handoff, setRestored: (next: ReceivedRecords["restored"]) => (restored = next) }
 }
 
 const move = (): MoveId => MoveIdSchema.parse(randomUUID())
@@ -271,6 +282,59 @@ try {
     assert.ok(!existsSync(made) || execFileSync("find", [made, "-name", "a.txt"], { encoding: "utf8" }).trim() === "", "the worktree made for it is gone")
   }
 
+  // Changes during record receipt, at isolation and after a lost answer
+  // belong to the person even though the Thread itself goes back to the cloud.
+  for (const change of ["new", "tracked", "ignored", "stage", "project", "late", "recreated", "restart"]) {
+    const name = "keep-" + change
+    const s = setup(name, { project: change === "project" })
+    const id = move()
+    const plan = () => JSON.parse(readFileSync(join(root, name, "b-returns", id + ".json"), "utf8"))
+    let path = "", file = "", received = 0
+    s.setRestored({ kind: "refused", reason: "the records were cut short" })
+    s.onReceive(() => {
+      received++
+      const { take } = plan()
+      path = change === "project" ? take.project.members[1].path : take.here
+      file = join(path, change === "tracked" || change === "stage" ? "a.txt" : change === "ignored" ? "build/local.txt" : "new-local.txt")
+      if (change === "ignored") mkdirSync(join(path, "build"))
+      if (change === "late" || change === "recreated") {
+        git.before = (args) => {
+          if (!args.includes("worktree") || !args.includes(change === "late" ? "move" : "remove")) return
+          git.before = undefined
+          if (change === "recreated") mkdirSync(path)
+          writeFileSync(file, "independent")
+        }
+      } else if (change !== "restart") {
+        writeFileSync(file, "independent")
+        if (change === "stage") {
+          sh(path, "add", "a.txt")
+          writeFileSync(file, "one, changed in the cloud\n")
+        }
+      }
+    })
+    if (change === "restart") {
+      const giveBack = s.account.giveBackReturn
+      s.account.giveBackReturn = async (...args) => {
+        await giveBack(...args)
+        throw new Error("lost answer")
+      }
+      assert.equal((await s.returns.bringBack(s.conversation, id)).kind, "unsettled")
+      writeFileSync(file, "independent")
+      await s.fresh().settle()
+    } else {
+      const result = await s.returns.bringBack(s.conversation, id)
+      assert.equal(result.kind, "stayed")
+      if (change !== "recreated") assert.ok(result.kind === "stayed" && result.reason.includes(path))
+    }
+    git.before = undefined
+    assert.equal(received, 1, "never replay the checkout or receipt")
+    assert.equal(s.records.get(id)?.phase, "given-back")
+    assert.equal(s.b.worktrees().length, 0)
+    if (change === "stage") assert.equal(sh(path, "show", ":a.txt"), "independent")
+    else assert.equal(readFileSync(file, "utf8"), "independent", change)
+    if (change !== "recreated") assert.equal(sh(path, "branch", "--show-current"), "mako/fix-greeting")
+  }
+
   // Begun in the cloud, from a cloud before the taking read: the list alone names its repository and folder.
   {
     const s = setup("born-there", { bornThere: true, oldCloud: true })
@@ -305,7 +369,7 @@ try {
     assert.ok(!existsSync(join(root, "project", "b-home", "mako-worktrees", "Hello-World")) || execFileSync("git", ["-C", join(root, "project", "b-home", "code", "Hello-World"), "worktree", "list"], { encoding: "utf8" }).trim().split("\n").length === 1, "and its worktree with it")
   }
 
-  console.log("PASS: a cloud Thread is taken by a device that didn't move it there, its own device absent: cloned, released toward it, laid in a worktree of its own and claimed past the cloud's generation under the same IDs; the device it came from then follows it as that device's, once; a take that fails after the release gives it back and leaves nothing; one begun in the cloud comes from the list alone; one of a project of several repositories comes as one project folder; and one whose repository nothing names is refused before the cloud is asked")
+  console.log("PASS: a cloud Thread is taken by a device that didn't move it there, its own device absent: cloned, released toward it, laid in a worktree of its own and claimed past the cloud's generation under the same IDs; the device it came from then follows it as that device's, once; a take that fails after the release gives it back and keeps local edits; one begun in the cloud comes from the list alone; one of a project of several repositories comes as one project folder; and one whose repository nothing names is refused before the cloud is asked")
 } finally {
   await git.close()
   rmSync(root, { recursive: true, force: true })
