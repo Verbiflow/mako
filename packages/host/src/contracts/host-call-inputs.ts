@@ -278,6 +278,7 @@ const sharedInput6 = () =>
         data: z.string().optional(),
         path: z.string().optional(),
         inlineImage: z.literal(true).optional(),
+        upload: z.string().optional(),
       })
     )
     .optional()
@@ -298,6 +299,7 @@ const sharedInput7 = () =>
               data: z.string().optional(),
               path: z.string().optional(),
               inlineImage: z.literal(true).optional(),
+              upload: z.string().optional(),
             })
           )
           .optional(),
@@ -695,6 +697,7 @@ const inputs = {
               data: z.string().optional(),
               path: z.string().optional(),
               inlineImage: z.literal(true).optional(),
+              upload: z.string().optional(),
             })
           )
           .optional(),
@@ -3158,6 +3161,7 @@ const inputs = {
               data: z.string().optional(),
               path: z.string().optional(),
               inlineImage: z.literal(true).optional(),
+              upload: z.string().optional(),
             })
           ),
           displayText: z.string().optional(),
@@ -3176,6 +3180,7 @@ const inputs = {
               data: z.string().optional(),
               path: z.string().optional(),
               inlineImage: z.literal(true).optional(),
+              upload: z.string().optional(),
             })
           ),
           displayText: z.string().optional(),
@@ -3487,6 +3492,7 @@ const inputs = {
                 data: z.string().optional(),
                 path: z.string().optional(),
                 inlineImage: z.literal(true).optional(),
+                upload: z.string().optional(),
               })
             ),
             grants: z.array(z.string()).optional(),
@@ -3875,6 +3881,7 @@ const inputs = {
             data: z.string().optional(),
             path: z.string().optional(),
             inlineImage: z.literal(true).optional(),
+            upload: z.string().optional(),
           })
         ),
         displayText: z.string().optional(),
@@ -3897,6 +3904,7 @@ const inputs = {
             data: z.string().optional(),
             path: z.string().optional(),
             inlineImage: z.literal(true).optional(),
+            upload: z.string().optional(),
           })
         ),
         recoveryOf: z.string().optional(),
@@ -4573,6 +4581,7 @@ const inputs = {
             data: z.string().optional(),
             path: z.string().optional(),
             inlineImage: z.literal(true).optional(),
+            upload: z.string().optional(),
           })
         ),
         tuning: z
@@ -4653,6 +4662,21 @@ const inputs = {
   "mako:preference-set": () => z.tuple([z.string(), z.json()]),
   "mako:preferences": () => z.tuple([]),
   "mako:preferences-file": () => z.tuple([]),
+  "mako:prepare-prompt-files": () =>
+    z.tuple([
+      z.string(),
+      z.array(
+        z.object({
+          name: z.string(),
+          mimeType: z.string(),
+          size: z.number().optional(),
+          data: z.string().optional(),
+          path: z.string().optional(),
+          inlineImage: z.literal(true).optional(),
+          upload: z.string().optional(),
+        })
+      ),
+    ]),
   "mako:project-app-setup": () => z.tuple([z.string()]),
   "mako:project-board": () =>
     z.tuple([
@@ -4710,6 +4734,24 @@ const inputs = {
       z.string(),
       z.union([z.literal("followUp"), z.literal("steer")]).optional(),
       z.array(z.object({ mimeType: z.string(), data: z.string() })).optional(),
+    ]),
+  "mako:prompt-upload": () =>
+    z.tuple([
+      z.union([
+        z.object({
+          kind: z.literal("plan"),
+          digest: z.string(),
+          size: z.number(),
+          hashes: z.array(z.string()),
+        }),
+        z.object({
+          kind: z.literal("part"),
+          digest: z.string(),
+          offset: z.number(),
+          data: z.string(),
+        }),
+        z.object({ kind: z.literal("finish"), digest: z.string() }),
+      ]),
     ]),
   "mako:provider-connection-action": () =>
     z.tuple([
@@ -6117,6 +6159,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:preference-set", "harnesses"],
   ["mako:preferences", "harnesses"],
   ["mako:preferences-file", "harnesses"],
+  ["mako:prepare-prompt-files", "conversations"],
   ["mako:project-app-setup", "workspaces"],
   ["mako:project-board", "git"],
   ["mako:project-clone", "workspaces"],
@@ -6130,6 +6173,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-variables-remove", "workspaces"],
   ["mako:project-variables-write", "workspaces"],
   ["mako:prompt", "workspaces"],
+  ["mako:prompt-upload", "conversations"],
   ["mako:provider-connection-action", "harnesses"],
   ["mako:provider-connections", "harnesses"],
   ["mako:provider-residency", "conversations"],

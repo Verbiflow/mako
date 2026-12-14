@@ -1,4 +1,4 @@
-import { REMOTE_PROMPT_BYTES } from "../contracts/prompt-attachments.js"
+import { PROMPT_FILE_BYTES, type PromptUpload } from "../contracts/prompt-attachments.js"
 import { bindAttachments } from "./prompt-chips.js"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
@@ -958,7 +958,7 @@ export class LiveConversations {
     const file = promptFile(this.dependencies.root, id, real, this.records.get(id)?.snapshot)
     if (!file) return false
     return async (held: FileHandle) => {
-      const bytes = await this.assets.readRetained(file, REMOTE_PROMPT_BYTES, held)
+      const bytes = await this.assets.readRetained(file, PROMPT_FILE_BYTES, held)
       return Buffer.isBuffer(bytes) ? bytes : undefined
     }
   }
@@ -1227,6 +1227,15 @@ export class LiveConversations {
    */
   holdAttachments(requestId: string, attachments: readonly PromptAttachment[] | undefined): Promise<void> {
     return attachments?.length ? this.assets.hold(requestId, attachments) : Promise.resolve()
+  }
+
+  uploadPrompt(input: PromptUpload) {
+    return this.assets.upload(input)
+  }
+
+  holdEditAttachments(id: string, requestId: string, key: string, files: PromptAttachment[]) {
+    const previous = this.records.require(id).snapshot.requests.find(request => request.id === requestId)
+    return this.assets.hold(key, files, previous?.attachments)
   }
 
   /** Lets go of what `holdAttachments` kept for a message that was admitted or refused. */

@@ -428,6 +428,9 @@ const replays = [
   "mako:storage-free",
   /** Sets the same low-disk switch. */
   "mako:storage-budget-set",
+  /** A verified range is written once and a completed upload never admits a prompt. */
+  "mako:prepare-prompt-files",
+  "mako:prompt-upload",
   /** `LiveConversations.submit`: the request id; content is fingerprinted. */
   "mako:live-prompt",
   "mako:live-continue",
@@ -768,7 +771,7 @@ export const replayableHostCalls: ReadonlySet<string> = new Set<string>(replays)
 
 /** The outbox follows these writes by receipt. Even a repeat under the original ID may reach a restored
  * owner that no longer has the first receipt. Only a known refusal permits a second dispatch. */
-export const receiptOnlyOnLoss = new Set(["mako:live-prompt", "mako:live-continue-turn", "mako:live-continue", "mako:live-action", "mako:live-start"])
+export const receiptOnlyOnLoss = new Set(["mako:live-prompt", "mako:live-continue-turn", "mako:live-continue", "mako:live-action", "mako:live-start", "mako:live-transfer", "mako:live-edit-queued"])
 
 export function hostCallReplay(channel: string): HostCallReplay {
   if (readOnlyHostCalls.has(channel)) return "read"

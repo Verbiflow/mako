@@ -128,6 +128,7 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
   const runtimeId = "m-0123456789abcdef.g1"
   const threads = new RuntimeThreads()
   const calls: Array<{ channel: string; args: unknown[] }> = []
+  const uploads = new LiveAssets(join(scratch, randomUUID(), "assets"))
   /** By fork: the Session the machine's store put it in. */
   const forkSessions = new Map<string, string>()
   /** Set to make the machine's store file the next forks into this Session, as one was seen to (its parent's). */
@@ -138,8 +139,12 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
     runtimeId,
     build: "test",
     threads,
-    invoke: async (channel, args) => {
+    invoke: async (channel, args, client) => {
       calls.push({ channel, args })
+      if (channel === "mako:prompt-upload" && client) {
+        const [input] = new HostCallInputs().of(channel).parse(args)
+        return withHostClient(client, async () => JSON.stringify(await uploads.upload(input)))
+      }
       if (channel === "mako:boot") {
         if (folder.unmade) throw new Error(folderUnmade(folder.unmade))
         return JSON.stringify({ activeTabId: "tab-1", tabs: [{ id: "tab-1", session: { meta: { cwd: CLONE } } }] })
@@ -212,7 +217,7 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
     const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, updates: [], sessionChanges: { status }, ...more } } as never)
     return threads.emit(threadId, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)))
   }
-  return { account, calls, created, asked, machineState, bases, batch, network, served, wake, app, forkSessions, filing, gateway, folder }
+  return { account, calls, uploads, created, asked, machineState, bases, batch, network, served, wake, app, forkSessions, filing, gateway, folder }
 }
 
 /**
@@ -432,6 +437,10 @@ test("remote prompts carry staged bytes to either owner and leave local paths on
     runtimeId: `d-${device}`, build: "test",
     invoke: async (channel, args, client) => {
       assert.ok(!JSON.stringify(args).includes(staged))
+      if (channel === "mako:prompt-upload" && client) {
+        const [input] = inputs.of(channel).parse(args)
+        return withHostClient(client, async () => JSON.stringify(await assets.upload(input)))
+      }
       if (channel === "mako:place-checkout") return JSON.stringify({ folder: CLONE })
       if (channel === "mako:live-start") return JSON.stringify({ session: { id, harness: "codex", cwd: CLONE, status: "ready" }, revision: 1, createdAt: 1, requests: [] })
       assert.equal(channel, "mako:live-prompt")
@@ -443,6 +452,10 @@ test("remote prompts carry staged bytes to either owner and leave local paths on
       return withHostClient(client, async () => {
         await assets.hold(key, files)
         const request = { text, attachments: assets.retainPrompt(files, key) }
+        if (files.length > 1) {
+          await checkReceived(request.attachments)
+          return JSON.stringify({ id: key })
+        }
         bindAttachments(request)
         const path = request.attachments[0]!.path!
         assert.equal(readMessage(request.text).items[0]?.attrs.path, path)
@@ -501,6 +514,34 @@ test("remote prompts carry staged bytes to either owner and leave local paths on
   fault = new Error("Refused")
   await assert.rejects(send(), error => error instanceof RuntimeDisconnectedError && error.unconfirmed)
   assert.equal(calls, 3, "an unknown outcome isn't retried")
+  fault = undefined
+  const pair = []
+  for (const value of [7, 8]) {
+    const stagedFile = await stageBytes(staged, "chunk.png", Buffer.alloc(360_000, value).toString("base64"))
+    pair.push({ ...stagedFile, mimeType: "image/png" })
+  }
+  async function checkReceived(files: readonly { path?: string; data?: string }[]) {
+    assert.equal(files.length, 2)
+    for (const [index, received] of files.entries()) {
+      assert.ok(received.path && !received.data)
+      assert.deepEqual(await readFile(received.path), Buffer.alloc(360_000, 7 + index))
+    }
+  }
+  for (const conversation of [id, cloud]) {
+    const result = await router.route("mako:prepare-prompt-files", [conversation, pair])
+    assert.ok(result.handled)
+    const prepared = decodeRuntimeValue(result.value)
+    assert.ok(JSON.stringify(prepared).includes(staged), "local chip paths stay local until the final call")
+    await router.route("mako:live-prompt", [conversation, randomUUID(), "Both", prepared])
+  }
+  assert.equal(calls, 4)
+  const call = machine.calls.findLast(item => item.channel === "mako:live-prompt")
+  const [, key, , uploaded] = inputs.of("mako:live-prompt").parse(call?.args)
+  assert.ok(uploaded && uploaded.every(file => file.upload))
+  await withHostClient(`gateway:desktop:${await machine.account.deviceId()}`, async () => {
+    await machine.uploads.hold(key, uploaded)
+    await checkReceived(machine.uploads.retainPrompt(uploaded, key))
+  })
 })
 
 test("a new Thread started here on another device starts in that device's checkout of the folder's remote, and is followed as that device's from its first batch", async () => {

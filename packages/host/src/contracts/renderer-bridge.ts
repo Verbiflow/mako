@@ -608,6 +608,7 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<import("./prompt-suggestions.js").PromptSuggestion | null>("mako:live-suggest", id),
     liveRead: (id: string, input: LiveHistoryRead) =>
       invokeTrustedHost<LiveHistoryChunk>("mako:live-read", id, input),
+    preparePromptFiles: (id: string, files: PromptAttachment[]) => invokeTrustedHost<PromptAttachment[]>("mako:prepare-prompt-files", id, files),
     liveContinue: (id: string, bindingId: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-continue", id, bindingId, requestId, text, attachments, tuning),
     livePrompt: (

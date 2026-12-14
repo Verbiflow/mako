@@ -1,0 +1,146 @@
+import assert from "node:assert/strict"
+import { createHash, randomUUID } from "node:crypto"
+import { mkdtemp, open, readdir, rm, truncate, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
+import { fileSha256 } from "@mako/host/base/file-hash"
+import { withHostClient } from "@mako/host/base/host-client"
+import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
+import { AdmissionRefusedError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { hostCallInput } from "@mako/host/contracts/host-operations"
+import { INLINE_PROMPT_BYTES, PROMPT_CHUNK, PROMPT_FILE_BYTES } from "@mako/host/contracts/prompt-attachments"
+import { encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { PromptUploads } from "@mako/host/control/prompt-uploads"
+import { LiveAssets, promptFingerprint } from "@mako/host/conversations/live-assets"
+import { promptArgs } from "@mako/host/conversations/move-messages"
+import type { UploadCall } from "@mako/host/conversations/prompt-files"
+import { remotePromptArgs } from "@mako/host/conversations/remote-prompt"
+import { openConfined } from "@mako/host/workspaces/confined-read"
+import { writeMessage } from "@mako/sessions/context-wire"
+
+const root = await mkdtemp(join(tmpdir(), "prompt-upload-"))
+const inputs = new HostCallInputs()
+const client = "gateway:desktop:sender"
+const name = "report.png"
+const staged = await mkdtemp(join(root, "staged-"))
+const path = join(staged, "abc-123-" + name)
+const size = 21 * 1024 * 1024 + 19
+const file = { name, path, size, mimeType: "image/png" }
+const words = (path: string) => writeMessage({ body: "Inspect", items: [{ n: 1, kind: "file", attrs: { name, path }, body: "Saved at " + path }] })
+const id = randomUUID()
+const key = randomUUID()
+const args = [id, key, words(path), [file]]
+const owner = join(root, "device")
+let assets = new LiveAssets(owner)
+const offsets: number[] = []
+let drop = true
+let largest = 0
+let peak = 0
+const deliver: UploadCall = async (channel, args) => {
+  const wire = hostCallInput(args, false).text
+  largest = Math.max(largest, Buffer.byteLength(wire))
+  assert.ok(!wire.includes(root) && largest < INLINE_PROMPT_BYTES)
+  const [input] = inputs.of(channel).parse(args)
+  const reply = await withHostClient(client, () => assets.upload(input))
+  peak = Math.max(peak, process.memoryUsage.rss())
+  if (input.kind === "part") {
+    offsets.push(input.offset)
+    if (drop) throw new RuntimeDisconnectedError(true)
+  }
+  return encodeRuntimeValue(reply)
+}
+const prepare = () => remotePromptArgs(inputs, "mako:live-prompt", args, staged, deliver)
+try {
+  const output = await open(path, "wx")
+  try {
+    // Distinct ranges catch a repeated first or last piece without allocating the whole file.
+    for (let at = 0; at < size; at += PROMPT_CHUNK)
+      await output.write(Buffer.alloc(Math.min(PROMPT_CHUNK, size - at), at / PROMPT_CHUNK))
+  } finally { await output.close() }
+  const hash = await fileSha256(path)
+  const low = new PromptUploads(join(root, "low"), async () => ({ free: 1, block: 4096 }))
+  const one = createHash("sha256").update("a").digest("hex")
+  const plan = { kind: "plan" as const, digest: one, hashes: [one], size: 1 }
+  await withHostClient(client, async () => {
+    await assert.rejects(low.receive(plan), /more space/)
+    await assert.rejects(assets.upload({ ...plan, size: PROMPT_FILE_BYTES + 1 }))
+    assert.deepEqual((await readdir(root)).sort(), ["low", basename(staged)])
+    await assets.upload(plan)
+    await assert.rejects(assets.upload({ kind: "part", digest: one, offset: 0, data: "Yg==" }), AdmissionRefusedError)
+    await assert.rejects(assets.upload({ kind: "finish", digest: one }), AdmissionRefusedError)
+  })
+  await assert.rejects(withHostClient("gateway:runtime:machine", () => assets.upload(plan)), AdmissionRefusedError)
+  await assert.rejects(prepare(), error => error instanceof RuntimeDisconnectedError && !error.unconfirmed)
+  assert.deepEqual(offsets, [0])
+  drop = false
+  assets = new LiveAssets(owner)
+  const baseline = process.memoryUsage.rss()
+  peak = baseline
+  const portable = await prepare()
+  const [, , text, files] = inputs.of("mako:live-prompt").parse(portable)
+  assert.equal(text, words("mako:attachment:1"))
+  assert.ok(files && files[0]?.upload === hash && !files[0].data && !files[0].path)
+  assert.ok(JSON.stringify(portable).length < 1024)
+  assert.equal(offsets.length, Math.ceil(size / PROMPT_CHUNK))
+  assert.equal(offsets[1], PROMPT_CHUNK, "the first verified range survived the lost reply and receiver restart")
+  console.log(JSON.stringify({ fileBytes: size, largestCallBytes: largest, parts: offsets.length, promptBytes: Buffer.byteLength(JSON.stringify(portable)), baselineRSS: baseline, peakSampledRSS: peak }))
+  offsets.length = 0
+  await withHostClient("gateway:desktop:another", async () => {
+    await assets.hold(key, files)
+    assert.throws(() => assets.retainPrompt(files, key), AdmissionRefusedError)
+  })
+  const retained = await withHostClient(client, async () => {
+    await assets.hold(key, files)
+    return assets.retainPrompt(files, key)
+  })
+  const saved = retained[0]?.path
+  assert.ok(saved && !retained[0]?.upload && !retained[0]?.data)
+  assert.equal(await fileSha256(saved), hash)
+  assert.equal((await assets.forDriver(retained))[0]?.path, saved)
+  const preview = await openConfined(saved, [], async () => async held => {
+    const result = await assets.readRetained(retained[0]!, PROMPT_FILE_BYTES, held)
+    return Buffer.isBuffer(result) ? result : undefined
+  })
+  assert.ok(preview)
+  try { assert.equal(preview.bytes?.length, 2_000_000) } finally { await preview.handle.close() }
+  assert.deepEqual(await prepare(), portable, "the retry has identical content")
+  assert.deepEqual(offsets, [], "a repeated send verifies the finished upload without another payload")
+  const change = { kind: "edit", text: words(saved), attachments: [retained[0], file] }
+  const edit = await remotePromptArgs(inputs, "mako:live-edit-queued", [id, { requestId: key, expectedText: words(saved), change }], staged, deliver)
+  const command = inputs.of("mako:live-edit-queued").parse(edit)[1]
+  assert.ok(command.change.kind === "edit" && command.change.attachments)
+  const edited = command.change.attachments
+  await withHostClient(client, async () => {
+    await assets.hold(key, edited, retained)
+    assert.deepEqual(assets.retainPrompt(edited, key), [...retained, ...retained])
+    await assert.rejects(assets.hold(key, edited, []), AdmissionRefusedError)
+  })
+  const steer = await remotePromptArgs(inputs, "mako:live-action", [id, { kind: "steer", id: randomUUID(), requestId: key, text: words(path), attachments: [file] }], staged, deliver)
+  assert.ok(JSON.stringify(steer).includes(hash) && !JSON.stringify(steer).includes(root))
+  const source = assets
+  const prompt = { id: key, text: words(saved), attachments: retained, assets: source }
+  for (const device of [false, true]) {
+    assets = new LiveAssets(join(root, device ? "other-device" : "sandbox"))
+    const moved = await promptArgs(id, prompt, { upload: deliver, device })
+    const [, , message, arrived] = inputs.of("mako:live-prompt").parse(moved)
+    assert.ok(arrived)
+    assert.equal(promptFingerprint(message, arrived), promptFingerprint(text, files))
+    await withHostClient(client, async () => {
+      await assets.hold(key, arrived)
+      const there = assets.retainPrompt(arrived, key)
+      assert.equal(await fileSha256(there[0]!.path!), hash)
+    })
+  }
+  await truncate(saved, 1)
+  await assert.rejects(promptArgs(id, prompt, { upload: deliver }), AdmissionRefusedError)
+  await writeFile(path, "changed")
+  await assert.rejects(prepare(), AdmissionRefusedError)
+  await truncate(path, PROMPT_FILE_BYTES + 1)
+  file.size = PROMPT_FILE_BYTES + 1
+  const sent = offsets.length
+  await assert.rejects(prepare(), /too large/)
+  assert.equal(offsets.length, sent, "an oversized source never sends a piece")
+  console.log("PASS large prompt, lost range reply, restart, capacity, integrity, caller isolation, edit, steer, preview and both moves")
+} finally {
+  await rm(root, { recursive: true, force: true })
+}

@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+const Hash = z.string().regex(/^[a-f0-9]{64}$/)
 export const PromptAttachmentSchema = z.lazy(() => z.object({
   name: z.string(),
   mimeType: z.string(),
@@ -7,7 +8,23 @@ export const PromptAttachmentSchema = z.lazy(() => z.object({
   data: z.string().optional(),
   path: z.string().optional(),
   inlineImage: z.literal(true).optional(),
+  upload: Hash.optional(),
 }))
 
-/** Base64 and prompt metadata leave room for the gateway operation and history envelopes. */
-export const REMOTE_PROMPT_BYTES = 700 * 1024
+/** Only the inline fast path has this budget. Larger files travel in separate resumable pieces. */
+export const INLINE_PROMPT_BYTES = 700 * 1024
+export const PROMPT_FILE_BYTES = 256 * 1024 * 1024
+export const PROMPT_CHUNK = 384 * 1024
+
+/** Make the same choice before admission and on a later attempt, leaving room for metadata. */
+export function separatePromptFiles(files: readonly { size?: number }[]) {
+  return files.reduce((sum, file) => sum + 4 * Math.ceil((file.size ?? 0) / 3), 0) > INLINE_PROMPT_BYTES - 4096
+}
+
+export const PromptUploadSchema = z.lazy(() => z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("plan"), digest: Hash, size: z.number().int().min(0).max(PROMPT_FILE_BYTES),
+    hashes: z.array(Hash).max(Math.ceil(PROMPT_FILE_BYTES / PROMPT_CHUNK)) }).strict(),
+  z.object({ kind: z.literal("part"), digest: Hash, offset: z.number().int().nonnegative(), data: z.string().max(4 * PROMPT_CHUNK / 3) }).strict(),
+  z.object({ kind: z.literal("finish"), digest: Hash }).strict(),
+]))
+export type PromptUpload = z.infer<typeof PromptUploadSchema>

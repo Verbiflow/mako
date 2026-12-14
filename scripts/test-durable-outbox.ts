@@ -362,6 +362,39 @@ if (!reloaded) {
     assert.deepEqual(host.took.map(item => item.id), [ready, last])
     assert.deepEqual(outbox(), [])
 
+    reset()
+    const large = crypto.randomUUID()
+    let interrupted = true
+    const transfer = mock.method(bridge, "preparePromptFiles", async () => {
+      assert.equal(deliveryState(large), "ready")
+      if (interrupted) throw new RuntimeDisconnectedError(true)
+      return files
+    })
+    await sendTo(conversation, "large", [{ ...files[0]!, size: 1024 * 1024 }], large)
+    assert.equal(host.asked, 0)
+    assert.equal(deliveryState(large), "ready")
+    interrupted = false
+    await sendWaitingNow(conversation, large)
+    assert.equal(transfer.mock.callCount(), 2)
+    transfer.mock.restore()
+    const cancelled = crypto.randomUUID()
+    const began = Promise.withResolvers<void>()
+    const finished = Promise.withResolvers<void>()
+    const blocked = mock.method(bridge, "preparePromptFiles", async () => {
+      began.resolve()
+      await finished.promise
+      return files
+    })
+    const pendingFile = sendTo(conversation, "cancelled", [{ ...files[0]!, size: 1024 * 1024 }], cancelled)
+    await began.promise
+    assert.ok(discardWaiting(conversation, cancelled))
+    finished.resolve()
+    await pendingFile
+    blocked.mock.restore()
+    assert.deepEqual(host.took.map(row => row.id), [large])
+    assert.deepEqual(outbox(), [])
+    console.log("Durable outbox: an interrupted upload stays ready and resumes before admission")
+
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
     reset()
     hostConnectionStore.set({ kind: "disconnected", message: "Reconnecting", since: Date.now(), stage: "quiet" })

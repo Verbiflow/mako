@@ -1,3 +1,4 @@
+import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
@@ -1259,6 +1260,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return rewound
   })
   methods.handle("mako:live-rewind-recover", () => live.recoverRewinds())
+  methods.handle("mako:prepare-prompt-files", (_id: string, files: PromptAttachment[]) => files)
+  methods.handle("mako:prompt-upload", (input: PromptUpload) => live.uploadPrompt(input))
   methods.handle("mako:live-prompt-versions", (id: string) => live.promptVersions(id))
   methods.handle("mako:unopened-conversations", () => live.unopened())
   methods.handle("mako:live-action", async (id: string, input: LiveActionInput) => {
@@ -1285,15 +1288,21 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   methods.handle("mako:live-capture", (id: string, path: string) => live.capture(id, path))
   methods.handle("mako:live-transfer", async (id: string, input: TransferInput) => {
-    const transferred = await conversations.continueOn(id, { kind: "words", input: TransferInputSchema.parse(input) })
-    if (!transferred) throw new Error("This conversation is no longer available")
-    return transferred
+    const parsed = TransferInputSchema.parse(input)
+    await live.holdAttachments(parsed.id, parsed.attachments)
+    try {
+      const transferred = await conversations.continueOn(id, { kind: "words", input: parsed })
+      if (!transferred) throw new Error("This conversation is no longer available")
+      return transferred
+    } finally {
+      live.releaseAttachments(parsed.id)
+    }
   })
   methods.handle("mako:live-edit-queued", async (id: string, input: QueuedPromptEdit) => {
     if (input.change.kind !== "edit" || !input.change.attachments?.length) return live.editQueued(id, input)
     // An edit can attach a new file. Keep its bytes under their hash just as a newly admitted prompt does.
     const key = randomUUID()
-    await live.holdAttachments(key, input.change.attachments)
+    await live.holdEditAttachments(id, input.requestId, key, input.change.attachments)
     try {
       return live.editQueued(id, input, key)
     } finally {

@@ -57,6 +57,7 @@ const ALLOWED: readonly string[] = [
   // once (`UsageViewers`, `UsageDigestUpload.soon`), so the screen isn't a ten-minute-old digest.
   "mako:usage-shown",
   "mako:live-start",
+  "mako:prompt-upload",
   "mako:live-state",
   "mako:live-fin",
   "mako:live-capture",

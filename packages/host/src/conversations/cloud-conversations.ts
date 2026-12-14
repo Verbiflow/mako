@@ -1,4 +1,6 @@
 import { HostCallInputs } from "../contracts/host-call-inputs.js"
+import { prepareFiles, type UploadCall } from "./prompt-files.js"
+import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { remotePromptArgs } from "./remote-prompt.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
@@ -21,7 +23,7 @@ import { hostClient, hostHistoryPaging, withHostClient } from "../base/host-clie
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
-import { OwnerUnavailableError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, OwnerUnavailableError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
 import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import type { WaitingMessage } from "@mako/protocol/waiting"
@@ -625,7 +627,8 @@ export class CloudConversations {
       return { handled: true, value: encodeRuntimeValue(this.controlPreviews.preview(id)) }
     }
     if (channel === "mako:thread-move" || channel === "mako:thread-move-check") return this.#ownerMove(channel, args)
-    const id = conversationCallId(channel, args)
+    // Only this sender may open its staged paths. The preparation call itself never crosses the gateway.
+    const id = channel === "mako:prepare-prompt-files" ? this.#inputs.of(channel).parse(args)[0] : conversationCallId(channel, args)
     if (!id) return { handled: false }
     await this.start()
     const entry = await this.#current(id)
@@ -2015,8 +2018,19 @@ export class CloudConversations {
     if (how.ahead) calls.ahead = true
     if (how.passive) calls.passive = true
     if (how.refuseUnstarted) calls.refuseUnstarted = true
-    const outgoing = await remotePromptArgs(this.#inputs, channel, args, this.#options.staged)
-    const send = gatewayHostCalls(session, calls).call(channel, outgoing)
+    const gateway = gatewayHostCalls(session, calls)
+    const upload: UploadCall = (op, parts) => sendWithRepeats(op, gateway.call(op, parts), { ...how, threadId, log: CALL_LOG })
+    if (channel === "mako:prepare-prompt-files") {
+      const [, staged] = this.#inputs.of(channel).parse(args)
+      if (staged.length > 100 || staged.some(file => !file.path || file.upload || file.data !== undefined))
+        throw new AdmissionRefusedError("Attach up to 100 files from this device.")
+      const files: PromptAttachment[] = []
+      await prepareFiles(files, staged, 0, { staged: this.#options.staged, upload })
+      // Keep the sender's path just until remotePromptArgs replaces its chip.
+      return encodeRuntimeValue(files.map((file, index) => ({ ...file, path: staged[index]?.path })))
+    }
+    const outgoing = await remotePromptArgs(this.#inputs, channel, args, this.#options.staged, upload)
+    const send = gateway.call(channel, outgoing)
     // A call kept for the machine's next wake (a close) neither wakes it nor, answered by the cloud, says it's awake.
     const wakes = !deferredWhenAsleep.has(channel)
     const ended = wakes && !how.passive ? this.#calling(threadId) : undefined

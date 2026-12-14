@@ -3285,6 +3285,7 @@ export function installMockBridge() {
       if (!snapshot) throw new Error("Mock session is closed")
       return snapshot
     },
+    preparePromptFiles: async (_id, files) => files,
     livePrompt: async (
       id: string,
       requestId: string,

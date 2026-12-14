@@ -4108,7 +4108,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         resumesElsewhere: driver?.resume?.kind === "native" && driver.resume.elsewhere !== undefined,
       }
     },
-    invoke: async (channel, args) => void await methods.invoke(channel, args, "move"),
+    received: (conversation, request) => {
+      const snapshot = live.snapshot(conversation)
+      return !!snapshot && (snapshot.requests.some(row => row.id === request) ||
+        snapshot.control?.transfers.some(transfer => transfer.input.id === request) === true)
+    },
+    invoke: async (channel, args, client) => void await methods.invoke(channel, args, client ?? "move"),
     arrived: async (conversations) => cloudConversations?.arrived(conversations),
     name: async () => (await late.cloud?.deviceName?.()) ?? "this device",
   })
