@@ -86,7 +86,8 @@ try {
     const account = new FakeAccount()
     service.followColdCheckpoints((sha256, file) => account.read(sha256, file))
     let quietAt: number | undefined = Date.now() - 10 * DAY, open: string[] = [], fins = false
-    const settings = { days: 7, kept: [] as string[], finishedFins: true }
+    const kept: string[] = []
+    const settings = { days: 7, kept, finishedFins: true }
     let keepDuringUpload = false
     const cold = new ColdWorktrees({
       root: join(root, "worktrees"), worktrees: () => world.store.worktrees(), closedFinished: () => true,
