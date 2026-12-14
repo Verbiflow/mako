@@ -1589,7 +1589,7 @@ export class CloudMoves {
           if (waiting.some(group => group.prompts.some(prompt => prompt.attachments.length))) {
             const deviceId = await this.#account().deviceId()
             if (!deviceId) throw new Error(localWords("This Mac isn't signed in to Mako."))
-            prepared = await this.#prepareMessages(plan, waiting, deviceId, (await this.#destination(plan)).target)
+            prepared = await this.#prepareMessages(plan, waiting, deviceId, await this.#destination(plan))
             this.#checkPrepared(plan, prepared)
           }
           if (plan.group) {
@@ -1867,10 +1867,10 @@ export class CloudMoves {
       throw new Error("The waiting messages changed. Check the queue and move the Thread again.")
   }
 
-  async #prepareMessages(plan: Plan, waiting: Waiting, deviceId: string, target: Destination["target"]): Promise<PreparedMessages> {
+  async #prepareMessages(plan: Plan, waiting: Waiting, deviceId: string, destination: Destination): Promise<PreparedMessages> {
     // The handoff arrives with both the claim and the arrival. It only exists after release.
     const messages = await waitingOperations(waiting, (id, args) =>
-      moveOperation(plan, deviceId, target, "mako:live-prompt", args, `prompt\0${id}`), MOVE_INPUT_BYTES - 2 * MOVE_HANDOFF_BYTES, Boolean(plan.to))
+      moveOperation(plan, deviceId, destination.target, "mako:live-prompt", args, `prompt\0${id}`), MOVE_INPUT_BYTES - 2 * MOVE_HANDOFF_BYTES, Boolean(plan.to), destination.call)
     return { waiting, deviceId, ...messages }
   }
 
@@ -1941,7 +1941,7 @@ export class CloudMoves {
     if (waiting.length) {
       // On restart or a queued edit, build only from the journal that still owns these IDs.
       const messages = prepared?.deviceId === deviceId && isDeepStrictEqual(prepared.waiting, waiting)
-        ? prepared : await this.#prepareMessages(plan, waiting, deviceId, destination.target)
+        ? prepared : await this.#prepareMessages(plan, waiting, deviceId, destination)
       const size = Buffer.byteLength(JSON.stringify({ claim, operations: [] })) + operations.reduce((sum, operation) => sum + operationBytes(operation), messages.bytes) - 1
       if (size > MOVE_INPUT_BYTES) throw new Error(MOVE_SIZE_WORDS)
       operations.push(...messages.operations)
@@ -2031,7 +2031,7 @@ export class CloudMoves {
     for (const { conversationId } of plan.sessions) {
       for (const prompt of this.#options.live.waitingPrompts(conversationId)) {
         if (!waiting.has(prompt.id) && !sent.has(key(conversationId, prompt.id))) {
-          const args = await promptArgs(conversationId, prompt, { pausedHere: plan.queued }).catch(() => undefined)
+          const args = await promptArgs(conversationId, prompt, { pausedHere: plan.queued, upload: (channel, args) => this.#options.cloud.callThread(plan.cloudThread, channel, args) }).catch(() => undefined)
           if (!args) {
             joined.pending = { conversationId, id: prompt.id, outcome: "not-applied" }
             await this.#write(plan)

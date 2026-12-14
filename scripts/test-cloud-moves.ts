@@ -1184,7 +1184,7 @@ try {
     assert.ok(file?.path)
     if (failure === "missing") rmSync(file.path)
     if (failure === "changed") writeFileSync(file.path, "other")
-    if (failure === "oversized") truncateSync(file.path, 21 * 1024 * 1024)
+    if (failure === "oversized") truncateSync(file.path, 256 * 1024 * 1024 + 1)
     const prompt = { id: randomUUID(), text: "after", assets, attachments: [{ ...file, data: undefined }] }
     s.work.waiting.push(prompt)
     const turn = randomUUID()

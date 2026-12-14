@@ -269,6 +269,20 @@ const sharedInput5 = () =>
     z.object({ id: z.string(), conversation: z.string(), source: z.string() }),
   ])
 const sharedInput6 = () =>
+  z
+    .array(
+      z.object({
+        name: z.string(),
+        mimeType: z.string(),
+        size: z.number().optional(),
+        data: z.string().optional(),
+        path: z.string().optional(),
+        inlineImage: z.literal(true).optional(),
+        upload: z.string().optional(),
+      })
+    )
+    .optional()
+const sharedInput7 = () =>
   z.object({
     requestId: z.string(),
     expectedText: z.string(),
@@ -284,6 +298,8 @@ const sharedInput6 = () =>
               size: z.number().optional(),
               data: z.string().optional(),
               path: z.string().optional(),
+              inlineImage: z.literal(true).optional(),
+              upload: z.string().optional(),
             })
           )
           .optional(),
@@ -294,7 +310,7 @@ const sharedInput6 = () =>
       z.object({ kind: z.literal("at"), at: z.number() }),
     ]),
   })
-const sharedInput7 = () =>
+const sharedInput8 = () =>
   z
     .array(
       z.object({
@@ -324,7 +340,7 @@ const sharedInput7 = () =>
       })
     )
     .max(200)
-const sharedInput8 = () =>
+const sharedInput9 = () =>
   z.union([
     z.object({
       kind: z.literal("create"),
@@ -382,7 +398,7 @@ const sharedInput8 = () =>
     z.object({ kind: z.literal("remove"), entryId: z.string() }),
     z.object({ kind: z.literal("trust"), entryId: z.string() }),
   ])
-const sharedInput9 = () =>
+const sharedInput10 = () =>
   z.union([
     z.object({
       kind: z.literal("agent"),
@@ -680,6 +696,8 @@ const inputs = {
               size: z.number().optional(),
               data: z.string().optional(),
               path: z.string().optional(),
+              inlineImage: z.literal(true).optional(),
+              upload: z.string().optional(),
             })
           )
           .optional(),
@@ -2312,6 +2330,7 @@ const inputs = {
     z.tuple([
       z.union([z.literal("upstream"), z.literal("checkout")]).optional(),
     ]),
+  "mako:cancel-prompt-files": () => z.tuple([z.string()]),
   "mako:capabilities": () => z.tuple([]),
   "mako:change-usage": () => z.tuple([]),
   "mako:chat-folders": () => z.tuple([z.array(z.string())]),
@@ -3142,6 +3161,8 @@ const inputs = {
               size: z.number().optional(),
               data: z.string().optional(),
               path: z.string().optional(),
+              inlineImage: z.literal(true).optional(),
+              upload: z.string().optional(),
             })
           ),
           displayText: z.string().optional(),
@@ -3159,6 +3180,8 @@ const inputs = {
               size: z.number().optional(),
               data: z.string().optional(),
               path: z.string().optional(),
+              inlineImage: z.literal(true).optional(),
+              upload: z.string().optional(),
             })
           ),
           displayText: z.string().optional(),
@@ -3186,17 +3209,7 @@ const inputs = {
       z.string(),
       z.string(),
       z.string(),
-      z
-        .array(
-          z.object({
-            name: z.string(),
-            mimeType: z.string(),
-            size: z.number().optional(),
-            data: z.string().optional(),
-            path: z.string().optional(),
-          })
-        )
-        .optional(),
+      sharedInput6(),
       z
         .object({
           model: z.string().optional(),
@@ -3218,7 +3231,7 @@ const inputs = {
     ]),
   "mako:live-continue-with-history": () => z.tuple([z.string(), z.string()]),
   "mako:live-earlier": () => z.tuple([z.string()]),
-  "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput6()]),
+  "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput7()]),
   "mako:live-files-find": () =>
     z.tuple([z.string(), z.string(), z.number().optional()]),
   "mako:live-files-folders": () =>
@@ -3331,17 +3344,7 @@ const inputs = {
       z.string(),
       z.string(),
       z.string(),
-      z
-        .array(
-          z.object({
-            name: z.string(),
-            mimeType: z.string(),
-            size: z.number().optional(),
-            data: z.string().optional(),
-            path: z.string().optional(),
-          })
-        )
-        .optional(),
+      sharedInput6(),
       z
         .object({
           model: z.string().optional(),
@@ -3489,6 +3492,8 @@ const inputs = {
                 size: z.number().optional(),
                 data: z.string().optional(),
                 path: z.string().optional(),
+                inlineImage: z.literal(true).optional(),
+                upload: z.string().optional(),
               })
             ),
             grants: z.array(z.string()).optional(),
@@ -3876,6 +3881,8 @@ const inputs = {
             size: z.number().optional(),
             data: z.string().optional(),
             path: z.string().optional(),
+            inlineImage: z.literal(true).optional(),
+            upload: z.string().optional(),
           })
         ),
         displayText: z.string().optional(),
@@ -3897,6 +3904,8 @@ const inputs = {
             size: z.number().optional(),
             data: z.string().optional(),
             path: z.string().optional(),
+            inlineImage: z.literal(true).optional(),
+            upload: z.string().optional(),
           })
         ),
         recoveryOf: z.string().optional(),
@@ -3942,7 +3951,7 @@ const inputs = {
       z.string(),
       z.object({ context: z.number().optional() }).optional(),
     ]),
-  "mako:live-turn-media": () => z.tuple([z.string(), sharedInput7()]),
+  "mako:live-turn-media": () => z.tuple([z.string(), sharedInput8()]),
   "mako:live-turn-undo": () =>
     z.tuple([
       z.string(),
@@ -4525,7 +4534,7 @@ const inputs = {
         ]),
         cwd: z.string(),
       }),
-      sharedInput8(),
+      sharedInput9(),
       z.union([z.null(), z.string()]),
     ]),
   "mako:native-authoring-catalog": () => z.tuple([]),
@@ -4540,7 +4549,7 @@ const inputs = {
         ]),
         cwd: z.string(),
       }),
-      sharedInput8(),
+      sharedInput9(),
     ]),
   "mako:native-authoring-view": () =>
     z.tuple([
@@ -4555,7 +4564,7 @@ const inputs = {
       }),
     ]),
   "mako:native-dismiss": () => z.tuple([z.string()]),
-  "mako:native-edit-queued": () => z.tuple([sharedInput6()]),
+  "mako:native-edit-queued": () => z.tuple([sharedInput7()]),
   "mako:native-receipt": () => z.tuple([z.string()]),
   "mako:native-requests": () => z.tuple([]),
   "mako:native-routing": () => z.tuple([]),
@@ -4572,6 +4581,8 @@ const inputs = {
             size: z.number().optional(),
             data: z.string().optional(),
             path: z.string().optional(),
+            inlineImage: z.literal(true).optional(),
+            upload: z.string().optional(),
           })
         ),
         tuning: z
@@ -4652,6 +4663,22 @@ const inputs = {
   "mako:preference-set": () => z.tuple([z.string(), z.json()]),
   "mako:preferences": () => z.tuple([]),
   "mako:preferences-file": () => z.tuple([]),
+  "mako:prepare-prompt-files": () =>
+    z.tuple([
+      z.string(),
+      z.array(
+        z.object({
+          name: z.string(),
+          mimeType: z.string(),
+          size: z.number().optional(),
+          data: z.string().optional(),
+          path: z.string().optional(),
+          inlineImage: z.literal(true).optional(),
+          upload: z.string().optional(),
+        })
+      ),
+      z.string(),
+    ]),
   "mako:project-app-setup": () => z.tuple([z.string()]),
   "mako:project-board": () =>
     z.tuple([
@@ -4710,6 +4737,24 @@ const inputs = {
       z.union([z.literal("followUp"), z.literal("steer")]).optional(),
       z.array(z.object({ mimeType: z.string(), data: z.string() })).optional(),
     ]),
+  "mako:prompt-upload": () =>
+    z.tuple([
+      z.union([
+        z.object({
+          kind: z.literal("plan"),
+          digest: z.string(),
+          size: z.number(),
+          hashes: z.array(z.string()),
+        }),
+        z.object({
+          kind: z.literal("part"),
+          digest: z.string(),
+          offset: z.number(),
+          data: z.string(),
+        }),
+        z.object({ kind: z.literal("finish"), digest: z.string() }),
+      ]),
+    ]),
   "mako:provider-connection-action": () =>
     z.tuple([
       z.string(),
@@ -4752,7 +4797,7 @@ const inputs = {
   "mako:rerun-checks": () => z.tuple([]),
   "mako:resolve-file-references": () =>
     z.tuple([sharedInput2(), z.array(z.string().min(1).max(4_096)).max(400)]),
-  "mako:resolve-turn-media": () => z.tuple([sharedInput7()]),
+  "mako:resolve-turn-media": () => z.tuple([sharedInput8()]),
   "mako:restart-client": () => z.tuple([]),
   "mako:restore-version": () => z.tuple([z.string(), z.number()]),
   "mako:reveal": () => z.tuple([z.string(), z.literal("folder").optional()]),
@@ -4911,7 +4956,7 @@ const inputs = {
     ]),
   "mako:simulators-act": () =>
     z.tuple([
-      sharedInput9(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -4972,10 +5017,10 @@ const inputs = {
         ]),
       }),
     ]),
-  "mako:simulators-list": () => z.tuple([sharedInput9()]),
+  "mako:simulators-list": () => z.tuple([sharedInput10()]),
   "mako:simulators-open": () =>
     z.tuple([
-      sharedInput9(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -4984,7 +5029,7 @@ const inputs = {
     ]),
   "mako:simulators-read": () =>
     z.tuple([
-      sharedInput9(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -4998,7 +5043,7 @@ const inputs = {
     ]),
   "mako:simulators-record": () =>
     z.tuple([
-      sharedInput9(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5007,12 +5052,12 @@ const inputs = {
     ]),
   "mako:simulators-release": () =>
     z.tuple([
-      sharedInput9(),
+      sharedInput10(),
       z.object({ simulator: z.string(), host: z.string() }),
     ]),
   "mako:simulators-shot": () =>
     z.tuple([
-      sharedInput9(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5021,7 +5066,7 @@ const inputs = {
     ]),
   "mako:simulators-watch": () =>
     z.tuple([
-      sharedInput9(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5766,6 +5811,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:browser-control-status", "control"],
   ["mako:browser-extension-setup", "control"],
   ["mako:build-update", "application"],
+  ["mako:cancel-prompt-files", "conversations"],
   ["mako:capabilities", "workspaces"],
   ["mako:change-usage", "attribution"],
   ["mako:chat-folders", "threads"],
@@ -6116,6 +6162,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:preference-set", "harnesses"],
   ["mako:preferences", "harnesses"],
   ["mako:preferences-file", "harnesses"],
+  ["mako:prepare-prompt-files", "conversations"],
   ["mako:project-app-setup", "workspaces"],
   ["mako:project-board", "git"],
   ["mako:project-clone", "workspaces"],
@@ -6129,6 +6176,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-variables-remove", "workspaces"],
   ["mako:project-variables-write", "workspaces"],
   ["mako:prompt", "workspaces"],
+  ["mako:prompt-upload", "conversations"],
   ["mako:provider-connection-action", "harnesses"],
   ["mako:provider-connections", "harnesses"],
   ["mako:provider-residency", "conversations"],

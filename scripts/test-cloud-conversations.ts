@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, connect, type AddressInfo, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -29,7 +29,13 @@ import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-
 import { Git } from "@mako/git"
 import type { PlaceCheckout } from "@mako/host/contracts/place-checkout"
 import { CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
-import { CloudRecoveryError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { readMessage, writeMessage } from "@mako/sessions/context-wire"
+import { stageBytes } from "@mako/host/workspaces/staging"
+import { localStageRead, openStaged } from "@mako/host/base/staged-attachments"
+import { LiveAssets } from "@mako/host/conversations/live-assets"
+import { bindAttachments } from "@mako/host/conversations/prompt-chips"
+import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
+import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { CLOUD_REPEAT_MS, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { SyncRecorder } from "@mako/host/contracts/sync-readings"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
@@ -122,6 +128,7 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
   const runtimeId = "m-0123456789abcdef.g1"
   const threads = new RuntimeThreads()
   const calls: Array<{ channel: string; args: unknown[] }> = []
+  const uploads = new LiveAssets(join(scratch, randomUUID(), "assets"))
   /** By fork: the Session the machine's store put it in. */
   const forkSessions = new Map<string, string>()
   /** Set to make the machine's store file the next forks into this Session, as one was seen to (its parent's). */
@@ -132,8 +139,12 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
     runtimeId,
     build: "test",
     threads,
-    invoke: async (channel, args) => {
+    invoke: async (channel, args, client) => {
       calls.push({ channel, args })
+      if (channel === "mako:prompt-upload" && client) {
+        const [input] = new HostCallInputs().of(channel).parse(args)
+        return withHostClient(client, async () => JSON.stringify(await uploads.upload(input)))
+      }
       if (channel === "mako:boot") {
         if (folder.unmade) throw new Error(folderUnmade(folder.unmade))
         return JSON.stringify({ activeTabId: "tab-1", tabs: [{ id: "tab-1", session: { meta: { cwd: CLONE } } }] })
@@ -206,7 +217,7 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
     const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, updates: [], sessionChanges: { status }, ...more } } as never)
     return threads.emit(threadId, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)))
   }
-  return { account, calls, created, asked, machineState, bases, batch, network, served, wake, app, forkSessions, filing, gateway, folder }
+  return { account, calls, uploads, created, asked, machineState, bases, batch, network, served, wake, app, forkSessions, filing, gateway, folder }
 }
 
 /**
@@ -411,6 +422,161 @@ test("another device's conversation keeps where it runs through its live batches
 const DeviceStartSchema = z.tuple([z.string(), z.string(), z.object({ conversationId: z.string() }).loose()])
 const StartedThereSchema = z.object({ session: z.object({ id: z.string(), cwd: z.string() }).loose(), elsewhere: z.string(), elsewhereKind: z.string() }).loose()
 const SentStartSchema = z.tuple([z.string(), z.string(), z.record(z.string(), z.unknown())])
+
+test("remote prompts carry staged bytes to either owner and leave local paths on the sender", async () => {
+  const machine = await cloudMachine()
+  const staged = join(scratch, "sender", "attachments")
+  const assets = new LiveAssets(join(scratch, "receiver", "assets"))
+  const device = randomUUID()
+  const id = randomUUID()
+  const cloud = randomUUID()
+  const inputs = new HostCallInputs()
+  let fault: Error | undefined
+  const parts: number[] = []
+  let onStored: (() => Promise<void>) | undefined
+  let calls = 0
+  const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${device}`, build: "test",
+    invoke: async (channel, args, client) => {
+      assert.ok(!JSON.stringify(args).includes(staged))
+      if (channel === "mako:prompt-upload" && client) {
+        const [input] = inputs.of(channel).parse(args)
+        const result = await withHostClient(client, () => assets.upload(input))
+        if (input.kind === "part") {
+          parts.push(input.offset)
+          await onStored?.()
+        }
+        return JSON.stringify(result)
+      }
+      if (channel === "mako:place-checkout") return JSON.stringify({ folder: CLONE })
+      if (channel === "mako:live-start") return JSON.stringify({ session: { id, harness: "codex", cwd: CLONE, status: "ready" }, revision: 1, createdAt: 1, requests: [] })
+      assert.equal(channel, "mako:live-prompt")
+      calls++
+      if (fault) throw fault
+      const [, key, text, files] = inputs.of("mako:live-prompt").parse(args)
+      assert.ok(files && files.every(file => file.path === undefined))
+      assert.ok(client && client.startsWith("gateway:"))
+      return withHostClient(client, async () => {
+        await assets.hold(key, files)
+        const request = { text, attachments: assets.retainPrompt(files, key) }
+        if (files.length > 1) {
+          await checkReceived(request.attachments)
+          return JSON.stringify({ id: key })
+        }
+        bindAttachments(request)
+        const path = request.attachments[0]!.path!
+        assert.equal(readMessage(request.text).items[0]?.attrs.path, path)
+        assert.equal(readMessage(request.text).items[0]?.body, `Saved at ${path}`)
+        assert.equal((await readFile(path)).toString("base64"), data)
+        return JSON.stringify({ id: key })
+      })
+    },
+  })
+  after(() => runtime.close())
+  machine.account.sessionListings = async () => ({ sessions: [], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: device, name: "Studio", kind: "desktop" }], current: (await machine.account.deviceId())! })
+  const { router } = conversations(machine.account, join(scratch, "remote-prompt.json"), undefined, undefined, undefined,
+    { staged, folderRemote: async () => REPOSITORY.url })
+  const data = Buffer.from("small synthetic image").toString("base64")
+  const name = "Pasted image 08:34 AM.png"
+  const fresh = await stageBytes(staged, name, data)
+  assert.ok(!fresh.name.includes(":"))
+  const path = join(staged, `abc-123-${name}`)
+  await writeFile(path, data, "base64")
+  const file = { path, size: fresh.size, name, mimeType: "image/png" }
+  const text = writeMessage({ body: "Inspect", items: [{ n: 1, kind: "file", attrs: { path, name }, body: `Saved at ${path}` }] })
+  const initialRequest = { id: randomUUID(), text, attachments: [file] }
+  await router.route("mako:live-start", ["codex", CLONE, { conversationId: cloud, cloud: { repository: REPOSITORY }, initialRequest }])
+  await router.route("mako:live-start", ["codex", CLONE, { conversationId: id, device }])
+  await router.route("mako:live-continue", [cloud, "binding", randomUUID(), text, [file]])
+  await router.route("mako:live-action", [cloud, { kind: "steer", id: randomUUID(), requestId: initialRequest.id, text, attachments: [file] }])
+  for (const call of machine.calls.filter(call => call.channel.startsWith("mako:live-"))) {
+    assert.ok(!JSON.stringify(call.args).includes(staged))
+    assert.ok(JSON.stringify(call.args).includes(data), call.channel)
+  }
+  assert.equal(initialRequest.attachments[0]!.path, path, "the caller keeps the durable reference")
+  assert.equal(localStageRead(staged, "mako:read-live-file", [id, path]), path)
+  assert.equal(localStageRead(staged, "mako:read-file", [path]), path)
+  const held = await openStaged(staged, path)
+  try { assert.equal(await held.readFile("base64"), data) } finally { await held.close() }
+  const send = (source = file) => router.route("mako:live-prompt", [id, randomUUID(), source === file ? text : "Inspect", [source]])
+  await send()
+  await withHostClient("gateway:desktop:another", async () => {
+    assert.equal(localStageRead(staged, "mako:read-file", [path]), undefined)
+    await assert.rejects(send(), AdmissionRefusedError)
+  })
+  const outside = join(scratch, "abc-123-private")
+  await writeFile(outside, data, "base64")
+  const linked = join(staged, "abc-123-link")
+  const hard = join(staged, "abc-123-hard")
+  await symlink(outside, linked)
+  await link(outside, hard)
+  for (const bad of [outside, linked, hard, join(staged, "abc-123-missing"), join(staged, "abc-123-any:stream")])
+    await assert.rejects(send({ ...file, path: bad }), AdmissionRefusedError)
+  await assert.rejects(send({ ...file, size: 1 }), AdmissionRefusedError)
+  await assert.rejects(router.route("mako:live-prompt", [id, randomUUID(), "界".repeat(240_000), [file]]), /too large/)
+  assert.equal(calls, 1, "no rejected source reached the owner")
+  fault = new AdmissionRefusedError("Refused")
+  await assert.rejects(send(), AdmissionRefusedError)
+  fault = new Error("Refused")
+  await assert.rejects(send(), error => error instanceof RuntimeDisconnectedError && error.unconfirmed)
+  assert.equal(calls, 3, "an unknown outcome isn't retried")
+  fault = undefined
+  const pair = []
+  for (const value of [7, 8]) {
+    const stagedFile = await stageBytes(staged, "chunk.png", Buffer.alloc(360_000, value).toString("base64"))
+    pair.push({ ...stagedFile, mimeType: "image/png" })
+  }
+  async function checkReceived(files: readonly { path?: string; data?: string }[]) {
+    assert.equal(files.length, 2)
+    for (const [index, received] of files.entries()) {
+      assert.ok(received.path && !received.data)
+      assert.deepEqual(await readFile(received.path), Buffer.alloc(360_000, 7 + index))
+    }
+  }
+  for (const conversation of [id, cloud]) {
+    const result = await router.route("mako:prepare-prompt-files", [conversation, pair, randomUUID()])
+    assert.ok(result.handled)
+    const prepared = decodeRuntimeValue(result.value)
+    assert.ok(JSON.stringify(prepared).includes(staged), "local chip paths stay local until the final call")
+    await router.route("mako:live-prompt", [conversation, randomUUID(), "Both", prepared])
+  }
+  assert.equal(calls, 4)
+  const attempt = randomUUID()
+  const same = await Promise.all([1, 2].map(async () => ({
+    ...await stageBytes(staged, "same.bin", Buffer.alloc(800_000, 31).toString("base64")),
+    mimeType: "application/octet-stream",
+  })))
+  parts.length = 0
+  // Abort after the first range lands. The other request resumes it even when the first reply was lost.
+  const stored = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  onStored = async () => {
+    stored.resolve()
+    await release.promise
+  }
+  const first = router.route("mako:prepare-prompt-files", [id, [same[0]], attempt])
+  await Promise.race([stored.promise, first.then(() => assert.fail("Expected a staged part"))])
+  onStored = undefined
+  const unrelated = await router.route("mako:prepare-prompt-files", [id, pair, randomUUID()])
+  assert.ok(unrelated.handled, "a held acknowledgement cannot block unrelated files")
+  const other = router.route("mako:prepare-prompt-files", [id, [same[1]], randomUUID()])
+  const stopped = assert.rejects(first, AdmissionRefusedError)
+  await router.route("mako:cancel-prompt-files", [attempt])
+  release.resolve()
+  await stopped
+  assert.ok((await other).handled)
+  assert.equal(parts.length, 3)
+  assert.equal(new Set(parts).size, 3, "no verified offset went over the gateway twice")
+  assert.equal(calls, 4, "transferring bytes did not admit a message")
+  const call = machine.calls.findLast(item => item.channel === "mako:live-prompt")
+  const [, key, , uploaded] = inputs.of("mako:live-prompt").parse(call?.args)
+  assert.ok(uploaded && uploaded.every(file => file.upload))
+  await withHostClient(`gateway:desktop:${await machine.account.deviceId()}`, async () => {
+    await machine.uploads.hold(key, uploaded)
+    await checkReceived(machine.uploads.retainPrompt(uploaded, key))
+  })
+})
 
 test("a new Thread started here on another device starts in that device's checkout of the folder's remote, and is followed as that device's from its first batch", async () => {
   const machine = await cloudMachine()
@@ -2566,6 +2732,9 @@ test("another Mac's conversation while that Mac is off reads from the copy it ke
   assert.deepEqual(waited, [["wait", listed.session, requestId, { conversation, text: "Merge it once CI is green" }]], "kept by the account, for the Session, by the conversation the list named")
   assert.ok(events.filter((event) => event.type === "live-listed").length > listedBeforeWait, "windows read it again")
   await assert.rejects(router.route("mako:live-prompt", [conversation, randomUUID(), "look", [{ name: "shot.png", mimeType: "image/png", data: "AA==" }], undefined]), /A message with files can't wait for it/)
+  await assert.rejects(router.route("mako:live-edit-queued", [conversation, {
+    requestId, expectedText: "Merge it once CI is green", change: { kind: "edit", text: "Look", attachments: [{ name: "shot.png", mimeType: "image/png", path: "local" }] },
+  }]), /A message with files can't wait for it/)
   // The account's stream says it waits: the copy's snapshot has it queued. Then it's edited and taken back on the account's.
   tell?.({ seq: 2, event: { type: "messages-waiting", session: listed.session, messages: held } })
   const queued = await router.route("mako:live-snapshot", [conversation])

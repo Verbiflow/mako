@@ -1,3 +1,4 @@
+import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
@@ -1260,6 +1261,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return rewound
   })
   methods.handle("mako:live-rewind-recover", () => live.recoverRewinds())
+  // Only the remote router starts transfers. Local messages keep the staged paths they already have.
+  const localFiles: (id: string, files: PromptAttachment[], attempt: string) => PromptAttachment[] = (_id, files) => files
+  const nothingUploading: (attempt: string) => void = () => undefined
+  methods.handle("mako:prepare-prompt-files", localFiles)
+  methods.handle("mako:cancel-prompt-files", nothingUploading)
+  methods.handle("mako:prompt-upload", (input: PromptUpload) => live.uploadPrompt(input))
   methods.handle("mako:live-prompt-versions", (id: string) => live.promptVersions(id))
   methods.handle("mako:unopened-conversations", () => live.unopened())
   methods.handle("mako:live-action", async (id: string, input: LiveActionInput) => {
@@ -1286,15 +1293,21 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   methods.handle("mako:live-capture", (id: string, path: string) => live.capture(id, path))
   methods.handle("mako:live-transfer", async (id: string, input: TransferInput) => {
-    const transferred = await conversations.continueOn(id, { kind: "words", input: TransferInputSchema.parse(input) })
-    if (!transferred) throw new Error("This conversation is no longer available")
-    return transferred
+    const parsed = TransferInputSchema.parse(input)
+    await live.holdAttachments(parsed.id, parsed.attachments)
+    try {
+      const transferred = await conversations.continueOn(id, { kind: "words", input: parsed })
+      if (!transferred) throw new Error("This conversation is no longer available")
+      return transferred
+    } finally {
+      live.releaseAttachments(parsed.id)
+    }
   })
   methods.handle("mako:live-edit-queued", async (id: string, input: QueuedPromptEdit) => {
     if (input.change.kind !== "edit" || !input.change.attachments?.length) return live.editQueued(id, input)
     // An edit can attach a new file. Keep its bytes under their hash just as a newly admitted prompt does.
     const key = randomUUID()
-    await live.holdAttachments(key, input.change.attachments)
+    await live.holdEditAttachments(id, input.requestId, key, input.change.attachments)
     try {
       return live.editQueued(id, input, key)
     } finally {
@@ -1314,7 +1327,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const dataDir = environments ? () => environments.fileDataDir({ conversationId: id, cwd: session.cwd }) : undefined
     // Another device reads through the gateway: only the Thread's folders, never a path anywhere on this Mac.
     const kept = deps.keptMedia
-    return files.read(session.cwd, path, dataDir, purpose, hostClient().startsWith(GATEWAY_CLIENT), kept && ((real) => kept(id, real)))
+    return files.read(session.cwd, path, dataDir, purpose, hostClient().startsWith(GATEWAY_CLIENT), async real =>
+      live.keptPrompt(id, real) ?? Boolean(await kept?.(id, real)))
   })
   /** A conversation's folder, browsed from wherever its window is: another device's Files view. */
   const folderIndex = (id: string) => {

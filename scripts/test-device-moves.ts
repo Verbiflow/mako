@@ -9,6 +9,9 @@ import { join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
+import { withHostClient } from "@mako/host/base/host-client"
+import { LiveAssets } from "@mako/host/conversations/live-assets"
+import type { WaitingPrompt } from "@mako/host/conversations/move-messages"
 import { CloudMoves, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { deviceCallArgs } from "@mako/host/conversations/place-link"
@@ -80,6 +83,9 @@ type Device = {
   failNative?: string
   loseConfirm?: string
   pauses?: string[]
+  waiting?: WaitingPrompt
+  assets: LiveAssets
+  received?: string
   /**
    * The newest Codex that wrote what arrives here, when this device's own build is older and outside the span its Mako
    * measured: the records arrive kept, not written into Codex's store (`receiveRecords`' `keepOutdated`).
@@ -130,7 +136,7 @@ const device = (name: string): Device => {
     }
   }(join(root, `${name}.sqlite`), { now, realPath: (path) => path })
   const made: Omit<Device, "arrivals" | "restart"> = {
-    id, name, store, took: [], invoked: [], opened: [], followed: [], installed: new Set(["codex"]), signedOut: new Set(), moves: 2, sessions: new Map(),
+    id, name, store, assets: new LiveAssets(join(root, name, "assets")), took: [], invoked: [], opened: [], followed: [], installed: new Set(["codex"]), signedOut: new Set(), moves: 2, sessions: new Map(),
     checkouts: new PlacedCheckouts({ git, projects: join(root, name, "projects"), known: () => [] }),
   }
   const restart = () => new DeviceArrivals({
@@ -178,7 +184,20 @@ const device = (name: string): Device => {
     projectCheckout: (project, members) => made.checkouts.findProject(project, members.map((member) => ({ path: member.path, remote: localRemote(member.remote) }))),
     arrivalFolder: (_repoRoot, folder) => join(root, name, "worktrees", folder),
     harness: async (harness) => ({ label: harness === "codex" ? "Codex" : harness, installed: made.installed.has(harness), ready: made.installed.has(harness) && !made.signedOut.has(harness), resumesElsewhere: true }),
-    invoke: async (channel, args) => void made.invoked.push({ channel, args }),
+    received: (_conversation, request) => made.received === request,
+    invoke: async (channel, args, client) => {
+      made.invoked.push({ channel, args })
+      if (channel !== "mako:live-prompt") return
+      const [, key, , files] = hostCallSchema(channel).parse(args)
+      assert.ok(client && files?.[0]?.upload)
+      await withHostClient(client, async () => {
+        await made.assets.hold(key, files)
+        const [saved] = made.assets.retainPrompt(files, key)
+        assert.deepEqual(readFileSync(saved!.path!), Buffer.alloc(600_000, 42))
+        made.received = key
+      })
+      throw new Error("Lost answer after admission")
+    },
     arrived: async () => made.onArrived?.(),
     name: async () => name,
     now,
@@ -217,9 +236,14 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
       target.staging = false
     }
   }
+  if (channel === "mako:prompt-upload") {
+    const [command] = hostCallSchema(channel).parse(sent)
+    return withHostClient("gateway:desktop:sender", async () => AnswerSchema.parse(await target.assets.upload(command)))
+  }
   if (channel === "mako:move-hand-over") {
     target.handed = DeviceHandOverInputSchema.parse(hostCallSchema(channel).parse(sent)[0])
-    return AnswerSchema.parse(await target.arrivals.handOver(target.handed))
+    const input = target.handed
+    return withHostClient("gateway:desktop:sender", async () => AnswerSchema.parse(await target.arrivals.handOver(input)))
   }
   const answer = channel === "mako:agents-capabilities" ? { orchestration: { version: 1 }, slots: { used: 0, of: 4 }, harnesses: [...target.installed], ...target.moves && { moves: target.moves } }
     : channel === "mako:place-harnesses" ? { harnesses: ["codex", "claude"].map((harness) => ({ harness, installed: target.installed.has(harness), installable: !target.installed.has(harness), installing: false, ready: target.installed.has(harness) && !target.signedOut.has(harness), models: [], accounts: [] })) }
@@ -310,7 +334,7 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
         return { requestId: randomUUID(), stopped: [] }
       },
       continueTurn: () => undefined,
-      waitingPrompts: () => [],
+      waitingPrompts: () => from.waiting ? [from.waiting] : [],
       carried: () => undefined,
     },
     remembered: () => ({ modeId: "access:full" }),
@@ -665,6 +689,12 @@ try {
     // from the journal and the store as a new host would, without another claim, Git read or session open.
     const id = move()
     const stopped = Promise.withResolvers<void>()
+    const staged = join(root, "waiting.bin")
+    writeFileSync(staged, Buffer.alloc(600_000, 42))
+    const source = [{ path: staged, size: 600_000, name: "waiting.bin", mimeType: "application/octet-stream" }]
+    const request = randomUUID()
+    await mac.assets.hold(request, source)
+    mac.waiting = { id: request, text: "inspect", assets: mac.assets, attachments: mac.assets.retainPrompt(source, request) }
     laptop.failOpen = true
     laptop.onArrived = () => {
       stopped.resolve()
@@ -691,7 +721,11 @@ try {
     await laptop.restart().resume()
     assert.equal(reads, 0)
     assert.equal(laptop.opened.length, 1)
-    assert.deepEqual(laptop.invoked.map((call) => call.channel), ["mako:live-start"])
+    assert.deepEqual(laptop.invoked.map((call) => call.channel), ["mako:live-start", "mako:live-prompt"])
+    assert.equal(laptop.received, request, "after restart the uploaded file is still bound to the sender")
+    assert.ok(laptop.handed)
+    assert.equal((await restarted.handOver(laptop.handed)).phase, "done")
+    mac.waiting = undefined
     assert.deepEqual(laptop.store.worktrees(), rows)
   }
   // A project folder of several repositories: each repository's worktree moves at its place inside the project's, into

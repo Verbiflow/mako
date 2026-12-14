@@ -14,7 +14,11 @@ const KEYCHAINS = `${sep}Library${sep}Keychains${sep}`
 export interface ConfinedFile {
   handle: FileHandle
   real: string
+  bytes?: Buffer
 }
+
+/** An asset can require its hash to match before the verified bytes are used for the preview. */
+export type KeptFile = (real: string) => Promise<boolean | ((handle: FileHandle) => Promise<Buffer | undefined>)>
 
 /**
  * The roots another device may read under, each resolved: those at or above the home folder are dropped (a Thread
@@ -44,12 +48,13 @@ export function secretPath(real: string): boolean {
  * descriptor is then held to the path re-resolved (the same device and inode), so a link swapped in between reads
  * nothing: Node has no `F_GETPATH`, and this is what it gives in its place. Every read goes through the descriptor.
  */
-export async function openConfined(path: string, roots: readonly string[], kept?: (real: string) => Promise<boolean>): Promise<ConfinedFile | undefined> {
+export async function openConfined(path: string, roots: readonly string[], kept?: KeptFile): Promise<ConfinedFile | undefined> {
   const real = await realpath(path).catch(() => undefined)
   if (!real || secretPath(real)) return undefined
   // Outside the roots, only a copy Mako kept of a file the conversation's own records name (`ConversationMedia.kept`).
-  if (!roots.some((root) => real === root || real.startsWith(root + sep)) && !(await kept?.(real))) return undefined
-  const handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined)
+  const allowed = roots.some((root) => real === root || real.startsWith(root + sep)) || await kept?.(real)
+  if (!allowed) return undefined
+  const handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined)
   if (!handle) return undefined
   try {
     const opened = await handle.stat()
@@ -59,7 +64,11 @@ export async function openConfined(path: string, roots: readonly string[], kept?
       await handle.close()
       return undefined
     }
-    return { handle, real }
+    if (allowed === true) return { handle, real }
+    const bytes = await allowed(handle)
+    if (bytes) return { handle, real, bytes }
+    await handle.close()
+    return undefined
   } catch {
     await handle.close()
     return undefined
