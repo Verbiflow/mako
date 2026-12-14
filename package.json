@@ -775,6 +775,7 @@
       ]
     },
     "win": {
+      "icon": "dist/icons/app-icon.png",
       "target": [
         "nsis"
       ],

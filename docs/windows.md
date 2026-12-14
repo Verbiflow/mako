@@ -75,6 +75,17 @@ output through exit and checks that only the originating Thread can stop a runni
 data exercises the Codex file store. The fixture supplies a device list and bypasses the account link
 and trust exchange. It cannot establish real sign-in, cross-device consent or handoff performance.
 
+## The taskbar
+
+Each desk window gets the same fin that the installer embeds in `Mako.exe` from
+`dist/icons/app-icon.png`. The process, the packaged windows and the Start menu
+shortcut share `dev.mako.app` so Windows can group them. A pin uses icon zero
+from the executable and opens Mako without a sign-in switch or a previous link.
+
+To check on Windows, open a second window, check the group icon with and without
+a badge, then pin, close and reopen Mako. Also check an existing pin after an
+upgrade and the first window brought forward after sign-in.
+
 ## Starting at sign-in
 
 The installed desktop registers `Mako.exe --at-login` on an ordinary launch if the executable has no login
