@@ -13,12 +13,6 @@ ids or branch on all known providers. Provider-specific wire syntax and paths
 belong under that provider's directory. A new provider adds one module to
 `packages/host/src/harnesses/harness-host.ts`; it does not add switches to shared consumers.
 
-OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
-`nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
-still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that
-list when the turn runs. An explicit reasoning level still goes through `HarnessProfiles.resolveLaunch`
-for validation against the catalog, and a headless run still reads the defaults it needs.
-
 Every harness's launch, and so every command its agent runs, starts from the person's login shell's `PATH`
 (`base/login-path.ts`, `HarnessAccounts.launchOnLoginPath`). An app opened from the Finder has launchd's `PATH`, and
 agy, OpenCode and Claude Code ran their agents' commands on it: no Homebrew, no `~/.local/bin`, no nvm, and a model
