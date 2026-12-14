@@ -169,8 +169,11 @@ with no vault (a Mac) refuses to copy and points at `d.run` on the device
 AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
 `MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
 and never asks the device. A listed role awaiting refresh also prevents copying.
-If the host cannot read the role list, a requested copy warns that role status is
-unknown. A confirmed absence points to Settings › Integrations.
+When the machine has a cloud access folder, the host requires a valid list
+without an AWS target before asking for a profile. A missing, unreadable or
+invalid file stops the request before it reaches the device. An empty list
+allows the copy. On a machine with no cloud access folder configured, an
+explicit copy still warns that Mako could not confirm the role.
 
 A static AWS profile uses the requested lifetime. When AWS supplies an expiration,
 the earlier of that time and the requested deadline wins, even for the last few

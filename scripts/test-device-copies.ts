@@ -135,13 +135,35 @@ try {
   mkdirSync(cloudAccess)
   process.env.MAKO_CLOUD_ACCESS = cloudAccess
   const roleArn = "arn:aws:iam::123456789012:role/mako-acme-web"
-  writeFileSync(join(cloudAccess, "access.json"), JSON.stringify({ checkedAt: new Date().toISOString(), targets: [{ kind: "gcp", provider: "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/mako/providers/mako" }, { kind: "aws", roleArn, region: "us-west-2", expiresAt: new Date(Date.now() + 900_000).toISOString() }] }))
+  const accessFile = join(cloudAccess, "access.json")
+  const beforeRoles = calls
+  const checkedAt = new Date().toISOString()
+  // A configured but missing file, invalid JSON or an invalid list must never become a request to the device.
+  const refused = () => assert.rejects(onMac({ action: "credential", aws: "work" }), (error: Error) =>
+    error.message === "Mako couldn't confirm this Thread's AWS role. Check cloud access before trying again. Nothing was copied.")
+  await refused()
+  mkdirSync(accessFile)
+  await refused()
+  rmSync(accessFile, { recursive: true })
+  for (const invalid of [
+    FAKE.awsSecret,
+    JSON.stringify({ checkedAt, targets: FAKE.awsSecret }),
+    JSON.stringify({ checkedAt: "invalid", targets: [] }),
+    JSON.stringify({ checkedAt, targets: [{ kind: "AWS" }] }),
+    JSON.stringify({ checkedAt, targets: [{ kind: "aws", roleArn: FAKE.awsSecret }] }),
+    JSON.stringify({ checkedAt, targets: [{ kind: "aws", roleArn, expiresAt: "invalid" }] }),
+  ]) {
+    writeFileSync(accessFile, invalid)
+    await refused()
+  }
+  writeFileSync(accessFile, JSON.stringify({ checkedAt, targets: [{ kind: "gcp", provider: "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/mako/providers/mako" }, { kind: "aws", roleArn, region: "us-west-2", expiresAt: new Date(Date.now() + 900_000).toISOString() }] }))
   await assert.rejects(onMac({ action: "credential", aws: "work" }), (error: Error) => error.message === `This Thread already reaches AWS as ${roleArn} through the account's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`)
-  writeFileSync(join(cloudAccess, "access.json"), JSON.stringify({ checkedAt: new Date().toISOString(), targets: [{ kind: "aws", roleArn, expiresAt: new Date(0).toISOString() }] }))
-  await assert.rejects(onMac({ action: "credential", aws: "work" }), /couldn't confirm its current access/)
+  writeFileSync(accessFile, JSON.stringify({ checkedAt, targets: [{ kind: "aws", roleArn, expiresAt: new Date(0).toISOString() }] }))
+  await refused()
+  assert.equal(calls, beforeRoles, "no source request for uncertain metadata or a listed role")
   assert.equal((await access.recent(50)).some((entry) => entry.action === "secret-credential"), false, "the Mac was never asked")
   assert.deepEqual(z.array(Summary).parse(await onMac({ action: "copies" })).map((each) => each.name), ["cookies:example.com"], "nothing was copied")
-  writeFileSync(join(cloudAccess, "access.json"), JSON.stringify({ checkedAt: new Date().toISOString(), targets: [{ kind: "vault" }] }))
+  writeFileSync(accessFile, JSON.stringify({ checkedAt, targets: [{ kind: "vault" }] }))
 
   profile("")
   await assert.rejects(onMac({ action: "credential", aws: "work" }), /invalid expiration/)
@@ -149,6 +171,7 @@ try {
   await assert.rejects(onMac({ action: "credential", aws: "work" }), /expired/)
   assert.equal(readdirSync(vaultRoot).length, 1, "only the site, no expired profile even temporarily kept")
   profile()
+  writeFileSync(accessFile, JSON.stringify({ checkedAt, targets: [] }))
 
   // One AWS profile and one GitHub host, as the Mac's own CLIs give them.
   const aws = Summary.parse(await onMac({ action: "credential", aws: "work" }))
@@ -160,6 +183,7 @@ try {
   assert.equal(readFileSync(gh.files.token!, "utf8"), FAKE.gh)
   assert.equal(gh.note, undefined, "a GitHub token is no AWS profile")
   rmSync(cloudAccess, { recursive: true, force: true })
+  delete process.env.MAKO_CLOUD_ACCESS
   const unconfirmed = Summary.parse(await machine.call("other", "Mac", { action: "credential", aws: "work" }, signal))
   assert.match(unconfirmed.note ?? "", /couldn't confirm/)
   assert.equal(await vault.forget("other"), 1)

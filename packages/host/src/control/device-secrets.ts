@@ -127,22 +127,23 @@ export async function exportCredential(command: JsonObject): Promise<CredentialC
   return { kind: "gh", host, token }
 }
 
-const UNCONFIRMED_ROLE = "Mako couldn't confirm this Thread's AWS role. This copy uses the device's profile. Check cloud access before using it."
+const UNCONFIRMED_ROLE = "Mako couldn't confirm this Thread's AWS role. Check cloud access before trying again. Nothing was copied."
 
 /** A listed role takes precedence even while it needs refreshing. Missing metadata can't establish that no role exists. */
 export async function awsCopyNote(folder = process.env[MACHINE_CLOUD_ACCESS_ENV]): Promise<string> {
-  if (!folder) return UNCONFIRMED_ROLE
+  if (!folder) return "Mako couldn't confirm this Thread's AWS role. This copy uses the device's profile. Check cloud access before using it."
   let access: MachineCloudAccess
   try {
     access = MachineCloudAccessSchema.parse(JSON.parse(await readFile(join(folder, "access.json"), "utf8")))
   } catch {
-    return UNCONFIRMED_ROLE
+    // Filesystem and parser errors can contain paths or file contents.
+    throw new Error(UNCONFIRMED_ROLE)
   }
   const target = access.targets.find((each) => each.kind === "aws")
   if (!target) return "No AWS role is set up for this Thread, so this is a copy of the device's profile. Connect AWS in Settings › Integrations to use 15-minute credentials instead."
   const aws = MachineAwsAccessSchema.safeParse(target).data
   if (!aws || (aws.expiresAt !== undefined && !(Date.parse(aws.expiresAt) > Date.now())))
-    throw new Error("This Thread has an AWS role listed but Mako couldn't confirm its current access. Check cloud access before trying again. Nothing was copied.")
+    throw new Error(UNCONFIRMED_ROLE)
   throw new Error(`This Thread already reaches AWS as ${aws.roleArn} through the account's cloud access: 15-minute credentials Mako refreshes. Run aws here as is; nothing was copied.`)
 }
 
