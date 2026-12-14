@@ -146,8 +146,9 @@ async function checkWindow() {
     // 1b. Another Mac's Session, waiting on an approval there: the row needs the person here too, says for what, and where.
     const STUDIO = "7e3a9d14-2b6c-4f8e-9a1d-5c0b3e2f4a61"
     const studioTitle = "Bump the harness versions"
+    const checkout = "/Users/you/.mako/worktrees/api-abcd/update-agents"
     const studioRow = `[...document.querySelectorAll('[data-thread-row]')].find(row => row.innerText.includes(${JSON.stringify(studioTitle)}))`
-    await hostEvent({ type: "live-listed", summaries: [{ ...listed("running"), session: { ...listed("running").session, id: STUDIO, harness: "claude", title: studioTitle }, elsewhere: "Studio", waitingOn: "Approve: npm test" }] })
+    await hostEvent({ type: "live-listed", summaries: [{ ...listed("running"), session: { ...listed("running").session, id: STUDIO, harness: "claude", cwd: checkout, title: studioTitle }, rail: { project: { folder: "/Users/you/api" } }, elsewhere: "Studio", waitingOn: "Approve: npm test" }] })
     await until(`Boolean(${studioRow})`, "the Studio's Session in the rail")
     const studioLabel = await evaluate(`${studioRow}.getAttribute('aria-label')`)
     assert.match(studioLabel, /on Studio/, "it says where it runs")
@@ -156,6 +157,12 @@ async function checkWindow() {
     assert.equal(await evaluate(`${studioRow}.getAttribute('data-tip')`), `${studioTitle}\non Studio · Approve: npm test`)
     await settle()
     await both("listed-waiting", ["[data-thread-row]"])
+    // The project's full path occurs in neither the checkout nor the title.
+    await evaluate(`import('/src/state/rail-search.ts').then(({ railSearchStore }) => railSearchStore.set({ query: "/USERS/YOU/API" }))`)
+    await until(`!document.querySelector('[data-project-section]') && Boolean(${studioRow})`, "the remote checkout found by its project")
+    await evaluate(`import('/src/state/rail-search.ts').then(({ setRailSearching }) => setRailSearching(false))`)
+    await until(`Boolean(${studioRow}?.closest('[data-project-section]'))`, "the project group restored after search")
+
 
     // 1c. The Studio is off: opened here, its conversation reads from the copy the Studio keeps in the account, and the
     // window says what it's reading, how old it is, and that a message waits for the Studio.
@@ -169,13 +176,15 @@ async function checkWindow() {
       { id: "a-2", type: "text", text: "Opened it with both fixtures named in the description. Waiting on CI." },
     ]
     const copySnapshot = {
-      session: { id: STUDIO, harness: "claude", cwd: "/Users/you/api", title: studioTitle, status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
+      session: { id: STUDIO, harness: "claude", cwd: checkout, title: studioTitle, status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
       revision: copyAt, epoch: `copy-${copyAt}`, createdAt: copyAt - 3_600_000, copy: { at: copyAt }, elsewhere: "Studio",
       base: { ref: { harness: "claude", nativeId: "0b7e", path: `copy:${STUDIO}`, title: studioTitle, revision: "n:7" }, entries, start: 0, total: entries.length, hasEarlier: false, translator: "t-1" },
       blocks: [], permissions: [], requests: [],
     }
     await evaluate(`import('/src/state/live-recovery.ts').then(({ applyLiveSnapshot }) => (applyLiveSnapshot(${JSON.stringify(copySnapshot)}), true))`)
     await until(`Boolean(document.querySelector('[data-copy-notice]'))`, "the copy's notice above the composer")
+    const projectOfStudio = () => evaluate(`[${studioRow}?.closest('[data-project-section]')?.dataset.projectSection, Boolean(document.querySelector('[data-project-section="${checkout}"]'))]`)
+    assert.deepEqual(await projectOfStudio(), ["/Users/you/api", false], "opening the copy adds no project for the checkout")
     const notice = await evaluate(`document.querySelector('[data-copy-notice]').innerText`)
     assert.match(notice, /Studio is asleep or offline/, "where it runs, and that it's off, in the words a browser says it")
     assert.match(notice, /copy from 4m ago/, "never heard going quiet: what's on screen, and how old")
@@ -217,6 +226,7 @@ async function checkWindow() {
     assert.notEqual(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Message — waits until it's back")
     await until(`Boolean(document.querySelector("[aria-label='Add to message']")) && document.querySelector('.composer-routing')?.childElementCount > 0`, "the composer's choices back")
     await settle()
+    assert.deepEqual(await projectOfStudio(), ["/Users/you/api", false], "the live owner snapshot keeps the account project")
     await capture("studio-back-window")
 
     // 2. It finished there: the row says so as the list changes.

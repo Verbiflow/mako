@@ -155,7 +155,11 @@ function SessionTabButton({
   const title = tab.kind === "draft" && !selected ? "Draft" : stripTabTitle(tab, alone, named)
   const worked = useTabWorked(tab, thread, titles)
   // Its Thread's handle, last in the tab's tooltip, as its rail row's tip says it.
-  const project = useWorktrees((state) => (tab.kind === "session" ? handleProject(tab.ref ?? { cwd: tab.presence?.cwd }, state.folderMap) : undefined))
+  const project = useWorktrees((state) => {
+    if (tab.kind !== "session") return undefined
+    if (tab.presence?.elsewhere) return tab.presence.workspace ?? tab.presence.cwd
+    return handleProject(tab.ref ?? { cwd: tab.presence?.cwd }, state.folderMap)
+  })
   const handle = tab.kind === "session" ? handleOfThread(thread, project) : undefined
   const words = draftWords(useThreadIsApex(thread))
   const harness =

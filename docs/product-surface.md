@@ -554,6 +554,11 @@ through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at fir
 `⋯` and a right-click on the top rows. The header names the view in use ("Apexes & Threads", "By project", …), and its
 Filter, `+` and `⋯` show under the pointer.
 
+For a Thread running on another computer, the owner lists its project separately from its working directory.
+The rail uses that project for grouping, search and the focused folder, including when the Thread opens from an
+offline copy. The working directory still names the actual checkout. An older listing without a project falls back
+to that directory. A worktree on the reading computer with the same path says nothing about the remote project.
+
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
 `https://github.com/<owner>.png` once and keeps it under `<dataRoot>/avatars`), else a monogram on one of eight hues

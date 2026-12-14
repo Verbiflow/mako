@@ -386,6 +386,39 @@ const suiteApex = `${trees}/suite-1/apex`
 const suiteFin = `${trees}/apex-4/fin`
 const suiteFinFin = `${trees}/fin-5/fin-fin`
 
+test("a remote checkout stays under its owner's project when focused, even when the same path exists here", () => {
+  const cwd = "/Users/someone/.mako/worktrees/service-1234/retry"
+  const workspace = "/Users/someone/Service"
+  const remote = presence("remote", cwd, "ready", 10, { workspace, elsewhere: "Studio" })
+  const sameName = presence("other", "/home/someone/Service", "ready", 11, { elsewhere: "Laptop" })
+  const folders = groupThreadFolders({
+    refs: [], live: [remote, sameName], currentCwd: cwd, listedProject: workspace, pinnedThreads: [], pinnedFolders: [], sortBy: "recent",
+    folderMap: () => "/other/local",
+  })
+  assert.deepEqual(folders.map((f) => f.key).sort(), [workspace, sameName.cwd])
+  assert.deepEqual(folders.filter((f) => f.current).map((f) => f.key), [workspace])
+})
+
+test("a project checkout on another OS is found by its full path in both the list and its index", () => {
+  const root = "D:\\Dev\\Suite"
+  const parent = "C:\\Trees\\Parent"
+  const child = "C:\\Trees\\Child"
+  const made = [...mirroring(4, parent, root), ...mirroring(5, child, parent)].map((tree) => ({
+    ...tree, path: tree.path.replaceAll("/", "\\"),
+    repoRoot: tree.repoRoot.replaceAll("/", "\\").toLowerCase(),
+  }))
+  for (const path of ["c:/trees/CHILD", child, "C:/Trees\\child"]) {
+    assert.equal(projectFolder(made, path), root)
+    assert.equal(projectFolderOf(worktreeIn(made, path)!, path, made), root)
+  }
+  assert.equal(workspaceName(root), "Suite")
+  assert.equal(workspaceName("/home/someone/a\\b"), "a\\b", "a backslash on Linux belongs to the name")
+  assert.equal(threadFolderKey({ cwd: "d:/dev/SUITE", elsewhere: "Studio" }), threadFolderKey({ cwd: root, elsewhere: "Studio" }))
+  assert.equal(projectFolder(made, "D:/Trees/Child"), undefined)
+  assert.equal(projectFolder(made, "C:/trees/childish"), undefined)
+  assert.equal(projectFolder(mirroring(4, "/home/test/Child", "/home/test/Suite"), "/home/test/child"), undefined)
+})
+
 test("a worktree made from a worktree stands for the project, not for the worktree it was made from", () => {
   const chained = [one(1, apexTree, app), one(2, finTree, apexTree), one(3, finFinTree, finTree), ...mirroring(4, suiteApex, suite), ...mirroring(5, suiteFin, suiteApex), ...mirroring(6, suiteFinFin, suiteFin)]
   assert.equal(projectFolder(chained, apexTree), app, "one made from the project, as before")

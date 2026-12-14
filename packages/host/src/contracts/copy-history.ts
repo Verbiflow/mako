@@ -95,6 +95,7 @@ export function copySnapshot(conversation: CopyConversation, base: ThreadPage): 
     }),
   }
   if (listed?.elsewhere) snapshot.elsewhere = listed.elsewhere
+  if (listed?.rail) snapshot.rail = listed.rail
   if (listed?.threadId) snapshot.threadId = listed.threadId
   if (listed?.sessionId) snapshot.sessionId = listed.sessionId
   if (base.ref.title && !snapshot.session.title) snapshot.session.title = base.ref.title
