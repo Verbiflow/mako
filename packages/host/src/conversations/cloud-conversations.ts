@@ -653,7 +653,22 @@ export class CloudConversations {
     await this.start()
     const entry = await this.#current(id)
     if (!entry?.runtime) return { handled: false }
-    return { handled: true, value: await this.#call(entry, channel, args) }
+    const runtime = entry.runtime
+    const off = this.#asleep.get(runtime)
+    const value = await this.#call(entry, channel, args)
+    // Even a refusal to move proves the owner answered. A move itself could have changed owners.
+    if (channel === "mako:thread-move-check" && off !== undefined && this.#asleep.get(runtime) === off && this.#entries.get(id) === entry)
+      this.#deviceBack(runtime)
+    return { handled: true, value }
+  }
+
+  /** Tell windows reading copies to ask the device for their open conversations again. */
+  #deviceBack(runtime: string): void {
+    if (!this.#asleep.delete(runtime)) return
+    const open = [...this.#entries.values()].filter((entry) => entry.runtime === runtime && this.#following.has(entry.threadId))
+    const summaries = open.flatMap((entry) => (entry.summary ? [entry.summary] : []))
+    hostLog("cloud-conversations", "another device is back; its conversations are read there again", { runtime, open: open.length })
+    if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries }))
   }
 
   /**
@@ -674,9 +689,8 @@ export class CloudConversations {
   }
 
   async #lookForWaking(): Promise<void> {
-    for (const runtime of this.#asleep.keys()) {
-      const open = [...this.#entries.values()].filter((entry) => entry.runtime === runtime && this.#following.has(entry.threadId))
-      const asked = open[0]
+    for (const [runtime, off] of this.#asleep) {
+      const asked = [...this.#entries.values()].find((entry) => entry.runtime === runtime && this.#following.has(entry.threadId))
       if (!asked) {
         this.#asleep.delete(runtime)
         continue
@@ -684,14 +698,12 @@ export class CloudConversations {
       try {
         await this.#call(asked, "mako:live-state", [asked.conversationId])
       } catch (error) {
+        if (this.#asleep.get(runtime) !== off) continue
         if (error instanceof OwnerUnavailableError) this.#asleep.set(runtime, Date.now() + (this.#options.asleepMs ?? ASLEEP_MS))
         else hostWarn("cloud-conversations", "couldn't ask whether another device is back", { runtime, error: error instanceof Error ? error.message : String(error) })
         continue
       }
-      this.#asleep.delete(runtime)
-      const summaries = open.flatMap((entry) => (entry.summary ? [entry.summary] : []))
-      hostLog("cloud-conversations", "another device is back; its conversations are read there again", { runtime, open: open.length })
-      if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries }))
+      if (this.#asleep.get(runtime) === off) this.#deviceBack(runtime)
     }
   }
 
@@ -2243,8 +2255,8 @@ export class CloudConversations {
           this.#ownerCheck.read(generation, this.#heldQuiet())
         } catch (error) {
           hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { error: error instanceof Error ? error.message : String(error) })
-          return
         }
+        // A newer link or wake joined this read. Its own request is still due even when the old link failed.
         if (!this.#ownerCheck.behind(generation)) return
       }
     })().finally(() => {
@@ -2360,6 +2372,8 @@ export class CloudConversations {
         // A window follows it: its batches say the rest, but nothing comes from a device gone quiet, nor says it's back.
         const held = known.summary
         if (held?.quietSince !== summary.quietSince || JSON.stringify(held?.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
+          // The window reads again on this listing. Don't send it straight back to the copy it just left.
+          if (runtime && runtime === known.runtime && held?.quietSince !== undefined && summary.quietSince === undefined) this.#asleep.delete(runtime)
           known.summary = summary
           listed.push(summary)
           continue
