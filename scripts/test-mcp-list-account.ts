@@ -112,6 +112,7 @@ function moving(folder: string, servers: McpListServer[]) {
   let revision = 1
   const answer = () => ({ account: "fixture", preferences: held, revision })
   const account = {
+    account: "fixture", origin: "https://example.com",
     read: async () => { counts.reads++; return answer() },
     write: async (edits: Preferences) => {
       counts.writes++
@@ -121,7 +122,7 @@ function moving(folder: string, servers: McpListServer[]) {
     },
   }
   const preferences = new PreferenceStore({
-    file: join(folder, "preferences.json"), account: async () => account, announce: () => {},
+    file: join(folder, "preferences.json"), account, announce: () => {},
     log: (message, fields) => logs.push(message + JSON.stringify(fields)),
   })
   const list = {

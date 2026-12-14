@@ -1302,29 +1302,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const preferenceListeners = new Set<() => void>()
   const preferences = new PreferenceStore({
     file: join(environment.userRoot, "preferences.json"),
-    account: async () => {
-      // A cloud machine reads its person's (the rules for every Fin and Apex among them) through its gateway link, and
-      // writes only their look (`MACHINE_PREFERENCES`), as an agent in one of its Threads changes it.
-      if (config.machineAgentFd !== undefined) return machinePreferences(() => machineLink)
-      const cloud = late.cloud
-      if (!cloud?.preferences || !cloud.writePreferences) return undefined
-      const id = await cloud.id().catch(() => undefined)
-      if (!id) return undefined
-      const { preferences: read, writePreferences: write } = cloud
-      return {
-        read: async () => {
-          const answer = await read()
-          return answer ? { account: id, ...answer } : undefined
-        },
-        write: async (edits) => {
-          const answer = await write(edits)
-          return answer ? { account: id, ...answer } : undefined
-        },
-      }
-    },
     announce: (values) => {
       emit({ type: "preferences", values })
-      for (const listener of preferenceListeners) listener()
+      for (const listener of preferenceListeners) {
+        try {
+          listener()
+        } catch {
+          // A failed mirror must never interrupt sign-out or leave another listener on the old account.
+          hostWarn("preferences", "a local preference listener couldn't apply the change")
+        }
+      }
     },
     log: (message, fields) => hostLog("preferences", message, fields),
   })
@@ -1354,6 +1341,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   /** One look of the skills' account follow: what a new skill of the person's needs to reach every harness (`SkillTool`). */
   let followSkills: (() => Promise<void>) | undefined
+  let bindMcp: ((current?: () => PreferenceStore) => void) | undefined
   let followMcpList: (() => Promise<void>) | undefined
   // The MCP servers that carry no secret follow the account: what this Mac has goes up, what it lacks is installed in
   // each harness that takes MCP writes. Never on a cloud machine, whose harnesses come from its image.
@@ -1361,32 +1349,37 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // values and sign-ins staying on the person's devices.
   if (config.machineAgentFd !== undefined && tools.mcpList) tools.mcpList.followed = () => followedServers(preferences.value("mcp.list"))
   if (config.machineAgentFd === undefined) {
-    const mcpAccount = new McpAccount({
-      sync: tools.mcpSync,
-      editable: (provider) => harnesses.tools.mcpEditing.get(provider)?.imports === true,
-      read: () => preferences.value("mcp.servers") ?? [],
-      write: async (servers) => void (await preferences.set("mcp.servers", servers)),
-      file: join(environment.userRoot, "mcp-account.json"),
-    })
-    // Each look reads Codex's and Grok's servers as kept, running their CLIs only when a file declaring servers changed:
-    // an idle host ran both on every look, and on its first with none of them there (2026-12-04).
-    shell.jobs.every("follow the account's MCP servers", 10 * 60_000, async () => void (await mcpAccount.follow(await tools.mcp.discoverKept(homedir()))), { firstAfterMs: 90_000 })
-    // Mako's own MCP list follows it too, by name, definitions only: a server's values stay on the device given them.
+    let mcpAccount: McpAccount | undefined
+    let listAccount: McpListAccount | undefined
     const listed = tools.mcpList
-    if (listed) {
-      const listAccount = new McpListAccount({
+    // A background look can await file or harness work across a sign-out. Only its original enrollment may finish it.
+    bindMcp = (current) => {
+      mcpAccount = current && new McpAccount({
+        sync: tools.mcpSync,
+        editable: (provider) => harnesses.tools.mcpEditing.get(provider)?.imports === true,
+        read: () => current().value("mcp.servers") ?? [],
+        write: async (servers) => void (await current().set("mcp.servers", servers)),
+        file: join(environment.userRoot, "mcp-account.json"),
+      })
+      listAccount = current && listed && new McpListAccount({
         list: listed,
-        read: () => preferences.value("mcp.list") ?? {},
-        write: (list) => preferences.setAndConfirm("mcp.list", list),
+        read: () => current().value("mcp.list") ?? {},
+        write: (list) => current().setAndConfirm("mcp.list", list),
         file: join(environment.userRoot, "mcp-list-account.json"),
       })
-      // A look soon after the list changes here, and the ten-minute look with the rest.
+    }
+    // Each look reads the servers as kept, running CLIs only when a file declaring servers changed.
+    shell.jobs.every("follow the account's MCP servers", 10 * 60_000, async () => void (await mcpAccount?.follow(await tools.mcp.discoverKept(homedir()))), { firstAfterMs: 90_000 })
+    if (listed) {
       const listChanged = shell.jobs.demand("Mako's MCP list changed here")
       const followList = async () => {
         listChanged.set(false)
-        await listAccount.follow()
+        await listAccount?.follow()
       }
-      followMcpList = () => listAccount.followForMove()
+      followMcpList = async () => {
+        if (!listAccount) throw new Error("Couldn’t refresh MCP definitions.")
+        await listAccount.followForMove()
+      }
       listed.changed = () => listChanged.set(true)
       shell.jobs.every("follow the account's MCP list soon", 5_000, followList, { needs: [listChanged] })
       shell.jobs.every("follow the account's MCP list", 10 * 60_000, followList, { firstAfterMs: 100_000 })
@@ -1452,11 +1445,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // What the person's Fins run on, by harness, and what they use there themselves: read by every window and the web
   // app. What follows the account comes from it; this device's own number of Fins and last-used models stay here.
   const finDefaults = new FinDefaultsStore(join(environment.userRoot, "fin-defaults.json"), preferences)
-  finDefaults.offerFromFile()
-  // Mako never moves work on at a limit by itself: what an older build left saying it should reads ask, here and there.
-  finDefaults.retireContinue()
-  preferenceListeners.add(() => { finDefaults.retireContinue(); finDefaults.mirror() })
-  finDefaults.mirror()
   // How many Fins this device runs at once: from its hardware and what a Fin costs here, unless the person sets a number.
   const finCapacity = new FinCapacity({
     read: (() => { const mac = new MacCapacity(); return () => mac.read() })(),
@@ -1528,6 +1516,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
     shell.jobs.every("let go of idle API run logs", 60_000, () => late.runLogs?.sweep())
   }
+  let preferencesReady = false
+  const announceFinDefaults = () => {
+    const reading = finCapacity.reading()
+    emit({ type: "fin-defaults", reading: { ...finDefaults.reading(), capacity: lent.count() ? { ...reading, lent: lent.words() } : reading, cloud: cloudFinLimits(late.cloud?.heldCloudFinLimits?.()) } })
+    late.conversations?.agents?.capacityChanged()
+  }
   late.cloud = declareCloudAccountMethods(methods, {
     ...(runLogStore && { runLogs: { numbers: runLogStore, owed: runLogStore, held: () => runLogStore.held() } }),
     deviceTrust: () => deviceTrust?.trust,
@@ -1543,11 +1537,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // A phone or another Mac watching a preview here gets live video of it, as a cloud machine's clients do.
     media: controlVideoMedia(() => control.current()?.previews),
     waitingForAccount: () => cloudConversations?.waitingForAccount() === true || late.awayNotes?.any() === true,
-    finLimitsChanged: () => {
-      const reading = finCapacity.reading()
-      emit({ type: "fin-defaults", reading: { ...finDefaults.reading(), capacity: lent.count() ? { ...reading, lent: lent.words() } : reading, cloud: cloudFinLimits(late.cloud?.heldCloudFinLimits?.()) } })
-      late.conversations?.agents?.capacityChanged()
-    },
+    finLimitsChanged: announceFinDefaults,
     ...(lending && {
       lending: {
         // Each link is told again as it enrols, and with what's lent that this host takes its Fins' notices from the account.
@@ -1567,10 +1557,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       heard: (answer) => void late.cloud?.id().then((account) => account && accessChoices.heard({ account, ...answer }), () => undefined),
       again: () => void accessChoices.sync(),
     },
-    preferences: {
-      heard: (answer) => void late.cloud?.id().then((account) => account && preferences.heard({ account, ...answer }, false), () => undefined),
+    preferences: config.machineAgentFd === undefined ? {
+      bind: (account) => {
+        preferences.bind(account)
+        bindMcp?.(preferences.bound())
+        if (account && preferencesReady) void preferences.sync()
+      },
+      linked: () => preferences.linked(),
+      heard: (answer) => preferences.heard(answer, false),
       again: () => void preferences.sync(),
-    },
+    } : undefined,
     sessions,
     signedFiles: (request) => withHostClient("gateway:files", () => readSignedFile(request, renditions, owned)),
     jobs: shell.jobs,
@@ -1599,6 +1595,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   // What this Mac chose while it wasn't heard goes to the account, and the account's choices come back.
   void accessChoices.sync()
+  // The saved credential selects the local cache before any compatibility mirror runs. No network answer is needed.
+  if (config.machineAgentFd === undefined) await late.cloud.account?.()
+  finDefaults.offerFromFile()
+  // Mako never moves work on at a limit by itself: what an older build left saying it should reads ask, here and there.
+  finDefaults.retireContinue()
+  preferenceListeners.add(() => { finDefaults.retireContinue(); finDefaults.mirror(announceFinDefaults) })
+  finDefaults.mirror()
+  preferencesReady = true
   void preferences.sync()
   // A machine hears no account stream: it reads the account's preferences again now and then, and as its link comes up.
   if (config.machineAgentFd !== undefined) shell.jobs.every("read the account's preferences", 5 * 60_000, () => preferences.sync(), { firstAfterMs: 5 * 60_000 })
@@ -3727,7 +3731,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     harnessOrder: {
       read: () => preferences.value("harnessOrder"),
-      has: () => preferences.has("harnessOrder"),
+      owner: () => preferences.owner,
       save: async (order) => void (await preferences.set("harnessOrder", order === null ? null : [...order])),
       edit: (order, at) => preferences.edit("harnessOrder", order === null ? null : [...order], at),
       offer: (order, at) => preferences.offer("harnessOrder", order === undefined ? undefined : [...order], at),
@@ -4701,6 +4705,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       // Linked, or its credential renewed: the notices a Fin here kept for its Apex go now, not at their next retry.
       if (link) late.conversations?.agents?.accountLinked()
       if (link) machinePeers?.linked()
+      preferences.bind(machinePreferences(() => machineLink))
       if (link) void preferences.sync()
       if (link) machineRules?.linked()
       await catalog.syncRecords(machineRecords(link) ?? null)

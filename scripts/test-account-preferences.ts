@@ -7,9 +7,9 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { machinePreferences, machinePreferencesPath } from "@mako/host/harnesses/machine-preferences"
 import { applyPreferenceWrites, laterEdit, PreferenceWritesSchema, type Preferences, type PreferencesAnswer } from "@mako/protocol/preferences"
-import { PreferenceStore, type AccountPreferences } from "@mako/host/harnesses/preferences"
+import { PreferenceStore } from "@mako/host/harnesses/preferences"
 import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
-import { readPreference, type PreferenceValues } from "@mako/host/contracts/preferences"
+import { readPreference, type AccountPreferences, type PreferenceValues } from "@mako/host/contracts/preferences"
 import { CLOUD_SPEND_DEFAULT_CENTS, CLOUD_SPEND_MAX_CENTS } from "@mako/host/contracts/fin-tuning"
 import type { JsonValue } from "@mako/host/contracts/json"
 
@@ -32,18 +32,19 @@ test.after(() => {
 })
 
 /** The account's end, as the gateway keeps it: `reachable` false is a network that's down. */
-function account(now = () => Date.now()) {
+function account(now = () => Date.now(), id = "ana") {
   let held: Preferences = {}
   let revision = 0
   const writes: Preferences[] = []
   const state = { reachable: true, reads: 0 }
-  const answer = (): AccountPreferences => ({ account: "ana", preferences: { ...held }, revision })
+  const answer = (): AccountPreferences => ({ account: id, preferences: { ...held }, revision })
   return {
     state,
     writes,
     held: () => held,
     revision: () => revision,
     end: {
+      account: id, origin: "https://example.com", legacy: true,
       read: async () => {
         state.reads++
         if (!state.reachable) throw new Error("offline")
@@ -67,13 +68,13 @@ function account(now = () => Date.now()) {
       assert.ok(applied.changed[name], `${name}'s edit elsewhere at ${at} is later than the one the account holds (${held[name]?.at})`)
       held = applied.preferences
       revision += 1
-      return { account: "ana", preferences: applied.changed, revision }
+      return { account: id, preferences: applied.changed, revision }
     },
   }
 }
 
 function store(root: string, cloud: ReturnType<typeof account> | undefined, announced: PreferenceValues[] = [], now?: () => number) {
-  return new PreferenceStore({ file: join(root, "preferences.json"), account: async () => cloud?.end, announce: (values) => announced.push(values), ...(now && { now }) })
+  return new PreferenceStore({ file: join(root, "preferences.json"), account: cloud?.end, announce: (values) => announced.push(values), ...(now && { now }) })
 }
 
 /** Hold one snapshot so changes can arrive after the account answered but before the host heard it. */
@@ -129,6 +130,165 @@ test("an edit is in effect at once and sent; offline it's kept, and sent once th
   const sent = cloud.writes.filter((each) => each["fins.ceiling"]).length
   await again.sync()
   assert.equal(cloud.writes.filter((each) => each["fins.ceiling"]).length, sent, "and not again")
+})
+
+test("restarting offline with a different account keeps the first account's pending edits for its return", async () => {
+  const root = scratch()
+  const a = account()
+  const b = account(undefined, "bea")
+  const first = store(root, a)
+  await first.sync()
+  a.state.reachable = false
+  await first.set("theme", "light")
+  const announced: PreferenceValues[] = []
+  const second = store(root, b, announced)
+  const initial = second.values()
+  await second.sync()
+  assert.deepEqual(b.writes, [])
+  assert.deepEqual(initial, {})
+  assert.deepEqual(announced.filter((values) => values.theme), [])
+  assert.deepEqual(second.values(), {})
+  await second.set("theme", "dark")
+  const back = store(root, a)
+  assert.equal(back.value("theme"), "light")
+  a.state.reachable = true
+  await back.sync()
+  assert.equal(a.writes.length, 1)
+  assert.equal(a.held().theme?.value, "light")
+  assert.equal(second.value("theme"), "dark")
+})
+
+test("an offline first edit is owned before any answer, and a reconnect only retries a failed sync", async () => {
+  const root = scratch()
+  const a = account()
+  a.state.reachable = false
+  const host = store(root, a)
+  await host.set("theme", "light")
+  const b = account(undefined, "bea")
+  host.bind(b.end)
+  await host.sync()
+  host.linked()
+  await Promise.resolve()
+  assert.equal(b.state.reads, 1)
+  assert.deepEqual(b.writes, [])
+  const again = store(root, a)
+  assert.equal(again.value("theme"), "light")
+  await again.sync()
+  a.state.reachable = true
+  again.linked()
+  await again.syncForMove()
+  assert.equal(a.writes.length, 1)
+  assert.equal(a.state.reads, 1, "only the move requested a read")
+})
+
+test("reconnecting while an offline write is still failing repairs the write once", async () => {
+  const a = account()
+  const host = store(scratch(), a)
+  const write = a.end.write
+  const started = Promise.withResolvers<void>()
+  const failure = Promise.withResolvers<never>()
+  a.end.write = () => {
+    started.resolve()
+    return failure.promise
+  }
+  const setting = host.set("theme", "light")
+  await started.promise
+  host.linked()
+  a.end.write = write
+  failure.reject(new Error("offline"))
+  await setting
+  await host.syncForMove()
+  assert.equal(a.writes.length, 1)
+  assert.equal(a.state.reads, 1, "the move still reads after the retry")
+})
+
+test("an old file stays with its recorded account, while signed-out settings and other origins stay separate", async () => {
+  const root = scratch()
+  const file = join(root, "preferences.json")
+  const edit = { value: "light", at: 2, op: "offline" }
+  const old = { version: 1, account: "ana", revision: 0, held: {}, unsent: { theme: edit }, offered: ["theme"] }
+  writeFileSync(file, JSON.stringify(old))
+  const b = account(undefined, "bea")
+  const host = store(root, b)
+  await host.sync()
+  assert.deepEqual(host.values(), {})
+  assert.deepEqual(b.writes, [])
+  host.bind(undefined)
+  assert.deepEqual(host.values(), {})
+  await host.set("theme", "dark")
+  assert.equal(store(root, undefined).value("theme"), "dark")
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), old)
+  const a = account()
+  host.bind({ ...a.end, origin: "https://other.example.com", legacy: false })
+  assert.deepEqual(host.values(), {})
+  host.bind(a.end)
+  assert.equal(host.value("theme"), "light")
+  await host.sync()
+  assert.deepEqual(a.writes, [{ theme: edit }])
+  assert.deepEqual(JSON.parse(readFileSync(host.file(), "utf8")).offered, ["theme"])
+  host.bind(undefined)
+  assert.equal(host.value("theme"), "dark")
+  host.bind(b.end)
+  assert.deepEqual(host.values(), {})
+  const local = scratch()
+  writeFileSync(join(local, "preferences.json"), JSON.stringify({ version: 1, unsent: { theme: edit } }))
+  assert.equal(store(local, undefined).value("theme"), "light")
+  assert.deepEqual(store(local, b).values(), {})
+})
+
+test("late writes, queued checks and updates from a previous sign-in cannot change the next account", async () => {
+  const root = scratch()
+  const a = account()
+  const b = account(undefined, "bea")
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const host = store(root, undefined)
+  host.bind({ ...a.end, write: async (edits) => {
+    entered.resolve()
+    await release.promise
+    return a.end.write(edits)
+  } })
+  const bound = host.bound()!
+  const pending = host.setAndConfirm("theme", "light")
+  await entered.promise
+  const move = host.syncForMove()
+  host.change("fins.ceiling", 12)
+  host.bind(b.end)
+  await host.sync()
+  assert.throws(() => bound().change("mcp.list", {}), /account changed/)
+  host.heard(a.elsewhere("fins.ceiling", 19, 3), false)
+  release.resolve()
+  assert.equal(await pending, false)
+  await assert.rejects(move, /account changed/)
+  assert.deepEqual(host.values(), {})
+  assert.deepEqual(b.writes, [])
+  assert.equal(b.state.reads, 1)
+  host.bind({ ...a.end })
+  assert.equal(host.value("fins.ceiling"), 12)
+  await host.sync()
+  assert.equal(a.held()["fins.ceiling"]?.value, 12)
+})
+
+test("a profile's Fin mirror cannot fill another account's empty model choices or role rules", async () => {
+  const root = scratch()
+  const file = join(root, "fin-defaults.json")
+  const a = account()
+  const b = account(undefined, "bea")
+  const host = store(root, a)
+  const first = new FinDefaultsStore(file, host)
+  first.choose("codex", { model: "one" })
+  first.saveRoleRules("forFins", "First account")
+  first.mirror()
+  await host.sync()
+  const other = store(root, b)
+  const second = new FinDefaultsStore(file, other)
+  second.offerFromFile()
+  second.mirror()
+  await other.sync()
+  assert.deepEqual(second.reading().chosen, {})
+  assert.equal(second.reading().policy.forFins, undefined)
+  assert.deepEqual(b.writes, [])
+  assert.equal(first.reading().chosen.codex?.model, "one")
 })
 
 test("the cloud spend ceiling follows the account in cents, whole and within bounds, cleared back to Mako's $20", async () => {
@@ -195,7 +355,7 @@ test("Fin settings follow the account: read from it, written to it, mirrored int
   const fins = new FinDefaultsStore(file, preferences)
   fins.offerFromFile()
   // Every Fin setting offered at once, in one write and one announcement: a write each held a new host's start 80 ms.
-  assert.deepEqual(JSON.parse(readFileSync(join(root, "preferences.json"), "utf8")).offered.sort(), ["fins.ceiling", "fins.chosen", "fins.forApexes", "fins.forFins", "fins.forLeads", "fins.moveOnLimit", "fins.rules", "limits.onRunOut"])
+  assert.deepEqual(JSON.parse(readFileSync(preferences.file(), "utf8")).offered.sort(), ["fins.ceiling", "fins.chosen", "fins.forApexes", "fins.forFins", "fins.forLeads", "fins.moveOnLimit", "fins.rules", "limits.onRunOut"])
   assert.equal(announced.length, 1, "the offers are announced together")
   await preferences.sync()
   assert.deepEqual(cloud.held()["fins.chosen"]?.value, { codex: { model: "gpt-5" } }, "the file's choices fill what the account held nothing for")
@@ -400,7 +560,7 @@ test("a cloud machine reads its person's preferences through its gateway link, w
     assert.equal(machinePreferences(() => link), undefined, "unlinked, it has no account to read, as a Mac signed out")
     link = { gatewayUrl: `http://127.0.0.1:${port}`, machine, credential: "mmc_test" }
     const root = scratch()
-    const preferences = new PreferenceStore({ file: join(root, "preferences.json"), account: async () => machinePreferences(() => link), announce: () => {} })
+    const preferences = new PreferenceStore({ file: join(root, "preferences.json"), account: machinePreferences(() => link), announce: () => {} })
     preferences.change("theme", "dark")
     await preferences.sync()
     assert.deepEqual(heard.map(({ method, path, authorization }) => [method, path, authorization]), [["GET", machinePreferencesPath(machine), "Bearer mmc_test"]], "a local edit and sync share one read on the machine's credential")
@@ -438,12 +598,12 @@ test("a late preferences read cannot replace the account that took over during a
   const reply = Promise.withResolvers<AccountPreferences>()
   const preferences = new PreferenceStore({
     file: join(scratch(), "preferences.json"),
-    account: async () => ({ read: async () => { entered.resolve(); return reply.promise }, write: async () => undefined }),
+    account: { account: "old", origin: "https://example.com", read: async () => { entered.resolve(); return reply.promise }, write: async () => undefined },
     announce: () => {},
   })
   const checking = preferences.syncForMove()
   await entered.promise
-  preferences.heard({ account: "new", revision: 1, preferences: {} }, true)
+  preferences.bind(account(undefined, "new").end)
   reply.resolve({ account: "old", revision: 5, preferences: {} })
   await assert.rejects(checking, /account changed/)
 })

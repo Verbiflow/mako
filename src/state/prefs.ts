@@ -5,10 +5,11 @@ import { createHook, createStore } from "@/state/store"
 import { threadFolderKey } from "@/lib/thread-folders"
 import type { AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
 import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/usage-windows"
+import type { PreferenceName } from "@mako/host/contracts/preferences"
 import type { UnitPrices } from "@mako/host/contracts/usage-ledger"
 import { NO_APEX_PLACES, readApexPlaces, type ApexPlaces } from "@mako/host/contracts/apex-places"
 import { AppearanceSchema, SavedThemesSchema, type Appearance, type Theme as Palette } from "@mako/host/contracts/appearance"
-import { paintAppearance, paintedCss, themePainted, withoutTransitions } from "@/state/appearance"
+import { paintAppearance, themePainted, withoutTransitions } from "@/state/appearance"
 
 /**
  * Durable UI preferences. Written through a microtask-batched save so that
@@ -63,11 +64,6 @@ export interface Prefs {
   /** `provider/id` keys, most recent first. */
   favoriteModels: string[]
   recentModels: string[]
-  /**
-   * The five models a build before Your models (Settings › Models, `model-order.ts`) kept in this window. Read only to
-   * merge them into that list once (`mergeLoadout`), then cleared.
-   */
-  modelLoadout: { harness: string; model: string }[]
   showThinking: boolean
   denseTools: boolean
   /** An Original button on each answer and marker, for reading the bytes a harness wrote, and where Mako continued a turn: a debugging aid, off by default. */
@@ -136,7 +132,7 @@ export interface Prefs {
   autoResetCredits: boolean
   /**
    * The palette the theme wears (`appearance`, which follows the account; `contracts/appearance.ts`): none for Mako's
-   * own. Kept here too, so a window paints it before the host answers.
+   * own. The host selects the palette once it knows the account.
    */
   appearance: Appearance | null
   /** The palettes the person keeps by name (`appearance.saved`). */
@@ -202,9 +198,10 @@ export interface Prefs {
 const UnitPriceSchema = z.number().nonnegative().finite().optional().catch(undefined)
 const UnitPricesSchema = z.object({ credits: UnitPriceSchema, ACUs: UnitPriceSchema }).catch({})
 
-const KEY = "mako.prefs.v1"
-/** The look as a window last wore it, mode and palette stylesheet, which `index.html` reads before the first paint. */
-const EARLY_THEME_KEY = "mako.theme-early"
+// Desktop keeps the old window file intact. Its account values and pins have no verifiable owner.
+const desktop = !!globalThis.window?.mako
+const PREVIOUS_KEY = "mako.prefs.v1"
+const KEY = desktop ? "mako.prefs.v2" : PREVIOUS_KEY
 const LEGACY_KEY = "pi.prefs.v1"
 
 /**
@@ -226,7 +223,6 @@ const defaults: Prefs = {
   apexCompanions: {},
   favoriteModels: [],
   recentModels: [],
-  modelLoadout: [],
   showThinking: true,
   denseTools: false,
   showOriginals: false,
@@ -296,6 +292,25 @@ const defaults: Prefs = {
   appshotThenMako: false,
 }
 
+/** Local storage has no account identity. Only the host can restore these fields on the desk. */
+export const FOLLOWED = [
+  ["theme", "theme"],
+  ["appearance", "appearance"],
+  ["appearance.saved", "savedThemes"],
+  ["keybindings", "keybindings"],
+  ["models.defaults", "providerSettings"],
+  ["rail.apexes", "railApexes"],
+  ["agents.addTools", "agentsAddTools"],
+  ["agents.addServers", "agentsAddServers"],
+  ["agents.editRules", "agentsEditRules"],
+  ["agents.editHooks", "agentsEditHooks"],
+  ["limits.autoReset", "autoResetCredits"],
+] as const satisfies readonly (readonly [PreferenceName, keyof Prefs])[]
+
+export function followedDefault<Key extends typeof FOLLOWED[number][1]>(key: Key): Prefs[Key] {
+  return defaults[key]
+}
+
 interface JsonObject {
   [key: string]: JsonValue
 }
@@ -355,17 +370,6 @@ function readChoice<const Choice extends string>(
 function readStringList(value: StoredValue, fallback: string[]): string[] {
   if (!isJsonArray(value) || !value.every(isJsonString)) return fallback
   return value
-}
-
-function readLoadout(value: StoredValue): { harness: string; model: string }[] {
-  if (!isJsonArray(value)) return []
-  return value.flatMap((entry) =>
-    isJsonObject(entry) &&
-    isJsonString(entry.harness) &&
-    isJsonString(entry.model)
-      ? [{ harness: entry.harness, model: entry.model }]
-      : []
-  )
 }
 
 function readNumberRecord(value: StoredValue): SurfaceWidthMap {
@@ -483,7 +487,6 @@ function parsePrefs(value: JsonValue): Prefs | null {
       defaults.favoriteModels
     ),
     recentModels: readStringList(value.recentModels, defaults.recentModels),
-    modelLoadout: readLoadout(value.modelLoadout),
     showThinking: readBoolean(value.showThinking, defaults.showThinking),
     denseTools: readBoolean(value.denseTools, defaults.denseTools),
     showOriginals: readBoolean(value.showOriginals, defaults.showOriginals),
@@ -607,7 +610,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
 
 function load(): Prefs {
   try {
-    const raw = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY)
+    const raw = localStorage.getItem(KEY) ?? (desktop ? localStorage.getItem(PREVIOUS_KEY) : null) ?? localStorage.getItem(LEGACY_KEY)
     if (!raw) return defaults
     const parsed: JsonValue = JSON.parse(raw)
     return parsePrefs(parsed) ?? defaults
@@ -616,7 +619,8 @@ function load(): Prefs {
   }
 }
 
-export const prefsStore = createStore<Prefs>(load())
+const accountDefaults = desktop ? Object.fromEntries(FOLLOWED.map(([, key]) => [key, defaults[key]])) : {}
+export const prefsStore = createStore<Prefs>({ ...load(), ...accountDefaults })
 export const usePrefs = createHook(prefsStore)
 
 let queued = false
@@ -628,7 +632,7 @@ globalThis.window?.addEventListener?.("storage", (event) => {
     const next = parsePrefs(value)
     if (!next) return
     receiving = true
-    prefsStore.set({ providerModes: next.providerModes, providerSettings: next.providerSettings, settingsOverrides: next.settingsOverrides, modelSettings: next.modelSettings, dismissedRecoveryRequests: next.dismissedRecoveryRequests, quitWithAgents: next.quitWithAgents, whenQuit: next.whenQuit })
+    prefsStore.set({ providerModes: next.providerModes, ...(!desktop && { providerSettings: next.providerSettings }), settingsOverrides: next.settingsOverrides, modelSettings: next.modelSettings, dismissedRecoveryRequests: next.dismissedRecoveryRequests, quitWithAgents: next.quitWithAgents, whenQuit: next.whenQuit })
   } catch {
     return
   } finally {
@@ -643,6 +647,7 @@ prefsStore.subscribe(() => {
     try {
       const stored = {
         ...prefsStore.get(),
+        ...accountDefaults,
         railScopeMigrated: true,
         railOrganiseMigrated: true,
         openCodeProviderDefaultMigrated: true,
@@ -761,7 +766,6 @@ export function bindTheme(): () => void {
   const media = window.matchMedia("(prefers-color-scheme: light)")
   // Every change of prefs comes here: the palette is painted only when it's a different one.
   let appearance: Prefs["appearance"] | undefined
-  let shown: string | undefined
   const paint = () => {
     const prefs = prefsStore.get()
     const light = prefs.theme === "light" || (prefs.theme === "system" && media.matches)
@@ -776,15 +780,6 @@ export function bindTheme(): () => void {
     if (prefs.appearance !== appearance) {
       appearance = prefs.appearance
       paintAppearance(appearance)
-    }
-    // What `index.html` puts on before the next window's first paint, written only when it changed.
-    const early = JSON.stringify({ mode: prefs.theme, css: paintedCss() })
-    if (early === shown) return
-    shown = early
-    try {
-      localStorage.setItem(EARLY_THEME_KEY, early)
-    } catch {
-      // A full store keeps the last look it held; the window still paints the right one once its script runs.
     }
   }
   paint()

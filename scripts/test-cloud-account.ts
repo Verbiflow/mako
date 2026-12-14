@@ -1,3 +1,4 @@
+import type { PreferencesAccount } from "@mako/host/contracts/preferences"
 import type { CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { AccountEvent } from "@mako/protocol/account-events"
 import { PROJECTLESS_READER } from "@mako/protocol/borrow"
@@ -101,7 +102,7 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeEnrolled?: Promise<void>; finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>; tree?: boolean } = {}) {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true }: { preferences?: (device: string) => Promise<number>; runtimeEnrolled?: Promise<void>; finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>; tree?: boolean } = {}) {
   const codes = new Map<string, { challenge: string; device: Pick<CloudDevice, "name" | "platform" | "appVersion"> }>()
   const devices = new Map<string, FakeDevice>()
   /** Every live socket: whose device, and whether it's the account's connection or the device's runtime's link. */
@@ -215,6 +216,10 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
     }
     const caller = verify(bearer)
     if (!caller) return send(401, JSON.stringify({ title: "The connection token isn't valid here" }))
+    if (url.pathname === "/v1/preferences" && preferences) {
+      const status = await preferences(caller.id)
+      return send(status, JSON.stringify({ revision: 0, preferences: {} }))
+    }
     if (request.method === "POST" && ["/v1/cloud/fins/reserve", "/v1/cloud/fins/cancel"].includes(url.pathname)) {
       const limits = await finLimits?.()
       return limits ? send(200, JSON.stringify({ ok: false, reason: "slots", limits })) : send(404)
@@ -2163,6 +2168,63 @@ test("replayed Fin changes share one follow-up read and publish only the new ans
   assert.equal(reads, 2)
   assert.equal(pushes, before + 1)
   assert.deepEqual(mac.accounts.heldCloudFinLimits(), status)
+})
+
+test("preferences use the enrolled device without a cloud plan and a 401 never retries on its successor", async () => {
+  const devices: string[] = []
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<number>()
+  const reading = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<number>()
+  const cloud = await fakeCloud({ preferences: async (device) => {
+    devices.push(device)
+    if (devices.length === 1) return 401
+    if (devices.length === 3) {
+      entered.resolve()
+      return release.promise
+    }
+    if (devices.length === 4) {
+      reading.resolve()
+      return answer.promise
+    }
+    return 200
+  } })
+  cloud.account.entitlements = []
+  const ends: (PreferencesAccount | undefined)[] = []
+  const mac = await signedIn(cloud, { onPreferencesAccount: (end) => ends.push(end) })
+  const before = ends.at(-1)!
+  const edits = { theme: { value: "light", at: 3, op: "here" } }
+  assert.equal((await before.write(edits))?.revision, 0)
+  assert.equal(devices.length, 2, "one ordinary token retry")
+  assert.equal(devices[0], devices[1])
+  const pending = before.write(edits)
+  await entered.promise
+  await mac.accounts.signOut()
+  assert.equal(ends.at(-1), undefined)
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1)!)
+  await mac.until(connected, "re-enrolled")
+  const after = ends.at(-1)!
+  assert.equal(after.account, before.account, "the same account, a different enrollment")
+  release.resolve(401)
+  await assert.rejects(pending, /account changed/)
+  await assert.rejects(before.write(edits), /account changed/)
+  assert.equal(devices.length, 3, "neither a retry nor a queued write reached the new sign-in")
+  const delayed = after.read()
+  await reading.promise
+  assert.notEqual(devices[3], devices[0])
+  await mac.accounts.signOut()
+  cloud.account.id = "u2"
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1)!)
+  await mac.until(connected, "another account")
+  answer.resolve(200)
+  assert.equal(await delayed, undefined)
+  assert.equal((await ends.at(-1)!.read())?.account, "u2")
+  assert.deepEqual(cloud.calls.filter((call) => call.endsWith(" /v1/preferences")), [
+    "PATCH /v1/preferences", "PATCH /v1/preferences", "PATCH /v1/preferences",
+    "GET /v1/preferences", "GET /v1/preferences",
+  ])
 })
 
 test("a late cloud Fin refresh after sign-out cannot restore the old account's limits", async () => {

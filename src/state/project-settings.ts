@@ -91,7 +91,7 @@ export function saveProjectBase(folder: string, baseBranch: string | null): Prom
 
 /**
  * Open settings file: the file where the host keeps the person's settings that follow them between devices
- * (`<user root>/preferences.json`, `PreferenceStore`), in their editor, as Settings › Editor chooses it. The window's
+ * (the current `preferences.json`, `PreferenceStore`), in their editor, as Settings › Editor chooses it. The window's
  * own layout and choices aren't in a file; they're the window's storage.
  */
 export async function openSettingsFile(): Promise<void> {

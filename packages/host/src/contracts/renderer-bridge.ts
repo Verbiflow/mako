@@ -336,7 +336,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     adoptAccessChoices: (modes: Record<string, string>) => invokeTrustedHost<AccessChoices>("mako:access-adopt", modes),
     /** The preferences that follow the person's account (`contracts/preferences.ts`), as they're in effect now. */
     preferences: () => invokeTrustedHost<PreferenceValues>("mako:preferences"),
-    /** The file the preferences are kept in (`<user root>/preferences.json`), made when nothing is kept yet: Settings' Open settings file. */
+    /** The file the preferences are kept in for this account, made when nothing is kept yet: Settings' Open settings file. */
     preferencesFile: () => invokeTrustedHost<string>("mako:preferences-file"),
     /** The person changed one here (null: back to Mako's default): in effect at once, and the account's once it takes it. */
     setPreference: (name: PreferenceName, value: JsonValue | null) => invokeTrustedHost<PreferenceValues>("mako:preference-set", name, value),

@@ -13,14 +13,22 @@ const saved = createStore<{ order: string[] }>({ order: [] })
 const useSaved = createHook(saved)
 let loading: Promise<void> | null = null
 
+/** A full preference snapshot supersedes any older read of the compatibility file. */
+export function applyHarnessOrder(order: string[] = []): void {
+  loading = Promise.resolve()
+  if (!shallowEqual(order, saved.get().order)) saved.set({ order })
+}
+
 export function loadHarnessOrder(): Promise<void> {
-  loading ??= getMako()
+  if (loading) return loading
+  const read = getMako()
     .savedHarnessOrder()
-    .then((order) => saved.set({ order }))
+    .then((order) => { if (loading === read) saved.set({ order }) })
     .catch(() => {
-      loading = null
+      if (loading === read) loading = null
     })
-  return loading
+  loading = read
+  return read
 }
 
 /** These harnesses, by default every one Mako knows, in the person's order. */
@@ -63,10 +71,11 @@ export async function saveHarnessOrder(order: string[]): Promise<void> {
   const next = isDefaultOrder(order, known) ? [] : order
   const previous = saved.get().order
   saved.set({ order: next })
+  const pending = loading
   try {
     await getMako().saveHarnessOrder(next)
   } catch (error) {
-    saved.set({ order: previous })
+    if (pending === loading && saved.get().order === next) saved.set({ order: previous })
     throw error
   }
 }

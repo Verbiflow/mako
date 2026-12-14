@@ -96,9 +96,9 @@ person can use are ⌃⌘1–5 and the picker's first rows. A harness that isn't
 signed in keeps its rows, out of sight. It's kept as `harnessOrder`, which every
 build reads, and `models.order`, the whole list, only while a row is pinned;
 every writer writes both (`savedModelOrder`), and where an older build changed
-the harness order alone, the list is read regrouped by it (`modelOrder`). A
-window's loadout from before (`Prefs.modelLoadout`) is merged in once, each
-pin after its harness's first row, so the harness order stays. Agents read and
+the harness order alone, the list is read regrouped by it (`modelOrder`).
+A window’s old loadout has no recorded account, so it stays in the old window
+storage and is never added to the signed-in person’s list. Agents read and
 change it, and when a model runs out, with the `settings` tool (`models`,
 `run-out`). The web's and phone's Settings › Models show the same list.
 

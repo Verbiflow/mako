@@ -148,9 +148,25 @@ clock and just after the edit in effect (`PreferenceStore.change`, the web's
 `set`), so an edit made after seeing a value always wins over it, whatever
 that device's clock says. A window reaches them
 through its host (`PreferenceStore`, `mako:preferences`, `mako:preference-set`,
-`<user root>/preferences.json` with what it couldn't send yet laid over it);
-the web app and the phone read and write the account directly
+with local edits laid over the last full answer).
+The web app and the phone read and write the account directly
 (`src/web-client/account-preferences.ts`), so they show with every Mac asleep.
+
+Desktop profiles share a user root but sign in separately. The saved sign-in
+selects `<user root>/preferences/<hash>/preferences.json` by cloud origin and
+account ID before a window can read it. That account keeps its revision, pending
+edits and record of past offers even while another account uses the desk.
+Edits made while signed out stay local. An older `<user root>/preferences.json`
+with an account and revision (including zero) is read only for that account on
+the cloud packaged with the app. The original stays in place. A file with no
+owner, revision or account values remains local. Signed-out
+settings go in `preferences/local/preferences.json` under the user root.
+
+Each device enrollment owns its requests, token retries and stream. A sign-out
+retires that queue immediately. A new enrollment of the same account resumes
+its pending edits from disk. A failed sync retries when the link opens, and a
+healthy link adds no read. Preferences need a device sign-in alone. A cloud
+machine uses its own link and may write only the appearance keys.
 
 When a host misses a revision, it reads the full preferences again. Changes
 replayed while a request is in flight share one queued refresh. That refresh
@@ -158,17 +174,17 @@ includes any local edits still waiting to go out. A settings change waits for
 the write it queued because the answer already includes the full preferences.
 Moving a Thread still requires a fresh answer before the destination starts.
 
-What a device kept before is offered once (`offer`), at 0: no file says when a
-choice in it was made (`fin-defaults.json` is written at nearly every session
-start), so a first sync only fills what the account holds nothing for and
-never replaces a choice made since on another device. The account is the
+An unmarked Fin settings or harness order file predates account sync. It is
+offered once at time zero. The modification time tells little about the age
+of a choice because Mako writes `fin-defaults.json` at nearly every session
+start. This lets a first sync fill gaps while keeping newer choices. The account is the
 source of truth and those two files only mirror it, for an older Mako sharing
 `~/.mako` (`FinDefaultsStore.mirror`, `mirrorHarnessOrder`); each mirror write
 marks what it wrote (`preferencesMirror`, `orderMirror`), so every host of the
-user (the app and its profiles) reads a file that still matches its mark as a
-mirror. A synced field that no longer matches it was changed by another
-program (an older Mako keeps the mark as it found it): that's its edit, made
-when the file changed, and it's sent. What's each device's own stays in
+user (the app and its profiles) recognizes a mirror. The mark also names the
+owner by the same hash. Only that owner accepts an older program's edit to a
+mirrored value. A missing key takes its default even when the mirror holds a
+value from another profile. What's each device's own stays in
 its file: its number of Fins at once and the model it last used on each
 harness. `scripts/test-account-preferences.ts` covers the store, the merge and
 the mirror.
@@ -193,9 +209,11 @@ Another palette is one stylesheet (`themeCss`, `#mako-theme`) setting a dozen
 tokens on the root, written in one go (`paintAppearance`), with every control's
 colour transition held for that frame (`withoutTransitions`): one restyle, no
 layout and no React render (`npm run audit:desk -- --phases appearance`). The
-mode and the stylesheet are also kept in `mako.theme-early`, which `index.html`
-puts on the root before the first paint. Whatever draws colours of its own (the
-terminals) hears `mako:theme-painted` and recolours in place.
+desk starts in Mako's default look until the host sends the current settings.
+The previous window store (`mako.prefs.v1`) has no account identity. Desktop
+reads only local settings from it and saves those in `mako.prefs.v2`. The
+previous look, model choices and permissions cannot appear on first paint.
+Whatever draws colours of its own (the terminals) hears `mako:theme-painted` and recolours in place.
 
 Settings › Appearance has one model. **Theme** is a row of cards (`LOOKS`,
 `theme-picker.tsx`), each a palette with the background that suits it and glass
