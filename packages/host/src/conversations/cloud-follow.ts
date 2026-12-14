@@ -7,7 +7,7 @@ import { MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
-import { applyMoveCheckpoint, captureMoveCheckpoint, sameCheckout } from "../workspaces/index.js"
+import { prepareProjectCheckpoints, captureMoveCheckpoint, sameCheckout } from "../workspaces/index.js"
 import { MovePlanSchema, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 
@@ -142,11 +142,12 @@ export class CloudFollow {
       return await worktrees.write(cloudThread, async () => {
         // A way back that began while the machine answered owns the worktree from then.
         if (this.#options.returning(cloudThread) || worktrees.returnWrites(cloudThread) !== began) return "not-followed"
+        const pending = await prepareProjectCheckpoints(this.#options.git, due)
         const state = await this.#asLaid(cloudThread, bases, scratch)
         if (state === "stopped") return "stopped"
-        for (const { path, checkpoint, file } of due) {
+        for (const { path, checkpoint } of due) {
           // Laid over a worktree just read as the checkpoint last laid there: `replace` clears only what Mako laid.
-          await applyMoveCheckpoint(this.#options.git, path, file, checkpoint, { replace: true })
+          await pending.get(path)!()
           state.laid[path] = checkpoint
           await this.#write(state)
         }

@@ -289,7 +289,13 @@ still requires absolute POSIX paths at the source. A drive or share cannot be se
 
 The receiver reads the carry and imports each verified bundle into Git before replacing any returning checkout.
 It reuses one bounded bundle file. Before writing, it checks all the old worktrees, then each again in turn.
-It records the intended move, departure, path, origin and checkpoint before each replacement. After an interruption
+Device and Cloud moves use the same replacement check. A temporary index identifies the Git-visible files
+at the destination. An ignored directory counts as one path, without reading its contents. A collision with
+the incoming commit, staging area or files stops the move, as does a change to an ignore file above local
+files. Move the affected files aside before retrying. Git checks again when it writes the final files.
+A cold worktree can receive explicitly carried ignored files where nothing local would be replaced.
+
+A returning device records the intended move, departure, path, origin and checkpoint before each replacement. After an interruption
 it skips a replacement only if that exact worktree has the expected branch, HEAD, index and files. An uncertain
 write stops the return. A later move can build on a verified replacement only after a definite refusal. Independent
 edits stay in place. Save them elsewhere and restore the original worktree before trying again, or choose another

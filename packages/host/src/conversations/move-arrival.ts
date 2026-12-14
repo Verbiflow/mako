@@ -702,7 +702,7 @@ async function applyRepositories(
   if (returning && (members.length !== returning.paths.length || members.some(({ path }, at) => path !== returning.paths[at])))
     throw new Error("The checkout list doesn't match the prepared project. Choose the device again.")
   if (new Set(members.map(({ path }) => path)).size !== members.length) throw new Error("A checkout was named twice. Choose separate repository folders.")
-  const pending = new Map<string, () => Promise<void>>()
+  const pending = new Map<string, Awaited<ReturnType<typeof prepareMoveCheckpoint>>>()
   for (const [at, member] of members.entries()) {
     const { path, checkpoint, url, branch } = member
     if (returning) {
@@ -722,6 +722,7 @@ async function applyRepositories(
     await rm(file)
   }
   if (returning) for (const member of members) await returning.check(member, "inspect")
+  if (pending.size > 1) for (const apply of pending.values()) await apply.check()
   for (const member of members) {
     const apply = pending.get(member.path)
     if (!apply || await returning?.check(member, "begin") === "applied") continue

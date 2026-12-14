@@ -863,6 +863,31 @@ try {
     assert.deepEqual(readFileSync(first), initial)
     assert.deepEqual(readFileSync(local), original)
 
+    // A local exclusion keeps a new file invisible to the departure comparison. Even an
+    // edit made during the second import must stop the project before its first write.
+    const excluded = join(sh(api, "rev-parse", "--path-format=absolute", "--git-common-dir"), "info", "exclude")
+    const hidden = join(api, "local.txt")
+    const incoming = join(sent, "local.txt")
+    mkdirSync(join(excluded, ".."), { recursive: true })
+    writeFileSync(excluded, "local.txt\n")
+    writeFileSync(incoming, "incoming")
+    let inserted = false
+    mac.beforeGit = (path, args) => {
+      if (path === secondary && args.includes("unbundle")) {
+        inserted = true
+        writeFileSync(hidden, "independent")
+      }
+    }
+    const blocked = await returnShop()
+    assert.equal(inserted, true)
+    assert.match(blocked.kind === "kept-here" ? blocked.reason : "", /local files/)
+    assert.deepEqual(readFileSync(first), initial)
+    assert.equal(readFileSync(hidden, "utf8"), "independent")
+    assert.deepEqual(readFileSync(local), original)
+    assert.equal(linux.store.execution(shopPlaced.session)?.state, "here", "the sender reclaimed the refused move")
+    rmSync(hidden)
+    rmSync(incoming)
+
     // Change the second worktree after all imports and before its replacement.
     let writes = 0
     mac.beforeGit = (path, args) => {
@@ -923,7 +948,7 @@ try {
     mac.beforeGit = (path, args) => {
       if (path !== api) return
       if (args.includes("checkout")) writes++
-      if (args.includes("read-tree") && args.at(-2) === "--reset" && !args.includes("-u")) applied = true
+      if (args.includes("read-tree") && args.at(-2) === "--reset" && args.at(-1) !== "HEAD") applied = true
       if (applied && args.includes("rev-parse") && args.at(-1) === "HEAD") {
         applied = false
         mac.beforeGit = (cwd, command) => { if (cwd === api && command.includes("checkout")) writes++ }

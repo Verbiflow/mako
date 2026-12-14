@@ -177,6 +177,23 @@ try {
     assert.equal(await follow.laid(cloudThread, mac), undefined, "nothing was laid")
   }
 
+  // The machine doesn't know this device's exclusions. A local file that appears
+  // during download is invisible to both comparisons with the last checkout.
+  {
+    const { mac, machine, cloudThread } = await moved("excluded")
+    writeFileSync(join(mac, ".git", "info", "exclude"), "local.txt\n")
+    writeFileSync(join(machine, "local.txt"), "incoming")
+    writeFileSync(join(machine, "a.txt"), "incoming")
+    const following = heldFollow(cloudThread)
+    await following.asked
+    writeFileSync(join(mac, "local.txt"), "independent")
+    following.answer()
+    await assert.rejects(following.following, { kind: "mismatch", message: /local files/ })
+    assert.equal(readFileSync(join(mac, "local.txt"), "utf8"), "independent")
+    assert.equal(readFileSync(join(mac, "a.txt"), "utf8"), "one, as it left\n")
+    assert.equal(await follow.laid(cloudThread, mac), undefined)
+  }
+
   // The worktree's writes run one at a time, in the order asked, whoever asks.
   {
     const order: string[] = []

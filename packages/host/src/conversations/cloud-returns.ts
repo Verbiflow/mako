@@ -19,7 +19,7 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { ThreadFileHistory } from "@mako/protocol"
-import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, reattachWorktree, returnOutside, sameCheckout, type CarriedNotes, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { applyMoveCheckpoint, prepareProjectCheckpoints, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, reattachWorktree, returnOutside, sameCheckout, type CarriedNotes, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -906,22 +906,25 @@ export class CloudReturns {
         await worktrees.returnWrite(plan.cloudThread, async () => {
           // Kept again unless an earlier try (a host that stopped) began laying: then the copy it took stands.
           const kept = plan.laying?.length && plan.kept ? plan.kept : await timed("kept", () => this.#keepAgain(plan))
+          const theirs = forward ? onBranchHere(departure.checkpoint, forward) : departure.checkpoint
+          const pending = await prepareProjectCheckpoints(this.#options.git, [
+            { path: plan.folder, file, checkpoint: theirs },
+            ...others.map(({ repository, file }) => ({ ...repository, file })),
+          ])
           const lay = async (path: string) => {
-            laid.add(path)
             if (plan.laying?.includes(path)) return
             plan.laying = [...plan.laying ?? [], path]
             await this.#write(plan)
           }
           await lay(plan.folder)
-          const theirs = forward ? onBranchHere(departure.checkpoint, forward) : departure.checkpoint
-          await timed("checkpointApplied", () => applyMoveCheckpoint(this.#options.git, plan.folder, file, theirs, { replace: true }))
+          await timed("checkpointApplied", () => pending.get(plan.folder)!(() => laid.add(plan.folder)))
           // What the person changed in the worktree meanwhile is merged in, never written over; then the project's other
           // repositories the same way.
           const sent = (await this.#options.followed?.laid(plan.cloudThread, plan.folder)) ?? forward?.checkpoint
           if (sent) landed.push(await timed("merged", () => this.#merge(plan, plan.folder, sent, kept, theirs, scratch)))
-          for (const { repository, file: bundle } of others) {
+          for (const { repository } of others) {
             await lay(repository.path)
-            await timed("othersApplied", () => applyMoveCheckpoint(this.#options.git, repository.path, bundle, repository.checkpoint, { replace: true }))
+            await timed("othersApplied", () => pending.get(repository.path)!(() => laid.add(repository.path)))
             const base = (await this.#options.followed?.laid(plan.cloudThread, repository.path)) ?? forward?.others.find((other) => other.path === repository.path)?.checkpoint
             const mine = kept.others?.find((other) => other.path === repository.path)
             if (base && mine) landed.push(await timed("merged", () => this.#merge(plan, repository.path, base, mine, repository.checkpoint, scratch)))
@@ -1071,8 +1074,8 @@ export class CloudReturns {
           for (const entry of carried.carry.outside) outsideBytes.set(entry.path, await carried.bytes(entry.path))
         }
         await this.#options.worktrees.returnWrite(plan.cloudThread, async () => {
-          await applyMoveCheckpoint(this.#options.git, take.here, file, departure.checkpoint, { replace: true })
-          for (const other of others) await applyMoveCheckpoint(this.#options.git, other.path, other.file, other.checkpoint, { replace: true })
+          const pending = await prepareProjectCheckpoints(this.#options.git, [{ path: take.here, file, checkpoint: departure.checkpoint }, ...others])
+          for (const apply of pending.values()) await apply()
         })
       } finally {
         await rm(scratch, { recursive: true, force: true })
