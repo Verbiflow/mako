@@ -283,7 +283,8 @@ export class HarnessProfiles {
   }
 
   async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, device?: { fromDevice: true; account?: string }): Promise<SessionSettings | undefined> {
-    if (device?.account !== undefined) await this.host.accounts.requireDeviceAccount(harness, device.account)
+    if (device?.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, device.account))
+      throw new Error("The selected account is unavailable on this device. Choose another account and send again.")
     if (!tuning?.model) return tuning
     if (!device && this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
     const profile = await this.forSend(harness, cwd)

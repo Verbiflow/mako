@@ -225,12 +225,11 @@ export class HarnessAccounts {
     return accounts
   }
 
-  /** A remote picker names an account from this host. Refuse a stale choice before creating a Thread here. */
-  async requireDeviceAccount(harness: string, name: string): Promise<void> {
+  /** A move can pin the CLI login even when another account is selected. */
+  async deviceAccountReady(harness: string, name: string): Promise<boolean> {
     const capability = this.capabilities.get(harness)
-    if (capability?.mode !== "selectable" || !(await this.capabilityAccounts(capability)).some((account) =>
-      account.name === name && !account.missing && !account.removing && !account.signedOut))
-      throw new Error("The selected account is unavailable on this device. Choose another account and send again.")
+    return capability?.mode === "selectable" && (await this.capabilityAccounts(capability)).some((account) =>
+      account.name === name && !account.missing && !account.removing && !account.signedOut)
   }
 
   async catalog(): Promise<AccountCatalog> {

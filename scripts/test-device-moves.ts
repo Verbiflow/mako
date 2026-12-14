@@ -64,6 +64,8 @@ type Device = {
   readHead?: (path: string) => Promise<void>
   failOpen?: boolean
   unavailableModel?: string
+  defaultSignedOut?: boolean
+  onReceive?: () => void
   failAttach?: boolean
   onArrived?: () => void
   restart: () => DeviceArrivals
@@ -98,11 +100,11 @@ type Device = {
   /** The version of device moves it says: none for a Mako from before them. */
   moves?: number
   /** Each conversation's session here as a move asks for it. */
-  sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null; title?: string; settings?: import("@mako/sessions/settings").SessionSettings }>
+  sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null; title?: string; account?: string; settings?: import("@mako/sessions/settings").SessionSettings }>
   /** This device's one checkout finder, which a Thread started here and a Thread moved here both ask. */
   checkouts: PlacedCheckouts
   /** Run as the device takes `mako:move-ready`, before it gets ready. */
-  onReady?: () => void
+  onReady?: (input: z.infer<typeof MoveReadyInputSchema>) => void
 }
 
 const remote = join(root, "remote.git")
@@ -160,6 +162,7 @@ const device = (name: string): Device => {
         if (made.unavailableModel && tuning?.model === made.unavailableModel) throw new Error("Choose another model")
       },
       receive: async (_link, sessions) => {
+        made.onReceive?.()
         if (made.failNative && sessions.some((session) => session.nativeId === made.failNative)) throw new Error("Could not restore this Fin")
         if (made.failArrival) throw new Error(made.failArrival)
         const pulled = { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 }
@@ -173,7 +176,7 @@ const device = (name: string): Device => {
       open: async (session) => {
         made.opened.push(`${session.harness} ${session.nativeId} in ${session.folder}${session.transcript ? ", from Mako's transcript" : ""}`)
         if (made.failOpen) throw new Error("The harness could not start")
-        made.sessions.set(session.conversationId, { harness: session.harness, nativeId: session.nativeId, nativePath: session.path, cwd: session.folder, currentMode: null, settings: session.tuning })
+        made.sessions.set(session.conversationId, { harness: session.harness, nativeId: session.nativeId, nativePath: session.path, cwd: session.folder, currentMode: null, settings: session.tuning, account: session.account })
       },
       take,
       carryTree: (tree) => tree.fins.map((raw) => store.keepEdge(ThreadParentSchema.parse(raw))).length,
@@ -186,7 +189,8 @@ const device = (name: string): Device => {
     checkout: (url) => made.checkouts.find(localRemote(url)),
     projectCheckout: (project, members) => made.checkouts.findProject(project, members.map((member) => ({ path: member.path, remote: localRemote(member.remote) }))),
     arrivalFolder: (_repoRoot, folder) => join(root, name, "worktrees", folder),
-    harness: async (harness) => ({ label: harness === "codex" ? "Codex" : harness, installed: made.installed.has(harness), ready: made.installed.has(harness) && !made.signedOut.has(harness), resumesElsewhere: true }),
+    harness: async (harness) => ({ label: harness === "codex" ? "Codex" : harness, installed: made.installed.has(harness), ready: made.installed.has(harness) && !made.signedOut.has(harness), defaultReady: !made.defaultSignedOut, resumesElsewhere: true }),
+    defaultReady: async () => !made.defaultSignedOut,
     received: (_conversation, request) => made.received === request,
     invoke: async (channel, args, client) => {
       made.invoked.push({ channel, args })
@@ -223,8 +227,8 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
   target.took.push(channel)
   const sent = deviceCallArgs(args)
   if (channel === "mako:move-ready") {
-    target.onReady?.()
     const input = MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0])
+    target.onReady?.(input)
     if (input.from?.following && target.staleParent === input.from.thread) input.from.following.groupMove = randomUUID()
     const answer = await target.arrivals.ready(input)
     if (target.oldReceiver) delete answer.following
@@ -249,7 +253,10 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
     return withHostClient("gateway:desktop:sender", async () => AnswerSchema.parse(await target.arrivals.handOver(input)))
   }
   const answer = channel === "mako:agents-capabilities" ? { orchestration: { version: 1 }, slots: { used: 0, of: 4 }, harnesses: [...target.installed], ...target.moves && { moves: target.moves } }
-    : channel === "mako:place-harnesses" ? { harnesses: ["codex", "claude"].map((harness) => ({ harness, installed: target.installed.has(harness), installable: !target.installed.has(harness), installing: false, ready: target.installed.has(harness) && !target.signedOut.has(harness), models: [], accounts: [] })) }
+    : channel === "mako:place-harnesses" ? { harnesses: ["codex", "claude"].map((harness) => ({ harness, installed: target.installed.has(harness), installable: !target.installed.has(harness), installing: false, ready: target.installed.has(harness) && !target.signedOut.has(harness), models: [], accounts: [
+      { name: "work", label: "Work", active: true },
+      { name: "default", label: "Default", active: false, ...target.defaultSignedOut && { signedOut: true } },
+    ] })) }
     : channel === "mako:place-reach" ? await target.checkouts.reach(localRemote(PlaceReachInputSchema.parse(hostCallSchema(channel).parse(sent)[0]).remote))
     : channel === "mako:move-answer" ? await target.arrivals.answer(hostCallSchema(channel).parse(sent)[0])
     : channel === "mako:move-refuse" ? await target.arrivals.refuse(DeviceMoveRefuseInputSchema.parse(hostCallSchema(channel).parse(sent)[0]))
@@ -331,6 +338,7 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
       adopt: async (conversation) => void from.followed.push(`${conversation.conversationId} on ${devices.get(conversation.device)?.name}`),
     },
     live: {
+      pinnedAccount: (id) => from.sessions.get(id)?.account,
       handOff: async (conversation) => {
         if (!from.pauses) return undefined
         from.pauses.push(conversation)
@@ -443,12 +451,20 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
     assert.deepEqual(source.pauses, [], "a receiver without the acknowledgement cannot take a group")
     delete destination.oldReceiver
     const work = source.sessions.get(fins[1]!.conversation)!
-    let ready = 0
-    destination.onReady = () => { if (++ready === 2) work.currentMode = "access:ask" }
-    const reduced = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
-    assert.ok(reduced.kind === "kept-here" && /permissions changed/.test(reduced.reason), JSON.stringify(reduced))
-    assert.deepEqual(source.pauses, [], "changing the grant while another worktree stages keeps every turn running")
-    work.currentMode = "access:full"
+    for (const change of ["permissions", "tuning"]) {
+      const options = { effort: "high" }
+      work.settings = { model: "running", options }
+      destination.onReady = ({ from }) => {
+        // The parent's ready call comes before any Fin has a plan to invalidate.
+        if (!from?.following) return
+        if (change === "permissions") work.currentMode = "access:ask"
+        else options.effort = "low"
+      }
+      const changed = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
+      assert.ok(changed.kind === "kept-here" && changed.reason.includes(change), JSON.stringify(changed))
+      assert.deepEqual(source.pauses, [], "a change during staging keeps every turn running")
+      work.currentMode = "access:full"
+    }
     delete destination.onReady
   }
   if (scenario === "partial") destination.failNative = "n-two"
@@ -542,10 +558,12 @@ try {
   // Studio → build-box: the cloud's steps, the destination's store the keeper.
   {
     const steps: ThreadMoveStep[] = []
-    const named = mover(mac, () => checkout, [], { live: { handOff: async () => undefined, continueTurn: () => undefined, waitingPrompts: () => [], carried: () => undefined, pinnedAccount: () => "work" } })
-    const denied = await named.move(conversation, move(), undefined, { to: { device: linux.id, name: linux.name } })
+    const source = mac.sessions.get(conversation)!
+    source.account = "work"
+    const denied = await mover(mac, () => checkout).move(conversation, move(), undefined, { to: { device: linux.id, name: linux.name } })
     assert.ok(denied.kind === "kept-here" && /named account/.test(denied.reason))
     assert.equal(linux.took.length, 0, "a named pin cannot select a different device's same-named login")
+    source.account = "default"
     const moves = mover(mac, (id) => (id === conversation ? checkout : undefined), steps, {
       remembered: () => ({ modeId: "access:full", settings: { model: "earlier" } }),
     })
@@ -558,6 +576,7 @@ try {
     const here = join(root, "build-box", "worktrees", "fix")
     assert.equal(readFileSync(join(here, "a.txt"), "utf8"), "one, changed by the Thread\n", "the change that wasn't committed came with it")
     assert.equal(sh(here, "symbolic-ref", "--short", "HEAD"), "mako/fix", "on its own branch")
+    assert.equal(linux.sessions.get(conversation)?.account, "default", "open on the CLI login even with work active there")
     assert.deepEqual(linux.sessions.get(conversation)?.settings, tuned, "resume the running model and effort over older memory")
     assert.deepEqual(linux.opened, [`codex n-1 in ${here}`], "resumed natively, in its folder there")
     const start = linux.invoked.find((each) => each.channel === "mako:live-start")
@@ -599,13 +618,32 @@ try {
   // An arrival that fails before the claim (its records can't be read there): refused in the destination's store, and
   // the Thread runs on the studio again.
   {
-    assert.deepEqual(mac.sessions.get(conversation)?.settings, tuned, "the return resumes the same tuning")
+    const source = mac.sessions.get(conversation)!
+    assert.deepEqual(source.settings, tuned, "the return resumes the same tuning")
+    assert.equal(source.account, "default")
+    const to = { device: linux.id, name: linux.name }
+    const moves = mover(mac, () => checkout)
+    const reason = "Sign in to the default Codex account on build-box, then move the Thread again."
+    linux.defaultSignedOut = true
+    assert.deepEqual(await moves.check(conversation, to), { kind: "kept", reason })
+    const refused = await moves.move(conversation, move(), undefined, { to })
+    assert.ok(refused.kind === "kept-here" && refused.reason.includes(reason), JSON.stringify(refused))
+    assert.equal(mac.store.execution(placed.session)?.generation, 5, "the source never released it")
+    delete linux.defaultSignedOut
+    linux.onReceive = () => { linux.defaultSignedOut = true }
+    const late = await moves.move(conversation, move(), undefined, { to })
+    assert.ok(late.kind === "kept-here" && late.reason.includes(reason), JSON.stringify(late))
+    assert.equal(mac.store.execution(placed.session)?.state, "here", "a late sign-out refused the claim")
+    delete linux.onReceive
+    delete source.account
+    assert.deepEqual(await moves.check(conversation, to), { kind: "ready" }, "an unpinned tab can use the active account")
     linux.unavailableModel = tuned.model
     const retired = await mover(mac, () => checkout).move(conversation, move(), undefined, { to: { device: linux.id, name: linux.name } })
     assert.ok(retired.kind === "kept-here" && /Choose another model/.test(retired.reason), JSON.stringify(retired))
     assert.equal(mac.store.execution(placed.session)?.state, "here")
     assert.equal(linux.opened.length, 1, "no second launch on the destination")
     delete linux.unavailableModel
+    delete linux.defaultSignedOut
     linux.failArrival = "the originals answered 503"
     const id = move()
     const outcome = await mover(mac, (cid) => (cid === conversation ? checkout : undefined)).move(conversation, id, undefined, { to: { device: linux.id, name: linux.name } })

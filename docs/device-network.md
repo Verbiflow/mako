@@ -298,9 +298,14 @@ A paired device needs no cloud subscription for these checks.
 
 An open Thread takes its model and tuning from its owner. A matching local folder or native session ID says
 nothing about that remote Session. A move carries the running model and its options ahead of older saved settings.
-The receiving device checks that choice before it claims the move. A named account is local to one device.
-Switch the Thread to the harness’s default account before moving between devices. Cloud moves use their own
-provisioned sign-ins.
+The source checks each tab’s settings and account again when it releases ownership. After restart or eviction,
+it reads the pin from the active binding in the journal listing, without opening the transcript. The pin stays
+on the host. A missing binding stops the move until the tab reconnects.
+
+A named account is local to one device. Switch the Thread to the harness’s default account before moving
+between devices. An explicit default requires the destination’s own default login, even when a named account
+is active. The destination reports a missing login as it prepares and checks again before claiming the Thread.
+An unpinned tab can use the destination’s active account. Cloud moves use their own provisioned sign-ins.
 
 ## 4. What stops a place, and the one action for each
 

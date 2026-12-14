@@ -475,42 +475,99 @@ try {
     world.say(conversation, "seed the native session")
     await world.settle()
     let live = world.live
-    const s = setup("metadata-plan", { make: (base) => ({ ...base, session: () => {
-      const found = live.session(conversation)
-      return found && { ...found, cwd: base.checkout(conversation)!.path }
-    } }) })
-    let cold: LiveConversations | undefined
-    const planWithoutJournals = async () => {
+    const s = setup("metadata-plan", { make: (base) => ({
+      ...base,
+      session: (id) => {
+        if (id !== conversation) return base.session(id)
+        const found = live.session(id)
+        return found && { ...found, cwd: base.checkout(id)!.path }
+      },
+      live: { ...base.live, pinnedAccount: (id, harness) => id === conversation ? live.pinnedAccount(id, harness, "move") : undefined },
+      devices: { call: async () => { throw new Error("unexpected destination call") }, adopt: async () => {} },
+    }) })
+    const planWithoutJournals = async (path: string, named = false) => {
       const noLoad = mock.method(LiveRecords.prototype, "load", () => { throw new Error("readiness loaded a conversation journal") })
+      const noRead = mock.method(LiveJournal.prototype, "read")
+      const noSliced = mock.method(LiveJournal.prototype, "readSliced")
       const noCommit = mock.method(LiveJournal.prototype, "commit", () => { throw new Error("readiness committed a conversation journal") })
-      try { return await s.moves.readyPlan(s.conversation) }
-      finally { noLoad.mock.restore(); noCommit.mock.restore() }
+      try {
+        assert.deepEqual((await s.moves.readyPlan(s.conversation)).paths, ["/codex/n-1.jsonl", path])
+        if (named) {
+          const check = await s.moves.check(s.conversation, { device: randomUUID() })
+          assert.ok(check.kind === "kept" && /named account/.test(check.reason), JSON.stringify(check))
+        }
+        assert.equal(noRead.mock.callCount() + noSliced.mock.callCount() + noLoad.mock.callCount(), 0)
+      } finally {
+        noLoad.mock.restore()
+        noRead.mock.restore()
+        noSliced.mock.restore()
+        noCommit.mock.restore()
+      }
     }
     try {
       const warm = live.session(conversation)
       assert.ok(warm?.nativeId && warm.nativePath, "the harness started and its native path is indexed")
-      assert.deepEqual((await planWithoutJournals()).paths, [warm.nativePath])
+      s.threads.registerJournal({ conversationId: conversation, createdAt: clock++, harness: warm.harness, bindings: [{ provider: warm.harness, nativeId: warm.nativeId, path: warm.nativePath }], ancestry: { parentId: s.conversation, placement: "parent-thread" } }, s.threads.person())
+      await planWithoutJournals(warm.nativePath)
       await world.close()
-      // A retired binding may name the same native session at its old path. Only the active binding is current.
-      const db = new DatabaseSync(join(world.root, "journals", `${conversation}.sqlite`))
-      try {
-        const row = z.object({ value: z.string() }).parse(db.prepare("SELECT value FROM metadata WHERE id=1").get())
-        const metadata = z.object({ control: z.object({ activeBindingId: z.string(), bindings: z.array(z.object({ id: z.string() }).loose()) }).loose() }).loose().parse(JSON.parse(row.value))
-        const binding = metadata.control.bindings.find((binding) => binding.id === metadata.control.activeBindingId)
-        assert.ok(binding)
-        metadata.control.bindings.unshift({ ...binding, id: randomUUID(), path: "/retired-binding/path" })
-        db.prepare("UPDATE metadata SET value=? WHERE id=1").run(JSON.stringify(metadata))
-      } finally { db.close() }
-      cold = new LiveConversations({ root: join(world.root, "journals"), appPath: world.root, driver: () => undefined, history: async () => null, emit: () => {} })
-      live = cold
-      assert.equal(live.held(conversation), undefined, "the journal is cold after reopening")
-      assert.deepEqual((await planWithoutJournals()).paths, [warm.nativePath], "the recovered listing still validates and carries the tab")
-      assert.equal(live.held(conversation), undefined, "planning left it cold")
+      const journals = join(world.root, "journals")
+      for (const account of ["work", "default", undefined, "invalid"] as const) {
+        const db = new DatabaseSync(join(journals, `${conversation}.sqlite`))
+        try {
+          const row = z.object({ value: z.string() }).parse(db.prepare("SELECT value FROM metadata WHERE id=1").get())
+          const metadata = z.object({ control: z.object({ activeBindingId: z.string(), bindings: z.array(z.object({ id: z.string() }).loose()) }).loose() }).loose().parse(JSON.parse(row.value))
+          const control = metadata.control
+          const binding = control.bindings.find((binding) => binding.id === control.activeBindingId)
+          assert.ok(binding)
+          control.bindings = [{ ...binding, id: randomUUID(), path: "/retired-binding/path", account: "obsolete" }, { ...binding, account }]
+          if (account === "invalid") control.activeBindingId = randomUUID()
+          db.prepare("UPDATE metadata SET value=? WHERE id=1").run(JSON.stringify(metadata))
+        } finally { db.close() }
+        live = new LiveConversations({ root: journals, appPath: world.root, driver: () => undefined, history: async () => null, emit: () => {} })
+        try {
+          assert.equal(live.held(conversation), undefined, "the secondary journal is cold after reopening")
+          if (account === "invalid") {
+            await assert.rejects(s.moves.readyPlan(s.conversation), /verify/)
+          } else {
+            assert.equal(live.pinnedAccount(conversation, warm.harness), account)
+            assert.doesNotMatch(JSON.stringify(live.listed()), /obsolete|nativeBindings|"pin":/)
+            await planWithoutJournals(warm.nativePath, account === "work")
+            assert.equal(live.held(conversation), undefined, "planning left it cold")
+            assert.ok(live.snapshot(conversation))
+            assert.equal(live.pinnedAccount(conversation, warm.harness), account)
+            assert.ok(live.letGo(conversation))
+            assert.equal(live.pinnedAccount(conversation, warm.harness), account, "eviction kept the active pin")
+          }
+        } finally { await live.stop() }
+      }
     } finally {
-      if (cold) await cold.stop()
-      else await world.close()
+      if (live === world.live) await world.close()
       s.threads.close()
     }
+  }
+  for (const change of ["account", "model", "effort"] as const) {
+    const settings = { model: change === "effort" ? undefined : "running", options: { effort: "high" } }
+    let pin: string | undefined = "default"
+    const s = setup("late-" + change, { make: (base) => ({
+      ...base,
+      session: (id) => {
+        const session = base.session(id)
+        return session && { ...session, settings }
+      },
+      live: { ...base.live, pinnedAccount: () => pin },
+      moves: { ...base.moves, release: async (input) => {
+        if (change === "account") pin = undefined
+        else if (change === "model") settings.model = "other"
+        else settings.options.effort = "low"
+        return base.moves.release(input)
+      } },
+    }) })
+    s.gateway.readyAnswer = { folder: s.checkout, carry: true, account: true }
+    const result = await s.moves.move(s.conversation, move())
+    assert.ok(result.kind === "kept-here" && /tuning/.test(result.reason), JSON.stringify(result))
+    assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
+    assert.equal(s.gateway.handOvers.size, 0)
+    s.threads.close()
   }
   // The whole way: ahead, released, arrived with what was sent after, claimed, confirmed, resumed under its own id.
   {

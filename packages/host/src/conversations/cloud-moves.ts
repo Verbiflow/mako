@@ -655,6 +655,10 @@ export function harnessMoveWords(block: PlaceHarnessBlock, label: (harness: stri
   return `${block.line}, and no harness is ready there. Install or sign in to one on ${device} first.`
 }
 
+export function defaultSignIn(label: string, device: string): string {
+  return `Sign in to the default ${label} account on ${device}, then move the Thread again.`
+}
+
 /** Where a move goes, as its words say it: "the cloud", or the device by its name. */
 function whereTo(plan: Pick<Plan, "to">): string {
   return plan.to ? (plan.to.name ?? "your other device") : "the cloud"
@@ -882,6 +886,10 @@ export class CloudMoves {
       for (const harness of new Set(sessions.map((session) => session.harness))) {
         const block = placeHarnessBlock(there, harness, order, label, name) ?? elsewhereBlock(there, harness, order, label, name)
         if (block) return { kind: "harness", reason: harnessMoveWords(block, label, name), block }
+        const accounts = there.harnesses.find((each) => each.harness === harness)?.accounts
+        if (accounts?.length && !accounts.some((each) => each.name === "default" && !each.signedOut) &&
+            sessions.some((each) => each.harness === harness && each.account === "default"))
+          return { kind: "kept", reason: defaultSignIn(label(harness), name) }
       }
     }
     for (const [at, answer] of reached.entries()) {
@@ -1270,18 +1278,16 @@ export class CloudMoves {
       if (conversation !== conversationId && conversation && this.#options.archived?.(conversation)) continue
       const session = conversation ? this.#options.session(conversation) : undefined
       const { nativeId, nativePath, harness, cwd } = session ?? {}
+      const account = conversation && harness && nativeId ? this.#options.live.pinnedAccount?.(conversation, harness) : undefined
       if (!conversation || !session || !nativeId || !nativePath || !harness) throw new Error("Every tab in the Thread needs to have started before it moves: send a first message or close the empty tab.")
       const root = project ?? folder
       if (own && !withinFolder(cwd, root)) throw new Error(`A tab in this Thread works in ${cwd ?? "another folder"}, outside its worktree, so the Thread can't move.`)
-      const remembered = this.#options.remembered(harness, nativeId)
+      const { modeId, tuning } = this.#settings(session, nativeId)
       const planned: PlanSession = { session: moving.session, conversationId: conversation, harness, nativeId, path: nativePath }
       if (own && cwd && !sameFolder(cwd, folder)) planned.cwd = cwd
-      const modeId = remembered?.modeId ?? session.currentMode ?? undefined
       if (modeId) planned.modeId = modeId
-      const tuning = session.settings?.model ? session.settings : remembered?.settings
-      if (tuning) planned.tuning = tuning
+      if (tuning) planned.tuning = structuredClone(tuning)
       if (session.title) planned.title = session.title
-      const account = this.#options.live.pinnedAccount?.(conversation, harness)
       // Account names belong to one device. Only the cloud has a provisioned sign-in for a named pin.
       if (to && selectionOf(account) !== null)
         throw new Error("This Thread uses a named account here. Switch it to the harness’s default account before moving it to another device.")
@@ -1478,14 +1484,26 @@ export class CloudMoves {
       return { child: child.thread, op: child.following.op }
     })
     check(plan.following?.parent ?? plan.thread, members, plan.to?.device ?? plan.binding?.cloud ?? plan.cloudThread, !!plan.following)
-    for (const member of [plan, ...children]) {
-      for (const session of member.sessions) {
-        const live = this.#options.session(session.conversationId)
-        const mode = this.#options.remembered(session.harness, session.nativeId)?.modeId ?? live?.currentMode ?? undefined
-        if (!live || live.nativeId !== session.nativeId || live.harness !== session.harness || mode !== session.modeId ||
-            (live.currentMode && live.currentMode !== mode) || this.#options.live.pinnedAccount?.(session.conversationId, session.harness) !== session.account)
-          throw new Error("A Session or its permissions changed. Check the selected Threads and try again.")
-      }
+    for (const member of [plan, ...children]) this.#checkSessions(member)
+  }
+
+  #settings(session: Pick<LiveSnapshot["session"], "harness" | "currentMode" | "settings">, nativeId: string) {
+    const remembered = this.#options.remembered(session.harness, nativeId)
+    const reported = session.settings
+    // A harness can report effort without repeating the model. Keep that choice over an older saved one.
+    const tuning = reported?.model ? reported : reported?.options ? { ...remembered?.settings, options: reported.options } : remembered?.settings
+    return { modeId: remembered?.modeId ?? session.currentMode ?? undefined, tuning }
+  }
+
+  #checkSessions(plan: Plan): void {
+    for (const session of plan.sessions) {
+      const live = this.#options.session(session.conversationId)
+      if (!live || live.nativeId !== session.nativeId || live.harness !== session.harness)
+        throw new Error("A tab changed during the move. Check the Thread and try again.")
+      const { modeId, tuning } = this.#settings(live, session.nativeId)
+      if (modeId !== session.modeId || ((plan.group || plan.following) && live.currentMode && live.currentMode !== modeId) ||
+          !isDeepStrictEqual(tuning, session.tuning) || this.#options.live.pinnedAccount?.(session.conversationId, session.harness) !== session.account)
+        throw new Error("A tab’s account, model, tuning or permissions changed. Check the Thread and try moving it again.")
     }
   }
 
@@ -1745,9 +1763,10 @@ export class CloudMoves {
         plan.takesAccount = ready?.account === true
         if (!plan.takesAccount && plan.sessions.some((session) => session.account))
           throw new Error(`Update Mako on ${whereTo(plan)} before moving. This version can’t keep the selected account.`)
-        const missing = plan.sessions.find((session) => selectionOf(session.account) === null && ready?.missingSignIns?.includes(session.harness))
+        const missing = plan.sessions.find((session) => (plan.to ? session.account === "default" : selectionOf(session.account) === null) && ready?.missingSignIns?.includes(session.harness))
         if (missing) {
           const label = this.#options.harnessCloud?.label(missing.harness) ?? missing.harness
+          if (plan.to) throw new Error(defaultSignIn(label, whereTo(plan)))
           throw new Error(`Mako Cloud has no sign-in for ${label}. Check Devices & sync in Settings before moving.`)
         }
         if (!plan.to && plan.groupAccount) {
@@ -2091,6 +2110,7 @@ export class CloudMoves {
           this.#checkGroup(plan, [])
           return []
         }
+        if (!plan.group) this.#checkSessions(plan)
         const cut = this.#cut(plan.thread, !!fins)
         if (cut) throw new TreeKeepsError(cut)
         return fins?.() ?? []

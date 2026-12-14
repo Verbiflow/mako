@@ -2019,10 +2019,11 @@ export class LiveConversations {
   }
 
   /** The account `id` is pinned to on `harness`, whatever is selected: a move's, on its binding, for a Fin and an Apex alike. */
-  pinnedAccount(id: string, harness: string): string | undefined {
-    const resident = this.records.get(id)
-    const binding = resident && activeBinding(resident)
-    return binding?.provider === harness ? binding.account : undefined
+  pinnedAccount(id: string, harness: string, purpose?: "move"): string | undefined {
+    const pin = this.records.pinnedAccount(id, harness)
+    if (pin === null && purpose === "move")
+      throw new Error("Mako can’t verify this tab’s account. Reconnect the tab and check its account before moving.")
+    return pin ?? undefined
   }
 
   /** The conversation's whole transcript as a file, the bundle a switch hands over (`prepareLiveContext`). */
