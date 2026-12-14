@@ -241,7 +241,7 @@ export function threadActivity(rows: readonly Pick<ReportedSession, "thread" | "
  * A Session that runs elsewhere is the other owner's to say; an archived conversation isn't listed, nor is a session
  * its harness deleted or archived.
  */
-export function ownedSessions(sources: ReportSources): ReportedSession[] {
+export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSession[]) => void): ReportedSession[] {
   const work = new Map(sources.work().map((item) => [item.id, item.status]))
   const now = sources.now()
   // Every path a conversation of this host reads, closed ones included: its session is that conversation's to list.
@@ -406,6 +406,10 @@ export function ownedSessions(sources: ReportSources): ReportedSession[] {
   // of them is at work or started within the window: ended weeks ago, they kept it listed, and uploaded, for good.
   const apexes = new Set(rows.flatMap((row) => (row.apex || row.fins?.some((fin) => finKeeps(fin, now)) ? [row.thread] : [])))
   const tiered = rows.filter((row) => apexes.has(row.thread) || syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now) !== undefined)
+  if (quiet) {
+    const recent = new Set(tiered.map((row) => row.thread))
+    quiet(rows.filter((row) => !recent.has(row.thread) && !row.move && row.state !== "moving" && !!row.nativeId && !!row.project))
+  }
   return tiered.sort((left, right) => syncOrder(left, right, threads)).slice(0, LISTED_PER_OWNER)
 }
 

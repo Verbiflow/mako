@@ -1,3 +1,4 @@
+import { SESSION_HISTORY_PATH, HistoryRevisionSchema, HistoryResultsSchema, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRunBoundAnswerSchema, ApiRunBoundAskSchema, ApiRunHandedAnswerSchema, ApiRunHandedSchema, type ApiRunBoundAnswer, type ApiRunBoundAsk, type ApiRunHanded, type ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
@@ -797,6 +798,21 @@ export class CloudAccounts {
    */
   async sessionListings(): Promise<SessionListings> {
     return SessionListingsSchema.parse(await (await this.#call("sessions.list", "GET", "/v1/sessions")).json())
+  }
+
+  async historyRevision(): Promise<number | undefined> {
+    const response = await this.#call("sessions.list", "GET", SESSION_HISTORY_PATH, undefined, false, [404])
+    return response.status === 404 ? undefined : HistoryRevisionSchema.parse(await response.json()).revision
+  }
+
+  async publishHistory(page: HistoryWrite): Promise<number> {
+    const response = await this.#call("sessions.list", "PUT", SESSION_HISTORY_PATH, page)
+    return HistoryRevisionSchema.parse(await response.json()).revision
+  }
+
+  async historyPage(query: HistoryQuery): Promise<HistoryResults | undefined> {
+    const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH, query, false, [404])
+    return response.status === 404 ? undefined : HistoryResultsSchema.parse(await response.json())
   }
 
   /** A message for a Session whose owner is off, kept by the account until its owner takes it (`waiting.ts`). */

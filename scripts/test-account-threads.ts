@@ -1,9 +1,11 @@
+import { QuietSessions, historyProject } from "@mako/host/conversations/quiet-sessions"
+import { HistoryWriteSchema, type HistoryWrite } from "@mako/protocol/session-history"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LAST_MOVED_FILE, LastMovedStamps, SETTLE_MS } from "@mako/host/conversations/last-moved"
 import { tmpdir } from "node:os"
@@ -137,6 +139,48 @@ test("a Thread worked in within the week is listed whole, its older Sessions too
   const rows = ownedSessions(host([summary("c-1", old), summary("c-2", old), summary("c-3", old), summary("c-4", old)], { work: [work("c-2", "running")], moved: { "c-3": NOW - 60_000 }, threads }))
   assert.deepEqual(rows.map((row) => row.conversation), ["c-2", "c-3", "c-4"], "at work first; then Thread 103 whole, its Session of 8 days ago with it")
   assert.equal(rows.find((row) => row.conversation === "c-3")?.activityAt, new Date(NOW - 60_000).toISOString())
+})
+
+
+test("a repository and subfolder match between devices with different checkout roots", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-history-project-"))
+  const origin = { read: async () => ({ url: "https://github.com/example/tools" }) }
+  try {
+    for (const path of ["first", "second/other"]) {
+      const repo = join(root, path)
+      mkdirSync(join(repo, ".git"), { recursive: true })
+      mkdirSync(join(repo, "cli"))
+      assert.equal(await historyProject(origin, join(repo, "cli")), "github.com/example/tools/cli")
+      assert.equal(await historyProject(origin, repo), "github.com/example/tools")
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("only quiet Threads enter the history inventory and an archive withdraws the row", async () => {
+  const day = 86_400_000
+  const sessions = [summary("c-1", NOW - 15 * day, { nativeId: "first" }), summary("c-2", NOW - 8 * day, { nativeId: "second" })]
+  const writes: HistoryWrite[] = []
+  const inventory = new QuietSessions(() => ({
+    accountId: () => uuid(300), deviceId: async () => uuid(400),
+    historyRevision: async () => writes.length,
+    publishHistory: async (page) => writes.push(HistoryWriteSchema.parse(page)),
+  }), async () => "github.com/example/tools")
+  const sweep = async (archived: string[]) => {
+    let reported: Promise<void> | undefined
+    const live = ownedSessions(host(sessions, { archived, moved: { "c-1": NOW - day }, threads: { "c-1": 101, "c-2": 102 } }),
+      (quiet) => { reported = inventory.update(quiet) })
+    assert.deepEqual(live.map((row) => row.session), [uuid(1)])
+    await reported
+  }
+  await sweep([])
+  await sweep([])
+  assert.equal(writes.length, 1, "an unchanged sweep sends nothing")
+  assert.deepEqual(writes[0]!.rows.map((row) => row.session), [uuid(2)])
+  assert.doesNotMatch(JSON.stringify(writes), /Users|title|asked/)
+  await sweep(["c-2"])
+  assert.deepEqual(writes[1]?.rows, [])
 })
 
 test("when a conversation moved is its journal's last write at a new revision: an empty write-ahead log isn't one, nor a read of it after a restart", async () => {
