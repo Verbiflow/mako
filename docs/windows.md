@@ -77,14 +77,18 @@ and trust exchange. It cannot establish real sign-in, cross-device consent or ha
 
 ## The taskbar
 
-Each desk window gets the same fin that the installer embeds in `Mako.exe` from
-`dist/icons/app-icon.png`. The process, the packaged windows and the Start menu
-shortcut share `dev.mako.app` so Windows can group them. A pin uses icon zero
-from the executable and opens Mako without a sign-in switch or a previous link.
+The Windows desktop build makes `dist-electron/Mako.ico` from the current
+`public/icons/app-icon.png`. The process, desk windows and installed Start menu
+shortcut share `dev.mako.app`. Explorer can take a group's icon from the executable,
+so each development window points the group at the built icon instead of `electron.exe`.
+Development leaves the relaunch command alone because the launcher owns the dev server.
+The installed app uses the same fin embedded in `Mako.exe` and reopens without a
+sign-in switch or a previous link.
 
-To check on Windows, open a second window, check the group icon with and without
-a badge, then pin, close and reopen Mako. Also check an existing pin after an
-upgrade and the first window brought forward after sign-in.
+To check on Windows, run `npm run desktop` and open a second window with taskbar
+buttons combined. Check the fin with and without a badge. Repeat on the installed
+app, then pin, close and reopen Mako. Also check an existing pin after an upgrade
+and the first window brought forward after sign-in.
 
 ## Starting at sign-in
 

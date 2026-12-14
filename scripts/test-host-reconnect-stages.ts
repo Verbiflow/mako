@@ -196,14 +196,15 @@ console.log("host reconnect stages: quiet at first, Try now past 10 s, Restart M
   const exe = "C:\\Program Files\\Mako\\Mako.exe"
   const taskbar = windowsTaskbar("app.asar", exe)
   assert.equal(taskbar.icon, join("app.asar", pkg.build.win.icon))
-  assert.equal(taskbar.appId, pkg.build.appId)
   assert.deepEqual(taskbar.details, {
     appId: pkg.build.appId, appIconPath: exe, appIconIndex: 0,
     relaunchCommand: `"${exe}"`, relaunchDisplayName: pkg.build.productName,
   }, "pinning a window starts Mako without a login switch or link")
   const dev = windowsTaskbar("checkout")
-  assert.equal(dev.icon, join("checkout", "public/icons/app-icon.png"))
-  assert.equal(dev.details, undefined, "never pin a bare development Electron executable")
+  assert.equal(dev.icon, join("checkout", pkg.build.win.icon))
+  assert.deepEqual(dev.details, {
+    appId: pkg.build.appId, appIconPath: dev.icon, appIconIndex: 0,
+  }, "a group uses the checkout's icon without a bare Electron relaunch command")
   assert.ok(installedDesktop(true, false, {}))
   assert.ok(!installedDesktop(false, false, {}))
   assert.ok(!installedDesktop(true, true, {}))

@@ -555,7 +555,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     clearTimeout(agentViewsIdle)
     guardDeskNavigation(window.webContents, isDeskUrl, (url) => hostLog("desktop", "blocked agent view navigation", { url }))
   } else {
-    if (taskbar?.details) window.setAppDetails(taskbar.details)
+    if (taskbar) window.setAppDetails(taskbar.details)
     watchRendererHealth(window, crashes, { closing: () => shuttingDown || closingLocally || shutdownAction !== null })
     trackCover(window)
   }
@@ -681,7 +681,7 @@ async function start() {
     const { link, hidden } = desktopLaunch(process.argv, true)
     hideFirstWindow = hidden
     // Toasts are attributed to the Start menu entry the installer made, which carries the app's id.
-    app.setAppUserModelId(taskbar.appId)
+    app.setAppUserModelId(taskbar.details.appId)
     if (installedDesktop(app.isPackaged, app.commandLine.hasSwitch("background"), process.env)) {
       // `mako:` links open here; the uninstaller removes the registration (`build/installer.nsh`).
       // `"Mako.exe" "--" "%1"`: after `--` Chromium reads no switch, so a link can't pass one.

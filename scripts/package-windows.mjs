@@ -160,7 +160,7 @@ try {
   else if (!args.includes("--dir")) console.warn("::warning::MAKO_CLOUD_URL is unset: this release can't sign in to the Mako cloud or send telemetry")
   const extraMetadata = { ...pkg.build.extraMetadata, makoDistribution: signed ? "signed" : "unsigned", makoBuild, ...(makoCloud && { makoCloud }) }
   const buildConfig = { ...pkg.build, extraMetadata }
-  // Use the window's frozen PNG for the executable and NSIS shortcuts. A missing icon falls back to Electron.
+  // Use the window's frozen icon for the executable and NSIS shortcuts. A missing icon falls back to Electron.
   const icon = join(stage, buildConfig.win.icon)
   assert.ok((await stat(icon)).isFile())
   const workspaceFiles = buildConfig.files.flatMap((entry) => {

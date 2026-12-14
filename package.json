@@ -775,7 +775,7 @@
       ]
     },
     "win": {
-      "icon": "dist/icons/app-icon.png",
+      "icon": "dist-electron/Mako.ico",
       "target": [
         "nsis"
       ],

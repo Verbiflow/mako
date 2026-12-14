@@ -5,16 +5,15 @@ import { DEEP_LINK_SCHEME, deepLinkInArgv } from "./desktop-deep-link.js"
 /** Windows adds this switch to its Startup apps launch. A later interactive launch takes precedence. */
 export const SIGN_IN = "--at-login"
 
-/** The window reads the PNG. Explorer needs a resource outside app.asar and a visible launch even after sign-in. */
+/** Explorer needs a group icon outside app.asar. Only the installed app can relaunch without its dev server. */
 export function windowsTaskbar(root: string, executable?: string) {
-  const appId = "dev.mako.app"
+  const icon = join(root, "dist-electron/Mako.ico")
   return {
-    appId,
-    icon: join(root, executable ? "dist" : "public", "icons/app-icon.png"),
-    details: executable ? {
-      appId, appIconPath: executable, appIconIndex: 0,
-      relaunchCommand: `"${executable}"`, relaunchDisplayName: "Mako",
-    } : undefined,
+    icon,
+    details: {
+      appId: "dev.mako.app", appIconPath: executable ?? icon, appIconIndex: 0,
+      ...(executable && { relaunchCommand: `"${executable}"`, relaunchDisplayName: "Mako" }),
+    },
   }
 }
 
