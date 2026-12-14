@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir } from "node:fs/promises"
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
+import { join } from "node:path"
+import { folderOf, nameOf, within } from "../base/path-style.js"
+import { projectMembers } from "./placed-checkouts.js"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -568,7 +570,7 @@ export class CloudReturns {
     const repoRoot = found.folder
     // The machine's checkpoint builds on the remote's commits: fetched, so they're here.
     await this.#options.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("returns", "a repository couldn't be fetched for a Thread this device takes", { error: error.message }))
-    const here = take.arrivalFolder(repoRoot, basename(folder))
+    const here = take.arrivalFolder(repoRoot, nameOf(folder))
     await reattachWorktree(this.#options.git, repoRoot, here, undefined)
     return { here, repoRoot }
   }
@@ -596,16 +598,10 @@ export class CloudReturns {
     if (!take || !finder?.projectCheckout) throw new Error(localWords("A project of several repositories doesn't move to this device yet. Bring it back to the device it came from."))
     const paths = repositories.map((repository) => repository.path)
     const project = commonFolder(paths)
-    const members = repositories.map((repository, at) => {
-      const inside = relative(project, repository.path)
-      const remote = at === 0 ? take.repository.url : repository.url
-      if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new Error(`${repository.path} isn't inside the Thread's project folder, ${project}.`)
-      if (!remote) throw new Error(`The cloud didn't say which repository ${inside} is, so the project can't be cloned here.`)
-      return { path: inside, remote, from: repository.path }
-    })
-    const found = await finder.projectCheckout(basename(project), members.map(({ path, remote }) => ({ path, remote })))
-    if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${basename(project)}'s repositories: ${found.refused}`))
-    const here = finder.arrivalFolder(found.folder, basename(project))
+    const members = projectMembers(project, repositories.map(({ path, url }, at) => ({ path, url: at === 0 ? take.repository.url : url })))
+    const found = await finder.projectCheckout(nameOf(project), members.map(({ path, remote }) => ({ path, remote })))
+    if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${nameOf(project)}'s repositories: ${found.refused}`))
+    const here = finder.arrivalFolder(found.folder, nameOf(project))
     const made: Array<{ path: string; repoRoot: string; from: string }> = []
     for (const member of members) {
       const repoRoot = join(found.folder, member.path)
@@ -1311,9 +1307,9 @@ export class CloudReturns {
 
 /** The deepest folder holding every one of `paths`. */
 function commonFolder(paths: readonly string[]): string {
-  let common = dirname(paths[0] ?? sep)
-  while (!paths.every((path) => path === common || path.startsWith(common.endsWith(sep) ? common : `${common}${sep}`))) {
-    const up = dirname(common)
+  let common = folderOf(paths[0] ?? "/")
+  while (!paths.every((path) => within(common, path))) {
+    const up = folderOf(common)
     if (up === common) break
     common = up
   }

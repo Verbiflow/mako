@@ -427,7 +427,7 @@ function browserList(storage: Map<string, string>) {
       throw new Error(`no ${path} in this test`)
     },
   })
-  Object.defineProperty(gateway, "session", { value: { subscribe: () => subscription, close: () => {}, wake: () => {}, probe: () => {} } })
+  Object.defineProperty(gateway, "session", { value: { removed: () => {}, subscribe: () => subscription, close: () => {}, wake: () => {}, probe: () => {} } })
   const before = accountListStore.get()
   const list = new AccountList(gateway, "ana")
   return {
@@ -572,6 +572,27 @@ test("rows kept while the stream is followed again say nothing of now: a failing
     })
   } finally {
     browser.close()
+  }
+})
+
+test("a device removal hides its projects even when the refresh fails and the browser reopens offline", async () => {
+  const storage = new Map<string, string>()
+  const browser = browserList(storage)
+  try {
+    browser.list.start()
+    await until("the list followed", () => accountListStore.get().phase === "live" && accountListStore.get().devices.has(BOX))
+    browser.answer("down")
+    browser.send(1, { type: "device-removed", deviceId: BOX, reason: "removed", by: STUDIO })
+    await until("device gone", () => !accountListStore.get().devices.has(BOX))
+  } finally {
+    browser.close()
+  }
+  const reopened = browserList(storage)
+  try {
+    assert.equal(accountListStore.get().phase, "cached")
+    assert.equal(accountListStore.get().devices.has(BOX), false)
+  } finally {
+    reopened.close()
   }
 })
 

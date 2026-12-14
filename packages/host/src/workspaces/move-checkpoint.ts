@@ -61,7 +61,7 @@ export type CheckpointTrees = { index: string; work: string }
  * A capture made earlier of the same checkout, with its trees: one that finds the same HEAD, branch and trees answers
  * with it (`reused`), the whole cost then being Git reading the index and the files' stat once.
  */
-export type CapturedBefore = { checkpoint: MoveCheckpoint; trees: CheckpointTrees }
+export type CapturedBefore = { checkpoint: MoveCheckpoint; trees: CheckpointTrees; verifyOnly?: boolean }
 
 /** Where capture writes: a private bare repository that reads the checkout's objects through an alternate. */
 export interface PrivateStore {
@@ -239,6 +239,8 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
     // Nothing changed since `previous`: its checkpoint stands, and no commits, refs or bundle are made again (no `file`).
     if (previous && previous.checkpoint.head === head && (previous.checkpoint.branch ?? "") === branch && previous.trees.index === trees.index && previous.trees.work === trees.work)
       return { checkpoint: previous.checkpoint, file: "", trees, reused: true, screened }
+    // A returning device needs a comparison only. Never bundle local changes just to refuse a replacement.
+    if (previous?.verifyOnly) throw new MoveCheckpointError("mismatch", "The worktree changed while the Thread was away.")
     const indexCommit = await commitIn(git, store, trees.index, head, "index")
     const workCommit = await commitIn(git, store, trees.work, head, "work")
     return { ...await writeCheckpoint(git, checkout, store, folder, { head, index: indexCommit, work: workCommit, ...branch && { branch } }, maxBytes), trees, screened }

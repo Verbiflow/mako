@@ -11,12 +11,13 @@ import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
 import { typedRepository } from "../src/web-client/account"
-import { Gateway, GatewayError } from "../src/web-client/gateway"
+import { Gateway, GatewayError, SignedOutError } from "../src/web-client/gateway"
 import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
-import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, startable } from "../src/web-client/places"
+import { awakeMacs, CLOUD_PLACE, defaultPlace, readStartMemory, rememberStart, macOfFolder, macProjects, orderedHarnesses, placeKey, places, startable } from "../src/web-client/places"
+import { DeviceProjects, projectLocations } from "../src/web-client/device-projects"
 import { placeLine } from "@mako/host/contracts/run-places"
 import { withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
@@ -355,6 +356,73 @@ test("a Mac's projects are its Sessions' folders, a worktree's counted for its p
   assert.deepEqual(projects.map((project) => [project.name, project.usedAt]), [["api", Date.parse(at(8))], ["web", Date.parse(at(4))]])
 })
 
+test("New lists each device root, joins only matching origins and removes stale choices without cloning", () => {
+  const pc = uuid(901)
+  const box = uuid(902)
+  const project = (deviceId: string, folder: string, n: number, url?: string) =>
+    row(n, { runsOn: { kind: "device", deviceId }, folder: "/worktrees/own", project: { folder }, ...url && { repository: { url } } })
+  const url = "https://github.com/Example/Store"
+  const rows = [
+    project(STUDIO, "/Users/someone/store", 1, url),
+    project(pc, "D:\\work\\storefront", 2, url.toLowerCase()),
+    project(box, "/srv/store", 3),
+    project(STUDIO, "/srv/store", 4),
+    row(5, { folder: "/srv/cloud" }),
+  ]
+  const index = new DeviceProjects()
+  const projects = index.read(rows)
+  const devices = new Set([STUDIO, pc, box])
+  assert.deepEqual(projectLocations(projects, devices).map((group) => group.map(({ device, name }) => [device, name])), [
+    [[STUDIO, "store"]], [[box, "store"]], [[pc, "storefront"], [STUDIO, "store"]],
+  ])
+  assert.equal(index.read(rows), projects)
+  assert.equal(index.read(rows.map((entry) => ({ ...entry, state: "working" }))), projects, "turn status alone changes no project")
+  const conflicted = index.read([...rows, project(pc, "D:\\work\\storefront", 6, "https://github.com/other/store")])
+  assert.equal(projectLocations(conflicted, devices).length, 4, "conflicting origin evidence keeps the destinations separate")
+  assert.equal(conflicted.find((entry) => entry.device === box), projects.find((entry) => entry.device === box), "an unrelated project stayed put")
+  assert.equal(projectLocations(index.read(rows), new Set([box])).length, 1, "removing devices hides their locations even with old rows")
+  assert.equal(index.read(rows.slice(1)).length, 3, "the last session leaving removes that checkout")
+  assert.deepEqual(index.read([]), [])
+})
+
+test("a Windows project mirrors both members under one root, and a listed worktree without a known owner is never offered", () => {
+  const project = "C:\\projects\\shop"
+  const path = "C:\\worktrees\\one"
+  const worktrees = ["api", "web"].map((name) => ({
+    project, path: path + "\\" + name, repoRoot: project + "\\" + name, thread: uuid(77), branch: "fix", base: "abc", createdAt: 0,
+  }))
+  const runsOn = { kind: "device" as const, deviceId: STUDIO }
+  const rows = [row(1, { runsOn, folder: path, worktree: { branch: "fix" } })]
+  assert.deepEqual(macProjects(rows, STUDIO, undefined), [])
+  // SAFETY: IDs on the host's worktree wire are branded UUIDs.
+  const known = { root: "C:\\worktrees", worktrees } as Parameters<typeof macProjects>[2]
+  assert.deepEqual(macProjects(rows, STUDIO, known).map((each) => [each.id, each.name]), [[project, "shop"]])
+})
+
+test("a browser never reuses another account's project, including the old unscoped memory", () => {
+  withStorage((storage) => {
+    storage.set("mako:web:start", JSON.stringify({ place: STUDIO }))
+    assert.equal(readStartMemory("one").place, undefined)
+    rememberStart("one", STUDIO, { project: "/srv/store", harness: "claude", model: undefined })
+    assert.equal(readStartMemory("one").loadouts[STUDIO]?.project, "/srv/store")
+    assert.deepEqual(readStartMemory("two").loadouts, {})
+  })
+})
+
+test("renewal cannot use a different account to read projects or start work", async (t) => {
+  const now = Date.now()
+  const clock = t.mock.method(Date, "now", () => now)
+  let id = "one"
+  const gateway = new Gateway({ origin: "https://app.example.com", connect: async () => ({
+    token: "", expiresAt: 0, account: { id, name: id, email: "person@example.com", image: null, entitlements: [] }, deviceId: STUDIO,
+  }) })
+  await gateway.connection()
+  id = "two"
+  clock.mock.mockImplementation(() => now + 2_000)
+  await assert.rejects(gateway.connection(), SignedOutError)
+  gateway.close()
+})
+
 test("the browser's New Apex is made on the Mac that runs Threads in its folder, one that's awake first", () => {
   const LAPTOP = uuid(901)
   const rows = [
@@ -602,12 +670,18 @@ test("a list painted from this browser's last one answers for what it shows unti
     storage.set("mako:web:list:ana", JSON.stringify({ at: Date.parse(at(0)), listings: { sessions: [shown], seq: 7, quiet: [{ deviceId: STUDIO, since: at(-5) }] }, devices: [...devices.values()] }))
     try {
       // SAFETY: a list only paints what it kept as it's made; nothing here asks the gateway.
-      const list = new AccountList({} as Gateway, "ana")
+      const gateway = {} as Gateway
+      const list = new AccountList(gateway, "ana")
       assert.equal(accountListStore.get().phase, "cached")
       assert.equal(list.byConversation("c40")?.session, shown.session, "the row on screen, with its Mac")
       assert.ok(accountListStore.get().quiet.has(STUDIO), "and that its Mac was off, so its copy is read without asking it")
       accountListStore.set({ ...accountListStore.get(), phase: "live" })
       assert.equal(list.byConversation("c40"), undefined, "once followed, only what the gateway lists")
+      list.stop()
+      const next = new AccountList(gateway, "ben")
+      assert.deepEqual(accountListStore.get().rows, [], "a different account inherits no rows while connecting")
+      assert.equal(accountListStore.get().devices.size, 0)
+      next.stop()
     } finally {
       accountListStore.set(before)
     }

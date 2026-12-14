@@ -10,7 +10,7 @@ import { z } from "zod"
 import { Git } from "@mako/git"
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
 import { CloudMoves, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
-import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
+import { PlacedCheckouts, projectMembers } from "@mako/host/conversations/placed-checkouts"
 import { deviceCallArgs } from "@mako/host/conversations/place-link"
 import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveRefuseInputSchema } from "@mako/host/conversations/device-moves"
 import { MoveReadyInputSchema, type MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
@@ -135,6 +135,13 @@ const device = (name: string): Device => {
   }
   const restart = () => new DeviceArrivals({
     folder: join(root, name, "moves", "devices"),
+    departures: join(root, name, "cloud", "moves"),
+    repositoryOf: async (path) => {
+      const origin = sh(path, "remote", "get-url", "origin")
+      if (origin === remoteWeb) return repositoryWeb.url
+      if (origin === remote) return repository.url
+      throw new Error("Unknown repository")
+    },
     finAccess: { load: async () => {}, allowed: () => made.acceptsFins !== false },
     git: new class extends Git {
       override async output(cwd: string, args: readonly string[], background = false) {
@@ -492,6 +499,27 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
 }
 
 try {
+  const windows = "D:\\repos\\shop"
+  const slots = [{ path: windows + "\\services\\api", url: repository.url }, { path: "d:/repos/shop/web", url: repositoryWeb.url }]
+  assert.deepEqual(projectMembers(windows, slots).map(({ path, remote }) => [path, remote]), [[join("services", "api"), repository.url], ["web", repositoryWeb.url]])
+  for (const path of ["C:\\other", windows + "\\..\\outside", windows + "\\services", windows + "\\SERVICES\\api"])
+    assert.throws(() => projectMembers(windows, [slots[0]!, { path, url: repositoryWeb.url }]))
+
+  // A partial clone cannot stand for the project, nor keep an independent checkout from being used.
+  const cramped = join(root, "cramped")
+  const checkouts = new PlacedCheckouts({
+    projects: cramped, known: () => [],
+    git: new class extends Git {
+      override async run(options: Parameters<Git["run"]>[0]) {
+        if (options.args.includes("clone") && options.args.includes(remoteWeb)) throw new Error("ENOSPC")
+        return super.run(options)
+      }
+    }(),
+  })
+  const partial = await checkouts.findProject("shop", [{ path: "api", remote }, { path: "web", remote: remoteWeb }])
+  assert.match("refused" in partial ? partial.refused : "", /Free up space/)
+  assert.deepEqual(readdirSync(cramped), [])
+  assert.ok("folder" in await checkouts.find(remote))
   for (const scenario of ["all", "partial", "lost", "subset"] as const) await groupMove(scenario)
   const mac = device("studio")
   // Git reports physical checkout paths even when the device keeps its projects behind a symlink.
@@ -767,7 +795,25 @@ try {
     linux.sessions.set(shop, { harness: "codex", nativeId: "n-shop", nativePath: join(root, "build-box", "codex", "n-shop"), cwd: here, currentMode: null })
 
     writeFileSync(join(here, "web", "page.html"), "<p>changed again on build-box</p>\n")
-    const back = await mover(linux, (cid) => (cid === shop ? { path: here, project: join(root, "build-box", "projects", "shop"), worktrees: rows.map((row) => ({ path: row.path })).sort((left, right) => left.path.localeCompare(right.path)) } : undefined)).move(shop, move(), undefined, { to: { device: mac.id, name: mac.name } })
+    const returnShop = () => mover(linux, (cid) => (cid === shop ? { path: here, project: join(root, "build-box", "projects", "shop"), worktrees: rows.map((row) => ({ path: row.path })).sort((left, right) => left.path.localeCompare(right.path)) } : undefined)).move(shop, move(), undefined, { to: { device: mac.id, name: mac.name } })
+    const secondary = join(thread, "web")
+    const local = join(secondary, "page.html")
+    const original = readFileSync(local)
+    const before = linux.store.execution(shopPlaced.session)
+    writeFileSync(local, "edited while away")
+    const conflict = await returnShop()
+    assert.match(conflict.kind === "kept-here" ? conflict.reason : "", /Save your local changes/)
+    assert.deepEqual(linux.store.execution(shopPlaced.session), before, "a conflict in the secondary checkout stops release")
+    assert.equal(readFileSync(local, "utf8"), "edited while away")
+    writeFileSync(local, original)
+    sh(secondary, "remote", "set-url", "origin", remote)
+    const wrong = await returnShop()
+    assert.match(wrong.kind === "kept-here" ? wrong.reason : "", /original checkout/)
+    assert.deepEqual(linux.store.execution(shopPlaced.session), before)
+    sh(secondary, "remote", "set-url", "origin", remoteWeb)
+    writeFileSync(join(project, "web", "page.html"), "independent main checkout")
+    const back = await returnShop()
+    assert.equal(readFileSync(join(project, "web", "page.html"), "utf8"), "independent main checkout")
     assert.equal(back.kind, "moved", JSON.stringify(back))
     assert.equal(readFileSync(join(thread, "web", "page.html"), "utf8"), "<p>changed again on build-box</p>\n", "back into the project worktree it left on the studio")
     assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")

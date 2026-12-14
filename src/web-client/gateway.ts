@@ -87,6 +87,7 @@ export class Gateway {
   readonly origin: string
   readonly session: DirectRoutedSession
   readonly #connect: () => Promise<WebConnection>
+  #identity?: Pick<WebConnection, "account" | "deviceId">
   #current: { connection: WebConnection; renewAt: number } | undefined
   #asking: Promise<WebConnection> | undefined
   readonly #signedOut = new Set<() => void>()
@@ -129,6 +130,9 @@ export class Gateway {
     if (held && held.renewAt > Date.now()) return held.connection
     this.#asking ??= this.#connect()
       .then((connection) => {
+        // A renewed browser sign-in must never send an old draft or fill an old account's cache as another user.
+        if (this.#identity && (connection.account.id !== this.#identity.account.id || connection.deviceId !== this.#identity.deviceId)) throw new SignedOutError()
+        this.#identity = { account: connection.account, deviceId: connection.deviceId }
         this.#current = { connection, renewAt: renewAtMs(connection.token, connection.expiresAt) }
         return connection
       })

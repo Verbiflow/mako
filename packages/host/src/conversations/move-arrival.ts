@@ -224,6 +224,8 @@ export type MoveArrivalDeps = {
    * land at the same place inside the folder here. Absent: the same path, as on a cloud machine.
    */
   here?(path: string): string
+  /** On a return, the device checks the old worktree again before applying the downloaded checkpoint. */
+  beforeReplace?(path: string): Promise<void>
   /**
    * By folder, the records pulled ahead as the machine got ready for a move (`readyForMove`), which its stage and
    * arrival wait for rather than read again.
@@ -448,7 +450,8 @@ export async function stageMove(deps: MoveArrivalDeps, input: MoveStageInput): P
     const pulled = await part("Its sessions' records couldn't be staged", () => withFreshLink(() => deps.records() ?? link, (current) => deps.stage(current, input.sessions)))
     return { ms: since(), pulled }
   }
-  const [checkpointMs, staged] = await Promise.all([checkout(), records()])
+  // A returning worktree belongs to the person. Leave it alone until the owner hands the Thread over.
+  const [checkpointMs, staged] = await Promise.all([deps.beforeReplace ? 0 : checkout(), records()])
   const stage: MoveStage = {
     checkpointMs,
     recordsMs: staged.ms,
@@ -570,7 +573,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here">
+export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "beforeReplace">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -623,7 +626,8 @@ export async function applyArrivalCheckout(
       try {
         const file = join(scratch, "checkpoint.bundle")
         await timed("checkpointRead", () => readCheckpoint(link, checkpoint.sha256, file))
-        await timed("checkpointApplied", () => applyMoveCheckpoint(deps.git, input.folder, file, checkpoint, { replace: staged !== undefined }))
+        await deps.beforeReplace?.(input.folder)
+        await timed("checkpointApplied", () => applyMoveCheckpoint(deps.git, input.folder, file, checkpoint, { replace: staged !== undefined || !!deps.beforeReplace }))
       } finally {
         await rm(scratch, { recursive: true, force: true })
       }
@@ -677,6 +681,7 @@ async function applyRepositories(deps: ArrivalCheckoutDeps, link: RecordsLink, r
     }
     const bundle = join(scratch, `${repository.checkpoint.sha256}.bundle`)
     await readCheckpoint(link, repository.checkpoint.sha256, bundle)
+    await deps.beforeReplace?.(path)
     await applyMoveCheckpoint(deps.git, path, bundle, repository.checkpoint, { replace: true })
   }
 }

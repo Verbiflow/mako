@@ -4057,6 +4057,13 @@ export class ThreadStore {
     }, MoveBeganSchema))
   }
 
+  /** The last checkout this store sent away. A return can arrive before the claim receipt does. */
+  lastDeparture(thread: string): MoveId | undefined {
+    const row = this.sql(`SELECT id AS move FROM moves WHERE thread_id = ? AND source_kind = ? AND source_id = ?
+      AND phase IN ('released', 'arrived') ORDER BY rowid DESC LIMIT 1`).get(thread, ...ownerColumns(this.self))
+    return row ? MovedSchema.parse(row).move : undefined
+  }
+
   moveStatus(move: MoveId): MoveStatus | undefined {
     const row = this.moveRow(MoveIdSchema.parse(move))
     return row && { phase: row.phase, thread: ThreadIdSchema.parse(row.thread_id), target: ownerFrom(row.target_kind, row.target_id) }

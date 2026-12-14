@@ -269,6 +269,25 @@ a login and its active account isn't read signed out (`HarnessAccount.signedOut`
 login, so its own login with no credentials and no other provider in its config is read signed out. A key in the
 host's environment doesn't count, since no launch passes it on (docs/multiple-accounts.md, rule 5). The live proof found a Codex with no login there read ready.
 
+### Finding an existing project from a browser or phone
+
+New lists the project folders reported by this account’s Threads across its devices, including machines that are
+asleep. A saved list can be browsed while reconnecting. On a fresh visit the browser confirms the account before
+painting its saved list. A removed device disappears from the choices even while older Threads still name it.
+The picker displays matching GitHub origins together and keeps every device and path selectable. Names alone
+do not join projects. A project folder holding several repositories stays one folder on its owner.
+
+Choosing an existing folder runs there with that device’s harnesses. Reading the list downloads no checkout and
+grants no access to a repository or its secrets. A typed repository can trigger a clone on start. A clone that
+runs out of space stays out of the list, and another device’s existing checkout remains available. Devices work
+without a Cloud entitlement. Cloud projects are read separately when Cloud is chosen.
+
+Device moves and Cloud returns map each project member relative to its original root, preserving the primary
+repository and rejecting overlapping paths. The picker and mapping understand Windows drives and shares.
+A move still needs paths supported by its carry format. Before reusing a returning device worktree, Mako checks
+its origin and compares the branch, commit, index and working tree with the saved departure. It checks again
+before replacing a checkout. If verification fails, restore the original worktree or choose another device.
+
 ## 4. What stops a place, and the one action for each
 
 | What | Said in the picker | The action |

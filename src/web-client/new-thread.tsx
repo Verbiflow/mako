@@ -29,7 +29,10 @@ import { Composer } from "./composer"
 import { newDraftKey } from "./drafts"
 import { WebHarnessIcon } from "./harness-icon"
 import { addingWords, webHarnessLabel } from "./labels"
-import { CLOUD_PLACE, defaultPlace, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type DevicePlace, type Place, type PlaceKey, type StartProject } from "./places"
+import { CLOUD_PLACE, defaultPlace, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type DevicePlace, type Place, type PlaceKey, type StartProject } from "./places"
+import { placeLine } from "@mako/host/contracts/run-places"
+import type { ThreadWorktrees } from "@mako/host/contracts/thread-worktrees"
+import { DeviceProjects, projectLocations, projectName as folderName, type DeviceProject } from "./device-projects"
 import { useWebPlaceFixes } from "./place-fixes"
 import { Sheet, SheetScroll } from "./sheet"
 import { DeviceSignIn } from "./device-sign-in"
@@ -109,7 +112,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const client = useWebClient()
   const list = useAccountList((state) => state)
   const cloud = client.account.entitlements.includes(CLOUD_ENTITLEMENT)
-  const memory = useMemo(() => readStartMemory(), [])
+  const memory = useMemo(() => readStartMemory(client.account.id), [client.account.id])
   const all = useMemo(() => places(list, cloud), [list, cloud])
   const [chosenPlace, setChosenPlace] = useState<string | undefined>(() => {
     if (adding) return adding.owner.kind === "cloud" ? CLOUD_PLACE : adding.owner.deviceId
@@ -121,11 +124,17 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const key = place ? placeKey(place) : undefined
   const remembered = key ? memory.loadouts[key] : undefined
 
-  const [projects, setProjects] = useState<StartProject[] | undefined>(undefined)
+  const [hosted, setHosted] = useState<StartProject[] | undefined>(undefined)
+  const [known, setKnown] = useState<ReadonlyMap<string, ThreadWorktrees>>(() => new Map())
+  const [index] = useState(() => new DeviceProjects())
+  const locations = useMemo(() => index.read(list.rows, known), [index, list.rows, known])
+  const local = locations.filter((each) => each.device === key)
+  const projects = place?.kind === "cloud" ? hosted : local
+  const online = list.phase === "live" && !!place && startable(place)
   const [catalog, setCatalog] = useState<Catalog | undefined>(undefined)
   // Each harness signed in on the device from here: its harnesses are read again.
   const [signedIn, setSignedIn] = useState(0)
-  const [pickedProject, setPickedProject] = useState<string | undefined>(startIn?.project)
+  const [pickedProject, setPickedProject] = useState<string | null | undefined>(startIn?.project)
   const [picked, setPicked] = useState<{ harness: string; model: string | undefined } | undefined>(undefined)
   const [picking, setPicking] = useState<Picking>(undefined)
   // The chip a choice was opened from: wide, its choices grow from it.
@@ -166,15 +175,26 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     }
   }, [client])
 
-  // What the place offers, asked of it as the place changes: its projects and its harnesses. What else the effect
-  // reads (the list's rows, the Macs) is as it stands when the place is asked; the list changing doesn't ask again.
-  const asked = useRef({ place, all, rows: list.rows, adding })
+  // Older lists omitted the project. Only ask the chosen device, and only once for those rows.
+  const legacy = !adding && online && routedDevice && !known.has(routedDevice) && list.rows.some((row) => row.runsOn.kind === "device" && row.runsOn.deviceId === routedDevice && !row.project) ? routedDevice : undefined
   useEffect(() => {
-    asked.current = { place, all, rows: list.rows, adding }
+    if (!legacy) return
+    let current = true
+    void macWorktrees(client.gateway, client.deviceId, legacy).then(
+      (found) => current && setKnown((before) => new Map(before).set(legacy, found)),
+      () => undefined
+    )
+    return () => { current = false }
+  }, [client, legacy])
+
+  // Live project updates don't restart the harness reads.
+  const asked = useRef({ place, all, adding })
+  useEffect(() => {
+    asked.current = { place, all, adding }
   })
   useEffect(() => {
-    const { place: at, all: every, rows, adding: into } = asked.current
-    if (!at || !startable(at)) return
+    const { place: at, all: every, adding: into } = asked.current
+    if (!at || !online) return
     let current = true
     // The access ladders, from the device itself, else a Mac of the person's that can answer.
     const mac = at.kind === "device" ? at : every.find((each): each is DevicePlace => each.kind === "device" && each.family === "mac" && startable(each))
@@ -202,24 +222,21 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
           tell()
         }).catch(() => undefined)
     }
-    if (!into) {
-      const projectsAsked =
-        at.kind === "device"
-          ? macWorktrees(client.gateway, client.deviceId, at.deviceId).then((worktrees) => macProjects(rows, at.deviceId, worktrees), () => macProjects(rows, at.deviceId, undefined))
-          : accountProjects(client.gateway).then((found) => found.map((each) => ({ id: each.url, name: each.name, usedAt: Date.parse(each.usedAt) })))
-      projectsAsked.then(
-        (found) => current && setProjects(found),
-        () => current && setProjects([])
+    if (!into && at.kind === "cloud") {
+      accountProjects(client.gateway).then(
+        (found) => current && setHosted(found.map((each) => ({ id: each.url, name: each.name, usedAt: Date.parse(each.usedAt) }))),
+        () => current && setHosted([])
       )
     }
     return () => {
       current = false
     }
-  }, [key, client, signedIn])
+  }, [key, client, signedIn, online])
 
-  // The project and the loadout as they stand: the person's pick, else the one last started there, else the first
-  // project and the desk's first harness with its own default model.
-  const project = adding?.folder ?? (pickedProject && (projects?.some((each) => each.id === pickedProject) || typedRepository(pickedProject)) ? pickedProject : (projects?.find((each) => each.id === remembered?.project) ?? projects?.[0])?.id)
+  // Pin even the default. An arriving row or a removed project must never redirect a draft.
+  const initial = projects?.find((each) => each.id === remembered?.project) ?? projects?.[0]
+  if (!adding && online && !legacy && pickedProject === undefined && initial) setPickedProject(initial.id)
+  const project = adding?.folder ?? (pickedProject && (projects?.some((each) => each.id === pickedProject) || (pickedProject.startsWith("https://github.com/") && typedRepository(pickedProject))) ? pickedProject : undefined)
   const offered = useMemo(() => (catalog ? orderedHarnesses(catalog, list.rows) : []), [catalog, list.rows])
   // The one to start on: the person's pick, else the last started here, else the desk's first; one still being asked
   // there is held rather than passed over, so the chip doesn't change under the person as the answers arrive.
@@ -234,8 +251,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     : undefined
   const modelLabel = chosenHarness ? (modelByIdentity(chosenHarness.models, model)?.label ?? (chosenHarness.models.length ? undefined : "Default model")) : undefined
   const access = harness && choices ? startAccess(harness, carried, choices, ladders?.[harness]) : undefined
-  const projectName = adding ? adding.folder.split("/").filter(Boolean).at(-1) : (projects?.find((each) => each.id === project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
-  const ready = place !== undefined && startable(place) && project !== undefined && harness !== undefined && status === undefined
+  const projectName = adding ? folderName(adding.folder) : (projects?.find((each) => each.id === project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
+  const ready = online && project !== undefined && harness !== undefined && status === undefined
 
   const sendToApex = async (apex: ApexEntry & { deviceId: string }, text: string, attachments: PromptAttachment[]): Promise<boolean> => {
     if (!apex.conversation) return false
@@ -256,7 +273,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
 
   const start = (text: string, attachments: PromptAttachment[]): Promise<boolean> => begin(text, attachments, false)
   const begin = async (text: string, attachments: PromptAttachment[], asked: boolean): Promise<boolean> => {
-    if (!place || !project || !harness) return false
+    if (!ready || !place || !project || !harness) return false
     if (!text && !attachments.length) return false
     setFailure(undefined)
     // No owner named: the Apex the Mac's router says handles it is offered first, with the second it may be.
@@ -291,7 +308,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         if (!repository) throw new Error("That isn't a GitHub repository: owner/repository")
         started = await startInCloud(client.gateway, client.deviceId, { repository, harness, model, mode: access?.mode, message }, (step) => setStatus(CLOUD_STEPS[step]))
       }
-      if (!adding) rememberStart(placeKey(place), { project, harness, model })
+      if (!adding) rememberStart(client.account.id, placeKey(place), { project, harness, model })
       setStatus(undefined)
       onStarted(started, adding ? adding.where : place.kind === "cloud" ? "the cloud" : place.name)
       return true
@@ -304,6 +321,26 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
 
   // Where and how it runs, on the status line under the box as the desktop's new Thread says them: the place, its
   // project (both fixed when adding to a Thread) and the access level in words, full access in the caution hue.
+  const choose = (next: string, folder?: string) => {
+    if (next !== chosenPlace) {
+      setCatalog(undefined)
+      setLadders(undefined)
+      setPicked(undefined)
+      setPickedHere(undefined)
+      setRouting(null)
+      setFailure(undefined)
+      setHosted(undefined)
+      setChosenPlace(next)
+    }
+    if (folder) setPickedProject(folder)
+    else if (next !== chosenPlace) {
+      // A switch can follow an unambiguous existing checkout. Otherwise wait for an explicit project.
+      const origin = local.find((each) => each.id === project)?.repository
+      const matches = origin ? locations.filter((each) => each.device === next && each.repository === origin) : []
+      setPickedProject(matches.length === 1 ? matches[0]!.id : null)
+    }
+    setPicking(undefined)
+  }
   const where = (
     <>
       <Chip label="Where it runs" disabled={Boolean(adding)} onClick={pick("place")} quiet>
@@ -353,19 +390,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         </div>
       ) : null}
       <Composer autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={start} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.thread}` : "thread")} />
-      <PlaceSheet anchor={chip} open={picking === "place"} onDismiss={() => setPicking(undefined)} all={all} chosen={chosenPlace} now={placesAt} onPick={(next) => {
-        if (next !== chosenPlace) {
-          setProjects(undefined)
-          setCatalog(undefined)
-          setPickedProject(undefined)
-        }
-        setChosenPlace(next)
-        setPicking(undefined)
-      }} />
-      <ProjectSheet anchor={chip} open={picking === "project"} onDismiss={() => setPicking(undefined)} place={place} projects={projects} chosen={project} onPick={(next) => {
-        setPickedProject(next)
-        setPicking(undefined)
-      }} />
+      <PlaceSheet anchor={chip} open={picking === "place"} onDismiss={() => setPicking(undefined)} all={all} chosen={chosenPlace} now={placesAt} onPick={choose} />
+      <ProjectSheet anchor={chip} open={picking === "project"} onDismiss={() => setPicking(undefined)} place={place} all={all} live={list.phase === "live"} locations={locations} hosted={hosted} chosen={project} onPick={choose} />
       <AccessSheet
         anchor={chip}
         open={picking === "access"}
@@ -506,33 +532,62 @@ function PlaceSheet({ anchor, open, onDismiss, all, chosen, now, onPick }: { anc
   )
 }
 
-function ProjectSheet({ anchor, open, onDismiss, place, projects, chosen, onPick }: { anchor: HTMLElement | null; open: boolean; onDismiss: () => void; place: Place | undefined; projects: StartProject[] | undefined; chosen: string | undefined; onPick: (project: string) => void }) {
+function ProjectSheet({ anchor, open, onDismiss, place, all, live, locations, hosted, chosen, onPick }: {
+  anchor: HTMLElement | null
+  open: boolean
+  onDismiss: () => void
+  place: Place | undefined
+  all: Place[]
+  live: boolean
+  locations: readonly DeviceProject[]
+  hosted?: StartProject[]
+  chosen: string | undefined
+  onPick: (place: string, project: string) => void
+}) {
   const [typed, setTyped] = useState("")
   const repository = typed.trim() ? typedRepository(typed) : undefined
+  const devices = new Map(all.flatMap((each) => each.kind === "device" ? [[each.deviceId, each] as const] : []))
+  const groups = useMemo(() => projectLocations(locations, new Set(all.map(placeKey))), [locations, all])
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Project" tall anchor={anchor}>
       <h3 className="web-sheet-title">Project</h3>
       <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
-        {projects === undefined ? (
+        {place?.kind === "cloud" && (hosted === undefined ? (
           <span className="mx-3 my-2 flex items-center gap-2 text-ui text-muted-foreground">
-            <Spinner className="size-3.5" />
-            Reading its projects…
+            <Spinner className="size-3.5" /> Reading cloud projects…
           </span>
-        ) : projects.length === 0 && place?.kind === "device" ? (
-          <p className="px-3 py-4 text-ui text-muted-foreground">No project on {place.name} has a Thread yet. Name a GitHub repository, and {place.name} clones it.</p>
-        ) : null}
-        {projects?.map((each) => (
-          <Choice key={each.id} chosen={chosen === each.id} onClick={() => onPick(each.id)} detail={each.usedAt ? formatRelative(each.usedAt) : undefined}>
-            <FolderIcon className="size-[18px] text-muted-foreground" />
+        ) : hosted.map((each) => (
+          <Choice key={each.id} chosen={chosen === each.id} onClick={() => onPick(place.key, each.id)} detail="Cloud">
+            <PlaceMark place={place.mark} className="size-[18px] text-muted-foreground" />
             <span className="truncate">{each.name}</span>
           </Choice>
+        )))}
+        {!live && <p className="web-sheet-note">Reconnecting. You can browse projects while you wait.</p>}
+        {groups.length === 0 && place?.kind === "device" && live && <p className="web-sheet-note">No projects yet. Name a GitHub repository to clone on {place.name}.</p>}
+        {groups.map((group) => (
+          <div key={group[0]!.repository ?? group[0]!.device + group[0]!.id}>
+            {group.length > 1 && <div className="mx-3 mt-2 truncate text-label font-medium text-muted-foreground">{group[0]!.repository?.split("/").slice(-2).join("/")}</div>}
+            {group.map((each) => {
+              const device = devices.get(each.device)!
+              return (
+                <Choice key={each.device + each.id} chosen={place?.key === each.device && chosen === each.id} disabled={!live || !startable(device)} onClick={() => onPick(each.device, each.id)} detail={startable(device) ? formatRelative(each.usedAt) : undefined}>
+                  <PlaceMark place={device.mark} className="size-[18px] shrink-0 text-muted-foreground" />
+                  <span className="flex min-w-0 flex-col items-start">
+                    <span className="max-w-full truncate">{each.name} · {device.name}</span>
+                    <span className="max-w-full truncate text-label text-muted-foreground" title={each.id}>{each.id}</span>
+                    {device.stop && <span className="text-label text-muted-foreground">{placeLine(device, Date.now())}</span>}
+                  </span>
+                </Choice>
+              )
+            })}
+          </div>
         ))}
-        {place ? (
+        {place && live && startable(place) ? (
           <form
             className="flex gap-2 px-2 pt-3"
             onSubmit={(event) => {
               event.preventDefault()
-              if (repository) onPick(repository.url)
+              if (repository) onPick(place.key, repository.url)
             }}
           >
             <input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="owner/repository" aria-label="Another GitHub repository" autoCapitalize="off" autoCorrect="off" spellCheck={false} inputMode="url" className={cn("web-field", typed.trim() && !repository && "ring-negative/60")} />
