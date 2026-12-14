@@ -1,6 +1,6 @@
 import type { ProjectAppSetup } from "@mako/host/contracts/project-app"
 import { recipeChangeContext } from "@/lib/app-setup-context"
-import { actions } from "@/state/session"
+import { actions, draftStillOpen } from "@/state/session"
 
 /**
  * A new Thread in the project with its recipe attached; the person says what to change, or sends `request`, written
@@ -12,12 +12,14 @@ export async function changeWithAgent(setup: ProjectAppSetup, request = ""): Pro
   if (!context) return
   window.dispatchEvent(new CustomEvent("mako:close-settings"))
   if (!(await actions.newConversationIn(setup.root))) return
-  requestAnimationFrame(() =>
+  const current = draftStillOpen(setup.root)
+  requestAnimationFrame(() => {
+    if (!current()) return
     window.dispatchEvent(new CustomEvent("mako:attach", {
       detail: {
         files: [{ file: new File([context.text], context.name, { type: "text/markdown" }), contextLabel: context.label }],
         text: () => request,
       },
     }))
-  )
+  })
 }

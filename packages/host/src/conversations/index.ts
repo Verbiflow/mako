@@ -25,7 +25,7 @@ import { makoRecords } from "@mako/sessions/record-streams"
 import type { Git } from "@mako/git"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { isFolder } from "../base/folder-return.js"
+import { isFolder, localFolderPath } from "../base/folder-return.js"
 import { join } from "node:path"
 import type { Admission } from "../base/admission.js"
 import { readPull, RequiredChecks } from "../git/index.js"
@@ -467,7 +467,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const remakeWorktree = (id: string, cwd: string): Promise<WorktreeRestored | undefined> | undefined => {
     const worktrees = workspaces.worktrees
     const retired = threads.store?.retiredWorktrees().some((each) => cwd === each.path || cwd.startsWith(`${each.path}/`)) ?? false
-    if (!worktrees || (!retired && existsSync(cwd))) return undefined
+    if (!worktrees || !localFolderPath(cwd) || (!retired && existsSync(cwd))) return undefined
     return worktrees.remakeGone(cwd).then((restored) => {
       if (restored?.kind === "restored")
         live.recordNote(id, "Worktree made again", retired
