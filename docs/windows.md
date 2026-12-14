@@ -41,6 +41,19 @@ Live [device connections](device-network.md) and provider resume need separate c
 | The desktop app | Yes | Yes | Yes: per-user installer, login item, `mako:` links, updates feed | `windows-release.yml`'s smoke, which also drives the window |
 | Arm64 | Apple silicon | x64 and arm64 hosts | Not built by CI | Nothing: GitHub's hosted Windows runners used here are x64 |
 
+## Session files
+
+Before sending Session originals or reading copies, Mako flushes the record store’s SQLite write-ahead log.
+Windows requires write access for that flush. Mako opens the existing log without truncating it and stops the
+push if the flush fails.
+
+A cached Session view is a completed SQLite database. On Windows each reader opens it through a private hard
+link. On volumes without hard links it makes a private copy instead, at the cost of extra disk space and I/O.
+Mako can then replace the published file while the reader finishes paging its previous version. Closing the
+reader removes its link or copy. A later sweep retries cleanup if the file is still locked or the process exits.
+The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
+`packages/sessions/test/session-files.mjs`.
+
 ## Joining an account from Windows
 
 Sign in to the same Mako account on both computers. With cloud access and sign-in sharing enabled, a fresh
