@@ -5,21 +5,35 @@ import { DEEP_LINK_SCHEME, deepLinkInArgv } from "./desktop-deep-link.js"
 /** Windows adds this switch to its Startup apps launch. A later interactive launch takes precedence. */
 export const SIGN_IN = "--at-login"
 
-/** Explorer needs a group icon outside app.asar. Only the installed app can relaunch without its dev server. */
-export function windowsTaskbar(root: string, executable?: string) {
+export const CHECKOUT_PRODUCTION = "mako-prod"
+
+/** Electron registers Electron.lnk for notifications under the process ID. Explorer can use that shortcut's
+ * name and icon even when the window supplies an icon, so checkout windows need their own group. */
+export function windowsTaskbar(root: string, executable: string, packaged: boolean, env: NodeJS.ProcessEnv) {
   const icon = join(root, "dist-electron/Mako.ico")
+  const processAppId = packaged ? "dev.mako.app" : "dev.mako.app.checkout"
+  // A pin has no launcher environment. Never reopen a Vite or isolated desk against the default profile.
+  const local = !packaged && env.MAKO_PROD && defaultProfile(env)
+  const relaunchCommand = packaged ? `"${executable}"` : local ? `"${executable}" "${root}" --${CHECKOUT_PRODUCTION}` : undefined
   return {
     icon,
+    processAppId,
     details: {
-      appId: "dev.mako.app", appIconPath: executable ?? icon, appIconIndex: 0,
-      ...(executable && { relaunchCommand: `"${executable}"`, relaunchDisplayName: "Mako" }),
+      appId: packaged ? processAppId : local ? "dev.mako.app.local" : "dev.mako.app.dev",
+      appIconPath: packaged ? executable : icon,
+      appIconIndex: 0,
+      ...(relaunchCommand && { relaunchCommand, relaunchDisplayName: "Mako" }),
     },
   }
 }
 
+function defaultProfile(env: NodeJS.ProcessEnv): boolean {
+  return !env.MAKO_PROFILE && !env.MAKO_DATA_ROOT && !env.MAKO_CLIENT_ID
+}
+
 /** An isolated desktop must not claim the installed app's sign-in item or URL scheme. */
 export function installedDesktop(packaged: boolean, background: boolean, env: NodeJS.ProcessEnv): boolean {
-  return packaged && !background && !env.MAKO_PROFILE && !env.MAKO_DATA_ROOT && !env.MAKO_CLIENT_ID
+  return packaged && !background && defaultProfile(env)
 }
 
 export function needsLoginItem(settings: Pick<Electron.LoginItemSettings, "openAtLogin" | "executableWillLaunchAtLogin" | "launchItems">): boolean {
