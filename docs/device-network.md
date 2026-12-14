@@ -25,10 +25,6 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
-The desktop asks the current owner for app status, even when the window opened the folder before a move.
-A device answers on its runtime connection. The viewer shows the processes and checks but omits the device's
-loopback address, which would open a port on the viewing computer. Cloud machines use the preview route.
-
 **Today.** A Mac's Thread moves to the cloud and comes back; it moves to a Linux machine only as a cloud Thread run in
 that machine's slots ("Run cloud Threads here", `placeOn`), and comes back only to the Mac it left. A Thread a Linux
 machine or another Mac runs shows its place on the desk (`DeviceRunPlace`) and offers nothing. A Thread can't go

@@ -1689,14 +1689,18 @@ export class CloudConversations {
     return this.#callThread(threadId, channel, args, { ...conversationId && { conversationId }, ...options })
   }
 
-  /** A window can keep the folder across a move. Each call resolves the current owner again. */
+  /**
+   * One of its conversations' folders, on its machine, for a window to read: the calls go to that conversation's
+   * Thread, waking its machine if it sleeps, as any call to it would. Undefined for a conversation it doesn't have.
+   */
   async folder(conversationId: string): Promise<ElsewhereFolderRoute | undefined> {
     await this.start()
-    const owner = this.#entries.get(conversationId)
-    if (!owner) return undefined
+    if (!this.#entries.has(conversationId)) return undefined
     return {
       conversation: conversationId,
-      where: owner.runtime ? owner.summary?.elsewhere ?? "another computer" : CLOUD_FOLDER_WHERE,
+      where: CLOUD_FOLDER_WHERE,
+      // Asked where it runs at each call, as a call naming the conversation is: a window keeps its folder across a move
+      // or a return until it hears of it, and its calls go where the conversation runs meanwhile, never where it ran.
       call: async (channel, args, how) => {
         const entry = await this.#current(conversationId)
         if (!entry) {
@@ -1732,7 +1736,7 @@ export class CloudConversations {
   async #appView(entry: Entry, args: readonly unknown[]): Promise<EncodedValue> {
     let view: unknown
     try {
-      view = decodeRuntimeValue(await this.#call(entry, "mako:thread-app", args, true))
+      view = decodeRuntimeValue(await this.#callThread(entry.threadId, "mako:thread-app", args, { conversationId: entry.conversationId, passive: true }))
     } catch (error) {
       // Asleep is a look the cloud didn't apply; any other failure is the machine's, said as it is. Another device that's
       // off isn't asleep the same way: no call wakes it.
@@ -1740,15 +1744,13 @@ export class CloudConversations {
       this.#fellAsleep(entry.threadId)
       return encodeRuntimeValue(await this.#asleepView(entry))
     }
-    const ready = ReadyAddressSchema.safeParse(view)
-    // A device's loopback address points at the wrong computer here. Only cloud machines have a preview route.
-    if (entry.runtime) return encodeRuntimeValue(ready.success ? { ...ready.data, address: undefined } : view)
     const looked = LookedAppSchema.safeParse(view)
     const kept = looked.success ? keptApp(looked.data) : undefined
     if (kept && JSON.stringify(kept) !== JSON.stringify(entry.app)) {
       entry.app = kept
       this.#saveSoon()
     }
+    const ready = ReadyAddressSchema.safeParse(view)
     if (!ready.success) return encodeRuntimeValue(view)
     return encodeRuntimeValue({ ...ready.data, address: await this.#previews.address(entry.threadId, ready.data.address.port) })
   }

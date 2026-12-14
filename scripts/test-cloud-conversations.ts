@@ -343,16 +343,9 @@ test("another device's conversation keeps where it runs through its live batches
   const onBox = randomUUID()
   const onStudio = randomUUID()
   const watched: string[][] = []
-  const app = { kind: "ready", phase: "running", processes: [], checks: [] } as const
   const runtimes = new Map<string, Awaited<ReturnType<typeof serveHostThroughGateway>>>()
   for (const device of [box, studio]) {
-    const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
-      runtimeId: `d-${device}`, build: "test",
-      invoke: async (channel) => JSON.stringify(channel === "mako:thread-app"
-        ? { ...app, project: device, address: { host: "app.thread.localhost", port: 20000 } }
-        : { channel }),
-      watch: (conversations) => watched.push([...conversations]),
-    })
+    const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${device}`, build: "test", invoke: async (channel) => JSON.stringify({ channel }), watch: (conversations) => watched.push([...conversations]) })
     after(() => runtime.close())
     runtimes.set(device, runtime)
   }
@@ -377,12 +370,6 @@ test("another device's conversation keeps where it runs through its live batches
 
   // A window watches each, and each device sends a batch of its turn, through the gateway and the router.
   for (const [conversation, device] of [[onBox, box], [onStudio, studio]] as const) {
-    const folder = await router.folder(conversation)
-    assert.ok(folder)
-    const reply = await folder.call("mako:thread-app", [CLONE])
-    assert.ok(reply !== "here")
-    assert.deepEqual(decodeRuntimeValue(reply.value), { ...app, project: device }, "the device answers without offering its loopback address here")
-    assert.equal(folder.where, placed(conversation)?.where)
     assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
     await until("its device told it's watched", () => watched.some((conversations) => conversations.includes(conversation)))
     // SAFETY: a batch as the device's live driver sends it, filled only as far as the router and summary read it.
