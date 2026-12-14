@@ -1,4 +1,5 @@
 import type { ColdOutcome, HeldQuery } from "@mako/sessions/scoped-uploads"
+import { ColdBatch } from "../base/cold-batch.js"
 import { hostLog } from "../base/host-log.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 
@@ -52,6 +53,7 @@ export interface ColdRecordsDeps {
 export class ColdRecords {
   readonly store = "cold"
   readonly #deps: ColdRecordsDeps
+  readonly #batch = new ColdBatch()
   #pass: Promise<number> | undefined
 
   constructor(deps: ColdRecordsDeps) { this.#deps = deps }
@@ -141,7 +143,7 @@ export class ColdRecords {
   }
 
   async #run(): Promise<number> {
-    const ready = (await this.items()).sort((left, right) => (left.usedAt ?? 0) - (right.usedAt ?? 0)).slice(0, PASS_THREADS)
+    const ready = this.#batch.take(await this.items(), PASS_THREADS)
     let went = 0
     for (const [id, result] of await this.reclaim(ready)) {
       if (result === true) went += 1
