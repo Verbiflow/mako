@@ -37,9 +37,12 @@ export function finOpening(state: AcpState, child: NativeAgent): FinOpening | un
     (!target.conversation || target.conversation === held.key) && (!target.session || target.session === held.sessionId)
   if (named && matches(named)) return { kind: "conversation", key: named.key }
   const source = finSources(state).get(thread)
-  const conversation = source?.kind === "device" ? source.listed : childConversation(state, thread)
   const parent = remoteFinParent(state, thread)
-  if (conversation && (!parent || matches(conversation))) return { kind: "conversation", key: conversation.key }
+  const conversation = source?.kind === "device" ? source.listed : childConversation(state, thread)
+  if (conversation) {
+    const independent = source?.kind === "device" || conversation.elsewhere === undefined
+    if (!parent || (independent && matches(conversation))) return { kind: "conversation", key: conversation.key }
+  }
   // A path from another host is never a path on this computer.
   if (parent) return target.place || target.state?.kind === "queued" ? undefined : { kind: "remote", parent }
   const saved = threadsStore.get().threads.find((ref) => ref.threadId === thread)
@@ -98,6 +101,8 @@ export function apexConversation(state: AcpState, thread: string): AcpConversati
 
 /** A Fin's own conversation in this window, when it has one: what opens when its tab is pressed. */
 export function childConversation(state: AcpState, child: string): AcpConversation | undefined {
+  const active = state.activeKey ? state.conversations[state.activeKey] : undefined
+  if (active?.threadId === child) return active
   return Object.values(state.conversations).find((conversation) => conversation.threadId === child)
 }
 

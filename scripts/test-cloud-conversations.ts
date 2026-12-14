@@ -2228,7 +2228,7 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
     fins: [{ thread, name: "reader", harness: "codex", startedAt: at, state: { kind: "idle" } }],
   }
   const where = destination === "device" ? "Studio Mac" : "a cloud machine"
-  const owner = { ...listedSummary(row, where, undefined), elsewhere: undefined, elsewhereKind: undefined, fins: undefined }
+  const owner = { ...listedSummary(row, where, undefined), accountListed: undefined, elsewhere: undefined, elsewhereKind: undefined, fins: undefined }
   const agent = finsAsChildren(row.fins)[0]!
   const roster = { ...agent, child: { ...agent.child!, conversation, session, nativeId: "native-fin", path: "/Users/someone/fin.jsonl" } }
   const agents = [...Array.from({ length: 94 }, () => ({ ...agent, child: { ...agent.child!, thread: randomUUID() } })), roster]
@@ -2248,7 +2248,7 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   }
   const calls: string[] = []
   const passive: boolean[] = []
-  let response: "awake" | "asleep" | "legacy" | "refused" = "awake"
+  let response: "awake" | "asleep" | "legacy" | "refused" | "unknown" = "awake"
   const open = account.session
   account.session = () => {
     const opened = open()
@@ -2259,8 +2259,8 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
           problem: problem("forbidden", "No access", operation.correlationId, "not-applied", { status: 403 }) }
         if (response === "legacy") return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
           problem: problem("not-found", "This host has no such call", operation.correlationId, "not-applied", { status: 404, detail: operation.op }) }
-        if (response === "asleep" && operation.passive) return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
-          problem: problem("owner-unavailable", "Asleep", operation.correlationId, "not-applied", { status: 503 }) }
+        if ((response === "asleep" || response === "unknown") && operation.passive) return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("owner-unavailable", "Unavailable", operation.correlationId, response === "unknown" ? "unknown" : "not-applied", { status: 503 }) }
       }
       return opened.call(operation, signal)
     } }
@@ -2319,9 +2319,9 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   }, 100)
   await router.start()
   await until("the parent listed", () => router.summaries().length === 1)
-  const { acpStore } = await import("../src/state/acp-state")
-  const { finOpening, openFinInApex, threadChildren, apexViewStore, backToApex } = await import("../src/state/apex-fins")
-  const { listLive, applyLiveSnapshot, hydrateLive, loadEarlierLive } = await import("../src/state/live-recovery")
+  const { acpStore, removeAcpConversation } = await import("../src/state/acp-state")
+  const { childConversation, finOpening, openFinInApex, threadChildren, apexViewStore, backToApex } = await import("../src/state/apex-fins")
+  const { listLive, applyLiveSnapshot, loadEarlierLive } = await import("../src/state/live-recovery")
   const held = Promise.withResolvers<void>()
   const decided = Promise.withResolvers<void>()
   let hold = false
@@ -2345,15 +2345,9 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
     apexViewStore.set({ open: null })
   })
   listLive(router.summaries())
-  let child = threadChildren(acpStore.get(), row.thread)[0]!
+  const child = threadChildren(acpStore.get(), row.thread)[0]!
   assert.deepEqual(finOpening(acpStore.get(), child), { kind: "remote", parent })
   assert.deepEqual([calls, created, pages], [[], [], []], "listing reads no histories and starts no machine")
-  if (destination === "device") {
-    applyLiveSnapshot(structuredClone(snapshot))
-    child = threadChildren(acpStore.get(), row.thread).at(-1)!
-    assert.equal(child.child?.path, roster.child.path)
-    assert.deepEqual(finOpening(acpStore.get(), child), { kind: "remote", parent }, "the Mac path stays on the Mac")
-  }
   openFinInApex(row.thread, "Parent", child)
   await until("the selected Fin hydrated", () => !!acpStore.get().conversations[conversation]?.hydrated)
   assert.equal(acpStore.get().activeKey, conversation)
@@ -2366,10 +2360,6 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   assert.ok(bytes[0]! < 1024)
   t.diagnostic(`95 agents, ${requests.length} requests: ${bytes[0]} bytes in one passive lookup + ${bytes[1]} bytes for the selected Fin`)
   assert.equal(await bridge.remoteFin(parent, randomUUID()), null, "unknown child has no route")
-  response = "refused"
-  await assert.rejects(bridge.remoteFin(parent, thread), /No access/)
-  assert.equal(calls.includes(`mako:live-read ${parent}`), false, "no fallback after a refusal")
-  response = "awake"
   change?.("linked")
   assert.ok((await router.route("mako:live-continue", [conversation, "binding", randomUUID(), "Next"])).handled)
   assert.equal(calls.at(-1), `mako:live-continue ${conversation}`)
@@ -2377,7 +2367,10 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
     served.close()
     await assert.rejects(bridge.liveRead(conversation, { kind: "snapshot" }), /Studio Mac is off.*no copy/)
     copied = true
-    assert.equal(await hydrateLive(conversation), true)
+    acpStore.set({ activeKey: null })
+    openFinInApex(row.thread, "Parent", threadChildren(acpStore.get(), row.thread)[0]!)
+    await until("an explicit offline reopen reads the saved copy", () => !!acpStore.get().conversations[conversation]?.copy)
+    assert.equal(acpStore.get().activeKey, conversation)
     assert.equal(acpStore.get().conversations[conversation]?.copy?.at, 1000)
     await loadEarlierLive(conversation)
     await loadEarlierLive(conversation)
@@ -2395,16 +2388,51 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
     assert.equal(calls.at(-1), `mako:live-read ${conversation}`)
     assert.deepEqual(created, [])
   }
-  // The owner changes the Fin's Session while A is still held. A late answer for B must not override a newer roster.
   agents[agents.length - 1] = next
+  // Return to the listing without opening the parent. Its compact roster has no Session or conversation.
+  acpStore.set({ activeKey: null })
+  apexViewStore.set({ open: null })
+  const start = calls.length
+  const lookups = passive.length
+  listLive(router.summaries().filter((summary) => summary.session.id === parent))
+  assert.ok(!acpStore.get().conversations[parent]?.hydrated)
+  assert.ok(acpStore.get().conversations[conversation]?.hydrated)
+  const listed = threadChildren(acpStore.get(), row.thread)[0]!
+  assert.equal(listed.child?.conversation, undefined, "a prior visit is not a separately placed row")
+  assert.deepEqual(finOpening(acpStore.get(), listed), { kind: "remote", parent })
+  assert.equal(calls.length, start, "returning to the listing reads nothing")
+  assert.equal(passive.length, lookups)
+  openFinInApex(row.thread, "Parent", listed)
+  await until("the current Session hydrated", () => !!acpStore.get().conversations[next.child.conversation]?.hydrated)
+  assert.equal(acpStore.get().activeKey, next.child.conversation)
+  assert.equal(childConversation(acpStore.get(), thread)?.key, next.child.conversation)
+  assert.deepEqual(acpStore.get().conversations[next.child.conversation]?.blocks, second.blocks)
+  assert.ok((await router.route("mako:live-continue", [acpStore.get().activeKey, "binding", randomUUID(), "Continue"])).handled)
+  assert.deepEqual(passive.slice(lookups), [true])
+  t.diagnostic(`Unopened parent, cached A → B: ${calls.slice(start).map((call) => call.split(" ")[0]).join(", ")}. B alone was read and continued.`)
+  assert.deepEqual(calls.slice(start), [`mako:live-fin ${parent}`, `mako:live-read ${next.child.conversation}`, `mako:live-continue ${next.child.conversation}`])
+
+  response = "refused"
+  await assert.rejects(bridge.remoteFin(parent, thread), /No access/)
+  assert.equal(calls.includes(`mako:live-read ${parent}`), false, "no fallback after a refusal")
+  if (destination === "device") {
+    response = "asleep"
+    await assert.rejects(bridge.remoteFin(parent, thread), "a refusal invalidated the previous route for offline opens")
+  }
+  response = "awake"
+
+  // With the parent open, a late answer for B must not override a newer roster.
+  removeAcpConversation(next.child.conversation)
   snapshot.requests = []
   snapshot.revision++
   backToApex()
   await until("back at the updated parent", () => threadChildren(acpStore.get(), row.thread).at(-1)?.child?.session === next.child.session)
   assert.equal(acpStore.get().activeKey, parent)
-  assert.deepEqual(finOpening(acpStore.get(), next), { kind: "remote", parent })
+  const fromOwner = threadChildren(acpStore.get(), row.thread).at(-1)!
+  assert.equal(fromOwner.child?.path, roster.child.path)
+  assert.deepEqual(finOpening(acpStore.get(), fromOwner), { kind: "remote", parent }, "the owner's path stays there")
   hold = true
-  openFinInApex(row.thread, "Parent", next)
+  openFinInApex(row.thread, "Parent", fromOwner)
   await held.promise
   applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 1, nativeAgents: { agents: [roster], limited: false } })
   decided.resolve()
@@ -2415,15 +2443,10 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   const sessionOnly = { ...next, child: { ...next.child, conversation: undefined } }
   applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 2, nativeAgents: { agents: [sessionOnly], limited: false } })
   assert.equal(threadChildren(acpStore.get(), row.thread)[0]?.child?.conversation, undefined, "the old conversation cannot fill the new Session")
-  applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 3 })
-  const start = calls.length
-  assert.equal(threadChildren(acpStore.get(), row.thread).at(-1)?.child?.session, next.child.session)
-  openFinInApex(row.thread, "Parent", next)
-  await until("the current Session hydrated", () => !!acpStore.get().conversations[next.child.conversation]?.hydrated)
-  assert.equal(acpStore.get().activeKey, next.child.conversation)
-  assert.deepEqual(acpStore.get().conversations[next.child.conversation]?.blocks, second.blocks)
-  assert.ok((await router.route("mako:live-continue", [acpStore.get().activeKey, "binding", randomUUID(), "Continue"])).handled)
-  assert.deepEqual(calls.slice(start), [`mako:live-fin ${parent}`, `mako:live-read ${next.child.conversation}`, `mako:live-continue ${next.child.conversation}`])
+  assert.deepEqual(finOpening(acpStore.get(), sessionOnly), { kind: "remote", parent })
+  agents.pop()
+  assert.equal(await bridge.remoteFin(parent, thread), null, "a withdrawn Fin cannot reopen a cached conversation")
+  agents.push(next)
   if (destination === "cloud") {
     response = "asleep"
     assert.equal((await bridge.remoteFin(parent, thread))?.session.id, next.child.conversation)
@@ -2432,6 +2455,10 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   response = "legacy"
   assert.equal((await bridge.remoteFin(parent, thread))?.session.id, next.child.conversation)
   assert.equal(calls.at(-1), `mako:live-read ${parent}`)
+  response = "unknown"
+  const attempts = passive.length
+  await assert.rejects(bridge.remoteFin(parent, thread))
+  assert.deepEqual(passive.slice(attempts), [true], "an uncertain answer neither opens a cached Fin nor wakes the owner")
   response = "awake"
   changing = true
   const pending = bridge.remoteFin(parent, thread)

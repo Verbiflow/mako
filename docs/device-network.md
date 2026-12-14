@@ -28,12 +28,15 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 A Fin running beside its parent appears in the parent's roster. Listing that roster reads no transcripts.
 When you select the Fin on another desktop, the desk sends its parent’s conversation ID and the Fin’s
 Thread ID. The owner looks up that one Fin in its roster and returns its current Session and conversation,
-without reading either journal. A Session named by the roster takes precedence over an older one still open
-on the desk. A Fin placed separately opens through its own listing.
+without reading either journal. The compact roster names only the Fin’s Thread, so opening it again asks the
+owner for the current Session even when an older one is still on the desk. A Fin placed separately opens
+through its own account listing.
 
 The lookup is passive. Only an explicit open that finds the machine asleep can wake it. The first lookup
 needs the owner online. After that, an offline device’s reading copy can supply earlier pages until the
-device comes back. The route lasts only in memory and goes away with the parent or account.
+device comes back. The desk uses the last owner answer only when the gateway confirms the device is off
+and the account still lists the Fin. A refusal or withdrawal clears that answer. The route lasts only in
+memory and goes away with the parent or account.
 
 The desk’s local call (`mako:remote-fin`) uses a narrow owner read (`mako:live-fin`) over the existing host
 link. This is additive. Only an owner that explicitly reports the new call missing needs the compatibility

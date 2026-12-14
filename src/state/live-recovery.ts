@@ -326,6 +326,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     title: snapshot.session.title,
     threadPath: snapshot.threadPath,
     elsewhere: existing?.elsewhere,
+    accountListed: existing?.accountListed,
     elsewhereKind: existing?.elsewhereKind,
     placedOn: existing?.placedOn,
     via: existing?.via,
@@ -1021,8 +1022,8 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
   const previous = acpStore.get().conversations[summary.session.id]
   if (previous?.hydrated && !reconnect) {
     // Opening it doesn't move the project or its Fins onto the live stream. Keep taking those from the owner's list.
-    if (previous.kind === "live" && summary.elsewhere !== undefined && (previous.fins !== summary.fins || !sameListedFolder(previous.rail, summary.rail)))
-      replaceAcpConversation(summary.session.id, { ...previous, rail: summary.rail, fins: summary.fins, children: summary.children ?? previous.children })
+    if (previous.kind === "live" && summary.elsewhere !== undefined && (previous.accountListed !== summary.accountListed || previous.fins !== summary.fins || !sameListedFolder(previous.rail, summary.rail)))
+      replaceAcpConversation(summary.session.id, { ...previous, accountListed: summary.accountListed, rail: summary.rail, fins: summary.fins, children: summary.children ?? previous.children })
     return
   }
   if (reconnect && previous?.kind === "live") {
@@ -1033,6 +1034,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
       hydrated: false,
       nativePaths: summary.nativePaths,
       elsewhere: summary.elsewhere ?? previous.elsewhere,
+      accountListed: summary.accountListed,
       elsewhereKind: summary.elsewhereKind ?? previous.elsewhereKind,
       placedOn: summary.placedOn ?? previous.placedOn,
       via: summary.via ?? previous.via,
@@ -1086,6 +1088,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
     nativePaths: summary.nativePaths,
     threadPath: summary.threadPath,
     elsewhere: summary.elsewhere,
+    accountListed: summary.accountListed,
     elsewhereKind: summary.elsewhereKind,
     placedOn: summary.placedOn,
     via: summary.via,

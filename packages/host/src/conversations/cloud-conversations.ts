@@ -178,6 +178,11 @@ const EntrySchema = z.lazy(() => z.object({
 // A Fin resolved from its parent's roster lives only as long as that owner. Never persist it as a cloud Thread.
 type Entry = z.infer<typeof EntrySchema> & { finOf?: Entry }
 
+/** Each open supersedes older lookups. Only a confirmed route can be used for the next offline read. */
+interface FinRoute {
+  last?: Entry
+}
+
 /** What a look's answer says of the app, read leniently: a view of any kind names its project. */
 const LookedAppSchema = z.lazy(() => z.object({
   kind: z.string(),
@@ -502,6 +507,8 @@ export class CloudConversations {
   readonly #fromHead = new Set<string>()
   /** A listed session's capture on its device, in flight or done, by conversation (`#captureListed`). */
   readonly #capturing = new Map<string, Promise<void>>()
+  /** Only the most recent owner answer for this parent and Fin can identify a device copy. */
+  readonly #finRoutes = new WeakMap<Entry, Map<string, FinRoute>>()
   /** Devices found off (`owner-unavailable`), by runtime, until when their conversations are read from their copies. */
   readonly #asleep = new Map<string, number>()
   /** The next look at whether a device found off is back, while a window has one of its conversations open. */
@@ -645,9 +652,7 @@ export class CloudConversations {
     } catch (error) {
       // Its device is off (the cloud refused the call unapplied): read from its copy for a while, and say so.
       if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !entry.runtime) throw error
-      this.#asleep.set(entry.runtime, Date.now() + (this.#options.asleepMs ?? ASLEEP_MS))
-      hostLog("cloud-conversations", "another device is off; its conversation is read from its copy", { conversationId: entry.conversationId, runtime: entry.runtime })
-      this.#watchForWaking()
+      this.#deviceOff(entry.runtime)
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
   }
@@ -664,17 +669,43 @@ export class CloudConversations {
     if (!account) return null
     const source = parent.summary
     if (!source?.threadId || !source.sessionId || thread === source.threadId) return null
+    const routes = this.#finRoutes.get(parent) ?? new Map<string, FinRoute>()
+    this.#finRoutes.set(parent, routes)
+    const previous = routes.get(thread)?.last
+    const opening: FinRoute = {}
+    routes.set(thread, opening)
     const current = () => !this.#closed && this.#entries.get(id) === parent && this.#accountId === account &&
       parent.summary?.threadId === source.threadId && parent.summary?.sessionId === source.sessionId &&
-      !this.#list.archived().has(parent.threadId)
-    const location = await this.#finLocation(parent, thread, current)
-    if (!current() || !location || location.parent.thread !== source.threadId || location.parent.session !== source.sessionId) return null
+      routes.get(thread) === opening && !this.#list.archived().has(parent.threadId)
+    try {
+      const location = await this.#finLocation(parent, thread, current)
+      if (!current() || !location || location.parent.thread !== source.threadId || location.parent.session !== source.sessionId) return null
+      const entry = this.#registerFin(parent, source, thread, location)
+      if (!entry) return null
+      opening.last = entry
+      if (parent.runtime) this.#deviceBack(parent.runtime)
+      return entry.summary ?? null
+    } catch (error) {
+      // The account still lists this Fin and the gateway confirms the device is off. The ordinary copy reader
+      // handles its history. A refusal, a withdrawn Fin or an uncertain answer cannot select an older Session.
+      if (!current() || !parent.runtime || !(error instanceof OwnerUnavailableError) || error.unconfirmed ||
+          previous?.finOf !== parent || this.#entries.get(previous.conversationId) !== previous ||
+          !this.#heardRows.get(id)?.fins?.some((fin) => fin.thread === thread)) throw error
+      opening.last = previous
+      this.#deviceOff(parent.runtime)
+      return previous.summary ?? null
+    } finally {
+      if (!opening.last && routes.get(thread) === opening) routes.delete(thread)
+    }
+  }
+
+  #registerFin(parent: Entry, source: LiveSummary, thread: string, location: z.infer<typeof FinLocationSchema>): Entry | null {
     const { agent } = location
     const child = agent.child
     if (agent.bindingId !== CHILDREN_BINDING || child?.thread !== thread || !child.conversation || child.place) return null
     const conversationId = child.conversation
     const known = this.#entries.get(conversationId)
-    if (known) return known.finOf === parent && known.summary?.threadId === thread && known.summary.sessionId === child.session ? known.summary : null
+    if (known) return known.finOf === parent && known.summary?.threadId === thread && known.summary.sessionId === child.session ? known : null
     const summary: LiveSummary = {
       session: { id: conversationId, harness: agent.provider, title: agent.title, cwd: "", status: "ready",
         connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
@@ -683,12 +714,13 @@ export class CloudConversations {
       elsewhere: source.elsewhere, elsewhereKind: source.elsewhereKind, placedOn: source.placedOn,
     }
     const runtime = parent.runtime
-    this.#entries.set(conversationId, {
+    const entry: Entry = {
       conversationId, threadId: runtime ? sessionStream(runtime, conversationId) : parent.threadId,
       runtime, finOf: parent, listed: true, created: true, seq: 0, harness: agent.provider,
       nativeId: child.nativeId, createdAt: summary.createdAt, summary,
-    })
-    return summary
+    }
+    this.#entries.set(conversationId, entry)
+    return entry
   }
 
   /** An explicit open can wake a sleeping machine. A lookup on an awake owner never extends its lease. */
@@ -733,6 +765,12 @@ export class CloudConversations {
     if (channel === "mako:thread-move-check" && off !== undefined && this.#asleep.get(runtime) === off && this.#entries.get(id) === entry)
       this.#deviceBack(runtime)
     return { handled: true, value }
+  }
+
+  #deviceOff(runtime: string): void {
+    this.#asleep.set(runtime, Date.now() + (this.#options.asleepMs ?? ASLEEP_MS))
+    hostLog("cloud-conversations", "another device is off; its conversation is read from its copy", { runtime })
+    this.#watchForWaking()
   }
 
   /** Tell windows reading copies to ask the device for their open conversations again. */
@@ -2457,7 +2495,7 @@ export class CloudConversations {
       if (known && this.#following.has(known.threadId)) {
         // A window follows it: its batches say the rest, but nothing comes from a device gone quiet, nor says it's back.
         const held = known.summary
-        if (held?.quietSince !== summary.quietSince || JSON.stringify(held?.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
+        if (held?.accountListed !== summary.accountListed || held?.quietSince !== summary.quietSince || JSON.stringify(held?.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
           // The window reads again on this listing. Don't send it straight back to the copy it just left.
           if (runtime && runtime === known.runtime && held?.quietSince !== undefined && summary.quietSince === undefined) this.#asleep.delete(runtime)
           known.summary = summary
@@ -2708,6 +2746,7 @@ const nativeKey = (harness: string, nativeId: string) => `${harness}\n${nativeId
  */
 function summaryOf(snapshot: LiveSummary): LiveSummary {
   const summary: LiveSummary = { session: snapshot.session, revision: snapshot.revision, createdAt: snapshot.createdAt, elsewhere: snapshot.elsewhere ?? CLOUD_FOLDER_WHERE }
+  if (snapshot.accountListed) summary.accountListed = true
   if (snapshot.elsewhereKind) summary.elsewhereKind = snapshot.elsewhereKind
   // A Thread moved from this Mac has the same IDs in both stores: a window places its tabs by them.
   if (snapshot.parent) summary.parent = snapshot.parent
