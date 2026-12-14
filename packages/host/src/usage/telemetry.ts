@@ -139,6 +139,12 @@ export class Telemetry {
     return this.state()
   }
 
+  /** A later sign-in must never send the previous account's pending events. */
+  signedOut(): void {
+    this.#queue = []
+    this.#cancelTimer()
+  }
+
   record<Name extends keyof ProductEvents>(name: Name, props: ProductEvents[Name]): void {
     this.#enqueue("usage", name, props)
   }
@@ -240,15 +246,19 @@ export class Telemetry {
     if (!endpoint || !events.length) return "sent"
     this.#machine ??= (this.#options.machine?.() ?? Promise.resolve(undefined)).catch(() => undefined)
     const machine = await this.#machine
+    const token = await this.#options.token?.().catch(() => undefined)
+    // Consent or the signed-in account can change while the machine identity or connection is being read.
+    const queued = new Set(this.#queue)
+    const allowed = events.filter((event) => queued.has(event))
+    if (!allowed.length) return "sent"
     const batch: TelemetryBatch = {
       install: this.#stored.install,
       ...(machine && { machine }),
       sentAt: this.#now(),
       app: this.#options.app,
       consent: { product: this.#stored.usage, diagnostics: this.#stored.errors },
-      events: events.map(({ id, at, name, props }) => ({ id, at, name, props })),
+      events: allowed.map(({ id, at, name, props }) => ({ id, at, name, props })),
     }
-    const token = await this.#options.token?.().catch(() => undefined)
     const response = await (this.#options.fetch ?? fetch)(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) },

@@ -127,7 +127,7 @@ type HardLink = (from: string, to: string) => Promise<void>
 type Undo = () => Promise<void>
 
 /** A writer may have claimed a name while the transfer waited, including during rollback. */
-async function expectPath(path: string, expected?: Stats, parent?: Stats): Promise<void> {
+export async function expectPath(path: string, expected?: Stats, parent?: Stats): Promise<void> {
   await checkParents(path, parent)
   const now = await existing(path)
   if (expected ? !now || statKey(expected) !== statKey(now) : now) throw new Error(`Destination changed during transfer at "${path}".`)
@@ -141,7 +141,7 @@ async function expectDirectory(path: string, created: Stats): Promise<void> {
 }
 
 /** An exclusive copy would expose partial contents. A rename could destroy a concurrent addition. */
-async function claim(hardLink: HardLink, from: string, to: string): Promise<void> {
+export async function claim(hardLink: HardLink, from: string, to: string): Promise<void> {
   try {
     await hardLink(from, to)
   } catch (error) {

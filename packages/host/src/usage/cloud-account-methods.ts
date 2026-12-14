@@ -19,7 +19,7 @@ import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import type { MacBanners } from "../contracts/notice-route.js"
 import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
-import type { UsageDigest } from "@mako/protocol/account-usage"
+import type { UsageDestination } from "./account-digest.js"
 import type { MachineTime, ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type RuntimeOutbox, type WaitingClaim } from "./cloud-account.js"
 import { isAccountListEvent, type AccountListHeard } from "@mako/protocol/account-sessions"
@@ -254,8 +254,7 @@ export interface CloudAccount {
   moveAccounts?(): Promise<CloudAccountListing[]>
   cloudFinLimits?(): Promise<CloudFinStatus | null>
   heldCloudFinLimits?(): CloudFinStatus | undefined
-  /** This device's usage digest, told to the account (`CloudAccounts.putUsageDigest`). */
-  putUsageDigest?(digest: UsageDigest): Promise<"sent" | "unserved">
+  usageDestination?(): UsageDestination | undefined
   reserveCloudFin?(input: CloudFinStart): Promise<CloudFinAnswer>
   cancelCloudFin?(input: CloudFinStart): Promise<CloudFinAnswer>
   startCloudFin?(input: CloudFinPlace): Promise<CloudFinPlaced>
@@ -402,6 +401,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   emit,
   fixture,
   signedIn,
+  signedOut,
   finLimitsChanged,
   request,
   harnessSignIns,
@@ -442,6 +442,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   /** Each device's Mako as it said it lately, by device, which `mako:cloud-devices` lists in place of the account's record. */
   liveVersions?: () => ReadonlyMap<string, string> | undefined
   signedIn?: () => void
+  signedOut?: () => void
   finLimitsChanged?: () => void
   request?: (call: DiagnosticEvents["cloud.request"]) => void
   /** Shares this Mac's harness sign-ins with the account's cloud machines; a fixture desk shares none. */
@@ -544,6 +545,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     fixture,
     onChange: (account) => {
       if (status === "signing-in" && account.state.status === "signed-in") signedIn?.()
+      if (status === "signed-in" && account.state.status !== "signed-in") signedOut?.()
       status = account.state.status
       directFollows(account)
       emit({ type: "cloud-account", account })
@@ -825,7 +827,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     moveAccounts: async () => (await cloud.signIns()).accounts ?? [],
     cloudFinLimits: () => cloud.cloudFinLimits(),
     heldCloudFinLimits: () => cloud.currentCloudFinLimits(),
-    putUsageDigest: (digest) => cloud.putUsageDigest(digest),
+    usageDestination: () => cloud.usageDestination(),
     reserveCloudFin: (input) => cloud.reserveCloudFin(input),
     cancelCloudFin: (input) => cloud.cancelCloudFin(input),
     startCloudFin: (input) => cloud.startCloudFin(input),
