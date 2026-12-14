@@ -1,4 +1,3 @@
-import { ScratchCopy, ScratchEstimate, ScratchList, ScratchPage } from "./scratch.js"
 import { ControlFault, controlInput } from "./fault.js"
 import {
   RecordingHandle,
@@ -1254,9 +1253,8 @@ const JobReadSchema = z.lazy(() => z.object({
   ms: z.number(),
 }))
 type JobRead = z.infer<typeof JobReadSchema>
-const StoppingSchema = z.lazy(() => z.object({ stopping: z.boolean() }))
-const TransferResultSchema = z.lazy(() => z.object({ scratch: ScratchEstimate.optional(), path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() }))
-const TransferRunningSchema = z.lazy(() => z.object({ running: z.literal(true), completed: z.number().optional(), verified: z.number().optional(), transfer: z.string(), what: z.string(), bytes: z.number(), sent: z.number(), ms: z.number() }))
+const TransferResultSchema = z.lazy(() => z.object({ path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() }))
+const TransferRunningSchema = z.lazy(() => z.object({ running: z.literal(true), transfer: z.string(), what: z.string(), bytes: z.number(), sent: z.number(), ms: z.number() }))
 const TransferAnswerSchema = z.lazy(() => z.union([TransferResultSchema, TransferRunningSchema]))
 const ForwardResultSchema = z.lazy(() => z.object({ local: z.string(), port: z.number(), to: z.string() }))
 const ClosedSchema = z.lazy(() => z.object({ closed: z.boolean() }))
@@ -1505,14 +1503,6 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
     /** A file or folder here (this Thread's data folder when relative) to `path` on another device, by content. */
     push: async (local: string, path: string, options: TransferOptions = {}): Promise<TransferResult | TransferRunning> =>
       TransferAnswerSchema.parse(await onlyDevice("push")("push", { local, path, ...transferArgs(options) })),
-    /** List a source folder without reading its file contents. For a push, path is here. */
-    scratchList: async (options: z.input<typeof ScratchList>) =>
-      ScratchPage.parse(await onlyDevice("scratchList")("scratch-list", ScratchList.parse(options))),
-    /** Copy only the selected relative paths. Preview estimates the additional room without writing. */
-    scratch: async (options: z.input<typeof ScratchCopy>): Promise<TransferResult | TransferRunning> =>
-      TransferAnswerSchema.parse(await onlyDevice("scratch")("scratch", ScratchCopy.parse(options))),
-    cancelTransfer: async (id: string) =>
-      StoppingSchema.parse(await onlyDevice("cancelTransfer")("transfer", { transfer: id, cancel: true })),
     /** A pull or push that answered `running`, waited on again: its result once it's done, or where it stands. */
     transfer: async (id: string): Promise<TransferResult | TransferRunning> =>
       TransferAnswerSchema.parse(await onlyDevice("transfer")("transfer", { transfer: id })),

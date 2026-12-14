@@ -1,4 +1,3 @@
-import "./test-device-scratch.ts"
 import "./test-device-publication.ts"
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
