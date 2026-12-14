@@ -1,3 +1,4 @@
+import { HistoryQuerySchema, type HistoryQuery, type HistoryResults } from "@mako/protocol/session-history"
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
 import { z } from "zod"
@@ -48,21 +49,27 @@ export async function checkProjectHistory(own: LiveSummary, store: ReturnType<Th
   let duringRead = () => {}
   const calls: string[] = []
   const views = new Map<string, ListedSession>([[machine.conversation, machine], [peer.conversation, peer]])
+  let older: ((query: HistoryQuery) => Promise<HistoryResults | undefined>) | undefined
+  const summaries = [own]
   const tools = threadHistoryTools({
-    conversations: () => [own],
+    conversations: () => summaries,
     store: () => store,
     snapshot: async () => assert.fail("must not hydrate a journal"),
     catalog,
     project: {
-      local: async () => assert.fail("must not read an unrelated journal"),
+      local: async (id) => {
+        assert.equal(id, copy.conversation, "must not read an unrelated journal")
+        return { record: randomUUID(), offset: 0, next: null, data: "null" }
+      },
       lastMoved: () => undefined, origin: () => undefined, hide: (value) => value,
       places: {
         cloud: () => ({
           accountId: () => active, deviceId: async () => self, accountHeard: () => heard, cloudOrigin: () => env,
           cloudBlocked: async () => hosted ? undefined : "no-cloud",
           deviceTrust: async () => trust,
+          historyPage: older,
           deviceRecords: async (id) => {
-            assert.equal(id, self)
+            assert.ok(id === self || id === device)
             return { id, base: env, authorization: "" }
           },
         }),
@@ -133,6 +140,69 @@ export async function checkProjectHistory(own: LiveSummary, store: ReturnType<Th
   heard = false
   assert.deepEqual(await list(), { sessions: [], partial: true })
   heard = true
+  // No current row of the peer, no journal here, and a different root on the paired device.
+  const liveRows = rows.splice(0)
+  const backed = { ...copy, project: "github.com/example/project", activity: Date.parse(since), device }
+  const aged = { session: backed.session, thread: backed.thread, nativeId: backed.nativeId, project: backed.project,
+    activity: backed.activity, device, generation: 1, conversation: backed.conversation, harness: backed.harness }
+  let pages = 0
+  hosted = false
+  const today = Date.now() - 60_000
+  older = async (query) => {
+    HistoryQuerySchema.parse(query)
+    assert.ok(query.devices.includes(device))
+    assert.equal(query.project, aged.project)
+    if (query.since === today) return { rows: [{ ...aged, activity: today }], through: 1, partial: false }
+    pages++
+    return { rows: [aged], through: 1, partial: false }
+  }
+  const todayList = await ask({ action: "list", since: new Date(today).toISOString(), until: new Date(today + 1).toISOString() })
+  assert.deepEqual(Listing.parse(JSON.parse(todayList)).sessions.map(item => item.session), [aged.session])
+  const before = calls.length
+  const started = performance.now()
+  const quietList = await ask({ action: "list", since, until })
+  assert.deepEqual(Listing.parse(JSON.parse(quietList)).sessions.map((item) => item.session), [aged.session])
+  console.log("history quiet list fixture", { ms: performance.now() - started, bytes: Buffer.byteLength(quietList) })
+  assert.equal(pages, 1)
+  await checkCopy(aged.nativeId, (cursor) => batch(aged.session, cursor))
+  assert.equal(calls.length, before, "no wake, owner read or journal for a quiet copy")
+  const originalFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async () => new Response(null, { status: 404 })
+    assert.equal(Batch.parse(JSON.parse(await batch(aged.session))).results[0]?.unavailable, true)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+  summaries.push({ ...own, threadId: copy.thread, sessionId: copy.session, createdAt: aged.activity, promptedAt: undefined,
+    session: { ...own.session, id: copy.conversation, nativeId: copy.nativeId, harness: copy.harness } })
+  older = async () => ({ rows: [{ ...aged, device: self }], through: 2, partial: false })
+  assert.equal((await list()).sessions.length, 1, "an old local summary and its backup count once")
+  await checkCopy(aged.nativeId, (cursor) => batch(aged.session, cursor))
+  summaries.pop()
+  rows.push({ ...missing, activityAt: new Date(aged.activity + 1).toISOString() })
+  older = async ({ before }) => {
+    if (before) assert.deepEqual(before, { through: 3, activity: aged.activity + 1, session: missing.session })
+    return { rows: [aged], through: 3, partial: false }
+  }
+  const recent = Listing.parse(JSON.parse(await ask({ action: "list", since, until, limit: 1 })))
+  assert.equal(recent.sessions[0]?.session, missing.session)
+  assert.ok(recent.next)
+  rows.push(arriving)
+  const online = older
+  older = async () => { throw new Error("offline") }
+  const paused = Listing.parse(JSON.parse(await ask({ action: "list", cursor: recent.next })))
+  assert.deepEqual(paused, { sessions: [], partial: true, next: recent.next })
+  older = online
+  const resumed = Listing.parse(JSON.parse(await ask({ action: "list", cursor: recent.next })))
+  assert.deepEqual(resumed.sessions.map((item) => item.session), [aged.session])
+  assert.equal(resumed.next, undefined)
+  rows.length = 0
+  older = async () => { throw new Error("offline") }
+  assert.equal((await list()).partial, true)
+  await assert.rejects(batch(aged.session), /unavailable/)
+  older = undefined
+  hosted = true
+  rows.push(...liveRows)
   duringRead = () => { trust.revokes.push(revoked) }
   await assert.rejects(batch(peer.session), /changed/)
   await assert.rejects(batch(peer.session, cursor), /unavailable/)

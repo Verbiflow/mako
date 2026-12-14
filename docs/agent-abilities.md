@@ -354,12 +354,12 @@ from a scratch HOME, kept local.
 Use `thread_history` with `thread: "project"` for both steps. The current Session supplies the project. The agent
 cannot supply a path, device or account. Archived Sessions stay out of the results.
 
-1. `action: "list"` reads the local listing and the signed-in account's known rows, without opening transcripts.
+1. `action: "list"` reads the local listing, the signed-in account's recent rows and a page of older backed-up Sessions, without opening transcripts.
    Optional ISO timestamps `since` (inclusive) and `until` (exclusive) select each Session by its **last activity**.
    A Session created in March and active yesterday belongs to yesterday. The range selects Sessions, not messages.
    The list includes each Session once, with its Thread ID. It orders by last activity, then Session ID. Pass
    `next` as `cursor` without dates to continue the same selection. A new arrival appears on a fresh list.
-   The default and maximum `limit` are 20. Narrow the dates if the selection exceeds 8,192 Sessions.
+   The default and maximum `limit` are 20. Narrow the dates if the local and recent selection exceeds 8,192 Sessions.
 2. `action: "batch"` accepts `sessions: [{session: "…"}, {session: "…"}]` with up to four IDs. Each returns a page
    of newest-first excerpts. An optional literal `query` matches case-insensitively. For each Session with a
    `next`, pass it as that item's `cursor` and repeat the same query. An empty page can have a next page.
@@ -373,3 +373,29 @@ the Thread or its Apex. Hosted machines also require access to Cloud. A missing 
 use a listed reading copy, two chunks per step after checking its header. The reader never restores raw originals
 or fills an archive in the background. Discovery depends on the metadata available here and on the account.
 A missing listing, sleeping owner or missing copy can leave gaps. `partial` signals known gaps in a response.
+
+The recent feed keeps Threads active in the last seven days, including their older Sessions, up to
+2,000 Sessions per owner. A full owner report also identifies backed-up Sessions outside the feed,
+including those beyond that limit. Even a search for today checks for those copies. A matching feed
+row hides the copy while listed. The owner sends only coordinates, activity and a project key in pages
+of 32. A Thread's removal from the feed alone says nothing about why it left.
+The account checks for a reading copy before indexing coordinates. The initial inventory replaces the
+previous one when complete. Unchanged confirmed rows remain readable during a replacement. Later reports
+send only changes, including explicit withdrawals for archived or removed Sessions. A report already in
+progress finishes before the newest waiting report starts.
+
+If a backup arrives late, the next slow check asks about up to 32 missing heads. The owner rotates
+through them on full sweeps at least five minutes apart. Only a newly confirmed copy needs another
+metadata write. These checks never start an upload. A missing head or an unfinished inventory makes
+coverage partial. A fresh list sees newly confirmed copies. If a list returns the same cursor with no
+rows and partial coverage, resume from that cursor when the account connection has recovered.
+
+A project matches across devices by its GitHub repository and folder within it, even when the checkout
+roots differ. A folder without a portable key has only its usual local and recent coverage. The search
+asks for up to 20 older rows at a time from up to 32 device owners, including this one. A new list sees
+changes made since the previous list began. A query never opens a device, a machine or a copy. Selecting a
+quiet Session reads only its indexed copy and checks the owner and grant again. A missing, damaged or
+incomplete copy can leave gaps. Owners running an older build must report before their old rows appear.
+
+This uses a separate HTTP resource. Older gateways return 404 and the host still lists the metadata it
+already has with partial coverage. It changes no negotiated link frames, public API events or daemon calls.
