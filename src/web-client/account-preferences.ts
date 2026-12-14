@@ -24,8 +24,6 @@ export const useWebPreferences = createHook(webPreferencesStore)
 
 const KeptSchema = z.object({ held: PreferencesSchema.catch({}), revision: z.number().int().nonnegative().optional(), unsent: PreferencesSchema.catch({}) })
 type Kept = z.infer<typeof KeptSchema>
-/** The browser's own theme from before the account kept it (`theme.ts`), offered once. */
-const LEGACY_THEME = "mako:web:theme"
 
 export class WebPreferences {
   readonly #gateway: Pick<Gateway, "rest">
@@ -39,7 +37,6 @@ export class WebPreferences {
     this.#gateway = gateway
     this.#key = `mako:web:preferences:${accountId}`
     this.#kept = this.#load()
-    this.#offerLegacyTheme()
     this.#publish(false)
   }
 
@@ -98,15 +95,6 @@ export class WebPreferences {
     if (this.#closed || (this.#kept.revision !== undefined && revision < this.#kept.revision)) return
     const unsent = Object.fromEntries(Object.entries(this.#kept.unsent).filter(([key, entry]) => preferences[key]?.op !== entry.op && laterEdit(entry, preferences[key])))
     this.#keep({ held: preferences, revision, unsent }, true)
-  }
-
-  #offerLegacyTheme(): void {
-    const theme = localStorage.getItem(LEGACY_THEME)
-    if (theme === null) return
-    localStorage.removeItem(LEGACY_THEME)
-    if (theme !== "light" && theme !== "dark") return
-    // Its time isn't known: it fills the account's theme only where the account holds none.
-    this.#keep({ ...this.#kept, unsent: { ...this.#kept.unsent, theme: { value: theme, at: 0, op: crypto.randomUUID() } } })
   }
 
   #keep(next: Kept, read = webPreferencesStore.get().read): void {

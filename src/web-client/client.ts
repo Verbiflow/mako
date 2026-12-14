@@ -1,7 +1,6 @@
 import { RemoteAppViews } from "./app-views"
 import { WebPreferences } from "./account-preferences"
 import { createContext, useContext } from "react"
-import { z } from "zod"
 import { AccountList } from "./account-list"
 import { reportAttention } from "./attention"
 import type { WebConversations } from "./conversations"
@@ -50,7 +49,7 @@ export class WebClient {
   readonly push: WebPush
   readonly #stops: Array<() => void> = []
 
-  private constructor(options: WebClientOptions, gateway: Gateway, who: Who) {
+  private constructor(options: WebClientOptions, gateway: Gateway, who: WebConnection) {
     this.options = options
     this.gateway = gateway
     this.account = who.account
@@ -64,27 +63,10 @@ export class WebClient {
     this.push = new WebPush(gateway)
   }
 
-  /**
-   * Signs in with the page's sign-in (`SignedOutError` without one), follows the list, and says when the person is here.
-   * A browser that was signed in before paints at once, as who it was and from the list it last saw, while its sign-in
-   * is checked; signed in as someone else since, it starts again as them.
-   */
+  /** Confirm whose list to paint before reading a saved project path, including on a shared browser. */
   static async start(options: WebClientOptions): Promise<WebClient> {
-    const remembered = rememberedWho()
-    const gateway = new Gateway({
-      origin: options.origin,
-      identity: remembered,
-      connect: options.connect,
-      identityChanged: () => {
-        forgetWho()
-        location.reload()
-      },
-    })
-    const connecting = gateway.connection()
-    const who = remembered ?? whoOf(await connecting)
-    const client = new WebClient(options, gateway, who)
-    // The account list also asks for the connection and handles a sign-out or a transient failure.
-    void connecting.then((connection) => remember(whoOf(connection)), () => undefined)
+    const gateway = new Gateway({ origin: options.origin, connect: options.connect, identityChanged: () => location.reload() })
+    const client = new WebClient(options, gateway, await gateway.connection())
     client.list.start()
     // Wake, wherever a quiet device shows: sent through the gateway to the device on its network (`webWakeDriver`).
     setWakeDriver(webWakeDriver(client))
@@ -111,7 +93,7 @@ export class WebClient {
     // An archive this browser left under way (the page closed mid-way) is settled, so its Thread isn't left fenced. Its
     // code is read only when there's a plan of one to read.
     if (Object.keys(localStorage).some((key) => key.startsWith(ARCHIVE_PLANS)))
-      void import("./archive").then(({ settleArchives }) => settleArchives(gateway, who.deviceId)).catch((error) => console.warn("[mako] an archive left under way wasn't settled", error))
+      void import("./archive").then(({ settleArchives }) => settleArchives(gateway, client.deviceId)).catch((error) => console.warn("[mako] an archive left under way wasn't settled", error))
     return client
   }
 
@@ -152,7 +134,6 @@ export class WebClient {
 
   /** Ends this browser's sign-in everywhere, and forgets what it kept to paint the next visit. */
   async signOut(): Promise<void> {
-    forgetWho()
     this.list.forget()
     this.stop()
     await this.options.signOut()
@@ -165,42 +146,6 @@ export class WebClient {
     this.list.stop()
     this.gateway.close()
   }
-}
-
-/** Who this browser was signed in as when it last connected: enough to paint before its sign-in is checked. */
-type Who = { account: WebAccount; deviceId: string }
-const WHO_KEY = "mako:web:who"
-
-/** Who this browser was, as it kept it: read back only whole, since it paints before anything checks it. */
-const WhoSchema = z.object({
-  account: z.object({ id: z.string().min(1), name: z.string(), email: z.string(), image: z.string().nullable(), entitlements: z.array(z.string()) }),
-  deviceId: z.string().min(1),
-}) satisfies z.ZodType<Who>
-
-function whoOf(connection: WebConnection): Who {
-  return { account: connection.account, deviceId: connection.deviceId }
-}
-
-function rememberedWho(): Who | undefined {
-  try {
-    const text = localStorage.getItem(WHO_KEY)
-    return text ? WhoSchema.safeParse(JSON.parse(text)).data : undefined
-  } catch {
-    return undefined
-  }
-}
-
-function remember(who: Who): void {
-  try {
-    localStorage.setItem(WHO_KEY, JSON.stringify(who))
-  } catch {
-    // Not kept: the next visit waits for its sign-in to be checked before it paints.
-  }
-}
-
-/** Forgets who this browser was, as it signs out. */
-export function forgetWho(): void {
-  localStorage.removeItem(WHO_KEY)
 }
 
 export const WebClientContext = createContext<WebClient | null>(null)

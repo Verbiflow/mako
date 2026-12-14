@@ -13,7 +13,8 @@ import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
 import { typedRepository } from "../src/web-client/account"
 import { applyPreferenceWrites, PreferenceWritesSchema, type PreferencesAnswer } from "@mako/protocol/preferences"
 import { WebPreferences, webPreference, webPreferencesStore } from "../src/web-client/account-preferences"
-import { Gateway, GatewayError, SignedOutError } from "../src/web-client/gateway"
+import { WebClient } from "../src/web-client/client"
+import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../src/web-client/gateway"
 import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
@@ -660,6 +661,55 @@ test("a phone recovers unsent edits, keeps newer events over delayed reads, and 
   assert.deepEqual(readStartMemory("ben"), { loadouts: {} })
 }))
 
+test("a fresh page reads no account cache until its one connection confirms the browser", (t) => withStorage(async (storage) => {
+  const account = { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] }
+  storage.set("mako:web:who", JSON.stringify({ account, deviceId: uuid(1) }))
+  storage.set("mako:web:theme", "dark")
+  const previous = `mako:web:preferences:${account.id}`
+  const edits = JSON.stringify({ held: {}, unsent: { theme: { value: "dark", at: 1, op: uuid(5) } } })
+  storage.set(previous, edits)
+  const reads = t.mock.method(localStorage, "getItem")
+  const follow = t.mock.method(AccountList.prototype, "start", () => {})
+  Object.assign(globalThis, { window: new EventTarget(), document: new EventTarget() })
+  try {
+    for (const failure of [new SignedOutError(), new Error("offline"), undefined]) {
+      const pending = Promise.withResolvers<WebConnection>()
+      const connect = t.mock.fn(() => pending.promise)
+      const opening = WebClient.start({ origin: "https://example.test", base: "/", connect, signOut: async () => {}, signInUrl: () => "/" })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.equal(reads.mock.callCount(), 0)
+      assert.equal(follow.mock.callCount(), 0)
+      if (failure) {
+        pending.reject(failure)
+        await assert.rejects(opening, failure)
+        assert.equal(reads.mock.callCount(), 0)
+        continue
+      }
+      const next = { ...account, id: uuid(4) }
+      pending.resolve({ token: "t", expiresAt: Date.now() + 600_000, account: next, deviceId: uuid(3) })
+      const client = await opening
+      try {
+        assert.equal(client.account.id, next.id)
+        assert.equal(follow.mock.callCount(), 1)
+        assert.ok(reads.mock.calls.every(({ arguments: [key] }) => key.endsWith(next.id)))
+        assert.equal(webPreferencesStore.get().values.theme, undefined)
+        await client.gateway.connection()
+        assert.equal(connect.mock.callCount(), 1)
+        t.mock.method(client.gateway, "rest", async () => { throw new Error("offline") })
+        await client.preferences.set("theme", "light")
+        assert.equal(webPreferencesStore.get().values.theme, "light")
+        assert.ok(storage.has(`mako:web:preferences:${next.id}`))
+        assert.equal(storage.get(previous), edits)
+      } finally {
+        client.stop()
+      }
+    }
+  } finally {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "document")
+  }
+}))
+
 test("a refused write cannot retry under another account or enrollment", async () => {
   const real = globalThis.fetch
   let writes = 0
@@ -669,17 +719,6 @@ test("a refused write cannot retry under another account or enrollment", async (
   }
   try {
     const account = { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] }
-    const stale = new Gateway({
-      origin: "https://example.test",
-      identity: { deviceId: uuid(1), account },
-      connect: async () => ({ token: "t", expiresAt: Date.now() / 1000 + 600, deviceId: uuid(1), account: { ...account, id: uuid(4) } }),
-    })
-    try {
-      await assert.rejects(stale.rest("PATCH", "/v1/preferences", {}), SignedOutError)
-      assert.equal(writes, 0, "a cached identity cannot write on a different account's first connection")
-    } finally {
-      stale.close()
-    }
     for (const changeAccount of [true, false]) {
       let renewed = false
       const gateway = new Gateway({
@@ -688,7 +727,7 @@ test("a refused write cannot retry under another account or enrollment", async (
           const deviceId = renewed && !changeAccount ? uuid(3) : uuid(1)
           const id = renewed && changeAccount ? uuid(4) : uuid(2)
           renewed = true
-          return { token: "t", expiresAt: Date.now() / 1000 + 600, deviceId, account: { ...account, id } }
+          return { token: "t", expiresAt: Date.now() + 600_000, deviceId, account: { ...account, id } }
         },
       })
       try {

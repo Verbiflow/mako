@@ -151,6 +151,12 @@ through its host (`PreferenceStore`, `mako:preferences`, `mako:preference-set`,
 `<user root>/preferences.json` with what it couldn't send yet laid over it);
 the web app and the phone read and write the account directly
 (`src/web-client/account-preferences.ts`), so they show with every Mac asleep.
+A fresh page waits for the browser sign-in before it reads or displays an
+account's list, settings, palette or recent projects. While connecting it
+uses the system theme. If offline, the page offers another try. An already
+connected page can keep editing offline. Older browser-wide theme and
+identity hints have no verified owner, so the page ignores them.
+
 A browser keeps unsent edits under the account ID. It ignores snapshots older
 than the last event it applied. When a stream skips a revision, events arriving
 during the refresh share one follow-up read. A new sign-in or enrollment ends

@@ -22,7 +22,7 @@ export interface WebAccount {
  */
 export interface WebConnection {
   token: string
-  /** When it runs out, in seconds since 1970, as the gateway signs it (the token's `exp`). */
+  /** When it runs out, in milliseconds since 1970. */
   expiresAt: number
   deviceId: string
   account: WebAccount
@@ -97,11 +97,10 @@ export class Gateway {
     origin: string
     connect: () => Promise<WebConnection>
     direct?: boolean
-    identity?: Pick<WebConnection, "account" | "deviceId">
     identityChanged?(): void
   }) {
     this.origin = options.origin
-    let identity = options.identity
+    let identity: Pick<WebConnection, "account" | "deviceId"> | undefined
     this.#connect = async () => {
       const connection = await options.connect()
       if (this.#ended) throw new SignedOutError()
