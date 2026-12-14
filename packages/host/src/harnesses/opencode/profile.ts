@@ -20,6 +20,8 @@ export function openCodeProfileLoader(servers: OpenCodeServers, versions = new O
     label: "OpenCode",
     defaults: { work: [], none: "OpenCode's models are the person's own providers, so it starts on the model they configured." },
     transport: "sdk",
+    // The picker already names provider/model. Only options such as effort need a catalog before launch.
+    nativeModelIds: true,
     // The default model, and the providers behind the list, come from these and from plugins a server must load.
     // A project's own providers add models the account's list, read elsewhere, doesn't have.
     folder: { files: ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"], models: true },
