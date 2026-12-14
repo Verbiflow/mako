@@ -17,6 +17,10 @@ Settings › Maintenance shows it, and agents read and run it through the `setti
   - On the cloud plan it lives in the account.
   - Its local copy goes only once the account provably holds it whole.
 
+Reading a journal at startup can create an empty SQLite write-ahead log. That leaves
+the Thread's quiet time unchanged. A write to the journal or a nonempty log counts
+as activity, and a pending request keeps the Thread local.
+
 ## Waste, on every plan
 
 When the disk runs low, Mako runs its collectors and warns once if space is still low.

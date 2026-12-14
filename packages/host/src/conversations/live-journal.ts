@@ -2127,10 +2127,12 @@ export function storedRetirementState(root: string, id: string): { finished: boo
       const request = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value))
       if (request.status === "queued" || request.status === "held" || request.status === "dispatching") pending = true
     }
+    // SQLite can create an empty WAL just to read a closed journal. Only a nonempty log can hold newer work.
+    const wal = statSync(`${path}-wal`, { throwIfNoEntry: false })
     return {
       finished: !pending && !summary.hasSessionQuestions && !summary.hasCompactionRecovery && summary.transferWakeAt === undefined &&
         (summary.session.status === "ready" || summary.session.status === "failed" || summary.session.status === "closed"),
-      at: Math.max(summary.createdAt, statSync(path).mtimeMs, existsSync(`${path}-wal`) ? statSync(`${path}-wal`).mtimeMs : 0),
+      at: Math.max(summary.createdAt, statSync(path).mtimeMs, wal?.size ? wal.mtimeMs : 0),
     }
   } finally { db.close() }
 }
