@@ -151,6 +151,25 @@ through its host (`PreferenceStore`, `mako:preferences`, `mako:preference-set`,
 `<user root>/preferences.json` with what it couldn't send yet laid over it);
 the web app and the phone read and write the account directly
 (`src/web-client/account-preferences.ts`), so they show with every Mac asleep.
+A fresh page waits for the browser sign-in before it reads or displays an
+account's list, settings, palette or recent projects. While connecting it
+uses the system theme. If offline, the page offers another try. An already
+connected page can keep editing offline. Older browser-wide theme and
+identity hints have no verified owner, so the page ignores them.
+
+A browser keeps unsent edits under the account ID. It ignores snapshots older
+than the last event it applied. When a stream skips a revision, events arriving
+during the refresh share one follow-up read. A new sign-in or enrollment ends
+the old page's requests before a retry can use the new identity.
+
+On the web and phone, New uses the same model and option resolution for the
+chip and for the request sent to the device or machine. An explicit draft
+choice wins over the account's saved default. A choice the destination no
+longer offers needs another pick. Without a saved model, the browser can use a
+recent model still offered there. Recent projects and models stay local to
+that account and place. Clearing the last saved model sends an empty map so a
+desk can clear its own copy too.
+
 What a device kept before is offered once (`offer`), at 0: no file says when a
 choice in it was made (`fin-defaults.json` is written at nearly every session
 start), so a first sync only fills what the account holds nothing for and

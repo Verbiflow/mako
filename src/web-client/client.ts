@@ -57,6 +57,7 @@ export class WebClient {
     this.appViews = new RemoteAppViews(this)
     this.list = new AccountList(gateway, who.account.id)
     this.preferences = new WebPreferences(gateway, who.account.id)
+    this.#stops.push(gateway.onSignedOut(() => this.preferences.stop()))
     this.list.followPreferences(this.preferences)
     loadReadState(who.account.id)
     this.push = new WebPush(gateway)
@@ -64,7 +65,7 @@ export class WebClient {
 
   /** Confirm whose list to paint before reading a saved project path, including on a shared browser. */
   static async start(options: WebClientOptions): Promise<WebClient> {
-    const gateway = new Gateway({ origin: options.origin, connect: options.connect })
+    const gateway = new Gateway({ origin: options.origin, connect: options.connect, identityChanged: () => location.reload() })
     const client = new WebClient(options, gateway, await gateway.connection())
     client.list.start()
     // Wake, wherever a quiet device shows: sent through the gateway to the device on its network (`webWakeDriver`).
@@ -140,6 +141,7 @@ export class WebClient {
 
   stop(): void {
     this.appViews.close()
+    this.preferences.stop()
     for (const stop of this.#stops.splice(0)) stop()
     this.list.stop()
     this.gateway.close()

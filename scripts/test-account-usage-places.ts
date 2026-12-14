@@ -1,9 +1,13 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
 import { AccountUsageAnswerSchema, latestLimits, placePeriods, placeTotals, USAGE_DIGEST_ROWS, usageWindowSince, type AccountUsageAnswer, type UsageDigest } from "@mako/protocol/account-usage"
+import { claudeUsageHistory } from "@mako/host/harnesses/claude/usage-history"
+import { ThreadStore, threadStorePath } from "@mako/host/threads/store"
+import { MoveIdSchema, RuntimeIdSchema } from "@mako/host/contracts/thread-execution"
+import { UsageLedger } from "@mako/host/usage/ledger"
 import { usageSummary } from "@mako/host/usage/summary"
 import { usageWindow } from "@mako/host/contracts/automations-usage-updates"
 import { DIGEST_EVERY_MS, DIGEST_SETTLE_MS, digestOf, fitted, LOOKED_EVERY_MS, LOOKED_SETTLE_MS, UsageDigestUpload } from "@mako/host/usage/account-digest"
@@ -74,12 +78,103 @@ try {
   assert.deepEqual([month.resolution, month.periods.length], ["day", 30], "the last 30 days by the viewer's days")
   assert.equal(month.periods.reduce((sum, period) => sum + period.total.tokens, 0), summed, "every hour in one of the month's days")
 
+  // One Thread moves to a second device and returns. Each harness has the entire prefix after a move.
+  let at = NOW - 60_000
+  const nativeId = crypto.randomUUID()
+  const facts = { conversationId: crypto.randomUUID(), createdAt: at, harness: "claude", bindings: [{ provider: "claude", nativeId }] }
+  const device = async (name: string) => {
+    const root = join(scratch, name)
+    const folder = join(root, ".claude", "projects")
+    await mkdir(folder, { recursive: true })
+    const store = new ThreadStore(threadStorePath(root), { now: () => at })
+    const ledger = new UsageLedger(join(root, "usage.sqlite"))
+    const harness = { provider: "claude", label: "Claude Code", history: claudeUsageHistory }
+    const read = (digestSince = 0, now = NOW) => usageSummary([harness], root, root, undefined, { ledger, digestSince, now, env: {} })
+    const file = join(folder, nativeId + ".jsonl")
+    return { store, read, file, ledger, close: () => { store.close(); ledger.close() } }
+  }
+  const a = await device("a")
+  let b = await device("b")
+  try {
+    const { thread } = a.store.registerJournal(facts, a.store.person())
+    const move = (from: ThreadStore, to: ThreadStore) => {
+      at += 1_000
+      const move = MoveIdSchema.parse(crypto.randomUUID())
+      from.beginMove({ move, thread, actor: from.person(), target: to.self })
+      const handoff = from.release({ move, actor: from.person(), operationId: crypto.randomUUID() })
+      const receipt = to.claim({ operationId: crypto.randomUUID(), actor: to.person(), handoff })
+      from.confirm({ receipt, actor: from.person(), operationId: crypto.randomUUID() })
+      assert.equal(to.registerJournal(facts, to.person()).thread, thread)
+    }
+    const call = (input: number) => {
+      at += 1_000
+      return JSON.stringify({ type: "assistant", sessionId: nativeId, timestamp: new Date(at).toISOString(), message: { id: crypto.randomUUID(), model: "claude-opus-5-5", usage: { input_tokens: input, output_tokens: 0 } } }) + "\n"
+    }
+    const first = call(100)
+    await writeFile(a.file, first)
+    move(a.store, b.store)
+    await writeFile(b.file, first)
+    assert.equal(usageWindow(await b.read(), "day").sessions, 0, "opening the transferred prefix spent nothing here")
+    const second = call(200)
+    await appendFile(b.file, second + first + second)
+    const writes = mock.method(b.ledger, "advance")
+    const before = await b.read()
+    await b.read()
+    assert.equal(writes.mock.callCount(), 1, "only the appended tail advances the ledger")
+    assert.equal(usageWindow(before, "day").total.messages, 1, "a late copy and a repeated call add nothing")
+    move(b.store, a.store)
+    const third = call(300)
+    await appendFile(a.file, second + third)
+    await rm(b.file)
+    b.close()
+    b = await device("b")
+    assert.deepEqual((await b.read()).hours, before.hours, "offline restart after the harness pruned its file")
+    const across: AccountUsageAnswer = { places: [
+      { id: "a", kind: "device", digest: digestOf(await a.read(), [], "A", NOW) },
+      { id: "b", kind: "device", digest: digestOf(before, [], "B", NOW) },
+    ] }
+    assert.deepEqual(placeTotals(across, NOW - HOUR, NOW + 1).map(({ id, tokens, calls }) => [id, tokens, calls]), [["a", 400, 2], ["b", 200, 1]])
+    assert.equal(placePeriods(across, "day", NOW).periods.at(-1)?.total.tokens, 600)
+
+    // A new Mako account enrolls this same device within that hour. Only new work follows it.
+    const enrolled = at + 1
+    const fourth = call(400)
+    await appendFile(a.file, fourth)
+    const switched = await a.read(enrolled)
+    assert.equal(usageWindow(switched, "day").total.messages, 3, "the local view still counts all local calls")
+    assert.equal(switched.hours?.[0]?.[2], 400)
+    // A machine can discover the files before it claims the arriving Thread. Its next read must correct
+    // the ledger even without another file write. The binding here has a path, unlike the device claims.
+    const machine = await device("machine")
+    try {
+      const move = MoveIdSchema.parse(crypto.randomUUID())
+      a.store.beginMove({ move, thread, actor: a.store.person(), target: { kind: "cloud", runtime: RuntimeIdSchema.parse(crypto.randomUUID()) } })
+      const handoff = a.store.release({ move, actor: a.store.person(), operationId: crypto.randomUUID() })
+      await writeFile(machine.file, first + second + third + fourth)
+      assert.equal(usageWindow(await machine.read(), "day").total.messages, 4)
+      machine.store.takeArrival({ operationId: crypto.randomUUID(), actor: machine.store.person(), handoff })
+      machine.store.registerJournal({ ...facts, bindings: [{ provider: "claude", nativeId, path: machine.file }] }, machine.store.person())
+      assert.deepEqual((await machine.read()).hours, [])
+      await appendFile(machine.file, call(500))
+      assert.equal((await machine.read()).hours?.[0]?.[2], 500)
+    } finally {
+      machine.close()
+    }
+    assert.deepEqual((await b.read(0, NOW + 94 * 24 * HOUR)).hours, [], "expired calls leave the ledger")
+  } finally {
+    a.close()
+    b.close()
+  }
+
   // Sending: once a spend settles, at most every ten minutes, and nothing to a cloud without the route for an hour.
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW })
   try {
     const sent: UsageDigest[] = []
     let served = true
-    const upload = new UsageDigestUpload({ read: async () => summary, limits: () => limits, name: async () => "Studio Mac", send: async (digest) => { sent.push(digest); return served ? "sent" : "unserved" } })
+    const upload = new UsageDigestUpload({
+      read: async () => summary, limits: () => limits,
+      destination: () => ({ name: "Studio Mac", since: 0, send: async (digest) => { sent.push(digest); return served ? "sent" : "unserved" } }),
+    })
     for (let turn = 0; turn < 5; turn += 1) upload.spent()
     mock.timers.tick(DIGEST_SETTLE_MS - 1)
     assert.equal(sent.length, 0, "a run of turns waits to settle")
@@ -107,6 +202,51 @@ try {
     mock.timers.reset()
   }
 
+  // A failed send needs one fresh snapshot on reconnect, even with no further turns. Changing enrollment
+  // during a ledger read discards it, including limits that would identify the previous account.
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW })
+  try {
+    let since = 0
+    let reads = 0
+    let puts = 0
+    const sent: UsageDigest[] = []
+    const upload = new UsageDigestUpload({
+      read: async (from) => {
+        reads++
+        assert.equal(from, since)
+        return summary
+      },
+      limits: () => [...limits, { ...limits[0]!, account: "next@example.com", readAt: NOW }],
+      destination: () => ({
+        name: "Laptop", since,
+        send: async (digest) => {
+          if (++puts === 1) throw new Error("offline")
+          sent.push(digest)
+          return "sent"
+        },
+      }),
+    })
+    await upload.sendNow()
+    upload.linked()
+    upload.linked()
+    mock.timers.tick(LOOKED_SETTLE_MS)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual([reads, puts, sent.length], [2, 2, 1])
+    upload.linked()
+    mock.timers.tick(DIGEST_EVERY_MS)
+    assert.equal(reads, 2, "an idle reconnect does no work")
+    const pending = upload.sendNow()
+    since = NOW
+    upload.changed()
+    await pending
+    assert.equal(puts, 2, "a racing switch sends neither account the pending digest")
+    await upload.sendNow()
+    assert.deepEqual(sent.at(-1)?.limits.map((limit) => limit.account), ["next@example.com"])
+    upload.close()
+  } finally {
+    mock.timers.reset()
+  }
+
   // Another device shows the account's usage: its word reaches the host through the gateway, and what the host reads
   // then reaches the account within seconds, not at the next spend's ten minutes.
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: NOW })
@@ -126,7 +266,10 @@ try {
     assert.equal(demand.at(-1), false)
 
     const sent: UsageDigest[] = []
-    const upload = new UsageDigestUpload({ read: async () => summary, limits: () => limits, name: async () => "Studio Mac", send: async (digest) => { sent.push(digest); return "sent" } })
+    const upload = new UsageDigestUpload({
+      read: async () => summary, limits: () => limits,
+      destination: () => ({ name: "Studio Mac", since: 0, send: async (digest) => { sent.push(digest); return "sent" } }),
+    })
     upload.spent()
     upload.soon()
     mock.timers.tick(LOOKED_SETTLE_MS - 1)

@@ -92,7 +92,6 @@ const inputs = [
   "packages/host/dist",
   "mako-icons/_masters/desktop-light.png",
   "mako-icons/_masters/desktop-dark.png",
-  "public/icons/app-icon.png",
   "build/installer.nsh",
   ...helpers.map((helper) => helper.from),
 ]
@@ -161,6 +160,9 @@ try {
   else if (!args.includes("--dir")) console.warn("::warning::MAKO_CLOUD_URL is unset: this release can't sign in to the Mako cloud or send telemetry")
   const extraMetadata = { ...pkg.build.extraMetadata, makoDistribution: signed ? "signed" : "unsigned", makoBuild, ...(makoCloud && { makoCloud }) }
   const buildConfig = { ...pkg.build, extraMetadata }
+  // Use the window's frozen icon for the executable and NSIS shortcuts. A missing icon falls back to Electron.
+  const icon = join(stage, buildConfig.win.icon)
+  assert.ok((await stat(icon)).isFile())
   const workspaceFiles = buildConfig.files.flatMap((entry) => {
     const parsed = FileSetSchema.safeParse(entry)
     return parsed.success && parsed.data.from.startsWith("packages/") ? [parsed.data] : []
@@ -203,7 +205,7 @@ try {
       win: {
         ...buildConfig.win,
         target: [{ target: args.includes("--dir") ? "dir" : "nsis", arch: [arch] }],
-        icon: join(stage, "public/icons/app-icon.png"),
+        icon,
         executableName: buildConfig.productName,
         // A per-user install: no administrator, and none asked for at launch.
         requestedExecutionLevel: "asInvoker",
@@ -277,7 +279,6 @@ try {
     if (
       file.path === "package.json" ||
       file.path.startsWith("build/") ||
-      file.path.startsWith("public/") ||
       file.path.endsWith(".map") ||
       (file.path.startsWith("packages/") && file.path.endsWith(".d.ts")) ||
       (/^packages\/(?:control|control-runtime|host)\//.test(file.path) && file.path.endsWith("README.md"))

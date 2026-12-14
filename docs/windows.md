@@ -75,6 +75,33 @@ output through exit and checks that only the originating Thread can stop a runni
 data exercises the Codex file store. The fixture supplies a device list and bypasses the account link
 and trust exchange. It cannot establish real sign-in, cross-device consent or handoff performance.
 
+## The taskbar
+
+The Windows desktop build makes `dist-electron/Mako.ico` from the current
+`public/icons/app-icon.png`. The process, desk windows and installed Start menu
+shortcut share `dev.mako.app`. Explorer can take a group's icon from the executable,
+so each development window points the group at the built icon instead of `electron.exe`.
+Development leaves the relaunch command alone because the launcher owns the dev server.
+The installed app uses the same fin embedded in `Mako.exe` and reopens without a
+sign-in switch or a previous link.
+
+To check on Windows, run `npm run desktop` and open a second window with taskbar
+buttons combined. Check the fin with and without a badge. Repeat on the installed
+app, then pin, close and reopen Mako. Also check an existing pin after an upgrade
+and the first window brought forward after sign-in.
+
+## Starting at sign-in
+
+The installed desktop registers `Mako.exe --at-login` on an ordinary launch if the executable has no login
+entry. A disabled entry in Windows Startup apps stays disabled. A development build, isolated profile or
+`--background` proof skips registration. A registration failure goes to the log so the desktop can still start.
+
+At sign-in the first window stays hidden with a live connection to the profile host. The singleton ignores a
+duplicate sign-in launch. Opening the app yourself brings the window forward, even during startup, and an explicit
+restart drops the sign-in switch and the original link. If an unattended launch fails, the desktop records
+the failure and exits so a later launch can take the singleton lock. Closing the last window ends the desktop.
+The host can stay running, but after the desktop exits it takes another launch to restore desktop features.
+
 ## The installed app, end to end
 
 `scripts/smoke-windows-install.mjs` installs the release workflow's installer

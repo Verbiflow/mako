@@ -92,22 +92,27 @@ try {
 
   // Queued only with the queue's entry to show for it; otherwise refused naming what holds it back (#2206, 2026-12-11:
   // "added to the merge queue" while GitHub had only turned auto-merge on, blocked by two code scanning alerts).
-  const target = { repository: "acme/app", base: "main" }
+  const target = { repository: "acme/app", base: "main", id: "PR_1", headRefOid: "a".repeat(40) }
   interface Facts { mergeable: string; reviewDecision: string | null; statusCheckRollup: { __typename: string; name: string; status: string; conclusion: string }[] }
   interface Alert { number: number; rule: { id: string; severity: string }; most_recent_instance: { location: { path: string; start_line: number } } }
   const github = (enqueue: () => string, facts: Facts, alerts: Alert[] = [], queued = false) => async (_cwd: string, args: string[]) => {
-    if (args[0] === "pr" && args.includes("id,headRefOid")) return JSON.stringify({ id: "PR_1", headRefOid: "a".repeat(40) })
     if (args[0] === "pr") return JSON.stringify(facts)
     if (args[1] === "graphql" && args.some((arg) => arg.includes("enqueuePullRequest"))) return enqueue()
-    if (args[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: queued, timelineItems: { nodes: [] } } } } })
+    if (args[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: { headRefOid: target.headRefOid, isInMergeQueue: queued, timelineItems: { nodes: [] } } } } })
     if (args[1] === "repos/acme/app/rules/branches/main") return JSON.stringify([{ type: "merge_queue" }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "pr-gate" }, { context: "lint" }] } }])
     if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts?pr=")) return JSON.stringify(alerts)
     if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts/")) return "[]"
     throw new Error("gh: HTTP 404")
   }
   const green = { mergeable: "MERGEABLE", reviewDecision: null, statusCheckRollup: [{ __typename: "CheckRun", name: "pr-gate", status: "COMPLETED", conclusion: "SUCCESS" }, { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "SUCCESS" }] }
-  assert.deepEqual(await queuePull(root, 7, target, undefined, github(() => JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: { position: 2 } } } }), green)), { position: 2 })
+  for (const missing of [{ id: undefined }, { headRefOid: "short" }]) {
+    await assert.rejects(queuePull(root, 7, { ...target, ...missing }, undefined, async () => assert.fail("invalid target reached GitHub")), /Nothing was queued/)
+  }
   assert.deepEqual(await queuePull(root, 7, target, undefined, github(() => JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: null } } }), green, [], true)), {}, "no entry in the answer, but GitHub says it's queued")
+  let attempts = 0
+  await assert.rejects(queuePull(root, 7, target, undefined, github(() => { attempts++; throw new Error("connection lost") }, green)), /didn't confirm/)
+  assert.equal(attempts, 1, "a lost reply never replays the mutation")
+  await assert.rejects(queuePull(root, 7, { ...target, headRefOid: "b".repeat(40) }, undefined, github(() => "{", green, [], true)), /didn't confirm/, "a different head's queue entry proves nothing")
   const alert = { number: 731, rule: { id: "js/bad-code-sanitization", severity: "error" }, most_recent_instance: { location: { path: "scripts/zoom.mjs", start_line: 136 } } }
   await assert.rejects(queuePull(root, 7, target, undefined, github(() => JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: null } } }), green, [alert])),
     /^Error: #7 isn't in main's merge queue: code scanning alert #731 \(js\/bad-code-sanitization\) at scripts\/zoom\.mjs:136\. Fix the alerts/, "no entry: not queued, and the alert says why")

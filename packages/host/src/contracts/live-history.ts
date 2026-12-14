@@ -54,16 +54,17 @@ export interface LiveHistoryPage {
 
 /** Even one giant native block/control value travels in bounded frames.
  * Parts belong to a captured record; fetching them never repeats an operation. */
-export interface LiveHistoryChunk {
-  record: string
-  offset: number
+export const LiveHistoryChunkSchema = z.lazy(() => z.object({
+  record: z.string(),
+  offset: z.number().int().nonnegative(),
   /** Known once the final part is reached; no complete serialization is needed up front. */
-  total?: number
-  data: string
-  next: number | null
+  total: z.number().int().nonnegative().optional(),
+  data: z.string(),
+  next: z.number().int().nonnegative().nullable(),
   /** This host serves parts ahead of the one last read (`HISTORY_PARTS_IN_FLIGHT`); one from before it rebuilt the answer for each. */
-  ahead?: true
-}
+  ahead: z.literal(true).optional(),
+}))
+export type LiveHistoryChunk = z.infer<typeof LiveHistoryChunkSchema>
 
 // A JSON-escaped frame is at most ~1.6 MiB, including pathological strings.
 export const LIVE_HISTORY_CHUNK_CHARS = 256 * 1024
@@ -78,4 +79,51 @@ export const HISTORY_VIEW_EXPIRED = "This history view expired. Open the convers
 /** A read against a view or a read the host let go, or against history the native session rewrote: reading again repairs it. */
 export function isHistoryExpired(error: Error): boolean {
   return /history (?:view|read) expired|native history changed/.test(error.message)
+}
+
+/** Read one paged answer on either side of the desk bridge, checking the record and offsets before decoding it. */
+export async function readHistoryParts<T>(input: LiveHistoryRead, read: (part: LiveHistoryRead) => Promise<LiveHistoryChunk>): Promise<T> {
+  let chunk = await read(input)
+  const record = chunk.record
+  let offset = 0
+  const pieces: string[] = []
+  // The parts after the first are asked for `HISTORY_PARTS_IN_FLIGHT` at a time, each where a whole part ends, and
+  // taken in order; an ask past the end gets an empty last part, and one still on its way when the end comes is dropped.
+  const asked = new Map<number, Promise<LiveHistoryChunk>>()
+  let ahead = 0
+  const ask = () => {
+    while (asked.size < HISTORY_PARTS_IN_FLIGHT) {
+      const at = ahead
+      const part = read({ kind: "part", record, offset: at })
+      // An ask past the end may fail on a host from before it answered one; only a part this read takes can fail it.
+      part.catch(() => {})
+      asked.set(at, part)
+      ahead += LIVE_HISTORY_CHUNK_CHARS
+    }
+  }
+  for (;;) {
+    if (chunk.record !== record || chunk.offset !== offset || !chunk.data.length)
+      throw new Error("The history response changed while it was loading. Try opening the conversation again.")
+    pieces.push(chunk.data)
+    offset += chunk.data.length
+    if (chunk.next === null) {
+      if (chunk.total !== offset) throw new Error("The history response ended before it was complete.")
+      break
+    }
+    if (chunk.next !== offset) throw new Error("The history response skipped a part.")
+    // A host from before it served parts ahead is read a part at a time, as it was.
+    if (!chunk.ahead && !asked.size) {
+      chunk = await read({ kind: "part", record, offset })
+      continue
+    }
+    if (!ahead) ahead = offset
+    ask()
+    const next = asked.get(offset)
+    asked.delete(offset)
+    if (!next) throw new Error("The history response skipped a part.")
+    chunk = await next
+  }
+  // SAFETY: same trusted producer/consumer boundary as createMakoBridge; the framing
+  // above proves complete delivery, and JSON.parse rejects malformed content.
+  return JSON.parse(pieces.join("")) as T
 }

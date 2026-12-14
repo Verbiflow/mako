@@ -7,6 +7,7 @@ export type { StartProject } from "./device-projects"
 import type { AccountListState } from "./account-list"
 import type { Catalog, OfferedHarness } from "./start"
 import { choosable, CLOUD_PLACE, defaultPlace, placeList, type Place } from "@mako/host/contracts/run-places"
+import { typedRepository } from "./account"
 import { deviceReadings } from "./device-readings"
 
 /**
@@ -75,17 +76,27 @@ export function harnessOrder(rows: readonly ListedSession[], signedIn: readonly 
   return agentOrder({ signedIn, order, recent: harnessesByRecency(rows.map((row) => ({ harness: row.harness, updatedAt: row.activityAt }))) })
 }
 
+/** Once a draft has a project, a list update can never redirect it. A null
+ * choice means the destination changed without a unique matching checkout. */
+export function draftProject(projects: readonly StartProject[] | undefined, picked: string | null | undefined, remembered?: string): string | undefined {
+  if (picked === undefined) return (projects?.find((each) => each.id === remembered) ?? projects?.[0])?.id
+  if (!picked) return undefined
+  if (projects?.some((each) => each.id === picked)) return picked
+  return picked.startsWith("https://github.com/") && typedRepository(picked) ? picked : undefined
+}
+
 /** What a phone remembers of its starts, per place: the project and the harness and model last started there. */
 const StartMemorySchema = z.object({
   place: z.string().optional(),
   loadouts: z.record(z.string(), z.object({ project: z.string().optional(), harness: z.string().optional(), model: z.string().optional() })).default({}),
 })
 export type StartMemory = z.infer<typeof StartMemorySchema>
-const memoryKey = (account: string) => `mako:web:start:${account}`
+// The old unscoped key may hold another account's project paths. Never adopt it.
+const startKey = (account: string) => `mako:web:start:${account}`
 
 export function readStartMemory(account: string): StartMemory {
   try {
-    return StartMemorySchema.parse(JSON.parse(localStorage.getItem(memoryKey(account)) ?? "{}"))
+    return StartMemorySchema.parse(JSON.parse(localStorage.getItem(startKey(account)) ?? "{}"))
   } catch {
     return StartMemorySchema.parse({})
   }
@@ -99,7 +110,7 @@ export function rememberStart(account: string, place: PlaceKey, loadout: { proje
   if (loadout.model) kept.model = loadout.model
   memory.loadouts[place] = kept
   try {
-    localStorage.setItem(memoryKey(account), JSON.stringify(memory))
+    localStorage.setItem(startKey(account), JSON.stringify(memory))
   } catch {
     // The Thread already started. Refused storage only loses the next default.
   }

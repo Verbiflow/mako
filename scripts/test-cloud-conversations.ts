@@ -43,7 +43,13 @@ import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/cont
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
-import type { LiveBatch, LiveSummary } from "@mako/host/contracts/live-conversations"
+import { finLocation } from "@mako/host/conversations/fin-location"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { LiveHistoryReadSchema } from "@mako/host/contracts/live-history"
+import { listedSummary } from "@mako/host/contracts/listed-conversations"
+import { finsAsChildren } from "@mako/host/contracts/children"
+import type { LiveBatch, LiveSummary, LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { withHostClient } from "@mako/host/base/host-client"
@@ -343,17 +349,28 @@ test("another device's conversation keeps where it runs through its live batches
   const onBox = randomUUID()
   const onStudio = randomUUID()
   const watched: string[][] = []
+  const app = { kind: "ready", phase: "running", processes: [], checks: [] } as const
   const runtimes = new Map<string, Awaited<ReturnType<typeof serveHostThroughGateway>>>()
   for (const device of [box, studio]) {
-    const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${device}`, build: "test", invoke: async (channel) => JSON.stringify({ channel }), watch: (conversations) => watched.push([...conversations]) })
+    const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+      runtimeId: `d-${device}`, build: "test",
+      invoke: async (channel) => JSON.stringify(channel === "mako:thread-app"
+        ? { ...app, project: device, address: { host: "app.thread.localhost", port: 20000 } }
+        : { channel }),
+      watch: (conversations) => watched.push([...conversations]),
+    })
     after(() => runtime.close())
     runtimes.set(device, runtime)
   }
   const row = (conversation: string, deviceId: string, title: string): ListedSession => ({ session: randomUUIDFor(conversation), thread: randomUUID(), conversation, harness: "codex", title, state: "working", folder: CLONE, createdAt: "2026-11-06T18:00:00.000Z", activityAt: "2026-11-06T18:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId }, listedAt: "2026-11-06T18:00:00.000Z" })
-  machine.account.sessionListings = async () => ({ sessions: [row(onBox, box, "Rebuild the search index"), row(onStudio, studio, "Bisect the upload timeout")], seq: 1 })
+  const folder = "/Users/someone/.mako/worktrees/suite-1234/retry"
+  const rail = { project: { folder: "/Users/someone/suite" }, worktree: { branch: "fix/retry" } }
+  const mac = { ...row(onStudio, studio, "Bisect the upload timeout"), folder, ...rail }
+  machine.account.sessionListings = async () => ({ sessions: [row(onBox, box, "Rebuild the search index"), mac], seq: 1 })
   machine.account.devices = async () => ({ devices: [{ id: box, name: "build-box", kind: "runtime" }, { id: studio, name: "Studio", kind: "desktop" }], current: (await machine.account.deviceId())! })
   machine.account.onThreadListings = () => () => {}
-  const { router } = conversations(machine.account, join(scratch, "placed", "conversations.json"))
+  const file = join(scratch, "placed", "conversations.json")
+  const { router } = conversations(machine.account, file)
   await router.start()
   // What a window lists when it opens: the router's summaries, as the host hands them to it at boot.
   const placed = (conversation: string) => {
@@ -366,6 +383,12 @@ test("another device's conversation keeps where it runs through its live batches
 
   // A window watches each, and each device sends a batch of its turn, through the gateway and the router.
   for (const [conversation, device] of [[onBox, box], [onStudio, studio]] as const) {
+    const folder = await router.folder(conversation)
+    assert.ok(folder)
+    const reply = await folder.call("mako:thread-app", [CLONE])
+    assert.ok(reply !== "here")
+    assert.deepEqual(decodeRuntimeValue(reply.value), { ...app, project: device }, "the device answers without offering its loopback address here")
+    assert.equal(folder.where, placed(conversation)?.where)
     assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
     await until("its device told it's watched", () => watched.some((conversations) => conversations.includes(conversation)))
     // SAFETY: a batch as the device's live driver sends it, filled only as far as the router and summary read it.
@@ -375,6 +398,13 @@ test("another device's conversation keeps where it runs through its live batches
   // Another window opens after the batches: its first list still says the machine and the Mac, with their kinds.
   assert.deepEqual(placed(onBox), { where: "build-box", kind: "runtime", revision: 2 }, "a machine's conversation stays the machine's after its batch")
   assert.deepEqual(placed(onStudio), { where: "Studio", kind: "desktop", revision: 2 }, "and a Mac's the Mac's")
+  const listed = (host: CloudConversations) => host.summaries().find((each) => each.session.id === onStudio)
+  assert.deepEqual([listed(router)?.session.cwd, listed(router)?.rail], [folder, rail], "another window still sees both the checkout and its project")
+  await router.dispose()
+  const restarted = conversations(machine.account, file).router
+  await restarted.start()
+  await until("the single Session listed again", () => listed(restarted) !== undefined)
+  assert.deepEqual([listed(restarted)?.session.cwd, listed(restarted)?.rail], [folder, rail], "a fresh host reads the same project from the account")
 })
 
 /** A device's host reading a start, and what a start on it answers and was sent, as `#startOn`'s test reads them. */
@@ -1717,7 +1747,8 @@ test("every Session the account lists is listed here, unopened and waking nothin
   const terminalConversation = randomUUID()
   const terminalPath = "/Users/ana/.claude/projects/-Users-ana-api/0b7e.jsonl"
   const inTerminal = row(terminalConversation, { kind: "device", deviceId: studio }, "waiting", { waitingOn: "Approve: rm -rf dist", nativeId: "0b7e", capture: { path: terminalPath } })
-  say({ seq: 8, event: { type: "sessions-listed", sessions: [inTerminal] } })
+  say({ seq: 8, event: { type: "sessions-listed", sessions: [inTerminal, onStudio("idle", { project: { folder: "/Users/someone/renamed" } })] } })
+  assert.equal(shown(studioConversation)?.rail?.project?.folder, "/Users/someone/renamed", "a correction from the account reaches an open Session even when its title stays put")
   await until("the terminal's session listed", () => shown(terminalConversation) !== undefined)
   assert.deepEqual([shown(terminalConversation)?.elsewhere, shown(terminalConversation)?.waitingOn], ["Studio", "Approve: rm -rf dist"])
   assert.equal(captures.length, 0, "listing it opens nothing on the Studio")
@@ -2178,6 +2209,283 @@ for (const signal of ["account", "move check"]) test(`a returning owner heard th
   assert.deepEqual(calls.map((call) => call.channel), [...checked, "mako:live-snapshot", "mako:live-action", "mako:live-prompt"])
   assert.deepEqual(calls.at(-2)?.args, [conversation, steer])
   assert.equal(calls.at(-1)?.args[1], next)
+})
+
+for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin on its parent's ${destination} from a roster alone`, async (t) => {
+  const { account, gateway, created } = await cloudMachine()
+  const mac = randomUUID()
+  const machine = "t-00000000000000af"
+  const runtimeId = destination === "device" ? `d-${mac}` : "m-fedcba9876543210.g1"
+  const parent = randomUUID()
+  const conversation = randomUUID()
+  const thread = randomUUID()
+  const session = randomUUID()
+  const at = new Date().toISOString()
+  const row: ListedSession = {
+    thread: randomUUID(), session: randomUUID(), conversation: parent, harness: "claude", state: "idle",
+    createdAt: at, activityAt: at, listedAt: at, generation: 1,
+    runsOn: destination === "device" ? { kind: "device", deviceId: mac } : { kind: "cloud", threadId: machine },
+    fins: [{ thread, name: "reader", harness: "codex", startedAt: at, state: { kind: "idle" } }],
+  }
+  const where = destination === "device" ? "Studio Mac" : "a cloud machine"
+  const owner = { ...listedSummary(row, where, undefined), accountListed: undefined, elsewhere: undefined, elsewhereKind: undefined, fins: undefined }
+  const agent = finsAsChildren(row.fins)[0]!
+  const roster = { ...agent, child: { ...agent.child!, conversation, session, nativeId: "native-fin", path: "/Users/someone/fin.jsonl" } }
+  const agents = [...Array.from({ length: 94 }, () => ({ ...agent, child: { ...agent.child!, thread: randomUUID() } })), roster]
+  const requests: LiveSnapshot["requests"] = Array.from({ length: 512 }, (_, i) => ({
+    id: String(i), text: "x".repeat(8192), status: "completed", attachments: [], createdAt: i,
+  }))
+  const snapshot: LiveSnapshot = { ...owner, nativeAgents: { agents, limited: false }, requests, permissions: [], blocks: [], base: null }
+  const fin: LiveSnapshot = {
+    ...owner, threadId: thread, sessionId: session, parent: { thread: row.thread, session: row.session },
+    session: { ...owner.session, harness: "codex", id: conversation }, requests: [], permissions: [],
+    blocks: [{ id: "reply", type: "text", text: "Only this Fin" }], base: null,
+  }
+  const next = { ...roster, child: { ...roster.child, session: randomUUID(), conversation: randomUUID(), nativeId: "next" } }
+  const second: LiveSnapshot = {
+    ...fin, sessionId: next.child.session, session: { ...fin.session, id: next.child.conversation },
+    blocks: [{ id: "new", type: "text", text: "Second Session" }],
+  }
+  const calls: string[] = []
+  const passive: boolean[] = []
+  let response: "awake" | "asleep" | "legacy" | "refused" | "unknown" = "awake"
+  const open = account.session
+  account.session = () => {
+    const opened = open()
+    return { ...opened, call: async (operation, signal) => {
+      if (operation.op === "host.live-fin") {
+        passive.push(operation.passive === true)
+        if (response === "refused") return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("forbidden", "No access", operation.correlationId, "not-applied", { status: 403 }) }
+        if (response === "legacy") return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("not-found", "This host has no such call", operation.correlationId, "not-applied", { status: 404, detail: operation.op }) }
+        if ((response === "asleep" || response === "unknown") && operation.passive) return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+          problem: problem("owner-unavailable", "Unavailable", operation.correlationId, response === "unknown" ? "unknown" : "not-applied", { status: 503 }) }
+      }
+      return opened.call(operation, signal)
+    } }
+  }
+  const asking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let changing = false
+  const bytes: number[] = []
+  const reader = new LiveHistoryReader()
+  const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
+    runtimeId, build: "test", threads: new RuntimeThreads(),
+    invoke: async (channel, args) => {
+      const id = String(args[0])
+      calls.push(`${channel} ${id}`)
+      if (channel === "mako:live-fin") {
+        assert.equal(id, parent)
+        const location = finLocation(row, agents, String(args[1]))
+        const encoded = encodeRuntimeValue(location)
+        if (changing) {
+          asking.resolve()
+          await release.promise
+        }
+        bytes.push(Buffer.byteLength(encoded!))
+        return encoded
+      }
+      if (channel === "mako:live-read") {
+        const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () =>
+          [snapshot, fin, second].find((item) => item.session.id === id) ?? null)
+        bytes.push(Buffer.byteLength(chunk.data))
+        return encodeRuntimeValue(chunk)
+      }
+      return encodeRuntimeValue({ id })
+    },
+  })
+  let served = await serve()
+  t.after(() => served.close())
+  if (destination === "cloud") await gateway.assign(machine, runtimeId)
+  const windows = await account.deviceId()
+  account.devices = async () => ({ devices: [{ id: mac, name: "Studio Mac" }], current: windows! })
+  account.cloudBlocked = async () => destination === "device" ? "no-cloud" : undefined
+  let change: ((event: "account-changed" | "linked") => void) | undefined
+  account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  account.onThreadListings = (listener) => ((change = listener), () => {})
+  const pages: number[] = []
+  let copied = false
+  const { router, events } = conversations(account, join(scratch, destination, "remote-fin.json"), {
+    page: async (device, harness, nativeId, before, limit) => {
+      assert.deepEqual([device, harness, nativeId], [mac, "codex", "native-fin"])
+      if (!copied) return null
+      pages.push(limit)
+      const end = before ?? 101
+      const start = Math.max(0, end - limit)
+      return { header: { copy: 1, harness, nativeId, translator: "t-1", stamp: "old", total: 101, at: 1000 },
+        entries: Array.from({ length: end - start }, (_, i) => ({ id: String(start + i), type: "text", text: "Saved reply" })), start, total: 101 }
+    },
+  }, 100)
+  await router.start()
+  await until("the parent listed", () => router.summaries().length === 1)
+  const { acpStore, removeAcpConversation } = await import("../src/state/acp-state")
+  const { childConversation, finOpening, openFinInApex, threadChildren, apexViewStore, backToApex } = await import("../src/state/apex-fins")
+  const { listLive, applyLiveSnapshot, loadEarlierLive } = await import("../src/state/live-recovery")
+  const held = Promise.withResolvers<void>()
+  const decided = Promise.withResolvers<void>()
+  let hold = false
+  const bridge = createMakoBridge({
+    async invoke<Result>(channel: string, ...args: unknown[]) {
+      const result = await router.route(channel, args)
+      assert.ok(result.handled)
+      if (channel === "mako:remote-fin" && hold) {
+        held.resolve()
+        await decided.promise
+      }
+      // SAFETY: the same router and bridge pair these results in the desktop.
+      return decodeRuntimeValue(result.value) as Result
+    },
+    onEvent: () => () => {}, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
+  })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    acpStore.set({ activeKey: null, conversations: {} })
+    apexViewStore.set({ open: null })
+  })
+  listLive(router.summaries())
+  const child = threadChildren(acpStore.get(), row.thread)[0]!
+  assert.deepEqual(finOpening(acpStore.get(), child), { kind: "remote", parent })
+  assert.deepEqual([calls, created, pages], [[], [], []], "listing reads no histories and starts no machine")
+  openFinInApex(row.thread, "Parent", child)
+  await until("the selected Fin hydrated", () => !!acpStore.get().conversations[conversation]?.hydrated)
+  assert.equal(acpStore.get().activeKey, conversation)
+  const opened = acpStore.get().conversations[conversation]!
+  assert.equal(opened.elsewhere, where)
+  assert.equal(opened.parent?.thread, row.thread)
+  assert.deepEqual(opened.blocks, fin.blocks)
+  assert.deepEqual(calls, [`mako:live-fin ${parent}`, `mako:live-read ${conversation}`])
+  assert.deepEqual(passive, [true])
+  assert.ok(bytes[0]! < 1024)
+  t.diagnostic(`95 agents, ${requests.length} requests: ${bytes[0]} bytes in one passive lookup + ${bytes[1]} bytes for the selected Fin`)
+  assert.equal(await bridge.remoteFin(parent, randomUUID()), null, "unknown child has no route")
+  change?.("linked")
+  assert.ok((await router.route("mako:live-continue", [conversation, "binding", randomUUID(), "Next"])).handled)
+  assert.equal(calls.at(-1), `mako:live-continue ${conversation}`)
+  if (destination === "device") {
+    served.close()
+    await assert.rejects(bridge.liveRead(conversation, { kind: "snapshot" }), /Studio Mac is off.*no copy/)
+    copied = true
+    acpStore.set({ activeKey: null })
+    openFinInApex(row.thread, "Parent", threadChildren(acpStore.get(), row.thread)[0]!)
+    await until("an explicit offline reopen reads the saved copy", () => !!acpStore.get().conversations[conversation]?.copy)
+    assert.equal(acpStore.get().activeKey, conversation)
+    assert.equal(acpStore.get().conversations[conversation]?.copy?.at, 1000)
+    await loadEarlierLive(conversation)
+    await loadEarlierLive(conversation)
+    assert.equal(acpStore.get().conversations[conversation]?.base?.entries[0]?.id, "0")
+    assert.deepEqual(pages, [100, 100])
+    const before = events.length
+    served = await serve()
+    const returned = () => events.slice(before).find((event) => event.type === "live-listed")
+    await until("the returning owner relisted the Fin", () => !!returned())
+    const { summaries } = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(returned()!.payload)
+    assert.ok(summaries.some((summary) => summary.session.id === conversation))
+    listLive(summaries)
+    await until("the desk replaced the copy", () => !acpStore.get().conversations[conversation]?.copy)
+    assert.deepEqual(acpStore.get().conversations[conversation]?.blocks, fin.blocks)
+    assert.equal(calls.at(-1), `mako:live-read ${conversation}`)
+    assert.deepEqual(created, [])
+  }
+  agents[agents.length - 1] = next
+  // Return to the listing without opening the parent. Its compact roster has no Session or conversation.
+  acpStore.set({ activeKey: null })
+  apexViewStore.set({ open: null })
+  const start = calls.length
+  const lookups = passive.length
+  listLive(router.summaries().filter((summary) => summary.session.id === parent))
+  assert.ok(!acpStore.get().conversations[parent]?.hydrated)
+  assert.ok(acpStore.get().conversations[conversation]?.hydrated)
+  const listed = threadChildren(acpStore.get(), row.thread)[0]!
+  assert.equal(listed.child?.conversation, undefined, "a prior visit is not a separately placed row")
+  assert.deepEqual(finOpening(acpStore.get(), listed), { kind: "remote", parent })
+  assert.equal(calls.length, start, "returning to the listing reads nothing")
+  assert.equal(passive.length, lookups)
+  openFinInApex(row.thread, "Parent", listed)
+  await until("the current Session hydrated", () => !!acpStore.get().conversations[next.child.conversation]?.hydrated)
+  assert.equal(acpStore.get().activeKey, next.child.conversation)
+  assert.equal(childConversation(acpStore.get(), thread)?.key, next.child.conversation)
+  assert.deepEqual(acpStore.get().conversations[next.child.conversation]?.blocks, second.blocks)
+  assert.ok((await router.route("mako:live-continue", [acpStore.get().activeKey, "binding", randomUUID(), "Continue"])).handled)
+  assert.deepEqual(passive.slice(lookups), [true])
+  t.diagnostic(`Unopened parent, cached A → B: ${calls.slice(start).map((call) => call.split(" ")[0]).join(", ")}. B alone was read and continued.`)
+  assert.deepEqual(calls.slice(start), [`mako:live-fin ${parent}`, `mako:live-read ${next.child.conversation}`, `mako:live-continue ${next.child.conversation}`])
+
+  response = "refused"
+  await assert.rejects(bridge.remoteFin(parent, thread), /No access/)
+  assert.equal(calls.includes(`mako:live-read ${parent}`), false, "no fallback after a refusal")
+  if (destination === "device") {
+    response = "asleep"
+    await assert.rejects(bridge.remoteFin(parent, thread), "a refusal invalidated the previous route for offline opens")
+  }
+  response = "awake"
+
+  // With the parent open, a late answer for B must not override a newer roster.
+  removeAcpConversation(next.child.conversation)
+  snapshot.requests = []
+  snapshot.revision++
+  backToApex()
+  await until("back at the updated parent", () => threadChildren(acpStore.get(), row.thread).at(-1)?.child?.session === next.child.session)
+  assert.equal(acpStore.get().activeKey, parent)
+  const fromOwner = threadChildren(acpStore.get(), row.thread).at(-1)!
+  assert.equal(fromOwner.child?.path, roster.child.path)
+  assert.deepEqual(finOpening(acpStore.get(), fromOwner), { kind: "remote", parent }, "the owner's path stays there")
+  hold = true
+  openFinInApex(row.thread, "Parent", fromOwner)
+  await held.promise
+  applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 1, nativeAgents: { agents: [roster], limited: false } })
+  decided.resolve()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(acpStore.get().activeKey, parent)
+  assert.equal(acpStore.get().conversations[next.child.conversation], undefined)
+  hold = false
+  const sessionOnly = { ...next, child: { ...next.child, conversation: undefined } }
+  applyLiveSnapshot({ ...snapshot, revision: snapshot.revision + 2, nativeAgents: { agents: [sessionOnly], limited: false } })
+  assert.equal(threadChildren(acpStore.get(), row.thread)[0]?.child?.conversation, undefined, "the old conversation cannot fill the new Session")
+  assert.deepEqual(finOpening(acpStore.get(), sessionOnly), { kind: "remote", parent })
+  agents.pop()
+  assert.equal(await bridge.remoteFin(parent, thread), null, "a withdrawn Fin cannot reopen a cached conversation")
+  agents.push(next)
+  if (destination === "cloud") {
+    response = "asleep"
+    assert.equal((await bridge.remoteFin(parent, thread))?.session.id, next.child.conversation)
+    assert.deepEqual(passive.slice(-2), [true, false], "an explicit open can wake an asleep sandbox")
+  }
+  response = "legacy"
+  assert.equal((await bridge.remoteFin(parent, thread))?.session.id, next.child.conversation)
+  assert.equal(calls.at(-1), `mako:live-read ${parent}`)
+  response = "unknown"
+  const attempts = passive.length
+  await assert.rejects(bridge.remoteFin(parent, thread))
+  assert.deepEqual(passive.slice(attempts), [true], "an uncertain answer neither opens a cached Fin nor wakes the owner")
+  response = "awake"
+  changing = true
+  const pending = bridge.remoteFin(parent, thread)
+  await asking.promise
+  const oldList = Promise.withResolvers<void>()
+  const requested = Promise.withResolvers<void>()
+  const newList = Promise.withResolvers<void>()
+  account.sessionListings = async () => {
+    requested.resolve()
+    await oldList.promise
+    return { sessions: [row], seq: 2 }
+  }
+  change?.("linked")
+  await requested.promise
+  account.sessionListings = async () => {
+    newList.resolve()
+    return { sessions: [], seq: 1 }
+  }
+  change?.("account-changed")
+  const removed = events.length
+  oldList.resolve()
+  release.resolve()
+  assert.equal(await pending, null, "a lookup that outlives its account cannot return a route")
+  await newList.promise
+  assert.equal(events.slice(removed).some((event) => event.type === "live-listed"), false, "a late listing cannot restore old routes")
+  assert.equal((await router.route("mako:live-read", [conversation, { kind: "snapshot" }])).handled, false)
+  assert.deepEqual(router.summaries(), [])
 })
 
 test("another Mac's conversation while that Mac is off reads from the copy it keeps in the account, saying so, a page at a time; anything else is refused, saying why", async () => {
