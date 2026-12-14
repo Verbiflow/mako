@@ -2,7 +2,7 @@ import { OpenCodeShellOutput } from "./shell-output.js"
 import type { ProviderFailureEvidence } from "../../contracts/provider-failure-evidence.js"
 import { providerCall, failureEvidenceOf, providerExitEvidence } from "../../contracts/provider-failure.js"
 import { MEMORY_KILL } from "../provider-process.js"
-import { configureOpenCodeCalls, openCodeRequestsFolder } from "./call-plugin.js"
+import { configureOpenCodeCalls, openCodePluginFiles, openCodeRequestsFolder } from "./call-plugin.js"
 import { openCodePersonCodeRuns } from "./person-code.js"
 import { OpenCodeCallBounds } from "./call-bounds.js"
 import { randomBytes, randomUUID } from "node:crypto"
@@ -803,11 +803,12 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
         ]))
         // This launch's writes are held only where Mako's plugin gates them and OpenCode says, its plugins active and
         // the launch's MCP servers added, that none of the person's code runs beside it.
-        if (dependencies.writeHolds && gated && pluginFolder) dependencies.writeHolds.attend(options.conversationId, !await trace.step("settings", () => openCodePersonCodeRuns({
+        const pluginFiles = pluginFolder ? await openCodePluginFiles(pluginFolder) : undefined
+        if (dependencies.writeHolds && gated && pluginFiles) dependencies.writeHolds.attend(options.conversationId, !await trace.step("settings", () => openCodePersonCodeRuns({
           plugins: () => api.client.plugin.list({ location }),
           servers: () => api.client.mcp.list({ location }),
           config: () => api.client.config.get({ location }),
-        }, { pluginFolder, servers: servers.map((server) => ({ name: server.name, process: server.config.type === "local" })) })))
+        }, { pluginFiles, servers: servers.map((server) => ({ name: server.name, process: server.config.type === "local" })) })))
         const modes = openCodeSessionModes(catalog.agents)
         const requested = options.modeId && modes.some(mode => mode.id === options.modeId) ? options.modeId : OPENCODE_DEFAULT_MODE
         const agent = openCodeAgentForMode(requested, launchAccess)

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { realpath } from "node:fs/promises"
 import { parse, type ParseError } from "jsonc-parser"
 import { z } from "zod"
 import { hostLog } from "../../base/host-log.js"
@@ -8,7 +9,6 @@ import { publishFile } from "../../base/published-files.js"
 
 /** How much of one session's requests the plugin records before it stops: its trace then says so. */
 export const RECORD_BYTES = 8_000_000
-export const OPENCODE_CALL_PLUGIN_ID = "mako-calls"
 
 /**
  * Mako's OpenCode plugin. For native calls, each tool call is posted to the
@@ -67,7 +67,7 @@ const record = (folder, kind, request) => {
 }
 
 export default {
-  id: "${OPENCODE_CALL_PLUGIN_ID}",
+  id: "mako-calls",
   async setup(context) {
     const { url, token, requests } = context.options
     if (requests && context.session && typeof context.session.hook === "function") {
@@ -138,4 +138,12 @@ export async function configureOpenCodeCalls(env: NodeJS.ProcessEnv, conversatio
   env.OPENCODE_CONFIG_CONTENT = JSON.stringify({ ...config, plugins: [...config.plugins ?? [], plugin] })
   if (gate) hostLog("routing", "native calls gated", { harness: "opencode", via: "plugin execute.before", conversation })
   return folder
+}
+
+/**
+ * The file OpenCode names Mako's plugin by (`plugin.list`'s local `path`): its folder's `server.js`, under the folder
+ * as given and as resolved (macOS's `/var` is `/private/var`), so the person's own plugins are told apart exactly.
+ */
+export async function openCodePluginFiles(folder: string): Promise<string[]> {
+  return [...new Set([join(folder, "server.js"), join(await realpath(folder), "server.js")])]
 }

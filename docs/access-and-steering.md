@@ -2187,13 +2187,6 @@ expiration cannot strand staged blobs. Legacy repository-backed checkpoints rema
 readable; their refs are removed only after ownership checks and a Git compare-and-swap.
 Never run Git GC against a user's repository to enforce Mako's storage policy.
 
-On OpenCode, a message can go while its checkpoint reads the workspace. Mako's
-plugin holds tools that may write until that read finishes. At launch Mako checks
-for its active plugin by ID and exact path. OpenCode 2.5.1 reports the plugin
-folder, and earlier builds can report its `server.js`. If the plugin is missing,
-the checks fail or the person's own code could run beside it, the message waits
-for the checkpoint (`openCodePersonCodeRuns`, `test-gate-write-hold.ts`).
-
 A turn's capture reserves the checkout's real index (`index.lock`) only while it
 copies the index file (`WorkspaceSnapshots.take`); every Git command of the capture
 reads that copy, so the agent's own `git add` or `git commit` never meets Mako's
