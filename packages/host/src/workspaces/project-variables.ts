@@ -41,6 +41,20 @@ function sameAccount(left: VariableAccount, right: VariableAccount | undefined):
   return right !== undefined && left.store === right.store && left.device === right.device && left.account === right.account
 }
 
+/** Only concurrent discovery shares work. Authorization and values belong to the individual launch. */
+function discovery<T>() {
+  const pending = new Map<string, { scope: VariableAccount; result: Promise<T> }>()
+  return (key: string, scope: VariableAccount, start: () => Promise<T>) => {
+    const existing = pending.get(key)
+    if (existing && sameAccount(existing.scope, scope)) return existing.result
+    const result = start().finally(() => {
+      if (pending.get(key)?.result === result) pending.delete(key)
+    })
+    pending.set(key, { scope, result })
+    return result
+  }
+}
+
 export type ProjectVariablesOptions = {
   git: Git
   /** What this host holds of the values: each Thread's, for its processes and to hide them in what's recorded. */
@@ -67,6 +81,8 @@ type LaunchRead = {
 export class ProjectVariables {
   readonly #options: ProjectVariablesOptions
   readonly #taken = new Map<string, LaunchRead>()
+  readonly #repositories = discovery<string>()
+  readonly #listings = discovery<boolean>()
   #sequence = 0
   #listing = 0
   #unsupported?: VariableAccount
@@ -94,7 +110,8 @@ export class ProjectVariables {
   /** Only a missing endpoint disables launch lookups. Settings always checks again, even after a rollout. */
   async #list(scope: VariableAccount, repository: string | undefined, thread?: string) {
     const request = ++this.#listing
-    const answer = await scope.store.list(repository, thread)
+    const listing = scope.store.list(repository, thread)
+    const answer = await (thread === undefined ? withDeadline(listing, TAKE_WAIT_MS) : listing)
     // A delayed missing response cannot override a newer successful listing.
     if (request === this.#listing) this.#unsupported = answer === undefined ? scope : undefined
     return answer
@@ -193,7 +210,7 @@ export class ProjectVariables {
     try {
       const scope = await this.#account()
       if (!scope || sameAccount(scope, this.#unsupported)) return this.#clear(thread, started)
-      const repository = await repositoryOf(await projectRoot(git, checkout))
+      const repository = await this.#repositories(checkout, scope, async () => repositoryOf(await projectRoot(git, checkout)))
       if (!sameAccount(scope, await this.#account())) return this.#clear(thread, started)
       const previous = this.#taken.get(thread)
       const same = previous && sameAccount(previous.scope, scope) && previous.repository === repository
@@ -229,7 +246,14 @@ export class ProjectVariables {
     const close = () => { entry.through ??= this.#sequence }
     try {
       // The account enforces device approval on every take. A previous success saves only the listing trip.
-      const allowed = previouslyApproved || (await withDeadline(this.#list(scope, repository), TAKE_WAIT_MS))?.local?.devices.includes(scope.device)
+      const allowed = previouslyApproved || await this.#listings(repository, scope, async () => {
+        try {
+          return (await this.#list(scope, repository))?.local?.devices.includes(scope.device) ?? false
+        } catch {
+          hostWarn("variables", "couldn't check this project's device access")
+          return false
+        }
+      })
       if (!current()) return
       if (!allowed || !sameAccount(scope, await this.#account())) {
         if (current()) values.hold(thread, {})

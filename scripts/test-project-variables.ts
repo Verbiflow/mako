@@ -234,13 +234,16 @@ test("an unsupported gateway costs one lookup across launches and a fresh listin
     git, values: new VariableValues(), account: async () => ({ store, device: DEVICE }),
     repositoryOf: async () => { projects++; return REPOSITORY },
   })
+  const burst = (same: boolean) => Promise.all(Array.from({ length: 40 }, (_, i) => variables.prepare(root, same ? LOCAL_THREAD : `t-${i}`)))
+  await burst(false)
   for (let i = 0; i < 40; i++) assert.deepEqual(await variables.prepare(root, `t-${i}`), {})
   assert.equal(listings, 1)
   assert.equal(projects, 1)
   assert.equal(takes(), 0)
 
   account = "another"
-  assert.deepEqual(await variables.prepare(root, LOCAL_THREAD), {})
+  await burst(true)
+  assert.equal(projects, 2, "parallel launches of one Thread share the Git lookup")
   assert.equal(listings, 2, "an account switch must check its own gateway")
   assert.equal((await variables.view(root)).state, "unavailable")
   enabled = true
@@ -258,6 +261,35 @@ test("an unsupported gateway costs one lookup across launches and a fresh listin
   await old
   await variables.prepare(root, LOCAL_THREAD)
   assert.equal(takes(), 1, "a delayed missing response cannot hide a later approval")
+})
+
+test("concurrent discovery retries errors and leaves every Thread its own take and checkout recheck", async () => {
+  const root = await checkout()
+  let lookups = 0
+  let listings = 0
+  let offline = true
+  const threads = new Set<string>()
+  const { store } = memoryAccount()
+  store.list = async () => {
+    listings++
+    if (offline) throw new Error("offline")
+    return { variables: [], local: { devices: [DEVICE] } }
+  }
+  store.take = async (_repository, thread) => {
+    if (!thread || threads.has(thread)) throw new Error("unexpected take")
+    threads.add(thread)
+    return { variables: { THREAD: thread }, versions: {} }
+  }
+  const variables = new ProjectVariables({
+    git, values: new VariableValues(), account: async () => ({ store, device: DEVICE }),
+    repositoryOf: async () => { lookups++; return REPOSITORY },
+  })
+  const burst = () => Promise.all(Array.from({ length: 40 }, (_, i) => variables.prepare(root, `launch-${i}`)))
+  assert.ok((await burst()).every((result) => !Object.keys(result).length))
+  assert.deepEqual([lookups, listings, threads.size], [1, 1, 0])
+  offline = false
+  assert.ok((await burst()).every((result, i) => result.THREAD === `launch-${i}`))
+  assert.deepEqual([lookups, listings, threads.size], [42, 2, 40])
 })
 
 test("a variable read belongs to one project and device, even across concurrent launches and revocation", async () => {

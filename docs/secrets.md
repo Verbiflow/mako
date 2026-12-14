@@ -75,6 +75,9 @@ answers a request from another computer.
 Launches for the same account, device, repository and Thread can share a read only if they started
 before the account answered. A later launch asks for fresh authorization for the whole set, even while
 the first launch is saving redaction prints. An earlier success saves the preliminary listing only.
+Concurrent launches on the same account and device share a checkout lookup and a
+listing for the same repository while each is in progress. Each Thread takes its own
+values and rechecks its checkout. A failed lookup leaves the next launch free to retry.
 The host checks the account before and after Git resolves the project and checks the repository again
 before using the answer. If access changes or the account cannot answer, a new process starts without
 the old values. Existing processes keep their starting environment.
