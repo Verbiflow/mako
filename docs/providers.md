@@ -111,6 +111,11 @@ Claude's captured messages and covers the state, the ranking and the
 conflation; Settings > Diagnostics lists each session's background work with
 its sources.
 
+If the Codex app-server exits during Stop, its disconnect reaches the host
+immediately. Cleanup can no longer confirm how the turn ended. The session
+shows the failure so the next message can resume the same thread without
+repeating the interrupted request.
+
 Work Mako runs for a turn that nothing wakes its agent from is named once
 (`UnwaitedWork`, `conversations/unwaited-work.ts`): a turn that ends with its
 app check running or waiting for a build slot (`EnvironmentTools.checksUnderWay`),
