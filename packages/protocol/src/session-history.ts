@@ -15,12 +15,23 @@ export const QuietSessionSchema = z.lazy(() => z.strictObject({
 }))
 export type QuietSession = z.infer<typeof QuietSessionSchema>
 
-/** Only a complete owner inventory is searchable. Each accepted page changes the revision. */
-export const HistoryRevisionSchema = z.lazy(() => z.strictObject({ revision: z.int().nonnegative() }))
-export const HistoryWriteSchema = z.lazy(() => HistoryRevisionSchema.unwrap().extend({
-  account: z.string().min(1).max(160), device: z.uuid(), first: z.boolean(), last: z.boolean(),
-  rows: z.array(QuietSessionSchema).max(HISTORY_WRITE_ROWS),
+/** A device can check only its own backup heads. An empty check reads the current revision. */
+const Owner = z.strictObject({ account: z.string().min(1).max(160), device: z.uuid() })
+export const HistoryHeadsSchema = z.lazy(() => Owner.extend({
+  rows: z.array(QuietSessionSchema.unwrap().pick({ session: true, harness: true, nativeId: true })).max(HISTORY_WRITE_ROWS),
 }))
+export type HistoryHeads = z.infer<typeof HistoryHeadsSchema>
+export const HistoryReceiptSchema = z.lazy(() => z.strictObject({
+  revision: z.int().nonnegative(), held: z.array(z.uuid()).max(HISTORY_WRITE_ROWS),
+}))
+export type HistoryReceipt = z.infer<typeof HistoryReceiptSchema>
+
+/** The startup inventory replaces the previous one. Later edits withdraw only the named Sessions. */
+export const HistoryWriteSchema = z.lazy(() => Owner.extend({
+  revision: z.int().nonnegative(), first: z.boolean(), last: z.boolean(),
+  rows: z.array(QuietSessionSchema).max(HISTORY_WRITE_ROWS),
+  withdrawn: z.array(z.uuid()).max(HISTORY_WRITE_ROWS).optional(),
+}).refine(page => !page.withdrawn || (page.first && page.last && page.withdrawn.length + page.rows.length <= HISTORY_WRITE_ROWS)))
 export type HistoryWrite = z.infer<typeof HistoryWriteSchema>
 
 const Position = z.lazy(() => z.strictObject({ through: z.int().nonnegative(), activity: z.int().nonnegative(), session: z.uuid() }))
