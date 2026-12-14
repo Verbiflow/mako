@@ -1,18 +1,16 @@
-import { QuietSessions, historyProject } from "@mako/host/conversations/quiet-sessions"
-import { HistoryHeadsSchema, HistoryWriteSchema, type HistoryHeads, type HistoryWrite } from "@mako/protocol/session-history"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LAST_MOVED_FILE, LastMovedStamps, SETTLE_MS } from "@mako/host/conversations/last-moved"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { MAX_EVENT_BYTES, NUMBERED_LIVE_VERSION, serveRuntime, type Payload } from "@mako/protocol"
-import { LISTED_FINS, LISTED_PER_OWNER, ListedSessionSchema, ReportedSessionSchema, rowsForLink, type ListedFin, type ListedSession, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
+import { LISTED_FINS, ListedSessionSchema, ReportedSessionSchema, rowsForLink, type ListedFin, type ListedSession, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
 import { randomUUID } from "node:crypto"
 import { entryState, type ChildState } from "@mako/host/contracts/agents"
 import { childLine, childStateOf, childWord, finsAsChildren, listedFins, orderedChildren, rollup } from "@mako/host/contracts/children"
@@ -139,139 +137,6 @@ test("a Thread worked in within the week is listed whole, its older Sessions too
   const rows = ownedSessions(host([summary("c-1", old), summary("c-2", old), summary("c-3", old), summary("c-4", old)], { work: [work("c-2", "running")], moved: { "c-3": NOW - 60_000 }, threads }))
   assert.deepEqual(rows.map((row) => row.conversation), ["c-2", "c-3", "c-4"], "at work first; then Thread 103 whole, its Session of 8 days ago with it")
   assert.equal(rows.find((row) => row.conversation === "c-3")?.activityAt, new Date(NOW - 60_000).toISOString())
-})
-
-
-test("a repository and subfolder match between devices with different checkout roots", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-history-project-"))
-  const origin = { read: async () => ({ url: "https://github.com/example/tools" }) }
-  try {
-    for (const path of ["first", "second/other"]) {
-      const repo = join(root, path)
-      mkdirSync(join(repo, ".git"), { recursive: true })
-      mkdirSync(join(repo, "cli"))
-      assert.equal(await historyProject(origin, join(repo, "cli")), "github.com/example/tools/cli")
-      assert.equal(await historyProject(origin, repo), "github.com/example/tools")
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test("only quiet Threads enter the history inventory and an archive withdraws the row", async () => {
-  const day = 86_400_000
-  const sessions = [summary("c-1", NOW - 15 * day, { nativeId: "first" }), summary("c-2", NOW - 8 * day, { nativeId: "second" })]
-  const writes: HistoryWrite[] = []
-  const inventory = new QuietSessions(() => ({
-    accountId: () => uuid(300), deviceId: async () => uuid(400),
-    historyHeads: async () => ({ revision: writes.length, held: [] }),
-    publishHistory: async (page) => ({ revision: writes.push(HistoryWriteSchema.parse(page)), held: page.rows.map(row => row.session) }),
-  }), async () => "github.com/example/tools")
-  const sweep = async (archived: string[]) => {
-    let reported: Promise<void> | undefined
-    const live = ownedSessions(host(sessions, { archived, moved: { "c-1": NOW - day }, threads: { "c-1": 101, "c-2": 102 } }),
-      (quiet) => { reported = inventory.update(quiet) })
-    assert.deepEqual(live.map((row) => row.session), [uuid(1)])
-    await reported
-  }
-  await sweep([])
-  await sweep([])
-  assert.equal(writes.length, 1, "an unchanged sweep sends nothing")
-  assert.deepEqual(writes[0]!.rows.map((row) => row.session), [uuid(2)])
-  assert.doesNotMatch(JSON.stringify(writes), /Users|title|asked/)
-  await sweep(["c-2"])
-  assert.deepEqual(writes[1]?.rows, [])
-  assert.deepEqual(writes[1]?.withdrawn, [uuid(2)])
-})
-
-function quietFixture(count: number) {
-  const sessions = Array.from({ length: count }, (_, i) => summary(`c-${i + 1}`, NOW - SYNC_WINDOW_MS - 1, { nativeId: String(i + 1) }))
-  let rows: ReportedSession[] = []
-  ownedSessions(host(sessions), quiet => { rows = quiet })
-  const writes: HistoryWrite[] = []
-  const probes: string[][] = []
-  const held = new Set(rows.map(row => row.session))
-  const clock = { now: NOW, folders: 0, account: uuid(400) }
-  const cloud = {
-    accountId: () => clock.account, deviceId: async () => uuid(500),
-    historyHeads: async (check: HistoryHeads) => {
-      const ids = HistoryHeadsSchema.parse(check).rows.map(row => row.session)
-      probes.push(ids)
-      return { revision: writes.length, held: ids.filter(id => held.has(id)) }
-    },
-    publishHistory: async (page: HistoryWrite) => {
-      assert.equal(page.revision, writes.length)
-      writes.push(HistoryWriteSchema.parse(page))
-      return { revision: writes.length, held: page.rows.map(row => row.session).filter(id => held.has(id)) }
-    },
-  }
-  const inventory = new QuietSessions(() => cloud, async () => {
-    clock.folders++
-    return "github.com/example/tools"
-  }, () => clock.now)
-  return { rows, writes, probes, held, inventory, clock, cloud }
-}
-
-test("unchanged missing backups are checked in rotation and only a newly held copy is sent again", async () => {
-  const { rows, writes, probes, held, inventory, clock } = quietFixture(34)
-  held.clear()
-  await inventory.update(rows)
-  const baseline = writes.length
-  for (let i = 0; i < 10; i++) await inventory.update([...rows].reverse())
-  assert.equal(clock.folders, 1)
-  assert.deepEqual(probes, [[]])
-  held.add(uuid(34))
-  clock.now += SWEEP_MS
-  await inventory.update(rows)
-  assert.equal(probes[1]?.length, 32)
-  assert.equal(writes.length, baseline)
-  clock.now += SWEEP_MS
-  await inventory.update(rows)
-  assert.deepEqual(probes[2]?.slice(0, 2), [uuid(33), uuid(34)])
-  assert.deepEqual(writes.slice(baseline).flatMap(page => page.rows.map(row => row.session)), [uuid(34)])
-  assert.deepEqual(writes.at(-1)?.withdrawn, [])
-  console.log("quiet history recovery", { probes: probes.map(ids => ids.length), edits: writes.length - baseline, bytes: Buffer.byteLength(JSON.stringify(writes.at(-1))) })
-})
-
-test("equal reports don't interrupt writes and the latest different report sends only its edits", async () => {
-  const { rows, writes, probes, inventory, cloud } = quietFixture(65)
-  const send = cloud.publishHistory
-  cloud.publishHistory = async page => {
-    if (writes.length < 4) void inventory.update([...rows])
-    return send(page)
-  }
-  await inventory.update(rows)
-  assert.deepEqual(writes.map(page => page.rows.length), [32, 32, 1])
-  assert.equal(probes.length, 1)
-  assert.equal(writes.filter(page => page.first).length, 1)
-  const latest = rows.slice(1)
-  cloud.publishHistory = async page => {
-    if (writes.length === 3) void inventory.update(latest)
-    return send(page)
-  }
-  await inventory.update(rows.slice(0, 2))
-  assert.deepEqual(writes.slice(3, 5).map(page => page.withdrawn?.length), [32, 31])
-  assert.deepEqual(writes.slice(5).flatMap(page => page.withdrawn), [uuid(1)])
-  assert.deepEqual(writes.slice(5).flatMap(page => page.rows.map(row => row.session)), rows.slice(2).map(row => row.session))
-})
-
-test("an interrupted report resumes at the acknowledged boundary and never crosses sign-ins", async () => {
-  const { rows, writes, inventory, cloud, clock } = quietFixture(65)
-  const send = cloud.publishHistory
-  cloud.publishHistory = async page => {
-    if (writes.length === 1) throw new Error("offline")
-    return send(page)
-  }
-  await assert.rejects(inventory.update(rows), /offline/)
-  cloud.publishHistory = send
-  await inventory.update(rows)
-  assert.deepEqual(writes.map(page => [page.first, page.last, page.rows.length]), [[true, false, 32], [false, false, 32], [false, true, 1]])
-  cloud.publishHistory = async page => {
-    clock.account = uuid(600)
-    return send(page)
-  }
-  await inventory.update([])
-  assert.equal(writes.length, 4, "a sign-in change stops the remaining withdrawal pages")
 })
 
 test("when a conversation moved is its journal's last write at a new revision: an empty write-ahead log isn't one, nor a read of it after a restart", async () => {
@@ -500,30 +365,6 @@ test("a link hears everything owned first, then only what changed and what went;
   reporter.sent(changed)
   const fresh = reporter.reports(await newLink(), changed)
   assert.equal(fresh[0]?.owned?.length, 249, "a new link: everything again")
-})
-
-test("the owner limit can split a Thread without losing its overflow from history", async () => {
-  let now = NOW
-  const last = LISTED_PER_OWNER + 1
-  const sessions = Array.from({ length: last }, (_, i) => summary(`c-${i + 1}`, NOW - i, { nativeId: String(i + 1) }))
-  const overflow: string[][] = []
-  const report = () => ownedSessions(host(sessions), rows => overflow.push(rows.map(item => item.session)))
-  const publisher = new SessionPublisher({
-    rows: report,
-    rowsOf: () => ownedSessions(host([sessions[last - 1]!])),
-    now: () => now, schedule: () => {},
-  })
-  const link = { link: await newLink(), served: { version: 6, sessions: () => true, ephemeral: () => false, live: () => true } }
-  publisher.report(link)
-  assert.equal(publisher.listed()?.length, LISTED_PER_OWNER)
-  assert.deepEqual(overflow, [[uuid(last)]])
-  sessions[last - 1]!.createdAt = NOW + 1
-  publisher.conversationMoved(`c-${last}`)
-  now += 2_000
-  publisher.report(link)
-  assert.equal(publisher.listed()?.length, LISTED_PER_OWNER)
-  assert.equal(publisher.listed()?.[0]?.session, uuid(last))
-  assert.deepEqual(overflow, [[uuid(last)], [uuid(last - 1)]])
 })
 
 test("a publisher reports when something changed, reconciles every few minutes regardless, and relays a conversation's updates only while watched on that link", async () => {

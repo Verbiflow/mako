@@ -27,7 +27,6 @@
     "./account-usage": "./dist/account-usage.js",
     "./machine-time": "./dist/machine-time.js",
     "./thread-listing": "./dist/thread-listing.js",
-    "./session-history": "./dist/session-history.js",
     "./attention": "./dist/attention.js",
     "./account-sessions": "./dist/account-sessions.js",
     "./live-tail": "./dist/live-tail.js",

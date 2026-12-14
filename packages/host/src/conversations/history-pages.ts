@@ -13,9 +13,9 @@ import type { CloudAccount } from "../usage/index.js"
 import type { PlaceLink } from "./agent-places.js"
 import { deviceCallArgs } from "./place-link.js"
 
-/** The active account's current list and copy index name the permitted destinations. */
+/** Only the account list already received for this sign-in can name a destination. */
 export interface HistoryPlaces {
-  cloud(): Pick<CloudAccount, "accountId" | "deviceId" | "cloudOrigin" | "deviceTrust" | "deviceRecords" | "cloudBlocked" | "accountHeard" | "historyPage"> | undefined
+  cloud(): Pick<CloudAccount, "accountId" | "deviceId" | "cloudOrigin" | "deviceTrust" | "deviceRecords" | "cloudBlocked" | "accountHeard"> | undefined
   listed(): { account: string; archived: ReadonlyMap<string, ArchivedThread>; rows: Iterable<ListedSession> } | undefined
   link: Pick<PlaceLink, "call">
   projectKey(folder: string): Promise<string>
@@ -31,7 +31,6 @@ export interface HistorySession {
   title?: string
   activity: number
   listed?: ListedSession
-  copy?: { device: string; generation: number }
   local?: true
 }
 
@@ -60,14 +59,14 @@ export async function access(places: HistoryPlaces | undefined, caller: string, 
     else if (row.runsOn.deviceId !== device) wanted.add(row.runsOn.deviceId)
   }
   const hosted = machine && !!cloud.cloudBlocked && await cloud.cloudBlocked().catch(() => "signed-out") === undefined
-  if (!wanted.size && !cloud.historyPage) return { account, device, hosted, devices, partial: false }
+  if (!wanted.size) return { account, device, hosted, devices, partial: false }
   const env = cloud.cloudOrigin?.()
   const trust = await cloud.deviceTrust?.().catch(() => undefined)
   if (env && trust) {
     const revoked = new Set(trust.revokes.map((each) => each.grant))
     const keys = new Map(trust.keys.map(({ key }) => [key.id, key]))
     for (const grant of trust.grants) {
-      if ((!cloud.historyPage && !wanted.has(grant.device)) || devices.has(grant.device)) continue
+      if (!wanted.has(grant.device) || devices.has(grant.device)) continue
       if (grant.scope.kind === "thread" ? grant.scope.thread !== caller : grant.scope.apex !== apex) continue
       if (revoked.has(grant.id) || grant.expires <= Date.now() || grant.at > Date.now() || !grant.caps.includes("files")) continue
       const key = keys.get(grant.key)
@@ -138,17 +137,15 @@ export async function historySlice(local: LocalHistory, places: HistoryPlaces | 
     }
   }
   if (cursor?.kind === "view") return null
-  // Both recent and quiet Sessions read the same backup, even if the local journal has gone.
+  // Only a listed identity authorizes a copy, even if the local journal has gone.
   const cloud = places?.cloud()
-  const device = row.copy?.device ?? (owner?.kind === "device" ? owner.deviceId : undefined)
-  if (!cloud || !access.account || cloud.accountId?.() !== access.account || !device || !row.nativeId) return null
-  if (device !== access.device && !access.devices.has(device)) return null
-  const link = await cloud.deviceRecords(device)
+  if (!cloud || !access.account || cloud.accountId?.() !== access.account || owner?.kind !== "device" || !row.listed?.nativeId) return null
+  const link = await cloud.deviceRecords(owner.deviceId)
   if (cloud.accountId?.() !== access.account) return null
   const reader = new CopyReader({
     remote: () => recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization }),
     decode: (frame) => zstdDecompressSync(frame, { maxOutputLength: CHUNK_MAX_BYTES }),
   })
-  const page = await reader.scan(device, row.harness, row.nativeId, cursor?.scan)
+  const page = await reader.scan(owner.deviceId, row.listed.harness, row.listed.nativeId, cursor?.scan)
   return page && { entries: page.entries, source: "copy", ...(page.next && { next: { kind: "copy", scan: page.next } }) }
 }
