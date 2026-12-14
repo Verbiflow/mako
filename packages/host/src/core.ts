@@ -1580,6 +1580,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     emit,
     fixture: fixtureDesk,
     signedIn: () => void telemetry.signedIn(),
+    signedOut: () => telemetry.signedOut(),
     request: (call) => telemetry.cloudRequest(call),
     // A host isolated from the person's Mako (a test's, a proof's) that still runs in their own home would read their
     // harnesses' sign-ins, the Keychain's among them, to send to an account that isn't theirs: it shares none. One in
@@ -3864,25 +3865,28 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   // What this place spent, told to the account so every device shows every place: a cloud machine on its credential.
   const usageDigest = new UsageDigestUpload({
-    read: () => usage.read(),
+    read: usage.read,
     limits: () => providerHost.accounts.usage.held(),
-    // A device says the name it has in the account: a machine set up as `build-box` is that, not its hostname.
-    name: async () => machineLink ? "Cloud machine" : ((await late.cloud?.deviceName?.().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name),
-    send: async (digest) => {
+    destination: () => {
+      if (config.machineAgentFd === undefined) return late.cloud?.usageDestination?.()
       const linked = machineLink
-      if (linked) {
-        const response = await fetch(new URL(machineUsagePath(linked.machine), linked.gatewayUrl), {
-          method: "PUT",
-          headers: { authorization: `Bearer ${linked.credential}`, "content-type": "application/json" },
-          body: JSON.stringify(digest),
-          redirect: "error",
-          signal: AbortSignal.timeout(15_000),
-        })
-        if (response.status === 404) return "unserved"
-        if (!response.ok) throw new Error(`The account answered ${response.status}`)
-        return "sent"
+      if (!linked) return undefined
+      return {
+        name: "Cloud machine",
+        since: 0,
+        send: async (digest) => {
+          const response = await fetch(new URL(machineUsagePath(linked.machine), linked.gatewayUrl), {
+            method: "PUT",
+            headers: { authorization: `Bearer ${linked.credential}`, "content-type": "application/json" },
+            body: JSON.stringify(digest),
+            redirect: "error",
+            signal: AbortSignal.timeout(15_000),
+          })
+          if (response.status === 404) return "unserved"
+          if (!response.ok) throw new Error(`The account answered ${response.status}`)
+          return "sent"
+        },
       }
-      return (await late.cloud?.putUsageDigest?.(digest)) ?? "unserved"
     },
     log: (message, fields) => hostLog("usage", message, fields),
   })
@@ -3895,6 +3899,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     usageDigest.spent()
   })
   late.usageDigest = usageDigest
+  if (config.machineAgentFd === undefined) late.cloud?.onThreadListings?.((notice) => {
+    if (notice === "account-changed") usageDigest.changed()
+    if (notice === "linked") usageDigest.linked()
+  })
   // While another device shows the account's usage, what this host reads reaches the account within seconds, and a
   // round read for its look at once.
   digestFollowsReadings(usageDigest, { onChange: (listener) => providerHost.accounts.usage.onChange(listener), onShownRound: (listener) => providerHost.accounts.onShownRound(listener) }, harnesses.usageViewers)
@@ -4711,6 +4719,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     machineLinked: async (link) => {
       machineLink = link
+      if (link) usageDigest.linked()
       // Linked, or its credential renewed: the notices a Fin here kept for its Apex go now, not at their next retry.
       if (link) late.conversations?.agents?.accountLinked()
       if (link) machinePeers?.linked()
