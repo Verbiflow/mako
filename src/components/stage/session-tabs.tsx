@@ -36,7 +36,7 @@ import { pressTab } from "@/state/tab-drag"
 import { sameThreadStatus, threadStatus, useThreads, type ThreadStatus } from "@/state/threads"
 import { AGENT_TAB_ID, viewer } from "@/state/viewer"
 import { useWindowRoutes } from "@/state/window-routes"
-import { useThreadTitles } from "@/state/thread-titles"
+import { useThreadTitle } from "@/state/thread-titles"
 
 /** Only news belongs on a tab: running, waiting on background work, blocked, failed, or an answer you have not read. */
 function shownStatus(status: ThreadStatus, onScreen: boolean): ThreadStatus | null {
@@ -151,7 +151,7 @@ function SessionTabButton({
   menu: boolean
 }) {
   const composerHarness = useThreads((state) => state.composerHarness)
-  const named = useThreadTitles((state) => (thread ? state.byThread[thread]?.title : undefined))
+  const named = useThreadTitle(thread, tab.kind === "session" ? tab.ref?.path ?? tab.presence?.threadPath : undefined)
   const title = tab.kind === "draft" && !selected ? "Draft" : stripTabTitle(tab, alone, named)
   const worked = useTabWorked(tab, thread, titles)
   // Its Thread's handle, last in the tab's tooltip, as its rail row's tip says it.

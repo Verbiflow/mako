@@ -19,9 +19,8 @@ function currentTitle(name: NotificationName, thread?: string): string {
   const live = name.liveKey ? railAcpStore.get().conversations[name.liveKey] : undefined
   const id = thread ?? name.threadId ?? live?.threadId
   const path = name.path ?? live?.threadPath
-  const override = path ? prefsStore.get().titleOverrides[path] : undefined
   const listed = live && live.threadId === id ? live.threadTitle : name.listed
-  return override ?? threadTitle(id) ?? (listed?.trim() || name.fallback)
+  return threadTitle(id, path) ?? (listed?.trim() || name.fallback)
 }
 
 export function notificationName(session: { harness: string; title?: string; threadId?: string; path?: string; liveKey?: string; threadTitle?: string }) {

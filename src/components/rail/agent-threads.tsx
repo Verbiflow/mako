@@ -65,6 +65,7 @@ import { actions, useCanChooseFolder, useSession } from "@/state/session"
 import { useTabs } from "@/state/tabs"
 import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
+import { useThreadTitleLookup } from "@/state/thread-titles"
 import { useRailAcp } from "@/state/acp-state"
 import { useApexes } from "@/state/apexes"
 import { runCommand, useCommandOffered } from "@/extend/commands"
@@ -260,6 +261,8 @@ export function AgentThreads() {
   // not the whole archive in one avalanche.
   const [pages, setPages] = useState<Record<string, number>>({})
   useEffect(() => threadAppDriver()?.watchMarks?.(), [])
+  const threadOf = useThreadGroups((state) => state.threadOf)
+  const titleOf = useThreadTitleLookup()
   const deferred = useSought()
   const searchActive = Boolean(deferred.trim())
   const nativeRefs = useThreads((state) => state.threads)
@@ -398,10 +401,10 @@ export function AgentThreads() {
         (grouping === "archived" ? archivedLive(presence, archiveKeys) : !archivedLive(presence, archiveKeys) || presence.status === "running" || presence.status === "starting" || presence.status === "needs-permission") &&
         (!filter.length || filter.includes(presence.harness)) &&
         (scope !== "workspace" || threadBelongsToWorkspace(presence, cwd)) &&
-        (!deferred.trim() || `${presence.title ?? ""} ${presence.cwd} ${presence.harness}`.toLowerCase().includes(deferred.trim().toLowerCase())) &&
+        (!deferred.trim() || `${titleOf(rowThread(presence, threadOf), presence.threadPath) ?? presence.title ?? ""} ${presence.cwd} ${presence.harness}`.toLowerCase().includes(deferred.trim().toLowerCase())) &&
         !bound(presence)
     )
-  }, [all, liveAgents, filter, scope, cwd, deferred, archiveKeys, grouping])
+  }, [all, liveAgents, filter, scope, cwd, deferred, archiveKeys, grouping, titleOf, threadOf])
 
   const matched = useMemo(() => {
     const needle = deferred.trim().toLowerCase()
@@ -413,17 +416,16 @@ export function AgentThreads() {
         (scope !== "workspace" || threadBelongsToWorkspace(ref, cwd)) &&
         (!active || active.has(ref.harness)) &&
         (!needle ||
-          `${ref.title ?? ""} ${ref.cwd ?? ""} ${harnessLabel(ref.harness)} ${ref.model ?? ""}`
+          `${titleOf(rowThread(ref, threadOf), ref.path) ?? ref.title ?? ""} ${ref.cwd ?? ""} ${harnessLabel(ref.harness)} ${ref.model ?? ""}`
             .toLowerCase()
             .includes(needle))
     )
-  }, [all, cwd, deferred, filter, scope, archiveKeys, grouping, attention, working, externalActivity])
+  }, [all, cwd, deferred, filter, scope, archiveKeys, grouping, attention, working, externalActivity, titleOf, threadOf])
 
   // A Thread with several Sessions is one row, wherever they run: its first
   // Session's row stands for the rest, which leave the list before anything
   // counts or ranks them.
   const groups = useThreadGroups((state) => state.groups)
-  const threadOf = useThreadGroups((state) => state.threadOf)
   const fold = useMemo((): ThreadFold => {
     const rows: FoldRow[] = [
       ...matched.map((ref): FoldRow => ({ kind: "native", key: ref.path, ref })),
@@ -482,13 +484,13 @@ export function AgentThreads() {
   const asks = useMemo((): RailAsk[] => [
     ...shownRefs.flatMap((ref): RailAsk[] => {
       const kind = statuses[ref.path]?.kind
-      return kind === "needs-permission" || kind === "failed" ? [{ key: ref.path, title: ref.title ?? "A thread", kind }] : []
+      return kind === "needs-permission" || kind === "failed" ? [{ key: ref.path, title: titleOf(rowThread(ref, threadOf), ref.path) ?? ref.title ?? "A thread", kind }] : []
     }),
     ...countedLive.flatMap((presence): RailAsk[] =>
       presence.status === "needs-permission" || presence.status === "failed"
-        ? [{ key: presence.key, title: presence.title ?? "A conversation", kind: presence.status }]
+        ? [{ key: presence.key, title: titleOf(rowThread(presence, threadOf), presence.threadPath) ?? presence.title ?? "A conversation", kind: presence.status }]
         : []),
-  ], [shownRefs, countedLive, statuses])
+  ], [shownRefs, countedLive, statuses, titleOf, threadOf])
 
   // Ranks from the last render decide this one, so a thread that is busy
   // keeps its place instead of climbing on every appended byte.

@@ -44,7 +44,7 @@ import { runPlace } from "@mako/host/contracts/account-devices"
 import type { AcpPresence } from "@/state/acp-presence"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
-import { useThreadTitles } from "@/state/thread-titles"
+import { useThreadTitle } from "@/state/thread-titles"
 import { openFoldedThread } from "@/state/thread-sessions"
 import { cn } from "@/lib/utils"
 import { usePrefs } from "@/state/prefs"
@@ -149,7 +149,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const markHarness = otherSession ? (foldState.sessions.find((session) => session.status === foldState.status)?.harness ?? presence.harness) : presence.harness
   // Marked to read again, a quiet row wears the unread sphere, as an answer not yet read does.
   const unreadMark = markedUnread && status.kind === "idle"
-  const named = useThreadTitles((titles) => (thread ? titles.byThread[thread]?.title : undefined))
+  const named = useThreadTitle(thread, presence.threadPath)
   // A Thread's name titles its row, this Mac's from its store, another device's from the account's list.
   const title =
     named ?? threadName(presence.threadTitle, presence, harnessLabel)

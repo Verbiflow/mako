@@ -35,7 +35,7 @@ import { finNeedsYou } from "@/lib/rail-marks"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
 import { loadOrigin, ORIGIN_WORDS, useKnownThreadOrigin, useThreadName } from "@/state/thread-origins"
-import { renameThreadTitle, useThreadTitles } from "@/state/thread-titles"
+import { renameThreadTitle, useThreadTitle } from "@/state/thread-titles"
 import { openFoldedThread, sessionPromptedAt } from "@/state/thread-sessions"
 import { onScreenSession } from "@/state/session-panes"
 import { pressTab, useTabDrag } from "@/state/tab-drag"
@@ -213,7 +213,6 @@ export const ThreadRow = memo(function ThreadRow({
   detailed?: boolean
 }) {
   useHarnessIdentity()
-  const override = usePrefs((prefs) => prefs.titleOverrides[ref.path])
   const [editing, setEditing] = useState<string | null>(null)
   // A thread whose CLI is being driven from here right now wears a pulse —
   // the same promise a tab's dot makes: something is working behind this row.
@@ -240,7 +239,7 @@ export const ThreadRow = memo(function ThreadRow({
   const origin = useKnownThreadOrigin(thread)
   const originName = useThreadName(origin ? origin.from : undefined)
   const originLine = origin ? `${ORIGIN_WORDS[origin.why]} ${originName ?? origin.fromTitle ?? "another Thread"}` : undefined
-  const named = useThreadTitles((state) => (thread ? state.byThread[thread]?.title : undefined))
+  const named = useThreadTitle(thread, ref.path)
   const purpose = useThreadPurposes((state) => (thread ? state.byThread[thread] : undefined))
   const setup = purpose?.kind === "setup"
   const draftOpen = useThreadGroups((state) => state.open !== null && state.open === thread)
@@ -321,7 +320,7 @@ export const ThreadRow = memo(function ThreadRow({
     : viewing
       ? viewingThis
       : selectedLive || (liveFocus === "none" ? active : liveFocus === "this"))
-  const title = override ?? named ?? threadName(undefined, ref, harnessLabel)
+  const title = named ?? threadName(undefined, ref, harnessLabel)
   // A folded row wears the agent of the Session its status comes from; any other row, its own.
   const markHarness = foldState
     ? (foldState.sessions.find((session) => session.status.kind === status.kind)?.harness ?? (folded ? foldRowHarness(folded.members[0]!) : ref.harness))
@@ -340,7 +339,7 @@ export const ThreadRow = memo(function ThreadRow({
     archiveTargets: folded?.members.map(foldRowTarget),
     pinned: isPinned,
     onPin: () => togglePinned(ref.path),
-    onRename: () => setEditing(override ?? named ?? ref.title ?? ""),
+    onRename: () => setEditing(named ?? ref.title ?? ""),
   }
   // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
   const pickRow = useMemo(() => ({ key: ref.path, thread, target: nativeThreadTarget(ref) }), [ref, thread])
@@ -485,7 +484,7 @@ export const ThreadRow = memo(function ThreadRow({
             onKeyDown={(event) => {
               event.stopPropagation()
               if (event.key === "Enter") {
-                void renameThreadTitle({ thread, path: ref.path, title: editing, shown: override ?? named ?? ref.title ?? "", native: ref.title })
+                void renameThreadTitle({ thread, path: ref.path, title: editing, shown: named ?? ref.title ?? "", native: ref.title })
                 setEditing(null)
               }
               if (event.key === "Escape") setEditing(null)
@@ -501,7 +500,7 @@ export const ThreadRow = memo(function ThreadRow({
                 data-row-title
                 onDoubleClick={(event) => {
                   event.stopPropagation()
-                  setEditing(override ?? named ?? ref.title ?? "")
+                  setEditing(named ?? ref.title ?? "")
                 }}
                 className={cn("rail-fade min-w-0 flex-1 text-ui", titleTone(lit, status, { work, unread: unreadMark }))}
               >

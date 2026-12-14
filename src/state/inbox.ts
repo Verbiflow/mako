@@ -23,8 +23,9 @@ import { inboxView } from "@/state/inbox-view"
 import { useApexPlanAsks, type PlanAsk } from "@/state/apexes"
 import type { ThreadsState } from "@/state/thread-state"
 import { threadStatus } from "@/state/thread-status"
-import { threadsStore } from "@/state/thread-store"
-import { threadTitle } from "@/state/thread-titles"
+import { refsByPath, threadsStore } from "@/state/thread-store"
+import { prefsStore, type Prefs } from "@/state/prefs"
+import { threadTitle, threadTitlesStore, type ThreadTitlesState } from "@/state/thread-titles"
 import { allAsks, setupAskWords, setupStore } from "@/state/setup"
 import { deviceAskLine, deviceTrust, deviceTrustStore } from "@/state/device-trust"
 import type { DeviceCallAskView, DeviceGrantAskView } from "@mako/host/contracts/device-trust"
@@ -161,11 +162,11 @@ function runOutChoice(): RunOut {
 }
 
 function liveTitle(conversation: AcpConversation): string {
-  return threadName(threadTitle(conversation.threadId) ?? conversation.threadTitle, { harness: conversation.harness, title: conversation.title ?? (conversation.kind === "live" ? conversation.session.title : undefined) }, harnessLabel)
+  return threadName(threadTitle(conversation.threadId, conversation.threadPath) ?? conversation.threadTitle, { harness: conversation.harness, title: conversation.title ?? (conversation.kind === "live" ? conversation.session.title : undefined) }, harnessLabel)
 }
 
 function refTitle(ref: ThreadRef): string {
-  return threadName(threadTitle(ref.threadId), ref, harnessLabel)
+  return threadName(threadTitle(ref.threadId, ref.path), ref, harnessLabel)
 }
 
 const approvals = new WeakMap<LivePermissionRequest, ApprovalInboxItem>()
@@ -182,11 +183,12 @@ function agentAskItem(conversation: LiveAcpConversation, ask: AgentAsk): AgentAs
 
 function approvalOf(conversation: LiveAcpConversation, permission: LivePermissionRequest, apex: ApprovalInboxItem["apex"]): ApprovalInboxItem {
   const held = approvals.get(permission)
-  if (held && held.apex?.thread === apex?.thread) return held
+  const title = liveTitle(conversation)
+  if (held && held.title === title && held.apex?.thread === apex?.thread && held.apex?.title === apex?.title) return held
   const item: ApprovalInboxItem = {
     kind: "approval",
     key: `approval:${conversation.key}:${permission.id}`,
-    title: liveTitle(conversation),
+    title,
     harness: conversation.harness,
     question: permission.title,
     since: conversation.updatedAt,
@@ -223,26 +225,14 @@ function finItemsOf(children: readonly NativeAgent[], apex: InboxApex): readonly
   return items
 }
 
-/** The path → ref index of a catalog, built once per catalog. */
-const refIndexes = new WeakMap<readonly ThreadRef[], Map<string, ThreadRef>>()
-
-function refsByPath(refs: readonly ThreadRef[]): Map<string, ThreadRef> {
-  let index = refIndexes.get(refs)
-  if (!index) {
-    index = new Map(refs.map((ref) => [ref.path, ref]))
-    refIndexes.set(refs, index)
-  }
-  return index
-}
-
-type Inputs = [AcpState["conversations"], ThreadRef[], ThreadsState["attention"], ThreadsState["externalActivity"], ThreadsState["working"], SetupStateOf["byFolder"], DeviceAsks]
+type Inputs = [AcpState["conversations"], ThreadRef[], ThreadsState["attention"], ThreadsState["externalActivity"], ThreadsState["working"], SetupStateOf["byFolder"], DeviceAsks, ThreadTitlesState["byThread"], Prefs["titleOverrides"]]
 type SetupStateOf = ReturnType<typeof setupStore.get>
 type DeviceAsks = readonly DeviceGrantAskView[] | undefined
 let last: { inputs: Inputs; model: InboxModel } | null = null
 
 /** What waits on the person and what's to read, the same object while none of what it reads has changed. */
 export function inboxModel(acp: AcpState = acpStore.get(), threads: ThreadsState = threadsStore.get(), setup: SetupStateOf = setupStore.get(), devices: DeviceAsks = deviceTrustStore.get().view?.asks): InboxModel {
-  const inputs: Inputs = [acp.conversations, threads.threads, threads.attention, threads.externalActivity, threads.working, setup.byFolder, devices]
+  const inputs: Inputs = [acp.conversations, threads.threads, threads.attention, threads.externalActivity, threads.working, setup.byFolder, devices, threadTitlesStore.get().byThread, prefsStore.get().titleOverrides]
   if (last && last.inputs.every((input, index) => input === inputs[index])) return last.model
   const model = buildModel(acp, threads, setup, devices)
   const previous = last?.model
@@ -356,7 +346,8 @@ function sameItem(left: InboxAsk | ReadInboxItem, right: InboxAsk | ReadInboxIte
   if (left === right) return true
   if (left.key !== right.key || left.kind !== right.kind || left.title !== right.title) return false
   if (left.kind === "fin") return right.kind === "fin" && left.ask === right.ask && left.since === right.since && left.apex.title === right.apex.title
-  if (left.kind === "approval") return right.kind === "approval" && left.permission === right.permission
+  if (left.kind === "approval") return right.kind === "approval" && left.permission === right.permission &&
+    left.apex?.thread === right.apex?.thread && left.apex?.title === right.apex?.title
   if (left.kind === "agent-ask") return right.kind === "agent-ask" && left.ask === right.ask
   if (left.kind === "waiting") return right.kind === "waiting" && left.question === right.question && left.since === right.since
   if (left.kind === "setup") return right.kind === "setup" && left.ask === right.ask
@@ -386,11 +377,15 @@ function subscribe(listener: () => void): () => void {
   }
   const offAcp = acpStore.subscribe(listener)
   const offThreads = threadsStore.subscribe(listener)
+  const offTitles = threadTitlesStore.subscribe(listener)
+  const offPrefs = prefsStore.subscribe(listener)
   const offSetup = setupStore.subscribe(listener)
   const offDevices = deviceTrustStore.subscribe(listener)
   return () => {
     offAcp()
     offThreads()
+    offTitles()
+    offPrefs()
     offSetup()
     offDevices()
   }
