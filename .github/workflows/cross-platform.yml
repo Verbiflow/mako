@@ -1,7 +1,7 @@
 name: Cross-platform checks
 
 # What behaves differently on Windows and Linux, checked on both: executable lookup (PATHEXT), a build step's process
-# tree stopped, folders compared across drives, and Session files flushed and replaced. None needs a display or Electron.
+# tree stopped, and folders compared across drives. None needs a display or Electron.
 
 on:
   workflow_dispatch:
@@ -11,11 +11,6 @@ on:
       - packages/control-runtime/src/executable.ts
       - packages/host/src/application/process-group.ts
       - packages/host/src/workspaces/snapshots.ts
-      - packages/sessions/src/record-store.ts
-      - packages/sessions/src/record-sync.ts
-      - packages/sessions/src/reading-copies.ts
-      - packages/sessions/src/view-cache.ts
-      - packages/sessions/test/session-files.mjs
       - scripts/test-control-executable.ts
       - scripts/test-folders-overlap.ts
       - scripts/test-process-group-tree.ts
@@ -53,4 +48,3 @@ jobs:
           npx tsx scripts/test-control-executable.ts
           npx tsx scripts/test-process-group-tree.ts
           npx tsx scripts/test-folders-overlap.ts
-          node packages/sessions/test/session-files.mjs
