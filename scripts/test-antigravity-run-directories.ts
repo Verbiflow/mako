@@ -62,10 +62,13 @@ try {
     const probe = join(scratch, "symlink-probe")
     const target = join(scratch, "empty")
     await mkdir(target)
-    const allowed = await symlink(target, probe, "dir").then(() => true, (error: unknown) => {
+    let allowed = true
+    try {
+      await symlink(target, probe, "dir")
+    } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "EPERM")) throw error
-      return false
-    })
+      allowed = false
+    }
     if (allowed) await unlink(probe)
     console.log(`This Windows user ${allowed ? "can" : "cannot"} make ordinary directory symlinks`)
   }
