@@ -62,6 +62,10 @@ Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`u
 
 A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
 
+The hourly pass tries up to four checkouts, oldest first. It gives each eligible checkout a turn before retrying failures.
+The preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
+open files and retention settings. Explicitly kept checkouts stay local, including when you choose to keep finished Fins.
+
 The checkpoint is sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The account's own size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message makes the checkout again from its branch and lays the checkpoint back. If the account can't be read, nothing is made and the record waits.
 
 Measured on staging (2026-12-01; a test account with the cloud, a device joined to it, real uploads and downloads):

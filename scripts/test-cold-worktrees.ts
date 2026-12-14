@@ -86,11 +86,17 @@ try {
     const account = new FakeAccount()
     service.followColdCheckpoints((sha256, file) => account.read(sha256, file))
     let quietAt: number | undefined = Date.now() - 10 * DAY, open: string[] = [], fins = false
+    const settings = { days: 7, kept: [] as string[], finishedFins: true }
+    let keepDuringUpload = false
     const cold = new ColdWorktrees({
-      root: join(root, "worktrees"), worktrees: () => world.store.worktrees(), hotDays: async () => 7,
+      root: join(root, "worktrees"), worktrees: () => world.store.worktrees(), closedFinished: () => true,
+      settings: async () => ({ ...settings, kept: [...settings.kept] }),
       quietAt: () => quietAt, leadsOpenFins: () => fins, title: () => "Cold work",
       using: async () => [], openFiles: async () => open, account: () => account,
-      capture: (row, folder) => service.coldCapture(row, folder),
+      capture: (row, folder) => {
+        if (keepDuringUpload) settings.kept.push(worktree)
+        return service.coldCapture(row, folder)
+      },
       retire: async (path, checkpoints) => { await service.remove(path, "finished", checkpoints) },
       scratch: join(root, "scratch"),
     })
@@ -119,6 +125,39 @@ try {
     assert.match(String(refused.get(`cold:${worktree}`)), /doesn't hold/)
     assert.equal(await readFile(join(worktree, "app.ts"), "utf8"), "export const app = 2\n", "the worktree stays as it was")
     account.lies = false
+
+    settings.finishedFins = false
+    assert.equal((await item())?.class, "keep", "keeping finished Fins protects their checkouts")
+    settings.finishedFins = true
+    keepDuringUpload = true
+    assert.equal(await cold.run(), 0)
+    assert.equal(existsSync(worktree), true, "a keep during upload wins over its earlier preview")
+    assert.equal((await item())?.class, "keep")
+    keepDuringUpload = false
+    settings.kept.length = 0
+
+    // The four oldest checkouts fail every capture. Later work must still get a turn.
+    const rows = Array.from({ length: 6 }, (_, index) => ({
+      ...world.store.worktrees()[0]!, path: join(root, "worktrees", String(index)),
+    }))
+    for (const row of rows) await mkdir(row.path)
+    const attempts: string[] = []
+    let looks = 0
+    const rounds = new ColdWorktrees({
+      root: join(root, "worktrees"), worktrees: () => rows, settings: async () => settings, closedFinished: () => false,
+      quietAt: () => quietAt, leadsOpenFins: () => false, title: () => undefined,
+      using: async () => [], openFiles: async () => { looks += 1; return [] }, account: () => account,
+      capture: async (row) => { attempts.push(row.path); throw new Error("Too large") },
+      retire: async () => assert.fail("cannot retire after a failed capture"),
+      scratch: join(root, "scratch"),
+    })
+    assert.equal(await rounds.run(), 0)
+    assert.equal(looks, 5, "one preview scan and a fresh scan before each capture")
+    assert.equal(attempts.length, 4)
+    assert.equal(await rounds.run(), 0)
+    assert.deepEqual(attempts, rows.map((row) => row.path))
+    await rounds.run()
+    assert.deepEqual(attempts.slice(6), attempts.slice(0, 4), "failures are reconsidered next round")
 
     // It goes: captured, sent, confirmed, retired with its checkpoint on record.
     assert.equal((await item())?.class, "now")
