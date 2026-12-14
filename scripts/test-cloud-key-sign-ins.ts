@@ -13,7 +13,7 @@ import { ExecutionAccountChanged, HarnessAccounts } from "@mako/host/harnesses/a
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import { ProviderRegistry } from "@mako/host/harnesses/registry"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
-import { CloudSignInSync, installCloudSignIns } from "@mako/host/harnesses/cloud-sign-ins"
+import { CloudSignInSync, installCloudSignIns, type CloudSignInStore } from "@mako/host/harnesses/cloud-sign-ins"
 import { MachineAccounts } from "@mako/host/harnesses/machine-accounts"
 import type { CloudKeptSignIn, CloudSignIn, CloudSignInHarness, CloudSignInsState, CloudWantedAccount } from "@mako/host/contracts/cloud-sign-ins"
 
@@ -90,7 +90,118 @@ function cloud() {
 const row = (state: CloudSignInsState, harness: string) => state.harnesses.find((entry) => entry.harness === harness)
 const said = (state: CloudSignInsState) => JSON.stringify(state)
 
+/** Two enrollments with the same named slot. Only the first one opted out. */
+async function withdrawals() {
+  const capabilities = new ProviderRegistry<ProviderAccountCapability>()
+  const accounts = new HarnessAccounts(capabilities, new AccountRoot(join(root, "withdrawal-accounts")))
+  for (const interrupt of ["blocked", "list", "ordinary", "named", "kept", "signed-out", "offline", "lost", "partial", "reenable", "checking"]) {
+    const dataRoot = join(root, "withdrawal", interrupt)
+    const owned = new Set(["ordinary", "named", "kept"])
+    let scope: string | undefined = "a"
+    let blocked = false
+    let first = true
+    const calls: string[] = []
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const remove = async (kind: string) => {
+      calls.push(`${scope}:${kind}`)
+      if (first && interrupt === "partial" && kind === "named") throw new Error("not applied")
+      owned.delete(kind)
+      if (first && interrupt === kind) scope = "b"
+      if (first && interrupt === "signed-out") scope = undefined
+      if (first && interrupt === "lost" && kind === "named") throw new Error("response lost")
+    }
+    const store: CloudSignInStore = {
+      ...cloud().store,
+      scope: () => scope,
+      blocked: async () => {
+        if (first && interrupt === "blocked") scope = "b"
+        return blocked ? "no-cloud" : undefined
+      },
+      list: async () => {
+        calls.push(`${scope}:list`)
+        if (first && interrupt === "offline") throw new Error("offline")
+        if (first && (interrupt === "reenable" || interrupt === "checking")) {
+          entered.resolve()
+          await release.promise
+        }
+        if (first && interrupt === "list") scope = "b"
+        return {
+          signIns: [{ harness: "claude", mine: owned.has("ordinary"), label: null, expiresAt: null, savedAt: "" }],
+          accounts: [{ harness: "claude", account: "work", mine: owned.has("named"), label: null, expiresAt: null, savedAt: "" }],
+          kept: [{ harness: "claude", source: "shared", mine: owned.has("kept"), state: "connected", label: null, expiresAt: null, connectedAt: "", refreshedAt: null, problem: null }],
+        }
+      },
+      remove: () => remove("ordinary"),
+      removeAccount: () => remove("named"),
+      disconnect: () => remove("kept"),
+    }
+    const open = (onChange = () => {}) => new CloudSignInSync({ accounts, capabilities, dataRoot, store, onChange })
+    const resumed = Promise.withResolvers<void>()
+    let sync = open(() => {
+      if (!first && !blocked && scope === "a") resumed.resolve()
+    })
+    if (interrupt === "reenable") {
+      const off = sync.share(false)
+      await entered.promise
+      const on = sync.share(true)
+      release.resolve()
+      await Promise.all([off, on])
+      sync.stop()
+      sync = open()
+      assert.equal((await sync.check()).sharing, true)
+      assert.equal(owned.size, 3, "a late list cannot withdraw a re-enabled sign-in")
+      sync.stop()
+      continue
+    }
+    if (interrupt === "checking") {
+      const checking = sync.check()
+      await entered.promise
+      const off = sync.share(false)
+      scope = "b"
+      release.resolve()
+      await checking
+      await off
+    } else if (["offline", "lost", "partial"].includes(interrupt)) await assert.rejects(sync.share(false), /Reconnect/)
+    else await sync.share(false)
+    first = false
+    assert.equal((await sync.current()).sharing, false)
+    const paused = calls.length
+    scope = "b"
+    await sync.check()
+    scope = "a"
+    blocked = true
+    await sync.check()
+    assert.equal(calls.length, paused, "neither another enrollment nor a blocked one can withdraw")
+    blocked = false
+    if (interrupt === "offline") sync.heard()
+    else {
+      sync.stop()
+      sync = open(resumed.resolve)
+      sync.start()
+    }
+    await resumed.promise
+    assert.equal(owned.size, 0, interrupt)
+    assert.ok(calls.every((call) => call.startsWith("a:")), interrupt)
+    for (const kind of ["ordinary", "named", "kept"]) {
+      const count = calls.filter((call) => call === `a:${kind}`).length
+      assert.equal(count, interrupt === "partial" && kind === "named" ? 2 : 1, `${interrupt} must reconcile ${kind} against a new list`)
+    }
+    const done = calls.length
+    sync.heard(42)
+    sync.heard()
+    await sync.check()
+    sync.stop()
+    sync = open()
+    await sync.check()
+    assert.equal(calls.length, done, "completed opt-out stays idle through a restart")
+    sync.stop()
+  }
+  console.log("ok  withdrawals survive restart, recheck ownership and stop at a changed enrollment or later choice")
+}
+
 try {
+  await withdrawals()
   // The Mac: each harness's key account, saved as Settings saves a pasted key.
   const macRoot = new AccountRoot(join(mac, ".mako"))
   const { registry, accounts } = harnessesOn(macRoot)
@@ -222,6 +333,16 @@ try {
   const slot = `claude:${pinnedTo}`
   const namedPuts = () => fake.calls.filter((call) => call === `put ${slot}`).length
   fake.otherDevice.add(slot)
+  const publisher = registry.get("claude")!
+  const listing = publisher.listAccounts.bind(publisher)
+  const local = mock.method(publisher, "listAccounts", async (selected: string | null) =>
+    (await listing(selected)).map((entry) => entry.name === pinnedTo ? { ...entry, email: "local@example.com" } : entry))
+  const originalSlot = fake.accounts.get(slot)!
+  fake.accounts.set(slot, { ...originalSlot, label: "elsewhere@example.com" })
+  assert.match(row(await sync.check(), "claude")?.problem ?? "", /different sign-in/)
+  assert.equal(namedPuts(), 1, "a matching local name is not a matching principal")
+  local.mock.restore()
+  fake.accounts.set(slot, originalSlot)
   await sync.check()
   assert.equal(namedPuts(), 1, "a peer filling the same slot must not trigger a new upload")
   fake.pinned.length = 0
