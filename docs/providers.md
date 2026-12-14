@@ -1089,7 +1089,11 @@ repeat is `deduped`, a stale owner's is refused) and wakes the Apex through
 the same digest as a Fin's here (`noticeOf`). One that isn't taken is tried
 again after 5 s, doubling to 5 minutes, on a job that runs only while one
 waits; it never expires, so a device away for weeks takes them when it's
-back. The Apex's device tells its places it's back when its runtime's link
+back. If the sending host shuts down while a notice is in flight, a late reply
+leaves the stored report alone. The next host sends it with the same notice ID
+so the recipient can recognize a repeat.
+
+The Apex's device tells its places it's back when its runtime's link
 opens and when its host starts (`knock`), and a place that hears from it
 sends at once; it asks each how its Fins stand then too, which no notice
 says of a Fin with nothing to report. A Fin on a cloud machine has no device's sign-in to call its
