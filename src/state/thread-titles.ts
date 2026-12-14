@@ -1,7 +1,9 @@
+import { useMemo } from "react"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { prefsStore, setPref } from "@/state/prefs"
+import { listedThreadTitles, railAcpStore, useRailAcp } from "@/state/acp-state"
+import { prefsStore, setPref, usePrefs } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
 import type { ThreadRef } from "@/lib/types"
 
@@ -17,11 +19,40 @@ export interface ThreadTitlesState {
 }
 
 export const threadTitlesStore = createStore<ThreadTitlesState>({ byThread: {} })
-export const useThreadTitles = createHook(threadTitlesStore)
+const useThreadTitles = createHook(threadTitlesStore)
 
-/** A Thread's own name now, if it has one. */
-export function threadTitle(thread: string | undefined): string | undefined {
-  return thread ? threadTitlesStore.get().byThread[thread]?.title : undefined
+/** Another device publishes the name it shows, including its generated name. A local path rename
+ * predates the Thread store and can replace a generated title until imported, never a subsequent rename. */
+function resolveTitle(local: ThreadTitle | undefined, listed: string | undefined, override: string | undefined): string | undefined {
+  return listed ?? (local && local.source !== "auto" ? local.title : override ?? local?.title)
+}
+
+export function threadTitle(thread: string | undefined, path?: string): string | undefined {
+  return resolveTitle(
+    thread ? threadTitlesStore.get().byThread[thread] : undefined,
+    thread ? listedThreadTitles(railAcpStore.get()).get(thread) : undefined,
+    path ? prefsStore.get().titleOverrides[path] : undefined,
+  )
+}
+
+/** A single row follows only its own name. */
+export function useThreadTitle(thread: string | undefined, path?: string): string | undefined {
+  const local = useThreadTitles((state) => thread ? state.byThread[thread] : undefined)
+  const listed = useRailAcp((state) => thread ? listedThreadTitles(state).get(thread) : undefined)
+  const override = usePrefs((prefs) => path ? prefs.titleOverrides[path] : undefined)
+  return resolveTitle(local, listed, override)
+}
+
+/** Lists that search names read the three indexes once for the whole list. */
+export function useThreadTitleLookup() {
+  const local = useThreadTitles((state) => state.byThread)
+  const listed = useRailAcp(listedThreadTitles)
+  const overrides = usePrefs((prefs) => prefs.titleOverrides)
+  return useMemo(() => (thread: string | undefined, path?: string) => resolveTitle(
+    thread ? local[thread] : undefined,
+    thread ? listed.get(thread) : undefined,
+    path ? overrides[path] : undefined,
+  ), [local, listed, overrides])
 }
 
 /** Changes told while the whole set is loading, applied over it once it arrives. */
@@ -52,20 +83,22 @@ export function applyThreadTitles(entries: readonly ThreadTitleEntry[]): void {
 
 export async function loadThreadTitles(): Promise<void> {
   if (!hasBridge()) return
-  told = []
+  // A reconnect can start another read before the boot read returns. Only the latest can replace the list.
+  const late: ThreadTitleEntry[] = []
+  told = late
   try {
     const all = await getMako().threadTitles()
-    const late = told
+    if (told !== late) return
     threadTitlesStore.set({ byThread: merge(merge({}, all), late) })
   } finally {
-    told = null
+    if (told === late) told = null
   }
 }
 
 /**
  * The person's name for a row. A Thread's name lives in the Thread store
- * and names the whole Thread, so every window and host shows it and its
- * Sessions' tabs keep their own titles; an empty name drops it. A row the
+ * and names the whole Thread, including a lone tab. Multiple Sessions
+ * keep their own tab titles. An empty name drops the rename. A row the
  * store doesn't place is one conversation and keeps the window's own
  * rename, as before the store kept names.
  */
@@ -100,7 +133,7 @@ const offered = new Set<string>()
 /**
  * A window's renames from before the Thread store kept names are the
  * person's: the store learns them, so every window and host shows them.
- * The window keeps drawing its own until it is renamed again.
+ * An explicit name already in the store wins over the older window name.
  */
 export function offerWindowRenames(refs: readonly ThreadRef[]): void {
   if (!hasBridge()) return

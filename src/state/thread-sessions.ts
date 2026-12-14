@@ -10,7 +10,6 @@ import { foldRowSession, type FoldRow } from "@/lib/thread-fold"
 import { acp, acpForThread, acpStore, activeAcp, useAcp, type AcpState, type StartFirst } from "@/state/acp"
 import { sameAcpPresence, selectAcpPresence, type AcpPresence } from "@/state/acp-presence"
 import { currentDescriptor, sayUnavailable } from "@/state/new-thread-start"
-import { prefsStore } from "@/state/prefs"
 import { apexesStore, useApexes } from "@/state/apexes"
 import { shallowEqual } from "@/state/store"
 import { tabsStore } from "@/state/tabs"
@@ -32,7 +31,7 @@ import type { ThreadsState } from "@/state/thread-state"
 import { threadStatus } from "@/state/thread-status"
 import { threadsStore } from "@/state/thread-store"
 import { threads, useThreads } from "@/state/threads"
-import { threadTitle } from "@/state/thread-titles"
+import { threadTitle, useThreadTitle } from "@/state/thread-titles"
 import { followCheckouts } from "@/state/checkout-heads"
 import { useWorktrees, workingFolder, worktreesStore, type WorktreePlaces } from "@/state/worktrees"
 import { openConversation, windowRoutesStore } from "@/state/window-routes"
@@ -76,18 +75,17 @@ export interface OnScreen {
 }
 
 /** The same choice `ConversationSurface` makes between the viewer and a live panel. */
-function onScreen(view: ViewSlot | null, live: LiveSlot | null, draft: SessionDraft | null, threadOf: Readonly<Record<string, string>>, liveMovedTo: string | undefined, places: WorktreePlaces): OnScreen {
+function onScreen(view: ViewSlot | null, live: LiveSlot | null, draft: SessionDraft | null, threadOf: Readonly<Record<string, string>>, liveMovedTo: string | undefined, places: WorktreePlaces): OnScreen & { path?: string } {
   const viewerShown = view && (!live || view.viewingPath !== live.threadPath || (live.starting && view.viewingPath !== undefined))
   if (viewerShown) {
     const { ref } = view
     const thread = rowThread(ref, threadOf)
-    return { thread, session: ref.sessionId, cwd: workingFolder(places, ref), title: prefsStore.get().titleOverrides[ref.path] ?? threadTitle(thread) ?? ref.title }
+    return { thread, session: ref.sessionId, cwd: workingFolder(places, ref), path: ref.path, title: ref.title }
   }
   if (live) {
     const thread = rowThread(live, threadOf)
-    const title = (live.threadPath ? prefsStore.get().titleOverrides[live.threadPath] : undefined) ?? threadTitle(thread) ?? live.title
     const cwd = liveMovedTo ? workingFolder(places, { cwd: live.cwd, currentCwd: liveMovedTo }) : live.cwd
-    return { thread, session: live.sessionId, cwd, title }
+    return { thread, session: live.sessionId, cwd, path: live.threadPath, title: live.title }
   }
   if (draft) return { thread: draft.thread, draft, cwd: draft.cwd, title: draft.title }
   return {}
@@ -101,7 +99,8 @@ function movedTo(state: ThreadsState, live: LiveSlot | null): string | undefined
 export function currentOnScreen(): OnScreen {
   const groups = threadGroupsStore.get()
   const live = liveSlot(acpStore.get())
-  return onScreen(viewSlot(threadsStore.get()), live, openSessionDraft(groups), groups.threadOf, movedTo(threadsStore.get(), live), worktreesStore.get())
+  const { path, ...shown } = onScreen(viewSlot(threadsStore.get()), live, openSessionDraft(groups), groups.threadOf, movedTo(threadsStore.get(), live), worktreesStore.get())
+  return withName(shown, threadTitle(shown.thread, path))
 }
 
 export function useOnScreen(): OnScreen {
@@ -116,7 +115,12 @@ export function useOnScreen(): OnScreen {
   useEffect(() => {
     if (moved) followCheckouts([moved])
   }, [moved])
-  return onScreen(view, live, draft, threadOf, liveMovedTo, places)
+  const { path, ...shown } = onScreen(view, live, draft, threadOf, liveMovedTo, places)
+  return withName(shown, useThreadTitle(shown.thread, path))
+}
+
+function withName(shown: OnScreen, title: string | undefined): OnScreen {
+  return title && !shown.draft ? { ...shown, title } : shown
 }
 
 /** One tab of a Thread's strip: a Session, or the Thread's new tab. */
@@ -286,9 +290,8 @@ export function onScreenTab(here: OnScreen): string | undefined {
 }
 
 /**
- * A Session tab's own name, as its agent gave it. A Thread's name, and a
- * window's renames from before the Thread store kept them (kept by the
- * first Session's path), name the Thread in the rail, never one of its tabs.
+ * Each Session keeps its own name when several tabs share a Thread.
+ * A lone tab uses the Thread's name in the strip (see stripTabTitle).
  */
 export function sessionTabTitle(tab: SessionTab): string {
   if (tab.kind === "draft") return draftWords(threadIsApex(tab.draft.thread)).tab

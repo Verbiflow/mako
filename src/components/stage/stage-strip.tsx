@@ -13,7 +13,6 @@ import { AppControl } from "@/components/stage/app-control"
 import { onScreenTab, useOnScreen, useThreadTabs, type OnScreen } from "@/state/thread-sessions"
 import { closeWorkbenchPane } from "@/state/session-panes"
 import { activeAcp, useAcp } from "@/state/acp"
-import { usePrefs } from "@/state/prefs"
 import { useSession } from "@/state/session"
 import { useWorktrees, workingFolder } from "@/state/worktrees"
 import { useThreads } from "@/state/threads"
@@ -39,10 +38,6 @@ export function StageStrip({
   const liveTitle = useAcp((state) => activeAcp(state)?.title)
   const liveThreadPath = useAcp((state) => activeAcp(state)?.threadPath)
   const nativeTitle = useSession((state) => state.meta?.sessionName)
-  const renamed = usePrefs((prefs) => {
-    const path = viewing?.path ?? liveThreadPath
-    return path ? prefs.titleOverrides[path] : undefined
-  })
   const active = useOnScreen()
   const bound = pane?.session
   // A Fin opened from its Apex's strip keeps that strip: the Apex's Sessions, none of them selected, and its tab.
@@ -73,11 +68,9 @@ export function StageStrip({
     viewing && (!liveHarness || viewing.path !== liveThreadPath)
   )
   const agentHarness = viewingOwnsAgent ? viewing?.harness : liveHarness
-  // A row the Thread store doesn't place is one conversation, so a rename
-  // in the rail names it here too. A Thread's name stays in the rail: the
-  // tab names the Session, as its agent titled it.
+  // Before the Session is placed in the strip, show the same name as its row.
   const agentTitle =
-    (here.thread ? undefined : renamed) ??
+    here.title ??
     (viewingOwnsAgent ? viewing?.title : liveTitle) ??
     nativeTitle ??
     "New thread"

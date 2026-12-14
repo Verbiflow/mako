@@ -51,6 +51,22 @@ try {
   const candidate = { seconds: 600, rows: 2_000, reportCalls: idle.stats().calls, wholeReads: idle.stats().reads, frames: idle.sent.length }
   idle.publisher.close()
 
+  // Naming a Thread leaves the native Session untouched. The other computer still gets a change.
+  const names = fixture()
+  const native = { ...row(0), title: "Native label" }
+  names.setRows([{ ...native, threadTitle: "First prompt prefix" }])
+  names.publisher.linked(names.current); tick(0)
+  assert.equal(names.sent[0]?.listed[0]?.threadTitle, "First prompt prefix")
+  names.setRows([{ ...native, threadTitle: "Payment retry policy" }])
+  names.publisher.own({ type: "thread-titles", titles: [{ thread: native.thread, title: "Payment retry policy", source: "user" }] })
+  tick(0)
+  assert.deepEqual(names.sent[1]?.listed.map((each) => [each.title, each.threadTitle]), [["Native label", "Payment retry policy"]])
+  names.setRows([native])
+  names.publisher.own({ type: "thread-titles", titles: [{ thread: native.thread, title: null }] })
+  tick(0)
+  assert.equal(names.sent[2]?.listed[0]?.threadTitle, "Native label")
+  names.publisher.close()
+
   const paced = fixture()
   paced.publisher.linked(paced.current); tick(0)
   tick(100); paced.setRows([{ ...row(0), state: "working" }]); paced.publisher.changed()

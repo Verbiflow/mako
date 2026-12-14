@@ -1,12 +1,11 @@
 import { useEffect } from "react"
 import type { ThreadOrigin } from "@mako/host/contracts/thread-origins"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { useAcp } from "@/state/acp"
+import { useRailAcp } from "@/state/acp-state"
 import { selectAcpPresence } from "@/state/acp-presence"
-import { prefsStore } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
-import { useThreadTitles } from "@/state/thread-titles"
+import { useThreadTitle } from "@/state/thread-titles"
 import { useThreads } from "@/state/threads"
 
 /**
@@ -53,10 +52,10 @@ export function useKnownThreadOrigin(thread: string | undefined): ThreadOrigin |
  * the conversation it is. Undefined when this window lists nothing of it.
  */
 export function useThreadName(thread: string | undefined): string | undefined {
-  const named = useThreadTitles((state) => (thread ? state.byThread[thread]?.title : undefined))
   const threadOf = useThreadGroups((state) => state.threadOf)
-  const ref = useThreads((state) => (thread && !named ? state.threads.find((row) => rowThread(row, threadOf) === thread) : undefined))
-  const live = useAcp((state) => (thread && !named && !ref ? selectAcpPresence(state).find((row) => rowThread(row, threadOf) === thread)?.title : undefined))
+  const ref = useThreads((state) => (thread ? state.threads.find((row) => rowThread(row, threadOf) === thread) : undefined))
+  const named = useThreadTitle(thread, ref?.path)
+  const live = useRailAcp((state) => (thread && !named && !ref ? selectAcpPresence(state).find((row) => rowThread(row, threadOf) === thread)?.title : undefined))
   if (!thread) return undefined
-  return named ?? (ref ? (prefsStore.get().titleOverrides[ref.path] ?? ref.title) : live)
+  return named ?? ref?.title ?? live
 }

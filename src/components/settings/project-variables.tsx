@@ -16,7 +16,7 @@ import {
   useProjectVariables,
   writeProjectVariable,
 } from "@/state/project-variables"
-import { useThreadTitles } from "@/state/thread-titles"
+import { useThreadTitle } from "@/state/thread-titles"
 import { localWords } from "@mako/protocol/computer-words"
 
 const SCOPE_WORDS = { project: "This project", personal: "Just me, every project", thread: "One Thread" } satisfies Record<VariableScope, string>
@@ -115,10 +115,10 @@ function Quiet({ said, failed, problem }: { said?: { words: string; at: number }
 
 function VariableRow({ root, row, busy }: { root: string; row: ProjectVariableRow; busy: string | undefined }) {
   const [mode, setMode] = useState<"view" | "replace" | "delete">("view")
-  const titles = useThreadTitles((state) => state.byThread)
+  const title = useThreadTitle(row.thread)
   const key = `${row.scope}:${row.name}`
   const working = busy === `write:${key}` || busy === `remove:${key}`
-  const where = row.scope === "thread" ? (row.thread ? titles[row.thread]?.title ?? "a Thread" : "a Thread") : undefined
+  const where = row.scope === "thread" ? title ?? "a Thread" : undefined
   return (
     <ListCardRow className={cn("py-2.5", row.overridden && "opacity-60")} data-variable={row.name} data-variable-scope={row.scope}>
       <div className="flex items-center gap-3">

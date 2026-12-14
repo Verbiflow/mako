@@ -337,6 +337,21 @@ export function activeLiveAcp(state: AcpState): LiveAcpConversation | null {
   return active?.kind === "live" ? active : null
 }
 
+// The account names Threads independently of their Sessions. A catalog row, a copy and an open tab can
+// represent the same Thread. Index those names once and keep the index across unrelated conversation changes.
+const listedNames = new WeakMap<Conversations, ReadonlyMap<string, string>>()
+
+export function listedThreadTitles(state: AcpState): ReadonlyMap<string, string> {
+  const held = listedNames.get(state.conversations)
+  if (held) return held
+  const names = new Map<string, string>()
+  for (const row of Object.values(state.conversations)) {
+    if (row.threadId && row.threadTitle) names.set(row.threadId, row.threadTitle)
+  }
+  listedNames.set(state.conversations, names)
+  return names
+}
+
 const threadIndexes = new WeakMap<Conversations, Map<string, Set<string>>>()
 
 function lookupKeys(conversation: AcpConversation): string[] {
@@ -481,7 +496,7 @@ function saysTheSame(before: AcpConversation | undefined, after: AcpConversation
 }
 
 derived.push(
-  { carry: () => {}, drop: (conversations) => threadIndexes.delete(conversations) },
+  { carry: () => {}, drop: (conversations) => { threadIndexes.delete(conversations); listedNames.delete(conversations) } },
   { carry: () => {}, drop: (conversations) => { finByThread.delete(conversations); byThread.delete(conversations); listedByThread.delete(conversations) } }
 )
 
@@ -772,6 +787,8 @@ export function replaceAcpConversation(
   const moved = !previous || railFactsMoved(previous, next) || overtakes(before, key, previous, next, oldKeys)
   const conversations = { ...before, [key]: next }
   carryThreadIndex(before, conversations, key, oldKeys, newKeys)
+  if (previous?.threadTitle === next.threadTitle && (!next.threadTitle || previous?.threadId === next.threadId))
+    carried(listedNames, before, conversations)
   if (saysTheSame(previous, next)) carrySayings(before, conversations)
   if (!moved) {
     for (const entry of derived) entry.carry(before, conversations)

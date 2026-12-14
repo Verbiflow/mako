@@ -1,5 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { Action, Blank, IconAction, Keys } from "@/components/ui/kit"
+import { useThreadTitle } from "@/state/thread-titles"
+import { refsByPath, useThreads } from "@/state/thread-store"
 import { search, useSearch } from "@/state/search"
 import { viewer } from "@/state/viewer"
 import { actions } from "@/state/session"
@@ -373,10 +375,12 @@ const FileHeader = memo(function FileHeader({ file }: { file: FileMatches }) {
 })
 
 const ThreadHeader = memo(function ThreadHeader({ thread }: { thread: ThreadMatches }) {
+  const id = useThreads((state) => refsByPath(state.threads).get(thread.path)?.threadId)
+  const title = useThreadTitle(id, thread.path)
   return (
     <div className="flex h-full items-center gap-1.5 px-1.5">
       <MessagesSquareIcon className="size-3 shrink-0 text-faint" />
-      <span className="truncate text-ui font-medium text-foreground/90">{thread.title}</span>
+      <span className="truncate text-ui font-medium text-foreground/90">{title ?? thread.title}</span>
       <span className="min-w-0 flex-1 truncate text-label text-faint">
         {workspaceName(thread.cwd)}
       </span>
