@@ -1,6 +1,12 @@
+import { isDeepStrictEqual } from "node:util"
+import { GrantSchema, callDigest, type Grant, type CarriedAuth } from "@mako/protocol/device-trust"
+import { hostClient } from "../base/host-client.js"
+import { windowsPath, pathInside, plainPath } from "../contracts/worktree-paths.js"
+import type { MoveFiles, TransferCapacity } from "../control/index.js"
+import { TransferScope, temporaryMove, moveAccount, moveProject } from "./move-bytes.js"
 import { existsSync } from "node:fs"
 import { mkdir, readdir, readFile } from "node:fs/promises"
-import { basename, isAbsolute, join, relative } from "node:path"
+import { join, win32, posix } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -10,7 +16,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { fromHostOperation } from "../contracts/host-operations.js"
 import type { JsonValue } from "../contracts/json.js"
-import { HandoffSchema, MoveIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type SessionExecution } from "../contracts/thread-execution.js"
+import { sameOwner, HandoffSchema, MoveIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type SessionExecution } from "../contracts/thread-execution.js"
 import type { Actor, SessionId, ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout } from "../contracts/thread-worktrees.js"
 import { reattachWorktree } from "../workspaces/index.js"
@@ -40,11 +46,14 @@ import { arriveMove, FollowingFinSchema, MoveArrivalInputSchema, readyForMove, s
  */
 
 /** The hand-over as this device keeps it: the device's request, and how far it ran. */
+const MoveCommand = z.lazy(() => z.record(z.string(), z.json()))
+
 const HandOverSchema = z.lazy(() => z.object({
   request: MoveHandOverRequestSchema,
   phase: z.enum(["arriving", "running", "done", "refused", "failed"]),
   /** The operations run so far, by id. */
   done: z.array(z.string()).default([]),
+  pending: z.string().optional(),
   lastError: z.string().optional(),
   since: z.number(),
 }))
@@ -53,6 +62,9 @@ const HandOverSchema = z.lazy(() => z.object({
 const ArrivalRecordSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
   from: z.uuid(),
+  transfer: TransferScope.optional(),
+  grant: GrantSchema.optional(),
+  staged: z.literal(true).optional(),
   thread: z.uuid(),
   following: FollowingFinSchema.optional(),
   /** The device's folder for the Thread, which every call names: its project folder, for a project of several repositories. */
@@ -93,6 +105,13 @@ const ANSWER_LOOK_MS = 200
 const OPERATION_TRIES = 4
 
 export type DeviceArrivalsDeps = {
+  files?: {
+    recordsRoot: string
+    capacity?: TransferCapacity
+    account(): { accountId?(): string | undefined; gateway(): URL | undefined; deviceId(): Promise<string | undefined> } | undefined
+    authorize(from: string, thread: string, digest: string, proof?: CarriedAuth): Promise<Grant | undefined>
+    allowed(grant?: Grant): Promise<boolean>
+  }
   /** Loaded during preparation, checked again in the claim, including after restart. */
   finAccess?: { load(): Promise<void>; allowed(): boolean }
   /** Where each move's record is kept: `<data root>/moves/devices`. */
@@ -112,7 +131,7 @@ export type DeviceArrivalsDeps = {
    * What an arrival here needs (`MoveArrivalDeps`), for a move from `from`: its records read from that device's
    * originals, its folder the Thread's worktree here, its store's claim this one's (`take`).
    */
-  arrival(input: { from: string; folder: string; take: MoveArrivalDeps["take"] }): Promise<MoveArrivalDeps>
+  arrival(input: { local?: ReturnType<typeof temporaryMove>; from: string; folder: string; take: MoveArrivalDeps["take"] }): Promise<MoveArrivalDeps>
   /** This device's checkout of a repository (`PlacedCheckouts.find`): one it has, else a clone. */
   checkout(remote: string): Promise<{ folder: string } | { refused: string }>
   /**
@@ -140,6 +159,7 @@ type ArrivalStore = NonNullable<ReturnType<DeviceArrivalsDeps["threads"]>>
 
 export class DeviceArrivals {
   readonly #deps: DeviceArrivalsDeps
+  readonly #files = new Map<string, MoveFiles>()
   /** Hand-overs running in this host, by move. */
   readonly #running = new Map<string, Promise<void>>()
   /** One change to a move's record at a time. */
@@ -147,6 +167,56 @@ export class DeviceArrivals {
 
   constructor(deps: DeviceArrivalsDeps) {
     this.#deps = deps
+  }
+
+  #local(record: ArrivalRecord) {
+    if (!record.transfer) return
+    if (!this.#deps.files) throw new Error("This device cannot receive move files.")
+    return temporaryMove(this.#deps.files.recordsRoot, record.move, record.thread, record.transfer)
+  }
+
+  async #identity(scope: TransferScope, sender: string, internal = false) {
+    const account = this.#deps.files?.account()
+    if (!account || scope.sender !== sender || sender === scope.receiver ||
+        (!internal && hostClient() !== "gateway:desktop:" + sender) ||
+        await account.deviceId() !== scope.receiver || moveAccount(account) !== scope.account)
+      throw new Error("The move belongs to another device or account.")
+  }
+
+  async #check(record: ArrivalRecord, internal = false) {
+    if (!record.transfer) return
+    await this.#identity(record.transfer, record.from, internal)
+    if (!await this.#deps.files?.allowed(record.grant) || record.refused || this.#store().arrivalAnswer(record.move))
+      throw new Error("Device access changed or this move already ended.")
+    for (const { id, generation } of record.transfer.generations) {
+      const owner = this.#store().execution(id)
+      if (owner && (owner.state !== "elsewhere" || owner.generation > generation || (owner.generation === generation && !sameOwner(owner.owner, record.transfer.source))))
+        throw new Error("The move's Session generation is stale.")
+    }
+  }
+
+  async bytes(input: { move: string; scope: string; command: JsonValue }) {
+    const move = MoveIdSchema.parse(input.move)
+    return this.#change(move, async () => {
+      const record = await this.#read(move)
+      if (!record?.transfer || record.handOver) throw new Error("This device isn't accepting files for that move.")
+      await this.#check(record)
+      const local = this.#local(record)
+      if (!local || input.scope !== local.link.id) throw new Error("The files belong to another move.")
+      let files = this.#files.get(move)
+      if (!files) {
+        if (this.#files.size >= 8) throw new Error("Finish a move before starting another.")
+        const { MoveFiles } = await import("../control/index.js")
+        files = new MoveFiles(local.folder, this.#deps.files?.capacity)
+        this.#files.set(move, files)
+      }
+      return files.run(MoveCommand.parse(input.command), () => this.#check(record))
+    })
+  }
+
+  async #clear(record: ArrivalRecord) {
+    this.#files.delete(record.move)
+    await this.#local(record)?.clear().catch(() => hostWarn("moves", "temporary move cleanup failed", { move: record.move }))
   }
 
   /** Whether this device got ready for `move`: its stage is this device's to answer. */
@@ -158,6 +228,17 @@ export class DeviceArrivals {
   async ready(input: MoveReadyInput): Promise<{ folder: string; carry?: true; promptActor: true; promptHold: true; account: true; owner: ExecutionOwner; following?: true }> {
     const from = input.from
     if (!from) throw new Error("A move to a device names the device it comes from.")
+    let grant: Grant | undefined
+    if (from.transfer) {
+      await this.#identity(from.transfer, from.device)
+      if (from.transfer.project !== moveProject(input.folder, from.repository.url, from.project?.folder, input.repositories ?? []))
+        throw new Error("The project changed before this move.")
+      const files = this.#deps.files
+      if (!files) throw new Error("This device cannot receive move files.")
+      const local = temporaryMove(files.recordsRoot, from.move, from.thread, from.transfer)
+      grant = await files.authorize(from.device, from.thread, await callDigest(local.link.id), from.proof)
+      if (!await files.allowed(grant)) throw new Error("Device access changed before this move.")
+    }
     if (from.following) {
       await this.#deps.finAccess?.load()
       if (!this.#deps.finAccess?.allowed()) throw new Error("This device is not accepting Fin worktrees. Choose another device.")
@@ -174,9 +255,10 @@ export class DeviceArrivals {
     }
     if (input.repositories?.length && !from.project) throw new Error("A move of several repositories names its project folder, and this one didn't: update Mako on the device it comes from.")
     const known = await this.#read(from.move)
-    if (known && (known.thread !== from.thread || known.from !== from.device || known.following?.op !== from.following?.op || known.following?.parent !== from.following?.parent || known.following?.groupMove !== from.following?.groupMove))
+    if (known && (!isDeepStrictEqual(known.transfer, from.transfer) || known.thread !== from.thread || known.from !== from.device || known.following?.op !== from.following?.op || known.following?.parent !== from.following?.parent || known.following?.groupMove !== from.following?.groupMove))
       throw new Error("This move was prepared for another Thread or delegation.")
-    const record: ArrivalRecord = known ?? { ...await this.#prepare(from, input, threads), following: from.following }
+    const record: ArrivalRecord = known ?? { ...await this.#prepare(from, input, threads), following: from.following, transfer: from.transfer, grant }
+    await this.#check(record)
     if (!known) await this.#write(record)
     if (record.here !== record.asked) {
       for (const harness of input.harnesses ?? []) {
@@ -192,10 +274,22 @@ export class DeviceArrivals {
   }
 
   /** Step 2: what went ahead laid over the Thread's worktree here. */
-  async stage(input: MoveStageInput): Promise<MoveStage> {
+  stage(input: MoveStageInput): Promise<MoveStage> {
+    return this.#change(input.move, () => this.#stage(input))
+  }
+
+  async #stage(input: MoveStageInput): Promise<MoveStage> {
     const record = await this.#read(input.move)
     if (!record) throw new Error("This device didn't get ready for that move.")
-    return stageMove(await this.#arrivalDeps(record), { ...input, folder: mapFolder(record, input.folder) })
+    await this.#check(record)
+    if (record.transfer && (record.handOver || !isDeepStrictEqual(input.sessions.map(({ harness, nativeId }) => ({ harness, nativeId })), record.transfer.sessions.map(({ harness, nativeId }) => ({ harness, nativeId })))))
+      throw new Error("The Sessions changed before staging.")
+    const result = await stageMove(await this.#arrivalDeps(record), { ...input, folder: mapFolder(record, input.folder) })
+    if (record.transfer && (result.staged.length !== input.sessions.length || input.sessions.some(session => !session.holdings || !Object.keys(session.holdings).length)))
+      throw new Error("The receiving device is missing required Session records.")
+    await this.#check(record)
+    if (record.transfer) await this.#write({ ...record, staged: true })
+    return result
   }
 
   /**
@@ -206,6 +300,17 @@ export class DeviceArrivals {
     return this.#change(input.move, async () => {
       const record = await this.#read(input.move)
       if (!record || record.from !== input.from) throw new Error("This device didn't get ready for that move.")
+      if (record.transfer) {
+        await this.#identity(record.transfer, input.from)
+        if (!record.handOver && !record.refused) await this.#check(record)
+        this.#operations(record, input.request)
+        const handoff = handoffOf(input.request)
+        const { generations, source } = record.transfer
+        if (!record.staged || handoff.move !== record.move || handoff.thread.id !== record.thread || !sameOwner(handoff.target, this.#store().self) ||
+            !sameOwner(handoff.source, source) || handoff.sessions.length !== generations.length ||
+            generations.some(({ id, generation }) => !handoff.sessions.some(session => session.id === id && session.generation === generation + 1)))
+          throw new Error("The handoff doesn't match the prepared move.")
+      }
       if (record.refused !== undefined) return stateOf(record, { request: input.request, phase: "refused", done: [], lastError: record.refused, since: this.#now() })
       if (!record.handOver) {
         record.handOver = { request: input.request, phase: "arriving", done: [], since: this.#now() }
@@ -219,6 +324,8 @@ export class DeviceArrivals {
   /** Step 4: the store's answer to the move, held open `waitMs` at most; null while it has none. */
   async answer(input: DeviceMoveAnswerInput): Promise<MoveAnswer | null> {
     const move = MoveIdSchema.parse(input.move)
+    const record = await this.#read(move)
+    if (record?.transfer) await this.#identity(record.transfer, record.from)
     const until = this.#now() + (input.waitMs ?? 0)
     for (;;) {
       const answer = await this.#answerOf(move)
@@ -234,6 +341,7 @@ export class DeviceArrivals {
       const threads = this.#store()
       const record = await this.#read(move)
       if (record && record.from !== input.from) throw new Error("That move isn't from this device.")
+      if (record?.transfer) await this.#identity(record.transfer, input.from)
       const known = await this.#answerOf(move)
       if (known) return known
       const handoff = input.handoff ?? (record?.handOver && handoffOf(record.handOver.request))
@@ -241,6 +349,7 @@ export class DeviceArrivals {
       if (record) {
         record.refused = input.reason
         await this.#write(record)
+        if (!this.#running.has(move)) await this.#clear(record)
       }
       hostLog("moves", "a move from another device was refused before it was claimed", { move, from: input.from })
       return (await this.#answerOf(move)) ?? { kind: "refused", move, at: this.#now(), reason: input.reason }
@@ -274,7 +383,7 @@ export class DeviceArrivals {
     const repoRoot = found.folder
     // The checkpoint builds on the remote's commits as the device last saw them: fetched, so they're here.
     await this.#fetch(repoRoot, "a repository couldn't be fetched for an arriving Thread")
-    const here = this.#deps.arrivalFolder(repoRoot, basename(asked))
+    const here = this.#deps.arrivalFolder(repoRoot, sourceName(asked))
     await reattachWorktree(this.#deps.git, repoRoot, here, undefined)
     return { ...base, here, repoRoot }
   }
@@ -287,8 +396,8 @@ export class DeviceArrivals {
   async #prepareProject(from: NonNullable<MoveReadyInput["from"]>, { folder: project, name }: { folder: string; name: string }, input: MoveReadyInput, threads: ArrivalStore): Promise<ArrivalRecord> {
     const base = { move: MoveIdSchema.parse(from.move), from: from.device, thread: from.thread, asked: project }
     const members = [{ path: input.folder, remote: from.repository.url }, ...(input.repositories ?? []).map((repository) => ({ path: repository.path, remote: repository.url }))].map((member) => {
-      const inside = relative(project, member.path)
-      if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new Error(`${member.path} isn't inside the Thread's project folder, ${project}.`)
+      const inside = mappedPath(project, member.path)
+      if (!inside) throw new Error(`${member.path} isn't inside the Thread's project folder, ${project}.`)
       return { path: inside, remote: member.remote }
     })
     const first = members[0]!.path
@@ -301,7 +410,7 @@ export class DeviceArrivals {
     }
     const found = await this.#deps.projectCheckout(name, members)
     if ("refused" in found) throw new Error(`${await this.#deps.name()} couldn't clone ${name}'s repositories: ${found.refused}`)
-    const here = this.#deps.arrivalFolder(found.folder, basename(project))
+    const here = this.#deps.arrivalFolder(found.folder, sourceName(project))
     const made = []
     for (const member of members) {
       const repoRoot = join(found.folder, member.path)
@@ -319,13 +428,16 @@ export class DeviceArrivals {
   async #arrivalDeps(record: ArrivalRecord): Promise<MoveArrivalDeps> {
     const threads = this.#store()
     if (record.following) await this.#deps.finAccess?.load()
+    const local = this.#local(record)
     const deps = await this.#deps.arrival({
+      local,
       from: record.from,
       folder: workspaceOf(record),
       take: async (handoff, adopt) => {
         if (record.thread !== handoff.thread.id) throw new Error("This handoff names another Thread.")
         const attach = await this.#prepareWorktree(record, handoff.thread.id, threads)
         if (record.following && !this.#deps.finAccess?.allowed()) throw new Error("Device access changed before the Fin arrived.")
+        await this.#check(record, true)
         threads.claim({
           ...record.following && { following: { ...record.following, from: record.from } },
           operationId: namedUuid(`mako device move\0${handoff.move}\0claim`), handoff, actor: threads.person(),
@@ -344,7 +456,17 @@ export class DeviceArrivals {
         throw new Error("The Fin needs a newer harness to resume its native Session on this device.")
       return records
     }
-    return { ...deps, receive, here: (path) => mapFolder(record, path) }
+    const checkCarry: MoveArrivalDeps["checkCarry"] = carry => {
+      const expected = record.project?.members.map(member => member.path) ?? [record.here]
+      if (carry.outside.length || carry.gone.length || carry.folder !== record.asked ||
+          !isDeepStrictEqual(carry.repositories.map(repo => mapFolder(record, repo.path)), expected))
+        throw new Error("The move doesn't contain exactly the prepared project.")
+    }
+    return { ...deps, receive, ...local && { bundle: local.bundle, checkCarry, checkDestination: local.checkDestination, records: () => local.link }, here: path => {
+      const mapped = mapFolder(record, path)
+      if (mapped !== record.here && !record.project?.members.some(member => member.path === mapped)) throw new Error("Repository outside the prepared checkout.")
+      return mapped
+    } }
   }
 
   /** Runs the move's hand-over, once at a time in this host. */
@@ -352,10 +474,30 @@ export class DeviceArrivals {
     const running = this.#running.get(move)
     if (running) return running
     const work = this.#carry(move)
+      .finally(async () => {
+        this.#running.delete(move)
+        const record = await this.#read(move)
+        if (record?.transfer && this.#store().arrivalAnswer(record.move)) await this.#clear(record)
+      })
       .catch((error: Error) => hostWarn("moves", "a hand-over from another device stopped", { move, error: error.message }))
-      .finally(() => this.#running.delete(move))
     this.#running.set(move, work)
     return work
+  }
+
+  #operations(record: ArrivalRecord, request: MoveHandOverRequest) {
+    const calls = request.operations.map((text) => {
+      const operation = decodeOperation(text)
+      if (record.transfer && (operation.target.kind !== "runtime" || operation.target.runtimeId !== "d-" + record.transfer.receiver ||
+          operation.actor.kind !== "client" || operation.actor.client !== "desktop" || operation.actor.deviceId !== record.from))
+        throw new Error("This operation belongs to another device.")
+      if (!MOVE_HANDOVER_OPS.includes(operation.op)) throw new Error(`A hand-over carries no ${operation.op}.`)
+      const call = fromHostOperation(operation)
+      if (call.kind !== "call") throw new Error(call.problem.detail ?? call.problem.title)
+      return { id: operation.id, op: operation.op, channel: call.channel, args: call.args }
+    })
+    const [arrival] = calls
+    if (!arrival || arrival.op !== MOVE_ARRIVAL_OP) throw new Error("A hand-over begins with its arrival.")
+    return { arrival, rest: calls.slice(1), count: calls.length }
   }
 
   async #carry(move: string): Promise<void> {
@@ -363,15 +505,7 @@ export class DeviceArrivals {
     const handOver = record?.handOver
     if (!record || !handOver || (handOver.phase !== "arriving" && handOver.phase !== "running")) return
     const threads = this.#store()
-    const calls = handOver.request.operations.map((text) => {
-      const operation = decodeOperation(text)
-      if (!MOVE_HANDOVER_OPS.includes(operation.op)) throw new Error(`A hand-over carries no ${operation.op}.`)
-      const call = fromHostOperation(operation)
-      if (call.kind !== "call") throw new Error(call.problem.detail ?? call.problem.title)
-      return { id: operation.id, op: operation.op, channel: call.channel, args: call.args }
-    })
-    const [arrival, ...rest] = calls
-    if (!arrival || arrival.op !== MOVE_ARRIVAL_OP) throw new Error("A hand-over begins with its arrival.")
+    const { arrival, rest, count } = this.#operations(record, handOver.request)
     const handoff = handoffOf(handOver.request)
     const conversations = handoff.sessions.flatMap((session) => session.journals)
     const said = async (change: Partial<z.infer<typeof HandOverSchema>>) => {
@@ -391,6 +525,11 @@ export class DeviceArrivals {
         try {
           const input = MoveArrivalInputSchema.parse(arrival.args[0])
           if (input.move !== handoff.move || (input.handoff && input.handoff.move !== handoff.move)) throw new Error("The arrival names another move than its hand-over.")
+          if (record.transfer) {
+            await this.#check(record, true)
+            if (!input.checkpoint || !input.carry || input.others || !isDeepStrictEqual(input.sessions.map(({ harness, nativeId, open }) => ({ harness, nativeId, conversationId: open?.conversationId })), record.transfer.sessions) ||
+                input.sessions.some(session => !session.holdings || !Object.keys(session.holdings).length)) throw new Error("Required move state is missing.")
+          }
           await arriveMove(await this.#arrivalDeps(record), mapArrival(record, { ...input, handoff }))
         } catch (error) {
           const reason = errorMessage({ error }).slice(0, MOVE_REASON_MAX)
@@ -411,7 +550,15 @@ export class DeviceArrivals {
     }
     for (const call of rest) {
       if (handOver.done.includes(call.id)) continue
+      if (record.transfer) {
+        await this.#identity(record.transfer, record.from, true)
+        if (!await this.#deps.files?.allowed(record.grant)) return said({ phase: "failed", lastError: "Device access changed before starting the Session." })
+      }
       const args = call.channel === "mako:live-start" ? mapStart(record, call.args) : call.args
+      if (record.transfer) {
+        if (handOver.pending) return said({ phase: "failed", lastError: "The previous operation has no confirmed result. Check the Thread before continuing." })
+        await said({ pending: call.id })
+      }
       let tried = 0
       for (;;) {
         if (!current()) return superseded()
@@ -420,7 +567,7 @@ export class DeviceArrivals {
           break
         } catch (error) {
           tried += 1
-          if (tried >= OPERATION_TRIES) {
+          if (record.transfer || tried >= OPERATION_TRIES) {
             // Claimed: the Thread is this device's, and the next message starts it again.
             hostWarn("moves", "an operation of a hand-over from another device kept failing", { move, op: call.op, error: errorMessage({ error }) })
             return said({ phase: "failed", lastError: errorMessage({ error }) })
@@ -428,10 +575,10 @@ export class DeviceArrivals {
           await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** tried))
         }
       }
-      await said({ done: [...handOver.done, call.id] })
+      await said({ done: [...handOver.done, call.id], pending: undefined })
     }
     await said({ phase: "done" })
-    hostLog("moves", "a Thread from another device runs here now", { move, from: record.from, operations: calls.length })
+    hostLog("moves", "a Thread from another device runs here now", { move, from: record.from, operations: count })
   }
 
   /**
@@ -488,7 +635,9 @@ export class DeviceArrivals {
     const before = this.#writing.get(move) ?? Promise.resolve()
     const next = before.catch(() => undefined).then(work)
     this.#writing.set(move, next)
-    return next
+    return next.finally(() => {
+      if (this.#writing.get(move) === next) this.#writing.delete(move)
+    })
   }
 
   async #read(move: string): Promise<ArrivalRecord | undefined> {
@@ -518,9 +667,22 @@ function workspaceOf(record: ArrivalRecord): string {
 }
 
 /** A folder a call names, as this device has it: its worktree for the device's folder, and the same below it. */
-function mapFolder(record: Pick<ArrivalRecord, "asked" | "here">, path: string): string {
-  if (path === record.asked) return record.here
-  return path.startsWith(`${record.asked}/`) ? `${record.here}${path.slice(record.asked.length)}` : path
+function sourceName(path: string) {
+  const name = (windowsPath(path) ? win32 : posix).basename(path)
+  if (!name || name === "." || name === ".." || /[\\/:]/.test(name)) throw new Error("Invalid move folder.")
+  return name
+}
+
+function mappedPath(root: string, path: string) {
+  const source = windowsPath(root) ? win32 : posix
+  if (!pathInside(root, path) || !source.isAbsolute(path)) throw new Error("Path outside the moving checkout.")
+  const parts = source.relative(plainPath(root), plainPath(path)).split(source.sep)
+  if (parts.some(part => part === ".." || /[\\/:]/.test(part))) throw new Error("Invalid checkout path.")
+  return parts.join("/")
+}
+
+export function mapFolder(record: Pick<ArrivalRecord, "asked" | "here">, path: string): string {
+  return join(record.here, mappedPath(record.asked, path))
 }
 
 function mapArrival(record: ArrivalRecord, input: z.infer<typeof MoveArrivalInputSchema>): z.infer<typeof MoveArrivalInputSchema> {

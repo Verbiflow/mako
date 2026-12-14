@@ -247,6 +247,19 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
   }
 }
 
+/** A device can check the whole project before releasing its owner without changing any checkout. */
+export async function checkMoveBundle(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: { replace?: boolean }): Promise<void> {
+  if ((await fileSha256(file)) !== checkpoint.sha256) throw new MoveCheckpointError("mismatch", "The checkpoint's bytes aren't the ones it names.")
+  const verify = () => git.run({ cwd: checkout, args: ["bundle", "verify", "--quiet", file], codes: [0, 1], timeoutMs: TIMEOUT_MS })
+  let verified = await verify()
+  if (verified.code !== 0 && options.replace) {
+    // The cloud's clone may stand on newer commits of the remote than this checkout has seen.
+    await run(git, { cwd: checkout, args: ["fetch", "--quiet", "--no-tags", "origin"] })
+    verified = await verify()
+  }
+  if (verified.code !== 0) throw new MoveCheckpointError("missing-base", `This clone lacks a commit the checkpoint builds on: ${verified.stderr.trim().split("\n").at(-1) ?? "Git refused the bundle"}`)
+}
+
 /**
  * Applies a checkpoint to `checkout`, a clean clone of the same repository: HEAD, the branch, the index and the files
  * become the checkpoint's, then are read back. A bundle whose base the clone lacks (the remote lost a commit the
@@ -258,15 +271,7 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
  * ignore are cleared, as the checkpoint's own are what stands; ignored files (installs, builds) stay.
  */
 export async function applyMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: { replace?: boolean } = {}): Promise<void> {
-  if ((await fileSha256(file)) !== checkpoint.sha256) throw new MoveCheckpointError("mismatch", "The checkpoint's bytes aren't the ones it names.")
-  const verify = () => git.run({ cwd: checkout, args: ["bundle", "verify", "--quiet", file], codes: [0, 1], timeoutMs: TIMEOUT_MS })
-  let verified = await verify()
-  if (verified.code !== 0 && options.replace) {
-    // The cloud's clone may stand on newer commits of the remote than this checkout has seen.
-    await run(git, { cwd: checkout, args: ["fetch", "--quiet", "--no-tags", "origin"] })
-    verified = await verify()
-  }
-  if (verified.code !== 0) throw new MoveCheckpointError("missing-base", `This clone lacks a commit the checkpoint builds on: ${verified.stderr.trim().split("\n").at(-1) ?? "Git refused the bundle"}`)
+  await checkMoveBundle(git, checkout, file, checkpoint, options)
   await run(git, { cwd: checkout, args: ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", file, `refs/mako/*:${ARRIVED}/*`] })
   try {
     const force = options.replace ? ["--force"] : []

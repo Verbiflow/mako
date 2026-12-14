@@ -2242,6 +2242,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     cloud: cloudConversations,
     // Another of the account's devices: its host through the account, and a conversation followed here as its own.
     devices: {
+      recordsRoot: records,
+      sign: async (device, call) => deviceTrust?.trust.callerAuth(device, call),
       call: (device, channel, args) => devicesLink.call({ kind: "device", device: device.id, name: device.name ?? device.id }, channel, deviceCallArgs(args)),
       adopt: (conversation) => cloudConversations.adoptAway(conversation),
     },
@@ -4037,10 +4039,31 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(deviceTrust && { finAccess: { load: async () => { await deviceTrust.access.setting() }, allowed: () => deviceTrust.access.elsewhere() } }),
     git,
     threads: () => threads.store ?? undefined,
-    arrival: async ({ from, folder, take }) => {
+    files: {
+      recordsRoot: records,
+      account: () => late.cloud,
+      authorize: async (from, thread, digest, proof) => {
+        if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) throw new Error("This device isn't accepting moves.")
+        for (const signed of [proof?.auth, proof?.hybrid]) {
+          if (signed && (signed.cert.issuer.kind !== "device" || signed.cert.issuer.device !== from)) throw new Error("The move signature belongs to another device.")
+        }
+        const result = await deviceTrust.trust.check({
+          via: "desktop:" + from, thread, action: "mako:move-bytes", label: "Move this Thread", needs: "files", carried: proof, digest: async () => digest,
+        })
+        if (!result.run || result.refusal === "grant-revoked") throw new Error("This device refused the move. Check device access.")
+        return result.grant
+      },
+      allowed: async grant => {
+        if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) return false
+        if (!grant) return await deviceTrust.access.protection() !== "enforce"
+        await deviceTrust.trust.open()
+        return deviceTrust.trust.operationAllowed(grant)
+      },
+    },
+    arrival: async ({ from, folder, take, local }) => {
       const cloud = late.cloud
       if (!cloud) throw new Error(localWords("This Mac isn't signed in to Mako."))
-      const link = await cloud.deviceOriginals(from)
+      const link = local?.link ?? await cloud.deviceOriginals(from)
       const name = (await cloud.deviceName?.()) ?? "this device"
       return {
         git,

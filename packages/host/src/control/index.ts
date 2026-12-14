@@ -631,3 +631,6 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:computer-driver-update", () => control.updateDriver())
   declareElementPickMethods(methods, control.elementPicks)
 }
+
+export type { Capacity as TransferCapacity } from "./device-transfer-receive.js"
+export { MoveFiles, sendMoveFiles } from "./move-transfer.js"

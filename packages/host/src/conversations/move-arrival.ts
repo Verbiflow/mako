@@ -1,3 +1,5 @@
+import { TransferScope } from "./move-bytes.js"
+import { CarriedAuthSchema } from "@mako/protocol/device-trust"
 import { ThreadParentSchema, type ThreadParent } from "../contracts/agents.js"
 import { stoppingSignal } from "../base/host-stopping.js"
 import { createWriteStream, existsSync } from "node:fs"
@@ -16,14 +18,14 @@ import { MoveCarryRefSchema, MoveCheckpointSchema, type MoveCarry, type MoveCarr
 import { RecordSessionSchema } from "@mako/protocol/records"
 import type { InstalledReading } from "@mako/sessions/record-writers"
 import { compareVersions } from "../contracts/runtime-version.js"
-import { RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
+import { MOVE_RECORD_BASE, RecordHoldingsSchema, describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { HandoffSchema, type Handoff } from "../contracts/thread-execution.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { CloudRepositorySchema } from "../contracts/cloud-threads.js"
-import { applyMoveCheckpoint, captureMoveCheckpoint, openCarry, placeOutside, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
+import { applyMoveCheckpoint, checkMoveBundle, captureMoveCheckpoint, openCarry, placeOutside, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -164,6 +166,9 @@ export type MoveArrivalDeps = {
   refreshMcp?(): Promise<void>
   /** The machine's link to its Thread's records at the gateway, while it has one. */
   records(): RecordsLink | undefined
+  bundle?(hash: string): string
+  checkCarry?(carry: MoveCarry): void
+  checkDestination?(git: Git, folder: string): Promise<void>
   /** The folder this machine's agent made the clone at. */
   workspace(): string | undefined
   /**
@@ -266,10 +271,13 @@ export const MoveReadyInputSchema = z.lazy(() => z.object({
   from: z.object({
     device: z.uuid(), move: z.uuid(), thread: z.uuid(), repository: CloudRepositorySchema,
     following: FollowingFinSchema.optional(),
+    transfer: TransferScope.optional(),
+    proof: CarriedAuthSchema.optional(),
     project: z.object({ folder: z.string().min(1).max(4_096), name: z.string().min(1).max(255) }).strict().optional(),
   }).strict().optional(),
 }).strict())
 export type MoveReadyInput = z.infer<typeof MoveReadyInputSchema>
+export type MoveReadyWire = z.input<typeof MoveReadyInputSchema>
 
 /**
  * Whether this machine can take a Thread at `folder`, asked before the device releases it: once its agent cloned the
@@ -327,7 +335,7 @@ export async function readyForMove(
 function pullAhead(deps: Partial<Pick<MoveArrivalDeps, "records" | "stage" | "ahead">>, folder: string): void {
   const link = deps.records?.()
   const { stage, ahead } = deps
-  if (!link || !stage || !ahead || ahead.has(folder)) return
+  if (!link || link.base === MOVE_RECORD_BASE || !stage || !ahead || ahead.has(folder)) return
   const began = performance.now()
   ahead.set(folder, (async () => {
     const sessions = await remoteSessions(link)
@@ -383,14 +391,16 @@ export const MoveStageInputSchema = z.lazy(() => z.object({
    * a new cloud Thread that brings its folder's changes: its clone takes the checkout before any session starts.
    */
   checkpoint: MoveCheckpointSchema,
-  sessions: z.array(z.object({ harness: z.string().min(1), nativeId: z.string().min(1) })).max(256),
+  carry: MoveCarryRefSchema.optional(),
+  sessions: z.array(z.object({ harness: z.string().min(1), nativeId: z.string().min(1), holdings: RecordHoldingsSchema.optional() })).max(256),
 }).strict())
 export type MoveStageInput = z.infer<typeof MoveStageInputSchema>
 
 export type MoveStage = { checkpointMs: number; recordsMs: number; staged: Array<{ harness: string; nativeId: string; versions: number; bytes: number }> }
 
-/** Reads the move's checkpoint from the cloud into `file`. */
-async function readCheckpoint(link: RecordsLink, sha256: string, file: string): Promise<void> {
+/** Uses an immutable local bundle when available, otherwise downloads to `file`. */
+async function readCheckpoint(deps: Pick<MoveArrivalDeps, "bundle">, link: RecordsLink, sha256: string, file: string): Promise<string> {
+  if (deps.bundle) return deps.bundle(sha256)
   const sent = crypto.randomUUID()
   const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const response = await fetchWith(`${link.base}/checkpoints/${sha256}`, { headers: { authorization: link.authorization, [CORRELATION_HEADER]: sent }, signal: stoppingSignal(AbortSignal.timeout(10 * 60_000)) })
@@ -401,6 +411,7 @@ async function readCheckpoint(link: RecordsLink, sha256: string, file: string): 
     throw new Error(`The move's checkout couldn't be read from the cloud: ${problem?.title ?? "no checkout"} (GET /checkpoints answered ${response.status}, correlation ${correlationId})`)
   }
   await pipeline(Readable.fromWeb(response.body), createWriteStream(file))
+  return file
 }
 
 /** Runs one part of a move on this machine, its failure saying which part and, for a gateway's refusal, which call. */
@@ -432,15 +443,26 @@ export async function stageMove(deps: MoveArrivalDeps, input: MoveStageInput): P
     await mkdir(deps.scratch, { recursive: true })
     const scratch = await mkdtemp(join(deps.scratch, "stage-"))
     try {
-      const file = join(scratch, "checkpoint.bundle")
       await part("Its checkout couldn't be staged", async () => {
-        await readCheckpoint(link, input.checkpoint.sha256, file)
+        if (deps.bundle) {
+          if (!input.carry) throw new Error("A device move requires the whole project.")
+          const { carry } = await openCarry(deps.git, deps.bundle(input.carry.sha256), input.carry, scratch)
+          deps.checkCarry?.(carry)
+          if (carry.repositories[0]?.checkpoint.sha256 !== input.checkpoint.sha256) throw new Error("The project changed before staging.")
+          for (const { path, checkpoint } of carry.repositories) {
+            const here = deps.here?.(path) ?? input.folder
+            await deps.checkDestination?.(deps.git, here)
+            await checkMoveBundle(deps.git, here, deps.bundle(checkpoint.sha256), checkpoint, { replace: true })
+          }
+          return
+        }
+        const file = await readCheckpoint(deps, link, input.checkpoint.sha256, join(scratch, "checkpoint.bundle"))
         await applyMoveCheckpoint(deps.git, input.folder, file, input.checkpoint, { replace: true })
       })
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
-    await writeFile(join(gitDir, `mako-stage-${input.move}.json`), JSON.stringify(StagedMarkSchema.parse({ move: input.move, sha256: input.checkpoint.sha256, at: Date.now() })))
+    if (!deps.bundle) await writeFile(join(gitDir, `mako-stage-${input.move}.json`), JSON.stringify(StagedMarkSchema.parse({ move: input.move, sha256: input.checkpoint.sha256, at: Date.now() })))
     return since()
   }
   const records = async (): Promise<{ ms: number; pulled: StagedRecords[] }> => {
@@ -448,7 +470,7 @@ export async function stageMove(deps: MoveArrivalDeps, input: MoveStageInput): P
     const pulled = await part("Its sessions' records couldn't be staged", () => withFreshLink(() => deps.records() ?? link, (current) => deps.stage(current, input.sessions)))
     return { ms: since(), pulled }
   }
-  const [checkpointMs, staged] = await Promise.all([checkout(), records()])
+  const [checkpointMs, staged] = deps.bundle ? [await checkout(), await records()] : await Promise.all([checkout(), records()])
   const stage: MoveStage = {
     checkpointMs,
     recordsMs: staged.ms,
@@ -532,6 +554,8 @@ export async function openArrivedSessions(
     else if (restored.kind === "forked") throw new Error(`${each.harness} here already held another copy of this session.`)
     else throw new Error(restored.reason)
   }
+  if (link.base === MOVE_RECORD_BASE && input.sessions.some(required => !sessions.some(each => each.nativeId === required.nativeId && each.harness === required.harness && each.path)))
+    throw new Error("A required Session could not be restored. Keep this Thread on its original device.")
   await carrying
   // Filed under the device's Thread and Sessions before any opens: a conversation's journal joins its own Session.
   const { handoff, tree } = input
@@ -570,7 +594,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here">
+export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "bundle" | "checkCarry" | "checkDestination" | "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -616,14 +640,14 @@ export async function applyArrivalCheckout(
     const staged = existsSync(stagedMark) ? StagedMarkSchema.safeParse(JSON.parse(await readFile(stagedMark, "utf8"))).data : undefined
     // Staged ahead and unchanged since: the clone already reads as the checkout, which is proven, not assumed. Else
     // the newest is laid over what was staged (nothing has run here, so nothing of the machine's own is lost).
-    const unchanged = staged?.sha256 === checkpoint.sha256 && await timed("checkpointVerified", () => verifyMoveCheckpoint(deps.git, input.folder, checkpoint).then(() => true, () => false))
+    await deps.checkDestination?.(deps.git, input.folder)
+    const unchanged = !deps.bundle && staged?.sha256 === checkpoint.sha256 && await timed("checkpointVerified", () => verifyMoveCheckpoint(deps.git, input.folder, checkpoint).then(() => true, () => false))
     if (!unchanged) {
       await mkdir(deps.scratch, { recursive: true })
       const scratch = await mkdtemp(join(deps.scratch, "move-"))
       try {
-        const file = join(scratch, "checkpoint.bundle")
-        await timed("checkpointRead", () => readCheckpoint(link, checkpoint.sha256, file))
-        await timed("checkpointApplied", () => applyMoveCheckpoint(deps.git, input.folder, file, checkpoint, { replace: staged !== undefined }))
+        const file = await timed("checkpointRead", () => readCheckpoint(deps, link, checkpoint.sha256, join(scratch, "checkpoint.bundle")))
+        await timed("checkpointApplied", () => applyMoveCheckpoint(deps.git, input.folder, file, checkpoint, { replace: !!deps.bundle || staged !== undefined }))
       } finally {
         await rm(scratch, { recursive: true, force: true })
       }
@@ -654,8 +678,7 @@ export async function applyArrivalCheckout(
     await mkdir(deps.scratch, { recursive: true })
     const scratch = await mkdtemp(join(deps.scratch, "carry-"))
     try {
-      const file = join(scratch, "carry.bundle")
-      await readCheckpoint(link, input.carry.sha256, file)
+      const file = await readCheckpoint(deps, link, input.carry.sha256, join(scratch, "carry.bundle"))
       tree = (await openCarry(deps.git, file, input.carry, scratch)).tree
     } finally {
       await rm(scratch, { recursive: true, force: true })
@@ -675,8 +698,8 @@ async function applyRepositories(deps: ArrivalCheckoutDeps, link: RecordsLink, r
       if (!repository.url || !deps.clone) throw new Error(`${path} isn't on this machine, and it can't be cloned here.`)
       await deps.clone({ path, url: repository.url, ...repository.branch && { branch: repository.branch } })
     }
-    const bundle = join(scratch, `${repository.checkpoint.sha256}.bundle`)
-    await readCheckpoint(link, repository.checkpoint.sha256, bundle)
+    const bundle = await readCheckpoint(deps, link, repository.checkpoint.sha256, join(scratch, `${repository.checkpoint.sha256}.bundle`))
+    await deps.checkDestination?.(deps.git, path)
     await applyMoveCheckpoint(deps.git, path, bundle, repository.checkpoint, { replace: true })
   }
 }
@@ -695,10 +718,10 @@ async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: 
   await mkdir(deps.scratch, { recursive: true })
   const scratch = await mkdtemp(join(deps.scratch, "carry-"))
   try {
-    const file = join(scratch, "carry.bundle")
-    await readCheckpoint(link, ref.sha256, file)
+    const file = await readCheckpoint(deps, link, ref.sha256, join(scratch, "carry.bundle"))
     const opened = await openCarry(deps.git, file, ref, scratch)
     const carry: MoveCarry = opened.carry
+    deps.checkCarry?.(carry)
     const first = carry.repositories[0]
     // A move's carry names its checkout; a save's may be a turn older than its checkpoint, which governs the first.
     if (!input.restoring && first?.checkpoint.sha256 !== input.checkpoint.sha256) throw new Error("The carry names another checkout than the move's.")

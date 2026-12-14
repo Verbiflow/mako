@@ -1,3 +1,4 @@
+import type { JsonValue } from "../contracts/json.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
@@ -108,7 +109,7 @@ import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, Clou
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { DEVICE_MOVES_VERSION } from "@mako/protocol/moves"
 import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveAnswerInputSchema, DeviceMoveRefuseInputSchema, type DeviceHandOverWire, type DeviceMoveAnswerInput, type DeviceMoveRefuseWire } from "./device-moves.js"
-import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
+import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyWire, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
 import { departMove, followMove, MoveDepartureInputSchema, MoveFollowInputSchema, MoveStayInputSchema, stayMove, type MoveDepartureDeps, type MoveDepartureInput, type MoveFollowInput, type MoveStayInput } from "./move-departure.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
@@ -1511,7 +1512,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
    * Before a device releases a Thread: on a cloud machine, once its folder is cloned; on another device of the account
    * (`from`), once the Thread's worktree is found or made there (`DeviceArrivals.ready`).
    */
-  methods.handle("mako:move-ready", async (input: MoveReadyInput) => {
+  methods.handle("mako:move-ready", async (input: MoveReadyWire) => {
     const parsed = MoveReadyInputSchema.parse(input)
     if (parsed.from) {
       if (!deps.deviceArrivals) throw new Error(deps.arrival ? "A cloud machine takes a Thread from its cloud Thread, not from a device." : "This Mako takes no Thread from another device.")
@@ -1563,6 +1564,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host takes a Thread back.")
     return stayMove(departure, MoveStayInputSchema.parse(input))
+  })
+  methods.handle("mako:move-bytes", (input: { move: string; scope: string; command: JsonValue }) => {
+    if (!deps.deviceArrivals) throw new Error("Only a device can receive these move files.")
+    return deps.deviceArrivals.bytes(input)
   })
   /** A Thread from another device of the account, handed over to carry through here (`DeviceArrivals.handOver`). */
   methods.handle("mako:move-hand-over", (input: DeviceHandOverWire) => {
