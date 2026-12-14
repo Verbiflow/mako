@@ -58,6 +58,7 @@ export class WebClient {
     this.appViews = new RemoteAppViews(this)
     this.list = new AccountList(gateway, who.account.id)
     this.preferences = new WebPreferences(gateway, who.account.id)
+    this.#stops.push(gateway.onSignedOut(() => this.preferences.stop()))
     this.list.followPreferences(this.preferences)
     loadReadState(who.account.id)
     this.push = new WebPush(gateway)
@@ -69,19 +70,21 @@ export class WebClient {
    * is checked; signed in as someone else since, it starts again as them.
    */
   static async start(options: WebClientOptions): Promise<WebClient> {
-    const gateway = new Gateway({ origin: options.origin, connect: options.connect })
-    const connecting = gateway.connection()
     const remembered = rememberedWho()
+    const gateway = new Gateway({
+      origin: options.origin,
+      identity: remembered,
+      connect: options.connect,
+      identityChanged: () => {
+        forgetWho()
+        location.reload()
+      },
+    })
+    const connecting = gateway.connection()
     const who = remembered ?? whoOf(await connecting)
     const client = new WebClient(options, gateway, who)
-    void connecting.then(
-      (connection) => {
-        remember(whoOf(connection))
-        if (connection.account.id !== who.account.id || connection.deviceId !== who.deviceId) location.reload()
-      },
-      // Signed out: the list finds it too, and the app goes to sign-in. Unreachable: the list follows again.
-      () => undefined
-    )
+    // The account list also asks for the connection and handles a sign-out or a transient failure.
+    void connecting.then((connection) => remember(whoOf(connection)), () => undefined)
     client.list.start()
     // Wake, wherever a quiet device shows: sent through the gateway to the device on its network (`webWakeDriver`).
     setWakeDriver(webWakeDriver(client))
@@ -157,6 +160,7 @@ export class WebClient {
 
   stop(): void {
     this.appViews.close()
+    this.preferences.stop()
     for (const stop of this.#stops.splice(0)) stop()
     this.list.stop()
     this.gateway.close()

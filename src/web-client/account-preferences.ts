@@ -28,21 +28,31 @@ type Kept = z.infer<typeof KeptSchema>
 const LEGACY_THEME = "mako:web:theme"
 
 export class WebPreferences {
-  readonly #gateway: Gateway
+  readonly #gateway: Pick<Gateway, "rest">
   readonly #key: string
   #kept: Kept
   #syncing: Promise<void> = Promise.resolve()
+  #queued = false
+  #closed = false
 
-  constructor(gateway: Gateway, accountId: string) {
+  constructor(gateway: Pick<Gateway, "rest">, accountId: string) {
     this.#gateway = gateway
     this.#key = `mako:web:preferences:${accountId}`
     this.#kept = this.#load()
     this.#offerLegacyTheme()
-    this.#publish()
+    this.#publish(false)
+  }
+
+  /** An old account's late answers and queued edits must never reach the next page. */
+  stop(): void {
+    if (this.#closed) return
+    this.#closed = true
+    webPreferencesStore.set({ values: {}, held: new Set(), read: false })
   }
 
   /** The person changed `name` here (null: back to the default): in effect at once, and sent. */
   set<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null): Promise<void> {
+    if (this.#closed) return Promise.resolve()
     // The later of this clock and just after the edit in effect: an edit made after seeing a value always wins over it.
     const at = Math.max(Date.now(), (effective(this.#kept.held[name], this.#kept.unsent[name])?.at ?? 0) + 1)
     // SAFETY: `PreferenceValue<Name>` is JSON by `PREFERENCE_SCHEMAS`; null clears it.
@@ -53,6 +63,7 @@ export class WebPreferences {
 
   /** The account's stream said which changed, at its revision: the next revision is laid over, a skipped one read whole. */
   heard(answer: PreferencesAnswer): void {
+    if (this.#closed) return
     const { revision } = this.#kept
     if (revision !== undefined && answer.revision <= revision) return
     if (revision === undefined || answer.revision !== revision + 1) {
@@ -64,9 +75,14 @@ export class WebPreferences {
 
   /** Sends what's kept here unsent and reads the account's preferences back: as the list is read, and after an edit. */
   sync(): Promise<void> {
-    const run = this.#syncing.then(() => this.#sync()).catch((error) => console.warn("[mako] the account's preferences weren't read; kept here until the next read", error))
-    this.#syncing = run
-    return run
+    // A replay can bring many events past the same gap. Keep one refresh behind the active request.
+    if (this.#closed || this.#queued) return this.#syncing
+    this.#queued = true
+    this.#syncing = this.#syncing.then(() => {
+      this.#queued = false
+      if (!this.#closed) return this.#sync()
+    }).catch(() => console.warn("[mako] the account's preferences weren't read; kept here until the next read"))
+    return this.#syncing
   }
 
   async #sync(): Promise<void> {
@@ -79,9 +95,9 @@ export class WebPreferences {
 
   /** The account's whole set: what's held, and an edit here it took, or holds a later one than, no longer sent. */
   #take({ preferences, revision }: PreferencesAnswer): void {
+    if (this.#closed || (this.#kept.revision !== undefined && revision < this.#kept.revision)) return
     const unsent = Object.fromEntries(Object.entries(this.#kept.unsent).filter(([key, entry]) => preferences[key]?.op !== entry.op && laterEdit(entry, preferences[key])))
-    this.#keep({ held: preferences, revision, unsent })
-    if (!webPreferencesStore.get().read) webPreferencesStore.set({ read: true })
+    this.#keep({ held: preferences, revision, unsent }, true)
   }
 
   #offerLegacyTheme(): void {
@@ -93,10 +109,10 @@ export class WebPreferences {
     this.#keep({ ...this.#kept, unsent: { ...this.#kept.unsent, theme: { value: theme, at: 0, op: crypto.randomUUID() } } })
   }
 
-  #keep(next: Kept): void {
+  #keep(next: Kept, read = webPreferencesStore.get().read): void {
     this.#kept = next
     localStorage.setItem(this.#key, JSON.stringify(next))
-    this.#publish()
+    this.#publish(read)
   }
 
   #load(): Kept {
@@ -109,7 +125,7 @@ export class WebPreferences {
     return { held: {}, unsent: {} }
   }
 
-  #publish(): void {
+  #publish(read: boolean): void {
     const values: PreferenceValues = {}
     const held = new Set<PreferenceName>()
     for (const name of PREFERENCE_NAMES) {
@@ -119,7 +135,7 @@ export class WebPreferences {
       const value = readPreference(name, entry.value)
       if (value !== undefined) Object.assign(values, { [name]: value })
     }
-    webPreferencesStore.set({ values, held })
+    webPreferencesStore.set({ values, held, read })
   }
 }
 
