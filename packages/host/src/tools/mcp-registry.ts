@@ -1,4 +1,5 @@
 import { hostCommand } from "../base/host-command.js"
+import { hostWarn } from "../base/host-log.js"
 import { createHash } from "node:crypto"
 import { readFile, stat } from "node:fs/promises"
 import { z } from "zod"
@@ -295,12 +296,23 @@ function bodyKey(definition: McpServerDefinition): string {
   })
 }
 
+/** A source that failed setup can still reserve a conflicting name. No definition or credential is kept here. */
+type ServerIdentities = Map<McpProvider, Pick<McpServerRecord, "name" | "id">[]>
+
 export function mergeMcpDefinitions(
-  definitions: McpDiscoveredDefinition[]
+  definitions: McpDiscoveredDefinition[],
+  identities?: ServerIdentities
 ): McpServerRecord[] {
   const grouped = new Map<string, McpServerRecord>()
-  const namesByBody = new Map<string, Set<string>>()
-  const bodiesByName = new Map<string, Set<string>>()
+  const namesById = new Map<string, Set<string>>()
+  const idsByName = new Map<string, Set<string>>()
+  function reserve(name: string, id: string) {
+    namesById.set(id, (namesById.get(id) ?? new Set()).add(name))
+    idsByName.set(name, (idsByName.get(name) ?? new Set()).add(id))
+  }
+  // Only unavailable sources still have entries. Fill in the rest from this read as we compute their IDs.
+  for (const known of identities?.values() ?? [])
+    for (const { name, id } of known) reserve(name, id)
   for (const item of definitions) {
     if (
       retiredMakoMcp(item.definition.name, item.definition)
@@ -309,12 +321,10 @@ export function mergeMcpDefinitions(
     const safe = safeDefinition(item.definition)
     const origin = item.definition.enabled === undefined ? item.origin : { ...item.origin, enabled: item.definition.enabled }
     const body = bodyKey(safe)
-    namesByBody.set(body, (namesByBody.get(body) ?? new Set()).add(safe.name))
-    bodiesByName.set(
-      safe.name,
-      (bodiesByName.get(safe.name) ?? new Set()).add(body)
-    )
     const existing = grouped.get(body)
+    const id = existing?.id ?? createHash("sha256").update(body).digest("hex").slice(0, 16)
+    reserve(safe.name, id)
+    identities?.get(origin.provider)?.push({ name: safe.name, id })
     if (existing) {
       const previous = existing.origins.findIndex((candidate) => sameOrigin(candidate, origin))
       if (previous === -1) existing.origins.push(origin)
@@ -323,16 +333,15 @@ export function mergeMcpDefinitions(
     }
     grouped.set(body, {
       ...safe,
-      id: createHash("sha256").update(body).digest("hex").slice(0, 16),
+      id,
       origins: [origin],
     })
   }
   const records = [...grouped.values()]
   for (const record of records) {
-    const body = bodyKey(record)
-    if ((bodiesByName.get(record.name)?.size ?? 0) > 1)
+    if ((idsByName.get(record.name)?.size ?? 0) > 1)
       record.conflict = "drift"
-    else if ((namesByBody.get(body)?.size ?? 0) > 1) record.conflict = "name"
+    else if ((namesById.get(record.id)?.size ?? 0) > 1) record.conflict = "name"
   }
   return records.sort(
     (left, right) =>
@@ -492,7 +501,7 @@ export interface McpRegistry {
    * `starting`: the harness a start in `cwd` waits on this for. That harness's own CLI listing is always read as it
    * is now. Another harness's is taken as kept for this folder, or for another checkout of its repository that would
    * list the same, and read again behind the start; with neither kept, it is waited for too, so a start never goes
-   * without a server another harness lists.
+   * without a server another harness lists. Only a start can skip another harness whose account setup failed.
    */
   discover(cwd: string, starting?: McpProvider): Promise<McpRegistrySnapshot>
   /**
@@ -549,30 +558,54 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
     }
   }
 
-  /** The snapshot for `cwd`, each CLI harness's listing read as `how` says for it. */
+  /** Only a start can use a partial snapshot. Account sync would take an absent server for a removal. */
+  async function resolveSource(provider: McpProvider, cwd: string, how: CliRead): Promise<McpDiscoveryRoute | McpRegistryProviderStatus> {
+    try {
+      return await route(provider, cwd)
+    } catch (error) {
+      if (how.kind !== "behind") throw error
+      // Setup errors can contain account paths or credentials. Never try the default account or a kept listing.
+      const denied = error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")
+      const detail = denied ? "Permission denied during MCP setup" : "MCP setup failed"
+      hostWarn("mcp", "skipped a harness during startup discovery", { harness: provider, detail })
+      return { id: provider, label: harnesses.label(provider), account: "", available: false, source: "", detail }
+    }
+  }
+
+  const identities = new Map<string, ServerIdentities>()
+
   async function snapshot(cwd: string, how: (provider: McpProvider) => CliRead): Promise<McpRegistrySnapshot> {
     const routes = await Promise.all(
-      harnesses.mcpSources.list().map((source) => route(source.provider, cwd))
+      harnesses.mcpSources.list().map(({ provider }) => resolveSource(provider, cwd, how(provider)))
     )
-    const [available, groups, listed, missing] = await Promise.all([
-      Promise.all(
-        routes.map((entry) =>
-          entry.command ? canExecute(entry.command, entry.env) : false
-        )
-      ),
-      Promise.all(
-        routes.map(async (entry) => [
-          ...(await readJsonDefinitions(entry)),
-          // A start reads its own harness's CLI as it is now. Each start of any harness also waited for Codex's and
-          // Grok's, 7 to 11 s on average on a busy Mac: another harness's servers come as last listed, here or in
-          // another checkout of the repository, and only a folder with neither kept waits for them.
-          ...(await readCliDefinitions(cliListings, entry, how(entry.provider))),
-        ])
-      ),
+    const [providers, groups, listed, missing] = await Promise.all([
+      Promise.all(routes.map(async (entry): Promise<McpRegistryProviderStatus> => {
+        if ("id" in entry) return entry
+        return {
+          id: entry.provider,
+          label: harnesses.label(entry.provider),
+          account: entry.account,
+          available: entry.command ? await canExecute(entry.command, entry.env) : false,
+          source: entry.userFiles[0] ?? `${entry.provider} mcp list --json`,
+        }
+      })),
+      Promise.all(routes.map(async (entry) => "id" in entry ? [] : [
+        ...(await readJsonDefinitions(entry)),
+        ...(await readCliDefinitions(cliListings, entry, how(entry.provider))),
+      ])),
       kept.list?.definitions(cwd) ?? [],
       kept.list?.missing().catch(() => undefined),
     ])
-    const servers = mergeMcpDefinitions([...groups.flat(), ...listed])
+    const known: ServerIdentities = new Map()
+    for (const entry of routes) {
+      if ("id" in entry) known.set(entry.id, identities.get(cwd)?.get(entry.id) ?? [])
+      else known.set(entry.provider, [])
+    }
+    const servers = mergeMcpDefinitions([...groups.flat(), ...listed], known)
+    identities.delete(cwd)
+    const oldest = identities.size >= 64 ? identities.keys().next().value : undefined
+    if (oldest !== undefined) identities.delete(oldest)
+    identities.set(cwd, known)
     const signIns = kept.list ? await kept.list.signIns().catch(() => undefined) : undefined
     for (const server of servers) {
       const names = missing?.get(server.name)
@@ -595,13 +628,7 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
       cwd,
       generatedAt: Date.now(),
       servers,
-      providers: routes.map((entry, index): McpRegistryProviderStatus => ({
-        id: entry.provider,
-        label: harnesses.label(entry.provider),
-        account: entry.account,
-        available: available[index] ?? false,
-        source: entry.userFiles[0] ?? `${entry.provider} mcp list --json`,
-      })),
+      providers,
     }
   }
 
