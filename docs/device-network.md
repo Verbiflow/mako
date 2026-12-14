@@ -299,8 +299,10 @@ A paired device needs no cloud subscription for these checks.
 An open Thread takes its model and tuning from its owner. A matching local folder or native session ID says
 nothing about that remote Session. A move carries the running model and its options ahead of older saved settings.
 The source checks each tab’s settings and account again when it releases ownership. The move plan keeps the
-live access mode separately from the remembered grant. A change to either stops the move, even if the
-ledger missed the change or the host restarted during preparation. After restart or eviction, the host
+live access mode separately from the grant it sends. A harness reporting no mode can use the saved grant.
+If the tab and the saved grant disagree, either may be newer. Open the tab on its device and choose its
+access level again before moving. The source also checks a recovered release before sending a handoff
+that has no answer yet. After restart or eviction, the host
 reads the pin from the active binding in the journal listing, without opening the transcript. The pin stays
 on the host. A missing binding stops the move until the tab reconnects.
 

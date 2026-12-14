@@ -451,6 +451,11 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
     assert.deepEqual(source.pauses, [], "a receiver without the acknowledgement cannot take a group")
     delete destination.oldReceiver
     const work = source.sessions.get(fins[1]!.conversation)!
+    work.currentMode = "access:ask"
+    const restricted = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
+    assert.ok(restricted.kind === "kept-here" && /permissions/.test(restricted.reason), JSON.stringify(restricted))
+    assert.deepEqual(source.pauses, [], "a restricted Fin keeps the whole group here")
+    work.currentMode = "access:full"
     for (const change of ["permissions", "tuning"]) {
       const options = { effort: "high" }
       work.settings = { model: "running", options }
@@ -565,8 +570,15 @@ try {
     assert.equal(linux.took.length, 0, "a named pin cannot select a different device's same-named login")
     source.account = "default"
     const moves = mover(mac, (id) => (id === conversation ? checkout : undefined), steps, {
-      remembered: () => ({ modeId: "access:full", settings: { model: "earlier" } }),
+      remembered: () => ({ modeId: "access:ask", settings: { model: "earlier" } }),
     })
+    // A newer offline restriction can be in the ledger alone. Don't discard it for the tab's older mode.
+    source.currentMode = "access:full"
+    const restricted = await moves.move(conversation, move(), undefined, { to: { device: linux.id, name: linux.name } })
+    assert.ok(restricted.kind === "kept-here" && /choose its access level/.test(restricted.reason), JSON.stringify(restricted))
+    assert.equal(linux.took.length, 0)
+    steps.length = 0
+    source.currentMode = null
     const id = move()
     const outcome = await heldCheckout(linux, id, join(root, "build-box", "worktrees", "fix"),
       () => moves.move(conversation, id, undefined, { to: { device: linux.id, name: linux.name } }))
@@ -581,7 +593,9 @@ try {
     assert.deepEqual(linux.opened, [`codex n-1 in ${here}`], "resumed natively, in its folder there")
     const start = linux.invoked.find((each) => each.channel === "mako:live-start")
     assert.deepEqual(start?.args.slice(0, 2), ["codex", here], "started there in the folder there, not the Mac's")
-    assert.equal(z.object({ title: z.string().optional() }).loose().parse(start?.args[2]).title, "Fix the flaky test", "under its title here, which Codex's own session doesn't keep")
+    const options = z.object({ title: z.string(), modeId: z.string() }).loose().parse(start?.args[2])
+    assert.equal(options.title, "Fix the flaky test", "under its title here, which Codex's own session doesn't keep")
+    assert.equal(options.modeId, "access:ask", "a tab reporting no mode keeps its saved restriction")
     assert.deepEqual(linux.store.titleEntry(placed.thread), { thread: placed.thread, title: "Fix the flaky test", source: "frozen" }, "the Thread's own name came with it, which build-box's list reads")
     const session = placed.session
     const there = linux.store.execution(session)

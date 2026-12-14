@@ -252,7 +252,7 @@ function setup(name: string, options: { threads?: ThreadStore; worktree?: boolea
         work.waiting = work.waiting.filter((prompt) => !requestIds.includes(prompt.id))
       },
     },
-    remembered: () => ({ modeId: "access:full", settings: { model: "gpt-5.5" } }),
+    remembered: () => ({ settings: { model: "gpt-5.5" } }),
     step: (_conversationId, _move, step) => steps.push(step),
     newCloudThread: () => `t-${name.padEnd(16, "0").slice(0, 16).replace(/[^0-9a-f]/g, "a")}`,
     ...options.ready && { ready: { take: async () => options.ready } },
@@ -569,15 +569,15 @@ try {
     assert.equal(s.gateway.handOvers.size, 0)
     s.threads.close()
   }
-  // A live restriction can outlast a failed ledger write. A restart must compare against what the tab
-  // reported when the move was planned, even if it already differed from the saved grant then.
-  for (const restart of [false, true]) {
-    const ledger = new SessionMemory(join(root, `mode-${restart}.sqlite`), { pid: process.pid, startedAt: Date.now(), label: "move fixture" })
+  // Losing the ledger write must never let a remembered grant override a restriction, whether
+  // it happened before planning, during preparation or while recovering a saved plan.
+  for (const when of ["before", "release", "restart"] as const) {
+    const ledger = new SessionMemory(join(root, `mode-${when}.sqlite`), { pid: process.pid, startedAt: Date.now(), label: "move fixture" })
     ledger.remember("codex", "n-1", { modeId: "access:full" })
     const failed = mock.method(ledger, "remember", () => { throw new Error("ledger write failed") })
     const id = move()
     let saved: string | undefined
-    let currentMode = restart ? "access:auto" : "access:full"
+    let currentMode = "access:full"
     const restrict = () => {
       const before: LiveSnapshot["session"] = {
         id: s.conversation, harness: "codex", nativeId: "n-1", cwd: s.checkout, connection: "connected",
@@ -586,7 +586,7 @@ try {
       currentMode = "access:ask"
       syncMemory(ledger, before, { ...before, currentMode })
     }
-    const s: Setup = setup("late-mode-" + restart, { make: (base) => ({
+    const s: Setup = setup("mode-" + when, { make: (base) => ({
       ...base,
       remembered: (harness, nativeId) => ledger.recall(harness, nativeId),
       session: (key) => {
@@ -594,20 +594,21 @@ try {
         return session && { ...session, currentMode }
       },
       step: (conversation, moveId, step) => {
-        if (restart && step.kind === "packing" && !saved) {
+        if (when === "restart" && step.kind === "packing" && !saved) {
           saved = readFileSync(join(s.folder, "moves", id + ".json"), "utf8")
           throw new Error("Stopped before preparation")
         }
         base.step(conversation, moveId, step)
       },
       moves: { ...base.moves, release: async (input) => {
-        if (!restart) restrict()
+        if (when === "release") restrict()
         return base.moves.release(input)
       } },
     }) })
     try {
+      if (when === "before") restrict()
       const first = await s.moves.move(s.conversation, id)
-      if (restart) {
+      if (when === "restart") {
         assert.ok(saved && first.kind === "kept-here" && /Stopped before preparation/.test(first.reason))
         assert.equal(s.gateway.made.length, 0)
         assert.equal(MovePlanSchema.parse(JSON.parse(saved)).sessions[0]?.currentMode, currentMode)
@@ -617,7 +618,10 @@ try {
       }
       assert.equal(failed.mock.callCount(), 1)
       assert.equal(ledger.recall("codex", "n-1")?.modeId, "access:full")
-      assert.match(plan(s, id).reason ?? "", /permissions changed/)
+      if (when === "before") {
+        assert.ok(first.kind === "kept-here" && /choose its access level/.test(first.reason), JSON.stringify(first))
+        assert.equal(s.gateway.made.length, 0)
+      } else assert.match(plan(s, id).reason ?? "", /permissions changed/)
       assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
       assert.equal(s.gateway.handOvers.size, 0)
     } finally {
@@ -644,9 +648,9 @@ try {
     const sent = plan(s, id)
     assert.equal(sent.phase, "started")
     // As the wire carries it: JSON, where an unset field is absent.
-    assert.deepEqual(z.json().parse(JSON.parse(JSON.stringify(arrive?.args))), z.json().parse(JSON.parse(JSON.stringify([{ move: id, folder: s.checkout, checkpoint: plan(s, id).checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", holdings: { "codex:sessions/n-1.jsonl": 2 }, open: { conversationId: s.conversation, modeId: "access:full", tuning: { model: "gpt-5.5" } } }], handoff: plan(s, id).handoff }]))), "the machine is told what the last send held, to hold at least that, to file the Thread under this Mac's IDs, and to open the session as it ran here before the claim")
+    assert.deepEqual(z.json().parse(JSON.parse(JSON.stringify(arrive?.args))), z.json().parse(JSON.parse(JSON.stringify([{ move: id, folder: s.checkout, checkpoint: plan(s, id).checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", holdings: { "codex:sessions/n-1.jsonl": 2 }, open: { conversationId: s.conversation, modeId: "access:auto", tuning: { model: "gpt-5.5" } } }], handoff: plan(s, id).handoff }]))), "the machine is told what the last send held, to hold at least that, to file the Thread under this Mac's IDs, and to open the session as it ran here before the claim")
     const start = s.gateway.calls.find((call) => call.channel === "mako:live-start")
-    assert.deepEqual(start?.args, ["codex", s.checkout, { conversationId: s.conversation, resume: "n-1", modeId: "access:full", tuning: { model: "gpt-5.5" } }], "resumed natively, with the settings it ran with")
+    assert.deepEqual(start?.args, ["codex", s.checkout, { conversationId: s.conversation, resume: "n-1", modeId: "access:auto", tuning: { model: "gpt-5.5" } }], "resumed natively, with the settings it ran with")
     assert.ok(s.gateway.calls.findIndex((call) => call.channel === "mako:move-arrive") < s.gateway.calls.findIndex((call) => call.channel === "mako:live-start"), "nothing starts before the arrival")
     assert.deepEqual(s.gateway.calls.find((call) => call.channel === "mako:move-ready")?.args, [{ folder: s.checkout, harnesses: ["codex"], launches: [{ harness: "codex", tuning: { model: "gpt-5.5" } }] }], "each session's launch settings read ahead, with the settings it runs with")
     assert.deepEqual(s.gateway.calls.find((call) => call.channel === "mako:move-ready")?.options, { refuseUnstarted: true }, "never queued: a cloud that can't start it says so at once")
@@ -1228,18 +1232,26 @@ try {
   }
 
   // A host that stopped after the release: the next one settles the move from its plan.
-  {
-    const s = setup("restart")
+  for (const stale of [false, true]) {
+    const s = setup("restart-" + stale)
     const id = move()
     s.gateway.handOverDown = new Error("the host stopped")
     s.gateway.unreachable = 1
     await s.moves.move(s.conversation, id)
     assert.equal(plan(s, id).phase, "released")
     s.gateway.handOverDown = undefined
-    // A new host: only the plan on disk and the stores it shares with the last one.
+    // An older host could have released under a different saved grant. It has no live observation on disk.
+    if (stale) {
+      const saved = plan(s, id)
+      delete saved.sessions[0]!.currentMode
+      saved.sessions[0]!.modeId = "access:full"
+      writeFileSync(join(s.folder, "moves", id + ".json"), JSON.stringify(saved))
+    }
     await s.fresh().settle()
-    assert.equal(plan(s, id).phase, "started")
-    assert.equal(state(s)?.state, "elsewhere")
+    assert.equal(plan(s, id).phase, stale ? "kept-here" : "started")
+    assert.equal(state(s)?.state, stale ? "here" : "elsewhere")
+    assert.equal(s.gateway.handOvers.size, stale ? 0 : 1)
+    s.threads.close()
   }
 
   // A Thread in the main checkout stays here and says why; so does one this Mac isn't signed in for.

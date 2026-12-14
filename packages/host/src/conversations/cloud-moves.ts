@@ -183,7 +183,7 @@ const PlanSessionSchema = z.lazy(() => z.object({
   /** The folder it works in, when it isn't the move's `folder`: a project of several repositories, or a folder inside one. */
   cwd: z.string().optional(),
   modeId: z.string().optional(),
-  /** The live mode at planning can differ from the remembered grant sent on arrival. Keep both across restarts. */
+  /** Null means the harness reported no mode. Older plans didn't record the observation. */
   currentMode: z.string().nullable().optional(),
   tuning: SessionSettingsSchema.optional(),
   /**
@@ -1491,10 +1491,15 @@ export class CloudMoves {
 
   #settings(session: Pick<LiveSnapshot["session"], "harness" | "currentMode" | "settings">, nativeId: string) {
     const remembered = this.#options.remembered(session.harness, nativeId)
+    // A failed write can leave the ledger behind. An offline edit can put it ahead. Neither grants
+    // permission to override the other. A harness reporting null has no mode to compare.
+    const modeId = session.currentMode === null ? remembered?.modeId : session.currentMode
+    if (modeId === "" || (remembered?.modeId !== undefined && modeId !== remembered.modeId))
+      throw new Error("A tab’s permissions changed. Open the tab here, choose its access level again and retry the move.")
     const reported = session.settings
     // A harness can report effort without repeating the model. Keep that choice over an older saved one.
     const tuning = reported?.model ? reported : reported?.options ? { ...remembered?.settings, options: reported.options } : remembered?.settings
-    return { modeId: remembered?.modeId ?? session.currentMode ?? undefined, tuning }
+    return { modeId, tuning }
   }
 
   #checkSessions(plan: Plan): void {
@@ -1505,7 +1510,7 @@ export class CloudMoves {
       const { modeId, tuning } = this.#settings(live, session.nativeId)
       // Before plans kept the live mode, only agreement with the saved grant can confirm it.
       const observed = session.currentMode === undefined ? session.modeId ?? null : session.currentMode
-      if (live.currentMode !== observed || modeId !== session.modeId || ((plan.group || plan.following) && live.currentMode && live.currentMode !== modeId) ||
+      if (live.currentMode !== observed || modeId !== session.modeId ||
           !isDeepStrictEqual(tuning, session.tuning) || this.#options.live.pinnedAccount?.(session.conversationId, session.harness) !== session.account)
         throw new Error("A tab’s account, model, tuning or permissions changed. Check the Thread and try moving it again.")
     }
@@ -1587,8 +1592,8 @@ export class CloudMoves {
     let children: Plan[] = []
     const step = (next: ThreadMoveStep) => this.#options.step(plan.asked, plan.move, next)
     let prepared: PreparedMessages | undefined
+    const previous = plan.phase === "preparing" ? this.#options.threads()?.moveStatus(plan.move)?.phase : plan.phase
     if (plan.phase === "preparing") {
-      const previous = this.#options.threads()?.moveStatus(plan.move)?.phase
       let fins: FinDeparture | undefined
       try {
         // The store commits before the plan is renamed. A restart in between needs only the release receipt.
@@ -1649,6 +1654,9 @@ export class CloudMoves {
         // A move a stopped host already handed over, or the cloud answered, goes on from there.
         answer = await this.#answered(plan)
         if (!answer) {
+          // A release recovered from disk skips the store guard. An older host could have saved a
+          // conflicting grant. Respect an existing answer, but never send an unchecked handoff.
+          if (previous === "released") this.#checkSessions(plan)
           // What only this Mac has goes first, a few files and lines at most: nothing runs the Thread now, so the
           // machine arrives with that and never with what went before the release. Then the cloud carries the rest.
           await Promise.all([
