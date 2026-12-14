@@ -64,7 +64,7 @@ try {
   // A desktop attaches and answers what it declared, validated on the way in.
   const frames: Array<(frame: DesktopFrame) => void> = []
   const sent: Array<{ page: string; method: string }> = []
-  let detaches = 0
+  const detaches: boolean[] = []
   const pictured = [{ windowId: 7, name: "Notes", thumbnail: { mimeType: "image/jpeg" as const, data: "AAAA" } }]
   let thumbnailsValid = true
   const handlers: DesktopHandlers = {
@@ -85,7 +85,7 @@ try {
     "update-install": async () => { installs++; return null },
   }
   // A desktop tells a host its updater's state as soon as it attaches, since the host knows nothing it told another.
-  const first: DesktopLink = link(updating, { detached: () => detaches++, attached: () => first.frame({ kind: "update", state: ready }) })
+  const first: DesktopLink = link(updating, { detached: (complete) => detaches.push(complete), attached: () => first.frame({ kind: "update", state: ready }) })
   frames.push((frame) => first.frame(frame))
   await until(() => channel.answers("computer-permissions"), "the desktop to attach")
   assert.deepEqual(channel.attached(), { pid: process.pid, role: "desktop" })
@@ -96,6 +96,8 @@ try {
   assert.equal(installs, 1)
   frames[0]({ kind: "update", state: { status: "downloading", version: "1.0.0", progress: 140 } })
   await until(() => !channel.answers("computer-permissions"), "the desktop that sent it to be cut off")
+  await until(() => detaches.length > 0, "an interrupted response")
+  assert.equal(detaches[0], false, "a severed socket leaves an incomplete response")
   assert.ok(!updates.some((state) => state?.status === "downloading"), "An update frame out of contract is refused, not taken")
   await until(() => channel.answers("computer-permissions"), "the desktop to attach again", 8_000)
   await until(() => channel.update()?.status === "ready", "the desktop's state to be told again")
@@ -153,12 +155,13 @@ try {
   await until(() => !channel.answers("computer-permissions"), "the second desktop to leave")
 
   // The host restarts on the same socket: a desktop still running attaches again.
-  const third = link(handlers, { detached: () => detaches++ })
+  const third = link(handlers, { detached: (complete) => detaches.push(complete) })
   await until(() => channel.answers("desk-page-create"), "a desktop to attach")
-  const detachesBefore = detaches
+  const detachesBefore = detaches.length
   host.close()
   channel.close()
-  await until(() => detaches > detachesBefore, "the desktop to notice the host leave")
+  await until(() => detaches.length > detachesBefore, "the desktop to notice the host leave")
+  assert.equal(detaches.at(-1), true, "an orderly close finishes the desktop response")
   const next = new DesktopChannel()
   await delay(300)
   await rm(socket, { force: true })

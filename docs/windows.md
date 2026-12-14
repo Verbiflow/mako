@@ -75,6 +75,18 @@ output through exit and checks that only the originating Thread can stop a runni
 data exercises the Codex file store. The fixture supplies a device list and bypasses the account link
 and trust exchange. It cannot establish real sign-in, cross-device consent or handoff performance.
 
+## Starting at sign-in
+
+The installed desktop registers `Mako.exe --at-login` on an ordinary launch if the executable has no login
+entry. A disabled entry in Windows Startup apps stays disabled. A development build, isolated profile or
+`--background` proof skips registration. A registration failure goes to the log so the desktop can still start.
+
+At sign-in the first window stays hidden with a live connection to the profile host. The singleton ignores a
+duplicate sign-in launch. Opening the app yourself brings the window forward, even during startup, and an explicit
+restart drops the sign-in switch and the original link. If an unattended launch fails, the desktop records
+the failure and exits so a later launch can take the singleton lock. Closing the last window ends the desktop.
+The host can stay running, but after the desktop exits it takes another launch to restore desktop features.
+
 ## The installed app, end to end
 
 `scripts/smoke-windows-install.mjs` installs the release workflow's installer
