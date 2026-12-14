@@ -154,21 +154,22 @@ export async function ensureRuntime(input: RuntimeLaunch) {
   const outputPath = runtimeOutputPath(input.dataRoot)
   const output = await openRuntimeOutput(outputPath)
   let child: ReturnType<typeof spawn>
+  let launchError: Error | undefined
+  let exitedAt: number | undefined
+  let exit = ""
   const command = hostCommand(input)
   try {
     child = spawn(command.executable, command.args, {
       cwd: input.cwd, detached: true, stdio: output ? ["ignore", output.fd, output.fd] : "ignore",
       env: { ...command.env, MAKO_DATA_ROOT: input.dataRoot, MAKO_WEB_SOCKET: location.socket },
     })
+    // A missing executable can emit error on the very next tick, before the log handle has closed.
+    child.once("error", (error) => { launchError = error })
+    child.once("exit", (code, signal) => { exitedAt = Date.now(); exit = signal ?? `exit ${code}` })
+    child.unref()
   } finally {
     await output?.close().catch(() => undefined)
   }
-  let launchError: Error | undefined
-  let exitedAt: number | undefined
-  let exit = ""
-  child.once("error", (error) => { launchError = error })
-  child.once("exit", (code, signal) => { exitedAt = Date.now(); exit = signal ?? `exit ${code}` })
-  child.unref()
   const deadline = Date.now() + HOST_START_WINDOW_MS
   while (Date.now() < deadline && (exitedAt === undefined || Date.now() < exitedAt + EXITED_GRACE_MS)) {
     // A socket that resets while the new host binds is "not ready yet", not a launch failure. On Windows the host
