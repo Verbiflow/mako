@@ -347,11 +347,10 @@ for (const build of [true, false]) {
   running = 0
   drain()
   assert.equal(queue.size, 6)
-  while (queue.size) {
+  for (let remaining = 5; remaining >= 0; remaining -= 1) {
     running = 0
-    const before = queue.size
     drain()
-    assert.equal(queue.size, before - 1, "one Fin can always progress on an idle device")
+    assert.equal(queue.size, remaining, "one Fin can always progress on an idle device")
   }
   assert.equal(new Set(sent).size, 18)
   assert.equal(sent.length, 18)
