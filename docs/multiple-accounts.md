@@ -430,8 +430,8 @@ beside a launch folder holds only file names and metadata.
 
 Each quota read uses a temporary home on the account’s volume. Only that account’s sign-in is linked into it.
 A refresh goes back to the account if its sign-in is unchanged. The temporary home is removed even on failure.
-The Windows host workflow runs `scripts/test-antigravity-run-directories.ts` in a standard account where
-the original directory symlink fails.
+The Windows host workflow runs `scripts/test-antigravity-run-directories.ts` in a standard account. PowerShell
+checks that Windows identifies each shared directory as a junction, even when the runner allows ordinary symlinks.
 
 ## Also in scope
 

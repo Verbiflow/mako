@@ -1,7 +1,18 @@
 # Hosted runners are administrators. Run the actual host code in a disposable standard
-# account and require the original, untyped symlink operation to be refused there.
-param([switch]$Prove)
+# account and inspect the links it creates, even on runners with Developer Mode enabled.
+param([switch]$Prove, [switch]$CheckJunctions)
 $ErrorActionPreference = "Stop"
+
+if ($CheckJunctions) {
+    if (!$args.Count) { throw "No Antigravity directories to check." }
+    foreach ($path in $args) {
+        if ((Get-Item -LiteralPath $path -Force).LinkType -ne "Junction") {
+            throw "Expected a junction at $path."
+        }
+    }
+    Write-Output "PASS: Windows identified all $($args.Count) shared directories as junctions"
+    exit 0
+}
 
 if ($Prove) {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -9,6 +20,7 @@ if ($Prove) {
     if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw "The Antigravity proof must run without administrator rights."
     }
+    Write-Output "PASS: running Antigravity account tests as a standard Windows user"
     $env:USERPROFILE = [Environment]::GetFolderPath("UserProfile")
     $env:HOME = $env:USERPROFILE
     $env:TEMP = $env:TMP = Join-Path $env:HOME "AppData\Local\Temp"

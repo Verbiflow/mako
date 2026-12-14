@@ -3,6 +3,7 @@
 // mid-turn is resumed by its own reopen, in the folder it ran in. The live proof is
 // `scripts/prove-antigravity-concurrent-turns.ts`; this one runs no agy.
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
@@ -19,6 +20,7 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 const scratch = await mkdtemp(join(tmpdir(), "mako-agy-runs-"))
 const gemini = join(scratch, "Test Home", ".gemini")
 const windows = process.platform === "win32"
+const standardUser = process.argv.includes("--standard-user")
 const directoryLink = windows ? "junction" : "dir"
 const shared = join(gemini, AGY_CLI_DATA)
 
@@ -53,10 +55,19 @@ async function replace(path: string, value: string) {
 }
 
 try {
-  if (process.argv.includes("--standard-user")) {
+  if (standardUser) {
     assert.ok(windows)
-    await assert.rejects(symlink(scratch, join(scratch, "privileged"), "dir"), { code: "EPERM" })
-    console.log("PASS: a directory symlink needs privileges in this Windows process")
+    // Some hosted images allow ordinary symlinks even for a standard user. Check the
+    // actual link types below, regardless of this process's permission to make one.
+    const probe = join(scratch, "symlink-probe")
+    const target = join(scratch, "empty")
+    await mkdir(target)
+    const allowed = await symlink(target, probe, "dir").then(() => true, (error: unknown) => {
+      if (!(error instanceof Error && "code" in error && error.code === "EPERM")) throw error
+      return false
+    })
+    if (allowed) await unlink(probe)
+    console.log(`This Windows user ${allowed ? "can" : "cannot"} make ordinary directory symlinks`)
   }
   const keyed = "mako-antigravity-key." + RUNNING
   const old = join(gemini, keyed, "conversations")
@@ -160,6 +171,12 @@ try {
     assert.equal(warm.directory, slot("idle"))
     await sameFile(join(gemini, warm.directory, SIGN_IN_FILE), token)
     warm.release()
+  }
+  if (standardUser) {
+    const folders = [join(gemini, keyed), own, run, join(gemini, slot("idle"))]
+    const paths = folders.flatMap((folder) => ["conversations", "brain", "annotations", "implicit"].map((name) => join(folder, name)))
+    paths.push(join(run, "plugins"), join(gemini, slot("idle"), "plugins"))
+    execFileSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", "scripts/windows-host/antigravity-accounts.ps1", "-CheckJunctions", ...paths], { stdio: "inherit" })
   }
   await assert.rejects(prepareAgyRunDirectory(gemini, ACCOUNT, `${AGY_RUNS}/different/1`))
   await symlink(elsewhere, join(gemini, slot(9)), directoryLink)
