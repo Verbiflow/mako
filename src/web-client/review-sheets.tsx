@@ -132,7 +132,6 @@ export function FinishSheet({ open, conversation, row, harness, mode, running, o
           thread: row.thread,
           folder: row.folder!,
           harness: harness ?? row.harness,
-          model: undefined,
           mode,
           message: { text, attachments: [], title: `Review: ${commentWords(count)}` },
         })
