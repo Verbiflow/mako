@@ -1,3 +1,4 @@
+import { composerMention, referenceName, useReferenceLabelKey } from "@/state/reference-names"
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { enterWaitsQuietly, openingHeldNotice, sendWaitingWords, sendWaitsForFreshRead } from "@/lib/opening-send"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
@@ -86,11 +87,10 @@ import {
   savedSessionPlaceholder,
 } from "@/lib/composer-action"
 import { textOf } from "@/lib/format"
-import { mentionAt, replaceMention, type ActiveMention } from "@/lib/mentions"
+import { replaceMention, type ActiveMention } from "@/lib/mentions"
 import {
   prefetchThreadReferences,
   prepareThreadReferences,
-  threadLabelKey,
   threadLabelMap,
 } from "@/lib/thread-references"
 import {
@@ -216,7 +216,7 @@ function focusComposerSoon(
 /** The menu for the reference being typed, never for a conversation the caret sits beside. */
 function mentionIn(draft: string, view: DraftView, caret: number): ActiveMention | null {
   if (view.spans.some((span) => span.viewStart < caret && caret <= span.viewEnd)) return null
-  return mentionAt(draft, toDraftOffset(view, caret))
+  return composerMention(draft, toDraftOffset(view, caret))
 }
 
 /** One notice for a send that can't go yet, so pressing again replaces it instead of stacking another. */
@@ -324,7 +324,7 @@ export function Composer() {
   // What the textarea holds: the draft with each conversation token shown as
   // its label (`draftView`). Everything else here works on the draft; offsets
   // cross between the two only at the textarea.
-  const labelKey = useThreads((state) => threadLabelKey(draft, state.threads, state.loaded))
+  const labelKey = useReferenceLabelKey(draft)
   const labels = useMemo(() => {
     const all = new Map(threadLabelMap(labelKey))
     for (const record of attachments.items) all.set(attachmentReference(record), chipLabel(recordLabel(record)))
@@ -631,7 +631,7 @@ export function Composer() {
       // set from outside never passes through the textarea's own key and
       // click handlers, so a menu opened for the old text stayed open over
       // the new one until the next keystroke.
-      setMention(mentionAt(body, body.length))
+      setMention(composerMention(body, body.length))
       focusComposerSoon(textarea, body.length, viewRef, activeAttachmentDraft)
       // Taken: whoever wrote it learns a composer has the words.
       event.preventDefault()
@@ -644,7 +644,7 @@ export function Composer() {
       const caret = at + detail.length
       const next = `${current.slice(0, at)}${detail}${current.slice(at)}`
       updateRef.current(next)
-      setMention(mentionAt(next, caret))
+      setMention(composerMention(next, caret))
       focusComposerSoon(textarea, caret, viewRef, activeAttachmentDraft)
     }
     const restoreSaved = (event: RestoreSavedMessageEvent) => {
@@ -902,7 +902,7 @@ export function Composer() {
         liveSession?.commands?.map((command) => command.name)
       )
       const [conversations, resolvedSkills] = await Promise.all([
-        prepareThreadReferences(text, threadsStore.get().threads),
+        prepareThreadReferences(text, threadsStore.get().threads, referenceName),
         skills.resolve(text, harness, skillKey, liveCommands),
       ])
       if (pick && (!pick.current() || !(await pick.verify()) || !pick.current())) return
@@ -1226,7 +1226,8 @@ export function Composer() {
         if (!file) { toast.info("The app is being set up already."); return }
         replacement = attachments.add([file])
         if (!replacement) return
-      }      const next = replaceMention(draft, mention, replacement)
+      }
+      const next = replaceMention(draft, mention, replacement)
       update(next.text)
       if (value.startsWith("@thread:")) {
         prefetchThreadReferences(value, threadsStore.get().threads)

@@ -100,6 +100,13 @@ assert.equal(capabilityToken("/", "mcp", "docs"), "/mcp:docs")
 
 /* Mentions at the caret --------------------------------------------------- */
 
+assert.deepEqual(mentionAt("See @New name", 13), { sigil: "@", query: "New name", start: 4, end: 13 })
+for (const query of ["Node.js review", "v1.2 launch", "Build #2422"]) {
+  assert.deepEqual(mentionAt("@" + query, query.length + 1), { sigil: "@", query, start: 0, end: query.length + 1 })
+}
+for (const text of ["@thread:example:id now", "@ctx:123 now", "@src/file.ts now", "@title\nmore", "test@example.com now"]) {
+  assert.equal(mentionAt(text, text.length), null, "a name never consumes prose after a token, path, newline or address")
+}
 assert.deepEqual(mentionAt("/", 1), { sigil: "/", query: "", start: 0, end: 1 })
 assert.deepEqual(mentionAt("/fro", 4), { sigil: "/", query: "fro", start: 0, end: 4 })
 assert.equal(mentionAt("/fro", 2)?.query, "f", "the query ends at the caret")

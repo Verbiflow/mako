@@ -6,7 +6,8 @@ import {
 import type { ThreadRef } from "@/lib/types"
 import { threadLabel } from "@/lib/chip-label"
 import {
-  findThreadReference,
+  findThreadReference as resolveToken,
+  threadReferenceId,
   locateTokens,
   prepareThreadTokens,
   type ConversationContext,
@@ -14,7 +15,7 @@ import {
   type ThreadTokenUse,
 } from "@mako/sessions/thread-references"
 
-export { findThreadReference, type PreparedThreadReference }
+export type { PreparedThreadReference }
 
 /**
  * One heading of a sent prompt's appendix, read back. `token` is the
@@ -49,6 +50,25 @@ function tokenKey(harness: string, id: string): string {
   return `${harness}\0${id}`
 }
 
+// The desk replaces its catalog on change. Index full tokens once per list, preserving the
+// shared resolver for collisions, older native IDs and shortened tokens.
+const catalogs = new WeakMap<readonly ThreadRef[], Map<string, ThreadRef | undefined>>()
+
+export function findThreadReference(threads: readonly ThreadRef[], harness: string, id: string): ThreadRef | undefined {
+  let index = catalogs.get(threads)
+  if (!index) {
+    index = new Map()
+    for (const ref of threads) {
+      const identity = threadReferenceId(ref)
+      const key = tokenKey(ref.harness, identity)
+      index.set(key, index.has(key) ? undefined : ref)
+    }
+    catalogs.set(threads, index)
+  }
+  const key = tokenKey(harness, id)
+  return index.get(key) ?? resolveToken(threads, harness, id)
+}
+
 function threadTokens(text: string): ThreadTokenUse[] {
   return tokenize(text).flatMap((segment) => (segment.kind === "thread" ? [segment] : []))
 }
@@ -61,7 +81,7 @@ const LABEL_SEPARATOR = "\u0000"
  * label pairs in one string, so a selector over the catalog changes only when
  * a label does. `findThreadReference` decides, as it does for the send.
  */
-export function threadLabelKey(text: string, threads: ThreadRef[], loaded = true): string {
+export function threadLabelKey(text: string, threads: ThreadRef[], loaded = true, name: (ref: ThreadRef) => string | undefined = (ref) => ref.title): string {
   const pairs = new Map<string, string>()
   for (const segment of tokenize(text)) {
     if (segment.kind !== "thread" || pairs.has(segment.raw)) continue
@@ -69,7 +89,7 @@ export function threadLabelKey(text: string, threads: ThreadRef[], loaded = true
     // Until the catalog has loaded, a restored draft's conversation is a chip
     // without its title, not 50 characters of id; once it has, a token that
     // names nothing shows as typed.
-    if (thread) pairs.set(segment.raw, threadLabel(thread.title).replaceAll(LABEL_SEPARATOR, ""))
+    if (thread) pairs.set(segment.raw, threadLabel(name(thread)).replaceAll(LABEL_SEPARATOR, ""))
     else if (!loaded) pairs.set(segment.raw, "@Conversation")
   }
   return [...pairs].flat().join(LABEL_SEPARATOR)
@@ -134,7 +154,6 @@ export function parseThreadReferenceAppendix(text: string): ParsedThreadAppendix
   return { body: text.slice(0, at).trimEnd(), references }
 }
 
-/** Put each known token back where its placeholder stands, so the body reads as it was written. */
 function contextVersion(thread: ThreadRef): string {
   return `${thread.bytes ?? "?"}:${thread.updatedAt ?? "?"}`
 }
@@ -193,9 +212,18 @@ function contextBatch(threads: ThreadRef[]): Promise<Array<ConversationContext |
  */
 export async function prepareThreadReferences(
   text: string,
-  threads: ThreadRef[]
+  threads: ThreadRef[],
+  name?: (ref: ThreadRef) => string | undefined,
 ): Promise<Map<string, PreparedThreadReference>> {
-  return prepareThreadTokens(threadTokens(text), (harness, id) => resolveThread(harness, id, threads), contextBatch)
+  const prepared = await prepareThreadTokens(threadTokens(text), (harness, id) => resolveThread(harness, id, threads), contextBatch)
+  // Prefetch may have completed before a rename. Keep the cached bundle intact and name this send now.
+  for (const entry of prepared.values()) {
+    const title = entry.thread && name?.(entry.thread)
+    if (!title || !entry.thread) continue
+    if (entry.context) entry.context = { ...entry.context, title }
+    else entry.thread = { ...entry.thread, title }
+  }
+  return prepared
 }
 
 export function prefetchThreadReferences(

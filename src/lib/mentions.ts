@@ -175,21 +175,27 @@ export interface ActiveMention {
   end: number
 }
 
-export function mentionAt(text: string, caret: number): ActiveMention | null {
-  // Scan back from the caret to the sigil, stopping at whitespace. A `/`
-  // opens the same menu at the start of the draft, where it offers commands
-  // too, and later in a sentence, where it offers skills and MCP servers; a
-  // second `/` in the word makes it a path, which opens nothing.
+export function mentionAt(text: string, caret: number, matchesName?: (query: string) => boolean): ActiveMention | null {
+  // Names can span words, including an issue number. Only consider this line and at
+  // most the 400 characters the host accepts. A path or an inserted token ends the name.
+  const from = Math.max(0, caret - 401)
+  const at = text.slice(from, caret).lastIndexOf("@")
+  if (at >= 0) {
+    const start = from + at
+    const query = text.slice(start + 1, caret)
+    if ((!start || /\s/.test(text[start - 1]!)) && /^\S+ /.test(query) &&
+      !/[\r\n/]|^(?:thread:|ctx:)/.test(query) &&
+      (!query.includes(" #") || !matchesName || matchesName(query))) {
+      return { sigil: "@", query, start, end: caret }
+    }
+  }
+  // A slash or issue number on its own is one word. A second slash is a path.
   let index = caret - 1
   while (index >= 0 && !/\s/.test(text[index]!)) {
     const char = text[index]
     if (char === "@" || char === "/" || char === "#") {
-      // A sigil only opens a mention at a word boundary.
-      const before = index === 0 ? " " : text[index - 1]!
-      if (!/\s/.test(before)) return null
-      const query = text.slice(index + 1, caret)
-      if (char === "/" && query.includes("/")) return null
-      return { sigil: char, query, start: index, end: caret }
+      if (index && !/\s/.test(text[index - 1]!)) return null
+      return { sigil: char, query: text.slice(index + 1, caret), start: index, end: caret }
     }
     index -= 1
   }

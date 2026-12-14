@@ -176,4 +176,139 @@ assert.doesNotMatch(painted, /thread:cursor/, "no hidden token takes width")
 const unresolved = renderToStaticMarkup(<ReferenceOverlay text={`a ${threadToken("cursor", "nobody")}`} attachments={[]} labels={new Map()} />)
 assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays as typed")
 
+
+// The rail, an already open picker and the next draft all see the same rename, before the host answers.
+{
+  const { mentionAt, replaceMention, threadReferenceId } = await import("../src/lib/mentions")
+  const { matchingTranscripts, topReferences, transcriptIndex } = await import("../src/lib/reference-search")
+  const { findThreadReference, prefetchThreadReferences, prepareThreadReferences } = await import("../src/lib/thread-references")
+  const { applyThreadTitles, loadThreadTitles, renameThreadTitle, threadTitle } = await import("../src/state/thread-titles")
+  const { composerMention, referenceName, useReferenceLabelKey } = await import("../src/state/reference-names")
+  const { listLive, unlistLive } = await import("../src/state/live-recovery")
+  const thread = crypto.randomUUID()
+  const original = { ...referenced, threadId: thread }
+  const target: ThreadRef = { ...original, title: "Separate Session", identity: "chats:" + original.nativeId, path: "/repo/other", copyOnly: true }
+  const duplicate = { ...original, threadId: crypto.randomUUID(), nativeId: "other", path: "/repo/duplicate" }
+  const catalog = [original, target, duplicate]
+  threadsStore.set({ threads: catalog, loaded: true })
+  const index = () => transcriptIndex(catalog, (ref) => ref.threadId, () => undefined)
+  const opened = index()
+  const paths: string[] = []
+  const title = "Payment retry policy"
+  const first = Promise.withResolvers<{ thread: string; title: string }>()
+  const second = Promise.withResolvers<{ thread: string; title: string }>()
+  const refused = Promise.withResolvers<{ thread: string; title: string }>()
+  const alsoRefused = Promise.withResolvers<{ thread: string; title: string }>()
+  const slow = Promise.withResolvers<{ thread: string; title: string }>()
+  const fast = Promise.withResolvers<{ thread: string; title: string }>()
+  const writes = [first, second, refused, alsoRefused, slow, fast]
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
+    renameThread: () => writes.shift()!.promise,
+    threadTitles: async () => [{ thread, title: "Before restart" }, { thread: duplicate.threadId, title }],
+    threadContexts: async (requested: string[]) => {
+      paths.push(...requested)
+      return requested.map(() => ({ kind: "file", title: target.title, harness: target.harness, file: "/example", note: "Fixture" }))
+    },
+  } } })
+  const { prefsStore } = await import("../src/state/prefs")
+  prefsStore.set({ titleOverrides: { [original.path]: "Legacy rename", [duplicate.path]: "Outdated override" } })
+  await loadThreadTitles()
+  assert.equal(referenceName(original), "Before restart", "a newer persisted rename wins over a legacy override")
+  applyThreadTitles([{ thread, title: "Generated name", source: "auto" }, { thread: duplicate.threadId, title }])
+  const search = (query: string, entries = opened) => matchingTranscripts(entries, query, threadTitle).map(({ item }) => item.ref)
+  assert.deepEqual(search("Legacy rename"), [original])
+  assert.deepEqual(search("Generated name"), [target])
+  assert.deepEqual(search("Outdated override"), [])
+  const rename = (title: string) => renameThreadTitle({ thread, path: original.path, title, shown: threadTitle(thread) ?? "" })
+  const many = transcriptIndex([target, ...Array.from({ length: 4_999 }, (_, i) => ({
+    ...duplicate, threadId: "thread-" + i, path: "/test/" + i, nativeId: "session-" + i,
+  }))], (ref) => ref.threadId, () => undefined)
+  search("Generated name", many)
+  const beforeRename = many.map((row) => row.folded)
+  const earlier = rename("Temporary name")
+  const latest = rename(title)
+  const text = "See @" + title
+  const mention = mentionAt(text, text.length)
+  assert.ok(mention)
+  assert.deepEqual(search(mention.query), catalog, "duplicate titles remain distinct, including the second Session")
+  assert.deepEqual(search(mention.query, index()), catalog, "an immediate new Thread sees the same rows")
+  assert.deepEqual(search("Separate Session"), [target], "a native Session name still locates that transcript")
+  assert.deepEqual(search("Temporary name"), [])
+  assert.deepEqual(search(title, many), [target])
+  assert.equal(many.filter((row, i) => row.folded !== beforeRename[i]).length, 1, "only the renamed key changes in 5,000 rows")
+  assert.deepEqual(paths, [], "no transcript is read to rename or search")
+  const selected = threadToken(target.harness, threadReferenceId(target))
+  const inserted = replaceMention(text, mention, selected)
+  assert.equal(inserted.text, "See " + selected + " ")
+  assert.equal(findThreadReference(catalog, target.harness, threadReferenceId(target)), target)
+  function DraftChip() {
+    const labels = threadLabelMap(useReferenceLabelKey(inserted.text))
+    return <ReferenceOverlay text={inserted.text} attachments={[]} labels={labels} />
+  }
+  assert.match(renderToStaticMarkup(<DraftChip />), /Payment retry policy/)
+  assert.match(render(sent), /Payment retry policy/, "a sent reference follows the Thread name")
+  await loadThreadTitles()
+  assert.equal(referenceName(target), title, "a reload during a pending rename keeps the new name")
+  applyThreadTitles([{ thread, title: "Temporary name" }])
+  first.resolve({ thread, title: "Temporary name" })
+  await earlier
+  assert.equal(referenceName(target), title, "the older broadcast and reply cannot displace a pending rename")
+  assert.deepEqual(search(title), catalog)
+  applyThreadTitles([{ thread, title }])
+  second.resolve({ thread, title })
+  await latest
+  const third = rename("Refused name")
+  const fourth = rename("Second refusal")
+  refused.reject(new Error("First refusal"))
+  await third
+  assert.equal(referenceName(target), "Second refusal")
+  alsoRefused.reject(new Error("Second refusal"))
+  await fourth
+  assert.equal(referenceName(target), title, "two refusals restore the last confirmed name")
+  const older = rename("Slow response")
+  const newer = rename("Build #2422")
+  fast.resolve({ thread, title: "Build #2422" })
+  await newer
+  slow.resolve({ thread, title: "Slow response" })
+  await older
+  assert.equal(referenceName(target), "Build #2422")
+  assert.equal(composerMention("@Build #2422", 12)?.query, "Build #2422")
+  assert.equal(composerMention("@file.md #42", 12)?.sigil, "#")
+  const exact = "AuthenticationServiceRefactor"
+  const collisions = Array.from({ length: 9 }, (_, i) => ({
+    ...duplicate, title: "AuthenticationServiceRefacto-r " + i, threadId: "collision-" + i,
+  }))
+  applyThreadTitles([{ thread, title: exact }])
+  const { fuzzyScore } = await import("../src/lib/fuzzy")
+  const files = collisions.map((row) => ({ score: fuzzyScore(exact.toLowerCase(), row.title.toLowerCase() + ".ts")!, path: row.title }))
+  for (const count of [600, 5_000]) {
+    const refs = [...collisions, ...many.slice(1, count - 9).map((row) => row.ref), target]
+    const crowded = transcriptIndex(refs, (ref) => ref.threadId, () => undefined)
+    const hits = matchingTranscripts(crowded, exact, threadTitle).map(({ score, item }) => ({ score, path: item.ref.path }))
+    assert.equal(topReferences([...hits, ...files])[0]?.path, target.path, "an exact name beats high-scoring fuzzy titles and paths")
+  }
+  prefetchThreadReferences(selected, catalog)
+  applyThreadTitles([{ thread, title: "Other window" }])
+  const sentAgain = await prepareThreadReferences(selected, catalog, referenceName)
+  assert.deepEqual(paths, [target.path], "only the picked transcript was read, once")
+  assert.equal(sentAgain.get(selected)?.context?.title, "Other window")
+  assert.deepEqual(search("Other window"), [original, target])
+  Reflect.deleteProperty(globalThis, "window")
+  const id = crypto.randomUUID()
+  const listing = {
+    threadId: thread, sessionId: crypto.randomUUID(), elsewhere: "Other device", revision: 0, createdAt: 1,
+    session: { id, harness: target.harness, cwd: "/repo", status: "ready" as const, connection: "hibernated" as const, modes: [], currentMode: null, configOptions: [] },
+    threadTitle: "Published title", quietSince: 2,
+  }
+  listLive([listing])
+  assert.deepEqual(search("Published title"), [original, target])
+  listLive([{ ...listing, threadTitle: "After reconnect" }])
+  assert.match(renderToStaticMarkup(<DraftChip />), /After reconnect/)
+  unlistLive([id])
+  assert.deepEqual(search("After reconnect"), [])
+  assert.deepEqual(search("Other window"), [original, target])
+  applyThreadTitles([{ thread, title: null }, { thread: duplicate.threadId, title: null }])
+  assert.equal(search("Other window").length, 0)
+  threadsStore.set({ threads: [referenced] })
+}
 console.log("thread reference ui ok")

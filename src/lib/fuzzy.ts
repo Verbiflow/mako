@@ -10,19 +10,23 @@ export interface FuzzyMatch {
 }
 
 export function fuzzy(needle: string, haystack: string): FuzzyMatch | null {
-  if (!needle) return { score: 0, indices: [] }
-  const query = needle.toLowerCase()
-  const target = haystack.toLowerCase()
+  const indices: number[] = []
+  const score = fuzzyScore(needle.toLowerCase(), haystack.toLowerCase(), indices)
+  return score === null ? null : { score, indices }
+}
+
+/** A picker with folded keys only needs scores until it knows which rows to draw. */
+export function fuzzyScore(query: string, target: string, indices?: number[]): number | null {
+  if (!query) return 0
 
   // Fast path: a contiguous hit always beats a scattered one.
   const direct = target.indexOf(query)
   if (direct >= 0) {
-    const indices = Array.from({ length: query.length }, (_, i) => direct + i)
+    if (indices) for (let i = 0; i < query.length; i++) indices.push(direct + i)
     const boundary = direct === 0 || /[^a-z0-9]/.test(target[direct - 1] ?? "")
-    return { score: 1000 - direct + (boundary ? 220 : 0), indices }
+    return 1000 - direct + (boundary ? 220 : 0)
   }
 
-  const indices: number[] = []
   let score = 0
   let cursor = 0
   let streak = 0
@@ -32,10 +36,10 @@ export function fuzzy(needle: string, haystack: string): FuzzyMatch | null {
     const boundary = at === 0 || /[^a-z0-9]/.test(target[at - 1] ?? "")
     streak = at === cursor ? streak + 1 : 0
     score += 12 + streak * 8 + (boundary ? 26 : 0) - Math.min(at - cursor, 12)
-    indices.push(at)
+    indices?.push(at)
     cursor = at + 1
   }
-  return { score, indices }
+  return score
 }
 
 export function rank<T>(items: T[], query: string, key: (item: T) => string): T[] {

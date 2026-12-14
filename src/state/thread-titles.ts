@@ -44,19 +44,27 @@ export function useThreadTitle(thread: string | undefined, path?: string): strin
 }
 
 /** Lists that search names read the three indexes once for the whole list. */
-export function useThreadTitleLookup() {
-  const local = useThreadTitles((state) => state.byThread)
-  const listed = useRailAcp(listedThreadTitles)
-  const overrides = usePrefs((prefs) => prefs.titleOverrides)
+export function useThreadTitleLookup(enabled = true) {
+  const local = useThreadTitles((state) => enabled ? state.byThread : undefined)
+  const listed = useRailAcp((state) => enabled ? listedThreadTitles(state) : undefined)
+  const overrides = usePrefs((prefs) => enabled ? prefs.titleOverrides : undefined)
   return useMemo(() => (thread: string | undefined, path?: string) => resolveTitle(
-    thread ? local[thread] : undefined,
-    thread ? listed.get(thread) : undefined,
-    path ? overrides[path] : undefined,
+    thread ? local?.[thread] : undefined,
+    thread ? listed?.get(thread) : undefined,
+    path ? overrides?.[path] : undefined,
   ), [local, listed, overrides])
 }
 
 /** Changes told while the whole set is loading, applied over it once it arrives. */
 let told: ThreadTitleEntry[] | null = null
+// The host broadcasts each saved name before answering the writer. Keep its last confirmed
+// value separate from the pending edits so an older event cannot cover a newer local name.
+interface Renaming {
+  confirmed: ThreadTitleEntry
+  pending: ThreadTitleEntry[]
+  override?: string
+}
+const renaming = new Map<string, Renaming>()
 
 function merge(byThread: Readonly<Record<string, ThreadTitle>>, entries: readonly ThreadTitleEntry[]): Readonly<Record<string, ThreadTitle>> {
   let next: Record<string, ThreadTitle> | undefined
@@ -76,9 +84,25 @@ function merge(byThread: Readonly<Record<string, ThreadTitle>>, entries: readonl
   return next ?? byThread
 }
 
+function publish(entries: readonly ThreadTitleEntry[]): void {
+  threadTitlesStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
+}
+
 export function applyThreadTitles(entries: readonly ThreadTitleEntry[]): void {
   told?.push(...entries)
-  threadTitlesStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
+  if (!renaming.size) return publish(entries)
+  publish(entries.map((entry) => {
+    const edits = renaming.get(entry.thread)
+    if (!edits) return entry
+    edits.confirmed = entry
+    edits.override = undefined
+    // An echo acknowledges that edit and everything before it. An unrelated window's
+    // update is the fallback if our outstanding writes are refused.
+    const at = edits.pending.findIndex((edit) => edit.title === entry.title && edit.source === (entry.source ?? "user"))
+    if (at >= 0) edits.pending.splice(0, at + 1)
+    if (!edits.pending.length) renaming.delete(entry.thread)
+    return edits.pending.at(-1) ?? entry
+  }))
 }
 
 export async function loadThreadTitles(): Promise<void> {
@@ -89,7 +113,14 @@ export async function loadThreadTitles(): Promise<void> {
   try {
     const all = await getMako().threadTitles()
     if (told !== late) return
-    threadTitlesStore.set({ byThread: merge(merge({}, all), late) })
+    const loaded = merge(merge({}, all), late)
+    const pending: ThreadTitleEntry[] = []
+    for (const [thread, edits] of renaming) {
+      const saved = loaded[thread]
+      edits.confirmed = saved ? { thread, ...saved } : { thread, title: null }
+      pending.push(...edits.pending)
+    }
+    threadTitlesStore.set({ byThread: merge(loaded, pending) })
   } finally {
     if (told === late) told = null
   }
@@ -105,24 +136,41 @@ export async function loadThreadTitles(): Promise<void> {
 export async function renameThreadTitle(input: { thread?: string; path: string; title: string; shown: string; native?: string }): Promise<void> {
   const next = input.title.trim()
   if (next === input.shown) return
-  const overrides = { ...prefsStore.get().titleOverrides }
   if (!input.thread || !hasBridge()) {
+    const overrides = { ...prefsStore.get().titleOverrides }
     if (next && next !== input.native) overrides[input.path] = next
     else delete overrides[input.path]
     setPref("titleOverrides", overrides)
     return
   }
   const thread = input.thread
-  const before = threadTitlesStore.get().byThread
-  const previousOverride = overrides[input.path]
-  delete overrides[input.path]
-  setPref("titleOverrides", overrides)
-  applyThreadTitles([next ? { thread, title: next, source: "user" } : { thread, title: null }])
+  const before = threadTitlesStore.get().byThread[thread]
+  const previousOverride = prefsStore.get().titleOverrides[input.path]
+  if (previousOverride) {
+    const overrides = { ...prefsStore.get().titleOverrides }
+    delete overrides[input.path]
+    setPref("titleOverrides", overrides)
+  }
+  const edits: Renaming = renaming.get(thread) ?? {
+    confirmed: before ? { thread, ...before } : { thread, title: null },
+    pending: [],
+    override: previousOverride,
+  }
+  const edit: ThreadTitleEntry = { thread, title: next || null, source: "user" }
+  edits.pending.push(edit)
+  renaming.set(thread, edits)
+  publish([edit])
   try {
-    applyThreadTitles([await getMako().renameThread(crypto.randomUUID(), thread, next || null, input.native)])
+    const saved = await getMako().renameThread(crypto.randomUUID(), thread, edit.title, input.native)
+    if (edits.pending.includes(edit)) applyThreadTitles([saved])
   } catch (error) {
-    threadTitlesStore.set({ byThread: before })
-    if (previousOverride) setPref("titleOverrides", { ...prefsStore.get().titleOverrides, [input.path]: previousOverride })
+    const at = edits.pending.indexOf(edit)
+    if (at < 0) return
+    edits.pending.splice(at, 1)
+    publish([edits.pending.at(-1) ?? edits.confirmed])
+    if (edits.pending.length) return
+    renaming.delete(thread)
+    if (edits.override) setPref("titleOverrides", { ...prefsStore.get().titleOverrides, [input.path]: edits.override })
     toast.error("The thread kept its name", { description: error instanceof Error ? error.message : String(error) })
   }
 }

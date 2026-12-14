@@ -28,7 +28,8 @@ import {
   type CapabilityItem,
 } from "@/lib/composer-capabilities"
 import { fileDir, fileName, workspaceName } from "@/lib/format"
-import { fuzzy, type FuzzyMatch } from "@/lib/fuzzy"
+import { bestReferences, matchingTranscripts, REFERENCE_LIMIT, topReferences, transcriptIndex } from "@/lib/reference-search"
+import { fuzzy, fuzzyScore, type FuzzyMatch } from "@/lib/fuzzy"
 import { activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import {
   capabilityToken,
@@ -49,14 +50,13 @@ import { useThreadTitleLookup } from "@/state/thread-titles"
 import { useThreads } from "@/state/threads"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useWorktrees } from "@/state/worktrees"
-import { codeOfThread, handleOfThread, handleProject, handleSearchKey } from "@/lib/thread-handle"
+import { codeOfThread, handleOfThread } from "@/lib/thread-handle"
 import { handleCode } from "@mako/host/contracts/thread-handles"
 import { addressableFins, finMentionHint, finPick, useThreadChildren } from "@/state/apex-fins"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import type { LiveSessionCommand } from "@/lib/types"
 import { openSettings } from "@/lib/open-settings"
 
-const REFERENCE_LIMIT = 9
 const EMPTY_COMMANDS: LiveSessionCommand[] = []
 
 export type MentionKind = "@" | "/" | "#"
@@ -161,16 +161,20 @@ export function MentionMenu({
     mcp.ensure(workspaceCwd)
   }, [capabilities, workspaceCwd])
 
-  const titleOf = useThreadTitleLookup()
+  const titleOf = useThreadTitleLookup(kind === "@")
   const threads = useThreads((state) => state.threads)
   const threadOf = useThreadGroups((state) => state.threadOf)
   const folderMap = useWorktrees((state) => state.folderMap)
+  const transcripts = useMemo(() => kind === "@"
+    ? transcriptIndex(threads, (ref) => rowThread(ref, threadOf), folderMap)
+    : [], [kind, threads, threadOf, folderMap])
   const typed = handleCode(query)
   const appView = useComposerAppView()
   const { files } = useWorkspaceFiles(kind === "@")
   // Folders are every directory a listed file sits in; `@src/lib/` reads
   // as the folder, the way agent CLIs take a directory mention.
-  const folders = useMemo(() => {
+  const paths = useMemo(() => {
+    if (kind !== "@") return []
     const seen = new Set<string>()
     for (const file of files) {
       let at = file.path.lastIndexOf("/")
@@ -181,13 +185,33 @@ export function MentionMenu({
         at = folder.lastIndexOf("/")
       }
     }
-    return [...seen].sort()
-  }, [files])
+    return [
+      ...files.map((file) => ({ ...file, key: file.path.toLowerCase(), folder: false })),
+      ...[...seen].sort().map((path) => ({ path, key: path.toLowerCase() + "/ folder directory", folder: true, changed: false })),
+    ]
+  }, [kind, files])
+
+  const fileMatches = useMemo(() => {
+    if (query.includes(" ")) return []
+    const term = query.trim().toLowerCase()
+    return bestReferences(term ? paths : paths.slice(0, REFERENCE_LIMIT), (row) => fuzzyScore(term, row.key))
+      .map(({ item, score }) => {
+        const { path, folder } = item
+        const suffix = folder ? "/" : ""
+        return { score, item: {
+          value: `@${path}${suffix}`, key: item.key, title: fileName(path) + suffix,
+          hint: fileDir(path), badge: item.changed ? "changed" : undefined, code: true,
+          icon: folder ? <FolderIcon className="size-3.5 text-muted-foreground" /> :
+            <FileIcon className={cn("size-3.5", fileKind(path) === "code" && "text-muted-foreground")} />,
+        } }
+      })
+  }, [paths, query])
 
   // A Fin of a host before direct messages has no `child.name`, and isn't offered.
   const apexThread = useAcp((state) => (kind === "@" ? activeLiveAcp(state)?.threadId : undefined))
   const fins = useThreadChildren(apexThread)
   const finGroups = useMemo<Group[]>(() => {
+    if (kind !== "@" || query.includes(" ")) return []
     const rows = rankReferences(addressableFins(fins).map((fin) => ({
       value: finPick(fin.fin),
       title: fin.title,
@@ -196,11 +220,11 @@ export function MentionMenu({
       key: `${fin.title} ${fin.name} fin`,
     })), query)
     return rows.length ? [{ label: `${FIN_WORD}s`, rows }] : []
-  }, [fins, query])
+  }, [fins, kind, query])
   // The person's Apexes, each with what it covers: picked, the message goes to that Apex instead.
   const apexes = useApexList()
   const apexGroups = useMemo<Group[]>(() => {
-    if (kind !== "@") return []
+    if (kind !== "@" || query.includes(" ")) return []
     const rows = rankReferences(apexes.filter((apex) => apex.thread !== apexThread && apex.conversation).map((apex) => ({
       value: apexPick(apex.thread),
       title: apex.name,
@@ -212,7 +236,7 @@ export function MentionMenu({
   }, [apexes, apexThread, kind, query])
 
   const referenceGroups = useMemo<Group[]>(() => {
-    if (capabilities) return []
+    if (kind !== "@") return []
     const conflicts = git?.files.filter(file => file.status === "conflicted").length ?? 0
     const app = appSetupRow(appView)
     const candidates = [
@@ -237,52 +261,27 @@ export function MentionMenu({
         icon: <GitPullRequestIcon className="size-3.5" />,
         key: `pull request pr #${pull.number} ${pull.number} ${pull.title} ${pull.head} github checks review`,
       }] : []),
-      ...threads.map((thread) => {
-        // A typed handle finds its Thread by its word and code, last in the key, and the row then says the handle
-        // where its folder's name stood: the pick writes the token any mention of it does.
-        const id = rowThread(thread, threadOf)
-        const title = titleOf(id, thread.path) ?? thread.title
-        const project = handleProject(thread, folderMap)
-        const named = id !== undefined && typed !== undefined && codeOfThread(id).startsWith(typed)
-        return {
-          value: threadToken(thread.harness, threadReferenceId(thread)),
-          title: title ?? "Untitled conversation",
-          hint: [harnessTitle(thread.harness), named ? handleOfThread(id, project) : thread.cwd ? workspaceName(thread.cwd) : null]
-            .filter(Boolean)
-            .join(" · "),
-          icon: <HarnessIcon harness={thread.harness} className="size-3.5" />,
-          key: `${title ?? ""} ${thread.cwd ?? ""} ${thread.harness} ${thread.model ?? ""}${id === undefined ? "" : ` ${handleSearchKey(id, project)}`}`,
-        }
-      }),
-      ...files.map((file) => ({
-        value: `@${file.path}`,
-        title: fileName(file.path),
-        hint: fileDir(file.path),
-        badge: file.changed ? "changed" : undefined,
-        code: true,
-        icon: (
-          <FileIcon
-            className={cn(
-              "size-3.5",
-              fileKind(file.path) === "code" && "text-muted-foreground"
-            )}
-          />
-        ),
-        key: file.path,
-      })),
-      ...folders.map((folder) => ({
-        value: `@${folder}/`,
-        title: `${fileName(folder)}/`,
-        hint: fileDir(folder),
-        icon: <FolderIcon className="size-3.5 text-muted-foreground" />,
-        code: true,
-        key: `${folder}/ folder directory`,
-      })),
     ]
-    if (kind === "#") return []
-    const rows = rankReferences(candidates, query)
+    const term = query.trim().toLowerCase()
+    const multi = query.includes(" ")
+    const rows = topReferences([
+      ...bestReferences(multi ? [] : candidates, (row) => fuzzyScore(term, row.key.toLowerCase())),
+      ...matchingTranscripts(transcripts, query, titleOf).map(({ item, score }) => {
+        const { ref, id, project, title } = item
+        const named = id && typed && codeOfThread(id).startsWith(typed)
+        const where = named ? handleOfThread(id, project) : ref.cwd && workspaceName(ref.cwd)
+        const session = ref.title !== title ? ref.title : undefined
+        const value = threadToken(ref.harness, threadReferenceId(ref))
+        return { score, item: {
+          key: value, value, title: title ?? "Untitled conversation",
+          hint: [harnessTitle(ref.harness), session, where].filter(Boolean).join(" · "),
+          icon: <HarnessIcon harness={ref.harness} className="size-3.5" />,
+        } }
+      }),
+      ...fileMatches,
+    ]).map(({ item }) => ({ ...item, indices: [] }))
     return rows.length ? [{ label: "Context", rows }] : []
-  }, [appView, blockedPull, capabilities, files, folderMap, folders, git, kind, pull, query, threadOf, threads, titleOf, typed])
+  }, [appView, blockedPull, git, kind, fileMatches, pull, query, titleOf, transcripts, typed])
 
   // `#` names a pull request, any of the repository's, open, closed or merged, or an issue, open or closed.
   const pullSearch = usePullRequestSearch(kind === "#" ? query : null)
@@ -762,17 +761,7 @@ function rankReferences<T extends Omit<Row, "indices"> & { key: string }>(
   items: T[],
   query: string
 ): Row[] {
-  const term = query.trim()
-  if (!term)
-    return items.slice(0, REFERENCE_LIMIT).map((item) => ({ ...item, indices: [] }))
-  const top: Array<{ item: T; score: number }> = []
-  for (const item of items) {
-    const match = fuzzy(term, item.key)
-    if (!match) continue
-    const at = top.findIndex((entry) => match.score > entry.score)
-    if (at === -1) top.push({ item, score: match.score })
-    else top.splice(at, 0, { item, score: match.score })
-    if (top.length > REFERENCE_LIMIT) top.pop()
-  }
-  return top.map((entry) => ({ ...entry.item, indices: [] }))
+  const term = query.trim().toLowerCase()
+  return bestReferences(term ? items : items.slice(0, REFERENCE_LIMIT), (item) => fuzzyScore(term, item.key.toLowerCase()))
+    .map(({ item }) => ({ ...item, indices: [] }))
 }

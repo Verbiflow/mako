@@ -273,6 +273,23 @@ A harness switch keeps the Thread ID. Tabs for several Sessions of one Apex keep
 A Fin keeps its own name and a fork has its own ID. The palette opens a listed conversation by its identity,
 so equal titles on unrelated Threads stay distinct.
 
+### Finding a transcript after a rename
+
+Press Enter or move out of the rename field to save. Escape cancels. In a new draft, type `@` followed by the
+name, including spaces. The picker searches the same name as the rail and keeps each Session's own title
+searchable. A pick inserts the Session's full reference token. Two Sessions with the same Thread name can
+therefore attach different transcripts. An already open picker and draft chips follow renames.
+
+Existing drafts keep their tokens and recover their labels as soon as the catalog and names load. A saved
+window rename still wins over a generated name. A newer explicit Thread name takes precedence. No scan or
+migration is needed for search. A pending edit stays visible across a reload of the list and earlier host
+replies. If the host refuses the edits, the last confirmed name returns.
+
+Search reads the current names alongside the desk's existing transcript catalog. The picker folds a changed name
+on demand and ranks the cached keys before drawing the results. It never reads a transcript to find a name.
+A listing on another computer can name a catalog copy, but a listing alone gives no access to a transcript.
+Only picking a reference or sending a draft that contains one requests its transcript.
+
 ## The tab model
 
 A tab is something open in this window, across Threads:
