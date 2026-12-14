@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { MOVE_TEMP_BYTES, MOVE_TEMP_FILES } from "@mako/sessions/record-sync"
+import { MOVE_LIMIT_MESSAGE, MOVE_TEMP_BYTES, MOVE_TEMP_FILES } from "@mako/sessions/record-sync"
 import { MOVE_CHECKPOINT_MAX_BYTES } from "@mako/protocol/moves"
 import { RECORD_PACK_BYTES } from "@mako/protocol/records"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
@@ -10,16 +10,19 @@ import { ScratchSource, Batch, type Check } from "./device-transfer-scratch.js"
 import { TransferStore } from "./device-transfer.js"
 import type { Capacity } from "./device-transfer-receive.js"
 
+// A host operation must fit the direct route's 4 MiB frame after base64, range metadata and the envelope.
+const MOVE_WINDOW = { chunk: 2 * 1024 ** 2, batch: 2 * 1024 ** 2 }
+
 type Send = (command: JsonObject) => Promise<JsonValue>
 
 /** Only the move's private output goes on this route. Optional scratch is selected and copied separately. */
 export async function sendMoveFiles(folder: string, send: Send, check: Check) {
   const { revision, bytes, count } = await new ScratchSource(folder).scan({}, check)
-  if (bytes > MOVE_TEMP_BYTES || count > MOVE_TEMP_FILES + 1) throw new Error("The required move files exceed temporary storage. Keep the Thread here.")
-  const local = new ScratchEndpoint(new TransferStore(folder), revision)
+  if (bytes > MOVE_TEMP_BYTES || count > MOVE_TEMP_FILES + 1) throw new Error(MOVE_LIMIT_MESSAGE)
+  const local = new ScratchEndpoint(new TransferStore(folder, undefined, MOVE_WINDOW), revision)
   const copy = async (preview: boolean) => {
     const result = await copyScratch({ direction: "push", path: "required", local: folder, select: ["required"], revision, preview },
-      command => local.run(command, check), send, check, { sent: 0, bytes: 0 })
+      command => local.run(command, check), send, check, { sent: 0, bytes: 0 }, MOVE_WINDOW)
     const { fits, skipped, fitFiles, required, available } = result.scratch
     if (!fits || skipped || fitFiles !== result.files)
       throw new Error(`Only ${fitFiles} of ${result.files} required move files fit. They need ${required} bytes and ${available} are available after the reserve. Free space or choose another device. Optional scratch can follow separately.`)
@@ -46,7 +49,7 @@ export class MoveFiles {
 
   constructor(folder: string, capacity?: Capacity) {
     this.#folder = folder
-    this.#store = new TransferStore(join(folder, "state"), capacity)
+    this.#store = new TransferStore(join(folder, "state"), capacity, MOVE_WINDOW)
   }
 
   /** A restart must not reset the byte budget or let a second version leave another partial file. */
@@ -64,7 +67,7 @@ export class MoveFiles {
         this.#files.set(item.path, version)
         this.#bytes += item.size
       }
-      if (this.#files.size > MOVE_TEMP_FILES || this.#bytes > MOVE_TEMP_BYTES) throw new Error("Too much temporary move data.")
+      if (this.#files.size > MOVE_TEMP_FILES || this.#bytes > MOVE_TEMP_BYTES) throw new Error(MOVE_LIMIT_MESSAGE)
     }
     return added
   }

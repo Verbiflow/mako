@@ -106,7 +106,8 @@ Each step is the cloud's, in order:
    refuses the move here, before anything changes, with its fix (section 4).
 2. **Ahead.** Device moves version 3 sends required bytes over the same direct or relayed runtime link
    as the other calls. Neither an archive nor a cloud machine is needed. Older devices keep reading the
-   owner's originals. The destination is asked to get ready
+   owner's originals. A Windows sender requires version 3 so drive and UNC paths can be mapped
+   under the destination checkout. The destination is asked to get ready
    (`mako:move-ready`, with `from`, this device's ID): it finds its checkout of the Thread's remote, or clones it
    (`PlacedCheckouts`, as a placed Fin's start does), makes the Thread's worktree on its branch at the checkpoint's
    head, and answers the folder there. When it retries a project it compares the resolved project folder with
@@ -147,11 +148,18 @@ Each step is the cloud's, in order:
 
 The required set includes every repository checkpoint, the carry and each moving Session's native records.
 The catalog uses `RecordSync` with immutable pages and packed chunks. The receiver only accepts those files
-under its private move directory. A move stages at most 512 MiB across 32,768 files, with the existing
-96 MiB limit per checkpoint. The scratch copy driver estimates the full set before sending, verifies
-existing ranges and rechecks available space with a 64 MiB reserve while writing. One batch carries at
-most 8 MiB, in pieces up to 4 MiB. After a disconnect it can recheck and resume the files. After dispatch
-it asks for the ownership receipt by move ID. A claim or refusal retires the temporary files.
+under its private move directory. Each Thread can stage up to 512 MiB of encoded records and Git bundles
+across 32,768 files, including the existing 96 MiB limit per checkpoint. This bounds a disconnected
+move's disk use and the memory and inode cost of many small records. It allows five full checkpoints
+with 32 MiB left for records and the carry. An over-limit set found during preparation stops the move
+before any turns pause. Push large commits first or keep the Thread on the source device.
+
+Space is checked separately. The scratch copy driver verifies existing ranges and estimates all required
+files before sending. It checks free blocks and any reported quota again while writing, leaving a 64 MiB
+reserve. Restoring Git and native records may need additional space. A failed restore prevents the claim.
+Move calls carry up to 2 MiB at once so base64 and metadata fit the direct route's 4 MiB frame. After
+a disconnect the sender can recheck and resume the files. After dispatch it asks for the ownership
+receipt by move ID. A claim or refusal retires the temporary files.
 
 Version 3 leaves files outside the project on their original device and lists them in the move result.
 Optional scratch stays separate. Use `scratchList` to page through a folder, then preview and copy just
@@ -193,6 +201,12 @@ For another device the selection goes in `MoveTarget.withFins`. Without it, movi
 worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
 checks the whole selection and confirms every report route. It transfers up to three Fin worktrees at
 once and applies their checkpoints in turn because sibling worktrees share Git’s temporary refs.
+Version 3 releases each receiver slot as soon as its batch commits. The receiver keeps at most eight open file transfers.
+Before sending a Fin's files, the source records that an unused destination needs cleanup. Only a Fin
+about to move replaces that record with its move plan. If preparation fails, the parent stays here or
+a sibling's receipt is missing, the source discards unstarted Fins' temporary files and asks the receiver
+to refuse those probes. A restarted host retries outstanding cleanup without starting a Fin. A dispatched
+move keeps its own state until the destination answers.
 `mako:move-ready` takes an optional `from.following` with the parent, its move ID and the original start operation. Only a receiver
 that accepts Fin worktrees answers `following: true`. An older receiver refuses the extra field or omits
 the answer. This leaves ordinary device moves compatible without a new minimum link version.

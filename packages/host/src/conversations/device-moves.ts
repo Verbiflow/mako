@@ -195,6 +195,10 @@ export class DeviceArrivals {
     }
   }
 
+  get receiving() {
+    return this.#files.size
+  }
+
   async bytes(input: { move: string; scope: string; command: JsonValue }) {
     const move = MoveIdSchema.parse(input.move)
     return this.#change(move, async () => {
@@ -205,12 +209,26 @@ export class DeviceArrivals {
       if (!local || input.scope !== local.link.id) throw new Error("The files belong to another move.")
       let files = this.#files.get(move)
       if (!files) {
-        if (this.#files.size >= 8) throw new Error("Finish a move before starting another.")
         const { MoveFiles } = await import("../control/index.js")
+        // An idle sender can reopen its manifest and verify the partial ranges. Never evict an active write.
+        if (this.#files.size >= 8) {
+          const idle = [...this.#files.keys()].find(id => !this.#writing.has(id))
+          if (!idle) throw new Error("Finish a move before starting another.")
+          this.#files.delete(idle)
+        }
         files = new MoveFiles(local.folder, this.#deps.files?.capacity)
         this.#files.set(move, files)
       }
-      return files.run(MoveCommand.parse(input.command), () => this.#check(record))
+      try {
+        const command = MoveCommand.parse(input.command)
+        const result = await files.run(command, () => this.#check(record))
+        // The next batch can reopen the manifest. A sibling's failure may prevent staging altogether.
+        if (command.action === "xfer-commit") this.#files.delete(move)
+        return result
+      } catch (error) {
+        this.#files.delete(move)
+        throw error
+      }
     })
   }
 
@@ -315,6 +333,7 @@ export class DeviceArrivals {
       if (!record.handOver) {
         record.handOver = { request: input.request, phase: "arriving", done: [], since: this.#now() }
         await this.#write(record)
+        this.#files.delete(record.move)
       }
       if (record.handOver.phase === "arriving" || record.handOver.phase === "running") void this.#run(record.move)
       return stateOf(record, record.handOver)
@@ -344,6 +363,7 @@ export class DeviceArrivals {
       if (record?.transfer) await this.#identity(record.transfer, input.from)
       const known = await this.#answerOf(move)
       if (known) return known
+      if (record?.transfer && record.handOver) throw new Error("Wait for the destination to confirm the handoff.")
       const handoff = input.handoff ?? (record?.handOver && handoffOf(record.handOver.request))
       if (handoff) threads.refuse({ operationId: namedUuid(`mako device move\0${move}\0refuse`), handoff, reason: input.reason, actor: threads.person() })
       if (record) {
@@ -363,6 +383,7 @@ export class DeviceArrivals {
     for (const name of names) {
       if (!name.endsWith(".json")) continue
       const record = await this.#read(name.slice(0, -".json".length)).catch(() => undefined)
+      if (record?.transfer && (record.refused || this.#store().arrivalAnswer(record.move)) && !this.#running.has(record.move)) await this.#clear(record)
       if (record?.handOver && (record.handOver.phase === "arriving" || record.handOver.phase === "running")) resumed.push(this.#run(record.move))
     }
     await Promise.all(resumed)

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { copyFile, mkdir, rm, statfs, stat, readdir, readFile, mkdtemp } from "node:fs/promises"
 import { z } from "zod"
-import { MOVE_TEMP_BYTES, MOVE_RECORD_BASE, moveFolder, type RecordsLink } from "@mako/sessions/record-sync"
+import { MOVE_LIMIT_MESSAGE, MOVE_TEMP_BYTES, MOVE_RECORD_BASE, moveFolder, type RecordsLink } from "@mako/sessions/record-sync"
 import type { JsonValue } from "../contracts/json.js"
 import { ExecutionOwnerSchema } from "../contracts/thread-execution.js"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -37,7 +37,8 @@ export function temporaryMove(root: string, move: string, thread: string, transf
       const size = (await stat(file)).size
       let used = 0
       for (const name of await readdir(required)) used += (await stat(join(required, name))).size
-      if (used + size > MOVE_TEMP_BYTES || bavail * bsize < size + 64 * 1024 ** 2)
+      if (used + size > MOVE_TEMP_BYTES) throw new Error(MOVE_LIMIT_MESSAGE)
+      if (bavail * bsize < size + 64 * 1024 ** 2)
         throw new Error("The required checkouts need more temporary space. Push large changes or free space before moving.")
       await copyFile(file, bundle(hash))
     },

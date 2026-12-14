@@ -8,7 +8,7 @@ import type { ExportPage, RecordStore } from "./record-store.js"
 import { UploadBudget, type UploadReservation } from "./upload-budget.js"
 import { inSlices, type Steps } from "./slices.js"
 
-export { MOVE_RECORD_BASE, MOVE_TEMP_BYTES, MOVE_TEMP_FILES, moveFolder, moveRecords } from "./move-records.js"
+export { MOVE_LIMIT_MESSAGE, MOVE_RECORD_BASE, MOVE_TEMP_BYTES, MOVE_TEMP_FILES, moveFolder, moveRecords } from "./move-records.js"
 export type { RecordRemote } from "@mako/protocol/records"
 
 /**

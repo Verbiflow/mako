@@ -9,6 +9,7 @@ import type { RecordsLink } from "./record-sync.js"
 export const MOVE_RECORD_BASE = "mako-move://local"
 export const MOVE_TEMP_BYTES = 512 * 1024 ** 2
 export const MOVE_TEMP_FILES = 32_768
+export const MOVE_LIMIT_MESSAGE = `A move can stage up to ${MOVE_TEMP_BYTES / 1024 ** 2} MiB across ${MOVE_TEMP_FILES} files. Push large commits first or keep this Thread here.`
 export const moveFolder = (root: string, id: string) => {
   if (!/^[a-f0-9]{64}$/.test(id)) throw new Error("Invalid move scope.")
   return join(root, "moving", id)
@@ -43,7 +44,7 @@ export function moveRecords(root: string, link: RecordsLink): RecordRemote {
   const save = async (file: string, data: Uint8Array) => {
     await (ready ??= opening())
     bytes += data.length
-    if (++count > MOVE_TEMP_FILES || bytes > MOVE_TEMP_BYTES) throw new Error("The required move records exceed temporary storage. Keep the Thread here.")
+    if (++count > MOVE_TEMP_FILES || bytes > MOVE_TEMP_BYTES) throw new Error(MOVE_LIMIT_MESSAGE)
     const { bavail, bsize } = await statfs(folder)
     if (bavail * bsize < data.length + 64 * 1024 ** 2) throw new Error("Free space on the sending device before moving this Thread.")
     await writeFile(file, data, { flag: "wx", mode: 0o600 })

@@ -6,6 +6,7 @@ import { cloudFinThread, CloudFinMoveSchema, CloudFinStartSchema, finMoveDigest,
 import { selectionOf } from "../contracts/accounts.js"
 import { ThreadParentSchema, type ThreadParent, type FinDeparture } from "../contracts/agents.js"
 import { createHash, randomUUID } from "node:crypto"
+import { windowsPath } from "../contracts/worktree-paths.js"
 import { sameFolder, withinFolder } from "../base/real-folders.js"
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
@@ -631,8 +632,9 @@ type Destination = {
  * can: one that says none takes no Thread from another device, and one before projects takes a Thread of one
  * repository only (`DEVICE_MOVES_PROJECTS`).
  */
-export function devicesMovesRefusal(moves: number | undefined, several: boolean, device: string): string | undefined {
+export function devicesMovesRefusal(moves: number | undefined, several: boolean, device: string, folder?: string): string | undefined {
   if (!moves) return `${device} runs a Mako that takes no Thread from another device yet. Update Mako there, then move it again.`
+  if (folder && windowsPath(folder) && moves < DEVICE_MOVES_TRANSFER) return `Update Mako on ${device} to receive Windows checkout paths.`
   if (several && moves < DEVICE_MOVES_PROJECTS) return `${device} runs a Mako that takes a Thread of one repository only. Update Mako there, then move it again.`
   return undefined
 }
@@ -858,14 +860,17 @@ export class CloudMoves {
     const later = !own && this.#options.ownBranch !== undefined
     let sessions: readonly PlanSession[]
     let remotes: string[]
+    let folder: string | undefined
     try {
       if (later) {
         sessions = (await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, "later", to)).sessions
         const planned = await this.#options.planned?.(conversationId)
+        folder = planned?.repositories[0]?.root
         remotes = planned ? await Promise.all(planned.repositories.map(async ({ root }) => (await this.#options.repositoryOf(root)).url)) : []
       } else {
         const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, "now", to)
         sessions = plan.sessions
+        folder = plan.folder
         remotes = [plan.repository.url, ...plan.others.map((other) => other.url)]
       }
     } catch (error) {
@@ -880,7 +885,7 @@ export class CloudMoves {
     ])
     if (said.status === "rejected") return { kind: "unreachable", reason: `${name} didn't answer: ${errorMessage({ error: said.reason })}` }
     const moves = MovesSpokenSchema.safeParse(said.value).data?.moves
-    const refusal = devicesMovesRefusal(moves, remotes.length > 1, name)
+    const refusal = devicesMovesRefusal(moves, remotes.length > 1, name, folder)
     if (refusal) return { kind: "update", reason: refusal }
     const there = catalog.status === "fulfilled" ? PlaceHarnessesSchema.safeParse(catalog.value).data : undefined
     if (there) {
@@ -969,12 +974,12 @@ export class CloudMoves {
     for (const name of names) {
       if (!name.endsWith(".json")) continue
       const plan = await this.#read(MoveIdSchema.parse(name.slice(0, -".json".length))).catch(() => undefined)
-      if (!plan || this.#running.has(plan.move) || this.#heldMoves.has(plan.move)) continue
+      if (!plan || this.#running.has(plan.move) || this.#heldMoves.has(plan.move) || (plan.following && this.#running.has(plan.following.groupMove))) continue
       if (plan.group?.some((fin) => fin.at === "unconfirmed")) groups.push(plan)
-      if (plan.phase === "started" || plan.phase === "kept-here") await this.#cancelUnused(plan)
-      if (plan.phase === "started") continue
-      if (plan.phase === "kept-here") {
-        if (plan.cleanupPending) void this.#cleanup(plan)
+      if (plan.phase === "started" || plan.phase === "kept-here") {
+        await this.#cancelUnused(plan)
+        if (plan.cleanupPending) await this.#cleanupPending(plan)
+        else await this.#clearTemporary(plan)
         continue
       }
       this.#leaving.set(plan.move, plan.thread)
@@ -1350,7 +1355,6 @@ export class CloudMoves {
       await this.#stageCloud(parent, children)
       return children
     }
-    // No resumable move file for a probe. A stopped host must never start moving an unpaused child.
     // Sibling worktrees share the repository's temporary checkpoint refs. Transfer in parallel,
     // but let each fetch and clear those refs before the next application starts.
     let staged = Promise.resolve()
@@ -1508,8 +1512,7 @@ export class CloudMoves {
       const child = staged.get(fin.move)
       if (!child) continue
       // The parent already owns its mirrored edge there. A Fin refused here continues to use that route.
-      // The first durable child plan precedes any pause. Recovery can now distinguish an unstarted
-      // child from an attempted handoff whose result is unknown.
+      // Replace the cleanup obligation with a runnable plan before any pause.
       await this.#write(child)
       fin.at = "unconfirmed"
       await this.#write(parent)
@@ -1560,6 +1563,16 @@ export class CloudMoves {
       plan.recovery = error.unconfirmed ? "unknown" : "not-applied"
       await this.#write(plan)
       return this.#held(plan)
+    } finally {
+      // Staging drains its workers before returning. Only untouched probes can still owe cleanup.
+      if (selection === "selected" && plan.group && plan.to) {
+        await mapLimit(plan.group, 3, async fin => {
+          if (fin.at !== "source") return
+          const child = await this.#read(fin.move).catch(() => undefined)
+          if (child?.transfer && child.following?.groupMove === plan.move && child.thread === fin.child &&
+              child.phase === "kept-here" && child.cleanupPending) await this.#cleanup(child)
+        })
+      }
     }
   }
 
@@ -1715,7 +1728,7 @@ export class CloudMoves {
     // one that takes a project folder of one repository only is updated for a project of several.
     if (plan.to) {
       const said = MovesSpokenSchema.safeParse(decodeRuntimeValue(await named(`It can't move to ${whereTo(plan)}`, destination.call("mako:agents-capabilities", [])))).data
-      const refusal = devicesMovesRefusal(said?.moves, plan.others.length > 0, whereTo(plan))
+      const refusal = devicesMovesRefusal(said?.moves, plan.others.length > 0, whereTo(plan), plan.folder)
       if (refusal) throw new Error(refusal)
       if ((said?.moves ?? 0) >= DEVICE_MOVES_TRANSFER || plan.transfer) {
         const threads = this.#options.threads()
@@ -1738,7 +1751,8 @@ export class CloudMoves {
         const local = temporaryMove(devices.recordsRoot, plan.move, plan.thread, transfer)
         proof = await devices.sign?.(plan.to.device, { thread: plan.thread, action: "mako:move-bytes", digest: await callDigest(local.link.id) })
         plan.timings.made = Date.now() - plan.began
-        if (!stageFin) await this.#write(plan)
+        // A stopped host can discard an unstarted Fin, but must never start it on recovery.
+        await this.#write(stageFin ? { ...plan, phase: "kept-here", cleanupPending: true } : plan)
       }
     }
     // A prewarmed destination may have read the account before a local change reached it.
@@ -2381,17 +2395,25 @@ export class CloudMoves {
     this.#options.resumeTree?.(plan.thread)
   }
 
+  #cleanupPending(plan: Plan) {
+    // A retry on this device can need the same disk space immediately. Hosted cleanup runs in the background.
+    if (plan.transfer) return this.#cleanup(plan)
+    void this.#cleanup(plan)
+    return undefined
+  }
+
   /** A refusal by move ID is idempotent. A lost reply leaves the obligation on disk for the next host. */
   async #cleanup(plan: Plan): Promise<void> {
     if (this.#cleaning.has(plan.move)) return
     this.#cleaning.add(plan.move)
     try {
+      await this.#clearTemporary(plan)
       try {
         const answer = await this.#refuse(plan, plan.reason ?? "It stayed here.")
         if (answer?.kind !== "refused" || answer.move !== plan.move) return
       } catch (error) {
-        // The source never released. A hold at the unused destination ends automatic cleanup too.
-        if (!(error instanceof CloudRecoveryError)) throw error
+        // A held hosted destination needs no further cleanup. A device still owes its refusal.
+        if (plan.transfer || !(error instanceof CloudRecoveryError)) throw error
       }
       delete plan.cleanupPending
       await this.#write(plan)
@@ -2415,7 +2437,7 @@ export class CloudMoves {
     } else {
       const threads = this.#options.threads()
       if (threads?.moveStatus(plan.move)?.phase === "leaving") this.#options.moves.cancel({ operationId: stepOperation(plan.move, "cancel"), move: plan.move, actor: threads.person() })
-      if (source === "local" && plan.timings.made !== undefined) plan.cleanupPending = true
+      if ((source === "local" || plan.transfer) && plan.timings.made !== undefined) plan.cleanupPending = true
     }
     const paused = plan.handingOff?.paused ?? []
     await this.#stayed(plan.move, plan.thread, plan.handingOff, paused, plan.sessions.map((session) => session.conversationId))
@@ -2427,7 +2449,7 @@ export class CloudMoves {
     plan.reason = reason
     await this.#write(plan)
     await this.#cancelUnused(plan)
-    if (plan.cleanupPending) void this.#cleanup(plan)
+    if (plan.cleanupPending) await this.#cleanupPending(plan)
     hostLog("moves", "a Thread stayed here", { move: plan.move, released, reason, continued: paused.length, ...plan.timings, elapsed: Date.now() - plan.began })
     this.#options.step(plan.asked, plan.move, { kind: "kept-here", reason, ...paused.length && { continued: true }, ...tree && { tree } })
     return { kind: "kept-here", reason, ...tree && { tree } }
@@ -2582,7 +2604,12 @@ export class CloudMoves {
     await writeFileAtomically(join(this.#options.folder, `${plan.move}.json`), JSON.stringify(PlanSchema.parse(plan)))
     if (plan.phase === "claimed" || plan.phase === "kept-here") {
       this.#heldMoves.delete(plan.move)
-      await this.#temporary(plan)?.clear().catch(() => hostWarn("moves", "temporary move cleanup failed", { move: plan.move }))
+      if (!plan.cleanupPending) await this.#clearTemporary(plan)
     }
+  }
+
+  async #clearTemporary(plan: Plan) {
+    if (!plan.transfer || !this.#options.devices?.recordsRoot) return
+    await this.#temporary(plan)?.clear().catch(() => hostWarn("moves", "temporary move cleanup failed", { move: plan.move }))
   }
 }
