@@ -21,7 +21,13 @@ import { applyMoveCheckpoint, captureMoveCheckpoint } from "@mako/host/workspace
  * that begins meanwhile owns the worktree, so the follow lays nothing. The worktree's writes run one at a time.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-cloud-follow-"))
-const git = new Git()
+const git = new class extends Git {
+  importing?: () => void
+  override run(options: Parameters<Git["run"]>[0]) {
+    if (options.args.includes("unbundle")) this.importing?.()
+    return super.run(options)
+  }
+}()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 
 /** A promise the test settles: what a held answer waits on. */
@@ -192,6 +198,24 @@ try {
     assert.equal(readFileSync(join(mac, "local.txt"), "utf8"), "independent")
     assert.equal(readFileSync(join(mac, "a.txt"), "utf8"), "one, as it left\n")
     assert.equal(await follow.laid(cloudThread, mac), undefined)
+  }
+
+  // An ignored file previously laid by the follow can be updated while unchanged.
+  // An edit to that same file during the next import stops the follow.
+  {
+    const { mac, machine, cloudThread } = await moved("carried")
+    writeFileSync(join(mac, ".git", "info", "exclude"), "local.txt\n")
+    const path = join(mac, "local.txt")
+    for (const content of ["one", "two"]) {
+      writeFileSync(join(machine, "local.txt"), content)
+      assert.equal(await follow.follow(cloudThread), "followed")
+      assert.equal(readFileSync(path, "utf8"), content)
+    }
+    writeFileSync(join(machine, "local.txt"), "three")
+    git.importing = () => writeFileSync(path, "independent")
+    assert.equal(await follow.follow(cloudThread), "stopped")
+    git.importing = undefined
+    assert.equal(readFileSync(path, "utf8"), "independent")
   }
 
   // The worktree's writes run one at a time, in the order asked, whoever asks.

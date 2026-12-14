@@ -5,8 +5,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
-import { applyMoveCheckpoint, captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
-import { mergeReturned, sameCheckout, unchangedSince } from "@mako/host/workspaces/move-merge"
+import { applyMoveCheckpoint, captureMoveCheckpoint, prepareMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
+import { sameCheckout, unchangedSince } from "@mako/host/workspaces/move-merge"
 
 /**
  * A Thread's worktree coming back from the cloud after the person changed it here meanwhile (`move-merge.ts`), on real
@@ -63,8 +63,16 @@ try {
   assert.ok(!unchangedSince(sent.checkpoint, kept.checkpoint), "the person's edits read as a change")
 
   // The way back: the machine's laid over it, then merged with what the person did.
-  await applyMoveCheckpoint(git, mac, departed.file, departed.checkpoint, { replace: true })
-  const result = await mergeReturned(git, mac, { base: sent.checkpoint, mine: kept.checkpoint, theirs: departed.checkpoint, bundles: { base: sent.file, mine: kept.file } })
+  const merge = async (base: typeof sent, mine: typeof sent, theirs: typeof sent) => {
+    const apply = await prepareMoveCheckpoint(git, mac, theirs.file, theirs.checkpoint, {
+      replace: true, before: mine,
+      merge: { base: base.checkpoint, mine: mine.checkpoint, bundles: { base: base.file, mine: mine.file } },
+    })
+    await apply()
+    assert.ok(apply.merge)
+    return apply.merge
+  }
+  const result = await merge(sent, kept, departed)
   assert.deepEqual(result.conflicts, ["shared.txt"])
   assert.deepEqual([...result.merged].sort(), ["mine.txt", "notes/todo.md", "shared.txt"])
   assert.equal(result.mine, undefined, "no commits of the person's to keep")
@@ -89,8 +97,7 @@ try {
   sh(mac, "commit", "--quiet", "-am", "the person's own")
   const personHead = sh(mac, "rev-parse", "HEAD")
   const keptAgain = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")))
-  await applyMoveCheckpoint(git, mac, departedAgain.file, departedAgain.checkpoint, { replace: true })
-  const second = await mergeReturned(git, mac, { base: again.checkpoint, mine: keptAgain.checkpoint, theirs: departedAgain.checkpoint, bundles: { base: again.file, mine: keptAgain.file } })
+  const second = await merge(again, keptAgain, departedAgain)
   assert.equal(second.mine, "mako/thread-mac")
   assert.equal(sh(mac, "rev-parse", "mako/thread-mac"), personHead, "the person's commit is kept")
   assert.equal(await read(join(mac, "later.txt")), "later in the cloud\n")
@@ -107,8 +114,7 @@ try {
   sh(mac, "commit", "--quiet", "-am", "the person's other commit")
   const otherHead = sh(mac, "rev-parse", "HEAD")
   const keptThird = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")))
-  await applyMoveCheckpoint(git, mac, departedThird.file, departedThird.checkpoint, { replace: true })
-  const thirdMerge = await mergeReturned(git, mac, { base: third.checkpoint, mine: keptThird.checkpoint, theirs: departedThird.checkpoint, bundles: { base: third.file, mine: keptThird.file } })
+  const thirdMerge = await merge(third, keptThird, departedThird)
   assert.equal(thirdMerge.mine, "mako/thread-mac-2", "a branch of its own, named")
   assert.equal(sh(mac, "rev-parse", "mako/thread-mac"), personHead, "the earlier way back's commit is still kept")
   assert.equal(sh(mac, "rev-parse", "mako/thread-mac-2"), otherHead)
@@ -122,8 +128,7 @@ try {
   sh(mac, "commit", "--quiet", "-am", "the person's next commit")
   const nextHead = sh(mac, "rev-parse", "HEAD")
   const keptFourth = await captureMoveCheckpoint(git, mac, await mkdtemp(join(root, "kept-")))
-  await applyMoveCheckpoint(git, mac, departedFourth.file, departedFourth.checkpoint, { replace: true })
-  const fourthMerge = await mergeReturned(git, mac, { base: fourth.checkpoint, mine: keptFourth.checkpoint, theirs: departedFourth.checkpoint, bundles: { base: fourth.file, mine: keptFourth.file } })
+  const fourthMerge = await merge(fourth, keptFourth, departedFourth)
   assert.equal(fourthMerge.mine, "mako/thread-mac-2")
   assert.deepEqual([sh(mac, "rev-parse", "mako/thread-mac"), sh(mac, "rev-parse", "mako/thread-mac-2")], [personHead, nextHead])
   // A file the machine carried that this Mac's own ignore rules hide (a harness's `.claude/settings.local.json`, which

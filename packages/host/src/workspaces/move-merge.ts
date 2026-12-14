@@ -5,8 +5,8 @@ import { localWords } from "@mako/protocol/computer-words"
 /**
  * A Thread's worktree coming back from the cloud after the person changed it here meanwhile. `base` is the checkout
  * this Mac last sent or laid there; `mine`, the worktree as the return found it (kept before anything was laid); and
- * `theirs`, the machine's, already applied (`applyMoveCheckpoint`, so its objects are here and HEAD, the branch and the
- * index are the machine's). The files become a three-way merge of the three: what only one side changed keeps that
+ * `theirs`, the machine's, whose objects have arrived. Plan the worktree as a three-way merge before changing any
+ * files, so the same guarded checkout handles a merge and a plain return. What only one side changed keeps that
  * side, what both changed alike stays, and a file both changed differently holds Git's conflict markers, `this Mac`
  * against `the cloud`, for whoever resolves it. The index stays the machine's, so its staged work is still staged.
  * Commits the person made here on the Thread's branch meanwhile are kept on `<branch>-mac`, never lost: when that branch
@@ -16,6 +16,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * else of the person's.
  */
 export type ReturnMerge = {
+  tree: string
   /** Files the person changed here that the merge kept, conflicts included. */
   merged: string[]
   /** Files both sides changed differently, now holding conflict markers. */
@@ -75,11 +76,10 @@ async function keptBranch(git: Git, checkout: string, name: string, head: string
   throw new Error(localWords(`No branch beside ${name} was free to keep this Mac's commits on.`))
 }
 
-/**
- * Merges `mine` into the worktree at `checkout`, which holds `theirs` now. `bundles` are the files of `base` and `mine`
- * (their objects are fetched from them); `theirs`' are the repository's already.
- */
-export async function mergeReturned(git: Git, checkout: string, input: { base: MoveCheckpoint; mine: MoveCheckpoint; theirs: MoveCheckpoint; bundles: { base: string; mine: string } }): Promise<ReturnMerge> {
+export type MergeInput = { base: MoveCheckpoint; mine: MoveCheckpoint; bundles: { base: string; mine: string } }
+
+/** Only compute the result. A forced second checkout here could discard changes made during the return. */
+export async function planReturnMerge(git: Git, checkout: string, input: MergeInput & { theirs: MoveCheckpoint }): Promise<ReturnMerge> {
   const { base, mine, theirs } = input
   // Each side's commits by a name that reads well in a conflict's markers: `mako/merge/this-mac`, `mako/merge/cloud`.
   await run(git, { cwd: checkout, args: ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", input.bundles.base, `refs/mako/*:${REFS}/base/*`] })
@@ -101,14 +101,8 @@ export async function mergeReturned(git: Git, checkout: string, input: { base: M
     const [tree = "", ...rest] = merged.stdout.toString("utf8").split("\0")
     const conflicts = merged.code === 1 ? [...new Set(rest.filter(Boolean))] : []
     const changed = (await run(git, { cwd: checkout, args: ["diff", "--name-only", "-z", "--no-renames", base.work, mine.work] })).split("\0").filter(Boolean)
-    // The files become the merge exactly: the index first made to read as the machine's files, so laying the merge's
-    // tree from there writes and removes precisely what differs; then the machine's own index again.
-    // `--reset` keeps each matching entry's stat (`applyMoveCheckpoint`'s reasoning): a plain `read-tree` drops them
-    // all, and the lay below and this checkout's next `git status` then hash every file again (14.6 s once).
-    await run(git, { cwd: checkout, args: ["read-tree", "--reset", theirs.work] })
-    await run(git, { cwd: checkout, args: ["read-tree", "-u", "--reset", tree.trim()] })
-    await run(git, { cwd: checkout, args: ["read-tree", "--reset", theirs.index] })
-    return { merged: changed, conflicts, ...kept && { mine: kept } }
+    if (merged.truncated || !tree) throw new Error("Git did not return the complete merge.")
+    return { tree, merged: changed, conflicts, ...kept && { mine: kept } }
   } finally {
     const refs = (await run(git, { cwd: checkout, args: ["for-each-ref", "--format=%(refname)", REFS] })).split("\n").filter(Boolean)
     for (const ref of refs) await run(git, { cwd: checkout, args: ["update-ref", "-d", ref] }).catch(() => undefined)

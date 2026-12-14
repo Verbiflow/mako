@@ -295,6 +295,14 @@ the incoming commit, staging area or files stops the move, as does a change to a
 files. Move the affected files aside before retrying. Git checks again when it writes the final files.
 A cold worktree can receive explicitly carried ignored files where nothing local would be replaced.
 
+A Cloud return compares the branch, HEAD, staging area and files with the last local copy saved before
+import. The comparison includes files put here by an earlier follow that this device normally ignores.
+Git computes any merge before checkout. The return records each intended result, including its merged
+tree, before it writes. After a restart it skips a write only when that exact result is present. If the
+return fails, it can restore the saved copies only over verified results. Otherwise it leaves the current
+files alone and retains the original bundles with the return plan. A follow also stops on local edits
+made while importing a checkpoint.
+
 A returning device records the intended move, departure, path, origin and checkpoint before each replacement. After an interruption
 it skips a replacement only if that exact worktree has the expected branch, HEAD, index and files. An uncertain
 write stops the return. A later move can build on a verified replacement only after a definite refusal. Independent

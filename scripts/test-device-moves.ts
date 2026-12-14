@@ -863,6 +863,15 @@ try {
     assert.deepEqual(readFileSync(first), initial)
     assert.deepEqual(readFileSync(local), original)
 
+    mac.beforeGit = (path, args) => {
+      if (path === secondary && args.includes("unbundle")) writeFileSync(join(path, "new.txt"), "independent")
+    }
+    const duringImport = await returnShop()
+    assert.match(duringImport.kind === "kept-here" ? duringImport.reason : "", /Save your local changes/)
+    assert.deepEqual(readFileSync(first), initial)
+    assert.equal(readFileSync(join(secondary, "new.txt"), "utf8"), "independent")
+    rmSync(join(secondary, "new.txt"))
+
     // A local exclusion keeps a new file invisible to the departure comparison. Even an
     // edit made during the second import must stop the project before its first write.
     const excluded = join(sh(api, "rev-parse", "--path-format=absolute", "--git-common-dir"), "info", "exclude")

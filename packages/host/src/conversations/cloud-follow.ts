@@ -7,7 +7,7 @@ import { MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
-import { prepareProjectCheckpoints, captureMoveCheckpoint, sameCheckout } from "../workspaces/index.js"
+import { prepareProjectCheckpoints, captureMoveCheckpoint, sameCheckout, type ProjectCheckpoint, MoveCheckpointError } from "../workspaces/index.js"
 import { MovePlanSchema, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 
@@ -16,7 +16,7 @@ import type { CloudWorktrees } from "./cloud-worktrees.js"
  * machine's checkout (`mako:move-follow`, each repository's checkpoint) is laid into the worktree here, so its files are
  * there to open and the Changes panel reads them. A mirror, never a second writer: each repository is laid only while
  * it still reads exactly as the checkpoint last laid there (or, before any, the one the move sent). When the person
- * changed it, following stops, nothing of theirs is written over, and the way back merges both (`mergeReturned`, from
+ * changed it, following stops, nothing of theirs is written over, and the way back merges both (`planReturnMerge`, from
  * `laid`). One follow at a time per cloud Thread; a turn that ends meanwhile follows again after. Its writes and the way
  * back's are one owner's (`CloudWorktrees`), so the two never overlap, and a follow that a way back began during lays
  * nothing.
@@ -122,7 +122,7 @@ export class CloudFollow {
     if (!plan?.checkpoint) return "not-followed"
     const worktrees = this.#options.worktrees
     const began = worktrees.returnWrites(cloudThread)
-    const bases = new Map<string, MoveCheckpoint>([[plan.folder, plan.checkpoint], ...plan.others.flatMap((other) => (other.checkpoint ? [[other.path, other.checkpoint] as const] : []))])
+    const bases = new Map<string, MoveCheckpoint>([[plan.folder, onBranchHere(plan.checkpoint, plan)], ...plan.others.flatMap((other) => (other.checkpoint ? [[other.path, other.checkpoint] as const] : []))])
     await mkdir(this.#options.folder, { recursive: true })
     const scratch = await mkdtemp(join(this.#options.folder, "follow-"))
     try {
@@ -132,7 +132,7 @@ export class CloudFollow {
       const answer = FollowAnswerSchema.parse(decodeRuntimeValue(await this.#options.callThread(cloudThread, "mako:move-follow", [{ folder: plan.folder }])))
       const due: Array<{ path: string; checkpoint: MoveCheckpoint; file: string }> = []
       for (const { path, checkpoint } of answer.repositories) {
-        const was = first.laid[path] ?? bases.get(path)
+        const was = first.snapshots.get(path)?.like
         if (!was || was.sha256 === checkpoint.sha256) continue
         const file = join(scratch, `${checkpoint.sha256}.bundle`)
         await this.#options.readCheckpoint(cloudThread, checkpoint.sha256, file)
@@ -142,14 +142,23 @@ export class CloudFollow {
       return await worktrees.write(cloudThread, async () => {
         // A way back that began while the machine answered owns the worktree from then.
         if (this.#options.returning(cloudThread) || worktrees.returnWrites(cloudThread) !== began) return "not-followed"
-        const pending = await prepareProjectCheckpoints(this.#options.git, due)
-        const state = await this.#asLaid(cloudThread, bases, scratch)
-        if (state === "stopped") return "stopped"
-        for (const { path, checkpoint } of due) {
-          // Laid over a worktree just read as the checkpoint last laid there: `replace` clears only what Mako laid.
-          await pending.get(path)!()
-          state.laid[path] = checkpoint
-          await this.#write(state)
+        const checked = await this.#asLaid(cloudThread, bases, scratch)
+        if (checked === "stopped") return "stopped"
+        const { state, snapshots } = checked
+        try {
+          const pending = await prepareProjectCheckpoints(this.#options.git, due.map((member) => {
+            const before = snapshots.get(member.path)
+            if (!before) throw new Error("The checkout is no longer part of this project.")
+            return { ...member, before }
+          }))
+          for (const { path, checkpoint } of due) {
+            await pending.get(path)!()
+            state.laid[path] = checkpoint
+            await this.#write(state)
+          }
+        } catch (error) {
+          if (error instanceof MoveCheckpointError && error.kind === "mismatch" && await this.#asLaid(cloudThread, bases, scratch) === "stopped") return "stopped"
+          throw error
         }
         return "followed"
       })
@@ -162,16 +171,18 @@ export class CloudFollow {
    * The follow's state, once each repository's worktree reads exactly as the checkpoint last laid there (or, before any,
    * the one the move sent); `stopped` when one doesn't, which stops following and is said to the windows once.
    */
-  async #asLaid(cloudThread: string, bases: ReadonlyMap<string, MoveCheckpoint>, scratch: string): Promise<FollowState | "stopped"> {
+  async #asLaid(cloudThread: string, bases: ReadonlyMap<string, MoveCheckpoint>, scratch: string): Promise<"stopped" | { state: FollowState; snapshots: Map<string, ProjectCheckpoint["before"]> }> {
     const state = (await this.state(cloudThread)) ?? { cloudThread, laid: {} }
     if (state.edited) return "stopped"
+    const snapshots = new Map<string, ProjectCheckpoint["before"]>()
     const edited: string[] = []
     for (const [path, sent] of bases) {
       const was = state.laid[path] ?? sent
       const now = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(scratch, "here-")), undefined, was)
-      if (!(await sameCheckout(this.#options.git, path, was, now))) edited.push(path)
+      if (was.branch !== now.checkpoint.branch || !await sameCheckout(this.#options.git, path, was, now)) edited.push(path)
+      snapshots.set(path, { checkpoint: now.checkpoint, trees: now.trees, like: was })
     }
-    if (!edited.length) return state
+    if (!edited.length) return { state, snapshots }
     state.edited = { at: Date.now(), folders: edited }
     await this.#write(state)
     hostLog("follow", "the person changed a followed worktree here; following stops and the way back merges", { cloudThread, folders: edited.join(", ") })
