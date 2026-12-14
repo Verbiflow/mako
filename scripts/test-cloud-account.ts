@@ -101,7 +101,7 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, tree = true, withdrawal }: { withdrawal?: () => Promise<number>; runtimeEnrolled?: Promise<void>; finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>; tree?: boolean } = {}) {
+async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeEnrolled?: Promise<void>; finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>; tree?: boolean } = {}) {
   const codes = new Map<string, { challenge: string; device: Pick<CloudDevice, "name" | "platform" | "appVersion"> }>()
   const devices = new Map<string, FakeDevice>()
   /** Every live socket: whose device, and whether it's the account's connection or the device's runtime's link. */
@@ -251,8 +251,6 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true, withdrawal }
       browsers.splice(at, 1)
       return send(204, "")
     }
-    if (withdrawal && request.method === "DELETE" && url.pathname === `/v1/accounts/${account.id}/sign-ins/claude/accounts/work`)
-      return send(await withdrawal(), "")
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, JSON.stringify({ signIns: [], kept: [] }))
     // Who the account's cloud commits are authored as, answered as the gateway answers it, with no token saved.
     if (url.pathname === `/v1/accounts/${account.id}/github-authorship`) {
@@ -1983,29 +1981,6 @@ test("another device removed from the account loses its direct connections to th
   assert.equal(await open(removed).opening, 403, "and it's refused from then on")
   assert.equal(stays.socket.readyState, WebSocket.OPEN, "another device's connection carries on")
   stays.socket.close()
-})
-
-test("a late 401 never retries another enrollment’s sign-in withdrawal", async () => {
-  const entered = Promise.withResolvers<void>()
-  const answer = Promise.withResolvers<number>()
-  let sent = 0
-  const cloud = await fakeCloud({ withdrawal: async () => {
-    sent++
-    entered.resolve()
-    return answer.promise
-  } })
-  const mac = await signedIn(cloud)
-  const original = mac.accounts.signInEnrollment()
-  const removal = assert.rejects(mac.accounts.removeAccountSignIn("claude", "work"))
-  await entered.promise
-  await mac.accounts.signOut()
-  await mac.accounts.signIn()
-  await cloud.approve(mac.opened.at(-1) ?? "")
-  await mac.until(connected, "re-enrolled")
-  assert.notEqual(mac.accounts.signInEnrollment(), original)
-  answer.resolve(401)
-  await removal
-  assert.equal(sent, 1)
 })
 
 test("a grant or a revoke while signed in reads the sign-ins again, with nothing else asking", async () => {

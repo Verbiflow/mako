@@ -453,24 +453,3 @@ A desk’s sign-in report belongs to its current account and device. A switch in
 the previous listing and the record of what was already sent. The next report comes
 from the new context. A cloud machine discards expired entries before installing a set
 and rechecks a named account before a running Session accepts new input.
-
-Two devices can both have a local account called `work`. A valid published
-entry stays with the device that supplied it. If the peer's label conflicts
-with the local account's email, Settings asks for a distinct account name.
-An account name and an optional display label cannot prove that two
-principals are the same. A device never changes its selected account to
-match a peer. A missing or expired entry can be supplied again while the
-Thread is pinned and the machine still asks for it.
-
-Turning sharing off saves the choice and a fingerprint of the enrollment
-that owes a withdrawal in `cloud/sign-ins.json`. The next serialized check
-reads ownership after any outstanding upload. It withdraws ordinary and
-named entries marked as this device's and leaves shared refresh chains
-through the device's own membership. Each request and reply must still
-belong to that enrollment and sharing choice. A replacement sign-in cannot
-retry the old device's request.
-
-After a lost reply, the next check reads the list again before removing
-anything. A restart or reconnect resumes unfinished work for the same
-enrollment once it has permission. Re-enabling sharing cancels the pending
-withdrawal. No timer runs while sharing is off.

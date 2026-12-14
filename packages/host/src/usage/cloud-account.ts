@@ -1211,11 +1211,6 @@ export class CloudAccounts {
     return this.#stored ? this.#cloud?.origin : undefined
   }
 
-  /** The device that can withdraw a publication, even if its compute grant is temporarily absent. */
-  signInEnrollment(): string | undefined {
-    return this.#stored && JSON.stringify(eventScope(this.#stored))
-  }
-
   /**
    * The account's store of harness sign-ins, which its cloud machines run under: why this Mac can't use it now
    * (signed out, or an account without the cloud), or undefined when it can.
@@ -2582,7 +2577,6 @@ export class CloudAccounts {
     })
     if (response.status === 401) {
       const reused = /used somewhere else/.test(await problemOf(response, ""))
-      if (this.#stored !== stored) throw new Removed()
       await this.#removed(reused ? REUSED : REMOVED)
       throw new Removed()
     }
@@ -2621,10 +2615,6 @@ export class CloudAccounts {
     const token = await this.#connectionToken().catch((error) => {
       throw error instanceof Removed ? new CloudAccountError(localWords("This Mac isn't signed in to Mako.")) : error
     })
-    // A sign-out while acquiring the token invalidates it even before the first dispatch.
-    const signIn = route.startsWith("sign-ins.")
-    const signInScope = signIn && this.#stored && eventScope(this.#stored)
-    if (signIn && (!signInScope || this.#token?.token !== token)) throw new Removed()
     const init: CloudRequest = {
       method,
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
@@ -2646,8 +2636,6 @@ export class CloudAccounts {
       init.body = JSON.stringify(body)
     }
     const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers)
-    // A 401 can renew the same enrollment, never dispatch the previous device's request as its replacement.
-    if (signInScope && (!this.#stored || !hasEventScope(this.#stored, signInScope))) throw new Removed()
     // The token can lapse between being handed out and arriving; one fresh one settles it.
     if (response.status === 401 && !retried) {
       // A fresh token for a different sign-in must never carry the previous device's usage.
