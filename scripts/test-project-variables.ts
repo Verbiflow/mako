@@ -182,6 +182,41 @@ test("a Thread here of a project turned on gets the values in its processes' env
   assert.deepEqual(values.held(), [])
 })
 
+test("a signed-in device needs project approval even when it can manage variables without cloud compute", async () => {
+  const { store, takes } = memoryAccount()
+  const root = await checkout()
+  let account: string | undefined = "owner"
+  let device = DEVICE
+  store.accountId = () => account
+  const source = {
+    variables: store, id: async () => account, deviceId: async () => device,
+    cloudBlocked: async () => "no-cloud" as const,
+  }
+  const variables = new ProjectVariables({
+    git, values: new VariableValues(), account: () => ProjectVariables.deviceAccount(source), repositoryOf: async () => REPOSITORY,
+  })
+  const launch = async () => Object.keys(await variables.prepare(root, LOCAL_THREAD))
+  const written = await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.project })
+  assert.equal(written.state, "ready")
+  assert.equal(written.here, false)
+  assert.deepEqual(await launch(), [])
+  assert.equal(takes(), 0)
+  await variables.setHere(root, true)
+  assert.deepEqual(await launch(), ["SHOP_KEY"])
+  device = "other"
+  assert.deepEqual(await launch(), [])
+  device = DEVICE
+  await variables.setHere(root, false)
+  assert.deepEqual(await launch(), [])
+  account = undefined
+  assert.equal((await variables.view(root)).state, "signed-out")
+  await assert.rejects(variables.setHere(root, true), /Sign in/)
+  account = "owner"
+  source.deviceId = async () => { account = "changed"; return DEVICE }
+  await assert.rejects(variables.setHere(root, true), /Sign in/)
+  assert.equal(takes(), 1)
+})
+
 test("a variable read belongs to one project and device, even across concurrent launches and revocation", async () => {
   const account = memoryAccount()
   const root = await checkout()

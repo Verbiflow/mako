@@ -67,7 +67,8 @@ with OAuth and need no key.
 
 ## Environment values at process launch
 
-A device needs explicit permission under Settings › Projects & Git › Environment. Answering a variable
+A signed-in computer can manage project variables without access to hosted machines.
+To receive values it needs explicit permission under Settings › Projects & Git › Environment. Answering a variable
 request saves the value at its chosen scope. It leaves device permissions alone, including when a phone
 answers a request from another computer.
 
@@ -77,7 +78,9 @@ the first launch is saving redaction prints. An earlier success saves the prelim
 The host checks the account before and after Git resolves the project and checks the repository again
 before using the answer. If access changes or the account cannot answer, a new process starts without
 the old values. Existing processes keep their starting environment.
-Cloud machines use their separate placement path. Neither path puts values in the Thread's Git checkpoint.
+Devices and hosted machines use the same scoped variable grants. A device takes values only
+for a project enabled on that computer. A hosted machine receives its authorized variables at
+placement. Syncing the project grants neither permission and puts no values in the Git checkpoint.
 
 Settings matches a Thread to the local checkout or its mapped worktree. A matching
 folder name on another server is insufficient. Changing access supersedes earlier
