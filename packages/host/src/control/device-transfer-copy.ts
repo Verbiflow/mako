@@ -15,9 +15,12 @@ export type Estimate = z.infer<typeof ScratchEstimate>
 const Count = z.number().int().nonnegative()
 const Prepared = z.lazy(() => z.object({ id: z.string(), compare: z.array(Count).max(256) }))
 const Estimated = z.lazy(() => z.object({
-  available: Count, required: Count, reserve: Count, verified: Count,
-  reuse: z.array(z.array(z.number().int().min(-1))).max(256),
+  available: Count, spent: Count, reserve: Count,
+  files: z.array(z.object({
+    required: Count, verified: Count, fit: z.boolean(), reuse: z.array(z.number().int().min(-1)),
+  })).max(256),
 }))
+const Staged = z.lazy(() => z.object({ skipped: z.array(z.string()).max(256), verified: Count, available: Count, spent: Count }))
 const Committed = z.lazy(() => z.object({ files: Count }))
 const Read = z.lazy(() => z.object({ hashes: Hashes, data: Payloads }))
 const Manifest = ScratchPage.extend({ id: z.string() })
@@ -83,7 +86,9 @@ export async function copyScratch(asked: z.infer<typeof ScratchCopy>, source: Se
   let required = 0
   let reserve = 0
   let skipped = 0
-  let firstSkipped: string | undefined
+  let spent = 0
+  const fitPaths: string[] = []
+  const skippedPaths: string[] = []
   let reused = 0
   for (let at = 0; at < files.length;) {
     await check()
@@ -101,43 +106,63 @@ export async function copyScratch(asked: z.infer<typeof ScratchCopy>, source: Se
       const { hashes } = Read.parse(await source({ action: "xfer-range", id: first.id, ranges, hashesOnly: true }))
       await dest({ action: "xfer-verify", id, ranges, hashes })
     }
-    const estimate = Estimated.parse(await dest({ action: "xfer-estimate", id }))
-    if (estimate.reuse.length !== items.length || estimate.verified > size) throw new Error("Invalid scratch estimate.")
-    available = Math.min(available, estimate.available + (preview ? 0 : required))
+    const estimate = Estimated.parse(await dest({ action: "xfer-estimate", id, budget: available, spent }))
+    if (estimate.files.length !== items.length) throw new Error("Incomplete scratch estimate.")
+    available = estimate.available
+    spent = estimate.spent
     reserve = estimate.reserve
-    required += estimate.required
-    reused += estimate.verified
-    progress.verified += estimate.verified
-    if (preview) continue
-    if (estimate.required > estimate.available) {
-      firstSkipped = items[0]!.path
-      skipped = files.length - progress.completed
-      break
+    const admitted = new Set<string>()
+    const reuse: Set<number>[] = []
+    for (const [i, plan] of estimate.files.entries()) {
+      const item = items[i]!
+      if (plan.verified > item.size || plan.required < item.size - plan.verified) throw new Error("Invalid scratch estimate.")
+      required += plan.required
+      reused += plan.verified
+      progress.verified += plan.verified
+      if (plan.fit) admitted.add(item.path)
+      reuse.push(new Set(plan.reuse))
     }
-    const reuse = estimate.reuse.map((offsets) => new Set(offsets))
-    for (const ranges of windows(items, (i, range) => !reuse[i]!.has(-1) && !reuse[i]!.has(range.offset))) {
-      await check()
-      const { hashes, data } = Read.parse(await source({ action: "xfer-range", id: first.id, ranges, hashesOnly: false }))
-      await check()
-      await dest({ action: "xfer-stage", id, ranges, hashes, data })
-      const bytes = ranges.reduce((sum, range) => sum + range.size, 0)
-      progress.sent += bytes
-      progress.verified += bytes
+    if (!preview) {
+      for (const ranges of windows(items, (i, range) => admitted.has(range.path) && !reuse[i]!.has(-1) && !reuse[i]!.has(range.offset))) {
+        if (!admitted.size) break
+        await check()
+        const { hashes, data } = Read.parse(await source({ action: "xfer-range", id: first.id, ranges, hashesOnly: false }))
+        await check()
+        const staged = Staged.parse(await dest({ action: "xfer-stage", id, ranges, hashes, data }))
+        for (const name of staged.skipped) if (!admitted.delete(name)) throw new Error("Unexpected skipped scratch file.")
+        progress.sent += ranges.reduce((sum, range) => sum + range.size, 0)
+        progress.verified += staged.verified
+        available = staged.available
+        spent = staged.spent
+      }
+      if (admitted.size) {
+        await check()
+        await source({ action: "xfer-range", id: first.id, confirm: [...admitted] })
+        await check()
+        const result = Committed.parse(await dest({ action: "xfer-commit", id }))
+        written += result.files
+        progress.completed += admitted.size
+      }
     }
-    await check()
-    await source({ action: "xfer-range", id: first.id, confirm: items.map((item) => item.path) })
-    await check()
-    const result = Committed.parse(await dest({ action: "xfer-commit", id }))
-    written += result.files
-    progress.completed += items.length
+    for (const item of items) {
+      const fit = admitted.has(item.path)
+      if (!fit) skipped++
+      const paths = fit ? fitPaths : skippedPaths
+      if (paths.length < 256) paths.push(item.path)
+    }
   }
-  const fits = !skipped && required <= available
+  const fits = skipped === 0
+  const fitFiles = files.length - skipped
+  const pathsTruncated = fitPaths.length < fitFiles || skippedPaths.length < skipped
   const ms = Math.round(performance.now() - began)
   const speed = (bytes: number) => Math.round(bytes * 80 / Math.max(ms, 1) / 1000) / 10
   return {
     path, bytes: progress.bytes, files: files.length, sent: progress.sent, reused, written, removed: 0, ms,
     mbps: speed(preview ? 0 : progress.verified), wireMbps: speed(progress.sent),
-    scratch: { preview, required, available, reserve, verified: progress.verified, skipped, ...(firstSkipped && { firstSkipped }), fits, ...(!fits && { advice: spaceAdvice }) },
+    scratch: {
+      preview, required, available, reserve, verified: progress.verified, fitFiles, fitPaths, skipped, skippedPaths, pathsTruncated, fits,
+      ...(!fits && { firstSkipped: skippedPaths[0]!, advice: spaceAdvice }),
+    },
   }
 }
 
@@ -151,7 +176,7 @@ const ReadStep = z.lazy(() => z.union([
 ]))
 const WriteStep = z.lazy(() => z.discriminatedUnion("action", [
   Step.extend({ action: z.literal("xfer-verify"), ranges: Ranges, hashes: Hashes }),
-  Step.extend({ action: z.literal("xfer-estimate") }),
+  Step.extend({ action: z.literal("xfer-estimate"), budget: Count, spent: Count }),
   Step.extend({ action: z.literal("xfer-stage"), ranges: Ranges, hashes: Hashes, data: Payloads }),
   Step.extend({ action: z.literal("xfer-commit") }),
 ]))
@@ -159,13 +184,15 @@ const WriteStep = z.lazy(() => z.discriminatedUnion("action", [
 export class ScratchEndpoint {
   readonly id = randomUUID()
   readonly #scope: string
+  readonly #tier: string
   readonly #store: TransferStore
   #source?: ScratchSource
   #receiver?: ScratchReceiver
 
-  constructor(store: TransferStore, scope: string) {
+  constructor(store: TransferStore, scope: string, tier = "") {
     this.#store = store
     this.#scope = scope
+    this.#tier = tier
   }
 
   async run(command: JsonObject, check: Check): Promise<JsonValue> {
@@ -173,7 +200,9 @@ export class ScratchEndpoint {
     const id = this.id
     if (command.action === "xfer-manifest") {
       const { path, scratch } = OpenRead.parse(command)
-      this.#source = new ScratchSource(onDevice(path))
+      const root = onDevice(path)
+      if (!scratch.select) return this.#store.listScratch(root, JSON.stringify([this.#scope, this.#tier]), scratch, check)
+      this.#source = new ScratchSource(root)
       return { id, ...await this.#source.scan(scratch, check) }
     }
     if (command.action === "xfer-plan") {
@@ -199,10 +228,8 @@ export class ScratchEndpoint {
         case "xfer-verify":
           await receiver.verify(step.ranges, step.hashes)
           return null
-        case "xfer-estimate": return receiver.estimate()
-        case "xfer-stage":
-          await receiver.stage(step.ranges, step.hashes, step.data, check)
-          return null
+        case "xfer-estimate": return receiver.estimate(step.budget, step.spent)
+        case "xfer-stage": return receiver.stage(step.ranges, step.hashes, step.data, check)
       }
     })
   }

@@ -75,6 +75,7 @@ export class ScratchSource {
   readonly #files = new Map<string, { item: Item; key: string }>()
   #bytes = 0
   #revision = ""
+  #rootKey = ""
 
   constructor(root: string) {
     this.#root = root
@@ -92,6 +93,10 @@ export class ScratchSource {
       await checkParents(folder)
       const parent = await lstat(folder)
       if (!parent.isDirectory()) throw new Error("Choose a scratch folder without linked parents.")
+      if (!prefix) {
+        this.#rootKey = statKey(parent)
+        hash.update(this.#rootKey)
+      }
       const names = (await readdir(folder)).sort()
       for (const name of names) {
         if (++count > MAX_ENTRIES || (chars += prefix.length + name.length) > 16 * 1024 ** 2)
@@ -124,6 +129,11 @@ export class ScratchSource {
     if (select?.some((path) => !found.has(path)) || !Number.isSafeInteger(this.#bytes)) throw new Error("Choose paths from the current scratch manifest.")
     await check()
     return this.page(cursor)
+  }
+
+  async checkRoot() {
+    await checkParents(this.#root)
+    if (statKey(await lstat(this.#root)) !== this.#rootKey) throw new Error("The scratch folder changed. List it again.")
   }
 
   page(cursor: number) {

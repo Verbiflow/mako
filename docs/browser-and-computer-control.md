@@ -147,7 +147,11 @@ machine credential. These commands do not discover or start machines.
 
 For example, to take one frame from a 120 GB folder, list the source first.
 Keep the revision when following `next` or selecting files. The listing reads
-metadata only and returns up to 256 entries per page.
+metadata only and returns up to 256 entries per page. Pass the same path,
+direction and revision with `cursor: page.next` to read the next page. Each
+page checks access and the root folder again. Pages share one snapshot for up
+to ten minutes within the caller's scope. If it expires or is evicted, start
+a new listing. Preview and copy rescan the source to validate the revision.
 
 ```js
 const d = control.device("Studio")
@@ -170,22 +174,35 @@ Compare `estimate.scratch.required` to `available`. A verified file takes no
 additional space. Replacement requires `overwrite: true` and room for the
 staged file alongside the original. The estimate uses available filesystem
 blocks, any tighter remaining quota supplied by the receiver and a 64 MiB
-reserve. The 4 GiB piece cache for ordinary transfers is independent. A single
+reserve. The default receiver reads filesystem space only. A separate hosted
+quota needs to be supplied by the destination. The 4 GiB piece cache for ordinary transfers is independent. A single
 file still needs room for the finished file. Choose another destination or
 narrow the selection if it won't fit.
+
+Preview and copy consider each selected file in listing order. They round its
+additional space up to a filesystem block and charge the running budget only
+for files that fit. With 4 KiB available, a folder with an 8 KiB file and a
+one-byte file can still send the one-byte file. Check `scratch.fitFiles` and
+`scratch.skipped` for exact counts. `fitPaths` and `skippedPaths` each show
+up to 256 relative paths. When `pathsTruncated` is true, preview a smaller
+selection for detail. A partial copy leaves the original selection intact.
 
 Run `await d.scratch({ ...choice, preview: false })` to copy. Each batch checks
 space before sending data and the receiver checks again before each write.
 Files cross in SHA-256 verified pieces up to 4 MiB with one 8 MiB call at
 a time. The receiver stages files beside their destinations and publishes
-each complete file independently. If a batch cannot fit, `scratch.skipped`
-counts the pending files. For a running answer use `await d.transfer(id)`
+each complete file independently. If space shrinks during a call, the receiver
+keeps the verified pieces and continues with files that fit. Bytes sent can
+include an in-flight piece that no longer fits. Use `await d.transfer(id)`
 to see completed files, verified bytes and bytes sent, or
 `await d.cancelTransfer(id)` to stop further work. Cancellation cannot undo
 a publication already in flight. After a disconnect, check the destination
 with a preview before continuing. The receiver rechecks partial files against
-the source and only missing or damaged ranges cross. Never replay an
-unconfirmed commit. No other destination files are removed.
+the source and only missing or damaged ranges cross. When publication was
+interrupted, preview verifies the final file's identity and contents without
+changing it. Continuing removes only the matching private receipt and any
+remaining staging link. A changed destination stops recovery. Never replay
+an unconfirmed commit. No other destination files are removed.
 
 Scratch is an opt-in extension to the existing manifest and plan calls.
 Their strict schemas on older hosts refuse the new fields before any write.

@@ -482,7 +482,7 @@ export class RemoteControlHost {
   async #scratch(binding: string, command: JsonObject, check: CheckAccess, tier: AccessTier, account?: string, grant?: Grant) {
     const store = this.#parts.store
     if (!store) throw new Error("This device does not support scratch transfers.")
-    const scratch = new ScratchEndpoint(store, JSON.stringify([account, binding, grant?.id]))
+    const scratch = new ScratchEndpoint(store, JSON.stringify([account, binding, grant?.id]), tier)
     const answer = await scratch.run(command, check)
     const read = command.action === "xfer-manifest"
     if (read && !ScratchScan.parse(command.scratch).select) return answer
@@ -1191,7 +1191,7 @@ export class RemoteControl {
       case "scratch": {
         const store = this.#deps.store
         if (!store) throw new Error("This host does not support scratch transfers.")
-        const local = new ScratchEndpoint(store, JSON.stringify([current, ready.id, caller.thread, conversationId]))
+        const local = new ScratchEndpoint(store, JSON.stringify([current, ready.id, caller.thread, conversationId]), caller.tier)
         const localPath = (path: string) => {
           if (!isAbsolute(path) && path.split(/[\\/]/).includes("..")) throw new Error("Choose a path inside this Thread’s folder or name an absolute path.")
           return this.#local(conversationId, path)

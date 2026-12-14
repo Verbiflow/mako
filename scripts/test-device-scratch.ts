@@ -1,8 +1,11 @@
 import assert from "node:assert/strict"
 import { randomBytes, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import fs from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { ScratchEstimate, ScratchPage } from "@mako/control/control"
 import { DeviceOperations } from "@mako/host/control/device-operations"
 import { TransferStore } from "@mako/host/control/device-transfer"
@@ -20,7 +23,7 @@ const free = 100 * mib
 let quota = free
 let spaceChecks = 0
 let shrink = false
-const capacity = async () => ({ free: shrink && ++spaceChecks >= 3 ? reserve : free, quotaRemaining: quota, block: 4096 })
+const capacity = async () => ({ free: shrink && ++spaceChecks >= 3 ? reserve + 4096 : free, quotaRemaining: quota, block: 4096 })
 const device = randomUUID()
 const caller = { thread: "scratch", tier: "full" as const, label: "Scratch" }
 let account = "first"
@@ -64,6 +67,142 @@ const list = async (direction = "pull", cursor = 0, revision?: string) =>
 const Running = z.object({ transfer: z.string(), running: z.literal(true) })
 const Answer = z.object({ bytes: z.number(), sent: z.number(), written: z.number(), scratch: ScratchEstimate })
 try {
+  const paged = join(root, "paged")
+  mkdirSync(paged)
+  for (let i = 0; i < 513; i++) writeFileSync(join(paged, String(i)), "")
+  const stats = mock.method(fs, "lstat")
+  syncBuiltinESMExports()
+  const entryChecks = () => stats.mock.calls.filter((call) => dirname(String(call.arguments[0])) === paged).length
+  try {
+    const page = async (cursor: number, revision?: string) => ScratchPage.parse(await call({
+      action: "scratch-list", path: paged, direction: "pull", cursor, ...(revision && { revision }),
+    }))
+    const a = await page(0)
+    const checks = [entryChecks()]
+    account = "other"
+    await assert.rejects(page(a.next!, a.revision), /scope/)
+    account = "first"
+    const b = await page(a.next!, a.revision)
+    checks.push(entryChecks())
+    const c = await page(b.next!, b.revision)
+    checks.push(entryChecks())
+    assert.deepEqual([a.entries.length, b.entries.length, c.entries.length, c.next], [256, 256, 1, undefined])
+    assert.deepEqual(checks, [513, 513, 513])
+    const future = Date.now() + 11 * 60_000
+    const clock = mock.method(Date, "now", () => future)
+    try {
+      await assert.rejects(page(a.next!, a.revision), /expired/)
+    } finally {
+      clock.mock.restore()
+    }
+  } finally {
+    stats.mock.restore()
+    syncBuiltinESMExports()
+  }
+
+  const mixed = join(root, "mixed")
+  mkdirSync(mixed)
+  const scenarios = [
+    ["first", "01-big", "02-small", 8192], ["last", "02-big", "01-small", 8192],
+    ["separate", "01-big", "02-small", 8 * mib + 1],
+  ] as const
+  for (const [folder, big, small, size] of scenarios) {
+    mkdirSync(join(mixed, folder))
+    writeFileSync(join(mixed, folder, big), Buffer.alloc(size))
+    writeFileSync(join(mixed, folder, small), "x")
+    writeFileSync(join(mixed, folder, "03-extra"), "y")
+    writeFileSync(join(mixed, folder, "04-existing"), "keep")
+  }
+  const snapshot = ScratchPage.parse(await call({ action: "scratch-list", path: mixed, direction: "push" }))
+  quota = reserve + 4096
+  const target = join(root, "mixed-dest")
+  for (const [folder, big, small] of scenarios) {
+    mkdirSync(join(target, folder), { recursive: true })
+    writeFileSync(join(target, folder, "04-existing"), "keep")
+    for (const preview of [true, false]) {
+      wireBytes = 0
+      const result = Answer.parse(await call({
+        action: "scratch", direction: "push", path: target, local: mixed, revision: snapshot.revision, select: [folder], preview,
+      }))
+      assert.equal(result.scratch.fitFiles, 2)
+      assert.equal(result.scratch.skipped, 2)
+      assert.deepEqual(result.scratch.fitPaths, [folder + "/" + small, folder + "/04-existing"])
+      assert.deepEqual(result.scratch.skippedPaths, [folder + "/" + big, folder + "/03-extra"])
+      assert.equal(wireBytes, preview ? 0 : 1)
+      assert.equal(result.sent, wireBytes)
+      assert.equal(existsSync(join(target, folder, big)), false)
+      assert.equal(existsSync(join(target, folder, small)), !preview)
+    }
+  }
+  // One allocation across two transport batches, even if the quota meter still shows the original balance.
+  const across = Answer.parse(await call({
+    action: "scratch", direction: "push", path: join(root, "across"), local: mixed, revision: snapshot.revision,
+    select: ["first/02-small", "separate/01-big", "separate/02-small"], preview: false,
+  }))
+  assert.equal(across.sent, 1)
+  assert.deepEqual(across.scratch.skippedPaths, ["separate/01-big", "separate/02-small"])
+  quota = free
+
+  // Interrupt the actual staged file at each publication boundary, then reconnect with fresh endpoints.
+  for (const boundary of ["linked", "unlinked", "renamed", "changed", "substituted"]) {
+    const local = join(root, "publish-" + boundary)
+    const records = join(root, boundary + "-records", "resume")
+    const store = new TransferStore(dirname(records), capacity)
+    const check = async () => {}
+    const relative = "first/02-small"
+    const path = join(local, relative)
+    const parent = join(local, "first")
+    mkdirSync(parent, { recursive: true })
+    const overwrite = boundary === "renamed" || boundary === "changed"
+    if (overwrite) writeFileSync(path, "original")
+    const request = { direction: "pull" as const, path: mixed, local, revision: snapshot.revision, select: [relative], overwrite }
+    const run = (preview: boolean) => {
+      const reader = new ScratchEndpoint(store, "reader")
+      const writer = new ScratchEndpoint(store, "writer")
+      return copyScratch({ ...request, preview }, (command) => reader.run(command, check), (command) => writer.run(command, check), check, { bytes: 0, sent: 0 })
+    }
+    const unlink = fs.unlink
+    const interrupted = mock.method(fs, "unlink", async (file: Parameters<typeof unlink>[0]) => {
+      const folder = dirname(String(file))
+      if (boundary === "linked" ? folder === parent : dirname(folder) === records) throw new Error("publication interrupted")
+      return unlink(file)
+    })
+    syncBuiltinESMExports()
+    try {
+      await assert.rejects(run(false), /publication interrupted/)
+    } finally {
+      interrupted.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.equal(readFileSync(path, "utf8"), "x")
+    if (boundary === "changed") writeFileSync(path, "z")
+    if (boundary === "substituted") {
+      renameSync(path, path + ".saved")
+      writeFileSync(path, "x")
+    }
+    const recordFiles = () => readdirSync(records, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length
+    writeFileSync(join(parent, ".mako-transfer-unrelated"), "keep")
+    const before = readdirSync(parent)
+    const identity = statSync(path).ino
+    if (boundary === "changed" || boundary === "substituted") {
+      await assert.rejects(run(true), /changed/)
+      await assert.rejects(run(false), /changed/)
+      assert.equal(recordFiles(), 1)
+      assert.deepEqual(readdirSync(parent), before)
+    } else {
+      assert.equal((await run(true)).scratch.verified, 1)
+      assert.deepEqual(readdirSync(parent), before)
+      assert.equal(recordFiles(), 1)
+      const recovered = await run(false)
+      assert.equal(recovered.sent, 0)
+      assert.equal(recovered.written, 0)
+      assert.equal(recordFiles(), 0)
+      assert.equal(statSync(path).nlink, 1)
+    }
+    assert.equal(statSync(path).ino, identity)
+    assert.equal(readFileSync(join(parent, ".mako-transfer-unrelated"), "utf8"), "keep")
+  }
+
   const logical = 120_000_000_000
   const file = { kind: "file" as const, path: "big", version: "0".repeat(64), size: logical }
   let total = 0
@@ -96,8 +235,6 @@ try {
   writeFileSync(join(dest, "unrelated"), "keep")
   for (let i = 0; i < 300; i++) writeFileSync(join(source, "small", String(i)), String(i))
   const first = await list()
-  assert.equal(first.next, 256)
-  assert.equal((await list("pull", first.next, first.revision)).entries.length, 46)
   assert.equal((await list("push")).revision, first.revision)
   const copy = async (select: string[], preview = false, direction = "pull", overwrite = false) => Answer.parse(await call({
     action: "scratch", direction, path: direction === "pull" ? source : dest, local: direction === "pull" ? dest : source,
@@ -130,7 +267,13 @@ try {
   await assert.rejects(push(), /Damaged/)
   fault = ""
   shrink = true
-  await assert.rejects(push(), /single file/)
+  const stopped = await copy(["big", "small/2"], false, "push", true)
+  assert.equal(stopped.scratch.verified, 4 * mib + 1)
+  assert.equal(stopped.scratch.available, 4 * mib + 4096)
+  assert.deepEqual(stopped.scratch.fitPaths, ["small/2"])
+  assert.equal(readFileSync(join(dest, "small/2"), "utf8"), "2")
+  assert.deepEqual(stopped.scratch.skippedPaths, ["big"])
+  assert.equal(stopped.sent, 8 * mib + 1, "only the smaller file follows the in-flight window")
   shrink = false
   assert.equal(readFileSync(join(dest, "big"), "utf8"), "old")
   fault = "drop"
@@ -155,9 +298,11 @@ try {
   console.log("Cold overwrite in ms and MiB/s", elapsed.toFixed(1), (cold.sent / mib * 1000 / elapsed).toFixed(1))
   const start = performance.now()
   const many = await copy(["small"], false, "push")
-  assert.equal(many.written, 299)
+  assert.equal(many.written, 298)
+  assert.equal(many.scratch.fitFiles, 300)
+  assert.equal(many.scratch.pathsTruncated, true)
   assert.equal(readFileSync(join(dest, "unrelated"), "utf8"), "keep")
-  console.log("300 small files in ms", Math.round(performance.now() - start), many)
+  console.log("300 small files in ms", Math.round(performance.now() - start), many.written)
   const blocked = Promise.withResolvers<void>()
   const cancelled = new RemoteControl({
     caller: () => caller, dataDir: () => root, store: new TransferStore(join(root, "cancelled")), transferWaitMs: 1,

@@ -18,5 +18,6 @@ export const ScratchPage = z.object({
 })
 export const ScratchEstimate = z.lazy(() => z.object({
   preview: z.boolean(), required: Bytes, available: Bytes, reserve: Bytes, verified: Bytes, skipped: Bytes, firstSkipped: Path.optional(),
+  fitFiles: Bytes, fitPaths: z.array(Path).max(256), skippedPaths: z.array(Path).max(256), pathsTruncated: z.boolean(),
   fits: z.boolean(), advice: z.string().optional(),
 }))
