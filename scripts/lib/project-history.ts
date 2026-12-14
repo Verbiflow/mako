@@ -184,6 +184,11 @@ export async function checkProjectHistory(own: LiveSummary, store: ReturnType<Th
   assert.equal(recent.sessions[0]?.session, missing.session)
   assert.ok(recent.next)
   rows.push(arriving)
+  const online = older
+  older = async () => { throw new Error("offline") }
+  const paused = Listing.parse(JSON.parse(await ask({ action: "list", cursor: recent.next })))
+  assert.deepEqual(paused, { sessions: [], partial: true, next: recent.next })
+  older = online
   const resumed = Listing.parse(JSON.parse(await ask({ action: "list", cursor: recent.next })))
   assert.deepEqual(resumed.sessions.map((item) => item.session), [aged.session])
   assert.equal(resumed.next, undefined)

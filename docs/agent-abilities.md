@@ -377,8 +377,16 @@ A missing listing, sleeping owner or missing copy can leave gaps. `partial` sign
 The recent feed keeps Threads active in the last seven days, including their older Sessions. A full owner
 report also identifies quiet Sessions with reading copies. The owner sends only coordinates, activity and
 a project key in pages of 32. A Thread's removal from the feed alone says nothing about why it left.
-Only a complete inventory replaces the previous one. The account checks that a reading copy exists before
-indexing its coordinates. The next complete report withdraws an archived or removed Session.
+The account checks for a reading copy before indexing coordinates. The initial inventory replaces the
+previous one when complete. Unchanged confirmed rows remain readable during a replacement. Later reports
+send only changes, including explicit withdrawals for archived or removed Sessions. A report already in
+progress finishes before the newest waiting report starts.
+
+If a backup arrives late, the next slow check asks about up to 32 missing heads. The owner rotates
+through them on full sweeps at least five minutes apart. Only a newly confirmed copy needs another
+metadata write. These checks never start an upload. A missing head or an unfinished inventory makes
+coverage partial. A fresh list sees newly confirmed copies. If a list returns the same cursor with no
+rows and partial coverage, resume from that cursor when the account connection has recovered.
 
 A project matches across devices by its GitHub repository and folder within it, even when the checkout
 roots differ. A folder without a portable key has only its usual local and recent coverage. The search

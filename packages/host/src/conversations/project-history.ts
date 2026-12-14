@@ -199,6 +199,9 @@ export function projectHistory(deps: ThreadHistoryDeps, excerpt: (entry: Entry, 
       }
       const range = previous ? previous.range : { since: input.since ? since : undefined, until: input.until ? until : undefined, before: undefined }
       const page = range && await older(range)
+      // An unanswered metadata request proves nothing about the next row. Keep both positions.
+      if (previous?.range?.before && !page)
+        return JSON.stringify({ sessions: [], next: input.cursor, partial: true })
       // One metadata page per call. A filtered-out row still advances the server's scan.
       const local = new Set(ordered.map((row) => row.session))
       for (const row of rows.values()) if (row.copy && !local.has(row.session)) ordered.push({ session: row.session, thread: row.thread, activity: row.activity })
