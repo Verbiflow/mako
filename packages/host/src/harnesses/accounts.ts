@@ -225,6 +225,13 @@ export class HarnessAccounts {
     return accounts
   }
 
+  /** A move can pin the CLI login even when another account is selected. */
+  async deviceAccountReady(harness: string, name: string): Promise<boolean> {
+    const capability = this.capabilities.get(harness)
+    return capability?.mode === "selectable" && (await this.capabilityAccounts(capability)).some((account) =>
+      account.name === name && !account.missing && !account.removing && !account.signedOut)
+  }
+
   async catalog(): Promise<AccountCatalog> {
     return {
       providers: this.capabilities.list().map((capability) => {
