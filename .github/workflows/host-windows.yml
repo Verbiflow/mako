@@ -50,6 +50,13 @@ on:
       - packages/git/src/process-runner.ts
       - scripts/check-host-children.mjs
       - scripts/windows-host/**
+      - packages/host/src/harnesses/antigravity/account-directory.ts
+      - packages/host/src/harnesses/antigravity/accounts.ts
+      - packages/host/src/harnesses/antigravity/links.ts
+      - packages/host/src/harnesses/antigravity/run-directory.ts
+      - packages/host/src/harnesses/antigravity/resume.ts
+      - packages/sessions/src/providers/antigravity.ts
+      - scripts/test-antigravity-run-directories.ts
       - scripts/lib/host-processes.mjs
       - scripts/lib/process-starts.mjs
       - scripts/fixtures/process-starts-preload.cjs
@@ -80,6 +87,13 @@ on:
       - native/windows-helper/**
       - scripts/build-windows-helper.mjs
       - scripts/windows-host/**
+      - packages/host/src/harnesses/antigravity/account-directory.ts
+      - packages/host/src/harnesses/antigravity/accounts.ts
+      - packages/host/src/harnesses/antigravity/links.ts
+      - packages/host/src/harnesses/antigravity/run-directory.ts
+      - packages/host/src/harnesses/antigravity/resume.ts
+      - packages/sessions/src/providers/antigravity.ts
+      - scripts/test-antigravity-run-directories.ts
       - scripts/test-control-activation.mjs
       - scripts/test-windows-launch.ts
       - scripts/test-windows-pipes.ts
@@ -112,6 +126,8 @@ jobs:
         run: npm run build:control-runtime
       - name: The Windows helper, which must build here
         run: node scripts/build-windows-helper.mjs --require
+      - name: Antigravity account folders as a standard Windows user
+        run: ./scripts/windows-host/antigravity-accounts.ps1
       - name: Executables, batch-file launches and process trees
         if: success() || failure()
         run: npx tsx scripts/test-windows-launch.ts

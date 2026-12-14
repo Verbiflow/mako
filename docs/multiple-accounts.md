@@ -416,6 +416,23 @@ what proves it.
 | Antigravity | Today: `default` (the terminal's Google sign-in), and kept in Mako saved keys, Google sign-ins, Gemini Enterprise sign-ins and Agent Platform projects (formerly Vertex AI: a Google Cloud project and location, on a service account key or Application Default Credentials); each gets its own `--app-data-dir` (`MAKO_AGY_DATA_DIRECTORY`) holding its sign-in, whose `conversations`, `brain`, `annotations` and `implicit` link the one store in `antigravity-cli` (`ensureAgyAccountDirectory`). A launch while another agy runs in that folder runs in `mako-antigravity-runs/<folder>/<n>` beside it, all but its summaries, state and logs linked to it: agy resumes, as it starts, whatever its folder's summaries say was running, and would take the other's turn (`claimAgyRunDirectory`). Enterprise and Agent Platform sign in through ACP's `authenticate` (`oauth-business`, `agent-platform`) on the `settings.json` agy reads in that folder; an Enterprise sign-in and a Google one under one email are two accounts. A key's and an Agent Platform project's usage read `unavailable`; only keys reach cloud machines. An Agent Platform process is let go between turns from 45 minutes, since agy stops reaching its model an hour into one (`AcpLaunch.lifetime`), and a sign-out found as a session opens offers Sign in (`accountSignIn`). | `resumes` on a shared store, else `handoff`. | `agy usage --json` per model group (model-scoped); refusal quota errors. | agy against the scripted Gemini endpoint in a scratch HOME with two credentials. |
 | OpenCode | Observed: every login lists as active. | `unsupported`: Mako doesn't choose OpenCode's logins. | Limits are read for the login of the model's provider only. | `test:accounts`. |
 
+### Antigravity on Windows
+
+A standard Windows account can share the conversation store without Developer Mode. Directory junctions connect
+each account’s conversations, artifacts, annotations and implicit context to the default store. Concurrent launches
+and idle model lookups get separate summaries and logs. Their other directories point to the selected account’s
+directories. Removing the account leaves the shared store intact.
+
+Files use hard links on the same volume. When agy replaces a file by renaming a new one over it, the two names
+can refer to different files. On reuse, Mako checks the original file identity, modification time and size before
+accepting a launch’s refresh. A replacement at the account wins, and a deleted sign-in stays deleted. The record
+beside a launch folder holds only file names and metadata.
+
+Each quota read uses a temporary home on the account’s volume. Only that account’s sign-in is linked into it.
+A refresh goes back to the account if its sign-in is unchanged. The temporary home is removed even on failure.
+The Windows host workflow runs `scripts/test-antigravity-run-directories.ts` in a standard account where
+the original directory symlink fails.
+
 ## Also in scope
 
 - **`account-limits-elsewhere` holds.** The job's Keychain reads (`security find-generic-password -g`) have no timeout,
