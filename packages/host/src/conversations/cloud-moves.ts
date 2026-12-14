@@ -1,3 +1,4 @@
+import { deviceCarryPath } from "./device-folders.js"
 import { isDeepStrictEqual } from "node:util"
 import { cloudFinThread, CloudFinMoveSchema, CloudFinStartSchema, finMoveDigest, finMoveOp, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { selectionOf } from "../contracts/accounts.js"
@@ -2143,9 +2144,16 @@ export class CloudMoves {
           plan.checkpoint = checkpoint
           plan.trees = trees
         }
-        repositories.push({ path, ...other && { url: other.url }, ...other?.branch && { branch: other.branch }, checkpoint })
+        repositories.push({ path: plan.to ? deviceCarryPath(path) : path, ...other && { url: other.url }, ...other?.branch && { branch: other.branch }, checkpoint })
       }
-      const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder)
+      // Project moves between devices use the receiving project's files and grants. Absolute paths
+      // outside that mirror have no destination there. A drive path is only a name in the manifest.
+      const root = plan.project ?? plan.folder
+      const folder = plan.to ? deviceCarryPath(root) : root
+      const candidates = this.#options.outside?.(plan.thread) ?? []
+      const { read, left } = plan.to && (plan.project || folder !== root)
+        ? { read: [], left: candidates.map(file => ({ path: deviceCarryPath(file.path), why: file.secret ? "secret" as const : "elsewhere" as const })) }
+        : await readOutside(candidates, root)
       const history = this.#options.history?.(plan.thread)
       const tree = plan.takesTree || this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
       if (plan.groupDevice && plan.group && plan.handoff && !tree) throw new Error("The selected Fin report routes are missing.")
@@ -2162,14 +2170,14 @@ export class CloudMoves {
       }
       const notes = this.#options.notes?.(plan.thread)
       // A project folder of several repositories: the instruction files it keeps beside them, which no checkpoint holds.
-      const project = plan.project ? await readProjectFiles(plan.project, repositories.map((each) => each.path)) : undefined
-      const home = await this.#options.globalInstructions?.()
+      const project = plan.project && !plan.to ? await readProjectFiles(plan.project, repositories.map((each) => each.path)) : undefined
+      const home = plan.to ? undefined : await this.#options.globalInstructions?.()
       // What the carry would hold, by hash: the same as the one that went ahead stands, with no bundle made again.
-      const key = carryKey({ folder: plan.project ?? plan.folder, repositories, outside: read, left, history, tree, notes, project, home })
+      const key = carryKey({ folder, repositories, outside: read, left, history, tree, notes, project, home })
       if (plan.carry && plan.carryKey === key) {
         progress?.done()
       } else {
-        const carry = await captureCarry(this.#options.git, { folder: plan.project ?? plan.folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree }, ...notes && { notes }, ...project && { project }, ...home && { home } }, scratch)
+        const carry = await captureCarry(this.#options.git, { folder, repositories, outside: read, left, ...history && { history }, ...tree && { tree }, ...notes && { notes }, ...project && { project }, ...home && { home } }, scratch)
         if (carry.ref.sha256 !== plan.carry?.ref.sha256) await send(carry.ref, carry.file)
         progress?.done()
         plan.carry = { ref: carry.ref, manifest: carry.carry }

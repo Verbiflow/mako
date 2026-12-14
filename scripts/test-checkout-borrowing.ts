@@ -187,6 +187,7 @@ assert.equal((await lapsing.borrowing.leases()).length, 0)
   chmodSync(join(locked, "models"), 0o000)
   try {
     await keeper.keep()
+    await assert.rejects(keeper.arrive("thread-locked", main, locked, []), "do not launch with a revoked file still in place")
   } finally {
     chmodSync(join(locked, "models"), 0o700)
   }

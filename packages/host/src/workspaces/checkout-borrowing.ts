@@ -5,7 +5,8 @@ import { isAbsolute, join, relative } from "node:path"
 import type { Git } from "@mako/git"
 import type { BorrowAnswer, BorrowPush, Borrower, Grant, Kind, Mode, Need, Refusal, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "../base/local-borrowing.js"
-import { bringFiles, carryFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
+import { bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
+import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import type { CarryEntry } from "./thread-recipe.js"
 
 /**
@@ -191,9 +192,15 @@ export class CheckoutBorrowing {
     return this.#seeded
   }
 
+  /** A returning project can already hold links, including ones from another device's checkpoint. */
+  async arrive(thread: string, project: string, checkout: string, entries: readonly CarryEntry[]): Promise<void> {
+    await this.keep(checkout)
+    await this.carry(thread, project, checkout, withInstructionFiles(entries), true)
+  }
+
   /** The recipe's carry into a new worktree: each entry the grants allow and the worktree doesn't have, copied or linked. */
-  async carry(thread: string, repoRoot: string, checkout: string, entries: readonly CarryEntry[]): Promise<{ copied: number; refused: string[] }> {
-    const { granted, refused, listed } = await this.#decide(thread, repoRoot, checkout, entries.map((entry) => ({ path: entry.path, link: Boolean(entry.link) })), "the recipe's carry")
+  async carry(thread: string, repoRoot: string, checkout: string, entries: readonly CarryEntry[], arriving = false): Promise<{ copied: number; refused: string[] }> {
+    const { granted, refused, listed } = await this.#decide(thread, repoRoot, checkout, entries.map((entry) => ({ path: entry.path, link: Boolean(entry.link) })), "the recipe's carry", arriving)
     const stopped = new Map<string, Refusal>()
     const placed = granted.length ? await carryFiles(this.#git, repoRoot, checkout, granted.map(({ entry, link }) => ({ path: entry, link })), this.#told(granted, stopped), listed) : []
     await this.#afterPlacing?.(checkout)
@@ -227,10 +234,11 @@ export class CheckoutBorrowing {
    * Finishes removals cut short, renews what each worktree holds, takes again what lapsed while the device was off,
    * and removes what was revoked, from this broker or another over the same folder.
    */
-  async keep(): Promise<void> {
+  async keep(checkout?: string): Promise<void> {
     await this.borrowing.tick()
     await this.#queue
     for (const item of await this.#placed()) {
+      if (checkout && item.checkout !== checkout) continue
       try {
         if (item.removing) {
           await this.#unplace(item)
@@ -240,13 +248,14 @@ export class CheckoutBorrowing {
         if ("lease" in answer) continue
         if ("refusal" in answer && answer.refusal.refused === "expired") await this.#again(item)
         else await this.#unplace(item)
-      } catch {
-        // Its removal stays written down, and the next keep takes it up again.
+      } catch (error) {
+        // Background cleanup can pick up the removal later. A returning Thread must not start over a revoked file.
+        if (checkout) throw error
       }
     }
   }
 
-  async #decide(thread: string, repoRoot: string, checkout: string, asked: ReadonlyArray<{ path: string; link: boolean }>, why: string) {
+  async #decide(thread: string, repoRoot: string, checkout: string, asked: ReadonlyArray<{ path: string; link: boolean }>, why: string, arriving = false) {
     await this.seed()
     const root = await realpath(repoRoot).catch(() => repoRoot)
     const granted: Granted[] = []
@@ -259,6 +268,7 @@ export class CheckoutBorrowing {
       const matches = await matchedEntries(this.#git, repoRoot, [request.path], listed)
       if (!matches.length) missing.push(request.path)
       for (const entry of matches) {
+        if (arriving && !(await localEntry(repoRoot, checkout, entry))) continue
         const kind: Kind = (await lstat(join(repoRoot, entry)).catch(() => undefined))?.isDirectory() ? "tree" : "file"
         const answer = await this.#borrow(thread, root, checkout, entry, kind, request.link, why, 0)
         if ("lease" in answer) granted.push({ entry, link: request.link, lease: answer.lease.id, thread, root, checkout, generation: 0 })
@@ -440,4 +450,20 @@ export class CheckoutBorrowing {
     else await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
     return value
   }
+}
+
+/** Never use a checkpoint link as the parent of a local file or follow an alias into a sibling repository. */
+async function localEntry(project: string, checkout: string, entry: string): Promise<boolean> {
+  const parts = entry.split("/")
+  if (parts.some(part => !part || part === "." || part === ".." || /[\\:*?[\]{}]/.test(part) ||
+    [".git", ".mako", PROJECT_CHECKOUT_FILE].includes(part.toLowerCase()))) return false
+  let source = project
+  let target = checkout
+  for (const part of parts) {
+    source = join(source, part)
+    target = join(target, part)
+    if (await lstat(source).then(info => info.isSymbolicLink(), () => true)) return false
+    if (await lstat(target).then(info => info.isSymbolicLink(), (error: NodeJS.ErrnoException) => error.code !== "ENOENT")) return false
+  }
+  return true
 }

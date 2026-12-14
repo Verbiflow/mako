@@ -125,8 +125,21 @@ Each step is the cloud's, in order:
 The destination's folder isn't the owner's: `/Users/ada/app` on one Mac is `/home/ada/projects/app` on a Linux
 machine. Each Session opens there resumed in a folder other than its own, as its harness declares it can
 (`live.resume.elsewhere`), the way a slot's Thread does (`slot-folders.ts`, whose mapping moves into the arrival). Where
-the paths match (two Macs of one user, the same projects folder) nothing is mapped. The carry's files outside the
-folder land only where the same path can be written; the rest stay and are named (`MoveLeft`, `elsewhere`).
+the paths match (two Macs of one user, the same projects folder) nothing is mapped. For one repository on a POSIX
+sender, files outside the folder can land where the same path can be written.
+
+For a project with several repositories, the destination reads the sender’s POSIX or Windows drive paths and joins
+each relative path using its own separators. The carry uses slash-rooted names (`/C:/Threads/shop/api` for a drive
+path). Only the repositories prepared for this move can receive checkpoints. The destination checks the paths,
+origins and Git worktrees again on retry. Traversal, links through another folder, ambiguous names, and overlapping
+repositories stop the move. A differently arranged checkout cannot supply a recipe just because its remotes match.
+
+The destination creates `.mako-project.json` in the mirror for **its own** main project, leaving an existing marker
+alone and refusing a conflicting one. Files beside the sender’s repositories, including its instruction files,
+stay there. Outside files stay behind on project moves and on moves from Windows drives. After claiming the Thread
+and before opening its Sessions, the receiver uses its local approved recipe and instruction files under the usual
+checkout grants. Existing files stay put, a revoked grant stays revoked, and no repository grants its siblings
+access to its project variables.
 
 Each ready device names where the worktree and sessions go and whether the device can use the project’s variables.
 During the move the location button names the destination, including for screen readers.

@@ -105,7 +105,7 @@ export async function ignoredEntries(git: Git, repoRoot: string): Promise<string
     const { roots } = await discoverRepositories(repoRoot)
     if (!roots.length || roots.includes(repoRoot)) throw error
     const inside = await Promise.all(roots.map(async (root) =>
-      (await ignoredIn(git, root).catch((): string[] => [])).map((entry) => `${relative(repoRoot, root)}/${entry}`)))
+      (await ignoredIn(git, root).catch((): string[] => [])).map((entry) => `${relative(repoRoot, root).split(sep).join("/")}/${entry}`)))
     return [...inside.flat(), ...await outsideRepositories(repoRoot, roots)].sort()
   }
 }
@@ -123,9 +123,9 @@ async function outsideRepositories(root: string, repositories: readonly string[]
   for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
     const path = join(folder, entry.name)
     if (repositories.includes(path)) continue
-    if (entry.isDirectory() && repositories.some((repository) => repository.startsWith(`${path}/`)))
+    if (entry.isDirectory() && repositories.some((repository) => repository.startsWith(`${path}${sep}`)))
       found.push(...await outsideRepositories(root, repositories, path))
-    else found.push(relative(root, path))
+    else found.push(relative(root, path).split(sep).join("/"))
   }
   return found
 }
@@ -134,7 +134,7 @@ async function outsideRepositories(root: string, repositories: readonly string[]
 async function gitFor(git: Git, root: string, pattern: string): Promise<{ cwd: string; inside: string; pattern: string } | undefined> {
   if (await git.succeeds(root, ["rev-parse", "--git-dir"])) return { cwd: root, inside: "", pattern }
   for (const repository of (await discoverRepositories(root)).roots) {
-    const inside = relative(root, repository)
+    const inside = relative(root, repository).split(sep).join("/")
     if (pattern.startsWith(`${inside}/`)) return { cwd: repository, inside: `${inside}/`, pattern: pattern.slice(inside.length + 1) }
   }
   return undefined

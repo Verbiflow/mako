@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs"
-import { mkdir, readdir, readFile } from "node:fs/promises"
-import { basename, isAbsolute, join, relative } from "node:path"
+import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises"
+import { join, relative, sep } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { stageFile, writeFileAtomically } from "@mako/lazy/atomic-file"
 import { decodeOperation } from "@mako/protocol"
 import { MOVE_ANSWER_WAIT_MS, MOVE_ARRIVAL_OP, MOVE_HANDOVER_OPS, MOVE_REASON_MAX, MoveHandOverRequestSchema, type MoveAnswer, type MoveHandOverRequest } from "@mako/protocol/moves"
 import { errorMessage } from "../base/error-message.js"
@@ -12,8 +12,11 @@ import { fromHostOperation } from "../contracts/host-operations.js"
 import type { JsonValue } from "../contracts/json.js"
 import { HandoffSchema, MoveIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type SessionExecution } from "../contracts/thread-execution.js"
 import type { Actor, SessionId, ThreadId } from "../contracts/thread-identity.js"
-import { worktreeCheckout } from "../contracts/thread-worktrees.js"
+import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "../contracts/thread-worktrees.js"
+import { discoverRepositories } from "../git/index.js"
 import { reattachWorktree } from "../workspaces/index.js"
+import { deviceFolder, deviceLeaf, deviceMembers, deviceName, verifyDeviceCarry } from "./device-folders.js"
+import { remoteKey } from "./placed-checkouts.js"
 import { namedUuid } from "./cloud-moves.js"
 import { arriveMove, FollowingFinSchema, MoveArrivalInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveReadyInput, type MoveStage, type MoveStageInput } from "./move-arrival.js"
 
@@ -67,7 +70,7 @@ const ArrivalRecordSchema = z.lazy(() => z.object({
   project: z.object({
     folder: z.string(),
     root: z.string(),
-    members: z.array(z.object({ path: z.string(), repoRoot: z.string() })).min(1),
+    members: z.array(z.object({ path: z.string(), repoRoot: z.string(), remote: z.string().optional(), source: z.string().optional() })).min(1),
   }).optional(),
   /** A refusal asked before any hand-over came: none that comes after runs. */
   refused: z.string().optional(),
@@ -120,6 +123,8 @@ export type DeviceArrivalsDeps = {
    * (`PlacedCheckouts.findProject`): one it has, else one cloned whole.
    */
   projectCheckout(name: string, members: ReadonlyArray<{ path: string; remote: string }>): Promise<{ folder: string } | { refused: string }>
+  /** After the claim, carry only this device's approved files, under its existing checkout grants. */
+  borrowProject(thread: string, root: string, here: string): Promise<void>
   /** Where the Thread's worktree of `repoRoot` goes here (`ThreadWorktreeService.arrivalFolder`). */
   arrivalFolder(repoRoot: string, name: string): string
   /**
@@ -137,6 +142,8 @@ export type DeviceArrivalsDeps = {
 }
 
 type ArrivalStore = NonNullable<ReturnType<DeviceArrivalsDeps["threads"]>>
+
+class ProjectFilesUnavailable extends Error {}
 
 export class DeviceArrivals {
   readonly #deps: DeviceArrivalsDeps
@@ -173,11 +180,7 @@ export class DeviceArrivals {
       if (!reading.ready) throw new Error(`${reading.label} isn't signed in on ${name}. Sign in to it there, or move the Thread on another harness.`)
     }
     if (input.repositories?.length && !from.project) throw new Error("A move of several repositories names its project folder, and this one didn't: update Mako on the device it comes from.")
-    const known = await this.#read(from.move)
-    if (known && (known.thread !== from.thread || known.from !== from.device || known.following?.op !== from.following?.op || known.following?.parent !== from.following?.parent || known.following?.groupMove !== from.following?.groupMove))
-      throw new Error("This move was prepared for another Thread or delegation.")
-    const record: ArrivalRecord = known ?? { ...await this.#prepare(from, input, threads), following: from.following }
-    if (!known) await this.#write(record)
+    const record = await this.#change(from.move, () => this.#prepared(from, input, threads))
     if (record.here !== record.asked) {
       for (const harness of input.harnesses ?? []) {
         const reading = readings.get(harness) ?? await this.#deps.harness(harness)
@@ -187,15 +190,38 @@ export class DeviceArrivals {
     const deps = await this.#arrivalDeps(record)
     // Its other repositories are made here already, each a worktree of this device's checkout: nothing more is cloned.
     const ready = await readyForMove(deps, { ...input, folder: workspaceOf(record), repositories: [] })
-    hostLog("moves", "this device got ready for a Thread from another", { move: record.move, from: record.from, folder: record.here, reused: known !== undefined, ...record.project && { repositories: record.project.members.length } })
+    hostLog("moves", "this device got ready for a Thread from another", { move: record.move, from: record.from, folder: record.here, ...record.project && { repositories: record.project.members.length } })
     return { ...ready, owner: threads.self, ...record.following && { following: true } }
+  }
+
+  async #prepared(from: NonNullable<MoveReadyInput["from"]>, input: MoveReadyInput, threads: ArrivalStore): Promise<ArrivalRecord> {
+    const known = await this.#read(from.move)
+    if (known && (known.thread !== from.thread || known.from !== from.device || known.following?.op !== from.following?.op || known.following?.parent !== from.following?.parent || known.following?.groupMove !== from.following?.groupMove))
+      throw new Error("This move was prepared for another Thread or delegation.")
+    if (known && (known.asked !== (from.project?.folder ?? input.folder) || !!known.project !== !!from.project))
+      throw new Error("This move was prepared for another checkout.")
+    if (known?.project && from.project) {
+      const members = projectMembers(from.project.folder, from.repository.url, input)
+      const rows = known.project.members
+      if (rows.length !== members.length || members.some((member, i) => rows[i]?.source !== member.source || rows[i]?.remote !== member.remote))
+        throw new Error("The repositories changed. Start a new move.")
+    }
+    const record: ArrivalRecord = known ?? { ...await this.#prepare(from, input, threads), following: from.following }
+    await this.#verifyProject(record)
+    if (!known) {
+      for (const row of record.project?.members ?? []) await this.#fetch(row.repoRoot, "a project repository couldn't be fetched for an arriving Thread")
+      await this.#write(record)
+    }
+    return record
   }
 
   /** Step 2: what went ahead laid over the Thread's worktree here. */
   async stage(input: MoveStageInput): Promise<MoveStage> {
     const record = await this.#read(input.move)
     if (!record) throw new Error("This device didn't get ready for that move.")
-    return stageMove(await this.#arrivalDeps(record), { ...input, folder: mapFolder(record, input.folder) })
+    const folder = primaryFolder(record, input.folder)
+    await this.#verifyProject(record)
+    return stageMove(await this.#arrivalDeps(record), { ...input, folder })
   }
 
   /**
@@ -265,6 +291,7 @@ export class DeviceArrivals {
     const asked = input.folder
     const base = { move: MoveIdSchema.parse(from.move), from: from.device, thread: from.thread, asked }
     const had = threads.worktrees().find((worktree) => worktree.thread === from.thread)
+    if (had && worktreeCheckout(had) !== had.path) throw new Error("Move all the repositories of this Thread together.")
     if (had && existsSync(join(had.path, ".git"))) {
       await this.#fetch(had.repoRoot, "a returning Thread's repository couldn't be fetched; its checkpoint says what it lacks")
       return { ...base, here: had.path, repoRoot: had.repoRoot }
@@ -274,7 +301,7 @@ export class DeviceArrivals {
     const repoRoot = found.folder
     // The checkpoint builds on the remote's commits as the device last saw them: fetched, so they're here.
     await this.#fetch(repoRoot, "a repository couldn't be fetched for an arriving Thread")
-    const here = this.#deps.arrivalFolder(repoRoot, basename(asked))
+    const here = this.#deps.arrivalFolder(repoRoot, deviceLeaf(asked))
     await reattachWorktree(this.#deps.git, repoRoot, here, undefined)
     return { ...base, here, repoRoot }
   }
@@ -286,37 +313,57 @@ export class DeviceArrivals {
    */
   async #prepareProject(from: NonNullable<MoveReadyInput["from"]>, { folder: project, name }: { folder: string; name: string }, input: MoveReadyInput, threads: ArrivalStore): Promise<ArrivalRecord> {
     const base = { move: MoveIdSchema.parse(from.move), from: from.device, thread: from.thread, asked: project }
-    const members = [{ path: input.folder, remote: from.repository.url }, ...(input.repositories ?? []).map((repository) => ({ path: repository.path, remote: repository.url }))].map((member) => {
-      const inside = relative(project, member.path)
-      if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new Error(`${member.path} isn't inside the Thread's project folder, ${project}.`)
-      return { path: inside, remote: member.remote }
-    })
-    const first = members[0]!.path
+    const members = projectMembers(project, from.repository.url, input)
+    const leaf = deviceLeaf(project)
     const had = threads.worktrees().filter((worktree) => worktree.thread === from.thread)
-    const hadRoot = had[0] && worktreeCheckout(had[0])
-    if (hadRoot && hadRoot !== had[0]?.path && members.every((member) => had.some((worktree) => worktree.path === join(hadRoot, member.path) && existsSync(join(worktree.path, ".git"))))) {
-      for (const worktree of had) await this.#fetch(worktree.repoRoot, "a returning Thread's repository couldn't be fetched; its checkpoint says what it lacks")
-      const rows = members.map((member) => had.find((worktree) => worktree.path === join(hadRoot, member.path))!)
-      return { ...base, here: hadRoot, repoRoot: rows[0]!.repoRoot, project: { folder: join(hadRoot, first), root: had[0]!.project, members: rows.map((row) => ({ path: row.path, repoRoot: row.repoRoot })) } }
-    }
-    const found = await this.#deps.projectCheckout(name, members)
+    const previous = had[0]
+    const found = previous ? { folder: previous.project } : await this.#deps.projectCheckout(deviceName(name), members)
     if ("refused" in found) throw new Error(`${await this.#deps.name()} couldn't clone ${name}'s repositories: ${found.refused}`)
-    const here = this.#deps.arrivalFolder(found.folder, basename(project))
-    const made = []
-    for (const member of members) {
-      const repoRoot = join(found.folder, member.path)
-      await this.#fetch(repoRoot, "a repository couldn't be fetched for an arriving Thread")
-      await reattachWorktree(this.#deps.git, repoRoot, join(here, member.path), undefined)
-      made.push({ path: join(here, member.path), repoRoot })
+    const here = previous ? worktreeCheckout(previous) : this.#deps.arrivalFolder(found.folder, leaf)
+    const rows = members.map(({ path, source, remote }) => ({
+      path: join(here, path), repoRoot: join(found.folder, path), source, remote,
+    }))
+    if (previous && (here === previous.path || had.length !== rows.length || rows.some(row => !had.some(old =>
+      old.project === found.folder && old.repoRoot === row.repoRoot && old.path === row.path))))
+      throw new Error("This Thread's project layout changed. Restore its original repositories before moving it back.")
+    await mkdir(here, { recursive: true, mode: 0o700 })
+    await checkMarker(found.folder, here, true)
+    for (const row of rows) {
+      await checkFolders(here, row.path)
+      if (!previous && !existsSync(join(row.path, ".git"))) await reattachWorktree(this.#deps.git, row.repoRoot, row.path, undefined)
     }
-    return { ...base, here, repoRoot: join(found.folder, first), project: { folder: join(here, first), root: found.folder, members: made } }
+    const first = rows[0]!
+    return { ...base, here, repoRoot: first.repoRoot, project: { folder: first.path, root: found.folder, members: rows } }
+  }
+
+  /** A saved ready answer cannot vouch for a checkout that has since been moved or replaced. */
+  async #verifyProject(record: ArrivalRecord): Promise<void> {
+    const { project, here } = record
+    if (!project) return
+    await checkMarker(project.root, here)
+    const found = await discoverRepositories(project.root)
+    if (found.limited || found.roots.length !== project.members.length || project.members.some(row => !found.roots.includes(row.repoRoot)))
+      throw new Error("The destination project has a different set of repositories. Choose a matching checkout.")
+    await Promise.all(project.members.map(async row => {
+      await checkFolders(here, row.path)
+      await checkFolders(project.root, row.repoRoot)
+      const git = this.#deps.git
+      const [common, origin] = await Promise.all([
+        git.output(row.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+        git.output(row.repoRoot, ["remote", "get-url", "origin"]),
+      ])
+      if (!row.remote || remoteKey(origin) !== remoteKey(row.remote) || !(await lstat(join(row.path, ".git"))).isFile() ||
+          !(await lstat(join(row.repoRoot, ".git"))).isDirectory() ||
+          await realpath(common.trim()) !== await realpath(join(row.repoRoot, ".git")))
+        throw new Error("The project's checkouts changed. Check their origins and start a new move.")
+    }))
   }
 
   async #fetch(repoRoot: string, failure: string): Promise<void> {
     await this.#deps.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("moves", failure, { error: error.message }))
   }
 
-  async #arrivalDeps(record: ArrivalRecord): Promise<MoveArrivalDeps> {
+  async #arrivalDeps(record: ArrivalRecord, folders: readonly string[] = []): Promise<MoveArrivalDeps> {
     const threads = this.#store()
     if (record.following) await this.#deps.finAccess?.load()
     const deps = await this.#deps.arrival({
@@ -324,6 +371,8 @@ export class DeviceArrivals {
       folder: workspaceOf(record),
       take: async (handoff, adopt) => {
         if (record.thread !== handoff.thread.id) throw new Error("This handoff names another Thread.")
+        await this.#verifyProject(record)
+        for (const folder of new Set(folders)) if (folder !== record.here) await checkFolders(record.here, folder)
         const attach = await this.#prepareWorktree(record, handoff.thread.id, threads)
         if (record.following && !this.#deps.finAccess?.allowed()) throw new Error("Device access changed before the Fin arrived.")
         threads.claim({
@@ -334,17 +383,39 @@ export class DeviceArrivals {
             attach()
           },
         })
+        await this.#borrow(record)
       },
     })
-    // What the carry names at the device's paths (its other repositories, its project folder's files) lands at this
-    // device's: the same place inside the Thread's folder here.
     const receive: MoveArrivalDeps["receive"] = async (...args) => {
       const records = await deps.receive(...args)
       if (record.following && records.some((entry) => entry.restored.kind === "outdated"))
         throw new Error("The Fin needs a newer harness to resume its native Session on this device.")
       return records
     }
-    return { ...deps, receive, here: (path) => mapFolder(record, path) }
+    const project = record.project
+    if (!project) return {
+      ...deps, receive,
+      here: () => { throw new Error("This move prepared only one repository.") },
+    }
+    return {
+      ...deps, receive,
+      deviceProject: (carry) => verifyDeviceCarry(record.asked, project.members, carry),
+      here: (path) => {
+        const member = project.members.find(row => row.source === path)
+        if (!member) throw new Error("That repository wasn't prepared for this move.")
+        return member.path
+      },
+    }
+  }
+
+  async #borrow(record: ArrivalRecord): Promise<void> {
+    if (!record.project) return
+    if (record.following && !this.#deps.finAccess?.allowed()) throw new ProjectFilesUnavailable("Device access changed before the Fin arrived.")
+    try {
+      await this.#deps.borrowProject(record.thread, record.project.root, record.here)
+    } catch (cause) {
+      throw new ProjectFilesUnavailable("Check the permissions on this project's local files before continuing.", { cause })
+    }
   }
 
   /** Runs the move's hand-over, once at a time in this host. */
@@ -373,6 +444,7 @@ export class DeviceArrivals {
     const [arrival, ...rest] = calls
     if (!arrival || arrival.op !== MOVE_ARRIVAL_OP) throw new Error("A hand-over begins with its arrival.")
     const handoff = handoffOf(handOver.request)
+    if (handoff.move !== record.move) throw new Error("The handoff belongs to another move.")
     const conversations = handoff.sessions.flatMap((session) => session.journals)
     const said = async (change: Partial<z.infer<typeof HandOverSchema>>) => {
       Object.assign(handOver, change)
@@ -391,9 +463,19 @@ export class DeviceArrivals {
         try {
           const input = MoveArrivalInputSchema.parse(arrival.args[0])
           if (input.move !== handoff.move || (input.handoff && input.handoff.move !== handoff.move)) throw new Error("The arrival names another move than its hand-over.")
-          await arriveMove(await this.#arrivalDeps(record), mapArrival(record, { ...input, handoff }))
+          await this.#verifyProject(record)
+          const mapped = mapArrival(record, { ...input, handoff })
+          const folders = mapped.sessions.flatMap(session => session.open?.cwd ? [session.open.cwd] : [])
+          for (const call of rest) {
+            if (call.channel === "mako:live-start") folders.push(mapFolder(record, FolderArgSchema.parse(call.args[1])))
+          }
+          await arriveMove(await this.#arrivalDeps(record, folders), mapped)
         } catch (error) {
           const reason = errorMessage({ error }).slice(0, MOVE_REASON_MAX)
+          if (error instanceof ProjectFilesUnavailable) {
+            if (current()) await this.#deps.arrived(conversations)
+            return said({ phase: "failed", lastError: reason })
+          }
           // Claimed before it failed (a session that couldn't open after the store took it): the Thread is this device's.
           if (!(await this.#answerOf(handoff.move))) {
             threads.refuse({ operationId: namedUuid(`mako device move\0${handoff.move}\0refuse`), handoff, reason, actor: threads.person() })
@@ -405,17 +487,29 @@ export class DeviceArrivals {
       const answer = await this.#answerOf(handoff.move)
       if (answer?.kind !== "claimed") return said({ phase: "refused", lastError: answer?.reason ?? "It wasn't claimed." })
       if (!current()) return superseded()
+      if (before && record.project) {
+        try {
+          if (record.following) await this.#deps.finAccess?.load()
+          await this.#verifyProject(record)
+          if (!current()) return superseded()
+          await this.#borrow(record)
+        } catch (error) {
+          if (current()) await this.#deps.arrived(conversations)
+          return said({ phase: "failed", lastError: errorMessage({ error }).slice(0, MOVE_REASON_MAX) })
+        }
+        if (!current()) return superseded()
+      }
       await this.#deps.arrived(conversations)
       await said({ phase: "running", done: [...handOver.done, arrival.id] })
       hostLog("moves", "a Thread from another device arrived and was claimed here", { move, from: record.from, sessions: handoff.sessions.length })
     }
     for (const call of rest) {
       if (handOver.done.includes(call.id)) continue
-      const args = call.channel === "mako:live-start" ? mapStart(record, call.args) : call.args
       let tried = 0
       for (;;) {
         if (!current()) return superseded()
         try {
+          const args = call.channel === "mako:live-start" ? mapStart(record, call.args) : call.args
           await this.#deps.invoke(call.channel, args)
           break
         } catch (error) {
@@ -517,18 +611,61 @@ function workspaceOf(record: ArrivalRecord): string {
   return record.project?.folder ?? record.here
 }
 
-/** A folder a call names, as this device has it: its worktree for the device's folder, and the same below it. */
-function mapFolder(record: Pick<ArrivalRecord, "asked" | "here">, path: string): string {
-  if (path === record.asked) return record.here
-  return path.startsWith(`${record.asked}/`) ? `${record.here}${path.slice(record.asked.length)}` : path
+function projectMembers(project: string, remote: string, input: MoveReadyInput) {
+  if (!input.repositories?.length) throw new Error("A project move needs all its repositories.")
+  return deviceMembers(project, [{ path: input.folder, remote }, ...input.repositories.map(({ path, url }) => ({ path, remote: url }))])
+}
+
+async function checkFolders(root: string, folder: string): Promise<void> {
+  let at = root
+  for (const part of relative(root, folder).split(sep)) {
+    at = join(at, deviceName(part))
+    if (await lstat(at).then(info => !info.isDirectory(), missing))
+      throw new Error("Choose a project without links in its repository paths.")
+  }
+}
+
+function missing(error: NodeJS.ErrnoException): false {
+  if (error.code !== "ENOENT") throw error
+  return false
+}
+
+async function checkMarker(root: string, here: string, create = false): Promise<void> {
+  const file = join(here, PROJECT_CHECKOUT_FILE)
+  const text = projectCheckoutText(root)
+  if (!(await lstat(here)).isDirectory() || !(await lstat(root)).isDirectory() ||
+      await lstat(join(root, PROJECT_CHECKOUT_FILE)).then(() => true, missing) ||
+      await lstat(join(here, ".git")).then(() => true, missing))
+    throw new Error("Choose the project's main folder for this move.")
+  if (create) {
+    try {
+      const staged = await stageFile(file, text)
+      await staged.commit({ exclusive: true })
+      return
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+    }
+  }
+  if (!(await lstat(file)).isFile() || await readFile(file, "utf8") !== text)
+    throw new Error("This checkout points to another project. Restore its project marker before moving it.")
+}
+
+function mapFolder(record: ArrivalRecord, path: string): string {
+  return deviceFolder(record.asked, record.here, path)
+}
+
+function primaryFolder(record: ArrivalRecord, path: string): string {
+  const folder = mapFolder(record, path)
+  if (folder !== workspaceOf(record)) throw new Error("This move names another checkout.")
+  return folder
 }
 
 function mapArrival(record: ArrivalRecord, input: z.infer<typeof MoveArrivalInputSchema>): z.infer<typeof MoveArrivalInputSchema> {
+  if (input.others?.length || (record.project && !input.carry)) throw new Error("Send the whole project in the move's carry.")
   return {
     ...input,
-    folder: mapFolder(record, input.folder),
+    folder: primaryFolder(record, input.folder),
     sessions: input.sessions.map((session) => (session.open?.cwd ? { ...session, open: { ...session.open, cwd: mapFolder(record, session.open.cwd) } } : session)),
-    ...input.others && { others: input.others.map((other) => ({ ...other, path: mapFolder(record, other.path) })) },
   }
 }
 

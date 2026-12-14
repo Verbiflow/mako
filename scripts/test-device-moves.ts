@@ -2,10 +2,10 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join, win32, posix } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
@@ -18,7 +18,10 @@ import type { JsonValue } from "@mako/host/contracts/json"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
-import { worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
+import { deviceCarryPath, deviceFolder, deviceMembers, verifyDeviceCarry } from "@mako/host/conversations/device-folders"
+import { CHECKOUT_GRANTS, CheckoutBorrowing, LOCAL_ACCOUNT } from "@mako/host/workspaces/checkout-borrowing"
+import { projectRecipe, recipePath, readProjectRecipe } from "@mako/host/workspaces/thread-recipe"
+import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
 import { PlaceReachInputSchema } from "@mako/host/contracts/device-move-check"
 import { ThreadParentSchema } from "@mako/host/contracts/agents"
 import { ThreadStore } from "@mako/host/threads/store"
@@ -35,6 +38,8 @@ import { ThreadStore } from "@mako/host/threads/store"
  * (`CloudMoves.check`), and a Thread of a project folder of several repositories there and back.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-device-moves-"))
+const recipes = join(root, "recipes")
+mkdirSync(recipes)
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
@@ -47,7 +52,7 @@ const server = createServer((request, response) => {
   const body = bundles.get(request.url ?? "")
   return void (body ? response.writeHead(200).end(body) : response.writeHead(404).end())
 })
-await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+await new Promise<void>((resolve) => server.listen(Number(process.env.MAKO_THREAD_PORT ?? 0), "127.0.0.1", resolve))
 const { port } = z.object({ port: z.number() }).parse(server.address())
 const originals = (device: string) => `http://127.0.0.1:${port}/v1/devices/${device}/originals`
 
@@ -93,6 +98,7 @@ type Device = {
   /** Each conversation's session here as a move asks for it. */
   sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null; title?: string }>
   /** This device's one checkout finder, which a Thread started here and a Thread moved here both ask. */
+  borrowing: CheckoutBorrowing
   checkouts: PlacedCheckouts
   /** Run as the device takes `mako:move-ready`, before it gets ready. */
   onReady?: () => void
@@ -131,6 +137,7 @@ const device = (name: string): Device => {
   }(join(root, `${name}.sqlite`), { now, realPath: (path) => path })
   const made: Omit<Device, "arrivals" | "restart"> = {
     id, name, store, took: [], invoked: [], opened: [], followed: [], installed: new Set(["codex"]), signedOut: new Set(), moves: 2, sessions: new Map(),
+    borrowing: CheckoutBorrowing.inMemory(git),
     checkouts: new PlacedCheckouts({ git, projects: join(root, name, "projects"), known: () => [] }),
   }
   const restart = () => new DeviceArrivals({
@@ -139,7 +146,12 @@ const device = (name: string): Device => {
     git: new class extends Git {
       override async output(cwd: string, args: readonly string[], background = false) {
         if (args.join(" ") === "rev-parse HEAD") await made.readHead?.(cwd)
-        return super.output(cwd, args, background)
+        const output = await super.output(cwd, args, background)
+        if (args.join(" ") === "remote get-url origin") {
+          if (output.trim() === remote) return repository.url
+          if (output.trim() === remoteWeb) return repositoryWeb.url
+        }
+        return output
       }
     }(),
     threads: () => store,
@@ -176,6 +188,10 @@ const device = (name: string): Device => {
     // The account's repositories are this test's remotes, cloned from their folders.
     checkout: (url) => made.checkouts.find(localRemote(url)),
     projectCheckout: (project, members) => made.checkouts.findProject(project, members.map((member) => ({ path: member.path, remote: localRemote(member.remote) }))),
+    borrowProject: async (thread, project, here) => {
+      const recipe = await projectRecipe(git, project, recipes)
+      await made.borrowing.arrive(thread, project, here, recipe?.carry ?? [])
+    },
     arrivalFolder: (_repoRoot, folder) => join(root, name, "worktrees", folder),
     harness: async (harness) => ({ label: harness === "codex" ? "Codex" : harness, installed: made.installed.has(harness), ready: made.installed.has(harness) && !made.signedOut.has(harness), resumesElsewhere: true }),
     invoke: async (channel, args) => void made.invoked.push({ channel, args }),
@@ -293,7 +309,7 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
       return path === undefined || path instanceof Object ? path : { path, worktrees: [{ path }] }
     },
     // The web repository's worktrees are named for it; every other folder is the first repository's.
-    repositoryOf: async (folder) => (folder.endsWith("/web") ? repositoryWeb : repository),
+    repositoryOf: async (folder) => (basename(folder) === "web" ? repositoryWeb : repository),
     sendRecords: async (_link, paths) => paths.map(() => ({ harness: "codex", nativeId: "n-1", versions: 1, held: 0, chunks: 1, bytes: 10, requests: 1, ms: 1, holdings: { "codex:sessions/n-1.jsonl": 1 } })),
     cloud: {
       adopt: async () => { throw new Error("a move to a device follows nothing in the cloud") },
@@ -491,7 +507,64 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
   console.log(`Fin worktrees ${scenario}: ${went.length} native Sessions arrived and continued once (${elapsed} ms)`)
 }
 
+/** Windows-shaped input on any host. The two joins also check the reverse mapping without emulating a filesystem. */
+async function windowsProject(): Promise<void> {
+  const project = "C:\\Threads\\shop"
+  const api = win32.join(project, "services", "api")
+  const web = "c:/Threads/shop/services\\web"
+  assert.equal(worktreeCheckout({ project, repoRoot: api, path: "D:\\Mirror\\services\\api" }), "D:\\Mirror")
+  assert.equal(worktreeCheckout({ project, repoRoot: web, path: "D:\\Mirror\\services\\web" }), "D:\\Mirror")
+  assert.equal(worktreeCheckout({ project, repoRoot: api, path: "D:\\Mirror\\api" }), "D:\\Mirror\\api")
+  assert.equal(deviceFolder(project, "/mirror", web, posix.join), "/mirror/services/web")
+  assert.equal(deviceFolder("/shop", "D:\\Mirror", "/shop/services/api", win32.join), "D:\\Mirror\\services\\api")
+  assert.equal(deviceFolder(project, "/mirror", project, posix.join), "/mirror")
+  assert.equal(deviceCarryPath(api), "/C:/Threads/shop/services/api")
+  const members = (...paths: string[]) => deviceMembers(project, paths.map((path, i) => ({ path, remote: i === 0 ? repository.url : repositoryWeb.url })))
+  const rows = members(api, web)
+  const carry = { folder: deviceCarryPath(project), repositories: [{ path: deviceCarryPath(api) }, { path: deviceCarryPath(web), url: repositoryWeb.url }] }
+  verifyDeviceCarry(project, rows, carry)
+  for (const path of [carry.repositories[0]!.path, "/outside", carry.folder + "/.mako-project.json", carry.folder + "/.mako/recipe.json", carry.folder + "/services\\..\\web"]) {
+    assert.throws(() => verifyDeviceCarry(project, rows, { ...carry, repositories: [carry.repositories[0]!, { path, url: repositoryWeb.url }] }))
+  }
+  assert.throws(() => verifyDeviceCarry(project, rows, { ...carry, folder: "/other" }))
+  assert.throws(() => verifyDeviceCarry(project, rows, { ...carry, repositories: carry.repositories.slice(1) }))
+  assert.throws(() => verifyDeviceCarry(project, rows, { ...carry, repositories: [carry.repositories[0]!, { path: deviceCarryPath(web), url: repository.url }] }))
+  for (const path of [project, "C:api", "D:/Threads/shop/api", "C:/Threads/shopper/api", "//other/share/api", "/C:/Threads/shop/api",
+    ...["api/../web", "api\\..\\web", ".\\web", "a//web", "web.", "web ", "web:part", "CON.txt", ".GiT", ".MAKO/recipe.json",
+      ".Mako-project.json", "MAKO-P~1.JSO", "D:/escape", "/web"].map(path => project + "/" + path)]) {
+    assert.throws(() => members(path), /separate repository/)
+  }
+  for (const other of ["services/api", "services/API", "services/api/src", "services", "Services/web"])
+    assert.throws(() => members(api, project + "/" + other))
+  assert.throws(() => members(project + "/é", project + "/e\u0301"))
+  assert.throws(() => deviceFolder("/shop", "/mirror", "/shop/foo\\..\\bar"))
+
+  const target = device("windows-receiver")
+  const from = { device: randomUUID(), move: move(), thread: randomUUID(), repository, project: { name: "shop", folder: project } }
+  const input = { from, folder: api, repositories: [{ path: web, url: repositoryWeb.url }] }
+  const folder = join(root, target.name, "worktrees", "shop")
+  const checkout = join(root, target.name, "projects", "shop")
+  await assert.rejects(target.arrivals.ready({ ...input, folder: project + "/.mako-project.json" }))
+  assert.ok(!existsSync(checkout))
+  const prepared = await target.arrivals.ready(input)
+  assert.equal(prepared.folder, join(folder, "services", "api"))
+  assert.equal((await target.restart().ready(input)).folder, prepared.folder)
+  assert.equal(readFileSync(join(folder, PROJECT_CHECKOUT_FILE), "utf8"), projectCheckoutText(checkout))
+  assert.ok(existsSync(join(folder, "services", "web", "page.html")))
+  await assert.rejects(target.arrivals.ready({ ...input, repositories: [{ path: web, url: repository.url }] }), /repositories changed/)
+  const marker = join(folder, PROJECT_CHECKOUT_FILE)
+  writeFileSync(marker, projectCheckoutText("other"))
+  await assert.rejects(target.arrivals.ready(input), /another project/)
+  assert.equal(readFileSync(marker, "utf8"), projectCheckoutText("other"))
+  writeFileSync(marker, projectCheckoutText(checkout))
+  sh(join(checkout, "services", "web"), "remote", "set-url", "origin", remote)
+  await assert.rejects(target.restart().ready(input), /origins/)
+  assert.equal(target.opened.length, 0)
+  target.store.close()
+}
+
 try {
+  await windowsProject()
   for (const scenario of ["all", "partial", "lost", "subset"] as const) await groupMove(scenario)
   const mac = device("studio")
   // Git reports physical checkout paths even when the device keeps its projects behind a symlink.
@@ -708,6 +781,17 @@ try {
     }
     writeFileSync(join(thread, "api", "a.txt"), "one, changed in the api\n")
     writeFileSync(join(thread, "web", "page.html"), "<p>changed in the web</p>\n")
+    const alternate = join(root, "build-box", "projects", "other-layout")
+    sh(root, "clone", "--quiet", remote, join(alternate, "service"))
+    sh(root, "clone", "--quiet", remoteWeb, join(alternate, "frontend"))
+    writeFileSync(await recipePath(git, recipes, alternate), JSON.stringify({ carry: ["service/.env"] }))
+    writeFileSync(join(thread, PROJECT_CHECKOUT_FILE), projectCheckoutText(project))
+    writeFileSync(join(thread, "AGENTS.md"), "other device")
+    appendFileSync(join(project, "api", ".git", "info", "exclude"), "\n.env\n")
+    writeFileSync(join(thread, "api", ".env"), "")
+    writeFileSync(join(thread, ".env"), "")
+    const dest = join(root, "build-box", "projects", "shop")
+    const here = join(root, "build-box", "worktrees", "shop-fix")
     const shop = randomUUID()
     const shopPlaced = mac.store.registerJournal({ conversationId: shop, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId: "n-shop", path: "/codex/n-shop.jsonl" }] }, mac.store.person())
     const studioMembers = studioRows.map((row) => ({ ...row, base: sh(row.path, "rev-parse", "HEAD") }))
@@ -735,6 +819,15 @@ try {
     assert.ok(linux.handed && linux.handed.move === refused)
     assert.equal((await linux.arrivals.handOver(linux.handed)).phase, "refused")
     linux.readHead = undefined
+    assert.equal((await readProjectRecipe(git, here, recipes)).kind, "absent", "a different layout's recipe never applies")
+    writeFileSync(await recipePath(git, recipes, dest), JSON.stringify({ carry: ["api/.env", "api/existing"] }))
+    for (const member of ["api", "web"]) {
+      appendFileSync(join(dest, member, ".git", "info", "exclude"), "\n.env\nexisting\n")
+      writeFileSync(join(dest, member, ".env"), "")
+    }
+    writeFileSync(join(dest, "AGENTS.md"), "local instructions")
+    writeFileSync(join(dest, "api", "existing"), "main")
+    writeFileSync(join(here, "api", "existing"), "kept")
     linux.failAttach = true
     const rolledBack = move()
     const interruptedWrite = await moveShop(rolledBack)
@@ -744,6 +837,7 @@ try {
     assert.equal(linux.store.arrivalAnswer(rolledBack)?.kind, "refused")
     assert.deepEqual(linux.store.worktrees().filter((row) => row.thread === shopPlaced.thread), [], "the claim rolls back its checkout rows too")
 
+    assert.ok(!existsSync(join(here, "api", ".env")), "a failed claim cannot borrow")
     const id = move()
     // The owner may see the claim and move on before the destination finishes the hand-over.
     const starts = linux.invoked.length
@@ -756,7 +850,35 @@ try {
     assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
     await interrupted.promise
     linux.onArrived = undefined
-    const here = join(root, "build-box", "worktrees", "shop-fix")
+    assert.equal(readFileSync(join(here, PROJECT_CHECKOUT_FILE), "utf8"), projectCheckoutText(dest))
+    assert.equal((await readProjectRecipe(git, here, recipes)).kind, "recipe")
+    assert.equal(readFileSync(join(here, "AGENTS.md"), "utf8"), "local instructions")
+    assert.equal(readFileSync(join(here, "api", "existing"), "utf8"), "kept")
+    assert.ok(existsSync(join(here, "api", ".env")))
+    assert.ok(!existsSync(join(here, "web", ".env")) && !existsSync(join(here, ".env")))
+    const loans = await linux.borrowing.borrowing.leases({ borrower: { thread: shopPlaced.thread } })
+    assert.deepEqual(loans.map(lease => lease.resource.ref).sort(), ["AGENTS.md", "api/.env"])
+    assert.ok(loans.every(lease => lease.grant === CHECKOUT_GRANTS.copy))
+    assert.deepEqual((await linux.borrowing.borrowing.grants()).map(grant => grant.id).sort(), [CHECKOUT_GRANTS.copy, CHECKOUT_GRANTS.live])
+    const linked = join(here, "api", "via-link")
+    const outside = join(root, "outside")
+    mkdirSync(outside)
+    mkdirSync(join(dest, "api", "via-link"))
+    writeFileSync(join(dest, "api", "via-link", "local"), "")
+    appendFileSync(join(dest, "api", ".git", "info", "exclude"), "via-link/\n")
+    symlinkSync(outside, linked, "junction")
+    await linux.borrowing.arrive(shopPlaced.thread, dest, here, [{ path: "api/via-link/local", link: false }, { path: "api/.env", link: false }])
+    assert.ok(!existsSync(join(outside, "local")))
+    rmSync(linked)
+    assert.equal((await linux.borrowing.borrowing.leases({ borrower: { thread: shopPlaced.thread } })).length, loans.length)
+    await linux.borrowing.borrowing.revoke(CHECKOUT_GRANTS.copy, { kind: "person", account: LOCAL_ACCOUNT })
+    await linux.borrowing.keep()
+    await linux.borrowing.arrive(shopPlaced.thread, dest, here, [{ path: "api/.env", link: false }])
+    assert.ok(!existsSync(join(here, "api", ".env")) && !existsSync(join(here, "AGENTS.md")))
+    assert.deepEqual(await linux.borrowing.borrowing.leases({ borrower: { thread: shopPlaced.thread } }), [])
+    assert.deepEqual(await linux.borrowing.borrowing.asks(), [])
+    assert.ok(existsSync(join(thread, "api", ".env")) && existsSync(join(dest, "api", ".env")))
+    assert.equal(readFileSync(join(here, "api", "existing"), "utf8"), "kept")
     assert.equal(readFileSync(join(here, "api", "a.txt"), "utf8"), "one, changed in the api\n", "the first repository's change came")
     assert.equal(readFileSync(join(here, "web", "page.html"), "utf8"), "<p>changed in the web</p>\n", "and the other's, at its place inside")
     assert.deepEqual(readdirSync(join(root, "build-box", "projects")).filter((entry) => entry.startsWith("shop")), ["shop"], "the project cloned whole, once")

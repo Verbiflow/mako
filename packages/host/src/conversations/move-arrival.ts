@@ -224,6 +224,8 @@ export type MoveArrivalDeps = {
    * land at the same place inside the folder here. Absent: the same path, as on a cloud machine.
    */
   here?(path: string): string
+  /** A device project accepts checkpoints only for the prepared repositories. Files beside them stay local. */
+  deviceProject?(carry: MoveCarry): void
   /**
    * By folder, the records pulled ahead as the machine got ready for a move (`readyForMove`), which its stage and
    * arrival wait for rather than read again.
@@ -570,7 +572,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here">
+export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "deviceProject">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -672,7 +674,7 @@ async function applyRepositories(deps: ArrivalCheckoutDeps, link: RecordsLink, r
   for (const repository of repositories) {
     const path = deps.here?.(repository.path) ?? repository.path
     if (!existsSync(path)) {
-      if (!repository.url || !deps.clone) throw new Error(`${path} isn't on this machine, and it can't be cloned here.`)
+      if (deps.deviceProject || !repository.url || !deps.clone) throw new Error(`${path} isn't on this machine, and it can't be cloned here.`)
       await deps.clone({ path, url: repository.url, ...repository.branch && { branch: repository.branch } })
     }
     const bundle = join(scratch, `${repository.checkpoint.sha256}.bundle`)
@@ -702,16 +704,17 @@ async function arriveCarry(deps: ArrivalCheckoutDeps, link: RecordsLink, input: 
     const first = carry.repositories[0]
     // A move's carry names its checkout; a save's may be a turn older than its checkpoint, which governs the first.
     if (!input.restoring && first?.checkpoint.sha256 !== input.checkpoint.sha256) throw new Error("The carry names another checkout than the move's.")
+    deps.deviceProject?.(carry)
     await applyRepositories(deps, link, carry.repositories.slice(1), scratch)
-    const placed = await placeOutside(opened)
+    const placed = deps.deviceProject ? { placed: [], failed: [] } : await placeOutside(opened)
     if (placed.failed.length) hostWarn("moves", "files outside the Thread's folder couldn't be placed here", { move: input.move, paths: placed.failed.map((each) => `${each.path}: ${each.error}`).join("; ") })
     // A project folder's own instruction files, beside its repositories, where the folder is.
-    if (opened.project) {
+    if (opened.project && !deps.deviceProject) {
       const project = await placeProjectFiles(deps.here?.(carry.folder) ?? carry.folder, opened.project)
       hostLog("moves", "a project folder's instruction files came with it", { move: input.move, placed: project.placed.length, ...project.failed.length && { failed: project.failed.join(", ") } })
     }
     // The person's own instruction files, which they said go to cloud machines: under this machine's home.
-    if (opened.home) await deps.carryHome?.(opened.home)
+    if (opened.home && !deps.deviceProject) await deps.carryHome?.(opened.home)
     const history = opened.history ? (await deps.carryHistory?.(opened.history)) ?? false : false
     if (opened.history && !history) hostWarn("moves", "the Thread's file history came, and this machine's journal couldn't take it", { move: input.move })
     // Its plan and rules, under the device's Thread ID, which this machine's store names it by too.
