@@ -8,7 +8,7 @@ import type { HarnessProfile, PromptAttachment } from "@mako/host/contracts/prov
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import type { ThreadWorktrees } from "@mako/host/contracts/thread-worktrees"
 import type { ThreadPlacement } from "@mako/host/contracts/thread-identity"
-import { modelByIdentity, resolveSessionSettings, type SessionModel, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
+import type { SessionModel } from "@mako/sessions/settings"
 import { z } from "zod"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { PlaceCheckoutSchema } from "@mako/host/contracts/place-checkout"
@@ -47,7 +47,6 @@ export interface OfferedHarness {
   models: readonly SessionModel[]
   /** The model it starts on when none is chosen: the person's configured one there, else the harness's own. */
   defaultModel?: string
-  settings?: SessionSettings
   error?: string
   /**
    * The nearest harness that starts there, which the sheet offers in its place: on a cloud machine one that doesn't run
@@ -71,9 +70,8 @@ export interface Catalog {
 
 function offered(profile: HarnessProfile): OfferedHarness {
   const harness: OfferedHarness = { harness: profile.id, available: profile.available, pending: profile.pending === true, models: profile.models.filter((model) => !model.unavailable) }
-  const model = profile.settings?.model ?? profile.configuredModel ?? profile.defaultModel
+  const model = profile.configuredModel ?? profile.defaultModel
   if (model) harness.defaultModel = model
-  if (profile.settings) harness.settings = profile.settings
   if (profile.error) harness.error = profile.error
   return harness
 }
@@ -166,24 +164,10 @@ export interface FirstMessage {
   placeholderTitle?: boolean
 }
 
-/** Use the desk's precedence and option validation for both the chip and the launch. */
-export function startTuning(harness: OfferedHarness, preference: SettingsPreference | undefined, picked: string | undefined, remembered: string | undefined) {
-  const recent = !preference?.settings.model && modelByIdentity(harness.models, remembered) ? remembered : undefined
-  const model = picked ?? recent
-  return resolveSessionSettings({
-    context: "new",
-    phase: "launch",
-    models: harness.models,
-    overrides: model ? { model } : undefined,
-    preference,
-    defaults: { model: harness.defaultModel, ...harness.settings },
-  })
-}
-
-/** What a start runs with besides its message. */
+/** What a start runs with besides its message: the model, and the access mode the person chose for the harness. */
 export interface Loadout {
   harness: string
-  tuning?: SessionSettings
+  model: string | undefined
   /** `accessInEffect(…).mode`: named, so the start runs in what the sheet showed, wherever it runs. */
   mode: string | undefined
 }
@@ -192,7 +176,7 @@ function startOptions(conversationId: string, message: FirstMessage, loadout: Lo
   const options: LiveStartOptions = { conversationId, initialRequest: { id: crypto.randomUUID(), text: message.text, attachments: message.attachments }, ...extra }
   if (message.title) options.title = message.title
   if (message.title && message.placeholderTitle) options.placeholderTitle = true
-  if (loadout.tuning) options.tuning = loadout.tuning
+  if (loadout.model) options.tuning = { model: loadout.model }
   if (loadout.mode) options.modeId = loadout.mode
   return options
 }

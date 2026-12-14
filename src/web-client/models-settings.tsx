@@ -79,8 +79,7 @@ export function ModelsGroup({ call, preferences }: { call?: MacCall; preferences
     // Mako's own recommendation is saved as none, so the harness keeps following it as newer models ship.
     if (profiles[harness]?.settings?.model === model) delete next[harness]
     else next[harness] = { source: "saved", settings: { model, options: defaults[harness]?.settings.model === model ? (defaults[harness]?.settings.options ?? {}) : {} } }
-    // The desk applies an empty map as a reset. A missing preference leaves its local defaults in place.
-    void preferences.set("models.defaults", next)
+    void preferences.set("models.defaults", Object.keys(next).length ? next : null)
   }
   const setRunOut = (choice: RunOut) => {
     for (const [name, value] of runOutPreferences(choice)) void preferences.set(name, value)

@@ -2,7 +2,7 @@ import { createElement, StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import "./style.css"
 import { Starting, Unreachable } from "./start-screens"
-import { followSystemTheme } from "./theme"
+import { applyShownPalette, applyTheme, followSystemTheme } from "./theme"
 import { ShareAccessError, ShareMissingError, ShareReader, ShareStoppedError } from "./share/reader"
 import { readPreference } from "@mako/host/contracts/preferences"
 import { paintAppearance } from "@/state/appearance"
@@ -22,6 +22,8 @@ export interface ShareViewerOptions {
  * (`share/reader.ts`), drawn by the desktop's own transcript, read-only. A stopped share's page says so, nothing more.
  */
 export async function startShareViewer(element: HTMLElement, options: ShareViewerOptions): Promise<void> {
+  applyTheme()
+  applyShownPalette()
   followSystemTheme()
   const root = createRoot(element)
   root.render(createElement(Starting))

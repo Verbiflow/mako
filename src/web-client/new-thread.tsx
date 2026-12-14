@@ -1,4 +1,3 @@
-import { useWebPreferences } from "./account-preferences"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { loadWebApexes, useEveryWebApex, webRoute } from "./apexes"
 import { ROUTE_MIN_WORDS } from "@mako/host/contracts/routing"
@@ -35,7 +34,7 @@ import { useWebPlaceFixes } from "./place-fixes"
 import { Sheet, SheetScroll } from "./sheet"
 import { DeviceSignIn } from "./device-sign-in"
 import { WEB_HARNESSES } from "./labels"
-import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startTuning, startInCloud, startOnDevice, type Catalog, type CloudStep, type HostCalling, type OfferedHarness, type Owner, type Started } from "./start"
+import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startInCloud, startOnDevice, type Catalog, type CloudStep, type HostCalling, type OfferedHarness, type Owner, type Started } from "./start"
 
 const CLOUD_ENTITLEMENT = "cloud"
 const CLOUD_STEPS = { making: "Making its Thread…", preparing: "Starting a machine…", starting: "Starting the harness…" } satisfies Record<CloudStep, string>
@@ -110,8 +109,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const client = useWebClient()
   const list = useAccountList((state) => state)
   const cloud = client.account.entitlements.includes(CLOUD_ENTITLEMENT)
-  const memory = useMemo(() => readStartMemory(client.account.id), [client.account.id])
-  const defaults = useWebPreferences((state) => state.values["models.defaults"])
+  const memory = useMemo(() => readStartMemory(), [])
   const all = useMemo(() => places(list, cloud), [list, cloud])
   const [chosenPlace, setChosenPlace] = useState<string | undefined>(() => {
     if (adding) return adding.owner.kind === "cloud" ? CLOUD_PLACE : adding.owner.deviceId
@@ -219,27 +217,25 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     }
   }, [key, client, signedIn])
 
-  // A choice made for this draft stays selected even if the destination changes. Only remembered choices can yield.
+  // The project and the loadout as they stand: the person's pick, else the one last started there, else the first
+  // project and the desk's first harness with its own default model.
   const project = adding?.folder ?? (pickedProject && (projects?.some((each) => each.id === pickedProject) || typedRepository(pickedProject)) ? pickedProject : (projects?.find((each) => each.id === remembered?.project) ?? projects?.[0])?.id)
   const offered = useMemo(() => (catalog ? orderedHarnesses(catalog, list.rows) : []), [catalog, list.rows])
+  // The one to start on: the person's pick, else the last started here, else the desk's first; one still being asked
+  // there is held rather than passed over, so the chip doesn't change under the person as the answers arrive.
   const usable = offered.filter((each) => each.available || each.pending)
-  const preferred = picked
-    ? offered.find((each) => each.harness === picked.harness)
-    : usable.find((each) => each.harness === adding?.harness) ?? usable.find((each) => each.harness === remembered?.harness) ?? usable[0]
+  const preferred = usable.find((each) => each.harness === picked?.harness) ?? usable.find((each) => each.harness === adding?.harness) ?? usable.find((each) => each.harness === remembered?.harness) ?? usable[0]
   const chosenHarness = preferred?.available ? preferred : undefined
   const harness = chosenHarness?.harness
-  const resolved = chosenHarness && startTuning(chosenHarness, defaults?.[chosenHarness.harness], picked?.model, !picked && remembered?.harness === chosenHarness.harness ? remembered.model : undefined)
-  const tuning = resolved?.settings
-  const model = tuning?.model
-  const listedModel = chosenHarness && modelByIdentity(chosenHarness.models, model)
-  const modelLabel = listedModel?.label ?? model ?? "Default model"
-  const issue = picked && catalog && !preferred?.pending && !chosenHarness
-    ? `${webHarnessLabel(picked.harness)} isn't available here. Choose another harness or place.`
-    : resolved?.issues[0]?.message
+  const model = chosenHarness
+    ? picked?.harness === chosenHarness.harness
+      ? picked.model
+      : ((remembered?.harness === chosenHarness.harness ? modelByIdentity(chosenHarness.models, remembered.model)?.id : undefined) ?? chosenHarness.defaultModel)
+    : undefined
+  const modelLabel = chosenHarness ? (modelByIdentity(chosenHarness.models, model)?.label ?? (chosenHarness.models.length ? undefined : "Default model")) : undefined
   const access = harness && choices ? startAccess(harness, carried, choices, ladders?.[harness]) : undefined
   const projectName = adding ? adding.folder.split("/").filter(Boolean).at(-1) : (projects?.find((each) => each.id === project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
-  const problem = issue ?? failure
-  const ready = !issue && place !== undefined && startable(place) && project !== undefined && harness !== undefined && status === undefined
+  const ready = place !== undefined && startable(place) && project !== undefined && harness !== undefined && status === undefined
 
   const sendToApex = async (apex: ApexEntry & { deviceId: string }, text: string, attachments: PromptAttachment[]): Promise<boolean> => {
     if (!apex.conversation) return false
@@ -260,7 +256,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
 
   const start = (text: string, attachments: PromptAttachment[]): Promise<boolean> => begin(text, attachments, false)
   const begin = async (text: string, attachments: PromptAttachment[], asked: boolean): Promise<boolean> => {
-    if (!place || !project || !harness || issue) return false
+    if (!place || !project || !harness) return false
     if (!text && !attachments.length) return false
     setFailure(undefined)
     // No owner named: the Apex the Mac's router says handles it is offered first, with the second it may be.
@@ -279,7 +275,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
       let started: Started
       if (adding) {
         setStatus(`Starting ${webHarnessLabel(harness)} ${adding.apex ? "in this Apex" : "beside this Thread"}…`)
-        started = await addSession(client.gateway, client.deviceId, adding.owner, { thread: adding.thread, folder: adding.folder, harness, tuning, mode: access?.mode, message })
+        started = await addSession(client.gateway, client.deviceId, adding.owner, { thread: adding.thread, folder: adding.folder, harness, model, mode: access?.mode, message })
       } else if (place.kind === "device") {
         // A repository the device has no Thread in yet: its checkout found there, or cloned, first.
         const repository = projects?.some((each) => each.id === project) ? undefined : typedRepository(project)
@@ -289,14 +285,13 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
           folder = await deviceCheckout(client.gateway, client.deviceId, place.deviceId, repository.url)
         }
         setStatus(`Starting on ${place.name}…`)
-        started = await startOnDevice(client.gateway, client.deviceId, place.deviceId, { folder, harness, tuning, mode: access?.mode, message })
+        started = await startOnDevice(client.gateway, client.deviceId, place.deviceId, { folder, harness, model, mode: access?.mode, message })
       } else {
         const repository = typedRepository(project)
         if (!repository) throw new Error("That isn't a GitHub repository: owner/repository")
-        started = await startInCloud(client.gateway, client.deviceId, { repository, harness, tuning, mode: access?.mode, message }, (step) => setStatus(CLOUD_STEPS[step]))
+        started = await startInCloud(client.gateway, client.deviceId, { repository, harness, model, mode: access?.mode, message }, (step) => setStatus(CLOUD_STEPS[step]))
       }
-      // A saved default must disappear when cleared on another device, even after a start here.
-      if (!adding) rememberStart(client.account.id, placeKey(place), { project, harness, model: resolved?.model.kind === "known" && resolved.model.source === "override" ? model : undefined })
+      if (!adding) rememberStart(placeKey(place), { project, harness, model })
       setStatus(undefined)
       onStarted(started, adding ? adding.where : place.kind === "cloud" ? "the cloud" : place.name)
       return true
@@ -329,7 +324,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const how = (
     <Chip label="Harness and model" onClick={pick("loadout")} shrinks>
       {preferred ? <WebHarnessIcon harness={preferred.harness} className="size-3.5" /> : null}
-      {chosenHarness ? <span className="font-semibold text-foreground">{modelLabel}</span> : preferred?.pending || !catalog ? <Skeleton className="h-3 w-16" /> : <span>Choose a model</span>}
+      {chosenHarness ? <span className="font-semibold text-foreground">{modelLabel ?? webHarnessLabel(chosenHarness.harness)}</span> : preferred?.pending || !catalog ? <Skeleton className="h-3 w-16" /> : <span>Choose a model</span>}
     </Chip>
   )
 
@@ -341,8 +336,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
           <Spinner aria-hidden className="size-3.5" />
           {status}
         </p>
-      ) : problem ? (
-        <StartFailed message={problem} />
+      ) : failure ? (
+        <StartFailed message={failure} />
       ) : routing ? (
         <div data-web-route={routing.to.length === 1 ? "one" : "two"} className="web-start-line flex flex-wrap items-center gap-2 text-label text-muted-foreground">
           <ApexMark className="size-3.5" />
@@ -402,7 +397,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         onDismiss={() => setPicking(undefined)}
         offered={offered}
         harness={preferred?.harness}
-        model={listedModel?.id}
+        model={model}
         onPick={(nextHarness, nextModel) => {
           setPicked({ harness: nextHarness, model: nextModel })
           setPicking(undefined)
@@ -446,6 +441,7 @@ function StartFailed({ message }: { message: string }) {
   )
 }
 
+/** A choice a start is made with, as the desk's composer shows one: its glyph, its value, and a chevron while it can change. */
 /**
  * A choice in the composer. In the control row it ends in a chevron, as the desktop's model chip does; on the status
  * line (`quiet`) it is a fact in words with its glyph, as the desktop's place and access are.
@@ -613,7 +609,7 @@ function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick
         ) : null}
         {current?.available
           ? current.models.map((each) => (
-              <Choice key={each.id} chosen={current.harness === harness && model === each.id} onClick={() => pick(current.harness, each.id)} detail={each.id === current.defaultModel ? "Default" : undefined}>
+              <Choice key={each.id} chosen={current.harness === harness && (model ?? current.defaultModel) === each.id} onClick={() => pick(current.harness, each.id)} detail={each.id === current.defaultModel ? "Default" : undefined}>
                 <span className="truncate">{each.label}</span>
               </Choice>
             ))

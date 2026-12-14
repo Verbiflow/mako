@@ -22,7 +22,7 @@ export interface WebAccount {
  */
 export interface WebConnection {
   token: string
-  /** When it runs out, in milliseconds since 1970. */
+  /** When it runs out, in seconds since 1970, as the gateway signs it (the token's `exp`). */
   expiresAt: number
   deviceId: string
   account: WebAccount
@@ -87,32 +87,14 @@ export class Gateway {
   readonly origin: string
   readonly session: DirectRoutedSession
   readonly #connect: () => Promise<WebConnection>
-  #ended = false
   #current: { connection: WebConnection; renewAt: number } | undefined
   #asking: Promise<WebConnection> | undefined
   readonly #signedOut = new Set<() => void>()
 
   /** `direct: false`: every call goes through the gateway, never a device's direct route. */
-  constructor(options: {
-    origin: string
-    connect: () => Promise<WebConnection>
-    direct?: boolean
-    identityChanged?(): void
-  }) {
+  constructor(options: { origin: string; connect: () => Promise<WebConnection>; direct?: boolean }) {
     this.origin = options.origin
-    let identity: Pick<WebConnection, "account" | "deviceId"> | undefined
-    this.#connect = async () => {
-      const connection = await options.connect()
-      if (this.#ended) throw new SignedOutError()
-      // A queued write or a retry after a 401 belongs to the page's original account and enrollment.
-      if (identity && (connection.account.id !== identity.account.id || connection.deviceId !== identity.deviceId)) {
-        options.identityChanged?.()
-        throw new SignedOutError()
-      }
-      identity ??= { account: connection.account, deviceId: connection.deviceId }
-      this.#current = { connection, renewAt: renewAtMs(connection.token, connection.expiresAt) }
-      return connection
-    }
+    this.#connect = options.connect
     const credential: ConnectionCredential = {
       token: async () => (await this.connection()).token,
       renewInMs: () => (this.#current ? this.#current.renewAt - Date.now() : 0),
@@ -143,10 +125,13 @@ export class Gateway {
 
   /** A token good for a minute at least: the one held, or a new one, one ask at a time. */
   async connection(): Promise<WebConnection> {
-    if (this.#ended) throw new SignedOutError()
     const held = this.#current
     if (held && held.renewAt > Date.now()) return held.connection
     this.#asking ??= this.#connect()
+      .then((connection) => {
+        this.#current = { connection, renewAt: renewAtMs(connection.token, connection.expiresAt) }
+        return connection
+      })
       .catch((error) => {
         if (error instanceof SignedOutError) this.#endSignIn()
         throw error
@@ -219,8 +204,6 @@ export class Gateway {
   }
 
   close(): void {
-    this.#ended = true
-    this.#current = undefined
     this.session.close()
   }
 
@@ -245,8 +228,6 @@ export class Gateway {
   }
 
   #endSignIn(): void {
-    if (this.#ended) return
-    this.#ended = true
     this.#current = undefined
     for (const listener of this.#signedOut) listener()
   }
