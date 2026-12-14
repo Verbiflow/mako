@@ -184,6 +184,8 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   const { findThreadReference, prefetchThreadReferences, prepareThreadReferences } = await import("../src/lib/thread-references")
   const { applyThreadTitles, loadThreadTitles, renameThreadTitle, threadTitle } = await import("../src/state/thread-titles")
   const { composerMention, referenceName, useReferenceLabelKey } = await import("../src/state/reference-names")
+  const { draftsStore } = await import("../src/state/drafts")
+  const { DraftThreads } = await import("../src/components/rail/draft-threads")
   const { listLive, unlistLive } = await import("../src/state/live-recovery")
   const thread = crypto.randomUUID()
   const original = { ...referenced, threadId: thread }
@@ -247,6 +249,10 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   }
   assert.match(renderToStaticMarkup(<DraftChip />), /Payment retry policy/)
   assert.match(render(sent), /Payment retry policy/, "a sent reference follows the Thread name")
+  draftsStore.set({ drafts: [{ key: "project:/fixture", text: inserted.text, updatedAt: 1 }] })
+  const draftList = renderToStaticMarkup(<DraftThreads />)
+  assert.match(draftList, /See @Payment retry policy/)
+  assert.doesNotMatch(draftList, /@thread:/)
   await loadThreadTitles()
   assert.equal(referenceName(target), title, "a reload during a pending rename keeps the new name")
   applyThreadTitles([{ thread, title: "Temporary name" }])
