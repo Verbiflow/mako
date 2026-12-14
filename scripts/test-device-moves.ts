@@ -196,7 +196,8 @@ const device = (name: string): Device => {
       made.invoked.push({ channel, args })
       if (channel !== "mako:live-prompt") return
       const [, key, , files] = hostCallSchema(channel).parse(args)
-      assert.ok(client && files?.[0]?.upload)
+      assert.equal(client, "gateway:desktop:sender")
+      assert.ok(files?.[0]?.upload)
       await withHostClient(client, async () => {
         await made.assets.hold(key, files)
         const [saved] = made.assets.retainPrompt(files, key)
@@ -593,7 +594,7 @@ try {
     assert.deepEqual(linux.opened, [`codex n-1 in ${here}`], "resumed natively, in its folder there")
     const start = linux.invoked.find((each) => each.channel === "mako:live-start")
     assert.deepEqual(start?.args.slice(0, 2), ["codex", here], "started there in the folder there, not the Mac's")
-    const options = z.object({ title: z.string(), modeId: z.string() }).loose().parse(start?.args[2])
+    const [, , options] = hostCallSchema("mako:live-start").parse(start?.args)
     assert.equal(options.title, "Fix the flaky test", "under its title here, which Codex's own session doesn't keep")
     assert.equal(options.modeId, "access:ask", "a tab reporting no mode keeps its saved restriction")
     assert.deepEqual(linux.store.titleEntry(placed.thread), { thread: placed.thread, title: "Fix the flaky test", source: "frozen" }, "the Thread's own name came with it, which build-box's list reads")
@@ -762,6 +763,9 @@ try {
     writeFileSync(staged, Buffer.alloc(600_000, 42))
     const source = [{ path: staged, size: 600_000, name: "waiting.bin", mimeType: "application/octet-stream" }]
     const request = randomUUID()
+    const tab = mac.sessions.get(conversation)!
+    tab.account = "default"
+    tab.settings = tuned
     await mac.assets.hold(request, source)
     mac.waiting = { id: request, text: "inspect", assets: mac.assets, attachments: mac.assets.retainPrompt(source, request) }
     laptop.failOpen = true
@@ -791,6 +795,9 @@ try {
     assert.equal(reads, 0)
     assert.equal(laptop.opened.length, 1)
     assert.deepEqual(laptop.invoked.map((call) => call.channel), ["mako:live-start", "mako:live-prompt"])
+    const [, , resumed] = hostCallSchema("mako:live-start").parse(laptop.invoked[0]?.args)
+    assert.equal(resumed.account, "default", "the start retains its pin after recovery")
+    assert.deepEqual(resumed.tuning, tuned)
     assert.equal(laptop.received, request, "after restart the uploaded file is still bound to the sender")
     assert.ok(laptop.handed)
     assert.equal((await restarted.handOver(laptop.handed)).phase, "done")
