@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { localWords } from "@mako/protocol/computer-words"
+import { ColdBatch } from "../base/cold-batch.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
@@ -61,7 +62,7 @@ export class ColdWorktrees {
   readonly store = "cold"
   readonly #deps: Deps
   #pass: Promise<number> | undefined
-  #remaining = new Set<string>()
+  readonly #batch = new ColdBatch()
 
   constructor(deps: Deps) { this.#deps = deps }
 
@@ -118,12 +119,7 @@ export class ColdWorktrees {
   }
 
   async #run(): Promise<number> {
-    // A few permanently oversized checkouts must not take every hourly pass.
-    const ready = (await this.items()).filter((item) => item.class === "now").sort((a, b) => (a.usedAt ?? 0) - (b.usedAt ?? 0))
-    const left = ready.filter((item) => this.#remaining.has(item.id))
-    const round = left.length ? left : ready
-    const batch = round.slice(0, PASS_CHECKOUTS)
-    this.#remaining = new Set(round.slice(PASS_CHECKOUTS).map((item) => item.id))
+    const batch = this.#batch.take(await this.items(), PASS_CHECKOUTS)
     const outcome = await this.reclaim(batch)
     let went = 0
     for (const [id, result] of outcome) {

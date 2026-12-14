@@ -60,9 +60,13 @@ workspace protects its parents and children on every platform.
 
 Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
 
+Each hour Mako checks up to four eligible worktrees and three Threads' records, oldest first.
+If a backup or verification fails, Mako keeps that copy locally and gives the rest of the
+list a turn before retrying. Every pass checks activity again. A restart begins a fresh
+round with the oldest eligible items.
+
 A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
 
-The hourly pass tries up to four checkouts, oldest first. It gives each eligible checkout a turn before retrying failures.
 The preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
 open files and retention settings. Explicitly kept checkouts stay local, including when you choose to keep finished Fins.
 

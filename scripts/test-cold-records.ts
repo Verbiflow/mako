@@ -18,10 +18,11 @@ const DAY = 86_400_000
 const NOW = 1_800_000_000_000
 const iso = (ms: number) => new Date(ms).toISOString()
 
-function fixture() {
+function fixture(blocked: ColdSession[] = []) {
   let unavailable: string | undefined
   const asked: Array<{ sessions: HeldQuery[]; evict: boolean }> = []
   const sessions: ColdSession[] = [
+    ...blocked,
     // A Thread of Mako's quiet for ten days, with two Sessions; one of them pruned by its harness, listed from its records.
     { thread: "t-quiet", harness: "claude", nativeId: "q-1", path: "/s/q-1.jsonl", updatedAt: iso(NOW - 12 * DAY) },
     { thread: "t-quiet", harness: "claude", nativeId: "q-2", path: "/s/q-2.jsonl", updatedAt: iso(NOW - 11 * DAY), archived: true },
@@ -43,12 +44,15 @@ function fixture() {
     hotDays: async () => 7,
     sessions: () => sessions,
     // t-working is at work: its state isn't settled.
-    quietAt: (thread) => quiet.get(thread),
+    quietAt: (thread) => blocked.some((session) => session.thread === thread) ? null : quiet.get(thread),
     leadsOpenFins: (thread) => thread === "t-apex",
     running: (path) => path === "/s/c-1",
     title: (thread) => `Title of ${thread}`,
     evict: async (queries, evict) => {
       asked.push({ sessions: [...queries], evict })
+      if (evict && blocked.some((session) => session.nativeId === queries[0]?.nativeId)) {
+        throw new Error("Account verification failed.")
+      }
       return queries.map((query) => outcome(query, evict))
     },
     now: () => NOW,
@@ -82,6 +86,19 @@ test("Mako's pass takes a few Threads, the longest quiet first, each Session ver
   assert.equal(await cold.run(), 2)
   const evicting = asked.filter((each) => each.evict)
   assert.deepEqual(evicting.map((each) => each.sessions.map((session) => session.nativeId)), [["n-1"], ["q-1"]], "the native Thread, quiet longest, first")
+})
+
+test("failed verification of the oldest three Threads cannot block the rest or skip a fresh activity check", async () => {
+  const blocked = ["one", "two", "three"].map((id) => ({
+    thread: id, harness: "codex", nativeId: id, path: `/s/${id}`, updatedAt: iso(NOW - 40 * DAY),
+  }))
+  const { cold, asked } = fixture(blocked)
+  assert.equal(await cold.run(), 0)
+  assert.equal(await cold.run(), 2)
+  blocked[0].updatedAt = iso(NOW)
+  await cold.run()
+  const attempts = asked.filter((each) => each.evict).flatMap((each) => each.sessions.map((session) => session.nativeId))
+  assert.deepEqual(attempts, ["one", "two", "three", "n-1", "q-1", "two", "three", "n-1"])
 })
 
 test("two reclaimers of one store: each item goes to the one that owns it", async () => {
