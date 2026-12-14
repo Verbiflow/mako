@@ -204,7 +204,7 @@ test("position never carries status: work starting, a finished turn, a failure o
   const order = (list: ThreadRef[], activity: Record<string, { running?: boolean; needsInput?: boolean; failed?: boolean; unread?: boolean }> = {}, priorities: Record<string, number> = {}) => {
     const folders = groupThreadFolders({ refs: list, pinnedThreads: [], pinnedFolders: [], sortBy: "recent", activity, priorities, folderMap })
     const ranks = workedFolderRanks({ refs: list, live: [], owners: [], folderMap })
-    return orderThreadFolders(folders, ranks, "recent").map((folder) => ({ folder: folder.key, rows: folder.refs.map((each) => each.nativeId) }))
+    return orderThreadFolders(folders, ranks, "recent").map((folder) => ({ folder: folder.key, rows: folder.rows.map((each) => each.nativeId) }))
   }
   const before = order(refs)
   assert.deepEqual(before.map((each) => each.folder), ["/Users/ana/api", "/Users/ana/web"])
@@ -218,4 +218,55 @@ test("position never carries status: work starting, a finished turn, a failure o
   const after = order(replied)
   assert.deepEqual(after.map((each) => each.folder), before.map((each) => each.folder), "a reply in a file must not reorder folders")
   assert.deepEqual(after[1]?.rows, ["web-2", "web-1"], "an idle Thread follows its file within its folder")
+})
+
+test("a project sorts the rows it shows before paging, whether a device lists them or owns them", async () => {
+  const { folderPage } = await import("../src/lib/folder-page")
+  const { projectRowTimes } = await import("../src/state/thread-sessions")
+  const cwd = "/Users/ana/shop"
+  const at = (n: number) => new Date(minute(n)).toISOString()
+  // An old parent whose journal changed most recently, a newer message, and a parent
+  // whose Fin started after both prompts. Their journal order is the reverse of their ages.
+  const rows = [
+    { title: "Charlie", created: 1, moved: 99, sent: 10, fin: 12 },
+    { title: "Bravo", created: 5, moved: 70, sent: 60 },
+    { title: "Alpha", created: 2, moved: 98, sent: 30, fin: 90 },
+    { title: "Echo", created: 3, moved: 40 },
+    { title: "Delta", created: 4, moved: 40 },
+  ]
+  const summaries = rows.map((row, i) => {
+    const value = summary(uuid(300 + i), cwd, minute(row.created), {
+      threadId: uuid(400 + i), sessionId: uuid(500 + i), movedAt: minute(row.moved), elsewhere: "Studio",
+      promptedAt: row.sent ? minute(row.sent) : undefined,
+      fins: row.fin ? [{ thread: uuid(600 + i), name: "Review", harness: "codex", state: { kind: "idle" }, startedAt: at(row.fin) }] : undefined,
+    })
+    value.session.title = row.title
+    return value
+  })
+  const previous = acpStore.get()
+  try {
+    acpStore.set({ activeKey: null, conversations: {} })
+    hydrateLiveSummaries(summaries)
+    const state = acpStore.get()
+    const listed = selectAcpPresence(state)
+    const titles = (local: number, sortBy: "created" | "name" | "recent") => {
+      const refs = rows.slice(0, local).map((row, i): ThreadRef => ({
+        path: "/catalog/" + i, nativeId: uuid(300 + i), harness: "codex", title: row.title, cwd,
+        updatedAt: at(row.moved), startedAt: at(row.created), threadId: uuid(400 + i), sessionId: uuid(500 + i),
+      }))
+      const live = listed.filter((row) => !refs.some((ref) => ref.sessionId === row.sessionId)).reverse()
+      const times = projectRowTimes(state, refs, live, {}, new Set())
+      const [folder] = groupThreadFolders({ refs, live, times, pinnedThreads: [], pinnedFolders: [], sortBy })
+      const page = folderPage(folder!.rows, 0)
+      assert.equal(page.more, 1)
+      return page.visible.map((row) => row.title)
+    }
+    for (const local of [0, 2, 5]) {
+      assert.deepEqual(titles(local, "recent"), ["Alpha", "Bravo", "Echo", "Delta"])
+      assert.deepEqual(titles(local, "created"), ["Bravo", "Delta", "Echo", "Alpha"])
+      assert.deepEqual(titles(local, "name"), ["Alpha", "Bravo", "Charlie", "Delta"])
+    }
+  } finally {
+    acpStore.set(previous)
+  }
 })

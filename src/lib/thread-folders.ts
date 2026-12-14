@@ -15,11 +15,17 @@ export interface ThreadFolderActivity {
   observed?: boolean
 }
 
+export type ProjectRow = ThreadRef | AcpPresence
+
+export function projectRowKey(row: ProjectRow): string {
+  return "path" in row ? row.path : row.key
+}
+
 export interface ThreadFolder {
   key: string
   name: string
   cwd: string | null
-  refs: ThreadRef[]
+  rows: ProjectRow[]
   current: boolean
   pinned: boolean
   /** Position among pinned folders; -1 when not pinned. */
@@ -454,6 +460,9 @@ export function groupThreadFolders({
   priorities = {},
   activity = {},
   ranks = {},
+  rowTitle,
+  times,
+  started,
   sortBy,
   folderMap = currentFolderMap(),
 }: {
@@ -468,6 +477,9 @@ export function groupThreadFolders({
   activity?: Record<string, ThreadFolderActivity>
   /** Held recency from `stableThreadRanks`; a thread without one uses its updatedAt. */
   ranks?: RailRanks
+  times?: ReadonlyMap<string, number>
+  rowTitle?: (row: ProjectRow) => string
+  started?: (row: ProjectRow) => number
   sortBy: RailSortBy
   /** Worktree folders to the project folders they stand for. */
   folderMap?: FolderMap
@@ -504,29 +516,37 @@ export function groupThreadFolders({
       )
       .sort((left, right) => right.length - left.length)[0] ?? normalizedCurrent
   if (currentKey && !byCwd.has(currentKey)) byCwd.set(currentKey, [])
-  const byOrder = (a: ThreadRef, b: ThreadRef): number => {
-    if (sortBy === "name") return (a.title ?? "").localeCompare(b.title ?? "")
-    if (sortBy === "created")
-      return (b.startedAt ?? "").localeCompare(a.startedAt ?? "")
-    return recency(b).localeCompare(recency(a))
+  // A listing, a local file and a conversation can all represent the same
+  // Thread on different devices. Sort the displayed rows before paging them.
+  const rowTime = (row: ProjectRow) => {
+    if (sortBy === "name") return 0
+    const time = sortBy === "created"
+      ? started?.(row) ?? ("path" in row ? Date.parse(row.startedAt ?? "") : row.createdAt)
+      : times?.get(projectRowKey(row)) ?? ("path" in row ? Date.parse(recency(row)) : row.movedAt ?? row.createdAt)
+    return Number.isFinite(time) && time !== Number.MAX_SAFE_INTEGER ? time : -Infinity
   }
   const normalizedPinnedFolders = pinnedFolders.map((path) => folderPath(path, folderMap))
   const pinned = new Set(normalizedPinnedFolders)
   const result: ThreadFolder[] = [...byCwd.entries()].map(([key, entries]) => {
-    entries.sort(byOrder)
     const allEntries = allByCwd.get(key) ?? entries
     const present = liveByCwd.get(key) ?? []
+    const rows = [...entries, ...present].map((row) => ({
+      row,
+      time: rowTime(row),
+      name: sortBy === "name" ? rowTitle?.(row) ?? row.title ?? "" : "",
+      id: row.threadId ?? row.sessionId ?? "",
+    })).sort((a, b) => b.time - a.time || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
     const liveLatest = present.reduce((latest, presence) => Math.max(latest, presence.movedAt ?? presence.createdAt), 0)
     const latest = allEntries.reduce(
       (top, ref) => ((ref.updatedAt ?? "") > top ? ref.updatedAt! : top),
       liveLatest ? new Date(liveLatest).toISOString() : ""
     )
+    const newest = sortBy === "created" ? present.reduce((top, row) => Math.max(top, row.createdAt), 0) : 0
     const order =
       sortBy === "created"
         ? allEntries.reduce(
-            (top, ref) =>
-              (ref.startedAt ?? "") > top ? ref.startedAt! : top,
-            ""
+            (top, ref) => (ref.startedAt ?? "") > top ? ref.startedAt! : top,
+            newest ? new Date(newest).toISOString() : ""
           )
         : allEntries.reduce(
             (top, ref) => (recency(ref) > top ? recency(ref) : top),
@@ -551,7 +571,7 @@ export function groupThreadFolders({
       key: key || "~",
       name: key ? (isHomePath(key) ? "Home" : workspaceName(key)) : "Other sessions",
       cwd: key || null,
-      refs: entries,
+      rows: rows.map(({ row }) => row),
       current: Boolean(currentKey) && key === currentKey,
       pinned:
         Boolean(key) &&
@@ -577,7 +597,7 @@ export function groupThreadFolders({
       ? normalizedPinnedFolders.indexOf(folder.cwd)
       : -1
     if (direct >= 0) return direct
-    const entries = allByCwd.get(folder.cwd ?? "") ?? folder.refs
+    const entries = allByCwd.get(folder.cwd ?? "") ?? []
     return normalizedPinnedFolders.findIndex((path) =>
       entries.some((ref) =>
         [ref.cwd, ref.workspace].some(
