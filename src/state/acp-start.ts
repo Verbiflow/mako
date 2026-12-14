@@ -74,6 +74,7 @@ export function titleFromPrompt(
 
 interface BeginStartInput {
   settingsTarget?: ComposerTarget
+  deviceTuning?: LiveStartOptions["tuning"]
   harness: string
   cwd: string
   title?: string
@@ -94,6 +95,7 @@ export function beginStart(input: BeginStartInput): StartingAcpConversation {
   const key = crypto.randomUUID()
   const conversation: StartingAcpConversation = {
     kind: "starting",
+    deviceTuning: input.deviceTuning,
     settingsTarget:
       input.settingsTarget ?? currentSettingsTarget(input.harness),
     key,
@@ -263,6 +265,7 @@ function startAccepted(snapshot: LiveSnapshot | null, input: LiveStartOptions): 
 export async function restorePendingStart(command: Extract<OutboxCommand, { kind: "start" }>): Promise<void> {
   const [harness, cwd, input] = command.args
   const starting: StartingAcpConversation = { kind: "starting", key: input.conversationId, draftKey: command.draftKey,
+    deviceTuning: input.device ? input.tuning ?? {} : undefined,
     settingsTarget: currentSettingsTarget(harness), harness, cwd, threadPath: input.threadPath, sessionId: input.session, title: input.title,
     blocks: [], queued: [], hiddenUserPrompt: null, createdAt: Date.now(), updatedAt: Date.now(), unconfirmedStart: input }
   const existing = acpStore.get().conversations[input.conversationId]

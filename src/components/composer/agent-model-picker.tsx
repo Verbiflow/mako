@@ -98,16 +98,15 @@ import { openSettings } from "@/lib/open-settings"
  */
 /**
  * The composer's harness and model chip. A new Thread to start on another of the person's devices lists that device's
- * harnesses, models and accounts (`DeviceAgentModelPicker`), once that device answered; else this Mac's.
+ * harnesses, models and accounts (`DeviceAgentModelPicker`), once that device answers.
  */
 export function AgentModelPicker({ view }: { view: ComposerSettingsView }) {
   const fresh = view.target.kind === "new"
   const device = useRunPlace((state) => (fresh ? state.device : undefined))
-  const here = <HereAgentModelPicker view={view} />
-  if (!device) return here
+  if (!device) return <HereAgentModelPicker view={view} />
   return (
-    <CodePiece code={cloudStartCode} what="The device's harnesses" fallback={here}>
-      {({ DeviceChip }) => <DeviceChip device={device} here={here} />}
+    <CodePiece code={cloudStartCode} what="The device's harnesses" fallback={null}>
+      {({ DeviceChip }) => <DeviceChip device={device} />}
     </CodePiece>
   )
 }
@@ -986,8 +985,8 @@ function AccountRow({ harness }: { harness: string }) {
   // Read as the menu opens; it opens afresh each time.
   const [now] = useState(() => Date.now())
   const [moving, setMoving] = useState<string>()
-  useEffect(() => { accounts.load() }, [])
-  if (!selectable || listed.length < 2) return null
+  useEffect(() => { if (!thread.elsewhere) accounts.load() }, [thread.elsewhere])
+  if (thread.elsewhere || !selectable || listed.length < 2) return null
   const inUse = thread.account
   const selected = listed.find((account) => account.active)
   const label = harnessLabel(harness)

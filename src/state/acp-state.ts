@@ -131,6 +131,8 @@ interface AcpConversationBase {
 export interface StartingAcpConversation extends AcpConversationBase {
   unconfirmedStart?: LiveStartOptions
   settingsTarget: ComposerTarget
+  /** A follow-up while a device is starting uses the same choice, even when it was the device default. */
+  deviceTuning?: LiveStartOptions["tuning"]
   kind: "starting"
   /** A new Thread starting in its own worktree, and whether the host has checked it out yet. */
   worktree?: "making" | "made"

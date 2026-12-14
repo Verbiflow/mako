@@ -325,9 +325,9 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     cwd: snapshot.session.cwd,
     title: snapshot.session.title,
     threadPath: snapshot.threadPath,
-    elsewhere: existing?.elsewhere,
+    elsewhere: snapshot.elsewhere ?? existing?.elsewhere,
     accountListed: existing?.accountListed,
-    elsewhereKind: existing?.elsewhereKind,
+    elsewhereKind: snapshot.elsewhereKind ?? (snapshot.elsewhere === undefined ? existing?.elsewhereKind : undefined),
     placedOn: existing?.placedOn,
     via: existing?.via,
     // Read from its copy, its device is still off; a snapshot from the device itself says it's back.

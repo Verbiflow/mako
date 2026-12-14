@@ -22,7 +22,7 @@ import { clearAutoContinue } from "./live-auto-continue.js"
 import { JournalReaders } from "./journal-readers.js"
 import { cutLast } from "../contracts/turn-continuation.js"
 import { JournalWriter } from "./journal-writer.js"
-import { ColdJournal, LiveJournal, askedListing, journalIds, listJournal, storedFirstRequest, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
+import { ColdJournal, LiveJournal, askedListing, bindingMetadata, journalIds, listJournal, storedFirstRequest, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
 import { backfillMemory } from "./live-ledger.js"
 import { conversationControl, residentOf, type Dependencies, type Resident } from "./live-runtime.js"
 import { interruptRequests, requestTurnEnd } from "./live-settlement.js"
@@ -160,6 +160,8 @@ export class LiveRecords {
   private readonly residents = new Map<string, Resident>()
   /** Conversations on disk only, as the listing has them. */
   private readonly recovered = new Map<string, LiveSummary>()
+  /** Kept with the cold line but never sent with it. A missing binding (null) differs from an unpinned one. */
+  private readonly pins = new WeakMap<LiveSummary, string | null>()
   /** Conversations the host before this one left with a message waiting, paused or running, as `open` found them. */
   private readonly unsettled = new Set<string>()
   /**
@@ -231,22 +233,22 @@ export class LiveRecords {
         {
           const { found } = read
           if (found) {
-            const { ancestry, threadSession, unsettled, cut, ...summary } = found
+            const { ancestry, threadSession, unsettled, cut, nativeBindings, pin, ...summary } = found
             if (unsettled) this.unsettled.add(id)
             if (cut) this.cutAtRest.add(id)
             if (ancestry) this.forks.set(id, { parentId: ancestry.parentId, point: ancestry.point, createdAt: summary.createdAt, ...ancestry.firstRequest && { firstRequest: ancestry.firstRequest } })
-            dependencies.memory?.rememberBindings(id, summary.nativeBindings, summary.createdAt)
+            dependencies.memory?.rememberBindings(id, nativeBindings, summary.createdAt)
             backfillMemory(dependencies.memory, dependencies.root, id, summary.session)
             journals.push({
               conversationId: id,
               createdAt: summary.createdAt,
               harness: summary.session.harness,
               threadPath: summary.threadPath,
-              bindings: summary.nativeBindings,
+              bindings: nativeBindings,
               ancestry,
               session: threadSession ? SessionIdSchema.parse(threadSession) : undefined,
             })
-            this.recovered.set(id, {
+            this.recover(id, pin, {
               ...summary,
               session: {
                 ...summary.session,
@@ -299,6 +301,18 @@ export class LiveRecords {
     // A fork made now joins the index as a saved one does at `open`.
     const ancestry = resident.snapshot.control?.ancestry
     if (ancestry) this.forks.set(resident.snapshot.session.id, { parentId: ancestry.parentId, point: ancestry.point, createdAt: resident.snapshot.createdAt, ...ancestry.firstRequest && { firstRequest: ancestry.firstRequest } })
+  }
+
+  private recover(id: string, pin: string | null | undefined, summary: LiveSummary): void {
+    this.recovered.set(id, summary)
+    if (pin !== undefined) this.pins.set(summary, pin)
+  }
+
+  pinnedAccount(id: string, harness: string): string | null | undefined {
+    const snapshot = this.residents.get(id)?.snapshot
+    if (snapshot) return snapshot.session.harness === harness ? bindingMetadata(snapshot).pin : null
+    const cold = this.recovered.get(id)
+    return cold?.session.harness === harness ? this.pins.get(cold) : null
   }
 
   /** The session as the listing has it, without reading an unloaded conversation's transcript back. */
@@ -846,7 +860,7 @@ export class LiveRecords {
     if (this.pinned(resident)) return false
     const { snapshot } = resident
     const id = snapshot.session.id
-    this.recovered.set(id, this.summaryOf(resident))
+    this.recover(id, bindingMetadata(snapshot).pin, this.summaryOf(resident))
     if (cutLast(snapshot.requests)) this.cutAtRest.add(id)
     else this.cutAtRest.delete(id)
     this.unloaded.set(id, {

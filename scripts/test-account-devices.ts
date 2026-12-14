@@ -877,6 +877,8 @@ test("a device's harnesses, as another device's composer offers them, and what k
     ],
     accounts: { providers: [{ provider: "codex", label: "Codex", mode: "selectable", loginCommand: "codex login", nativeLogin: true }], accounts: [
       { harness: "claude", name: "default", email: "ada@example.com", dir: "/home/ada/.claude", active: true, source: "mako" },
+      { harness: "claude", name: "gone", missing: true, dir: "", active: false, source: "mako" },
+      { harness: "claude", name: "leaving", removing: true, dir: "", active: false, source: "mako" },
       { harness: "claude", name: "work", dir: "/home/ada/.mako/accounts/claude/work", active: false, source: "mako" },
       { harness: "claude", name: "key.947ec83a-c7ab-4c4e-9d1a-0123456789ab", label: "Anthropic API key ••••c7ab", dir: "/home/ada/.mako/accounts/claude/key", active: false, source: "mako", authType: "api" },
       { harness: "claude", name: "key.1f2e3d4c-0000-4000-8000-0123456789ab", dir: "/home/ada/.mako/accounts/claude/key2", active: false, source: "mako", authType: "api" },
