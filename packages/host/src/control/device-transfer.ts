@@ -1,3 +1,5 @@
+import { ScratchReceiver, type Capacity } from "./device-transfer-receive.js"
+import { digest, type Receive } from "./device-transfer-scratch.js"
 import { createHash, randomUUID } from "node:crypto"
 import type { Stats } from "node:fs"
 import { lstat, mkdir, open, readdir, readlink, rename, rm, stat, writeFile } from "node:fs/promises"
@@ -126,8 +128,16 @@ export class TransferStore {
   readonly #plans = new Map<string, Plan>()
   #trimming: Promise<void> | undefined
 
-  constructor(root: string) {
+  readonly #writers = new Set<string>()
+  readonly #capacity?: Capacity
+
+  constructor(root: string, capacity?: Capacity) {
     this.#root = root
+    this.#capacity = capacity
+  }
+
+  receive(dest: string, scope: string, options: Receive) {
+    return new ScratchReceiver(dest, join(this.#root, "resume", digest(scope)), options, this.#writers, this.#capacity)
   }
 
   #piecePath(hash: string): string {
