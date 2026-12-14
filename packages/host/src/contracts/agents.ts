@@ -144,10 +144,6 @@ export const PlacedSchema = z.lazy(() => z.object({
    * can't end the turn that message started.
    */
   epoch: z.number().int().positive().optional(),
-  /** The owner couldn't confirm this placement at this epoch. Keep that uncertainty across parent restarts. */
-  unconfirmedAt: z.number().int().positive().optional(),
-  /** The account's last machine stamp, independent of the host clock in said. */
-  machine: z.object({ name: z.string(), generation: z.number().int().nonnegative() }).optional(),
   /** Its Apex stopped it while its device couldn't be reached: kept until that device says it stopped, or its Apex sends it on. */
   stop: z.object({ at: z.number(), why: z.string().max(2_000) }).optional(),
   /**

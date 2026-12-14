@@ -2262,7 +2262,6 @@ test("a device posts its Fin's notice and keeps a Fin's record on its own sign-i
   // A cloud from before either path: unserved, which is no failure.
   const pathless = await fakeCloud({ tree: false })
   const there = await signedIn(pathless)
-  assert.equal(await there.accounts.treeEvidence({ edge: { ...edge, place: { kind: "cloud", thread: "t-aaaaaaaaaaaaaaaa" } }, session: randomUUID() }), null)
   assert.equal(await there.accounts.treeEdge({ ask: "end", op: edge.op }), "unserved")
   assert.equal(await there.accounts.postTreeNotice(notice("one")), "unserved")
 })

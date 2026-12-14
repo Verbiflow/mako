@@ -952,9 +952,7 @@ This neither repeats the start nor grants a new caller access.
 Only machine recovery reads this optional part of the save's existing JSON
 handoff. Older hosts ignore it, and an older save without it still opens the
 conversation. The replacement cannot infer a missing parent from a name or a
-call. A journal for the original start prevents another placement even if
-the parent record is missing. The parent keeps its reports and open questions.
-See the replacement cases in `scripts/test-fins-notices.ts`.
+call. See the replacement cases in `scripts/test-fins-notices.ts`.
 
 An explicit move from a worktree can leave a Thread’s local Fins running on
 their device, whether or not the parent is an Apex. Keep that device online.

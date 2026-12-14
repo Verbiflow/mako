@@ -8,7 +8,7 @@ import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer, 
 import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadDesktopPath, ThreadDesktopSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadDesktop, type ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type CloudFinPlace, CloudFinPlacedSchema, CloudFinStatusSchema, type CloudFinStart, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
-import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
+import { TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { heavy } from "../base/heavy-packages.js"
 import { CloudRecoveryError } from "../contracts/host-connection.js"
@@ -2018,12 +2018,6 @@ export class CloudAccounts {
   /** This Mac's account, while it's signed in: what its Apexes' mail says it's sent in. */
   accountId(): string | undefined {
     return this.#stored?.account.id
-  }
-
-  /** Older gateways have no independent record to compare. */
-  async treeEvidence(ask: TreeEvidenceAsk) {
-    const response = await this.#call("tree.evidence", "POST", TREE_EVIDENCE_PATH, TreeEvidenceAskSchema.parse(ask), false, [404])
-    return response.status === 404 ? null : TreeEvidenceSchema.parse(await response.json())
   }
 
   /**

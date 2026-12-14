@@ -6,7 +6,6 @@ import { decodeRuntimeFrame, encodeRuntimeFrame } from "../dist/wire.js"
 import { LINK_VERSION, SUPPORTED_VERSIONS, TREE_NOTICES_LINK_VERSION, negotiate } from "../dist/version.js"
 import { serveRuntime } from "../dist/runtime-client.js"
 import {
-  TreeEvidenceAskSchema, TreeEvidenceSchema, treeNoticeIdentity,
   TREE_NOTICES_CAPABILITY, TREE_NOTICES_HELD, TREE_NOTICES_HELD_BYTES, TREE_NOTICES_PATH, TREE_NOTICE_ADMITS_PER_MINUTE, TREE_NOTICE_BYTES, TREE_NOTICE_DEAD_LETTERS, TREE_NOTICE_FIN_FLOOR, TREE_NOTICE_OP, TREE_EDGE_LEASE_MS, TREE_FINS_OPEN, TREE_NOTICE_FLOOR_BYTES, TREE_NOTICES_SESSION_BYTES, TREE_NOTICE_UNKNOWN_CHILD_MS,
   TREE_EDGES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeEdgeRefusalSchema, TreeEdgeSchema, TreeNoticeAckSchema, TreeNoticeAnswerSchema, TreeNoticeDeliverySchema, TreeNoticeFromSchema, TreeNoticeRefusalSchema, TreeNoticeSchema,
   admitTreeNotice, apexSessionOfStart, decideTreeEdge, machineNoticesPath, newerTreeStanding, noticeIdHolds, noticeIdOf, sameTreeEdge, sameTreeNotice, takesTreeNotices, treeEdgeNoticeKey, treeEdgeOfNotice, treeEdgesStandUntil, treeNoticeEdgeKey, treeNoticeFinRoom, treeNoticeFinShare, treeNoticeSessionMost, treeEdgeRefusalText, treeNoticeBytes, treeNoticeAck, treeNoticeAckWord, treeNoticeDisposal, treeNoticeFits, treeNoticeOperation, treeNoticeRateOpen, treeNoticeRefusalText,
@@ -141,17 +140,6 @@ describe("tree notices: the contract", () => {
     assert.equal(TreeNoticeSchema.safeParse(notice).success, true)
     assert.equal(treeNoticeBytes(JSON.stringify(notice)), 2_010_818)
     assert.equal(treeNoticeFits(JSON.stringify(notice)), true)
-  })
-
-  test("a saved cloud Session can be identified without a report, but an update needs the parent's digest", () => {
-    const ask = { edge: edgeOf(fin, { place: { kind: "cloud", thread: machine.thread } }), session: otherFin }
-    const answer = { ask, machine: machine.machine, generation: 2, release: 4 }
-    assert.equal(TreeEvidenceAskSchema.safeParse({ ...ask, edge: edgeOf() }).success, false)
-    assert.deepEqual(TreeEvidenceSchema.parse(answer), answer)
-    const update = { ...standing(1, 2, false), before: { owner: 1, seq: 1 } }
-    assert.equal(TreeEvidenceSchema.safeParse({ ...answer, standing: update }).success, false)
-    assert.equal(TreeEvidenceSchema.safeParse({ ...answer, ask: { ...ask, reportSha256: "a".repeat(64) }, standing: update }).success, true)
-    assert.equal(treeNoticeIdentity(noticeOf("1")), treeNoticeIdentity(noticeOf("1", fin, { standing: update })))
   })
 
   test("a notice is its ID and its report: how its Fin stands is replaceable, the newest by its host's generation and then its count", () => {

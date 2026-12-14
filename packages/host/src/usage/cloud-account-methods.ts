@@ -10,7 +10,7 @@ import { join } from "node:path"
 import type { AutomationCloudApi } from "../workspaces/index.js"
 import type { CloudFinAnswer, CloudFinPlace, CloudFinPlaced, CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { SourceProjectCommand, SourceProjectReceipt } from "@mako/protocol/source-project"
-import type { TreeEvidence, TreeEvidenceAsk, TreeEdgeAnswer, TreeEdgeAsk, TreeNoticeAnswer } from "@mako/protocol/tree-notices"
+import type { TreeEdgeAnswer, TreeEdgeAsk, TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import type { ApiRunBoundAnswer, ApiRunBoundAsk, ApiRunHanded, ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
@@ -281,8 +281,6 @@ export interface CloudAccount {
   postDeviceTrust?(path: string, body: JsonValue, method?: "POST" | "DELETE"): Promise<TrustPostAnswer>
   /** The cloud this Mac is signed in to, by its origin (`CloudAccounts.cloudOrigin`). */
   cloudOrigin?(): string | undefined
-  /** Whether the placing device can verify a saved Session or outstanding update. */
-  treeEvidence?(ask: TreeEvidenceAsk): Promise<TreeEvidence>
   /** The account's record of a Fin this Mac placed elsewhere, kept or ended (`CloudAccounts.treeEdge`); `unserved` from a gateway that keeps none. */
   treeEdge?(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
   /** What the account's runs say binds a Fin's lead's tree (`CloudAccounts.apiRunBound`); `unserved` from a gateway that keeps none. */
@@ -831,7 +829,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     startCloudFin: (input) => cloud.startCloudFin(input),
     holdsTreeNotices: () => cloud.holdsTreeNotices(),
     postTreeNotice: (notice) => cloud.postTreeNotice(notice),
-    treeEvidence: (ask) => cloud.treeEvidence(ask),
     treeEdge: (ask) => cloud.treeEdge(ask),
     apiRunBound: (ask) => cloud.apiRunBound(ask),
     apiRunHanded: (handed) => cloud.apiRunHanded(handed),

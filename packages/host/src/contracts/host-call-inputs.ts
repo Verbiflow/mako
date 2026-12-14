@@ -1200,7 +1200,6 @@ const inputs = {
             z.literal("pulls"),
             z.literal("actions"),
             z.literal("outcome"),
-            z.literal("saved"),
           ])
           .optional(),
         search: z.string().optional(),
@@ -3808,10 +3807,6 @@ const inputs = {
                 conversation: z.string().optional(),
                 working: z.boolean().optional(),
                 epoch: z.number().optional(),
-                unconfirmedAt: z.number().optional(),
-                machine: z
-                  .object({ name: z.string(), generation: z.number() })
-                  .optional(),
                 stop: z.object({ at: z.number(), why: z.string() }).optional(),
                 said: z
                   .object({ owner: z.number(), seq: z.number() })
