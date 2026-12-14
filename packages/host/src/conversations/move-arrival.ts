@@ -24,7 +24,7 @@ import { HandoffSchema, type Handoff } from "../contracts/thread-execution.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { CloudRepositorySchema } from "../contracts/cloud-threads.js"
-import { applyMoveCheckpoint, prepareMoveCheckpoint, captureMoveCheckpoint, type OpenedCarry, openCarry, placeOutside, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
+import { type BeforeReplacement, applyMoveCheckpoint, prepareMoveCheckpoint, captureMoveCheckpoint, type OpenedCarry, openCarry, placeOutside, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
 import { checkoutSpaceFailure } from "./placed-checkouts.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -226,11 +226,11 @@ export type MoveArrivalDeps = {
    * land at the same place inside the folder here. Absent: the same path, as on a cloud machine.
    */
   here?(path: string): string
-  /** Returning to existing worktrees requires a complete inventory and evidence for each replacement. */
-  returning?: {
+  /** A device always binds its complete inventory and original state before any write. */
+  deviceCheckouts?: {
     root: string
     paths: readonly string[]
-    check(member: MoveCarryRepository, step: "inspect" | "begin"): Promise<"replace" | "applied">
+    check(member: MoveCarryRepository, step: "inspect" | "begin"): Promise<BeforeReplacement | "applied">
     placing(): Promise<void>
   }
   /**
@@ -466,8 +466,8 @@ export async function stageMove(deps: MoveArrivalDeps, input: MoveStageInput): P
     const pulled = await part("Its sessions' records couldn't be staged", () => withFreshLink(() => deps.records() ?? link, (current) => deps.stage(current, input.sessions)))
     return { ms: since(), pulled }
   }
-  // A returning worktree belongs to the person. Leave it alone until the owner hands the Thread over.
-  const [checkpointMs, staged] = await Promise.all([deps.returning ? 0 : checkout(), records()])
+  // Every device worktree can have local edits. Only a hosted machine stages files in advance.
+  const [checkpointMs, staged] = await Promise.all([deps.deviceCheckouts ? 0 : checkout(), records()])
   const stage: MoveStage = {
     checkpointMs,
     recordsMs: staged.ms,
@@ -589,7 +589,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "returning">
+export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "deviceCheckouts">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -619,7 +619,7 @@ export async function applyArrivalCheckout(
   const gitDir = (await deps.git.output(input.folder, ["rev-parse", "--path-format=absolute", "--git-dir"])).trim()
   const mark = join(gitDir, `mako-move-${input.move}.json`)
   if (!input.checkpoint) {
-    if (deps.returning) throw new Error("The Thread cannot return without its checkpoint.")
+    if (deps.deviceCheckouts) throw new Error("A device move needs its checkpoint.")
     if (input.carry || input.others?.length) throw new Error("A carry, or another repository's checkout, comes with a checkout, and this arrival has none.")
     const arrived = existsSync(mark) ? ArrivedMarkSchema.parse(JSON.parse(await readFile(mark, "utf8"))).start : undefined
     if (arrived) return { checkout: "arrived", start: arrived }
@@ -635,10 +635,10 @@ export async function applyArrivalCheckout(
   if (arrived && (arrived.move !== input.move || arrived.sha256 !== checkpoint.sha256)) throw new Error("The saved arrival names a different checkout.")
   if (!arrived) {
     const stagedMark = join(gitDir, `mako-stage-${input.move}.json`)
-    const staged = existsSync(stagedMark) ? StagedMarkSchema.safeParse(JSON.parse(await readFile(stagedMark, "utf8"))).data : undefined
+    const staged = !deps.deviceCheckouts && existsSync(stagedMark) ? StagedMarkSchema.safeParse(JSON.parse(await readFile(stagedMark, "utf8"))).data : undefined
     // Staged ahead and unchanged since: the clone already reads as the checkout, which is proven, not assumed. Else
     // the newest is laid over what was staged (nothing has run here, so nothing of the machine's own is lost).
-    const unchanged = !deps.returning && staged?.sha256 === checkpoint.sha256 && await timed("checkpointVerified", () => verifyMoveCheckpoint(deps.git, input.folder, checkpoint).then(() => true, () => false))
+    const unchanged = staged?.sha256 === checkpoint.sha256 && await timed("checkpointVerified", () => verifyMoveCheckpoint(deps.git, input.folder, checkpoint).then(() => true, () => false))
     await mkdir(deps.scratch, { recursive: true })
     const scratch = await mkdtemp(join(deps.scratch, "move-"))
     try {
@@ -649,8 +649,8 @@ export async function applyArrivalCheckout(
         const contents = await openCarry(deps.git, file, carry, scratch)
         const first = contents.carry.repositories[0]!
         if (!input.restoring && first.checkpoint.sha256 !== checkpoint.sha256) throw new Error("The carry names another checkout than the move's.")
-        if (deps.returning && (deps.here?.(first.path) !== input.folder || deps.here?.(contents.carry.folder) !== deps.returning.root))
-          throw new Error("The carry doesn't match the returning project.")
+        if (deps.deviceCheckouts && (deps.here?.(first.path) !== input.folder || deps.here?.(contents.carry.folder) !== deps.deviceCheckouts.root))
+          throw new Error("The carry doesn't match the prepared project.")
         await rm(file)
         return contents
       }))
@@ -661,7 +661,7 @@ export async function applyArrivalCheckout(
       ]
       await applyRepositories(deps, link, members, file, unchanged, !!staged, timed)
       if (opened) {
-        await deps.returning?.placing()
+        await deps.deviceCheckouts?.placing()
         const placed = await timed("carry", () => part("What it carries couldn't be placed here", () => placeCarry(deps, input, opened, gitDir)))
         carried = placed.carried
         tree = placed.tree
@@ -674,7 +674,7 @@ export async function applyArrivalCheckout(
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
-    await rm(stagedMark, { force: true })
+    if (staged) await rm(stagedMark, { force: true })
     checkout = unchanged ? "staged" : "applied"
   } else if (input.carry && input.handoff && arrived.tree) {
     // The checkout was applied before the store claimed the Thread. Recover only its tree from the verified
@@ -698,34 +698,33 @@ async function applyRepositories(
   deps: ArrivalCheckoutDeps, link: RecordsLink, members: MoveCarryRepository[], file: string, unchanged: boolean, staged: boolean,
   timed: <Value>(part: string, work: () => Promise<Value>) => Promise<Value>
 ): Promise<void> {
-  const returning = deps.returning
-  if (returning && (members.length !== returning.paths.length || members.some(({ path }, at) => path !== returning.paths[at])))
+  const device = deps.deviceCheckouts
+  if (device && (members.length !== device.paths.length || members.some(({ path }, at) => path !== device.paths[at])))
     throw new Error("The checkout list doesn't match the prepared project. Choose the device again.")
   if (new Set(members.map(({ path }) => path)).size !== members.length) throw new Error("A checkout was named twice. Choose separate repository folders.")
   const pending = new Map<string, Awaited<ReturnType<typeof prepareMoveCheckpoint>>>()
   for (const [at, member] of members.entries()) {
     const { path, checkpoint, url, branch } = member
-    if (returning) {
-      if (at && !url) throw new Error("The returning project is missing a repository origin.")
-      if (await returning.check(member, "inspect") === "applied") continue
-    } else if (at === 0 && unchanged) continue
+    if (device && at && !url) throw new Error("The device project is missing a repository origin.")
+    const before = await device?.check(member, "inspect")
+    if (before === "applied" || at === 0 && unchanged) continue
     if (!existsSync(path)) {
-      if (returning || !url || !deps.clone) throw new Error(`${path} isn't on this machine, and it can't be cloned here.`)
+      if (device || !url || !deps.clone) throw new Error(`${path} isn't on this machine, and it can't be cloned here.`)
       await deps.clone({ path, url, ...branch && { branch } })
     }
     const prepare = async () => {
       await timed("checkpointRead", () => readCheckpoint(link, checkpoint, file))
-      return prepareMoveCheckpoint(deps.git, path, file, checkpoint, { replace: !!returning || at !== 0 || staged })
+      return prepareMoveCheckpoint(deps.git, path, file, checkpoint, { before, replace: !!before || at !== 0 || staged })
     }
     const apply = at === 0 ? await prepare() : await part("One of the project's other repositories couldn't be prepared (" + path + ")", prepare)
     pending.set(path, apply)
     await rm(file)
   }
-  if (returning) for (const member of members) await returning.check(member, "inspect")
+  if (device) for (const member of members) await device.check(member, "inspect")
   if (pending.size > 1) for (const apply of pending.values()) await apply.check()
   for (const member of members) {
     const apply = pending.get(member.path)
-    if (!apply || await returning?.check(member, "begin") === "applied") continue
+    if (!apply || await device?.check(member, "begin") === "applied") continue
     await timed("checkpointApplied", apply)
   }
 }

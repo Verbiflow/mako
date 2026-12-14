@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, renameSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -100,6 +100,8 @@ type Device = {
   checkouts: PlacedCheckouts
   /** Run as the device takes `mako:move-ready`, before it gets ready. */
   onReady?: () => void
+  afterReady?: () => void
+  afterStage?: () => void
 }
 
 const remote = join(root, "remote.git")
@@ -196,7 +198,10 @@ const device = (name: string): Device => {
     // The account's repositories are this test's remotes, cloned from their folders.
     checkout: (url) => made.checkouts.find(localRemote(url)),
     projectCheckout: (project, members) => made.checkouts.findProject(project, members.map((member) => ({ path: member.path, remote: localRemote(member.remote) }))),
-    arrivalFolder: (_repoRoot, folder) => join(root, name, "worktrees", folder),
+    arrivalFolder: (_repoRoot, folder) => {
+      const path = join(root, name, "worktrees", folder)
+      return existsSync(path) ? path + "-" + randomUUID() : path
+    },
     harness: async (harness) => ({ label: harness === "codex" ? "Codex" : harness, installed: made.installed.has(harness), ready: made.installed.has(harness) && !made.signedOut.has(harness), resumesElsewhere: true }),
     invoke: async (channel, args) => void made.invoked.push({ channel, args }),
     arrived: async () => made.onArrived?.(),
@@ -225,6 +230,7 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
     const input = MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0])
     if (input.from?.following && target.staleParent === input.from.thread) input.from.following.groupMove = randomUUID()
     const answer = await target.arrivals.ready(input)
+    target.afterReady?.()
     if (target.oldReceiver) delete answer.following
     return AnswerSchema.parse(JSON.parse(JSON.stringify(answer)))
   }
@@ -232,7 +238,9 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
     assert.ok(!target.staging, "worktrees of the same repository share the arrival refs")
     target.staging = true
     try {
-      return AnswerSchema.parse(await target.arrivals.stage(hostCallSchema(channel).parse(sent)[0]))
+      const answer = await target.arrivals.stage(hostCallSchema(channel).parse(sent)[0])
+      target.afterStage?.()
+      return AnswerSchema.parse(answer)
     } finally {
       target.staging = false
     }
@@ -486,7 +494,11 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
       assert.equal(edge?.parent, parent.thread)
       assert.equal(!!edge?.placed, !away, "a refused or unstarted Fin keeps its real route")
     }
-    if (away) assert.equal(readFileSync(join(root, destination.name, "worktrees", item.name, "a.txt"), "utf8"), item.name)
+    if (away) {
+      const here = destination.store.worktrees().find((row) => row.thread === item.thread)
+      assert.ok(here)
+      assert.equal(readFileSync(join(here.path, "a.txt"), "utf8"), item.name)
+    }
   }
   if (scenario === "partial") {
     const back = move()
@@ -536,6 +548,69 @@ try {
   assert.deepEqual(readdirSync(cramped), [])
   assert.ok("folder" in await checkouts.find(remote))
   for (const scenario of ["all", "partial", "lost", "subset"] as const) await groupMove(scenario)
+  // A new worktree belongs to the receiver as soon as it exists. Record
+  // staging, a restart and bundle import must never adopt a later edit.
+  for (const change of ["ready", "stage", "index", "commit", "ignored", "identity", "origin", "branch", "legacy", "claim"]) {
+    const sender = device("sender-" + change)
+    const target = device("target-" + change)
+    const source = join(root, sender.name, "fix")
+    sh(root, "clone", "--quiet", remote, source)
+    sh(source, "checkout", "--quiet", "-b", "mako/fix")
+    writeFileSync(join(source, "a.txt"), "incoming")
+    const conversation = randomUUID()
+    const placed = sender.store.registerJournal({ conversationId: conversation, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1", path: "/codex/n-1.jsonl" }] }, sender.store.person())
+    sender.sessions.set(conversation, { harness: "codex", nativeId: "n-1", nativePath: "/codex/n-1.jsonl", cwd: source, currentMode: null })
+    const id = move()
+    const path = join(root, target.name, "worktrees", "fix")
+    const file = join(path, change === "ignored" ? "local.txt" : "a.txt")
+    let injected = false, writes = 0
+    const inject = () => {
+      if (injected) return
+      injected = true
+      if (change === "branch") sh(path, "checkout", "--quiet", "-b", "local")
+      else if (change === "origin") sh(path, "remote", "set-url", "origin", remoteWeb)
+      else if (change === "identity") {
+        renameSync(path, path + "-original")
+        sh(root, "clone", "--quiet", remote, path)
+        sh(path, "checkout", "--quiet", "--detach")
+      } else if (change === "legacy") {
+        const journal = join(root, target.name, "moves", "devices", id + ".json")
+        const record = JSON.parse(readFileSync(journal, "utf8"))
+        delete record.fresh
+        writeFileSync(journal, JSON.stringify(record))
+      } else {
+        if (change === "ignored") writeFileSync(join(sh(path, "rev-parse", "--path-format=absolute", "--git-common-dir"), "info", "exclude"), "local.txt\n")
+        writeFileSync(file, "independent local edit")
+        if (change === "commit") sh(path, "commit", "--quiet", "-am", "independent")
+        if (change === "index") {
+          sh(path, "add", "a.txt")
+          writeFileSync(file, "one\n")
+        }
+      }
+    }
+    if (change === "ready") target.afterReady = inject
+    else if (change === "claim") target.readHead = async () => inject()
+    else target.afterStage = () => {
+      inject()
+      target.arrivals = target.restart()
+    }
+    target.beforeGit = (_path, args) => { if (args.includes("checkout")) writes++ }
+    const result = await mover(sender, () => source).move(conversation, id, undefined, { to: { device: target.id, name: target.name } })
+    assert.ok(injected, JSON.stringify(result))
+    assert.equal(result.kind, "kept-here", JSON.stringify(result))
+    assert.equal(sender.store.execution(placed.session)?.state, "here")
+    assert.equal(target.store.worktrees().length, 0)
+    assert.equal(writes, change === "claim" ? 1 : 0, change)
+    if (change === "branch") assert.equal(sh(path, "branch", "--show-current"), "local")
+    else if (change === "origin") assert.equal(sh(path, "remote", "get-url", "origin"), remoteWeb)
+    else if (change === "index") assert.equal(sh(path, "show", ":a.txt"), "independent local edit")
+    else if (change === "commit") assert.equal(sh(path, "show", "HEAD:a.txt"), "independent local edit")
+    else assert.equal(readFileSync(file, "utf8"), ["identity", "legacy"].includes(change) ? "one\n" : "independent local edit")
+    await target.arrivals.resume()
+    sender.store.close()
+    target.store.close()
+  }
+
   const mac = device("studio")
   // Git reports physical checkout paths even when the device keeps its projects behind a symlink.
   mkdirSync(join(root, "build-box"))
@@ -762,6 +837,25 @@ try {
     const older = await mover(mac, (cid) => (cid === shop ? shopCheckout : undefined)).check(shop, { device: linux.id, name: linux.name })
     assert.deepEqual(older, { kind: "update", reason: "build-box runs a Mako that takes a Thread of one repository only. Update Mako there, then move it again." })
     linux.moves = 2
+
+    // The second member is edited during its own import. Neither repository
+    // has been checked out yet, including the primary after staging.
+    const other = device("fresh-project")
+    const fresh = join(root, other.name, "worktrees", "shop-fix")
+    const otherWeb = join(fresh, "web")
+    let checkouts = 0
+    other.beforeGit = (path, args) => {
+      if (args.includes("checkout")) checkouts++
+      if (path === otherWeb && args.includes("unbundle")) writeFileSync(join(otherWeb, "new.txt"), "local edit")
+    }
+    const freshConflict = await mover(mac, () => shopCheckout).move(shop, move(), undefined, { to: { device: other.id, name: other.name } })
+    assert.equal(freshConflict.kind, "kept-here", JSON.stringify(freshConflict))
+    assert.equal(checkouts, 0)
+    assert.equal(readFileSync(join(fresh, "api", "a.txt"), "utf8"), "one\n")
+    assert.equal(readFileSync(join(otherWeb, "new.txt"), "utf8"), "local edit")
+    assert.equal(mac.store.execution(shopPlaced.session)?.state, "here")
+    await other.arrivals.resume()
+    other.store.close()
 
     const moveShop = (id: MoveId) => mover(mac, (cid) => (cid === shop ? shopCheckout : undefined)).move(shop, id, undefined, { to: { device: linux.id, name: linux.name } })
     const web = join(root, "build-box", "worktrees", "shop-fix", "web")

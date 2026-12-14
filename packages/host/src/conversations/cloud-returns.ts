@@ -19,7 +19,7 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { ThreadFileHistory } from "@mako/protocol"
-import { verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -95,29 +95,6 @@ function expectedCheckout(entry: z.infer<typeof ReplacementSchema>): MoveCheckpo
   return entry.merge ? { ...entry.checkpoint, work: entry.merge.tree } : entry.checkpoint
 }
 
-const CreatedSchema = z.lazy(() => z.object({ gitDir: z.string(), head: z.string() }))
-type Created = z.infer<typeof CreatedSchema>
-
-function initialCheckout(created: Created) {
-  const { head, gitDir } = created
-  return { gitDir, checkpoint: { head, index: head, work: head } }
-}
-
-/** The private index names every file that came with the Thread. Compare the
- * actual bytes without refreshing the cache. No exclusions means even an ignored
- * install counts as extra, without walking its directory. */
-async function verifyDisposable(git: Git, path: string, gitDir: string, expected: Pick<MoveCheckpoint, "branch" | "head" | "index" | "work">, index: string): Promise<void> {
-  const identity = await git.output(path, ["rev-parse", "--absolute-git-dir", "HEAD"])
-  const branch = await git.text({ cwd: path, args: ["symbolic-ref", "--quiet", "HEAD"], codes: [0, 1] })
-  if (identity !== gitDir + "\n" + expected.head || branch !== (expected.branch ? "refs/heads/" + expected.branch : ""))
-    throw new Error("The worktree or branch changed.")
-  await git.output(path, ["diff-index", "--cached", "--quiet", expected.index, "--"])
-  const env = { GIT_INDEX_FILE: index, GIT_OPTIONAL_LOCKS: "0" }
-  await git.run({ cwd: path, args: ["-c", "core.fsmonitor=false", "diff", "--quiet", "--no-ext-diff", expected.work, "--"], env })
-  const extra = await git.run({ cwd: path, args: ["ls-files", "--others", "--directory", "-z"], env })
-  if (extra.truncated || extra.stdout.length) throw new Error("The worktree contains additional files.")
-}
-
 const ReturnPlanSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
   thread: ThreadIdSchema,
@@ -185,7 +162,7 @@ const ReturnPlanSchema = z.lazy(() => z.object({
   take: z.object({
     repository: z.object({ url: z.string(), branch: z.string().optional() }),
     here: z.string(),
-    created: CreatedSchema.optional(),
+    created: CreatedCheckoutSchema.optional(),
     retained: z.array(z.string()).optional(),
     repoRoot: z.string(),
     /**
@@ -193,7 +170,7 @@ const ReturnPlanSchema = z.lazy(() => z.object({
      * mirroring the machine's project folder, made in this device's checkout of the whole project (`root`); each
      * repository's worktree at its place inside (`members`, the first the Thread's own, `here`), `from` the machine's.
      */
-    project: z.object({ folder: z.string(), root: z.string(), members: z.array(z.object({ path: z.string(), repoRoot: z.string(), from: z.string(), created: CreatedSchema.optional() })).min(2) }).optional(),
+    project: z.object({ folder: z.string(), root: z.string(), members: z.array(z.object({ path: z.string(), repoRoot: z.string(), from: z.string(), created: CreatedCheckoutSchema.optional() })).min(2) }).optional(),
   }).optional(),
 }))
 type ReturnPlan = z.infer<typeof ReturnPlanSchema>
@@ -596,7 +573,7 @@ export class CloudReturns {
   }
 
   /** A worktree here for a Thread this device takes: in its checkout of `url`, cloned if it has none, fetched. */
-  async #makeTakeWorktree(url: string, folder: string): Promise<{ here: string; repoRoot: string; created: Created }> {
+  async #makeTakeWorktree(url: string, folder: string): Promise<{ here: string; repoRoot: string; created: CreatedCheckout }> {
     const take = this.#options.take
     if (!take) throw new Error("Taking a cloud Thread isn't wired here.")
     const found = await take.checkout(url)
@@ -605,18 +582,7 @@ export class CloudReturns {
     // The machine's checkpoint builds on the remote's commits: fetched, so they're here.
     await this.#options.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("returns", "a repository couldn't be fetched for a Thread this device takes", { error: error.message }))
     const here = take.arrivalFolder(repoRoot, nameOf(folder))
-    return { here, repoRoot, created: await this.#newTakeWorktree(repoRoot, here) }
-  }
-
-  /** A take must never adopt a folder another writer created after arrivalFolder chose the name. */
-  async #newTakeWorktree(repoRoot: string, path: string): Promise<Created> {
-    const git = this.#options.git
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-    await mkdir(path, { mode: 0o700 })
-    const head = await git.output(repoRoot, ["rev-parse", "--verify", "HEAD"])
-    await git.output(repoRoot, ["worktree", "add", "--quiet", "--detach", path, head])
-    const gitDir = await git.output(path, ["rev-parse", "--absolute-git-dir"])
-    return { gitDir, head }
+    return { here, repoRoot, created: await createMoveWorktree(this.#options.git, repoRoot, here) }
   }
 
   /** A refused take may already have local work. Only discard a linked worktree
@@ -635,11 +601,9 @@ export class CloudReturns {
         const expected = entry ? expectedCheckout(entry) : initialCheckout(created).checkpoint
         const privateFolder = await mkdtemp(join(dirname(path), ".mako-discard-"))
         const isolated = join(privateFolder, "checkout")
-        const index = join(privateFolder, "index")
         try {
-          await git.run({ cwd: path, args: ["read-tree", expected.work], env: { GIT_INDEX_FILE: index } })
           await repository.withLockedIndex(async () => {
-            await verifyDisposable(git, path, created.gitDir, expected, index)
+            await verifyMoveCheckpoint(git, path, expected, created, { discard: true })
             // Git considers the machine's own unstaged edits dirty. Isolate the
             // checkout first so no recursive delete can race a writer at its public path.
             // A restart never repeats a removal. Keep both possible locations
@@ -653,7 +617,7 @@ export class CloudReturns {
               if (existsSync(isolated)) location = isolated
             }
             try {
-              await verifyDisposable(git, isolated, created.gitDir, expected, index)
+              await verifyMoveCheckpoint(git, isolated, expected, created, { discard: true })
             } catch (error) {
               if (!existsSync(path)) {
                 await git.output(repoRoot, ["worktree", "move", isolated, path])
@@ -664,7 +628,6 @@ export class CloudReturns {
             await git.output(repoRoot, ["worktree", "remove", "--force", isolated])
           })
         } finally {
-          await rm(index, { force: true })
           await rmdir(privateFolder).catch(() => undefined)
         }
       } catch (error) {
@@ -690,7 +653,7 @@ export class CloudReturns {
     const found = await finder.projectCheckout(nameOf(project), members.map(({ path, remote }) => ({ path, remote })))
     if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${nameOf(project)}'s repositories: ${found.refused}`))
     const here = finder.arrivalFolder(found.folder, nameOf(project))
-    const made: Array<{ path: string; repoRoot: string; from: string; created: Created }> = []
+    const made: Array<{ path: string; repoRoot: string; from: string; created: CreatedCheckout }> = []
     const projectHere = { folder: here, root: found.folder, members: made }
     await mkdir(dirname(here), { recursive: true, mode: 0o700 })
     await mkdir(here, { mode: 0o700 })
@@ -699,7 +662,7 @@ export class CloudReturns {
         const repoRoot = join(found.folder, member.path)
         await this.#options.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("returns", "a repository couldn't be fetched for a Thread this device takes", { error: error.message }))
         const path = join(here, member.path)
-        made.push({ path, repoRoot, from: member.from, created: await this.#newTakeWorktree(repoRoot, path) })
+        made.push({ path, repoRoot, from: member.from, created: await createMoveWorktree(this.#options.git, repoRoot, path) })
       }
       return projectHere
     } catch (error) {
@@ -1247,6 +1210,8 @@ export class CloudReturns {
     const earlier = plan.laying ?? []
     if (new Set(members.map((member) => member.path)).size !== members.length)
       throw new Error("A repository is repeated in the return. Keep the Thread in the cloud.")
+    const take = plan.take
+    const createdAt = (path: string) => take?.project ? take.project.members.find((each) => each.path === path)?.created : take?.created
     for (const [at, member] of members.entries()) {
       const { path, checkpoint } = member
       const saved = earlier[at]
@@ -1256,8 +1221,7 @@ export class CloudReturns {
         continue
       }
       if (!kept) {
-        const take = plan.take
-        const created = take?.project ? take.project.members.find((each) => each.path === path)?.created : take?.created
+        const created = createdAt(path)
         if (!created) throw new Error("The new worktree could not be verified. Keep the Thread in the cloud.")
         remaining.push({ ...member, before: initialCheckout(created) })
         continue
@@ -1275,7 +1239,11 @@ export class CloudReturns {
     }
     if (earlier.length > members.length) throw new Error("A repository is missing from the interrupted return.")
     const pending = await prepareProjectCheckpoints(git, remaining)
-    for (const saved of earlier) await verifyMoveCheckpoint(git, saved.path, expectedCheckout(saved))
+    for (const saved of earlier) {
+      const created = createdAt(saved.path)
+      if (take && !created) throw new Error("The interrupted worktree could not be verified.")
+      await verifyMoveCheckpoint(git, saved.path, expectedCheckout(saved), created)
+    }
     for (const { path, checkpoint } of remaining) {
       const apply = pending.get(path)!
       plan.laying = [...plan.laying ?? [], { path, checkpoint, merge: apply.merge }]

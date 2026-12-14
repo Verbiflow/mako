@@ -110,10 +110,11 @@ Each step is the cloud's, in order:
    one is, never collected; an account without the cloud's records (the free tier) moves between devices later, its
    bytes in chunks over the runtime links. The destination is asked to get ready
    (`mako:move-ready`, with `from`, this device's ID): it finds its checkout of the Thread's remote, or clones it
-   (`PlacedCheckouts`, as a placed Fin's start does), makes the Thread's worktree on its branch at the checkpoint's
-   head, and answers the folder there. When it retries a project it compares the resolved project folder with
-   Git's checkout paths so a symlink above the folder doesn't cause another clone. It can stage the checkpoint
-   and records ahead (`mako:move-stage`). If the destination is off or can't clone, the Thread stays here.
+   (`PlacedCheckouts`, as a placed Fin's start does), and reserves a new detached worktree or verifies the one
+   the Thread left here. When it retries a project it compares the resolved project folder with Git's checkout
+   paths so a symlink above the folder doesn't cause another clone. A device stages records ahead
+   (`mako:move-stage`). Its files wait for the complete handover. If the destination is off or can't clone,
+   the Thread stays here.
 3. **Released.** As for the cloud: only once nothing in it works, or with its turns paused for a handoff.
    The provider has a short grace period to stop. The move waits separately for outstanding workspace saves,
    up to five minutes or the earlier shutdown deadline. It checks every Session again before release. While the
@@ -328,8 +329,14 @@ return fails, it can restore the saved copies only over verified results. Otherw
 files alone and retains the original bundles with the return plan. A follow also stops on local edits
 made while importing a checkpoint.
 
-A device taking a Thread for the first time records the new linked worktree's Git directory and
-initial commit. It uses the same write journal. If the Thread stays in the cloud, cleanup checks
+A device taking a Thread for the first time records each linked worktree's Git directory identity
+and initial detached commit. On device moves it checks the origin and every repository at readiness,
+staging, import, replacement and claim. A new file, including one Git ignores, a local commit or a
+staging change stops the move. Older preparations without evidence need a new move. Only a verified
+copy from a definitively refused handover can be reused. Hosted machines can still stage their own
+checkout ahead of handover.
+
+If the Thread stays in the cloud, cleanup checks
 each worktree against the expected branch, commit, staged changes and files, including untracked
 and ignored paths. It moves a matching copy into a private directory and checks it again before
 removing it. An unverifiable copy stays available for review.
