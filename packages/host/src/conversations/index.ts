@@ -42,6 +42,7 @@ import { listJournals, type ListedJournal } from "./live-records.js"
 import type { Dependencies as LiveDependencies } from "./live-runtime.js"
 import { NativeRequests } from "./native-requests.js"
 import { SharedConversations, type ConversationRoutingResult } from "./shared-conversations.js"
+import { finLocation } from "./fin-location.js"
 import { LiveHistoryReader } from "./live-history-reader.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
@@ -1323,6 +1324,13 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-files-folders", (id: string, paths: string[], options?: FileFoldersOptions) => folderIndex(id).folders(paths, options))
   methods.handle("mako:live-files-find", (id: string, query: string, limit?: number) => folderIndex(id).find(query, limit))
   methods.handle("mako:live-files-grep", (id: string, query: string, options?: FileGrepOptions) => folderIndex(id).grep(query, options))
+  // Only the desk's router can resolve a Fin on another host.
+  const noRemoteFin: (parent: string, thread: string) => null = () => null
+  methods.handle("mako:remote-fin", noRemoteFin)
+  methods.handle("mako:live-fin", (parent: string, thread: string) => {
+    const placement = threads.store?.journalPlacement(parent)
+    return placement && conversations.agents ? finLocation(placement, conversations.agents.roster(parent), thread) : null
+  })
   methods.handle("mako:live-snapshot", (id: string) => live.refreshedSnapshot(id))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
   // What the model saw in a turn: this computer's desk alone may ask (`LOCAL_ONLY` in `transport/callers.ts`).
