@@ -17,7 +17,7 @@ import { chooseComposerModel, currentSettingsTarget, harnessDefaults } from "@/s
 import { currentHarnessOrder, knownHarnessOrder, saveHarnessOrder, useHarnessOrder } from "@/state/harness-order"
 import { prefsStore, setPref } from "@/state/prefs"
 import { profileUnread, providerProfileKey, providerStore, providers, useProviders } from "@/state/providers"
-import { createHook, createStore } from "@/state/store"
+import { createPreference } from "./preference"
 
 export type { ModelEntry } from "@mako/host/contracts/model-order"
 
@@ -26,21 +26,17 @@ export type { ModelEntry } from "@mako/host/contracts/model-order"
  * person pinned, in the one order Mako picks harnesses, moves work on when a plan runs out, and the composer's picker
  * lists them. The rows of a harness that isn't signed in wait, out of sight, in their place.
  */
-const saved = createStore<{ list: ModelEntry[] | undefined }>({ list: undefined })
-const useSaved = createHook(saved)
+const saved = createPreference<readonly ModelEntry[] | undefined>(undefined)
 
 /** What the account says the list is (`models.order`), as each read of the preferences says it. */
-export function applyModelOrder(list: readonly ModelEntry[] | undefined): void {
-  const next = list?.map((entry) => ({ ...entry }))
-  if (JSON.stringify(next) !== JSON.stringify(saved.get().list)) saved.set({ list: next })
-}
+export const applyModelOrder = saved.apply
 
 export function currentModelOrder(): ModelEntry[] {
-  return modelOrder(saved.get().list, currentHarnessOrder())
+  return modelOrder(saved.get(), currentHarnessOrder())
 }
 
 export function useModelOrder(): ModelEntry[] {
-  const list = useSaved((state) => state.list)
+  const list = saved.useValue()
   const order = useHarnessOrder()
   return useMemo(() => modelOrder(list, order), [list, order])
 }
@@ -118,17 +114,12 @@ export function readyModel(entry: ModelEntry, cwd: string): { model: string | un
  * Saves `list`: the harness order beside it, which every build reads, and the whole list while a row is pinned. In
  * effect here at once; put back as it was if the host refuses it.
  */
-export async function saveModelOrder(list: readonly ModelEntry[]): Promise<void> {
-  const before = saved.get()
+export function saveModelOrder(list: readonly ModelEntry[]): Promise<void> {
   const { harnessOrder, models } = savedModelOrder(list, knownHarnessOrder())
-  saved.set({ list: models ?? undefined })
-  const pending = saved.get()
-  try {
-    await Promise.all([saveHarnessOrder(harnessOrder ?? []), getMako().setPreference("models.order", models)])
-  } catch (error) {
-    if (saved.get() === pending) saved.set(before)
-    throw error
-  }
+  return saved.save(models ?? undefined, () => Promise.all([
+    saveHarnessOrder(harnessOrder ?? []),
+    getMako().setPreference("models.order", models),
+  ]))
 }
 
 function saving(list: readonly ModelEntry[]): void {

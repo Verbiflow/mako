@@ -34,6 +34,7 @@ const { acpStore } = await import("../src/state/acp-state.ts")
 const { threadsStore } = await import("../src/state/thread-store.ts")
 type HarnessProfile = import("../src/lib/types.ts").HarnessProfile
 type JsonValue = import("../packages/host/src/contracts/json.ts").JsonValue
+type PreferenceValues = import("@mako/host/contracts/preferences").PreferenceValues
 type ThreadRef = import("../src/lib/types.ts").ThreadRef
 
 const { prefsStore: initial } = await import("../src/state/prefs.ts")
@@ -616,7 +617,7 @@ console.log("composer settings: per-model explicit choices restore across switch
   const { applyPreferences, loadPreferences } = await import("../src/state/account-preferences.ts")
   const { prefsStore, setPref } = await import("../src/state/prefs.ts")
   const { currentHarnessOrder } = await import("../src/state/harness-order.ts")
-  const held = Promise.withResolvers<import("@mako/host/contracts/preferences").PreferenceValues>()
+  const held = Promise.withResolvers<PreferenceValues>()
   const writes: string[] = []
   Object.assign(window.mako!, {
     preferences: () => held.promise,
@@ -642,5 +643,76 @@ console.log("composer settings: per-model explicit choices restore across switch
   assert.equal(prefsStore.get().agentsEditRules, false)
   assert.deepEqual(prefsStore.get().providerSettings, {})
   assert.equal(currentHarnessOrder(["claude", "codex"])[0], "claude")
+  const first = Promise.withResolvers<PreferenceValues>()
+  const second = Promise.withResolvers<PreferenceValues>()
+  Object.assign(window.mako!, { preferences: () => first.promise })
+  const oldRead = loadPreferences()
+  Object.assign(window.mako!, { preferences: () => second.promise })
+  const newRead = loadPreferences()
+  first.resolve({ theme: "light" })
+  await oldRead
+  assert.equal(prefsStore.get().theme, "dark", "the retired read cannot paint while the new one is pending")
+  second.resolve({ theme: "system" })
+  await newRead
+  assert.equal(prefsStore.get().theme, "system")
   assert.deepEqual(writes, ["theme"], "no restored choice or reset echoed back")
+}
+
+// A failed save must not put one account's prices or pins into the next account's edit.
+{
+  const { applyPreferences } = await import("../src/state/account-preferences.ts")
+  const { setOwnPrice } = await import("../src/state/usage-prices.ts")
+  const { currentModelOrder, saveModelOrder } = await import("../src/state/model-order.ts")
+  const { currentHarnessOrder } = await import("../src/state/harness-order.ts")
+  const { providerStore } = await import("../src/state/providers.ts")
+  providerStore.set({ profiles: { claude: profile, codex: { ...profile, id: "codex" } } })
+  const pin = { harness: "codex", model: "a" }
+  const rates = { input: 5, output: 6 }
+  const writes = new Map<string, JsonValue>()
+  let reply: PromiseWithResolvers<void>
+  Object.assign(window.mako!, {
+    setPreference: (name: string, value: JsonValue) => {
+      writes.set(name, value)
+      return reply.promise
+    },
+    saveHarnessOrder: () => reply.promise,
+  })
+  for (const prices of [{ b: rates }, undefined]) {
+    applyPreferences({ "usage.prices": { a: rates }, "models.order": [pin], harnessOrder: ["codex", "claude"] })
+    reply = Promise.withResolvers<void>()
+    const removed = setOwnPrice("a", null)
+    const unpinned = saveModelOrder([{ harness: "claude" }, { harness: "codex" }])
+    applyPreferences({ "usage.prices": prices })
+    reply.reject(new Error("refused"))
+    await Promise.all([assert.rejects(removed, /refused/), assert.rejects(unpinned, /refused/)])
+    reply = Promise.withResolvers<void>()
+    reply.resolve()
+    await setOwnPrice("c", rates)
+    await saveModelOrder(currentModelOrder())
+    assert.deepEqual({
+      prices: writes.get("usage.prices"), models: writes.get("models.order"), first: currentHarnessOrder()[0],
+    }, { prices: { ...prices, c: rates }, models: null, first: "claude" })
+  }
+
+  // Newer saves can finish first, including a second edit that also clears the pin.
+  applyPreferences({ "models.order": [pin] })
+  reply = Promise.withResolvers<void>()
+  const older = reply
+  const removing = saveModelOrder([{ harness: "codex" }])
+  reply = Promise.withResolvers<void>()
+  reply.resolve()
+  await saveModelOrder([{ harness: "claude" }])
+  older.reject(new Error("refused"))
+  await assert.rejects(removing, /refused/)
+  assert.ok(!currentModelOrder().some((row) => row.model))
+  assert.equal(currentHarnessOrder()[0], "claude")
+
+  // With no newer snapshot or edit, the refused change still rolls back.
+  applyPreferences({ "models.order": [pin] })
+  reply = Promise.withResolvers<void>()
+  const change = saveModelOrder([{ harness: "codex" }])
+  reply.reject(new Error("refused"))
+  await assert.rejects(change, /refused/)
+  assert.ok(currentModelOrder().some((row) => row.model === "a"))
+  assert.equal(currentHarnessOrder()[0], "claude")
 }

@@ -23,12 +23,12 @@ export function undoAppearance(): void {
  */
 
 let following = false
-let received = 0
+let latest = 0
 const last = new Map<string, string>()
 
 /** Every host answer is a full snapshot. Missing keys revert to defaults without sending them back as edits. */
 export function applyPreferences(values: PreferenceValues): void {
-  received++
+  latest++
   applyProjectOrder(values["rail.projectOrder"])
   applyProjectIcons(values["rail.projectIcons"])
   applyHarnessOrder(values.harnessOrder)
@@ -50,10 +50,11 @@ export function applyPreferences(values: PreferenceValues): void {
 export async function loadPreferences(): Promise<void> {
   if (!hasBridge()) return
   const mako = getMako()
-  const at = received
+  // A reconnect can start another read before the previous host has replied.
+  const at = ++latest
   const values = await mako.preferences()
-  if (received === at) applyPreferences(values)
-  if (following) return
+  if (latest === at) applyPreferences(values)
+  if (following || !last.size) return
   following = true
   prefsStore.subscribe(() => {
     for (const [name, key] of FOLLOWED) {

@@ -289,6 +289,13 @@ test("a profile's Fin mirror cannot fill another account's empty model choices o
   assert.equal(second.reading().policy.forFins, undefined)
   assert.deepEqual(b.writes, [])
   assert.equal(first.reading().chosen.codex?.model, "one")
+
+  // Even identical host choices must supersede a pending window edit on a change of owner.
+  other.bind(undefined)
+  let readings = 0
+  second.mirror(() => readings++)
+  second.mirror(() => readings++)
+  assert.equal(readings, 1, "one new reading for the signed-out window")
 })
 
 test("the cloud spend ceiling follows the account in cents, whole and within bounds, cleared back to Mako's $20", async () => {

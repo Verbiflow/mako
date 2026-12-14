@@ -96,7 +96,7 @@ export class FinDefaultsStore {
   readonly #preferences: FinPreferences | undefined
   #stored: Stored = { chosen: {}, used: {}, policy: { rules: [] }, other: {}, policyOther: {} }
   #readAt = -1
-  #lastSynced: string | undefined
+  #lastSynced: { owner: string; values: string } | undefined
 
   /**
    * With `preferences`, the person's Fin settings follow their account: they're read from it and every change goes to
@@ -156,7 +156,8 @@ export class FinDefaultsStore {
     const stored = this.#read()
     const file = this.#fileSynced()
     const said = JSON.stringify(file)
-    const own = stored.other.preferencesOwner === preferences.owner
+    const owner = preferences.owner
+    const own = stored.other.preferencesOwner === owner
     if (own && stored.mirrored !== undefined && said !== stored.mirrored) {
       const at = this.#modified() ?? Date.now()
       const before = parseSynced(stored.mirrored)
@@ -175,12 +176,13 @@ export class FinDefaultsStore {
     const want = this.#synced()
     const wanted = JSON.stringify(want)
     // Another profile may already have updated the mirror before this host heard the change.
-    if (wanted !== this.#lastSynced) {
-      this.#lastSynced = wanted
+    // A switch also retires pending window edits when both owners have the same choices.
+    if (!this.#lastSynced || owner !== this.#lastSynced.owner || wanted !== this.#lastSynced.values) {
+      this.#lastSynced = { owner, values: wanted }
       changed?.()
     }
     if (own && wanted === said && stored.mirrored === wanted) return
-    const next: Stored = { ...stored, other: { ...stored.other, preferencesOwner: preferences.owner } }
+    const next: Stored = { ...stored, other: { ...stored.other, preferencesOwner: owner } }
     delete next.ceiling
     delete next.onRunOut
     delete next.moveOnLimit

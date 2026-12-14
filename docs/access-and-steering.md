@@ -174,6 +174,11 @@ includes any local edits still waiting to go out. A settings change waits for
 the write it queued because the answer already includes the full preferences.
 Moving a Thread still requires a fresh answer before the destination starts.
 
+A window shows edits to model order, prices and spending limits immediately.
+Every host snapshot supersedes outstanding saves, even when it matches the
+value on screen. A refusal can only undo a pending edit in that snapshot,
+and a later edit stays visible when an earlier save fails.
+
 An unmarked Fin settings or harness order file predates account sync. It is
 offered once at time zero. The modification time tells little about the age
 of a choice because Mako writes `fin-defaults.json` at nearly every session

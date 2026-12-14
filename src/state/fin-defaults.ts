@@ -14,12 +14,15 @@ const store = createStore<{ reading: FinChoicesReading | undefined; failed: bool
 export const useFinDefaults = createHook(store)
 export const finDefaultsStore = store
 
+let latestRead = 0
 export function loadFinDefaults(): Promise<void> {
+  const read = ++latestRead
   const before = store.get()
+  const current = () => read === latestRead && store.get() === before
   return getMako()
     .finDefaults()
-    .then((reading) => { if (store.get() === before) store.set({ reading, failed: false }) })
-    .catch(() => { if (store.get() === before) store.set({ failed: true }) })
+    .then((reading) => { if (current()) store.set({ reading, failed: false }) })
+    .catch(() => { if (current()) store.set({ failed: true }) })
 }
 
 /** A newer host reading may belong to a different sign-in. Never retry an account edit or undo that reading. */
