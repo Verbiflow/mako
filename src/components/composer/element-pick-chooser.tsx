@@ -4,7 +4,10 @@ import {
   ArrowUpRightIcon,
   GlobeIcon,
   SearchIcon,
+  SnowflakeIcon,
+  SquareDashedMousePointerIcon,
 } from "lucide-react"
+import { Action } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { desktop } from "@/state/desktop"
@@ -31,6 +34,7 @@ export function ElementPickChooser({ cwd, onChosen }: { cwd?: string; onChosen?:
     const view = cwd ? state.byCwd[cwd] : undefined
     return view?.kind === "ready" && view.phase === "running" ? view.address : undefined
   })
+  const [freeze, setFreeze] = useState(false)
   const [query, setQuery] = useState("")
   useEffect(() => {
     void elementPicks.loadTargets()
@@ -44,11 +48,20 @@ export function ElementPickChooser({ cwd, onChosen }: { cwd?: string; onChosen?:
   const appUrl = address ? `http://${address.host}:${address.port}/` : undefined
   const pick = (tab: ElementPickTab) => {
     onChosen?.()
-    void elementPicks.start({ browser: tab.browser, tab: tab.tab }, tab.title || tabHost(tab.url))
+    const start = freeze ? elementPicks.freeze : elementPicks.start
+    void start({ browser: tab.browser, tab: tab.tab }, tab.title || tabHost(tab.url))
   }
 
   return (
     <div className="flex min-h-0 flex-col">
+      <div className="flex gap-1 px-2 pt-2">
+        <Action className="flex-1" aria-pressed={!freeze} tone={freeze ? "ghost" : "tonal"} onClick={() => setFreeze(false)}>
+          <SquareDashedMousePointerIcon />Pick live
+        </Action>
+        <Action className="flex-1" aria-pressed={freeze} tone={freeze ? "tonal" : "ghost"} onClick={() => setFreeze(true)}>
+          <SnowflakeIcon />Freeze & annotate
+        </Action>
+      </div>
       <div className="flex items-center gap-2 px-3 py-2.5">
         <SearchIcon className="size-3.5 shrink-0 text-faint" />
         <input
@@ -58,7 +71,7 @@ export function ElementPickChooser({ cwd, onChosen }: { cwd?: string; onChosen?:
           onChange={(event) => setQuery(event.target.value)}
           className="min-w-0 flex-1 bg-transparent text-ui outline-none placeholder:text-faint"
         />
-        <span className="shrink-0 text-label text-faint">Pick an element</span>
+        <span className="shrink-0 text-label text-faint">{freeze ? "Freeze a tab" : "Pick an element"}</span>
       </div>
       <div className="max-h-96 overflow-y-auto overscroll-contain p-1.5" data-element-pick-tabs>
         {targets.kind === "loading" || targets.kind === "idle" ? (
@@ -115,7 +128,7 @@ export function ElementPickChooser({ cwd, onChosen }: { cwd?: string; onChosen?:
         ) : null}
       </div>
       <p className="px-3 py-2 text-label text-faint">
-        The tab comes forward; click what you mean and it lands here as context.
+        {freeze ? "Pin notes on a still frame. Review each crop before sending." : "The tab comes forward. Click what you mean to add it as context."}
       </p>
     </div>
   )

@@ -112,6 +112,14 @@ assert.throws(() => own.of("mako:pick-folder").parse([42]), "a folder chooser's 
 assert.throws(() => own.of("mako:open-url").parse([]), "a link to open is named")
 assert.throws(() => own.of("mako:control-preview-frame").parse(["stream"]), "a frame read names its stream, key and place")
 
+const previewSource = crypto.randomUUID()
+for (const args of [["task", "page"], ["task", "page", previewSource]])
+  assert.deepEqual(own.of("mako:control-preview-page").parse(args), args)
+for (const args of [["task"], ["task", previewSource]])
+  assert.deepEqual(hostCallSchema("mako:control-preview-source").parse(args), args)
+for (const args of [["task", "viewer"], ["task", "viewer", { width: 640, height: 400 }], ["task", "viewer", null, previewSource]])
+  assert.deepEqual(hostCallSchema("mako:control-video").parse(args), args)
+
 // What main's relay branches on: each call is one it checks, or one it routes without reading its arguments.
 const { readFile } = await import("node:fs/promises")
 const relay = await readFile("electron/client-main.ts", "utf8")

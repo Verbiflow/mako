@@ -314,8 +314,8 @@ and says so.
 ## When memory runs out
 
 When agents fill a Linux machine's memory, its kernel ends a process to free
-some. Mako sees to it that it ends an agent's, never the host's, so the
-machine's other Threads go on:
+some. Mako asks the kernel to end an agent's process first so the host can
+keep the machine's other Threads running.
 
 - Every process the host starts asks to be ended first (`oom_score_adj` 800):
   each harness, the tools and builds it runs, a Thread's apps and checks, and
@@ -330,6 +330,15 @@ machine's other Threads go on:
   and Linux stopped Claude Code". What the agent did so far stands, and
   Continue turn picks it up. Mako doesn't continue it by itself, since the
   same work would likely fill the memory again.
+
+A service manager can also give builds and harnesses a separate memory budget.
+Set `MAKO_CHILD_CGROUP` to the absolute path of a cgroup v2 directory under
+`/sys/fs/cgroup/` with its own `memory.max`. The host needs write access to
+`cgroup.procs` there and at the common ancestor of that group and the host's
+group. The host moves each child just after spawn and checks the child group's
+kill counter. Later descendants inherit that group. A child that forks before
+the move can leave that early descendant in the host's group. Without a
+delegated group the host still sets kill scores as above.
 
 The machine's administrator can protect the host further, once, for the user
 it runs as: its user's systemd may then give the host -900, and memory the

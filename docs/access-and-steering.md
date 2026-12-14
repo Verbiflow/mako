@@ -251,6 +251,67 @@ the transcript then rather than at its hour. Each Fin's result woke its Apex alr
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
 one Fin was done. `test-shiver-wait.ts` (in `test:turn-waits`) holds it.
 
+### Notes and answers to a Fin
+
+A Fin can ask several questions in one turn. The Inbox on the desk and phone and the Shiver show each question
+the person can answer, even after the Fin resumes work or its newest question is answered. The roster carries
+the other open questions alongside each Fin's current activity. A Fin still counts once in the activity totals.
+The Overview lists that Fin once under Needs you until its last question for the person is answered, even if
+its latest turn has finished. Each question keeps its own answer field as the roster changes. Once those questions
+are settled, a recent result can appear under New. A placed Fin's questions stay on the device that can answer them.
+
+Answer on the question itself. The answer goes to that Fin under the exact question ID. The Fin's report receipt
+and the answer share an opaque reference so identical questions can be told apart. When a report identifies one
+commit by its full hash or one pull request by number, the card and answer include that reference too.
+
+**Discuss & review** opens the Shiver on desktop and phone. Conversation collects reports and direct
+notes already in the starting Thread's loaded history. Fins don't gain access to each other's transcripts.
+Choose the recipients for a new note, then preview the words and names. Each selected local Fin receives
+a separate note. The sender sees one entry for matching copies. Replying quotes at most 400 characters
+from the selected entry and goes only to the named participant. The link back to the original and the
+group identifier stay in the sender's history. Only the quoted text and the reply go to the Fin.
+
+Decisions lets you stage ordinary report answers for local Fins. Permissions, limits and other special
+requests keep their individual controls. Drafts stay on this device under the Thread and conversation.
+Review shows the question, recipient, action if supplied, and answer before you send. It stays open
+with the same selection when the window narrows to a phone sheet or widens again. Changes to a
+question or its choices invalidate the draft. The host also checks that the exact question still awaits
+the person. Each receipt clears only its own answer. A refusal or an interrupted send leaves a draft
+for inspection. Check the Fin before discarding an unconfirmed draft. Nothing resends automatically.
+Staged answers use a distinct question key on the wire. An older host that ignores the staged flag
+cannot select the ordinary report by that key. The current host unwraps it and checks ownership and
+eligibility before accepting an answer.
+At most four Fins receive deliveries at once, one at a time per Fin. Cancel stops the remaining work
+and lets calls already in flight finish. Closing the panel keeps an unsent note in this window.
+After a partial send it keeps only the remaining recipients. Check any unconfirmed delivery in its
+Fin before writing again. Discarding the note or closing the window removes this temporary copy.
+
+Before sending, Mako saves the reviewed answers as unconfirmed and reads them back. If that fails,
+no send starts. Each remaining answer checks the saved group again before dispatch. An edit from
+another window stops further sends from the outdated review. A storage failure during delivery
+leaves the saved markers in place unless the result has already been saved.
+**Check storage** compares the current saved drafts with the last known copy
+and retries saving local edits when safe. It never sends. If another view changed the saved version,
+copy any edits you want to keep before discarding the local copy. While storage is unavailable, keep
+this window open to retain edits.
+
+If a queued Fin needs a specific choice, select that option in Decisions. A custom answer with
+the same words or a direct note cannot satisfy the requirement. The host records delivery for
+that exact question. A waiting Fin can start even if the window loses the receipt. Conversely,
+if the host cannot save its delivery record, the start waits until recovery confirms delivery
+under the original request. Reopening Review never sends an answer. After a disconnect, the client
+doesn't automatically repeat a person's answer or direct note, including individual sends from the Inbox.
+A host that drops the review metadata sees an unrecognized question or recipient and refuses the send.
+
+A routed reply or a Fin chosen with `@` puts **Note to** and the recipient above the composer. A note sent this
+way answers no question. A report in the turn started by a note or an exact answer does not retire the other
+questions. A Fin can still withdraw specific questions with `supersedes`. Ordinary messages inside the Fin's
+own Thread and messages from the Thread that started it keep the rules below.
+
+A Fin can acknowledge a note or answer while a timer or another blocking question still holds up the work.
+That acknowledgement leaves dependent Fins queued. Once the last blocking question is answered and no timer
+remains, the turn can finish normally. An explicit result still counts.
+
 ### When a question stops waiting
 
 A Fin's question (a report's `question`, `done` with a decision or `blocked`/`needs-input`) is live until one of
@@ -880,6 +941,21 @@ Apex that arrives on the device its Fin runs on makes that Fin the device's own
 Apex there, and one the account delivers that it posted on the way is taken as
 its own.
 
+A cloud Fin also needs the record of **who started it**. Its machine saves that
+record and any API run limits with the Thread identity, even without a Git
+checkpoint. If the brief would overflow the save, the record keeps its opening
+and the conversation keeps the brief. A later machine generation checks the
+child and the start against the saved Thread and its journals. It keeps the
+parent in the same transaction that claims the Sessions, before opening them.
+This neither repeats the start nor grants a new caller access.
+
+Only machine recovery reads this optional part of the save's existing JSON
+handoff. Older hosts ignore it, and an older save without it still opens the
+conversation. The replacement cannot infer a missing parent from a name or a
+call. A journal for the original start prevents another placement even if
+the parent record is missing. The parent keeps its reports and open questions.
+See the replacement cases in `scripts/test-fins-notices.ts`.
+
 An explicit move from a worktree can leave a Thread’s local Fins running on
 their device, whether or not the parent is an Apex. Keep that device online.
 By default only the parent’s Sessions and checkout move. In the device picker,
@@ -895,7 +971,9 @@ device, under its original parent Session. Unconfirmed routes, pending actions,
 queued starts or changes during preparation hold the move. A shutdown or sleep
 never sets up new routes.
 
-Only the release transaction switches delivery. Questions already heard travel
+The parent Session must still run here when a direct note is submitted and
+when it enters the Fin’s queue. A change of owner during preparation leaves
+the note unsent. Only the release transaction switches delivery. Questions already heard travel
 as history. Reports during transit wait at the source until a confirmed claim
 or refusal. A changed account or disabled device holds delivery there too.
 Existing device grants and access ceilings still govern calls back to the Fin.
@@ -2110,6 +2188,13 @@ imports the selected pack before publishing the saved index, so later checkpoint
 expiration cannot strand staged blobs. Legacy repository-backed checkpoints remain
 readable; their refs are removed only after ownership checks and a Git compare-and-swap.
 Never run Git GC against a user's repository to enforce Mako's storage policy.
+
+On OpenCode, a message can go while its checkpoint reads the workspace. Mako's
+plugin holds tools that may write until that read finishes. At launch Mako checks
+for its active plugin by ID and exact path. OpenCode 2.5.1 reports the plugin
+folder, and earlier builds can report its `server.js`. If the plugin is missing,
+the checks fail or the person's own code could run beside it, the message waits
+for the checkpoint (`openCodePersonCodeRuns`, `test-gate-write-hold.ts`).
 
 A turn's capture reserves the checkout's real index (`index.lock`) only while it
 copies the index file (`WorkspaceSnapshots.take`); every Git command of the capture

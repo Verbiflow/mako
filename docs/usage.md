@@ -117,7 +117,8 @@ what's left, its reset, where an even pace would leave it, what its next reset
 gives back, a kept reading's age, and Manage accounts. Nothing in a pool
 switches accounts; the one switch is the person's ("Continue on …"). Under the
 pool each account keeps its row with what isn't a window: in use, its plan,
-balances, reset credits, a reading's age, and an error with its fix. ⌘U opens
+balances, reset credits with "Use a reset" (`docs/multiple-accounts.md`, Reset
+credits), a reading's age, and an error with its fix. ⌘U opens
 Settings › Usage (`view.usage`, on the desk and in a laptop's browser), and the
 palette finds Usage by that command, its key beside it.
 
@@ -155,7 +156,7 @@ last reading is older than that). And a harness whose plan is spent
 where Mako can't see it (`usedElsewhere`: Claude on the web and the phone,
 Codex in ChatGPT and its own CLI) has its account in use read every five
 minutes while any window listens. What a cheaper read can't say (the plan's
-name, Codex's reset credits) stands from the last full reading. `test-account-usage.ts`
+name, Claude's and Codex's reset credits) stands from the last full reading. `test-account-usage.ts`
 holds both.
 
 The phone's and the browser's Settings › Usage say the same word to every Mac
@@ -171,3 +172,20 @@ read at once, so the screen's read of the account 6 s after its word finds the
 host's fresh reading; its readings' ages are the host's.
 `test-account-usage.ts` (a look read within a second and told straight after)
 and `test-account-usage-places.ts` hold it.
+
+### Cache reporting
+
+Each total records how many usage records supplied cache reads and writes.
+A reported zero counts. A missing counter, including an ambiguous zero from an
+older ledger, stays unknown. Read share divides reads by the total input of the
+records reporting reads, including fresh input and both reported cache parts.
+Coverage counts records, since some stores only supply a whole turn. A host
+without coverage still supplies token counts. Estimated savings at list prices
+do not measure a bill or prove any particular prompt was cached.
+
+A corrected record replaces its input split as a unit. The store's modification
+time orders revisions where available. For unordered copies Mako keeps the
+larger input total, preferring the more detailed cache split on a tie. The
+ledger stores revisions and reported zeroes separately so older builds can
+still write records. It keeps file cursors and historical events. Records
+already merged by an older version cannot always be reconstructed.

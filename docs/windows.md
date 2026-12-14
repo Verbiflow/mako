@@ -7,8 +7,9 @@ one 1024×768 display, no GPU), so "checked" means on that machine: nothing here
 has been run on a person's Windows 10 or 11 PC by these workflows.
 
 Builds are unsigned until signing is set up (the release workflow signs only a
-version tag's build, and only when the repository holds a certificate), so
-Windows shows its SmartScreen warning for an installer downloaded today.
+version tag's build), so Windows can show a SmartScreen warning. The
+[desktop signing checklist](desktop-signing.md) covers enrollment, the
+publisher name, required signing and how the installer is verified.
 
 ## A checkout from Mac to Windows and back
 
@@ -39,6 +40,19 @@ Live [device connections](device-network.md) and provider resume need separate c
 | Window and display video | ScreenCaptureKit | PipeWire or X11 | Windows Graphics Capture into Media Foundation H.264 (`mako-video.exe`); no FFmpeg | `windows-video.yml`, the installer smoke |
 | The desktop app | Yes | Yes | Yes: per-user installer, login item, `mako:` links, updates feed | `windows-release.yml`'s smoke, which also drives the window |
 | Arm64 | Apple silicon | x64 and arm64 hosts | Not built by CI | Nothing: GitHub's hosted Windows runners used here are x64 |
+
+## Session files
+
+Before sending Session originals or reading copies, Mako flushes the record store’s SQLite write-ahead log.
+Windows requires write access for that flush. Mako opens the existing log without truncating it and stops the
+push if the flush fails.
+
+A cached Session view is a completed SQLite database. On Windows each reader opens it through a private hard
+link. On volumes without hard links it makes a private copy instead, at the cost of extra disk space and I/O.
+Mako can then replace the published file while the reader finishes paging its previous version. Closing the
+reader removes its link or copy. A later sweep retries cleanup if the file is still locked or the process exits.
+The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
+`packages/sessions/test/session-files.mjs`.
 
 ## Joining an account from Windows
 

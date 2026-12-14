@@ -44,7 +44,7 @@ export function noteLineMark(line: string): string {
 /**
  * What a prompt carries of the standing lines: all of them for a transcript
  * that holds none, then only the lines that changed, nothing when none did,
- * and all of them again when one of the lines it heard went. `said` is what
+ * and all of them again when a line goes, except for a skills list we can explicitly clear. `said` is what
  * the transcript holds (`heardBy`), or nothing.
  */
 export function standingLines(
@@ -52,12 +52,24 @@ export function standingLines(
   at: Omit<ControlSaid, "lines">,
   standing: ControlInstructions["standing"]
 ): StandingNote {
-  const now = new Map(Object.entries(standing).filter((entry): entry is [string, string] => entry[1] !== undefined))
-  const next: ControlSaid = { ...at, lines: new Map([...now].map(([key, line]) => [key, noteLineMark(line)])) }
+  // Keep the stable instruction prefix together. Endpoints and ports change even across otherwise identical sessions.
+  const { control, environment, ...instructions } = standing
+  const now = new Map(Object.entries({ ...instructions, control, environment }).filter((entry): entry is [string, string] => entry[1] !== undefined))
+  const marks = new Map<string, string>()
+  const changed: string[] = []
   const heard = said?.lines
-  if (!heard) return { lines: [...now.values()], said: next }
-  if ([...heard.keys()].some((key) => !now.has(key))) return { lines: [REPLACED_LINE, ...now.values()], said: next }
-  const changed = [...now].filter(([key, line]) => heard.get(key) !== noteLineMark(line)).map(([, line]) => line)
+  for (const [key, line] of now) {
+    const mark = noteLineMark(line)
+    marks.set(key, mark)
+    if (heard?.get(key) !== mark) changed.push(line)
+  }
+  const next: ControlSaid = { ...at, lines: marks }
+  if (!heard) return { lines: changed, said: next }
+  for (const key of heard.keys()) {
+    if (now.has(key)) continue
+    if (key !== "skills") return { lines: [REPLACED_LINE, ...now.values()], said: next }
+    changed.push("Mako's earlier list of additional skills no longer applies. Use skill list for the current skills.")
+  }
   return { lines: changed.length ? [CHANGED_LINE, ...changed] : [], said: next }
 }
 

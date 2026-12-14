@@ -3,7 +3,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { z } from "zod"
 import type { Json } from "@mako/protocol"
-import { treeNoticeRefusalText, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer, type TreeNoticeRefusal } from "@mako/protocol/tree-notices"
+import { type TreeEvidenceAsk, type TreeEvidence, treeNoticeRefusalText, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer, type TreeNoticeRefusal } from "@mako/protocol/tree-notices"
 import { ACCESS_TIER_NAMES } from "../contracts/access.js"
 import { finProjectFolders } from "../contracts/fin-source.js"
 import {
@@ -157,6 +157,7 @@ export interface NoticePost {
  * has, nothing is asked or posted, and a notice goes to its Apex's device.
  */
 export interface TreeAccount extends NoticePost {
+  location?(route: import("@mako/protocol/cloud-fins").CloudFinRoute): Promise<import("@mako/protocol/cloud-fins").CloudFinLocation>
   /** The signed-in account while this device accepts calls from elsewhere and supports return calls. */
   source?(): string | undefined
   loadConsent?(): Promise<void>
@@ -166,6 +167,8 @@ export interface TreeAccount extends NoticePost {
    * then go with it at work or not: the account's link agreed `APEX_TREE_MOVE_LINK_VERSION`.
    */
   carries?(): boolean
+  /** An optional comparison with the original owner's records. */
+  evidence?(ask: TreeEvidenceAsk): Promise<TreeEvidence>
   /** An ask of the account's records, answered; `unserved` from an account that keeps none. */
   edge(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
 }
@@ -253,6 +256,8 @@ export class AgentPlaces {
    * way is said once it's taken (`send`), since what that post carries is from before.
    */
   private readonly restated = new Map<string, OutboxNotice>()
+  /** A final standing can still be on its way after the original notice left the outbox. */
+  private restating = 0
   /** The account said it has no path for a device's notices: it's posted none until this device's link is next up (`linked`). */
   private pathless = false
   /** The Fins whose notices went to their Apex's device for want of the account's record, said as a warning once each. */
@@ -400,6 +405,10 @@ export class AgentPlaces {
       // SAFETY: the place's host answers each `mako:agents-<verb>` with that verb's result, as it does on its own socket.
       return answer as Answer
     } catch (error) {
+      if (passive && error instanceof OwnerUnavailableError && !error.unconfirmed)
+        return { refused: "place-unavailable", why: "No connected owner answered the passive check. A sleeping machine stays asleep." }
+      if (passive && error instanceof RuntimeDisconnectedError && error.unconfirmed)
+        return { refused: "unavailable", why: "The connection was lost before the cloud owner confirmed the reading.", lost: true }
       return awayRefusal({ error }, placeName(target), what)
     }
   }
@@ -460,15 +469,16 @@ export class AgentPlaces {
     )
     if (notice.edge.remote?.source && !post) return
     if (!post) return void direct()
-    // Admitted before: the account puts the newer standing on the notice it holds, or sends it on to the owner once.
-    this.posted(post, input).then(
+    // The account can keep a cloud Fin's updated standing even after the parent took the report.
+    this.restating += 1
+    void this.posted(post, input).then(
       (sent) => {
         // No record of the Fin there, so nothing of its is held there: its Apex's device is told itself.
         if (sent.kind === "unrecorded") return notice.edge.remote?.source ? undefined : direct()
         hostLog("agents", sent.kind === "taken" ? "standing sent" : "standing not sent", { notice: input.id, working: input.standing?.working ?? false, ...(sent.kind === "taken" ? sent.fields : { why: sent.kind === "refused" ? sent.reason : sent.why }) })
       },
       (error: Error) => hostLog("agents", "standing not sent", { notice: input.id, why: errorMessage({ error }) }),
-    )
+    ).finally(() => { this.restating -= 1 })
   }
 
   /**
@@ -500,7 +510,7 @@ export class AgentPlaces {
    */
   posting(): boolean {
     if (!this.deps.post || this.stopped) return false
-    if (this.flushing.size) return true
+    if (this.flushing.size || this.restating) return true
     for (const retry of [...this.retries.values(), ...this.finRetries.values()]) if (retry.waitMs < OUTBOX_RETRY_MAX_MS) return true
     return false
   }

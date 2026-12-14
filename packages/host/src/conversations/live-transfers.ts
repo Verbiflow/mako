@@ -119,7 +119,7 @@ export class LiveTransfers {
     }
   }
   /** `move`: a quiet switch. It has no message of its own, so it goes ahead of what's queued, which is for its destination. */
-  accept(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation, move?: SwitchMove): LiveSnapshot {
+  accept(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation, move?: SwitchMove, preserveQuestions?: true): LiveSnapshot {
     const command = TransferInputSchema.parse(input)
     const inputDigest = createHash("sha256")
       .update(JSON.stringify(command))
@@ -173,12 +173,13 @@ export class LiveTransfers {
     resident.snapshot = {
       ...previous,
       control: {
-        ...(continues?.auto ? control : retireQuestionsForInput(control, command.id)),
+        ...(continues?.auto || preserveQuestions ? control : retireQuestionsForInput(control, command.id)),
         ...command.recoveryOf && recovery && { compactionRecovery: { ...recovery, state: { kind: "replace" as const, transferId: command.id } } },
         transfers: [
           ...control.transfers,
           {
             input: command,
+            preserveQuestions,
             actor,
             continues,
             inputDigest,
@@ -930,6 +931,7 @@ function messageOf(transfer: ContextTransfer, createdAt: number, fields: Pick<Li
   return LiveRequestSchema.parse({
     actor: transfer.actor,
     continues: transfer.continues,
+    preserveQuestions: transfer.preserveQuestions,
     id: transfer.input.id,
     createdAt,
     text: transfer.input.text,

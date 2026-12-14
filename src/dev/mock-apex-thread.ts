@@ -79,7 +79,7 @@ const CHILDREN: ChildFixture[] = ([
   { name: "token-refresh", title: "Push token refresh", harness: "grok", model: "grok-4.7", state: { kind: "blocked", on: "lead", question: "Should an expired token be dropped or retried once?" }, minutes: 9, toolUses: 12, objective: "Refresh a phone's push token when the platform rotates it, without a second registration." },
   { name: "outbox", title: "Offline outbox retry", harness: "opencode", model: "kimi-k3", state: { kind: "working", step: "Read src/web-client/outbox.ts" }, minutes: 6, toolUses: 8, objective: "Retry the outbox once the page is back online, oldest first." },
   { name: "hunks", title: "Review screen hunks", harness: "devin", model: "swe-2", state: { kind: "starting", step: "launching" }, minutes: 0.4, objective: "Read the review screen's hunks from the record instead of the file." },
-  { name: "haptics", title: "Haptics audit", harness: "claude", model: "claude-sonnet-5-5", state: { kind: "queued", reason: "tree-running", ahead: 0 }, minutes: 0, objective: "List every haptic the phone plays and where." },
+  { name: "haptics", title: "Haptics audit", harness: "claude", model: "claude-sonnet-5-5", state: { kind: "queued", reason: "tree-running", ahead: 0, after: ["push-wording"], evidence: "push-wording · Needs “Plain” from you" }, minutes: 0, objective: "List every haptic the phone plays and where." },
   { name: "share-sheet", title: "Share sheet copy", harness: "cursor", model: "composer-2.5", state: { kind: "queued", reason: "tree-running", ahead: 1 }, minutes: 0, objective: "Word the share sheet's actions in the app's copy style." },
   { name: "swipe", title: "Thread list swipe", harness: "codex", model: "gpt-5.6-sol", state: { kind: "ended", outcome: "done", reason: "Swipe to archive now springs back below the threshold; PR on your branch." }, minutes: 31, toolUses: 52, objective: "Make the list's swipe to archive spring back below its threshold." },
   { name: "deep-links", title: "Settings deep links", harness: "claude", model: "claude-opus-5-5", state: { kind: "idle" }, minutes: 27, toolUses: 19, objective: "Open each settings page from a link." },
@@ -145,7 +145,7 @@ interface ChildShowing {
 function shown(state: ChildState, child: string, at: number): ChildShowing {
   switch (state.kind) {
     case "queued":
-      return { thread: { queued: { reason: state.reason, ahead: state.ahead } }, journal: {} }
+      return { thread: { queued: { reason: state.reason, ahead: state.ahead, after: state.after, evidence: state.evidence } }, journal: {} }
     case "starting":
       return { thread: { starting: state.step }, journal: {} }
     case "working":
@@ -246,6 +246,12 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
     },
     journal
   )
+  if (fixture.name === "swipe" && entry.child && new URLSearchParams(globalThis.location?.search).get("fins") === "decisions") {
+    entry.child.questions = [371, 372].map(number => ({
+      question: "Include archived Threads in the swipe test?", done: true,
+      ask: { kind: "report", id: `report:swipe:${number}`, subject: `#${number}`, options: [{ label: "Include" }, { label: "Skip" }] },
+    }))
+  }
   const limited = LIMIT_SCENE && entry.child ? LIMIT_FINS.get(fixture.name) : undefined
   // What it waits on comes from its report, which this fixture doesn't write: said on the entry as its host would say it.
   if (state.kind === "idle" && state.waitingOn && entry.child) return { ...entry, since: state.since, child: { ...entry.child, state } }

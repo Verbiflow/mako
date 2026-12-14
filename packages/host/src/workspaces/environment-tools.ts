@@ -2653,7 +2653,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_status",
     {
       description:
-        "Call first when you need this Thread's app running or checked, when a start or check went wrong, or before changing the recipe. Returns this Thread's address, ports and data folder; the project's recipe (where it's kept, its version, its processes, the values it sets and whether your shell has them); each process's state (running, starting, stopped, or crashed with its exit code); and the last check results.",
+        "Call first to run or check this Thread's app, diagnose a failed start or check, or edit the recipe. Shows address, ports, data folder, recipe location and version, processes, values and shell coverage, process states and exit codes, and latest checks.",
       inputSchema: z.object({
         versions: z.boolean().optional().describe("Also list the recipe's recent versions."),
         recipe: z.boolean().optional().describe("Also show the whole recipe, before changing it."),
@@ -2675,7 +2675,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
   server.registerTool(
     "app_stop",
     {
-      description: "Stop this Thread's app when you're done with it or before changing something its processes hold open. Stops only what Mako started for this Thread, each with every process it started; never another Thread's processes or anything Mako didn't start. When the app leaves a process running, such as a host that exits once idle, it waits up to 20 seconds for it to exit by itself and names only those still running.",
+      description: "Stop this Thread's app when done or before editing something held open. Stops only process trees Mako started for this Thread. Waits up to 20 seconds for leftover processes to exit and names survivors.",
       inputSchema: names,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -2684,7 +2684,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
   server.registerTool(
     "app_restart",
     {
-      description: "Stop, then start, this Thread's app: after changing configuration, the recipe's values or dependencies that a running dev server doesn't reload, or after recipe_save changed how its processes start.",
+      description: "Stop and restart this Thread's app after recipe_save changes startup, or when new configuration, values or dependencies need a restart.",
       inputSchema: aimed,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -2693,7 +2693,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
   server.registerTool(
     "app_logs",
     {
-      description: "Read the end of an app process's or a check's output, stdout and stderr together, when one crashed, failed or isn't answering. Name either a process or a check, and for a check of named steps, a step for that step's output alone.",
+      description: "Read combined stdout and stderr for a failing or stalled process or check. Name one. Add step for that check step alone. Long replies point to the retained log when available.",
       inputSchema: z.object({
         process: z.string().min(1).max(32).optional(),
         check: z.enum(["quick", "full"]).optional(),
@@ -2710,7 +2710,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_probe",
     {
       description:
-        "Call while setting up the recipe, or when two Threads' copies of the app seem to fight, to see what this Thread's app touches outside its own checkout and ports: the ports it listens on, which local services it connects to and who runs them, outside hosts it connects to, files it holds open for writing elsewhere, processes it left behind that a stop won't end, and folders where apps keep state that changed since it came up. Call with the app running, and again after app_stop to see what it left behind.",
+        "Call while running and again after app_stop to set up a recipe or diagnose conflicts across Threads. Shows listening ports, local services and owners, remote hosts, files open for writing elsewhere, leftover processes and changes to app state folders.",
       inputSchema: z.object({}).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -2720,7 +2720,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_own_packages",
     {
       description:
-        "Call before you install, add, remove or upgrade any dependency when this checkout's install outputs, such as node_modules, link to the main checkout's (your instructions and app_status say when). An install over the links would write into the main checkout's; this gives the checkout its own copy in a few seconds, after which you install as usual. Mako does the same by itself before its own install step once the step's inputs change.",
+        "Call before installing, adding, removing or upgrading dependencies if this checkout links install outputs such as node_modules to the main checkout (see app_status or instructions). This makes a private copy so installs cannot change main. Mako does this automatically for its own installs when inputs change.",
       inputSchema: z.object({}).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -2730,7 +2730,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_check",
     {
       description:
-        "Run one of the recipe's checks in this Thread's checkout, with this Thread's values, when it covers what you changed. \"quick\" needs no running app (typecheck, lint); \"full\" starts the app first, then checks it. Returns the result, its time, and for a failure the error lines, the run's last lines and the log file; each named step's own result. One still going after about 10 seconds keeps going while the call returns how it stands; the next app_check of that tier returns that run's result. Checks take turns for this machine's build slots. Long one-off runs, such as a whole test suite, belong in your own shell.",
+        "Run a relevant recipe check in this Thread's checkout with its values. quick needs no app. full starts it first. Reports timing and step results, with diagnostics, tail and log path on failure. After about 10 seconds it reports progress and continues. Call again with the same tier for that run's result. Checks share build slots. Run long one-off suites in your shell.",
       inputSchema: z.object({
         tier: z.enum(["quick", "full"]),
         target: z.string().min(1).max(32).optional().describe("For a recipe with targets: whose full check, and whose processes it starts; the first target's when left out."),

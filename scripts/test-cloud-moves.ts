@@ -15,16 +15,18 @@ import { join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import { decodeOperation, ThreadFileHistorySchema } from "@mako/protocol"
+import type { CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { MoveCarrySchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest } from "@mako/protocol/moves"
 import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
-import { CloudMoves, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import type { TakenReady } from "@mako/host/conversations/cloud-readiness"
 import { HarnessSkewLog, skewText } from "@mako/host/conversations/harness-skew"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { MoveNotQuietError } from "@mako/host/conversations/live-moves"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
+import type { ThreadId } from "@mako/host/contracts/thread-identity"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
@@ -94,7 +96,7 @@ class Gateway {
 type Setup = { moves: CloudMoves; fresh(): CloudMoves; gateway: Gateway; threads: ThreadStore; steps: ThreadMoveStep[]; conversation: string; thread: string; session: string; checkout: string; busy: { reasons: string[]; late: string[] }; folder: string; started: string[]; work: Work }
 
 /** `make`: the move's options as a case changes them, from the setup's own. */
-function setup(name: string, options: { worktree?: boolean; ready?: TakenReady; make?: (base: CloudMovesOptions) => CloudMovesOptions } = {}): Setup {
+function setup(name: string, options: { threads?: ThreadStore; worktree?: boolean; ready?: TakenReady; make?: (base: CloudMovesOptions) => CloudMovesOptions } = {}): Setup {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const checkout = join(folder, "Users", "ada", "worktrees", "fix")
@@ -106,7 +108,7 @@ function setup(name: string, options: { worktree?: boolean; ready?: TakenReady; 
   sh(checkout, "push", "--quiet", "origin", "main")
   sh(checkout, "checkout", "--quiet", "-b", "mako/fix")
   writeFileSync(join(checkout, "a.txt"), "one, changed by the Thread\n")
-  const threads = new ThreadStore(join(folder, "threads.sqlite"), { now: () => clock++, realPath: (path) => path })
+  const threads = options.threads ?? new ThreadStore(join(folder, "threads.sqlite"), { now: () => clock++, realPath: (path) => path })
   const conversation = randomUUID()
   const facts: JournalFacts = { conversationId: conversation, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1", path: "/codex/n-1.jsonl" }] }
   const placed = threads.registerJournal(facts, threads.person())
@@ -264,7 +266,208 @@ const plan = (s: Setup, id: string) => PlanSchema.parse(JSON.parse(readFileSync(
 const CarryArrivalSchema = z.object({ carry: z.object({ sha256: z.string() }).loose().optional() }).loose()
 const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.string() }).loose(), manifest: MoveCarrySchema }).optional() }).loose()
 
+const ReadyFolderSchema = z.object({ folder: z.string() })
+
+const GroupLaunchSchema = z.object({ conversationId: z.string(), account: z.string() })
+const GroupArrivalSchema = z.object({ sessions: z.tuple([z.object({ open: GroupLaunchSchema })]) })
+
+// The parent and one selected Fin, including the explicit default that a live binding records.
+const groupBindings = {
+  default: ["default", "default"],
+  "missing-default": ["work", "default"],
+  named: ["work", "work"],
+  mixed: ["default", "work"],
+  "missing-name": ["default", "work"],
+  "wrong-name": ["work", "other"],
+  "wrong-harness": ["work", "work"],
+  expired: ["default", "work"],
+  changed: ["default", "default"],
+} as const
+
+async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindings | "all" | "old" | "limit" | "partial" | "lost" | "race" | "price" | "version" | "sign-in") {
+  const device = randomUUID()
+  const fins: Array<{ conversation: string; child: ThreadId; name: string; op: string; cwd: string }> = []
+  const paused: string[] = []
+  const cancelled: string[] = []
+  const placed: string[] = []
+  const limits: CloudFinStatus = { moves: true, at: clock, day: "2026-01-01", runningSandboxes: 0, reservedTodayCents: 0, planSandboxes: 5, sandboxCentsPerHour: 4, dailySpendCents: 500, spentTodayCents: 0 }
+  const held = (start: CloudFinStart, phase: "reserved" | "running" | "cancelled") => ({
+    ...start, by: device, phase, cancel: phase === "cancelled", at: clock, generation: 1, planRevision: 1, leaseUntil: clock + 1000, retireUntil: 0, reservedCents: 1,
+  })
+  let lost = scenario === "lost"
+  let reserves = 0
+  let listings = 0
+  const bindings = new Map<string, string>()
+  const s = setup("group-" + scenario, { threads: world.store, make: base => {
+    const account = base.account()!
+    return {
+      ...base,
+      account: () => ({
+        ...account, accountId: () => "fixture", deviceId: async () => device, cloudFinLimits: async () => limits,
+        moveAccounts: async () => {
+          listings++
+          if (scenario === "missing-name") return []
+          return [{ harness: scenario === "wrong-harness" ? "opencode" : "codex", account: "work", mine: true, label: null,
+            savedAt: new Date(0).toISOString(), expiresAt: scenario === "expired" ? new Date(1).toISOString() : null }]
+        },
+        reserveCloudFin: async start => {
+          reserves++
+          return scenario === "limit" && reserves === 2
+            ? { ok: false, reason: "slots", limits } : { ok: true, reservation: held(start, "reserved"), limits }
+        },
+        startCloudFin: async start => {
+          placed.push(start.thread)
+          // Dropping an explicit default would let a launch follow a later account selection.
+          if (scenario === "changed") bindings.delete(fins[0]!.conversation)
+          return { ok: true, reservation: held(start, "running"), thread: start.thread, machine: "m-0000000000000001", folder: start.folder! }
+        },
+        cancelCloudFin: async start => {
+          cancelled.push(start.thread)
+          return { ok: true, reservation: held(start, "cancelled"), limits }
+        },
+        moveAnswer: async (thread, id, wait) => {
+          const answer = await account.moveAnswer(thread, id, wait)
+          if (lost && answer && thread === placed[0]) throw new CloudRecoveryError(true)
+          return answer
+        },
+      }),
+      session: id => {
+        const fin = fins.find(each => each.conversation === id)
+        return fin ? { harness: "codex", nativeId: fin.name, nativePath: "/codex/" + fin.name + ".jsonl", cwd: fin.cwd, currentMode: "access:auto" } : base.session(id)
+      },
+      remembered: () => ({ modeId: "access:auto" }),
+      checkout: id => {
+        const fin = fins.find(each => each.conversation === id)
+        return fin ? { path: fin.cwd, worktrees: [{ path: fin.cwd }] } : base.checkout(id)
+      },
+      sendRecords: async (link, paths) => (await base.sendRecords(link, paths)).map((record, i) => ({ ...record, nativeId: paths[i]!.split("/").at(-1)!.split(".")[0]! })),
+      cloud: { ...base.cloud, callThread: async (thread, channel, args, id, options) => {
+        if (channel !== "mako:move-ready") return base.cloud.callThread(thread, channel, args, id, options)
+        const { folder } = ReadyFolderSchema.parse(args[0])
+        return encodeRuntimeValue({ folder, tree: true, carry: true, promptActor: true, promptHold: true, account: true,
+          ...(scenario === "sign-in" || scenario === "missing-default" || scenario === "named") && { missingSignIns: ["codex"] }, ...scenario !== "old" && { nativeGroup: { codex: scenario === "version" ? "2" : "1" } } })
+      } },
+      live: { ...base.live, pinnedAccount: id => bindings.get(id), handOff: async id => {
+        paused.push(id)
+        return { requestId: randomUUID(), stopped: [] }
+      } },
+      nativeVersion: () => "1",
+      movableFins: () => fins,
+      finEdge: child => s.threads.edges().of(child),
+      checkMovingFins: (_parent, selected, _target, following) => {
+        if ((scenario === "partial" && following && selected[0]?.child === fins[1]!.child) || (scenario === "race" && placed.length)) throw new Error("A message arrived.")
+      },
+      tree: (thread, planning) => thread === s.thread ? { fins: planning ? [] : fins.map(() => ({ state: { kind: "working" } })) } : { apex: {} },
+      prepareTree: async (_thread, destination) => () => fins.map(({ child, op }) => ({ child, op, remote: { account: true, device: destination, access: "ask", source: { account: "fixture", device, name: "Source" } } })),
+      carriesTree: () => true,
+      // Use the released edges as the host projects them, before JSON encoding can drop absent fields.
+      carriedTree: thread => world.agents.carriedTree(thread),
+    }
+  } })
+  const parent = s.threads.journalPlacement(s.conversation)!
+  const pins = Object.entries(groupBindings).find(([name]) => name === scenario)?.[1]
+  if (pins) bindings.set(s.conversation, pins[0])
+  for (const name of pins ? ["one"] : ["one", "two", "three"]) {
+    const conversation = randomUUID()
+    const { thread: child } = s.threads.registerJournal({ conversationId: conversation, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: name, path: "/codex/" + name + ".jsonl" }] }, s.threads.person())
+    const cwd = join(s.folder, name)
+    sh(root, "clone", "--quiet", join(s.folder, "remote.git"), cwd)
+    sh(cwd, "checkout", "--quiet", "-b", "mako/" + name)
+    const op = "start:" + parent.session + ":" + name
+    s.threads.keepEdge({ parent: parent.thread, parentSession: parent.session, child, op, name, role: "worker", origin: "started", asked: { brief: { objective: name } }, createdAt: clock++, startedBy: { kind: "agent", session: parent.session } })
+    if (pins) bindings.set(conversation, pins[1])
+    fins.push({ conversation, child, op, name, cwd })
+  }
+  const id = move()
+  const before = performance.now()
+  const cpu = process.cpuUsage()
+  const result = await s.moves.move(s.conversation, id, { why: "asked" }, { to: { cloud: true, withFins: fins.map(fin => fin.child), centsPerHour: scenario === "price" ? 3 : 4 } })
+  const usage = process.cpuUsage(cpu)
+  console.log("group", scenario, Math.round(performance.now() - before), "ms", Math.round((usage.user + usage.system) / 1000), "ms CPU")
+  if (pins) {
+    if (["missing-name", "wrong-name", "wrong-harness", "expired", "missing-default", "changed"].includes(scenario)) {
+      assert.equal(result.kind, "kept-here", JSON.stringify(result))
+      assert.deepEqual(paused, [])
+      assert.equal(s.gateway.handOvers.size, 0)
+      if (scenario === "missing-default") assert.match(result.reason, /no sign-in/)
+      else if (scenario === "changed") assert.match(result.reason, /permissions changed/)
+      else {
+        assert.match(result.reason, /Reconnect the selected/)
+        assert.equal(reserves, 0)
+        assert.equal(s.gateway.made.length, 0)
+        assert.equal(placed.length, 0)
+      }
+    } else {
+      assert.equal(result.kind, "moved", JSON.stringify(result))
+      assert.equal(result.fins?.[0]?.at, "destination")
+      for (const channel of ["mako:move-arrive", "mako:live-start"]) {
+        const opened = s.gateway.calls.filter(call => call.channel === channel).map(call => {
+          const args = ArgsSchema.parse(call.args)
+          return channel === "mako:live-start" ? GroupLaunchSchema.parse(args[2]) : GroupArrivalSchema.parse(args[0]).sessions[0].open
+        })
+        assert.deepEqual(opened, [...bindings].map(([conversationId, account]) => ({ conversationId, account })), channel)
+      }
+    }
+    assert.equal(listings, pins.some(name => name !== "default") ? 1 : 0)
+    return
+  }
+  if (["limit", "old", "race", "price", "version", "sign-in"].includes(scenario)) {
+    assert.equal(result.kind, "kept-here", JSON.stringify(result))
+    assert.deepEqual(paused, [])
+    assert.equal(cancelled.length, scenario === "price" ? 0 : scenario === "limit" ? 2 : 3, JSON.stringify(result))
+    if (scenario === "price" || scenario === "limit") assert.equal(s.gateway.made.length, 0)
+    if (scenario !== "race") assert.deepEqual(placed, [])
+    return
+  }
+  assert.ok(result.kind === "moved", JSON.stringify(result))
+  assert.equal(new Set(placed).size, 3)
+  assert.equal(s.gateway.made.length, 1, "only the parent needs a separate create")
+  assert.deepEqual(result.fins?.map(fin => fin.at), scenario === "lost" ? ["unconfirmed", "source", "source"] :
+    scenario === "partial" ? ["destination", "source", "destination"] : ["destination", "destination", "destination"], JSON.stringify(result))
+  assert.equal(cancelled.length, scenario === "lost" ? 2 : scenario === "partial" ? 1 : 0)
+  if (scenario === "all") {
+    const saved = (key: string) => MovePlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", key + ".json"), "utf8")))
+    const departed = saved(id).handoff!
+    const back = { ...departed, move: move(), source: departed.target, target: departed.source,
+      sessions: departed.sessions.map(session => ({ ...session, generation: session.generation + 2 })) }
+    s.threads.claim({ handoff: back, actor: s.threads.person(), operationId: randomUUID(), adopt: () => {
+      for (const fin of fins) {
+        const edge = s.threads.edges().of(fin.child)!
+        const child = saved(namedUuid("mako fin move\0" + id + "\0" + fin.child))
+        assert.throws(() => s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: result.cloudThread } } }, cloudRuntimeOf), /confirm/)
+        s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: child.cloudThread } } }, cloudRuntimeOf)
+      }
+    } })
+    assert.equal(s.threads.edges().of(fins[0]!.child)?.placed?.target.kind, "cloud")
+  }
+  if (lost) {
+    lost = false
+    const fresh = s.fresh()
+    await fresh.settle()
+    const recovered = await fresh.move(s.conversation, id)
+    assert.ok(recovered.kind === "moved" && recovered.fins?.[0]?.at === "destination", JSON.stringify(recovered))
+    assert.equal(s.gateway.handOvers.size, 2)
+  }
+}
+
 try {
+  for (const scenario of ["default", "missing-default", "named", "mixed", "missing-name", "wrong-name", "wrong-harness", "expired", "changed",
+    "all", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in"] as const) {
+    const world = new AgentsWorld({ root: join(root, "group-world-" + scenario), noRoomWatch: true, script: () => "Done." })
+    try {
+      await cloudGroup(world, scenario)
+    } finally {
+      await world.close()
+    }
+  }
+  {
+    const s = setup("group-selection")
+    s.work.running = "active"
+    const outcome = await s.moves.move(s.conversation, move(), { why: "asked" }, { to: { cloud: true, withFins: [randomUUID()], centsPerHour: 4 } })
+    assert.ok(outcome.kind === "kept-here" && /selection/.test(outcome.reason), JSON.stringify(outcome))
+    assert.equal(s.work.running, "active")
+    assert.equal(s.gateway.made.length, 0)
+  }
   // The real live index supplies both resident and recovered session metadata without journal reads or commits.
   {
     const world = new AgentsWorld({ root: join(root, "metadata-world"), script: () => "Done." })

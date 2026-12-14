@@ -3,6 +3,12 @@ import type { AccountSwitchWait } from "./live-conversations.js"
 /** Account discovery is registry-driven, so provider modules may add more ids. */
 export type AccountHarness = string
 export type AccountProvider = string
+
+/** The CLI's own login needs no named selection. Keep the original binding for launch and change checks. */
+export function selectionOf(account: string | undefined): string | null {
+  return account === "default" ? null : account ?? null
+}
+
 /** A native sign-in Mako is running into an isolated profile. Contains no credentials. */
 export interface AccountLogin {
   id: string
@@ -166,6 +172,36 @@ export interface UsageBalance {
   /** The starting amount, when the provider reports one. */
   total?: number
   unit: "usd" | "credits"
+  /**
+   * Paid for already, and spent by the harness itself once the plan's windows are used up (Codex's credits): while any
+   * is left the account has room, whatever its windows say (`prepaidRoom`). Absent for money billed afterwards (extra
+   * usage, on-demand spend), which Mako never starts spending for the person.
+   */
+  prepaid?: true
+}
+
+/**
+ * What a reset refills: the account's short window (`session`, a 5-hour limit), its longer ones (`weekly`), one
+ * model's own cap (`model`, named by `scope` as its window is), or every window (`full`).
+ */
+export type ResetCreditKind = "session" | "weekly" | "model" | "full"
+
+/** The resets of one kind an account holds, spent by `id`. */
+export interface ResetCreditOption {
+  /** The credit the provider spends when this one is chosen: the one of its kind expiring soonest. */
+  id: string
+  kind: ResetCreditKind
+  /** For `model`: the scope of the window it refills, as the reading names it ("Fable"). */
+  scope?: string
+  /** As the provider names it: "Full reset", "5-hour reset", "Fable reset". */
+  label: string
+  /** What spending it does, in a sentence. */
+  description?: string
+  available: number
+  /** Unix ms the soonest of them expires. */
+  expiresAt: number | null
+  /** The provider takes it only while the account is at a limit: none is spent ahead of one. */
+  atLimitOnly?: true
 }
 
 /** Early resets the provider granted, each spendable to empty the account's windows. */
@@ -173,10 +209,18 @@ export interface UsageResetCredits {
   available: number
   /** Unix ms the soonest available one expires. */
   expiresAt: number | null
+  /** Each kind the account holds, narrowest first; absent where a reading names no kinds (one spends the next). */
+  options?: ResetCreditOption[]
+  /** Unix ms until which the provider takes no reset, after one was just used. */
+  coolingUntil?: number
 }
 
-/** What spending a reset credit did; `attempt` makes a repeated request spend at most one. */
-export type ResetCreditOutcome = "reset" | "nothing-to-reset" | "no-credit" | "already-used"
+/**
+ * What spending a reset credit did; `attempt` makes a repeated request spend at most one. Only `reset` spent one:
+ * `busy` is a reset the provider can't take this minute (another is going through, or resets are cooling down), and
+ * `changed` one no longer on offer, the reading being out of date.
+ */
+export type ResetCreditOutcome = "reset" | "nothing-to-reset" | "no-credit" | "already-used" | "busy" | "changed"
 
 export type AccountUsage =
   | {

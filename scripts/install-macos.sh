@@ -38,11 +38,15 @@ if [[ "$(uname -m)" != "arm64" && "${MAKO_ALLOW_NON_ARM64:-0}" != "1" ]]; then
   exit 1
 fi
 
-cat >&2 <<'NOTICE'
+# The signed release workflow pins its verified team here before checksumming this installer.
+team=""
+if [[ -z "$team" ]]; then
+  cat >&2 <<'NOTICE'
 Mako is currently distributed without Apple notarization.
 This installer verifies the release checksum, copies only Mako.app to
 Applications, and removes macOS quarantine only from that copied app.
 NOTICE
+fi
 
 mkdir -p "$mount"
 if [[ "$base_url" == https://* ]]; then
@@ -74,7 +78,10 @@ fi
 
 run_installer rm -rf -- "$staging"
 run_installer ditto "$mount/Mako.app" "$staging"
-if [[ -w "$install_dir" ]]; then
+if [[ -n "$team" ]]; then
+  codesign --verify --strict --deep --test-requirement "=anchor apple generic and identifier \"dev.mako.app\" and certificate leaf[subject.OU] = \"$team\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$staging"
+  spctl --assess --type execute "$staging"
+elif [[ -w "$install_dir" ]]; then
   xattr -dr com.apple.quarantine "$staging" 2>/dev/null || true
 else
   sudo xattr -dr com.apple.quarantine "$staging" 2>/dev/null || true

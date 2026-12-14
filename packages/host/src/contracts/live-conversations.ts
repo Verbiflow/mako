@@ -409,6 +409,8 @@ export interface LiveRequest {
   createdAt?: number
   /** Admission order within this conversation, independent of queue priority and wall clocks. Absent in older journals. */
   admissionOrder?: number
+  /** A direct note or a keyed report answer leaves other questions open. */
+  preserveQuestions?: true
   /** An agent's informational message, whose successful turn needs no synthetic completion report. */
   notification?: true
   /**

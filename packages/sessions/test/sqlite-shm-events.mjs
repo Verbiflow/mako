@@ -13,11 +13,13 @@ const seen = new Set()
 // The bound for anything that follows a file event, the rescan it starts included: a condition, never a wait.
 const EVENTS_MS = 60_000
 let markers = 0
-const drained = async () => {
+const drained = async ({ starting = false } = {}) => {
   const marker = `marker-${++markers}`
-  await writeFile(join(root, marker), "")
   for (let waited = 0; !seen.has(marker); waited += 50) {
     assert.ok(waited < EVENTS_MS, `file events arrive (${marker})`)
+    // The native stream can start after fs.watch returns. Probe until it hears a write
+    // before testing SQLite. Each subsequent marker and database write happens once.
+    if (waited === 0 || starting) await writeFile(join(root, marker), String(waited))
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
 }
@@ -69,7 +71,7 @@ try {
   catalog.startWatching()
   // A backlogged fseventsd can deliver the store's creation, written before
   // watching began, after it; the marker proves it has arrived by now.
-  await drained()
+  await drained({ starting: true })
   const afterScan = peeks
   const scanned = discoveries
   const before = accepted.length

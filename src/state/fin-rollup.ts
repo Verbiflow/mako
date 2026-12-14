@@ -1,4 +1,4 @@
-import { childGroup, childStateOf, rollup, type Rollup } from "@mako/host/contracts/children"
+import { finGroup, rollup, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { listedCounts, threadChildren, type AcpState } from "@/state/acp-state"
 
@@ -34,7 +34,7 @@ export function threadAsking(state: AcpState, thread: string | undefined): reado
   const children = threadChildren(state, thread)
   let held = askingOf.get(children)
   if (!held) {
-    const asking = children.filter((agent) => childGroup(childStateOf(agent)) === "needs")
+    const asking = children.filter((agent) => finGroup(agent) === "needs")
     held = asking.length ? asking : NO_CHILDREN
     askingOf.set(children, held)
   }

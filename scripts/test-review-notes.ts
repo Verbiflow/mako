@@ -18,11 +18,12 @@ target.addEventListener("mako:add-context", (event) => {
   event.preventDefault()
 })
 
-const { addReviewToMessage, noteToSend, review, reviewContext, reviewStore } = await import("../src/state/review.ts")
+const { addReviewToMessage, loadComments, noteToSend, review, reviewContext, reviewStore } = await import("../src/state/review.ts")
 
 const start = (path: string, line: number, side: "additions" | "deletions", body: string, base?: string, workspace = "/work/mako") => {
-  review.start({ owner: { folder: workspace }, workspace, path, line, side, code: `code ${line}`, ...base !== undefined && { base } })
-  review.save(body)
+  const draft = review.start({ owner: { folder: workspace }, workspace, path, line, side, code: `code ${line}`, ...base !== undefined && { base } }, workspace, "fixture")
+  draft.field.set({ text: body })
+  review.save(draft)
 }
 
 start("src/b.ts", 12, "additions", "second file", "HEAD")
@@ -68,14 +69,16 @@ assert.deepEqual(reviewStore.get().comments.map((comment) => comment.workspace),
 // Editing keeps the base.
 const other = reviewStore.get().comments[0]
 assert.ok(other)
-review.edit(other)
-review.save("edited")
+const otherDraft = review.edit(other, "view", "fixture")
+otherDraft.field.set({ text: "edited" })
+review.save(otherDraft)
 assert.equal(reviewStore.get().comments[0]?.body, "edited")
 start("src/c.ts", 5, "additions", "with base", "main")
 const withBase = reviewStore.get().comments.find((comment) => comment.path === "src/c.ts")
 assert.ok(withBase)
-review.edit(withBase)
-review.save("with base, edited")
+const withBaseDraft = review.edit(withBase, "view", "fixture")
+withBaseDraft.field.set({ text: "with base, edited" })
+review.save(withBaseDraft)
 assert.equal(reviewStore.get().comments.find((comment) => comment.path === "src/c.ts")?.base, "main")
 
 console.log("Review notes: each note becomes a chip with its side, base and line, ordered by file and line, and leaves the diff once added")
@@ -102,4 +105,94 @@ console.log("Review notes: each note becomes a chip with its side, base and line
   assert.equal(noteToSend({ ...anchor, id: "open", body: "Why?", by: { kind: "person" } }), true, "the person's open note")
   assert.equal(noteToSend({ ...anchor, id: "agent", body: "This re-renders the rail.", by: { kind: "agent", harness: "codex" } }), false, "an agent's comment")
   assert.equal(noteToSend({ ...anchor, id: "done", body: "Pruned?", by: { kind: "person" }, resolved: { at: 2, by: { kind: "agent", harness: "claude" } } }), false, "a note an agent resolved")
+}
+
+// An old field must never submit the next field's text. Changing the review only hides the old draft.
+{
+  const { draftView, matchingDrafts } = await import("../src/state/review-drafts.ts")
+  const folder = { folder: "/fixture/a" }
+  assert.notEqual(draftView(folder, folder.folder, "head", "uncommitted", false, "thread:a"), draftView(folder, folder.folder, "head", "uncommitted", false, "thread:b"))
+  const owner = { conversation: "left" }
+  const workspace = "/fixture/a"
+  const view = draftView(owner, workspace, "head", "turn:left:one")
+  const anchor = { owner, workspace, path: "src/row.ts", line: 7, side: "deletions" as const, code: "before", base: "HEAD" }
+  const draft = review.start(anchor, view, "before")
+  const text = "Keep this note"
+  draft.field.set({ text, start: 2, end: 8, direction: "backward" })
+  assert.equal(review.start(anchor, view, "before"), draft)
+  const second = review.start({ ...anchor, path: "src/next.ts" }, view, "before")
+  assert.equal(second.field.get().text, "")
+  for (const elsewhere of [
+    draftView({ conversation: "right" }, workspace, "head", "turn:left:one"),
+    draftView(owner, "/fixture/b", "head", "turn:left:one"),
+    draftView(owner, workspace, "later", "turn:left:one"),
+    draftView(owner, workspace, "head", "turn:left:two"),
+    draftView(owner, workspace, "head", "turn:left:one", true),
+  ]) assert.deepEqual(matchingDrafts(reviewStore.get().drafts, elsewhere, anchor.path, "before"), [])
+  assert.deepEqual(matchingDrafts(reviewStore.get().drafts, view, anchor.path, "after"), [])
+  assert.deepEqual(matchingDrafts(reviewStore.get().drafts, view, anchor.path, "before"), [draft])
+  assert.equal(draft.field.get().direction, "backward")
+  review.cancel(second)
+  const replacement = review.start({ ...anchor, path: "src/next.ts" }, view, "before")
+  second.field.set({ text: "Late save" })
+  review.save(second)
+  assert.ok(reviewStore.get().drafts.includes(replacement))
+  review.cancel(replacement)
+  review.save(draft)
+  review.save(draft)
+  const saved = reviewStore.get().comments.filter((comment) => comment.workspace === workspace)
+  assert.deepEqual(saved.map((note) => note.body), [text])
+  const note = saved[0]
+  assert.ok(note)
+  assert.ok(!("field" in note || "view" in note || "revision" in note))
+  const edit = review.edit(note, view, "before")
+  edit.field.set({ text: "Unsent edit" })
+  const changed = { ...note, body: "Changed elsewhere" }
+  reviewStore.set({ comments: [changed] })
+  review.save(edit)
+  assert.equal(reviewStore.get().comments[0]?.body, changed.body)
+  assert.ok(reviewStore.get().drafts.includes(edit))
+  review.cancel(edit)
+  assert.equal(reviewStore.get().drafts.length, 0)
+}
+
+console.log("Review drafts: exact owner, checkout, revision, file, turn and filter, stale edits, cancel and one submit")
+
+// A failed write that did not arrive can recover. A lost reply after delivery must never re-open or repeat it.
+{
+  const owner = { folder: "/recovery" }
+  const anchor = { owner, workspace: owner.folder, path: "file.ts", line: 4, side: "additions" as const }
+  let online = false
+  let delivered = false
+  let writes = 0
+  let record: { id: string; body: string } | undefined
+  Object.assign(target, {
+    mako: {
+      onEvent() {},
+      async diffCommentWrite(_owner: typeof owner, change: { id: string; body: string }) {
+        writes++
+        if (delivered) record = change
+        throw new Error("Unavailable")
+      },
+      async diffComments() {
+        if (!online) throw new Error("Offline")
+        return record ? [{ ...anchor, id: record.id, body: record.body, by: { kind: "person" }, at: 1 }] : []
+      },
+    },
+  })
+  const draft = review.start(anchor, "recovery", "v1")
+  draft.field.set({ text: "Please keep" })
+  review.save(draft)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(writes, 1)
+  assert.equal(reviewStore.get().drafts.length, 0, "the outcome is unknown until a successful read")
+  online = true
+  await loadComments(owner)
+  assert.equal(reviewStore.get().drafts[0]?.field.get().text, "Please keep")
+  delivered = true
+  review.save(draft)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(reviewStore.get().drafts.length, 0)
+  assert.equal(writes, 2)
+  console.log("Lost replies: recovery only for an absent note, no automatic replay")
 }

@@ -1,7 +1,7 @@
 import { Git } from "@mako/git"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
@@ -102,6 +102,16 @@ try {
   const output = await tools.desk!.output(project, "check:quick:lint")
   assert.equal(output.text, "noise\nsrc/a.ts: unused variable\n")
   assert.match(parseYaml(await tools.status(conversation)).checks.quick, new RegExp(`^failed [\\d:]+, \\d+ s ago: typecheck passed in ${seconds}; lint failed \\(exit 2\\) in ${seconds}; unit not run yet$`))
+
+  // The tail's byte cut can land inside a credential assignment, including on a single huge line.
+  const log = join(root, "records", environment.app, "check-quick.steps", "lint.log")
+  const assignment = "API_TOKEN=" + "x".repeat(72_000)
+  writeFileSync(log, assignment + "\nError final\n")
+  assert.equal(await tools.logs(conversation, { check: "quick", step: "lint" }, 10), "Error final")
+  for (const ending of ["", "\n"]) {
+    writeFileSync(log, assignment + ending)
+    assert.equal(await tools.logs(conversation, { check: "quick", step: "lint" }, 10), "API_TOKEN=…")
+  }
 
   // A rerun of only the fixed step keeps the others' last results; a step never run since says so.
   await tools.save(conversation, recipe({ quick: [typecheck, { name: "lint", command: "echo lint fixed" }, unit] }), "Lint fixed")

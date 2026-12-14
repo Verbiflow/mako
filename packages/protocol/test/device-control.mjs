@@ -58,6 +58,7 @@ test("a delivery ID is independent of the key, and a saved receipt cannot carry 
     assert.equal(TicketedCommandSchema.safeParse({ ...wire, ticket: { ...ticket, ...change } }).success, false)
   const receipt = { device, id, action: "exec", state: "unknown" }
   assert.deepEqual(DeviceReceiptSchema.parse(receipt), receipt)
+  assert.equal(DeviceReceiptSchema.safeParse({ ...receipt, action: "mcp-call" }).success, true)
   for (const change of [{ command }, { output: "" }, { key: ticket.key }, { action: "exec something" }])
     assert.equal(DeviceReceiptSchema.safeParse({ ...receipt, ...change }).success, false)
 })

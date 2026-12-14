@@ -6,6 +6,7 @@ import {
   captionAt,
   ease,
   nextMotionAt,
+  recordingPointerAt,
   zoomAt,
 } from "../packages/control-runtime/src/recording-motion.js"
 import {
@@ -164,20 +165,39 @@ assert.equal(captionAt(keys, 5100), "⌘A")
 const longText = captionAt([{ at: 0, text: "x".repeat(80) + "end" }], 10)!
 assert.ok(longText.startsWith("…") && longText.endsWith("end") && longText.length <= 42)
 
-// Zoom eases in before a click, holds, follows smoothly and eases out.
-const pressed = [{ at: 2000, x: 400, y: 300, pressed: true }]
-const frameAt = (at: number) => pointerAt(pressed, at, view)
-assert.equal(zoomAt(pressed, 1000, frameAt(1000), view), undefined)
-const easing = zoomAt(pressed, 1800, frameAt(1800), view)!
-assert.ok(easing.scale > 1 && easing.scale < ZOOM_SCALE)
-assert.equal(zoomAt(pressed, 2500, frameAt(2500), view)!.scale, ZOOM_SCALE)
-assert.equal(zoomAt(pressed, 6000, frameAt(6000), view), undefined)
-// Between two clicks far apart the zoom's focus trails the pointer rather than jumping with it.
-const pair = [{ at: 1000, x: 200, y: 200, pressed: true }, { at: 2000, x: 1000, y: 600, pressed: false }, { at: 2001, x: 1000, y: 600, pressed: true }]
-const focusAt = (at: number) => zoomAt(pair, at, pointerAt(pair, at, view), view)!
-const pointerX = pointerAt(pair, 1950, view).pose!.x
-assert.ok(focusAt(1950).x < pointerX, "The focus trails the pointer")
-assert.ok(Math.abs(focusAt(2400).x - 1000) < 0.5, "and settles on it")
+// A tap just after recording starts cannot cause a hard cut into an already magnified page.
+const isolated = click(20, 35, 685)
+assert.equal(zoomAt(isolated, 21), undefined)
+assert.ok(zoomAt(isolated, 40)!.scale < 1.001)
+assert.deepEqual(zoomAt(isolated, 700), { scale: ZOOM_SCALE, x: 35, y: 685 })
+assert.equal(zoomAt(isolated, 2200), undefined)
+const pair = [...isolated, ...click(1400, 1200, 85)]
+for (let at = 0; at <= 3500; at += 10) {
+  const focus = zoomAt(pair, at)
+  assert.deepEqual(focus, zoomAt(pair.filter((p) => p.at <= at + MOTION_LOOKAHEAD_MS), at), "seeking and streaming agree")
+  if (focus) assert.equal(focus.x, at < 1400 ? 35 : 1200, "a camera never chases a flight")
+  const next = zoomAt(pair, at + 10)
+  assert.ok(Math.abs((focus?.scale ?? 1) - (next?.scale ?? 1)) < 0.007)
+}
+
+// A fast script crosses the page twice in less time than a normal glide. Every press stays legible.
+const rapid = [...click(50, 310, 100), ...click(90, 730, 600), ...click(250, 1180, 45)]
+for (let at = 0; at < 2400; at += 5) {
+  assert.equal(zoomAt(rapid, at), undefined)
+  const motion = recordingPointerAt(rapid, at, view)
+  const target = rapid.findLast((p) => p.at <= at)
+  if (motion.pose) assert.deepEqual([motion.pose.x, motion.pose.y], [target!.x, target!.y])
+  assert.deepEqual(motion, recordingPointerAt(rapid.filter((p) => p.at <= at + MOTION_LOOKAHEAD_MS), at, view))
+}
+const burst = recordingPointerAt(rapid, 260, view)
+assert.deepEqual([burst.press, ...burst.earlierTaps!], rapid.filter((p) => p.pressed).reverse())
+assert.ok(recordingPointerAt(rapid, 89, view).pose!.opacity < 0.01)
+assert.ok(recordingPointerAt(rapid, 91, view).pose!.opacity < 0.05)
+const held = [{ at: 800, x: 105, y: 240, pressed: true }, { at: 860, x: 1150, y: 430, pressed: true }]
+assert.deepEqual(recordingPointerAt(held, 830, view), pointerAt(held, 830, view), "the recorded drag follows the hand")
+const moves = [held[0]!, { at: 820, x: 250, y: 260, pressed: false }, { at: 842, x: 800, y: 400, pressed: false }]
+assert.deepEqual(recordingPointerAt(moves, 831, view), pointerAt(moves, 831, view), "browser move samples keep their path too")
+assert.deepEqual(recordingPointerAt(samples, 2800, view), pointerAt(samples, 2800, view), "normal glides keep their path")
 
 // The encoder comes back for motion: a glide's start, a hint, or now while one plays.
 assert.equal(nextMotionAt(samples, [], 0, view, false), 1000 - first)
@@ -206,4 +226,4 @@ assert.ok(Math.abs(turned[0]) < 1e-9 && Math.abs(turned[1] - 1) < 1e-9 && turned
 const stretched = poseMatrix({ ...rest, stretch: 1.21, travel: 0 }, 1)
 assert.ok(Math.abs(stretched[0] - 1.21) < 1e-9 && Math.abs(stretched[3] - 1 / 1.1) < 1e-9, "It stretches along its travel and narrows across it")
 assert.match(poseCssTransform({ ...rest, lean: 90 }, 1), /^matrix\(0, 1, -1, 0, 0, 0\)$/)
-console.log("pointer motion: eases from rest along scored arcs, turns to face its travel and back, stretches, squashes, appears, drifts, leaves; recording zoom follows smoothly")
+console.log("pointer motion: eases from rest along scored arcs, turns to face its travel and back, stretches, squashes, appears, drifts, leaves; recording zoom stays anchored through a click")

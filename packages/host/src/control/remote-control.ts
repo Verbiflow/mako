@@ -18,7 +18,7 @@ import { DeviceMcpAnswer, DeviceMcpCommand, type DeviceMcp } from "../contracts/
 import type { DeviceAuditEntry } from "../contracts/device-access.js"
 import { maskSecrets, type DeviceAccess } from "./device-access.js"
 import { DeviceJobs, onDevice } from "./device-exec.js"
-import type { ApprovalCall, ApprovalOutcome, TrustCheck, TrustOutcome } from "./device-trust.js"
+import type { CloudTool, ApprovalCall, ApprovalOutcome, TrustCheck, TrustOutcome } from "./device-trust.js"
 import { awsRoleRefusal, COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, federatedAwsRole, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
 import { EntriesSchema, pageOf, type Entry, type TransferStore } from "./device-transfer.js"
 import { MAX_ENTRIES, MAX_PIECES } from "./device-transfer-manifest.js"
@@ -84,10 +84,8 @@ export function remoteKind(action: string, command: JsonObject): "look" | "step"
   return LOOKS.has(action) ? "look" : STEPS.has(action) ? "step" : "act"
 }
 
-// Device tools never enter a cloud machine's save or receipt schema.
-const DesktopEffect = z.lazy(() => DeviceEffectSchema.or(z.literal("mcp-call")))
 function deviceEffect(command: JsonObject): boolean {
-  return DesktopEffect.safeParse(command.action).success && (command.action !== "files" || command.op === "put")
+  return DeviceEffectSchema.safeParse(command.action).success && (command.action !== "files" || command.op === "put")
 }
 
 /** Why a call that acts goes no further without the person, from a Thread below full access on a device that can't ask. */
@@ -165,6 +163,8 @@ export interface RemoteHostParts {
     check(call: TrustCheck): Promise<TrustOutcome>
     approve(call: ApprovalCall): Promise<ApprovalOutcome>
     operationAllowed?(grant: Grant): boolean
+    cloudToolAllowed?(tool: CloudTool): boolean
+    cloudToolCurrent?(tool: CloudTool, id: string): Promise<boolean>
     deviceToolCaller?(device: string, key: string, thread: string, apex?: string): string | undefined
     operationIdentity?(): Promise<{ env: string; account: string; device: string } | undefined>
     asked(id: string): "waiting" | "allowed" | "denied" | "gone"
@@ -246,7 +246,7 @@ type Transfer = {
   at: number
 }
 
-type CheckAccess = () => Promise<void>
+type CheckAccess = (effect?: boolean) => Promise<void>
 
 /** This device's side: runs another place's Thread's operations here, under the person's switch, and writes each down. */
 export class RemoteControlHost {
@@ -327,12 +327,16 @@ export class RemoteControlHost {
     }
     const auth = caller.hybrid ?? caller.auth
     const issuer = auth?.cert.issuer
+    const cloudTool = deviceTool && from === "cloud"
+    const signedTool = cloudTool
+      ? issuer?.kind === "platform" && via === `cloud:${caller.thread}` && caller.label === caller.thread && caller.tier === "ask"
+        && ticket?.turn && ticket.device === auth?.req.device && auth.cert.thread === caller.thread
+      : issuer?.kind === "device" && via === `desktop:${issuer.device}` && issuer.device !== ticket?.device && !(caller.auth && caller.hybrid)
     if (deviceTool && (!mcp || (action === "mcp-call" && !ticket?.key) || !setting || !this.#parts.mcp || !this.#parts.operations
-      || !this.#parts.trust?.operationIdentity || (caller.auth && caller.hybrid)
-      || issuer?.kind !== "device" || via !== `desktop:${issuer.device}` || issuer.device === ticket?.device
+      || !this.#parts.trust?.operationIdentity || !signedTool
       || ["deny", "chat", "plan"].includes(caller.tier))) {
       audit("refused", { why: "invalid device tool request" })
-      throw new Error("A shared MCP tool requires a signed, keyed call from a paired desktop Thread.")
+      throw new Error("A shared MCP tool requires a signed, keyed call from a paired desktop or a verified cloud Thread.")
     }
     const needs = deviceTool || action === "device-receipt" ? undefined : capabilityOf(action, command)
     let digest: Promise<string> | undefined
@@ -368,10 +372,15 @@ export class RemoteControlHost {
     const grant = trusted?.run && trusted.trust !== "would-refuse" ? trusted.grant : undefined
     let shared: Awaited<ReturnType<DeviceMcpShares["resolve"]>>
     if (deviceTool) {
-      if (mcp && auth && issuer?.kind === "device" && trusted?.run && trusted.trust === "free") {
-        const owner = await callDigest([auth.cert.env, auth.cert.account, auth.req.device])
-        const sender = { owner, device: issuer.device, key: issuer.key, thread: caller.thread, apex: auth.req.apex }
-        shared = await this.mcp.resolve(sender, caller.label, mcp, auth.cert.expires, !ticket, signal).catch(() => undefined)
+      if (mcp && auth && trusted?.run && trusted.trust === "free") {
+        if (cloudTool && trusted.cloudTool && ticket) {
+          const { sender, owner, expires } = trusted.cloudTool
+          shared = await this.mcp.resolve({ owner, cloud: sender, thread: sender.thread }, sender.thread, mcp, expires, false, signal, ticket.id).catch(() => undefined)
+        } else if (!cloudTool && issuer?.kind === "device") {
+          const owner = await callDigest([auth.cert.env, auth.cert.account, auth.req.device])
+          const sender = { owner, device: issuer.device, key: issuer.key, thread: caller.thread, apex: auth.req.apex }
+          shared = await this.mcp.resolve(sender, caller.label, mcp, auth.cert.expires, !ticket, signal).catch(() => undefined)
+        }
       }
       if (!shared) {
         audit("refused", { why: "no matching device tool share" })
@@ -396,8 +405,8 @@ export class RemoteControlHost {
       approval = decided.by
     }
     // A fresh signature on a step cannot revive a plan opened under a revoked grant.
-    const check = async () => {
-      if (shared) await shared.check()
+    const check = async (effect = false) => {
+      if (shared) await shared.check(effect)
       if ((await this.#parts.access?.setting())?.elsewhere === false) throw new Error("This device stopped taking calls from elsewhere.")
       for (const held of [transfer?.grant, grant]) {
         if (held && this.#parts.trust?.operationAllowed?.(held) === false) throw new Error("The device grant expired or was revoked.")
@@ -415,7 +424,7 @@ export class RemoteControlHost {
       const value = ticket || action === "device-receipt"
         ? await this.#operation(via, caller, action, runs, ticket, opening, execute, check, shared)
         : await execute()
-      if (shared || action === "xfer-get" || action === "exec" || action === "exec-read") await check()
+      if (shared || action === "xfer-get" || action === "exec" || action === "exec-read") await check(cloudTool)
       audit("done", { ...(action === "xfer-commit" && { what: this.#transfers.get(String(command.id))?.what }), ...sizeOf(action, value) })
       return value
     } catch (error) {
@@ -434,12 +443,12 @@ export class RemoteControlHost {
     const identity = await callDigest([facts.env, facts.account, facts.device, via, caller.thread])
     if (!ticket) {
       const id = DeviceOperationIdSchema.parse(command.id)
-      return { state: await operations.receipt(identity, DesktopEffect.parse(command.effect), shared ? await shared.receipt(id) : id) }
+      return { state: await operations.receipt(identity, DeviceEffectSchema.parse(command.effect), shared ? await shared.receipt(id) : id) }
     }
     const plan = action === "xfer-commit" ? this.#parts.store?.takePlan(XferCommitSchema.parse(command).id, check) : undefined
     const digest = await callDigest(plan?.content ?? command)
     // A local approval may have taken minutes. Check the switch, grant and deadline again before claiming.
-    await check()
+    await check(!!shared)
     if (ticket.expires <= Date.now()) throw new Error("The device call expired before it started.")
     // Bind receipt lookups to this share and request, but keep the operation key spent across re-sharing.
     const claim = shared ? { ...ticket, id: await shared.receipt(ticket.id) } : ticket
@@ -677,6 +686,7 @@ export interface RemoteControlDeps {
   call(device: AccountDevice, channel: "mako:control-remote", args: readonly JsonValue[], signal: AbortSignal): Promise<JsonValue>
   /** The calling conversation's Thread, as its person reads it, and its access. */
   caller(conversationId: string): RemoteCaller | undefined
+  cloudToolThread?(): Promise<string | undefined>
   activeRequest?(conversationId: string): string | null
   wake?(device: string, conversationId: string): Promise<void>
   /**
@@ -688,7 +698,7 @@ export interface RemoteControlDeps {
    * What a call to `device` carries for its grant to be checked (`@mako/protocol/device-trust`): the grant, a runner's
    * certificate and the request signed for this call. None from a host that can't sign one, as before grants.
    */
-  authorize?(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject): Promise<CarriedAuth | undefined>
+  authorize?(conversationId: string, device: AccountDevice, caller: RemoteCaller, command: JsonObject, tool?: boolean): Promise<CarriedAuth | undefined>
   /** Where the calling Thread's files go (its data folder): what comes back from a device lands there. */
   dataDir(conversationId: string): string | undefined
   /** Since when the account's stream has held a device quiet (`device-quiet`); undefined while it hasn't, or unheard. */
@@ -1082,7 +1092,7 @@ export class RemoteControl {
     if (!listed || !keptDevice || this.#health(keptDevice, false, now).state !== "online") listed = await untilStopped(this.#fresh(), within)
     const { devices, current } = listed
     let device = named(listed)
-    if (command.action === "mcp-call" && (!current || !name.trim())) throw new Error("A device MCP call requires a named peer from a desktop Thread.")
+    if (command.action === "mcp-call" && !name.trim()) throw new Error("A device MCP call requires a named peer.")
     if (name === "here" || devices.find((each) => each.id === current)?.name.toLowerCase() === name.toLowerCase()) throw new Error(`${name} is this device: use control itself.`)
     if (!device) throw new Error(`No device named ${name} on your account. control.devices() lists them: ${devices.filter((each) => each.id !== current).map((each) => each.name).join(", ") || "none but this one"}.`)
     // An API run's tree reaches only devices its key names that accept API runs, whatever its access.
@@ -1215,6 +1225,14 @@ export class RemoteControl {
     const plain = caller.tier === "full" && asked.action !== "mcp-call" ? withoutReason(asked) : asked
     const opening = asked.action === "xfer-plan" || asked.action === "xfer-manifest"
     const effect = deviceEffect(plain)
+    const cloudTool = plain.action === "mcp-call" && this.#deps.cloudToolThread
+    let signed = caller
+    if (cloudTool) {
+      const thread = await untilStopped(cloudTool(), signal)
+      if (!thread || !delivery.request || ["deny", "chat", "plan"].includes(caller.tier)) throw new Error("A shared MCP tool needs an active, certified cloud turn.")
+      // Never use the journal ID, title or access tier as the cloud Thread's authority on the receiving device.
+      signed = { thread, label: thread, tier: "ask" }
+    }
     const protect = (opening && delivery.expires) || (effect && (device.operations || delivery.key || delivery.expires))
     let command = plain
     const admission = delivery.expires && protect
@@ -1226,20 +1244,21 @@ export class RemoteControl {
       const id = await callDigest(["operation", randomUUID()])
       const ticket: DeviceTicket = {
         id, device: device.id,
-        ...(delivery.key && effect && { key: await callDigest(["key", caller.thread, device.id, delivery.key]) }),
+        ...(delivery.key && effect && { key: await callDigest(["key", signed.thread, device.id, delivery.key]) }),
         expires: delivery.expires ?? this.#now() + REMOTE_CONTROL_MS,
         ...(delivery.request && effect && { turn: { conversation: conversationId, request: delivery.request } }),
       }
       command = { action: "device-call", ticket, command: plain }
     }
     // What the device checks the call's grant by: signed here, for this one call, never kept.
-    const auth = await untilStopped(Promise.resolve(this.#deps.authorize?.(conversationId, device, caller, command)), admission)
+    const auth = await untilStopped(Promise.resolve(this.#deps.authorize?.(conversationId, device, signed, command, !!cloudTool)), admission)
     admission.throwIfAborted()
-    if (plain.action === "mcp-call" && (auth?.hybrid ?? auth?.auth)?.cert.issuer.kind !== "device") throw new Error("Only a paired desktop can use a shared MCP tool.")
+    if (plain.action === "mcp-call" && (auth?.hybrid ?? auth?.auth)?.cert.issuer.kind !== (cloudTool ? "platform" : "device")) throw new Error("A shared MCP tool needs a certified caller.")
+    if (cloudTool && delivery.request !== this.#deps.activeRequest?.(conversationId)) throw new Error("The cloud turn changed. Nothing ran.")
     if (protect || String(plain.action).startsWith("xfer-")) {
       this.#checkCaller(conversationId, caller, delivery)
     }
-    const args: readonly JsonValue[] = [auth ? { ...caller, ...auth } : caller, command]
+    const args: readonly JsonValue[] = [auth ? { ...signed, ...auth } : signed, command]
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(REMOTE_CONTROL_MS)])
     const unconfirmed = delivery.key ? "the outcome is unknown. Use only the same key and request to recover it. Never start it again with another key." : `whether it ran there isn't known: look (observe, status) before repeating it.`
     let stop: (() => void) | undefined

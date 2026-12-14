@@ -101,6 +101,10 @@ try {
     assert.deepEqual(order, ["receive", "open codex", "open cursor"], "each is opened, the one the build here can't read too")
     assert.deepEqual(opened.map((session) => [session.harness, session.path, session.transcript]), [["codex", "/kept/codex/n-1", true], ["cursor", "/home/node/cursor/n-2", undefined]], "over its kept records, to go on from the transcript")
     assert.deepEqual(arrival.sessions.map((session) => [session.harness, session.restored]), [["codex", "transcript"], ["cursor", "restored"]])
+    const group = randomUUID()
+    arrivedMove(group)
+    await assert.rejects(arriveMove(deps, { ...input(group), nativeGroup: true }), /cannot resume natively/)
+    assert.equal(opened.length, 2, "a selected group never silently falls back to transcript continuation")
     // Kept nowhere it can be read back from: refused while the device still has the Thread, never left to fail there.
     const unkept = arriving({}, {})
     const written = unkept.deps.receive

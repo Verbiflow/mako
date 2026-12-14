@@ -21,7 +21,7 @@ const CALL_MS = 75_000
 
 const OLDER_CLOUD = "Mako's cloud doesn't let a cloud Thread use your devices yet."
 
-async function callAccount(link: MachineAccountLink, path: string, init: { method: "GET" } | { method: "POST"; body: string }, signal: AbortSignal): Promise<{ status: number; text: string }> {
+async function callAccount(link: MachineAccountLink, path: string, init: { method: "GET" } | { method: "POST"; body: string }, signal: AbortSignal, fetching: typeof fetch): Promise<{ status: number; text: string }> {
   const lifetime = hostStopping()?.signal
   const within = AbortSignal.any([signal, AbortSignal.timeout(CALL_MS), ...(lifetime ? [lifetime] : [])])
   const url = new URL(path, link.gatewayUrl)
@@ -29,7 +29,7 @@ async function callAccount(link: MachineAccountLink, path: string, init: { metho
   const request: RequestInit = init.method === "POST"
     ? { method: "POST", headers: { authorization, "content-type": "application/json" }, body: init.body, signal: within }
     : { method: "GET", headers: { authorization, [DEVICE_OPERATIONS_HEADER]: "1" }, signal: within }
-  const response = await untilStopped(fetch(url, request), within)
+  const response = await untilStopped(fetching(url, request), within)
   return { status: response.status, text: await untilStopped(response.text(), within) }
 }
 
@@ -38,7 +38,7 @@ async function callAccount(link: MachineAccountLink, path: string, init: { metho
  * and each operation relayed by the account, its refusals said as the device link's own would be, so the calling
  * Thread reads the same words wherever it runs.
  */
-export function machineDeviceReach(link: () => MachineAccountLink | null, runner = new MachineRunner(link)): Pick<RemoteControlDeps, "devices" | "call" | "authorize"> {
+export function machineDeviceReach(link: () => MachineAccountLink | null, runner = new MachineRunner(link), fetching: typeof fetch = fetch): Pick<RemoteControlDeps, "devices" | "call" | "authorize" | "cloudToolThread"> {
   const linked = () => {
     const now = link()
     if (!now) throw new Error("This machine isn't linked to Mako's cloud yet: try again in a moment.")
@@ -46,9 +46,10 @@ export function machineDeviceReach(link: () => MachineAccountLink | null, runner
   }
   return {
     // Each call signed by this machine's runner, under the grant the device gave its Thread (`MachineRunner`).
-    authorize: async (_conversationId, device, caller, command) => runner.authorize(device.id, { action: String(command.action), digest: await remoteCallDigest(caller, command) }),
+    cloudToolThread: () => runner.toolThread(),
+    authorize: async (_conversationId, device, caller, command, tool) => runner.authorize(device.id, { action: String(command.action), digest: await remoteCallDigest(caller, command), tool }),
     devices: async () => {
-      const called = await callAccount(linked(), machineDevicesPath(linked().machine), { method: "GET" }, new AbortController().signal)
+      const called = await callAccount(linked(), machineDevicesPath(linked().machine), { method: "GET" }, new AbortController().signal, fetching)
       if (called.status === 404) throw new Error(OLDER_CLOUD)
       if (called.status !== 200) throw new Error(`Mako's cloud answered ${called.status} for your devices.`)
       const answer = MachineDevicesAnswerSchema.parse(JSON.parse(called.text))
@@ -74,7 +75,7 @@ export function machineDeviceReach(link: () => MachineAccountLink | null, runner
       if (!deviceControlFits(body)) throw new Error("That operation is too large to send in one call: send a file or folder with pull or push.")
       let called: { status: number; text: string }
       try {
-        called = await callAccount(linked(), machineDeviceControlPath(linked().machine), { method: "POST", body }, signal)
+        called = await callAccount(linked(), machineDeviceControlPath(linked().machine), { method: "POST", body }, signal, fetching)
       } catch (error) {
         if (signal.aborted) throw error
         throw new RuntimeDisconnectedError(true, undefined, `Mako's cloud didn't answer (${errorMessage({ error })}).`)
@@ -109,7 +110,8 @@ export async function reconcileDeviceCalls(link: MachineAccountLink, thread: str
   const caller = { thread, label: "Recover device operations", tier: "ask" } as const
   const signal = AbortSignal.timeout(8_000)
   return Promise.all(operations.map(async (receipt): Promise<DeviceReceipt> => {
-    if (receipt.state !== "unknown") return receipt
+    // A replacement lacks both the reviewed runner and the original tool inputs. Never probe or repeat that effect.
+    if (receipt.state !== "unknown" || receipt.action === "mcp-call") return receipt
     const device = { id: receipt.device, name: receipt.device }
     const command = { action: "device-receipt", effect: receipt.action, id: receipt.id }
     try {

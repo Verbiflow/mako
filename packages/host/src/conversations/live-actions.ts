@@ -477,13 +477,13 @@ export class LiveActions {
     if (result.kind === "accepted" && input.kind !== "compact" && !restarted) {
       // A delayed acknowledgement cannot retire questions that arrived after
       // this input was sent. A question answer is not an ordinary follow-up.
-      resident.snapshot = { ...resident.snapshot,
+      const id = input.kind === "steer-queued" ? input.queuedRequestId : input.id
+      const steered = resident.snapshot.requests.find((request) => request.id === id)
+      if (!steered?.preserveQuestions) resident.snapshot = { ...resident.snapshot,
         control: retireQuestionsForInput(this.host.control(resident), input.id, control.questions ?? []),
       }
       if (input.kind === "steer" || input.kind === "steer-queued") {
-        const id = input.kind === "steer-queued" ? input.queuedRequestId : input.id
-        const steered = resident.snapshot.requests.find((request) => request.id === id)
-        this.host.dependencies.agents?.()?.inputDelivered?.(resident.snapshot.session.id, { id, text: input.text, ...steered?.actor && { actor: steered.actor } }, "steer")
+        this.host.dependencies.agents?.()?.inputDelivered?.(resident.snapshot.session.id, { id, text: input.text, ...steered?.actor && { actor: steered.actor }, ...steered?.preserveQuestions && { preserveQuestions: true } }, "steer")
         this.host.dependencies.steered?.(resident.snapshot.session.id, { ...steered?.actor && { actor: steered.actor } })
       }
       resident.updates.push({

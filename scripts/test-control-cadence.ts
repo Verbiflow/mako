@@ -144,6 +144,16 @@ function theRule() {
   assert.deepEqual(standingLines(first.said, at, { control: CONTROL, environment: ENVIRONMENT }).lines, [], "nothing changed, nothing said")
   assert.deepEqual(standingLines(first.said, at, { control: CONTROL, environment: "Moved." }).lines, [CHANGED_LINE, "Moved."], "a changed line goes alone")
   assert.deepEqual(standingLines(first.said, at, { control: CONTROL, environment: ENVIRONMENT, media: MEDIA }).lines, [CHANGED_LINE, MEDIA], "a new line goes alone")
+  const base = { control: CONTROL, environment: ENVIRONMENT, policy: "Retain every rule." }
+  const listed = standingLines(undefined, at, { ...base, skills: "Extra skills" })
+  assert.deepEqual(listed.lines, [base.policy, "Extra skills", CONTROL, ENVIRONMENT])
+  const cleared = standingLines(listed.said, at, { ...base, control: "New socket" })
+  assert.deepEqual(cleared.lines.slice(0, 2), [CHANGED_LINE, "New socket"])
+  assert.match(cleared.lines[2]!, /earlier list of additional skills no longer applies/)
+  assert.equal(cleared.lines.length, 3)
+  assert.deepEqual(standingLines(cleared.said, at, { ...base, control: "New socket" }).lines, [])
+  assert.deepEqual(standingLines(cleared.said, at, { ...base, control: "New socket", skills: "Extra skills" }).lines, [CHANGED_LINE, "Extra skills"])
+  assert.deepEqual(standingLines(listed.said, at, { control: CONTROL }).lines, [REPLACED_LINE, CONTROL])
   assert.deepEqual(standingLines(first.said, at, { control: CONTROL }).lines, [REPLACED_LINE, CONTROL], "a line gone sends the rest whole, replacing what was said")
 
   // Which record a prompt reads (`heardBy`): the process's own, else the journal's for the same native session.
@@ -164,7 +174,7 @@ function theRule() {
 
 async function throughTheConversation() {
   const host = cadenceHost()
-  const full = [CONTROL, ENVIRONMENT, MEDIA]
+  const full = [MEDIA, CONTROL, ENVIRONMENT]
   try {
     await host.start()
     assert.equal(await host.send("First"), noted(full, "First"), "the first prompt carries the whole note")
@@ -187,7 +197,7 @@ async function throughTheConversation() {
     assert.equal(await host.send("Fifth"), noted(["Moved to its own worktree."], "Fifth"), "a notice goes when it happens")
     assert.equal(await host.send("Sixth"), "Sixth", "and once")
 
-    const now = [CONTROL, host.standing.environment, MEDIA]
+    const now = [MEDIA, CONTROL, host.standing.environment]
     host.observe({ type: "live-update", id: host.id, update: { kind: "event", label: CONTEXT_COMPACTED } })
     assert.equal(await host.send("After compacting"), noted(now, "After compacting"), "after a compaction the whole note again")
     assert.equal(await host.send("Then"), "Then")
@@ -216,7 +226,7 @@ async function throughTheConversation() {
 
 async function afterARelaunch() {
   const host = cadenceHost({ idleMs: 15 })
-  const full = [CONTROL, ENVIRONMENT, MEDIA]
+  const full = [MEDIA, CONTROL, ENVIRONMENT]
   const relaunch = async (text: string) => {
     await waitFor(host.hibernated, "the idle provider never hibernated")
     const starts = host.starts()
@@ -235,7 +245,7 @@ async function afterARelaunch() {
 
     host.standing.environment = "This Thread's own values: ports 21160-21169."
     assert.equal(await relaunch("Changed"), noted([CHANGED_LINE, host.standing.environment], "Changed"), "a line that changed goes as a delta in a new process")
-    const now = [CONTROL, host.standing.environment, MEDIA]
+    const now = [MEDIA, CONTROL, host.standing.environment]
 
     host.observe({ type: "live-update", id: host.id, update: { kind: "event", label: CONTEXT_COMPACTED } })
     assert.equal(await relaunch("After compacting"), noted(now, "After compacting"), "a compaction before the new process sends it whole")
@@ -262,7 +272,7 @@ async function awaitedNotice() {
     await entered.promise
     assert.deepEqual(host.sent(), [], "the provider is not called while a notice's receipt is pending")
     release.resolve()
-    assert.equal(await sent, noted([CONTROL, ENVIRONMENT, MEDIA, "Returned with a conflict."], "After return"))
+    assert.equal(await sent, noted([MEDIA, CONTROL, ENVIRONMENT, "Returned with a conflict."], "After return"))
     assert.equal(await host.send("Next"), "Next", "the acknowledged notice goes once")
   } finally { release.resolve(); await host.cleanup() }
 
@@ -271,7 +281,7 @@ async function awaitedNotice() {
   try {
     await failing.start()
     failing.notices.push("Returned with a conflict.")
-    assert.equal(await failing.send("Receipt failed"), noted([CONTROL, ENVIRONMENT, MEDIA], "Receipt failed"), "a failed acknowledgement must not cost the person their message")
+    assert.equal(await failing.send("Receipt failed"), noted([MEDIA, CONTROL, ENVIRONMENT], "Receipt failed"), "a failed acknowledgement must not cost the person their message")
     fail = false
     assert.equal(await failing.send("Retry"), noted(["Returned with a conflict."], "Retry"))
     assert.equal(await failing.send("Then"), "Then", "the retained notice goes once after the write succeeds")

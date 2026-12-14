@@ -1,6 +1,7 @@
 import { shellCommand } from "../base/shell-command.js"
 import type { WatchBackend, WatchListener } from "./watch-backend.js"
 import { hostCommand, hostSpawn, hostProbe } from "../base/host-command.js"
+import { scrubRun } from "../base/diagnostic-output.js"
 import { hostStopping } from "../base/host-stopping.js"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { setTimeout as wait } from "node:timers/promises"
@@ -534,7 +535,7 @@ export class ThreadProcesses {
   /** Everything a run, or one of its steps, wrote, stdout and stderr together, and the log it's in. */
   async output(app: AppKey, key: string, step?: string): Promise<{ text: string; log: string }> {
     const log = this.logFile(app, key, step)
-    const text = await readTail(log, LOG_LIMIT_BYTES).catch(() => undefined)
+    const text = await readTail(log, LOG_LIMIT_BYTES, true).catch(() => undefined)
     if (text === undefined) throw new Error(`Nothing has run as ${step ? `the step ${step} of ` : ""}${key} in this app yet.`)
     return { text, log }
   }
@@ -542,9 +543,9 @@ export class ThreadProcesses {
   /** The last `lines` lines a run, or one of its steps, wrote, stdout and stderr together. */
   async logs(app: AppKey, key: string, lines: number, step?: string): Promise<string> {
     const path = this.logFile(app, key, step)
-    const text = await readTail(path, Math.max(64 * 1024, lines * 400)).catch(() => undefined)
+    const text = await readTail(path, Math.max(64 * 1024, lines * 400), true).catch(() => undefined)
     if (text === undefined) throw new Error(`Nothing has run as ${step ? `the step ${step} of ` : ""}${key} in this app yet.`)
-    return text.split("\n").slice(-lines - 1).join("\n")
+    return scrubRun(text).split("\n").slice(-lines - 1).join("\n")
   }
 
   /**
@@ -1664,13 +1665,19 @@ async function trimLog(path: string): Promise<void> {
   await truncate(path, 0)
 }
 
-async function readTail(path: string, bytes: number): Promise<string> {
+async function readTail(path: string, bytes: number, wholeLines = false): Promise<string> {
   const file = await open(path, "r")
   try {
     const { size } = await file.stat()
     const length = Math.min(size, bytes)
     const buffer = Buffer.alloc(length)
     await file.read(buffer, 0, length, size - length)
+    // A byte cut could expose a credential suffix without its name. Include a giant line from its start or omit it.
+    if (wholeLines && size > length) {
+      const newline = buffer.indexOf(10)
+      if ((newline < 0 || newline === length - 1) && bytes < LOG_LIMIT_BYTES) return readTail(path, LOG_LIMIT_BYTES, true)
+      return newline < 0 ? "[partial line omitted]" : buffer.toString("utf8", newline + 1)
+    }
     return buffer.toString("utf8")
   } finally {
     await file.close()

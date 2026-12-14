@@ -9,8 +9,9 @@ import { useWorkspaceTransition } from "@/state/workspace-transition"
 import { CommitBox } from "@/components/inspector/commit-box"
 import { Annotation, GutterAdd, ReviewBar } from "@/components/inspector/review"
 import { PickedDiffLines } from "@/components/inspector/diff-line-pick"
-import { fileDiffOf } from "@/lib/git-file-diff"
+import { draftRevision, fileDiffOf } from "@/lib/git-file-diff"
 import { isPickEnd, pickEnd, workspacePath } from "@/lib/line-comments"
+import { matchingDrafts } from "@/state/review-drafts"
 import { review, useReview } from "@/state/review"
 import { PullRequestCard } from "@/components/inspector/pull-request"
 import { WorktreeReview } from "@/components/inspector/worktree-review"
@@ -26,7 +27,7 @@ import { ChangeList } from "@/components/inspector/change-list"
 import { FoldedTests } from "@/components/inspector/folded-tests"
 import { ReviewStream } from "@/components/inspector/review-stream"
 import { requestedTurn, useReviewScope } from "@/state/review-scope"
-import { useCommentOwner } from "@/components/inspector/comment-target"
+import { useCommentOwner, useDraftView } from "@/components/inspector/comment-target"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
 import { buildFileTree, type TreeRow } from "@/lib/file-tree"
@@ -192,7 +193,8 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   const diffStyle = usePrefs((prefs) => prefs.diffStyle)
   const wrapDiff = usePrefs((prefs) => prefs.wrapDiff)
   const selected = git?.root ? selectedDiffs[git.root] : undefined
-  const [diff, setDiff] = useState<GitDiff>()
+  const [read, setRead] = useState<{ status: typeof git; diff: GitDiff }>()
+  const diff = read?.status === git ? read?.diff : undefined
 
   const filesView = usePrefs((prefs) => prefs.filesView)
   // Test files folded out of the list when the person keeps them so: the header still counts and stages every file.
@@ -217,15 +219,15 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
     void gitActions
       .diff(path)
       .then((next) => {
-        if (!cancelled) setDiff(next)
+        if (!cancelled) setRead({ status: git, diff: next })
       })
       .catch(() => {
-        if (!cancelled) setDiff({ path, binary: false, oldFile: null, newFile: null })
+        if (!cancelled) setRead({ status: git, diff: { path, binary: false, oldFile: null, newFile: null } })
       })
     return () => {
       cancelled = true
     }
-  }, [path])
+  }, [git, path])
 
   // Commits open on the center stage, over the chat — the inspector's pane
   // is a few hundred pixels wide, fine for glancing at the working tree and
@@ -288,20 +290,23 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   )
 
   const allComments = useReview((state) => state.comments)
-  const draft = useReview((state) => state.draft)
+  const drafts = useReview((state) => state.drafts)
   const owner = useCommentOwner(workspace)
-  // Lines picked in the open diff, until they are added or let go.
-  const [picked, setPicked] = useState<{ path: string; range: SelectedLineRange } | null>(null)
-  const pickedRange = picked && picked.path === path ? picked.range : null
-  const pathRef = useRef(path)
-  useEffect(() => {
-    pathRef.current = path
-  }, [path])
+  const view = useDraftView(owner, workspace, git?.head)
+  const pick = useReview((state) => state.picks.get(view))
+  const commentsHere = allComments.some((comment) => comment.workspace === workspace && comment.path === path)
+  const needsDiff = pick?.id === path || commentsHere || drafts.some((draft) => draft.view === view && draft.anchor.path === path)
+  const pickedDiff = useMemo(() => needsDiff && ready ? fileDiffOf(diff) : null, [needsDiff, ready, diff])
+  const revision = pickedDiff && draftRevision(pickedDiff)
+  const pickedRange = pick && pick.id === path && pick.revision === revision ? pick.range : null
+  const editing = useMemo(() => path && revision ? { view, revision, drafts: matchingDrafts(drafts, view, path, revision) } : undefined, [drafts, view, path, revision])
   const onLineSelectionEnd = useCallback((range: SelectedLineRange | null) => {
-    const current = pathRef.current
-    setPicked(range && current ? { path: current, range } : null)
-  }, [])
-  const pickedDiff = useMemo(() => (pickedRange && diff && diff.path === path ? fileDiffOf(diff) : null), [diff, path, pickedRange])
+    if (!range) review.pick(view, null)
+    else if (ready && path) {
+      const parsed = fileDiffOf(diff)
+      if (parsed) review.pick(view, { id: path, range, revision: draftRevision(parsed) })
+    }
+  }, [diff, path, ready, view])
   const comments = useMemo(
     () =>
       allComments.filter(
@@ -328,18 +333,13 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
       list.push({ lineNumber: line, side })
     }
     for (const comment of comments) add(comment.line, comment.side)
-    if (
-      draft &&
-      draft.workspace === workspace &&
-      draft.path === path
-    )
-      add(draft.line, draft.side)
+    for (const { anchor } of editing?.drafts ?? []) add(anchor.line, anchor.side)
     if (pickedRange) {
       const end = pickEnd(pickedRange)
       add(end.lineNumber, end.side)
     }
     return list
-  }, [comments, draft, path, pickedRange, workspace])
+  }, [comments, editing, pickedRange])
 
   const toggleDir = useCallback((key: string) => {
     // Read through the store rather than the hook value so the callback stays
@@ -526,18 +526,18 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
                 lineAnnotations={annotations}
                 renderAnnotation={(annotation) => (
                   <Annotation
-                    workspace={workspace}
-                    path={path ?? ""}
+                    editing={editing}
                     line={annotation.lineNumber}
                     side={annotation.side}
                     comments={comments}
                     selection={pickedRange && path && isPickEnd(pickedRange, annotation) ? (
                       <PickedDiffLines
+                        draft={pick?.field}
                         path={workspacePath(`${workspace}/${path}`, store.get().meta?.cwd)}
                         base="HEAD"
                         diff={pickedDiff}
                         range={pickedRange}
-                        onDone={() => setPicked(null)}
+                        onDone={() => review.pick(view, null)}
                       />
                     ) : undefined}
                   />
@@ -547,7 +547,9 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
                     onClick={() => {
                       const hovered = getHoveredLine()
                       if (!hovered || !path) return
-                      setPicked(null)
+                      review.pick(view, null)
+                      const parsed = fileDiffOf(diff)
+                      if (!parsed) return
                       review.start({
                         owner,
                         workspace,
@@ -556,7 +558,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
                         side: hovered.side,
                         code: lineAt(diff, hovered.lineNumber, hovered.side),
                         base: "HEAD",
-                      })
+                      }, view, draftRevision(parsed))
                     }}
                   />
                 )}

@@ -138,7 +138,7 @@ async function cloudMachine(reach: Reach = {}, gatewayOptions: FakeGatewayOption
         return JSON.stringify({ path: String(args[1] ?? args[0]), size: 4, binary: true, truncated: false, media: "image", mimeType: "image/png", previewUrl: MACHINE_SIGNED, thumbnailUrl: `${MACHINE_SIGNED}?rendition=thumbnail` })
       if (channel === "mako:live-start") {
         const [harness, cwd, options] = z.tuple([z.string(), z.string(), z.object({ conversationId: z.string(), session: z.string().optional() }).loose()]).parse(args)
-        return JSON.stringify({ session: { id: options.conversationId, harness, cwd, status: "running" }, revision: 1, createdAt: 1, requests: [], ...options.session && { sessionId: options.session } })
+        return JSON.stringify({ session: { id: options.conversationId, harness, cwd, status: "running", connection: "connected", modes: [], currentMode: null, configOptions: [] }, revision: 1, createdAt: 1, blocks: [], base: null, permissions: [], requests: [], ...options.session && { sessionId: options.session } })
       }
       // The machine's store takes a `+` tab's Session under the device's ID, and puts a fork in one of its own.
       if (channel === "mako:thread-create-session") return JSON.stringify({ thread: args[1], session: args[2] })
@@ -749,15 +749,198 @@ test("a Thread made ahead and left alone isn't taken up; after three in a row go
 })
 
 /** Each operation this Mac sent its cloud Thread, by name, and whether it was made ahead of a person's message. */
-function recordOperations(machine: Awaited<ReturnType<typeof cloudMachine>>) {
+function recordOperations(machine: Awaited<ReturnType<typeof cloudMachine>>, hold?: (op: string) => Promise<void> | undefined) {
   const sent: Array<{ op: string; ahead: boolean }> = []
   const session = machine.account.session
   machine.account.session = () => {
     const opened = session()
-    return { ...opened, call: (operation) => (sent.push({ op: operation.op, ahead: operation.ahead === true }), opened.call(operation)) }
+    return { ...opened, call: async (operation) => {
+      sent.push({ op: operation.op, ahead: operation.ahead === true })
+      const reply = await opened.call(operation)
+      if (operation.ahead && hold) await hold(operation.op)
+      return reply
+    } }
   }
   return sent
 }
+
+test("the desktop composer hands one draft to the cloud through Send", async (t) => {
+  const { chooseRunPlace } = await import("@/state/place-choice")
+  const { noteComposing } = await import("@/state/prewarm")
+  const { startNewThread } = await import("@/state/new-thread-start")
+  const { acpStore } = await import("@/state/acp")
+  const { store } = await import("@/state/session")
+  const { threadsStore } = await import("@/state/thread-store")
+  const { fixtureHarnesses } = await import("@/dev/harness-fixtures")
+  const { admitProfile } = await import("@/state/providers")
+  const { setPendingPlan } = await import("@/state/plan-choice")
+  const { accessChoicesStore } = await import("@/state/access-choices")
+  const { chooseStartAccount } = await import("@/state/start-account")
+  const { putSessionDraft, leaveSessionDraft } = await import("@/state/thread-groups")
+  const { pendingMessages } = await import("@/state/message-outbox")
+  const { createMakoBridge } = await import("@mako/host/contracts/renderer-bridge")
+  const { hostCallSchema } = await import("@mako/host/contracts/host-call-inputs")
+  const saved = new Map<string, string>()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    get length() { return saved.size },
+    key: (i: number) => [...saved.keys()][i] ?? null,
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+    removeItem: (key: string) => saved.delete(key),
+  } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous)
+    else Reflect.deleteProperty(globalThis, "localStorage")
+  })
+
+  const harness = fixtureHarnesses.find(row => row.cloud?.kind !== "unavailable")!.provider
+  threadsStore.set({ composerHarness: harness, descriptors: fixtureHarnesses })
+  const warm = ["boot ahead", "live-start ahead", "live-start"]
+  const changed = ["boot ahead", "live-start ahead", "live-close ahead", "live-start"]
+  const cases = {
+    cold: ["boot", "live-start"], prepared: warm, next: warm, creating: ["boot", "live-start"],
+    booting: ["boot ahead", "live-start"], starting: warm, changed, model: changed, plan: warm, account: changed,
+    pinned: ["boot", "live-start"], launchMode: ["boot", "live-start"], abandoned: ["boot ahead", "live-start ahead"], failed: ["boot ahead", "boot", "live-start"],
+  }
+  for (const [which, expected] of Object.entries(cases)) {
+    // Two different drafts started within the same half minute in one folder.
+    const cwd = "/Users/someone/" + (which === "next" ? "prepared" : which)
+    // SAFETY: only the workspace folder is read for a new draft.
+    store.set({ meta: { cwd } as NonNullable<ReturnType<typeof store.get>["meta"]> })
+    acpStore.set({ activeKey: null, conversations: {} })
+    accessChoicesStore.set({ modes: { [harness]: "default" } })
+    const pick = (model: string) => admitProfile({ id: harness, label: harness, available: true, transport: "acp",
+      models: [{ id: model, label: model, options: [] }], settings: { model } }, cwd)
+    pick("one")
+    const machine = await cloudMachine()
+    const resume = Promise.withResolvers<void>()
+    const held = which === "booting" ? "host.boot" : which === "starting" ? "host.live-start" : undefined
+    const sent = recordOperations(machine, op => op === held ? resume.promise : undefined)
+    // Hold exactly one reply until the host has taken the Thread, independent of runner speed.
+    const create = machine.account.createThread
+    machine.account.createThread = async (...args) => {
+      const made = await create(...args)
+      if (which === "creating") await resume.promise
+      return made
+    }
+    const { router } = conversations(machine.account, join(scratch, "composer", which, "conversations.json"))
+    let prepares = 0
+    const mako = createMakoBridge({
+      invoke: async (channel, ...args) => {
+        if (channel === "mako:harness-descriptors") return JSON.parse(JSON.stringify(fixtureHarnesses))
+        if (channel !== "mako:cloud-prepare" && channel !== "mako:live-start") throw new Error("Unexpected call " + channel)
+        if (channel === "mako:cloud-prepare") prepares++
+        const result = await router.route(channel, hostCallSchema(channel).parse(args))
+        assert.ok(result.handled)
+        return JSON.parse(JSON.stringify(decodeRuntimeValue(result.value)))
+      },
+      onEvent: () => () => {}, onTerminalEvent: () => () => {},
+      pathForFile: () => null, resolveFileUrl: url => url,
+    })
+    Object.assign(globalThis, { window: Object.assign(new EventTarget(), { mako }) })
+    chooseRunPlace("cloud")
+    putSessionDraft({ id: randomUUID(), thread: randomUUID(), cwd, title: "Existing" }, true)
+    noteComposing("A new tab in an existing Thread", 10)
+    leaveSessionDraft()
+    noteComposing("short", 100)
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(prepares, 0, "selection, a tab, and a stray key make nothing")
+    if (which === "pinned") chooseStartAccount(harness, { name: "work", label: "Work" })
+    if (which === "launchMode") setPendingPlan({ kind: "new", cwd, harness }, { kind: "mode", mode: "plan" })
+    if (which === "plan") setPendingPlan({ kind: "new", cwd, harness }, { kind: "setting", option: "plan" })
+    const text = "Find the cause"
+    if (which !== "cold") {
+      if (which === "failed") machine.folder.unmade = "unavailable"
+      noteComposing(text, 500)
+      noteComposing(text + "!", 600)
+      await until("the composer asked for " + which, () => machine.asked.length > 0)
+      if (which === "booting" || which === "failed") await until("boot", () => machine.calls.length === 1)
+      else if (expected.includes("live-start ahead")) await until("empty start", () => machine.calls.length === 2)
+      assert.equal(prepares, 1)
+      assert.ok(!JSON.stringify(machine.calls).includes(text))
+      assert.equal(machine.asked.length, 1)
+      if (which === "failed") delete machine.folder.unmade
+    }
+    if (which === "model") pick("two")
+    if (which === "changed") accessChoicesStore.set({ modes: { [harness]: "other" } })
+    if (which === "account") chooseStartAccount(harness, { name: "work", label: "Work" })
+    if (which !== "abandoned") {
+      const sending = startNewThread(harness, cwd, text, [])
+      if (held || which === "creating") await until("Send took the Thread", () => !router.preparedMachine(REPOSITORY))
+      resume.resolve()
+      assert.equal(await sending, true, which)
+      assert.equal(pendingMessages().length, 0)
+      assert.equal(machine.created.length, 1)
+      const starts = machine.calls.filter(call => call.channel === "mako:live-start").map(call => hostCallSchema("mako:live-start").parse(call.args)[2])
+      assert.deepEqual(starts.flatMap(start => start.initialRequest ? [start.initialRequest.text] : []), [text])
+      const start = starts.at(-1)!
+      assert.equal(start.conversationId, acpStore.get().activeKey)
+      if (which === "account" || which === "pinned") assert.equal(start.account, "work")
+      if (which === "launchMode") assert.equal(start.launchModeId, "default")
+      if (which === "plan") assert.equal(start.tuning?.options?.plan, true)
+      if (which === "changed") assert.equal(start.modeId, "other")
+      if (which === "model") assert.equal(start.tuning?.model, "two")
+      if (starts.length === 2) assert.equal(start.conversationId === starts[0]!.conversationId, expected === warm, which)
+    }
+    const operations = sent.map(call => call.op.slice(5) + (call.ahead ? " ahead" : ""))
+    assert.deepEqual(operations, expected, which)
+    t.diagnostic(which + " · " + operations.join(" → "))
+  }
+})
+
+test("Send overtakes a slow folder check without leaving a second machine, and a new sign-in takes nothing from the old one", async () => {
+  const machine = await cloudMachine()
+  let first = true
+  const slow = Promise.withResolvers<void>()
+  const checking = Promise.withResolvers<void>()
+  const { router } = conversations(machine.account, join(scratch, "overtaken", "conversations.json"), undefined, undefined, undefined, {
+    carried: async () => {
+      if (!first) return
+      first = false
+      checking.resolve()
+      await slow.promise
+    },
+  })
+  const start = () => router.route("mako:live-start", ["claude", "/Users/me/project", { conversationId: randomUUID(), cloud: {} }])
+  const late = prepare(router)
+  await checking.promise
+  await start()
+  slow.resolve()
+  assert.equal(await late, "none")
+  assert.deepEqual(machine.asked.map(ask => ask.prepare), [false])
+
+  assert.equal(await prepare(router), "ready")
+  machine.account.id = async () => "another"
+  await start()
+  assert.deepEqual(machine.asked.map(ask => ask.prepare), [false, true, false])
+})
+
+test("typing while a refresh is in flight shares it, and Send needs only the original creation", async () => {
+  const machine = await cloudMachine()
+  const { router } = conversations(machine.account, join(scratch, "refresh", "conversations.json"))
+  assert.equal(await prepare(router), "ready")
+  const refresh = Promise.withResolvers<{ ready: boolean }>()
+  let asks = 0
+  machine.account.createThread = () => {
+    asks++
+    return refresh.promise
+  }
+  const first = prepare(router, 30_000)
+  await until("refresh asked", () => asks === 1)
+  const second = prepare(router, 60_000)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  const sending = router.route("mako:live-start", ["claude", "/Users/me/project", { conversationId: randomUUID(), cloud: {} }])
+  try {
+    await until("Send reached the machine before the refresh", () => machine.calls.some(call => call.channel === "mako:live-start"))
+    assert.equal(asks, 1)
+  } finally {
+    refresh.resolve({ ready: true })
+  }
+  assert.ok((await sending).handled)
+  assert.deepEqual(await Promise.all([first, second]), ["none", "none"])
+})
 
 test("once its machine is ready, the composer's harness is started ahead with no message; the send brings the message to it, and the window takes it up", async () => {
   const machine = await cloudMachine()

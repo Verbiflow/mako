@@ -1,3 +1,4 @@
+import type { DraftField } from "@/state/review-drafts"
 import { useMemo } from "react"
 import type { FileDiffMetadata } from "@pierre/diffs"
 import { LineCommentField } from "@/components/inspector/line-comment"
@@ -13,7 +14,8 @@ import { useCommentTarget } from "@/components/inspector/comment-target"
  */
 
 /** The field for a picked range of a diff; adding puts one chip per side into the message. */
-export function PickedDiffLines({ path, base, diff, range, onDone }: {
+export function PickedDiffLines({ draft, path, base, diff, range, onDone }: {
+  draft?: DraftField
   /** Workspace-relative, as the chip names it. */
   path: string
   base?: string
@@ -33,6 +35,7 @@ export function PickedDiffLines({ path, base, diff, range, onDone }: {
   if (!diff || !label) return null
   return (
     <LineCommentField
+      draft={draft}
       label={label}
       focus
       onClose={onDone}

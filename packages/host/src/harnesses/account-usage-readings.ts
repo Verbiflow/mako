@@ -185,17 +185,21 @@ export class AccountUsageReadings {
   }
 
   /**
-   * Spend one reset credit. Whatever the answer, or none, the reading taken
-   * before is no longer trusted: a lost reply may still have spent it.
+   * Spend one reset credit (`credit`, a reading's option, or the provider's next). Whatever the answer, or none, the
+   * reading taken before is no longer trusted, since a lost reply may still have spent it: the account is read again,
+   * and every window hears it.
    */
-  async useResetCredit(harness: AccountProvider, name: string, attempt: string): Promise<ResetCreditOutcome> {
+  async useResetCredit(harness: AccountProvider, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
     const capability = this.capabilities.get(harness)
     if (!capability?.useResetCredit || isApiKeyAccount(name))
       throw new Error(`${capability?.label ?? harness} has no reset credits to use`)
     try {
-      return await capability.useResetCredit(name, attempt)
+      return await capability.useResetCredit(name, attempt, credit)
     } finally {
       this.forget(harness, name)
+      void this.read(harness, name).then((usage) => {
+        for (const listener of this.listeners) listener(harness, name, usage)
+      })
     }
   }
 

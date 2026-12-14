@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
-import { DIGEST_HEADINGS, needsSplit, parsePlan, PLAN_NEEDS_HEADING, type DigestItem } from "@mako/host/contracts/apexes"
+import { DIGEST_HEADINGS, digestAskKey, needsSplit, parsePlan, PLAN_NEEDS_HEADING, type DigestItem } from "@mako/host/contracts/apexes"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { finsWord } from "@mako/host/contracts/agents"
@@ -14,7 +14,7 @@ import { useWebClient } from "./client"
 import { FinTypedAnswer } from "@/components/composer/fin-typed-answer"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
-import { childStateOf, openAsk } from "@mako/host/contracts/children"
+import { personQuestions } from "@mako/host/contracts/children"
 import { checkWebAnswer, checkWebPlan, markWebSeen, useWebApex, useWebDigest, useWebLastKnown, useWebPlan } from "./apexes"
 import type { WebSession, WebThread } from "./threads"
 import { ownerOf } from "./threads"
@@ -49,6 +49,7 @@ export function PhoneApexDigest({ thread, session, onOpenFin }: { thread: WebThr
   // Its Mac off, the line also counts its Fins as last listed: a laptop's pane has no Fin count in its bar to say it.
   // Needs you counts Fins, as the Shiver card under it does; the plan's lines for the person are counted apart.
   const { fins: finNeeds, list } = needsSplit(digest.needs)
+  const finCount = new Set(finNeeds.map((item) => item.fin?.thread)).size
   const rest = [list.length ? `${list.length} ${PLAN_NEEDS_HEADING.toLowerCase()}` : undefined, digest.new.length ? `${digest.new.length} new` : undefined, digest.progress.length ? `${digest.progress.length} in progress` : undefined, lastKnown && fins.length ? finsWord(fins.length) : undefined].filter(Boolean).join(" · ")
   const check = (item: DigestItem) => {
     if (!deviceId || !plan) return
@@ -64,15 +65,15 @@ export function PhoneApexDigest({ thread, session, onOpenFin }: { thread: WebThr
           {apex.purpose ? <span className="text-muted-foreground">{apex.purpose}</span> : <span className="text-muted-foreground">{apex.name}</span>}
         </span>
         <span className="shrink-0 text-label tabular">
-          {finNeeds.length ? <span className="font-medium text-attention">{finNeeds.length} need{finNeeds.length === 1 ? "s" : ""} you</span> : null}
-          {finNeeds.length && rest ? <span className="text-faint"> · </span> : null}
+          {finCount ? <span className="font-medium text-attention">{finCount} need{finCount === 1 ? "s" : ""} you</span> : null}
+          {finCount && rest ? <span className="text-faint"> · </span> : null}
           {rest ? <span className="text-faint">{rest}</span> : digest.needs.length ? null : <span className="text-faint">Nothing needs you</span>}
         </span>
         <ChevronRightIcon className={cn("size-3.5 shrink-0 text-faint transition-transform duration-150", shown && "rotate-90")} />
       </button>
       <Collapse open={shown}>
         <div className="flex max-h-[45dvh] flex-col overflow-y-auto overscroll-contain pb-2">
-          <Part heading={DIGEST_HEADINGS.needs} items={finNeeds} shown={5} attention render={(item) => {
+          <Part heading={DIGEST_HEADINGS.needs} items={finNeeds} count={finCount} shown={5} attention render={(item) => {
             const agent = fin(item)
             if (agent && lastKnown) return <FinLine key={item.key} item={item} onOpen={() => onOpenFin(agent)} needs />
             return agent ? <FinAskLine key={item.key} item={item} agent={agent} apex={session.row.conversation} apexTitle={apex.name} onOpen={() => onOpenFin(agent)} /> : null
@@ -101,7 +102,7 @@ function locate(plan: string, text: string): { section: string; index: number } 
 }
 
 /** One part of the digest: Needs you open, New and In progress a heading to open, each its first rows then the rest. */
-function Part({ heading, items, render, attention = false, folds = false, shown: first = SHOWN }: { heading: string; items: DigestItem[]; render: (item: DigestItem) => React.ReactNode; attention?: boolean; folds?: boolean; shown?: number }) {
+function Part({ heading, items, count = items.length, render, attention = false, folds = false, shown: first = SHOWN }: { heading: string; items: DigestItem[]; count?: number; render: (item: DigestItem) => React.ReactNode; attention?: boolean; folds?: boolean; shown?: number }) {
   const [all, setAll] = useState(false)
   const [open, setOpen] = useState(!folds)
   // Its last item resolved, the part leaves with it; one resolved among others leaves, and the rest come up (`exit.tsx`).
@@ -111,7 +112,7 @@ function Part({ heading, items, render, attention = false, folds = false, shown:
   return (
     <div ref={exit} data-phone-digest-part={heading}>
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cn("pressable flex h-9 w-full items-center px-4 text-left text-label font-medium", attention ? "text-attention" : "text-muted-foreground")}>
-        {heading} <span className="ml-1.5 font-normal tabular text-faint">{items.length}</span>
+        {heading} <span className="ml-1.5 font-normal tabular text-faint">{count}</span>
         <ChevronRightIcon className={cn("ml-auto size-3.5 text-faint transition-transform duration-150", open && "rotate-90")} />
       </button>
       <Collapse open={open}>
@@ -193,8 +194,10 @@ export function QuestionLine({ item, onAnswer }: { item: DigestItem; onAnswer?: 
 
 /** A Fin's ask of the person, answered in the row as its card answers it: its options, or the person's own words. */
 function FinAskLine({ item, agent, apex, apexTitle, onOpen }: { item: DigestItem; agent: NativeAgent; apex: string; apexTitle: string; onOpen: () => void }) {
-  const { sent, send } = useFinAnswer(agent, apex)
-  const ask = openAsk(childStateOf(agent))?.ask
+  const thread = agent.child?.thread
+  const open = thread ? personQuestions(agent).find((question) => digestAskKey(thread, question) === item.key) : undefined
+  const { sent, send } = useFinAnswer(agent, apex, open)
+  const ask = open?.ask
   const exit = useItemExit<HTMLDivElement>(item)
   return (
     <div ref={exit} data-phone-digest-item={item.kind} className="flex flex-col gap-2 px-4 py-2">

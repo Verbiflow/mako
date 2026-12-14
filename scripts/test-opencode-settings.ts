@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { normalizeOpenCodeModels } from "@mako/sessions/model-catalog"
 import { resolveSessionSettings } from "@mako/sessions/settings"
+import { openCodeRequestedModel } from "@mako/host/harnesses/opencode/catalog"
 import { openCodeProfileLoader } from "@mako/host/harnesses/opencode/profile"
 import { createOpenCodeDriver } from "@mako/host/harnesses/opencode/live-driver"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
@@ -14,6 +15,22 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 const nativeStores = new NativeStores(false)
 
 const servers = new OpenCodeServers()
+
+// A project provider can name a model with slashes. The composer already has the full native ID,
+// even when the session's catalog hasn't listed that provider yet.
+const loader = openCodeProfileLoader(servers)
+const project = normalizeOpenCodeModels([{ providerID: "project", id: "family/model" }])
+const choice = resolveSessionSettings({
+  models: project.models,
+  context: "new",
+  phase: "launch",
+  overrides: { model: "project/family/model" },
+}).settings
+assert.deepEqual(choice, { model: "project/family/model" })
+assert.equal(loader.nativeModelIds, true, "a model alone needs no discovery server before the session server")
+for (const models of [project.models, []]) {
+  assert.deepEqual(openCodeRequestedModel({ models }, choice, undefined), { providerID: "project", id: "family/model" })
+}
 
 const variants = { low: {}, medium: {}, high: {} }
 for (const defaultVariant of ["low", "high"]) {
@@ -53,7 +70,7 @@ if (process.argv.includes("--live")) {
   const conversationId = randomUUID()
   try {
     const started = Date.now()
-    const profile = await openCodeProfileLoader(servers).load(env, root)
+    const profile = await loader.load(env, root)
     const discoveryMs = Date.now() - started
     assert.ok(profile.models.length > 0, "a fresh OpenCode home reports its models")
     assert.ok(profile.settings?.model, profile.configurationError)

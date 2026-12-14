@@ -29,7 +29,7 @@ export function controlVideoMedia(loaded: () => ControlPreviews | undefined): Me
       const previews = loaded()
       // Before control has loaded nothing is shown for any conversation, which is what its previews would answer.
       if (!previews) return watcher.end({ kind: "gone", reason: NOTHING_SHOWN })
-      previews.watchVideo(asked.data.conversationId, stream, asked.data.box, watcher)
+      previews.watchVideo(asked.data.conversationId, stream, asked.data.box, watcher, asked.data.sourceId)
     },
     acked: (stream, received) => loaded()?.videoAcked(stream, received),
     unwatched: (stream) => loaded()?.unwatchVideo(stream),

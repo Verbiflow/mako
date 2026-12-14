@@ -9,6 +9,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  rm,
   writeFile,
 } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
@@ -19,6 +20,8 @@ import { auditPackage } from "./audit-package.mjs"
 import { assertPackagedImports } from "./test-packaged-imports.mjs"
 import { assertCursorSdkPatched } from "./patch-cursor-sdk.mjs"
 import { localMacConfig, resolveLocalIdentity, verifyLocalSignature } from "./mac-local-signing.mjs"
+import { releaseSigning } from "./release-signing.mjs"
+import { macReleaseConfig } from "./mac-release-signing.mjs"
 import { pruneReleaseBuilds } from "./lib/prune-release.mjs"
 
 const project = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -29,6 +32,8 @@ assert.ok(
   "Use --dir, --local, --output=<directory>, --defer-runtime-checks, and/or --require-device-key"
 )
 assert.ok(!args.includes("--local") || args.includes("--dir"), "Local signing produces an app directory, not public release archives")
+assert.ok(!args.includes("--local") || !process.env.MAKO_REQUIRE_SIGNING, "Local builds cannot satisfy required release signing")
+const signing = args.includes("--local") ? null : releaseSigning("mac", process.env)
 const localIdentity = args.includes("--local")
   ? await resolveLocalIdentity(process.env.MAKO_LOCAL_SIGNING_IDENTITY)
   : null
@@ -177,7 +182,15 @@ try {
   if (makoCloud) assert.match(makoCloud, /^https:\/\//, "MAKO_CLOUD_URL must be an https origin to bake into a package")
   else if (!args.includes("--dir")) console.warn("::warning::MAKO_CLOUD_URL is unset: this release can't sign in to the Mako cloud or send telemetry")
   const configuration = { ...pkg.build, extraMetadata: { ...pkg.build.extraMetadata, makoBuild, ...(makoCloud && { makoCloud }) } }
-  const buildConfig = localIdentity ? localMacConfig(configuration, localIdentity) : configuration
+  let buildConfig = configuration
+  if (localIdentity) buildConfig = localMacConfig(configuration, localIdentity)
+  else if (signing.kind === "developer-id") buildConfig = macReleaseConfig(configuration, signing.team)
+  else {
+    assert.equal(buildConfig.extraMetadata.makoDistribution, "unsigned")
+    // Actions supplies missing secrets as empty strings. The builder treats an empty link as a file.
+    delete process.env.CSC_LINK
+    process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false"
+  }
   const workspaceFiles = buildConfig.files.flatMap((entry) => {
     const parsed = z.object({ from: z.string(), to: z.string(), filter: z.array(z.string()).optional() }).passthrough().safeParse(entry)
     return parsed.success && parsed.data.from.startsWith("packages/") ? [parsed.data] : []
@@ -259,15 +272,28 @@ try {
       },
     })
   )
-  await build({
-    projectDir: project,
-    targets: Platform.MAC.createTarget(
-      args.includes("--dir") ? ["dir"] : ["dmg", "zip"],
-      Arch.arm64
-    ),
-    publish: "never",
-    config,
-  })
+  const key = join(stage, "AuthKey.p8")
+  if (signing?.kind === "developer-id") {
+    await writeFile(key, process.env.APPLE_API_KEY_P8, { mode: 0o600, flag: "wx" })
+    delete process.env.APPLE_API_KEY_P8
+    process.env.APPLE_API_KEY = key
+  }
+  try {
+    await build({
+      projectDir: project,
+      targets: Platform.MAC.createTarget(
+        args.includes("--dir") ? ["dir"] : ["dmg", "zip"],
+        Arch.arm64
+      ),
+      publish: "never",
+      config,
+    })
+  } finally {
+    if (signing?.kind === "developer-id") {
+      await rm(key)
+      for (const name of ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER"]) delete process.env[name]
+    }
+  }
   const app = join(output, "mac-arm64", `${pkg.build.productName}.app`)
   const archive = join(app, "Contents/Resources/app.asar")
   const metadata = JSON.parse(extractFile(archive, "package.json").toString("utf8"))

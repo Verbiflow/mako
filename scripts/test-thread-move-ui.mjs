@@ -1269,6 +1269,19 @@ async function checkWindow() {
   await until(`window.moveCalls.length === 1`, "the explicit selection reached the host")
   assert.deepEqual(await evaluate("window.moveCalls[0].to.withFins"), ["0a0a0a0a-0000-4000-8000-00000000f1f1"])
 
+  await startThread("")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await leads({ kind: "working" }, { kind: "working" })
+  await recordMoves()
+  await evaluate(`window.mako.threadHarnessCheck = async () => ({kind: "moves", fins: 1, local: [{child: "0a0a0a0a-0000-4000-8000-00000000f1f1", name: "checker"}], cloudFins: { centsPerHour: 4, available: 2 }}), true`)
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-move-fin]') !== null`, "the cloud selection")
+  await click('[data-move-fin]')
+  assert.match(await text('[data-thread-move-offer]'), /2 cloud machines.*0\.08 per hour/)
+  await click('[data-thread-move-offer]')
+  await until(`window.moveCalls.length === 1`, "the selected Fin goes with its parent")
+  assert.deepEqual(await evaluate("window.moveCalls[0].to"), { cloud: true, withFins: ["0a0a0a0a-0000-4000-8000-00000000f1f1"], centsPerHour: 4 })
+
   // 13. The project the Thread's worktree was made from isn't on this Mac: the way back is refused before the cloud is
   // asked, the strip says so and offers the folder it moved to; chosen, the Thread comes back.
   await startThread("&return=project-gone")

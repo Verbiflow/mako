@@ -8,7 +8,7 @@ import {
   controlPreviewRateDescription,
   type ControlPreviewRate,
 } from "@/lib/control-preview-painter"
-import { MonitorIcon, GlobeIcon, Maximize2Icon, SquareDashedMousePointerIcon } from "lucide-react"
+import { MonitorIcon, GlobeIcon, Maximize2Icon, SnowflakeIcon, SquareDashedMousePointerIcon } from "lucide-react"
 import { Blank, IconAction } from "@/components/ui/kit"
 import { Shimmer } from "@/components/ui/shimmer"
 import { cn } from "@/lib/utils"
@@ -39,6 +39,7 @@ export function ControlPreviewPanel() {
   const activity = preview?.activity
   const frame = preview?.frame
   const browser = activity?.kind === "browser"
+  const pickSource = preview?.pickSource
   const picking = useElementPicks((state) => Boolean(state.active))
 
   if (!frame && !activity)
@@ -95,18 +96,24 @@ export function ControlPreviewPanel() {
                 : "Last observed"}
           </span>
         ) : null}
-        {browser && conversationId ? (
-          <IconAction
-            size="xs"
-            label={picking ? "Picking an element…" : "Pick an element"}
-            tip={picking ? "Picking an element…" : "Pick an element: point at something in this tab to add it to your message"}
-            data-control-pick
-            data-on={picking || undefined}
-            disabled={picking}
-            onClick={() => void elementPicks.start({ conversation: conversationId }, "this task’s tab")}
-          >
-            <SquareDashedMousePointerIcon />
-          </IconAction>
+        {browser && conversationId && pickSource && !error ? (
+          <div className="flex items-center gap-0.5">
+            <IconAction size="xs" label="Freeze and annotate" disabled={picking}
+              onClick={() => void elementPicks.freeze({ conversation: conversationId, source: pickSource }, "This tab")}>
+              <SnowflakeIcon />
+            </IconAction>
+            <IconAction
+              size="xs"
+              label={picking ? "Picking an element…" : "Pick an element"}
+              tip={picking ? "Picking an element…" : "Pick an element: point at something in this tab to add it to your message"}
+              data-control-pick
+              data-on={picking || undefined}
+              disabled={picking}
+              onClick={() => void elementPicks.start({ conversation: conversationId, source: pickSource }, "this task’s tab")}
+            >
+              <SquareDashedMousePointerIcon />
+            </IconAction>
+          </div>
         ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-1 pb-4">
@@ -119,7 +126,8 @@ export function ControlPreviewPanel() {
           >
             {preview?.window ? (
               <NativeControlPreview
-                key={`${conversationId}:${preview.window.pid}:${preview.window.windowId}`}
+                key={controlPreviewKey(preview)}
+                sourceId={preview.activity.sourceId}
                 id={conversationId}
                 poster={frame ?? undefined}
                 className="block h-auto w-full object-contain"
@@ -134,7 +142,8 @@ export function ControlPreviewPanel() {
               />
             ) : preview?.page !== undefined && !preview.paused ? (
               <DeskControlPreview
-                key={`${conversationId}:${preview.page}`}
+                key={controlPreviewKey(preview)}
+                sourceId={preview.activity.sourceId}
                 id={conversationId}
                 page={preview.page}
                 frame={frame ?? undefined}
@@ -152,7 +161,7 @@ export function ControlPreviewPanel() {
               />
             ) : null}
             {/* Every kind: a tab's pointer comes from its input, an app window's from the driver's clicks. */}
-            {activity ? <ControlPreviewPointer id={conversationId} live={!preview?.paused} /> : null}
+            {activity ? <ControlPreviewPointer key={activity.sourceId} sourceId={activity.sourceId} id={conversationId} live={!preview?.paused} /> : null}
             <span
               aria-hidden
               className="glass-control absolute right-2 bottom-2 flex h-6 items-center gap-1 rounded-full px-2 text-label text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"

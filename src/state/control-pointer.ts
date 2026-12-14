@@ -7,6 +7,7 @@ import type { PointerSample } from "@mako/control-runtime/pointer"
  * only hears that something new came.
  */
 export interface PointerTrail {
+  readonly sourceId?: string
   readonly samples: readonly PointerSample[]
   /** The page's size in the samples' units. */
   readonly width: number
@@ -27,18 +28,19 @@ export function receiveControlPointer(pointer: ControlPointer) {
   // A host on another machine keeps its own clock: a sample that says it lands far from now is placed by when it came.
   const at = Math.abs(pointer.at - now) > SKEW_MS ? now + pointer.glideMs : pointer.at
   const sample: PointerSample = { at, x: pointer.x, y: pointer.y, pressed: pointer.pressed, glideMs: pointer.glideMs }
-  const kept = before && before.width === pointer.width && before.height === pointer.height ? before.samples : []
+  const kept = before && before.sourceId === pointer.sourceId && before.width === pointer.width && before.height === pointer.height ? before.samples : []
   const samples = [...kept.slice(-(KEPT - 1)).filter((each) => each.at <= at), sample]
   if (trails.size >= 64 && !before) {
     const oldest = trails.keys().next().value
     if (oldest !== undefined) trails.delete(oldest)
   }
-  trails.set(pointer.conversationId, { samples, width: pointer.width, height: pointer.height })
+  trails.set(pointer.conversationId, { samples, sourceId: pointer.sourceId, width: pointer.width, height: pointer.height })
   for (const listener of listeners.get(pointer.conversationId) ?? []) listener()
 }
 
-export function controlPointerTrail(conversationId: string): PointerTrail | undefined {
-  return trails.get(conversationId)
+export function controlPointerTrail(conversationId: string, sourceId?: string): PointerTrail | undefined {
+  const trail = trails.get(conversationId)
+  return trail?.sourceId === sourceId ? trail : undefined
 }
 
 /** Hears each new move of a Thread's pointer. */

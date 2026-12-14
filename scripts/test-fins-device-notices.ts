@@ -21,7 +21,7 @@ import { DeviceIdSchema, MoveIdSchema, RuntimeIdSchema } from "@mako/host/contra
 import { treeCut } from "@mako/protocol/moves"
 import { linkAdvertisement } from "@mako/host/base/advertiser"
 import { unwatchedWork } from "@mako/host/base/event-loop"
-import { FINISHED_CLOSE, HOUR_MS, TREE_BUDGET, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsRespondInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
+import { reviewedTarget, FINISHED_CLOSE, HOUR_MS, TREE_BUDGET, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsRespondInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
 import { FINISHED_CLOSE_MS, FINISHED_SWEEP_MS } from "@mako/host/conversations/agents"
 import type { AgentsStarted, AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
@@ -1084,6 +1084,58 @@ async function placedByFacts(): Promise<void> {
   }
 }
 
+/** The parent pauses before the selected Fin. Its turn is continuing, so no new wait should block release. */
+async function pausedDeparture(): Promise<void> {
+  const account = accountOf()
+  let resuming = false
+  const mac = device(account, "MacBook", async turn => {
+    if (resuming) return "Carried on here."
+    await turn.world.hold(turn.conversation)
+    const session = turn.world.live.snapshot(turn.conversation)!.session
+    turn.world.live.observe({ type: "live-session", session: { ...session, status: "ready", lastStop: "cancelled" } })
+    return new Promise<string>(() => {})
+  })
+  const { store, agents, live } = mac.world
+  try {
+    const parent = await mac.world.apex("claude")
+    const { thread, session } = store.journalPlacement(parent.conversation)!
+    mac.owns.push(session)
+    await mac.online()
+    const fin = started(await agents.start(parent.caller, { access: "ask", brief: { objective: "Write the docs" }, harness: "codex", name: "docs", clientKey: "docs", cwd: mac.world.root }))
+    assert.ok(fin.child && fin.conversation)
+    await until("the Fin to run", () => mac.world.prompts.some(turn => turn.conversation === fin.conversation))
+    const request = mac.world.say(parent.conversation, "Check the docs")
+    await until("the parent to run", () => mac.world.prompts.some(turn => turn.conversation === parent.conversation))
+    const selected = [store.edges().of(fin.child)!]
+    const check = () => agents.checkMovingFins(thread, selected, "t-0000000000000001", false)
+    check()
+    assert.equal((await live.handOff(parent.conversation))?.requestId, request)
+    await until("the parent to pause", () => !live.atWork(parent.conversation))
+    assert.equal(live.held(parent.conversation)?.requests.find(row => row.id === request)?.interruption?.reason, "handed-off")
+    assert.ok(live.atWork(fin.conversation))
+    check()
+    assert.equal(store.armedTurnWaitOf(parent.conversation), undefined)
+
+    // If release fails, the source continues the same turn here. Its real end schedules the check-in.
+    resuming = true
+    const resumed = randomUUID()
+    live.continueTurn(parent.conversation, { requestId: resumed, reason: "handed-off", continues: request, stayed: true, actor: { kind: "service", name: "handoff" } })
+    await until("the resumed turn to finish", () => live.held(parent.conversation)?.requests.some(row => row.id === resumed && row.status === "completed") === true)
+    assert.equal(store.armedTurnWaitOf(parent.conversation)?.armedBy, "mako")
+    assert.throws(check, /wait/, "a pre-existing check-in still blocks departure")
+    const own = await agents.turnWait(parent.caller, { description: "Waiting for docs", on: [{ fin: "docs" }], clientKey: "docs-wait" })
+    assert.ok("outcome" in own && own.outcome === "armed")
+    assert.throws(check, /wait/, "an agent's own wait still prevents moving")
+    await agents.turnWait(parent.caller, { action: "cancel", clientKey: "cancel-docs-wait" })
+    check()
+    void mac.world.ask(fin.conversation, "Approve the docs change?")
+    assert.throws(check, /approvals/, "a Fin awaiting permission must stay here")
+  } finally {
+    await mac.close()
+    await account.close()
+  }
+}
+
 /** A normal Thread, never made an Apex. Its execution moves. Its three running providers do not. */
 async function localDeparture(): Promise<void> {
   const account = accountOf()
@@ -1110,7 +1162,7 @@ async function localDeparture(): Promise<void> {
     assert.deepEqual(original.map(([, access]) => access).sort(), ["ask", "auto", "edits"])
     const eligible = agents.movableFins(thread)
     assert.deepEqual(eligible.map(({ name }) => name).sort(), ["one", "three", "two"])
-    const checkWork = (i: number, following = false) => agents.checkMovingFin(thread, local[i]!.child, local[i]!.op, pc.id, following)
+    const checkWork = (i: number, following = false) => agents.checkMovingFins(thread, [local[i]!], pc.id, following)
     checkWork(0)
     assert.throws(() => checkWork(0, true), /changed/, "a child cannot lead its parent to the destination")
     const wait = randomUUID()
@@ -1129,8 +1181,7 @@ async function localDeparture(): Promise<void> {
     assert.ok(store.edges().children(thread).every((edge) => !edge.remote))
     const began = performance.now()
     const prepare = () => agents.prepareTree(thread, pc.id)
-    const release = async () => {
-      const fins = await prepare()
+    const release = (fins: Awaited<ReturnType<typeof prepare>>) => {
       assert.ok(fins)
       const move = MoveIdSchema.parse(randomUUID())
       const actor = store.person()
@@ -1150,7 +1201,11 @@ async function localDeparture(): Promise<void> {
     const restricted = prepare()
     ceiling = "auto"
     await assert.rejects(restricted, /changed/, "a change while registration is pending requires a fresh preparation")
-    const refused = await release()
+    const prepared = await prepare()
+    const note = { to: reviewedTarget(local[2]!.child), text: "Check the preview", request: randomUUID(), exchange: { group: randomUUID() } }
+    const crossing = agents.direct(parent.conversation, { ...note, request: randomUUID() })
+    const refused = release(prepared)
+    assert.ok("refused" in await crossing, "a note still preparing at release cannot reach the Fin")
     console.log("Three idempotent route acknowledgements and release (ms)", Math.round(performance.now() - began))
     assert.deepEqual(levels(), original)
     const staged = await agents.report(mac.world.caller(conversations[2]!), {
@@ -1158,8 +1213,9 @@ async function localDeparture(): Promise<void> {
       options: [{ label: "Main" }, { label: "Preview" }],
     })
     assert.ok(!("refused" in staged))
-    const wire: AgentsRespondInput = { fin: local[2]!.child, ask: staged.id, option: 1, request: randomUUID() }
-    assert.ok("refused" in await agents.respond(parent.conversation, wire), "an in-transit parent cannot take an answer")
+    const wire: AgentsRespondInput = { fin: local[2]!.child, ask: reviewedTarget(staged.id), option: 1, request: randomUUID(), staged: true }
+    assert.ok("refused" in await agents.respond(parent.conversation, wire), "an in-transit parent cannot take a staged answer")
+    assert.ok("refused" in await agents.direct(parent.conversation, note), "an in-transit parent cannot deliver a reviewed note")
     await report(0, "refusing")
     assert.equal(account.posts.length, 0, "nobody owns the parent yet")
     store.reclaim({ operationId: randomUUID(), actor: store.person(), refusal: pc.world.store.refuse({ handoff: refused, operationId: randomUUID(), actor: pc.world.store.person(), reason: "not here" }) })
@@ -1170,7 +1226,7 @@ async function localDeparture(): Promise<void> {
     assert.ok(!("refused" in delivered) && delivered.ask === staged.id)
     assert.deepEqual(await agents.respond(parent.conversation, wire), { ...delivered, deduped: true })
     assert.deepEqual(levels(), original)
-    const handoff = await release()
+    const handoff = release(await prepare())
     const staleStart = await agents.start(parent.caller, { brief: { objective: "Too late" }, harness: "codex", name: "late", clientKey: "late", cwd: mac.world.root })
     assert.ok("refused" in staleStart)
     await report(1, "crossing")
@@ -1254,6 +1310,7 @@ async function localDeparture(): Promise<void> {
 }
 
 const cases: Array<[string, () => Promise<void>]> = [
+  ["paused-departure", pausedDeparture],
   ["local-departure", localDeparture],
   ["placed-by-facts", placedByFacts],
   ["moved-at-once", movedAtOnce],

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
 import { MoveUpRightIcon, PencilIcon, RedoIcon, SquareIcon, TypeIcon, UndoIcon } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Action, IconAction, MendLine } from "@/components/ui/kit"
@@ -75,6 +75,25 @@ export interface ImageMarkupProps {
   onCancel(): void
   /** Where the keys go once it's closed: the composer it came from, to write on and send. */
   focusAfter?(): HTMLElement | null | undefined
+}
+
+/** Drawing and pinning both need the full picture, a title and a way back to the draft. */
+export function PictureEditor({ title, onCancel, children, ...props }: ComponentProps<typeof DialogContent> & {
+  title: string
+  onCancel: () => void
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && onCancel()}>
+      <DialogContent
+        overlayClassName="z-60"
+        className="inset-6 z-60 flex w-auto max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden bg-surface pointer-coarse:inset-0 pointer-coarse:pt-[env(safe-area-inset-top)] pointer-coarse:pb-[env(safe-area-inset-bottom)]"
+        {...props}
+      >
+        <DialogTitle className="sr-only">{title}</DialogTitle>
+        {children}
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 export function ImageMarkup({ source, name, onDone, onCancel, focusAfter }: ImageMarkupProps) {
@@ -301,12 +320,11 @@ export function ImageMarkup({ source, name, onDone, onCancel, focusAfter }: Imag
   const bar = (children: ReactNode, className?: string) => <div className={cn("flex shrink-0 items-center gap-1 px-2", className)}>{children}</div>
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent
+    <PictureEditor
+        title={`Draw on ${name}`}
+        onCancel={onCancel}
         ref={content}
-        overlayClassName="z-60"
         data-image-markup
-        className="inset-6 z-60 flex w-auto max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden bg-surface pointer-coarse:inset-0 pointer-coarse:pt-[env(safe-area-inset-top)] pointer-coarse:pb-[env(safe-area-inset-bottom)]"
         onKeyDown={keys}
         onCloseAutoFocus={(event) => {
           const next = focusAfter?.()
@@ -324,7 +342,6 @@ export function ImageMarkup({ source, name, onDone, onCancel, focusAfter }: Imag
         }}
       >
         <TooltipProvider delayDuration={350}>
-          <DialogTitle className="sr-only">Draw on {name}</DialogTitle>
           {bar(
             <>
               {coarse ? null : (
@@ -390,8 +407,7 @@ export function ImageMarkup({ source, name, onDone, onCancel, focusAfter }: Imag
             </div>
           ) : null}
         </TooltipProvider>
-      </DialogContent>
-    </Dialog>
+    </PictureEditor>
   )
 }
 

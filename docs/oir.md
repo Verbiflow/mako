@@ -57,7 +57,10 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 - Before adding a rule to the server text, check it against the cut tests in `test:mako-instructions`: Claude
   shows 4,096 characters and Grok 2,047.
 - Per-message words cost the most. Keep anything that holds for the whole session in a standing line, never in
-  every turn.
+  every turn. The note places session paths and ports after stable instructions. Removing only the additional
+  skills list sends an explicit withdrawal once. Removing any other standing line still replaces the whole note.
+  A page of pending actions with the same source and owner names them once. A transfer keeps the names on each
+  row. Report IDs and target revisions stay complete on every turn, including after a restart.
 - Stored words are data, not a layer. A lesson, a skill or an automation's prompt can say anything, and none of them
   outranks the person: a change to what runs that only they name waits for the person's own answer
   (`docs/agent-abilities.md`, "Stored words aren't the person's").

@@ -10,7 +10,7 @@ import { join } from "node:path"
 import type { AutomationCloudApi } from "../workspaces/index.js"
 import type { CloudFinAnswer, CloudFinPlace, CloudFinPlaced, CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { SourceProjectCommand, SourceProjectReceipt } from "@mako/protocol/source-project"
-import type { TreeEdgeAnswer, TreeEdgeAsk, TreeNoticeAnswer } from "@mako/protocol/tree-notices"
+import type { TreeEvidence, TreeEvidenceAsk, TreeEdgeAnswer, TreeEdgeAsk, TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import type { ApiRunBoundAnswer, ApiRunBoundAsk, ApiRunHanded, ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
@@ -251,6 +251,7 @@ export interface CloudAccount {
   devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string } & Partial<Pick<CloudDevice, "link" | "wake" | "apiRuns" | "appVersion">>>; current: string }>
   /** The harness versions the cloud's machines run, or null from a cloud that doesn't say (`CloudAccounts.cloudHarnesses`). */
   cloudHarnesses?(): Promise<CloudHarnesses | null>
+  moveAccounts?(): Promise<CloudAccountListing[]>
   cloudFinLimits?(): Promise<CloudFinStatus | null>
   heldCloudFinLimits?(): CloudFinStatus | undefined
   /** This device's usage digest, told to the account (`CloudAccounts.putUsageDigest`). */
@@ -280,6 +281,8 @@ export interface CloudAccount {
   postDeviceTrust?(path: string, body: JsonValue, method?: "POST" | "DELETE"): Promise<TrustPostAnswer>
   /** The cloud this Mac is signed in to, by its origin (`CloudAccounts.cloudOrigin`). */
   cloudOrigin?(): string | undefined
+  /** Whether the placing device can verify a saved Session or outstanding update. */
+  treeEvidence?(ask: TreeEvidenceAsk): Promise<TreeEvidence>
   /** The account's record of a Fin this Mac placed elsewhere, kept or ended (`CloudAccounts.treeEdge`); `unserved` from a gateway that keeps none. */
   treeEdge?(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
   /** What the account's runs say binds a Fin's lead's tree (`CloudAccounts.apiRunBound`); `unserved` from a gateway that keeps none. */
@@ -819,6 +822,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     runLogEmit: (log, event, correlationId, compact) => cloud.runLogEmit(log, event, correlationId, compact),
     runLogRelease: (log) => cloud.runLogRelease(log),
     cloudHarnesses: () => cloud.cloudHarnesses(),
+    moveAccounts: async () => (await cloud.signIns()).accounts ?? [],
     cloudFinLimits: () => cloud.cloudFinLimits(),
     heldCloudFinLimits: () => cloud.currentCloudFinLimits(),
     putUsageDigest: (digest) => cloud.putUsageDigest(digest),
@@ -827,6 +831,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     startCloudFin: (input) => cloud.startCloudFin(input),
     holdsTreeNotices: () => cloud.holdsTreeNotices(),
     postTreeNotice: (notice) => cloud.postTreeNotice(notice),
+    treeEvidence: (ask) => cloud.treeEvidence(ask),
     treeEdge: (ask) => cloud.treeEdge(ask),
     apiRunBound: (ask) => cloud.apiRunBound(ask),
     apiRunHanded: (handed) => cloud.apiRunHanded(handed),

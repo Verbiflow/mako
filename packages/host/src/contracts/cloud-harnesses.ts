@@ -31,7 +31,7 @@ export type CloudHarnesses = z.infer<typeof CloudHarnessesSchema>
  * everything again as it goes.
  */
 export type ThreadHarnessCheck =
-  | { kind: "moves"; fins?: number; local?: Array<{ child: string; name: string }> }
+  | { kind: "moves"; fins?: number; cloudFins?: { centsPerHour: number; available: number }; local?: Array<{ child: string; name: string }> }
   /**
    * Its tree of agents keeps the Thread where it is (`treeCut`). The popover says `refusal` in place of the offer.
    */

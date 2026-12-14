@@ -2,9 +2,9 @@
   "link": {
     "versions": {
       "PROTOCOL_VERSION": 1,
-      "LINK_VERSION": 40
+      "LINK_VERSION": 41
     },
-    "sha256": "3b6e0923255382190e5b8839b0cbbe92212baa2d66c9ccc5eff1bde9814b1ed2",
+    "sha256": "b5dcc99c09c20a087739bc566d35cbf5306758c1d957452a8c5471bffeb99ac2",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -342,13 +342,16 @@
       "client-frames:GatewayClientFrameEnvelopeSchema": "4d8c3ab0a1f639b8",
       "cloud-fins:CLOUD_FINS_PATH": "c20b28e08f179ccb",
       "cloud-fins:CLOUD_FIN_START_PATH": "cccdf52c69ebfc19",
-      "cloud-fins:CloudFinAnswerSchema": "0a00f12567bcdd43",
+      "cloud-fins:CloudFinAnswerSchema": "38429efd4bafbf7b",
       "cloud-fins:CloudFinFolderSchema": "60187d557c316d3b",
-      "cloud-fins:CloudFinPlaceSchema": "365606dedee559e7",
+      "cloud-fins:CloudFinLocationSchema": "c2ff7046197aae68",
+      "cloud-fins:CloudFinMoveSchema": "2aca225496cd346c",
+      "cloud-fins:CloudFinPlaceSchema": "8bdecc0d9c7faf6c",
       "cloud-fins:CloudFinPlacedSchema": "df012acdd63edbc1",
       "cloud-fins:CloudFinReservationSchema": "e92ea7d341ec3f1a",
+      "cloud-fins:CloudFinRouteSchema": "1ad553db96180bce",
       "cloud-fins:CloudFinStartSchema": "4d1c8861edabe7bf",
-      "cloud-fins:CloudFinStatusSchema": "50ee3a9187d34f0b",
+      "cloud-fins:CloudFinStatusSchema": "3de8c180f28821ee",
       "connection-token:CONNECTION_KEYS_PATH": "2678f72ac08b60ed",
       "connection-token:CONNECTION_TOKEN_LONGEST_MS": "6ce318969619d1c3",
       "connection-token:ConnectionKeysSchema": "d481f622d1898e5c",
@@ -407,6 +410,9 @@
       "device-control:DEVICE_CALLER_TIERS[6]": "d2a00b488ac37424",
       "device-control:DEVICE_CONTROL_BYTES": "fc058adbca4e3377",
       "device-control:DEVICE_CONTROL_OP": "782b724da91bbaa0",
+      "device-control:DEVICE_MCP_BYTES": "0f255ec16482c343",
+      "device-control:DEVICE_MCP_CHECK_PATH": "0b699fb6b4b9463b",
+      "device-control:DEVICE_MCP_HEADER": "e730c278fb9a3ab8",
       "device-control:DEVICE_OPERATIONS_HEADER": "4d460a5cfd1d8ecf",
       "device-control:DEVICE_OPERATION_MS": "619d6a33617fad34",
       "device-control:DEVICE_RECEIPTS_PER_TURN": "e29c9c180c6279b0",
@@ -415,9 +421,10 @@
       "device-control:DeviceControlAnswerSchema": "99b916576e21eb61",
       "device-control:DeviceControlCallSchema": "5c397f881edca36e",
       "device-control:DeviceControlRefusalSchema": "53b5ea89253beb34",
-      "device-control:DeviceEffectSchema": "d04b5871c2d55e17",
+      "device-control:DeviceEffectSchema": "8d1f92e98f46dab6",
+      "device-control:DeviceMcpCheckSchema": "ead77a80407b099c",
       "device-control:DeviceOperationIdSchema": "b2529fc32ca7d7cd",
-      "device-control:DeviceReceiptSchema": "8160bc10599d60dc",
+      "device-control:DeviceReceiptSchema": "c40597f5f554eb20",
       "device-control:DeviceTicketSchema": "5eb901c0a935f863",
       "device-control:MACHINE_DEVICES_LISTED": "a68b412c4282555f",
       "device-control:MachineDeviceSchema": "f1f69a6f7c059e37",
@@ -752,14 +759,14 @@
       "saves:DISK_FULL_BYTES": "510f683005588fb4",
       "saves:DISK_LOW_BYTES": "39f8d58187887b48",
       "saves:DiskSchema": "6204f652c8f1e55b",
-      "saves:KeptSaveSchema": "0fdce2055f3f0e6b",
+      "saves:KeptSaveSchema": "0b77b9993be2986b",
       "saves:MACHINE_NOTICE_PREFIX": "22484b49e58348c3",
       "saves:MACHINE_SAVE_EVERY_MS": "891937cb335016e9",
       "saves:MACHINE_SAVE_MAX_BYTES": "54faea9b3eeffce2",
-      "saves:MachineSaveSchema": "51e556c484f31a8c",
+      "saves:MachineSaveSchema": "f7180fc93d8f6098",
       "saves:SaveProblemKindSchema": "09736b8e0a0d844f",
       "saves:SaveProblemSchema": "fdb6efe3c769df4b",
-      "saves:SavedConversationSchema": "3bbbfe9300c25039",
+      "saves:SavedConversationSchema": "42224bc1a29cfa59",
       "saves:ThreadMachineNoticeSchema": "f7a3e905537cd206",
       "setup-builds:SETUP_BUILDS_KEPT": "4a44dc15364204a8",
       "setup-builds:SETUP_BUILD_LOG_MAX": "d196d59bf4f8f8d2",
@@ -879,6 +886,7 @@
       "thread-taking:ThreadTakingSchema": "bd9c5f1fae468f27",
       "tree-notices:TREE_EDGES_PATH": "e0123e7153404eb3",
       "tree-notices:TREE_EDGE_LEASE_MS": "8961f1920779b168",
+      "tree-notices:TREE_EVIDENCE_PATH": "a8a12395676a6d1a",
       "tree-notices:TREE_FINS_OPEN": "b543b2a3edcc48cc",
       "tree-notices:TREE_NOTICES_CAPABILITY.capability": "6f568b2b29d58fc4",
       "tree-notices:TREE_NOTICES_CAPABILITY.version": "391552c099c101b1",
@@ -898,6 +906,8 @@
       "tree-notices:TreeEdgeEndSchema": "9a3bef4bcd97650b",
       "tree-notices:TreeEdgeRefusalSchema": "bc2317b5bc1b4198",
       "tree-notices:TreeEdgeSchema": "d8cb7082b17ce3a3",
+      "tree-notices:TreeEvidenceAskSchema": "000122ce10560ce2",
+      "tree-notices:TreeEvidenceSchema": "17e09d7af9fdedcc",
       "tree-notices:TreeNoticeAckSchema": "717465e3db152f75",
       "tree-notices:TreeNoticeAnswerSchema": "244072d3cc01a0ba",
       "tree-notices:TreeNoticeDeliverySchema": "7e2c0ca3e14a715e",
@@ -939,6 +949,7 @@
       "version:COMPACT_LIVE_VERSION": "3fdba35f04dc8c46",
       "version:CONTINUE_VERSION": "b17ef6d19c7a5b1e",
       "version:DEVICE_CONTROL_LINK_VERSION": "aea92132c4cbeb26",
+      "version:DEVICE_MCP_LINK_VERSION": "3d914f9348c9cc0f",
       "version:DEVICE_OPERATIONS_LINK_VERSION": "d59eced1ded07f84",
       "version:EPHEMERAL_LIVE_VERSION": "670671cd97404156",
       "version:FINS_VERSION": "9400f1b21cb527d7",
@@ -946,7 +957,7 @@
       "version:FORKS_VERSION": "4523540f1504cd17",
       "version:GRANTS_PUSH_LINK_VERSION": "c6f3ac57944a5314",
       "version:LEND_LINK_VERSION": "c2356069e9d1e79c",
-      "version:LINK_VERSION": "d59eced1ded07f84",
+      "version:LINK_VERSION": "3d914f9348c9cc0f",
       "version:LISTING_VERSION": "4b227777d4dd1fc6",
       "version:LOST_TURN_LINK_VERSION": "0b918943df0962bc",
       "version:MEDIA_VERSION": "4e07408562bedb8b",
@@ -966,7 +977,7 @@
       "version:SESSIONS_VERSION": "ef2d127de37b942b",
       "version:SESSION_ORDER_VERSION": "785f3ec7eb32f30b",
       "version:SSH_VERSION": "e629fa6598d73276",
-      "version:SUPPORTED_VERSIONS.max": "d59eced1ded07f84",
+      "version:SUPPORTED_VERSIONS.max": "3d914f9348c9cc0f",
       "version:SUPPORTED_VERSIONS.min": "6b86b273ff34fce1",
       "version:THREAD_MARKS_VERSION": "35135aaa6cc23891",
       "version:TREE_NOTICES_LINK_VERSION": "624b60c58c9d8bfb",
@@ -1205,14 +1216,14 @@
     "versions": {
       "PROTOCOL_VERSION": 35
     },
-    "sha256": "df7293d1a6bf5c391413d9867ecd2f829bd4f7b3c057ced33ab03ad72c6faaf8",
+    "sha256": "22880ea6f9975f74e39abe918a90643ae4e0566d75b3bb0cb6cf70d3736f668b",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
       "daemon-wire:frames.answers.ColdOutcomeList": "dad071d9b2d9f948",
-      "daemon-wire:frames.answers.CopyPageSchema": "db2275caf865c24b",
+      "daemon-wire:frames.answers.CopyPageSchema": "f8c363d86eea02ca",
       "daemon-wire:frames.answers.EntryOriginalSchema": "4dbcf26f0a1837e0",
-      "daemon-wire:frames.answers.EntrySchema": "512b1553649b0fbf",
+      "daemon-wire:frames.answers.EntrySchema": "057eb18c7caa60fc",
       "daemon-wire:frames.answers.ForeignWritesSchema": "dd367ca6f95de978",
       "daemon-wire:frames.answers.HeldVerdictList": "4653e810ed5b5000",
       "daemon-wire:frames.answers.InstalledReadingSchema": "15c0035f2be53727",
@@ -1260,7 +1271,12 @@
       "daemon-wire:frames.requests.sync-scope": "f58131988440aad8",
       "daemon-wire:frames.requests.verify-held": "33ec15c822fe369f"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "22880ea6f9975f74e39abe918a90643ae4e0566d75b3bb0cb6cf70d3736f668b",
+        "reason": "The optional exchange on a direct route groups notes in the sender's view. Older readers strip it and newer readers accept either shape, as scripts/test-shiver-conversation.ts verifies."
+      }
+    ]
   },
   "terminal": {
     "versions": {

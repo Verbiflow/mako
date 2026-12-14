@@ -325,7 +325,7 @@ export interface ConversationChildren {
   /** The live engine stamped activity in the conversation (`Resident.activityAt`): output, a step. Called for every stamp, so it must cost next to nothing. */
   active?(conversation: string): void
   /** Its harness took input: a message as its turn, or a steer into the turn it runs. */
-  inputDelivered?(conversation: string, input: Pick<LiveRequest, "id" | "text" | "actor"> & Partial<Pick<LiveRequest, "digest" | "continues" | "goal">>, delivery: "turn" | "steer"): void
+  inputDelivered?(conversation: string, input: Pick<LiveRequest, "id" | "text" | "actor"> & Partial<Pick<LiveRequest, "digest" | "continues" | "goal" | "preserveQuestions">>, delivery: "turn" | "steer"): void
   /** Whether the conversation's Thread leads Fins (`Agents.leadsFins`). */
   leadsFins(conversation: string): boolean
   /** The person's front door, or the precedence of newer instructions that overtook an agent's queued message. */

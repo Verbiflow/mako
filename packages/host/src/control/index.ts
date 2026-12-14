@@ -407,7 +407,7 @@ export function openControl(
   const screenOpen = () => desktop.attached()?.role === "desktop" && desktop.answers("agent-pointer")
   const nativePointers = new NativePointers({
     watching: (conversationId) => previews.watching(conversationId),
-    desk: (pointer) => emit({ type: "control-pointer", pointer }),
+    desk: (pointer) => emit({ type: "control-pointer", pointer: { ...pointer, sourceId: previews.sourceId(pointer.conversationId) } }),
     screen: (pointer) => (screenOpen() ? desktop.ask("agent-pointer", pointer) : Promise.resolve(false)),
     screenOpen: () => screenOpen(),
   })
@@ -463,12 +463,7 @@ export function openControl(
   let service: ControlService | undefined
   const deviceAccess = config.deviceTrust?.access ?? new DeviceAccess(environment.userRoot)
   const transfers = new TransferStore(join(environment.userRoot, "transfers"))
-  const remoteHost = new RemoteControlHost({
-    start: async (binding) => void await sessions.start(binding),
-    running: (binding) => sessions.running(binding),
-    call: (binding, command, signal) => sessions.call(binding, command, signal),
-    stop: (binding) => sessions.stop(binding),
-  }, () => "This device", {
+  const remoteHost = new RemoteControlHost(sessions.remote(() => service, () => deviceAccess.elsewhere()), () => "This device", {
     store: transfers, access: deviceAccess, wakePeer: config.wakePeer,
     ...(config.deviceTrust && {
       trust: config.deviceTrust.trust,
@@ -570,10 +565,12 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
     return control.deviceAccess.view()
   })
   declareSimulatorMethods(methods, control.simulatorSetup, control.simulators)
-  methods.handle("mako:control-preview-source", async (conversationId: string) => {
+  methods.handle("mako:control-preview-source", async (conversationId: string, sourceId?: string) => {
+    if (sourceId && !previews.isCurrent(conversationId, sourceId)) return null
     const target = previews.nativeWindow(conversationId)
     if (!target) return null
     const source = await appshots.source(target)
+    if (sourceId && !previews.isCurrent(conversationId, sourceId)) return null
     const current = previews.nativeWindow(conversationId)
     return current?.pid === target.pid && current.windowId === target.windowId ? source : null
   })
@@ -586,12 +583,18 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
       // A viewer that names the frame it holds waits here for the next one, instead of a control-activity event per frame.
       if (watching && after !== undefined) await previews.next(conversationId, watcher, after)
       const preview = await previews.look(conversationId, watching, watcher, hostClient(), box, after !== undefined, paints)
-      return watching && preview ? previews.sized(preview, box) : null
+      if (!watching || !preview) return null
+      const sized = await previews.sized(preview, box)
+      // A resize can finish after the source was retired. Return the current envelope and its own pixels together.
+      return sized.activity.sourceId && !previews.isCurrent(conversationId, sized.activity.sourceId)
+        ? previews.read(conversationId, watching, watcher, hostClient(), box)
+        : sized
     }
   )
   // Whether the conversation's preview shows the desk page `page` now and may stream it: the desktop that made the
   // page captures it for its window only on this word (`client-main.ts`), and stops once a read no longer names it.
-  methods.handle("mako:control-preview-page", (conversationId: string, page: string) => previews.page(conversationId) === page)
+  methods.handle("mako:control-preview-page", (conversationId: string, page: string, sourceId?: string) =>
+    (!sourceId || previews.isCurrent(conversationId, sourceId)) && previews.page(conversationId) === page)
   // A desktop reads these from the frame server itself (`PreviewFrames`); nothing else may read them.
   methods.handle("mako:control-preview-frame", (stream: string, key: string, after: number): never => {
     const named = /^[\w-]{8,64}$/.test(stream) && /^[\w-]{16,64}$/.test(key) && Number.isInteger(after)

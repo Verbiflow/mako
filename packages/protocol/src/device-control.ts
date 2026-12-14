@@ -88,11 +88,25 @@ export type DeviceCaller = z.infer<typeof DeviceCallerSchema>
 
 /** Older machines read strict answers. A new one asks for the extra fields on device lists and saved turns. */
 export const DEVICE_OPERATIONS_HEADER = "x-mako-device-operations"
+/** Older readers reject unfamiliar effects. Opt into generation-bound certificates and MCP receipts separately. */
+export const DEVICE_MCP_HEADER = "x-mako-device-mcp"
+export const DEVICE_MCP_BYTES = 64 * 1024
+export const DEVICE_MCP_CHECK_PATH = "/v1/devices/trust/mcp"
 export const DEVICE_OPERATION_MS = 24 * 60 * 60_000
 
 /** Only the irreversible step of a transfer gets a receipt. Its plan is disposable. */
-export const DeviceEffectSchema = z.enum(["exec", "files", "net-open", "xfer-commit", "dispatch", "page", "native", "computer"])
+export const DeviceEffectSchema = z.enum(["exec", "files", "net-open", "xfer-commit", "dispatch", "page", "native", "computer", "mcp-call"])
 export const DeviceOperationIdSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+/** A desktop checks the admitted attempt on its own connection. No arguments or login cross this path. */
+export const DeviceMcpCheckSchema = z.lazy(() => z.object({
+  thread: z.string().min(1).max(200),
+  apex: z.string().min(1).max(200).optional(),
+  runtime: z.string().regex(/^m-[a-f0-9]{16}\.g[1-9][0-9]{0,15}$/),
+  id: DeviceOperationIdSchema,
+  key: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+}).strict())
+export type DeviceMcpCheck = z.infer<typeof DeviceMcpCheckSchema>
+
 export const DeviceTicketSchema = z.lazy(() => z.object({
   id: DeviceOperationIdSchema,
   device: z.string().min(1).max(200),

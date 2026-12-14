@@ -30,7 +30,7 @@ function openApexOverview(apex: string): void {
  * elbow into each. Folded (the default) none hang: what waits on the person is the Apex's second line. Open
  * (`prefs.openApexes`, its own per Apex) its open Fins show, those that need the person first, then those at work,
  * then the queued and the quiet, six at most and the rest as "N more", which opens its Overview; with none open, one
- * quiet line says so. A finished Fin isn't listed: the Apex's line counts it. A row opens its Fin in place in the
+ * quiet line says so. Finished Fins stay listed while they need an answer. A row opens its Fin in place in the
  * Apex's Thread, as the Agents panel does.
  */
 export const ApexAsks = memo(function ApexAsks({ apex, apexTitle, open = false }: { apex: string | undefined; apexTitle: string; open?: boolean }) {
@@ -76,9 +76,9 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
   const openable = useFinOpenable(agent)
   // A Fin on another device says which, in its tip, as its row there would.
   const where = agent.child?.place ? placeDevice(agent.child.place) : undefined
-  const line = finLine(state)
   // Beside the title there's room for a few words: the question itself, without the "Done · needs you" the fin already shows.
-  const beside = finRowLine(state)
+  const beside = finRowLine(agent)
+  const line = needs ? beside : finLine(state)
   const asked = needs && Boolean(beside)
   return (
     <FinContextMenu agent={agent} apex={{ thread: apex }} apexTitle={apexTitle}>
@@ -102,7 +102,7 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
       >
         <span aria-hidden className="rail-branch" data-last={last || undefined} />
         <span className="flex size-4 shrink-0 items-center justify-center">
-          <StatusDot state={finMarkState(state)} label={line ? `${childWord(state)}: ${line}` : childWord(state)} />
+          <StatusDot state={needs ? "needs" : finMarkState(state)} label={line ? `${childWord(state)}: ${line}` : childWord(state)} />
         </span>
         {/* What it needs goes under its name, never beside it: beside, a question took the row and left the name a few
             letters. "Needs you" is never the whole of it, and the fin already says it needs you. */}

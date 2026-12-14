@@ -47,6 +47,7 @@ import {
   type Handoff,
   type MoveId,
   type Refusal,
+  type RuntimeId,
   type SessionExecution,
 } from "../contracts/thread-execution.js"
 import { ThreadGroupSchema, type ThreadGroup } from "../contracts/thread-groups.js"
@@ -860,6 +861,8 @@ CREATE TABLE IF NOT EXISTS turn_waits (
 CREATE INDEX IF NOT EXISTS turn_waits_armed ON turn_waits(conversation) WHERE state = 'armed';
 CREATE INDEX IF NOT EXISTS turn_waits_unsent ON turn_waits(at) WHERE state = 'fired' AND delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS turn_waits_request ON turn_waits(request) WHERE request IS NOT NULL;
+CREATE INDEX IF NOT EXISTS turn_waits_origin ON turn_waits(conversation, json_extract(record, '$.originRequest'))
+  WHERE json_extract(record, '$.originRequest') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS apex_messages (
   request TEXT PRIMARY KEY, sender_thread TEXT NOT NULL, thread TEXT NOT NULL, steered TEXT, record TEXT NOT NULL,
   at INTEGER NOT NULL, heard_at INTEGER);
@@ -888,6 +891,8 @@ export const KeptAnswerSchema = z.lazy(() => z.object({
   op: z.string().min(1).max(600),
   by: z.enum(["lead", "person"]),
   answer: z.string().max(400),
+  /** Canonical option selected at claim time. Older answers and free text cannot prove a choice. */
+  choice: z.string().max(200).optional(),
   request: z.string().min(1).max(200),
   text: z.string().max(20_000),
   actor: z.object({ kind: z.literal("agent"), session: SessionIdSchema }).optional(),
@@ -1694,7 +1699,7 @@ export class ThreadStore {
    * device set it to work, a stop its device hasn't confirmed and whether the account has its record (`Placed`); a
    * member given as undefined is dropped. The edge as it stands after; undefined when there's none, or it isn't placed.
    */
-  keepPlaced(child: string, standing: Partial<Pick<Placed, "working" | "epoch" | "stop" | "said" | "recorded" | "heardAt">>): ThreadParent | undefined {
+  keepPlaced(child: string, standing: Partial<Pick<Placed, "moving" | "target" | "working" | "epoch" | "unconfirmedAt" | "machine" | "stop" | "said" | "recorded" | "heardAt">>): ThreadParent | undefined {
     return this.write(() => {
       const kept = this.sql("SELECT record FROM thread_parents WHERE child_thread = ?").get(child)
       if (!kept) return undefined
@@ -1856,6 +1861,24 @@ export class ThreadStore {
     this.syncVersion()
     const known = this.depth === 0 ? this.reportAsksSeen.get(child) : undefined
     if (known) return known
+    const kept = this.reportQuestions(child)
+    const { asking, superseded, latest } = kept
+    // Answered, or set aside unanswered (`setAsksAside`): either way nothing waits on it.
+    const answered = new Set((this.hasAsides()
+      ? this.sql("SELECT ask FROM agent_answers WHERE child_thread = ? UNION SELECT ask FROM agent_asks_aside WHERE child_thread = ?").all(child, child)
+      : this.sql("SELECT ask FROM agent_answers WHERE child_thread = ?").all(child)).map((row) => AnsweredAskRowSchema.parse(row).ask))
+    const open = asking.filter((report) => (report.retainsQuestion || report.id === latest) && !answered.has(report.id) && !superseded.has(report.id))
+    if (this.depth === 0) this.reportAsksSeen.set(child, open)
+    return open
+  }
+
+  /** An answered question can still be superseded before a dependent gets a place. */
+  questionSuperseded(child: string, ask: string): boolean {
+    this.syncVersion()
+    return this.reportQuestions(child).superseded.has(ask)
+  }
+
+  private reportQuestions(child: string) {
     // Reports are only ever added, so the newest row and how many there are say whether any is new. Every commit asked
     // this of every open Fin again: one Apex's Fins' 6,520 reports were parsed for each prompt it was sent.
     const rows = ReportStampRowSchema.parse(this.sql("SELECT coalesce(max(rowid), 0) AS seq, count(*) AS count FROM thread_reports WHERE child_thread = ?").get(child))
@@ -1871,14 +1894,7 @@ export class ThreadStore {
       }
       if (this.depth === 0) this.reportAsksKept.set(child, kept)
     }
-    const { asking, superseded, latest } = kept
-    // Answered, or set aside unanswered (`setAsksAside`): either way nothing waits on it.
-    const answered = new Set((this.hasAsides()
-      ? this.sql("SELECT ask FROM agent_answers WHERE child_thread = ? UNION SELECT ask FROM agent_asks_aside WHERE child_thread = ?").all(child, child)
-      : this.sql("SELECT ask FROM agent_answers WHERE child_thread = ?").all(child)).map((row) => AnsweredAskRowSchema.parse(row).ask))
-    const open = asking.filter((report) => (report.retainsQuestion || report.id === latest) && !answered.has(report.id) && !superseded.has(report.id))
-    if (this.depth === 0) this.reportAsksSeen.set(child, open)
-    return open
+    return kept
   }
 
   /** Whether a report of this id is kept. */
@@ -2489,6 +2505,16 @@ export class ThreadStore {
   armedTurnWaitOf(conversation: string): TurnWait | undefined {
     this.syncVersion()
     const row = this.sql("SELECT record FROM turn_waits WHERE conversation = ? AND state = 'armed' ORDER BY at DESC, id DESC").get(conversation)
+    return row ? keptTurnWait(row) : undefined
+  }
+
+  /** A wait can fire while its originating turn is still running. Its queued note still carries the work on. */
+  turnWaitFrom(conversation: string, request: string): TurnWait | undefined {
+    this.syncVersion()
+    const row = this.sql(`SELECT record FROM turn_waits
+      WHERE conversation = ? AND json_extract(record, '$.originRequest') = ?
+      AND state IN ('armed', 'fired') AND json_extract(record, '$.cancelled') IS NULL
+      ORDER BY rowid DESC LIMIT 1`).get(conversation, request)
     return row ? keptTurnWait(row) : undefined
   }
 
@@ -4282,16 +4308,22 @@ export class ThreadStore {
   }
 
   /** A returning parent can bring a new, acknowledged route to a Fin that followed it away. */
-  keepReturningFin(edge: ThreadParent): ThreadParent {
+  keepReturningFin(edge: ThreadParent, runtimeOf?: (thread: string) => RuntimeId): ThreadParent {
     return this.write(() => {
+      const cloud = edge.placed?.target.kind === "cloud" ? edge.placed.target.thread : edge.placed?.moving?.thread
+      const runtime = cloud && runtimeOf?.(cloud)
       const previous = this.edges().of(edge.child)
       if (!previous?.remote?.source || previous.closedAt !== undefined || previous.op !== edge.op ||
           previous.parent !== edge.parent || previous.parentSession !== edge.parentSession ||
-          !edge.placed?.recorded || !edge.placed.routed || edge.placed.target.kind !== "device" ||
+          !edge.placed?.recorded || !edge.placed.routed ||
           this.executionState(edge.parentSession).state !== "here" ||
-          !this.thread(edge.child)?.sessions.every((session) => this.executionState(session).state === "elsewhere"))
+          !this.thread(edge.child)?.sessions.every((session) => {
+            const owner = this.executionState(session)
+            return owner.state === "elsewhere" && (!cloud || (owner.owner.kind === "cloud" && owner.owner.runtime === runtime))
+          }))
         throw new Error("The returning Thread could not confirm its Fin’s location.")
-      const next = ThreadParentSchema.parse({ ...previous, placed: edge.placed, remote: undefined, asked: edge.asked })
+      const placed = cloud ? { ...edge.placed, target: { kind: "cloud", thread: cloud }, moving: undefined } : edge.placed
+      const next = ThreadParentSchema.parse({ ...previous, placed, remote: undefined, asked: edge.asked })
       this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), edge.child)
       return next
     })

@@ -128,7 +128,7 @@ function grokTurnEvents(source: string, usage: GrokTurnUsage, session: string, t
   // A turn whose cost alone Grok left out leaves the summary an estimate, and nothing for a model without a price.
   const incomplete = grokUnrecorded(usage) !== undefined
   return (perModel.length ? perModel : [["unknown", usage] as const]).flatMap(([model, spend]) => {
-    const tokens = usageCounts(grokTokens(spend))
+    const tokens = usageCounts(grokTokens(spend), spend.cachedReadTokens, spend.cacheCreationTokens)
     const cost = grokCost(spend)
     if (tokenTotal(tokens) === 0 && !cost && !incomplete) return []
     const event: UsageEvent = {

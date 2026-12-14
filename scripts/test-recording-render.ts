@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import sharp from "sharp"
-import { RecordingOverlaySchema, RecordingRenderer, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
+import { RecordingOverlaySchema, RecordingRenderer, recordingPoint, type RecordingOverlay } from "../packages/control-runtime/src/recording-render.js"
 import { pointerAt } from "../packages/control-runtime/src/pointer-motion.js"
 
 // Every pose the motion makes crosses to the video worker, which refuses a command it can't parse and so ends the
@@ -136,3 +136,23 @@ let dark = 0
 for (let index = 0; index < zoomed.length; index += 3) if (zoomed[index]! < 64) dark++
 assert.ok(dark > 1400 && dark < 1800, `A 2× zoom on the mark shows it four times as large: ${dark} pixels`)
 console.log("Pointer, ripple, key hint and zoom are drawn where they belong")
+
+// A press is projected once from its input viewport. The arrow does not grow or drift with the camera.
+const retina = { width: 1600, height: 1000, viewportWidth: 800, viewportHeight: 500, pageScaleFactor: 1.5, offsetTop: 10 }
+assert.deepEqual(recordingPoint(retina, { x: 100, y: 200 }, 1280, 900), { x: 240, y: 546 })
+for (const point of [{ x: 6, y: 7 }, { x: 1269, y: 789 }, { x: 613.25, y: 720.5 }]) {
+  const picture = { width: 1280, height: 800 }
+  const sizes = new Set<number>()
+  for (const scale of [1, 1.18, 1.049, 1.11, 1]) {
+    const layout = await renderer.layout(picture, 50, {
+      pose: rest(point), press: { ...point, at: 0, pressed: true }, zoom: { ...point, scale },
+    }, 1280, 800)
+    const [ring, arrow] = layout.groups[0]!
+    sizes.add(arrow!.sprite.height)
+    for (const sprite of [ring!, arrow!]) {
+      assert.ok(Math.abs(sprite.left + sprite.sprite.width / 2 - point.x) <= 1)
+      assert.ok(Math.abs(sprite.top + sprite.sprite.height / 2 - point.y) <= 1)
+    }
+  }
+  assert.equal(sizes.size, 1)
+}

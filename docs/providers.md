@@ -13,6 +13,12 @@ ids or branch on all known providers. Provider-specific wire syntax and paths
 belong under that provider's directory. A new provider adds one module to
 `packages/host/src/harnesses/harness-host.ts`; it does not add switches to shared consumers.
 
+OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
+`nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
+still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that
+list when the turn runs. An explicit reasoning level still goes through `HarnessProfiles.resolveLaunch`
+for validation against the catalog, and a headless run still reads the defaults it needs.
+
 Every harness's launch, and so every command its agent runs, starts from the person's login shell's `PATH`
 (`base/login-path.ts`, `HarnessAccounts.launchOnLoginPath`). An app opened from the Finder has launchd's `PATH`, and
 agy, OpenCode and Claude Code ran their agents' commands on it: no Homebrew, no `~/.local/bin`, no nvm, and a model
@@ -868,7 +874,18 @@ from that turn's reply, as before. While the ask waits the Fin reads as working,
 so a `wait` start and what waits `after` it hold
 (`test:fin-turn-ends`; `AgentsDeps.reportAsks`, which `AgentsWorld` leaves
 off unless a test passes `reportAsks`, so a script of one turn per Fin keeps
-its subject). A Fin whose word is progress
+its subject).
+
+A wait armed by a Fin records the request that armed it (`originRequest`).
+When that turn completes without a report, Mako keeps the wait's description
+as quiet progress, even for an empty reply or a wake already queued. This
+survives restart. A cancelled wait no longer counts, and a replacement belongs
+to the turn that armed the replacement. Explicit reports still stand. The
+wake starts a separate turn whose result can release Fins queued `after` it.
+A result reported while the Fin is idle or blocked also rechecks the queue
+immediately, even when its Apex requested no wake (`test:turn-waits`).
+
+A Fin whose word is progress
 (said this turn, or before a turn Mako's note started) that ends a turn with a
 reply and no result hasn't said it's done: its end is a report marked
 `unfinished` (kept as `failed`, so an older build never reads it as done) that
@@ -1162,11 +1179,62 @@ place's answer to a list carries the same mark on each strip (`said`), so
 a notice from before the list changes nothing after it. A
 Fin whose standing changes with nothing to report (its turn ended after a
 report it made itself, or the person sent it on there) says its last report
-again with how it stands now (`restate`). Each place is also asked how the
-tree's Fins stand (`listAway`) before any start in that tree is admitted,
+again with how it stands now (`restate`). This includes progress that told
+the parent about a wait, handoff or answer. Quiet progress stays local.
+The machine counts that final post as work until the request settles.
+After a parent takes a cloud Fin's report, an account with a receipt for
+that exact report can hold its newer standing under the same notice number.
+The parent can then learn that work ended while it was disconnected, even
+if the machine has since gone to sleep. Taking the same report again
+neither wakes the parent a second time nor closes an outstanding question.
+Older accounts and device senders can still miss that update.
+
+An account upgrade can split the acknowledgement and the final update.
+The optional `POST /v1/tree/evidence` read compares the original device's
+record and report digest without sending report text. A saved Session
+release identifies a journal. It grants no access and says nothing about
+whether the work ended. An older gateway answers 404, so neither the
+runtime link nor its version changes.
+
+On reconnect, if a passive list cannot confirm a working cloud Fin,
+the original parent can compare the last report it kept with the update.
+The parent's mark may have advanced since the report through a passive
+list. It must be at least the mark on the report and still older than
+the idle update from the same writer on that turn.
+A conflicting listing, changed owner, revoked device or missing
+report leaves the work unconfirmed. A verified idle update changes the
+cached standing once. It cannot answer a question, replay a brief or
+start queued work.
+
+Each place is also asked how the tree's Fins stand (`listAway`) before
+any start in that tree is admitted,
 when the Apex lists them and when its device is back, so work the Apex's
-device never sent counts against the running budget before admission. Where
-it runs, a placed Fin is a Thread of its own in the rail, and the device
+device never sent counts against the running budget before admission.
+A device answers for its Fins together. Each open cloud Thread answers for
+its own Fin. Lists and reads from a device use passive calls, so a sleeping
+machine stays asleep. If the owner cannot confirm a reading, `unconfirmed`
+explains why the state is the last one held here. A failed check of a
+working cloud Fin stays unconfirmed across a restart and still counts
+against the budget. Only one direct row for that Fin with a newer mark
+can confirm the list. Regaining confirmation counts as a change for a
+list's `since` mark.
+
+A replacement opened from a save without its parent record cannot prove
+the relationship. The parent can still read a result it already received.
+The replacement grants no transcript access on that basis. Only a newer
+standing from the matching owner can reconcile the cached work after a
+missed notice. Never replay a start to reconstruct a missing relationship.
+
+For an old save, call `agents_read` with the exact child Thread ID and
+`view` set to `saved` from the original parent Session. This also works
+offline. The parent reads its original objective and boundaries, saved
+reports, pending decisions and follow-ups. Pass a stored report ID in
+`report` to put that report first. A passive account check can confirm
+the journal and release even if the replacement lost its parent record.
+This view cannot direct the child. Agree with the person on any new
+work after reviewing outstanding decisions and uncertain effects.
+
+Where it runs, a placed Fin is a Thread of its own in the rail, and the device
 running it writes its row to the account's list (`listedUnderApex`), since
 its Apex's Thread isn't there. Every other device shows that row under its
 Apex, by the Apex's row that names the Fin among its Fins (`listedApexOf`,
@@ -1339,7 +1407,24 @@ the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
-reset and how old the reading is; and its own context left. All of it is what
+reset and how old the reading is; and its own context left.
+
+Status makes no call to a Fin. It counts a cloud Fin as `unconfirmed`
+when its cached working flag conflicts with a reading of zero running
+machines or a check could not reach its owner. The row keeps its last report.
+A report can arrive before its turn ends, and a machine count identifies
+no particular turn. Neither releases a slot in `room.tree`. A passive
+`agents_list` can confirm work or its end once the owner is available.
+A fresh message supersedes an earlier failed check.
+
+In both compact and detailed status, `actions.total` counts open follow-ups
+from its Fins and those entrusted to it, even after a Fin finishes. Each
+report counts once. Pass `actions.oldest.agents_read` to `agents_read` to see
+the oldest one. The source can read the exact report. A custodian sees the
+action in its own inbox without gaining access to the source conversation.
+With no open follow-ups the `actions` field is absent.
+
+Spend and usage come from what
 memory holds: a conversation's measured turns (`conversationBuckets`, the
 composer meter's sums by model) or, out of memory, its harness's own session
 totals, else it's counted `unread` and never read in; an account's last good
@@ -2909,3 +2994,65 @@ its open files are listed under `node`. Store writes are seeded from
 `updatedAt` at boot so the first paint after a restart is right.
 `scripts/test-thread-activity.ts` covers the promotion, settle, and identity
 rules.
+
+## Starting a Fin only with evidence
+
+Use `agents_start.after` for finish order. Add `requires` when a specific
+receipt must also exist. Every named Fin must finish successfully and every
+requirement must hold together. Both fields work in the same start. This
+example starts the release notes once the reviewer's exact question has been
+answered with “Ship” by the person and the publisher's change has merged.
+
+```json
+{
+  "name": "release-notes",
+  "brief": { "objective": "Write the release notes for this change." },
+  "clientKey": "notes-14",
+  "requires": [
+    { "fin": "review", "kind": "decision", "report": "report:<child>:release", "option": "Ship", "by": "person" },
+    { "fin": "publish", "kind": "merge", "url": "https://github.com/example/repo/pull/14", "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  ]
+}
+```
+
+Use the real report ID and option label from `agents_read`. The decision
+maker is `person` or `apex`. Mako keeps a selected option on its exact answer
+receipt and waits for delivery. The person picks the option in the desk.
+The Apex passes the exact `ask` ID and option label to `agents_answer`.
+Free text in the desk (even when it repeats the label),
+a different question, a superseded report or an old receipt without a
+recorded selection cannot release the start.
+
+For artifacts, use `{"fin":"build","kind":"commit","revision":"<40 lowercase hex digits>"}`
+or `{"fin":"build","kind":"file","ref":"summary.json","sha256":"<64 lowercase hex digits>"}`.
+The producing Fin must include the matching commit ref or file ref and digest
+on one artifact in its final explicit done report. These are the producer's
+structured declarations. The scheduler never opens a reported path or reads
+a checkout to verify its bytes. For a merge, that report must include a
+`pull-request` artifact with the exact canonical public GitHub URL. The
+existing GitHub watcher shares one read per repository and pull number. It
+checks URL, head and merged state together, and checks again after restart.
+A passing check, a commit on the base branch or a message saying “merged”
+doesn't count.
+
+Each requirement names an existing local child by name or Thread ID. Mako
+binds the ID at admission, so a replacement with the same name can't qualify.
+Queued placeholders, guessed future names and other devices are unavailable
+as evidence sources. This prevents a start depending on itself or forming a
+cycle. The consumer also starts locally. Use up to eight requirements and at
+most twenty entries including `after`.
+
+The queued row in Overview, `agents_status` and `agents_read` tells you what
+is missing. A local `agents_read` of the queued start returns its full
+`requires` list, including the exact question ID. Use `agents_stop` on the queued Fin to cancel. Repeat a start with
+the same key for the same receipt. To change the requirements, stop that
+queued start and use a fresh key. A failed or stopped prerequisite, an
+incompatible result, a closed pull request or exhausted read retries give
+the Thread that started it the reason to review and retry. A normal
+unfinished turn still waits for a result. The queue rereads evidence before
+launch, including after workspace preparation. See
+`scripts/test-fin-requirements.ts` and `scripts/test-shiver-requirements.ts` in `npm run test:turn-waits`.
+
+The MCP client prefixes the requested place with `requires:v1:` for a gated start.
+Only a host that retains the requirements removes the prefix. A host that drops
+unknown fields refuses the unrecognized place before it starts a Fin.

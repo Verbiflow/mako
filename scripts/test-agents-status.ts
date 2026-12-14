@@ -346,6 +346,19 @@ try {
   const own = kept(await world.agents.status(finCaller, {}))
   assert.equal(own.fins.total, 0)
   assert.equal(own.list.length, 0)
+  assert.equal(compact.door.actions, undefined)
+  const source = started.get("done")!
+  const action = kept(await world.agents.report(world.caller(source.conversation!), {
+    clientKey: "review", status: "done", summary: "Draft ready.", action: "Review the draft.", followUp: { ref: "draft", version: "3" },
+  }))
+  const pending = await call({})
+  assert.ok(!pending.door.list.some(row => row.name === "done"), "the action is independent of the activity rows")
+  assert.equal(pending.door.next, undefined, "review is still owed even while other Fins are working")
+  assert.deepEqual(pending.door.actions, {
+    total: 1,
+    oldest: { report: action.id, owner: action.followUp!.owner, version: 1, agents_read: { child: source.child, report: action.id } },
+  })
+  assert.deepEqual((await call({ detail: true })).door.actions, pending.door.actions)
   console.log("an Apex on the scripted model reads its Fins, spend and room through its mako server")
   await client.close()
 } finally {

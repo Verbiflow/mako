@@ -30,8 +30,8 @@ function targetInfo(targetId: string, info: FixtureTarget): JsonObject {
   return reported
 }
 type HeldInputType = "mouseMoved" | "mousePressed" | "mouseReleased" | "keyDown" | "rawKeyDown" | "keyUp"
-export async function browserFixture() {
-  const server = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+export async function browserFixture(portNumber = 0) {
+  const server = new WebSocketServer({ port: portNumber, host: "127.0.0.1" })
   await new Promise<void>((resolve) => server.once("listening", resolve))
   const { port } = z.object({ port: z.number() }).parse(server.address())
   let connections = 0

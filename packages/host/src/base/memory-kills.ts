@@ -1,23 +1,35 @@
 import { readFileSync, writeFileSync } from "node:fs"
+import { posix } from "node:path"
 import { onLinux } from "./platform.js"
 
 /**
  * When a Linux machine runs out of memory, its kernel ends the process with the highest `oom_score`, which is its
  * share of memory plus its `oom_score_adj` (-1000 to 1000). Mako's host keeps the score its service gave it
  * (`OOMScoreAdjust` in `mako-host.service`, the machine agent's unit on a cloud machine), and every child it starts
- * takes this one: a harness, its tools and builds, a terminal's shell. Whatever fills the memory, the kernel ends an
- * agent's process first, never the host, which goes on running the other Threads and says what happened in this one.
+ * takes this one: a harness, its tools and builds, a terminal's shell. This makes the kernel prefer ending a child
+ * so the host can keep running the other Threads and say what happened in this one.
  * Raising a score needs no privilege, whatever the host's own score is, and a child's own children inherit it.
  */
 export const CHILD_OOM_SCORE = 800
 
+// The service manager can provide a bounded cgroup v2 subtree for children. Only accept a directory
+// under the control filesystem. Never create a file from an environment setting.
+const configured = process.env.MAKO_CHILD_CGROUP
+const childGroup = configured?.startsWith("/sys/fs/cgroup/") && posix.normalize(configured) === configured ? configured : undefined
+
 /**
- * Gives a child the host just started `CHILD_OOM_SCORE`, on Linux. Node returns from a spawn once the child has run
- * its program, long before a harness starts anything of its own, so what it starts inherits the score. A child
- * that's gone already, or one the kernel won't let this user write (a set-user-ID program), keeps the score it has.
+ * Move a Linux child into its memory budget and raise its kill score as soon as spawn returns. Descendants
+ * started after this inherit both. A fast fork can beat us, and a short-lived child may already have exited.
  */
 export function preferKilledForMemory(pid: number | undefined): void {
   if (!pid || !onLinux()) return
+  if (childGroup) {
+    try {
+      writeFileSync(`${childGroup}/cgroup.procs`, String(pid), { flag: "r+" })
+    } catch {
+      // The child may already have exited or delegation may be unavailable. Still set its kill score.
+    }
+  }
   try {
     writeFileSync(`/proc/${pid}/oom_score_adj`, String(CHILD_OOM_SCORE))
   } catch {
@@ -43,7 +55,8 @@ export function oomScore(pid: number | "self"): number | undefined {
  */
 export function oomKills(): number | undefined {
   if (!onLinux()) return undefined
-  return counted(cgroupEvents(), /^oom_kill (\d+)$/m) ?? counted("/proc/vmstat", /^oom_kill (\d+)$/m)
+  const kills = /^oom_kill (\d+)$/m
+  return counted(childGroup && `${childGroup}/memory.events`, kills) ?? counted(cgroupEvents(), kills) ?? counted("/proc/vmstat", kills)
 }
 
 /** The host's cgroup v2 `memory.events`, read from `/proc/self/cgroup` each time: a service may move it. */

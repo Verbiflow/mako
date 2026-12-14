@@ -5,11 +5,13 @@ import { controlPreviewStream } from "@/state/control-preview"
 
 export function NativeControlPreview({
   id,
+  sourceId,
   poster,
   className = "block max-h-64 w-full object-contain",
   onSize,
 }: {
   id: string
+  sourceId?: string
   poster?: NonNullable<ControlPreview["frame"]>
   className?: string
   /** The window's video size, once it plays and whenever the window resizes: the card takes its shape from it. */
@@ -35,7 +37,7 @@ export function NativeControlPreview({
     let closed = false
     let release: (() => void) | undefined
     let unlisten = () => {}
-    void controlPreviewStream(id)
+    void controlPreviewStream(id, sourceId)
       .then(async (value) => {
         if (closed) {
           value?.release()
@@ -64,7 +66,7 @@ export function NativeControlPreview({
       unlisten()
       release?.()
     }
-  }, [id, visible])
+  }, [id, sourceId, visible])
   if (failed)
     return poster ? (
       <ControlPreviewImage

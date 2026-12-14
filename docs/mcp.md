@@ -237,10 +237,26 @@ definitions before warming harnesses. If either host reports a refresh failure, 
 handoff stops before the running turn pauses. This check concerns the list of definitions.
 It cannot verify that each server is reachable or signed in.
 
+### Reading long run output
+
+Checks share a limit of 400 lines and 24,000 characters across failed steps. Each
+step keeps its start and end, then errors ahead of source locations, with nearby
+lines where space permits. A gap appears as `[…]`. The log path still names the
+local process log. Mako masks held values and common terminal credentials before
+selecting lines. A Basic or Bearer prefix in a credential field is masked together
+with its value, including in the full retained copy. A parser's quoted
+punctuation after “unexpected token” stays visible. A clipped first or last
+line can include a second slice for a hidden error within the same budget. A progress redraw keeps errors as well as the last reading.
+
+An oversized app log reply keeps the start, matching lines and the end within
+11,500 characters. Its first line points to the full scrubbed reply in Thread
+scratch or says why it could not be kept. Other tools keep their own ordering,
+including the outcome and recovery advice before any prints in a computer call.
+
 ## Using a tool on a paired desktop
 
 A Windows Thread can ask a named Mac to run one shared tool with the Mac's sign-in.
-The same call works between other desktop hosts. In Control, for example,
+A cloud Thread can use the same call. In Control, for example,
 
 ```js
 await control.device("Studio").mcp({
@@ -249,10 +265,10 @@ await control.device("Studio").mcp({
 })
 ```
 
-Nothing is shared by default. Pair both desktops and sign in to the named
+Nothing is shared by default. Pair each participating desktop and sign in to the named
 server on the receiving desktop. In Settings › Devices there, turn on Use
 from elsewhere and set protection to Enforce. A command grant is unnecessary.
-Account membership, command access and cloud runners cannot authorize a tool.
+Only the receiving desktop can share a tool.
 
 1. The first signed call for an unshared tool is refused without contacting
    the server or prompting anyone. It can leave a request in memory for up to
@@ -297,8 +313,16 @@ The spent key survives restart and answer expiry. Caller cancellation after
 send may leave work running within the receiver's own deadline. No automatic
 transport or authentication retry runs the tool again.
 
-This uses the existing desktop `device-call` envelope. Older receivers reject
-the unknown ticketed action. The only new host method, `mako:device-mcp`,
-is for local windows. It is unavailable through the gateway and never
-automatically replayed. No protocol or cloud receipt changes are needed.
+Cloud calls require link 41, an active turn and a platform-certified runner.
+The receiving desktop matches the account relay’s Thread to the certificate,
+then binds the share to that Thread, its Apex, the machine generation and
+the runner key. A replacement runner needs a new share. Every cloud call
+requires local approval for that exact request, even at full access or when
+other calls are always allowed. The desktop checks the current assignment
+and device access after approval, before calling the tool and before releasing
+text. Only local windows can use `mako:device-mcp` to manage shares.
+
+Only a receipt ID, device ID, action and disposition can follow a saved turn.
+Older readers omit MCP receipts. A replacement leaves an uncertain effect
+unknown. It cannot automatically recover the old answer or repeat the call.
 Run `npx tsx scripts/test-device-mcp.ts` for the in-process proof and timings.

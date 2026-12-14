@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
-import { getSingularPatch, parseDiffFromFile, type CodeViewDiffItem, type DiffLineAnnotation, type FileDiffMetadata, type SelectedLineRange } from "@pierre/diffs"
+import type { CodeViewDiffItem, DiffLineAnnotation, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs"
 import { CodeView, type CodeViewHandle, type CodeViewReactOptions } from "@pierre/diffs/react"
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, Columns2Icon, CopyIcon, EllipsisIcon, FileIcon as PageIcon, GitBranchIcon, GitCommitHorizontalIcon, Maximize2Icon, MessageSquareIcon, PencilIcon, RefreshCwIcon, Undo2Icon, WrapTextIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, Columns2Icon, CopyIcon, EllipsisIcon, FileIcon as PageIcon, GitBranchIcon, GitCommitHorizontalIcon, Maximize2Icon, MessageSquareIcon, PencilIcon, RefreshCwIcon, Undo2Icon, UsersIcon, WrapTextIcon } from "lucide-react"
 import { countedChanges, type TurnChangeLines } from "@mako/host/contracts/turn-changes"
 import type { TurnFileWriters, TurnUndoScope } from "@mako/host/contracts/turn-review"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
@@ -11,7 +11,7 @@ import { TurnUndoDialog } from "@/components/inspector/turn-undo-slot"
 import { WriterRow } from "@/components/inspector/turn-writers"
 import { FoldedTests } from "@/components/inspector/folded-tests"
 import { PickedDiffLines } from "@/components/inspector/diff-line-pick"
-import { useCommentOwner, useCommentTarget } from "@/components/inspector/comment-target"
+import { useCommentOwner, useCommentTarget, useDraftView } from "@/components/inspector/comment-target"
 import { isPickEnd, pickEnd, workspacePath } from "@/lib/line-comments"
 import { LineCounts, StatusLetter, UnsureCount } from "@/components/inspector/change-marks"
 import { FileIcon } from "@/components/ui/file-icon"
@@ -25,7 +25,8 @@ import { foldTestFiles } from "@/lib/test-files"
 import { anyUnsure, fileRoot, recordedTurnChanges, type Unsure } from "@/lib/turn-changes"
 import { undoneWords } from "@/lib/turn-undone"
 import { formatTime } from "@/lib/format"
-import { noteKey, writerNotes, type WriterNote } from "@/lib/turn-writers"
+import { noteKey } from "@/lib/turn-writers"
+import { diffQueue, fingerprint, type Loaded, type ReviewRead, type Writers } from "@/lib/review-diffs"
 import { cn } from "@/lib/utils"
 import type { GitCommitEntry, GitDiff, GitFile } from "@/lib/types"
 import { acp, activeLiveAcp, useAcp } from "@/state/acp"
@@ -34,6 +35,11 @@ import { git as gitActions } from "@/state/git"
 import { discardFiles } from "@/state/git-discard"
 import { useGitHub } from "@/state/github"
 import { setPref, usePrefs } from "@/state/prefs"
+import { MatchButton, ReviewBack } from "./review-jumps"
+import { reviewFocus, useReviewJumps, type ReviewFocus } from "./use-review-jumps"
+import { reviewMatches } from "@/lib/review-matches"
+import { draftRevision } from "@/lib/git-file-diff"
+import { matchingDrafts } from "@/state/review-drafts"
 import { review, useReview } from "@/state/review"
 import { offerTurnSteps, releaseReviewTurn, requestedTurn, useReviewScope, type TurnScope } from "@/state/review-scope"
 import { changedTurnRows, steppedTurn, turnChoices, turnStepping, type TurnChoice } from "@/state/review-turns"
@@ -42,17 +48,10 @@ import { createHook, createStore } from "@/state/store"
 import { viewer } from "@/state/viewer"
 import { readWorktreeReview, useWorktrees, worktreeAt } from "@/state/worktrees"
 
-/** Diffs read at once; each is a preview the host serves from `cat-file` and the disk. */
-const LOADS = 4
 /** Past this many changed lines a file starts folded, as GitHub's review does. */
 const LARGE_LINES = 800
 /** The custom header's height, so the stream reserves it before measuring. */
 const HEADER_HEIGHT = 32
-
-type Loaded =
-  | { kind: "diff"; fileDiff: FileDiffMetadata; signature: string; lines: number; limited: boolean; writers?: ReadonlyMap<string, WriterNote> }
-  | { kind: "binary"; diff: GitDiff }
-  | { kind: "unavailable"; reason: string }
 
 /**
  * Which changes the stream shows: what isn't committed, everything since the
@@ -68,10 +67,8 @@ const UNCOMMITTED: Scope = { kind: "uncommitted" }
 /** Commits the scope menu offers. */
 const RECENT_COMMITS = 15
 
-interface Entry {
-  loaded: Loaded
-  /** The status changed since this was read; it shows until the new read lands. */
-  stale: boolean
+interface Entry extends ReviewRead {
+  showWriters?: boolean
 }
 
 /** Viewed marks by repository and path, each with the contents it was given for. */
@@ -98,97 +95,6 @@ function generated(path: string): boolean {
 
 function changedLines(file: GitFile): number | null {
   return file.insertions === null || file.deletions === null ? null : file.insertions + file.deletions
-}
-
-function fingerprint(text: string, seed = 2166136261): number {
-  let hash = seed
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index)
-    hash = Math.imul(hash, 16777619)
-  }
-  return hash >>> 0
-}
-
-function unreadable(error: Error): Loaded {
-  return { kind: "unavailable", reason: error.message || "The diff could not be read." }
-}
-
-function toLoaded(diff: GitDiff): Loaded {
-  if (diff.binary) return { kind: "binary", diff }
-  if (diff.preview?.kind === "unavailable") return { kind: "unavailable", reason: diff.preview.reason }
-  if (diff.preview?.kind === "patch") {
-    const fileDiff = getSingularPatch(diff.preview.contents)
-    const signature = `p${diff.preview.contents.length}:${fingerprint(diff.preview.contents)}`
-    fileDiff.cacheKey = `${diff.path}:${signature}`
-    return { kind: "diff", fileDiff, signature, lines: lineCount(fileDiff), limited: diff.preview.limited }
-  }
-  if (!diff.oldFile && !diff.newFile) return { kind: "unavailable", reason: "No text content to compare." }
-  const before = diff.oldFile?.contents
-  const after = diff.newFile?.contents
-  const signature = `f${before?.length ?? -1}:${after?.length ?? -1}:${fingerprint(after ?? "", fingerprint(before ?? ""))}`
-  const fileDiff = parseDiffFromFile(
-    diff.oldFile ? { ...diff.oldFile, cacheKey: `${diff.path}:${signature}:before` } : null,
-    diff.newFile ? { ...diff.newFile, cacheKey: `${diff.path}:${signature}:after` } : null,
-  )
-  return { kind: "diff", fileDiff, signature, lines: lineCount(fileDiff), limited: false }
-}
-
-function lineCount(fileDiff: FileDiffMetadata): number {
-  return fileDiff.hunks.reduce((sum, hunk) => sum + hunk.additionLines + hunk.deletionLines, 0)
-}
-
-/** Who wrote each changed line of a file's diff, for a turn: read beside the diff. */
-type Writers = (path: string) => Promise<TurnFileWriters | null>
-
-/** A diff with its writers' rows, when another writer than the turn's own changed lines in it. */
-function withWriters(loaded: Loaded, found: TurnFileWriters | null | undefined): Loaded {
-  if (loaded.kind !== "diff" || !found?.runs.length) return loaded
-  const writers = writerNotes(loaded.fileDiff, found.runs)
-  return writers.size ? { ...loaded, writers, signature: `${loaded.signature}:w${fingerprint([...writers].map(([key, note]) => `${key}${note.writer}${note.lines}`).join())}` } : loaded
-}
-
-/** Reads the diffs of mounted headers, `LOADS` at a time; a header that unmounts first is skipped. */
-function diffQueue(first: (path: string) => Promise<GitDiff>, firstWriters: Writers | undefined, onLoaded: (path: string, loaded: Loaded) => void) {
-  let load = first
-  let writers = firstWriters
-  let wanted: string[] = []
-  let open = true
-  const reading = new Set<string>()
-  const pump = () => {
-    while (open && reading.size < LOADS) {
-      const path = wanted.shift()
-      if (path === undefined) return
-      reading.add(path)
-      // A file's writers come beside its diff; without them it still shows.
-      void Promise.all([load(path), writers?.(path).catch(() => null)]).then(([diff, found]) => withWriters(toLoaded(diff), found), unreadable).then((loaded) => {
-        if (open) onLoaded(path, loaded)
-      }).finally(() => {
-        reading.delete(path)
-        pump()
-      })
-    }
-  }
-  return {
-    need(path: string) {
-      if (!reading.has(path) && !wanted.includes(path)) wanted.push(path)
-      pump()
-    },
-    drop(path: string) {
-      wanted = wanted.filter((entry) => entry !== path)
-    },
-    open() {
-      open = true
-    },
-    /** Reads from here on go through `next`. */
-    use(next: (path: string) => Promise<GitDiff>, nextWriters: Writers | undefined) {
-      load = next
-      writers = nextWriters
-    },
-    close() {
-      open = false
-      wanted = []
-    },
-  }
 }
 
 /** Puts `@path` in the composer, as ⌘↩ in the file palette does: relative to the workspace when the file is inside it. */
@@ -313,7 +219,7 @@ export function ReviewStream({ files, workspace, staged, onReviewInCenter }: { f
   if (shown === undefined || (scope.kind === "since" && shown && !base)) return <ScopeMessage picker={picker} bar={bar} text="Reading…" />
   if (shown === null) return <ScopeMessage picker={picker} bar={bar} text={unreadScope(scope)} />
   if (shown.length === 0 && scope.kind === "turn") return <ScopeMessage picker={picker} bar={bar} text="That turn changed no files." />
-  return <ReviewFiles key={only ? `${key}:only` : key} files={shown} workspace={workspace} staged={scope.kind === "uncommitted" ? staged : 0} scope={scope} picker={picker} bar={bar} load={load} writers={writers} only={only} onReviewInCenter={onReviewInCenter} onStepTurn={offered ? stepFromKeys : undefined} focusOnMount={keyed === key} />
+  return <ReviewFiles key={JSON.stringify([workspace, key, only])} files={shown} workspace={workspace} staged={scope.kind === "uncommitted" ? staged : 0} scope={scope} picker={picker} bar={bar} load={load} writers={writers} only={only} onReviewInCenter={onReviewInCenter} onStepTurn={offered ? stepFromKeys : undefined} focusOnMount={keyed === key} />
 }
 
 /**
@@ -361,7 +267,7 @@ export function TurnReview({ scope, files, workspace, reads, picker }: { scope: 
   const load = useCallback((path: string) => reads.diff(path, only), [reads, only])
   if (files.length === 0) return <ScopeMessage picker={picker} text="That turn changed no files." />
   const bar = <TurnBar scope={scope} only={only} onOnly={(on) => setOnlyFor(on ? key : null)} away />
-  return <ReviewFiles key={only ? `${key}:only` : key} files={files} workspace={workspace} staged={0} scope={scope} picker={picker} bar={bar} load={load} writers={only ? undefined : reads.writers} only={only} away />
+  return <ReviewFiles key={JSON.stringify([workspace, key, only])} files={files} workspace={workspace} staged={0} scope={scope} picker={picker} bar={bar} load={load} writers={only ? undefined : reads.writers} only={only} away />
 }
 
 /** The request a turn scope reviews, as its conversation holds it: its record of changes and its undo. */
@@ -668,9 +574,11 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
   const wrapDiff = usePrefs((prefs) => prefs.wrapDiff)
   const marks = useViewed((state) => state.marks)
   const allComments = useReview((state) => state.comments)
-  const draft = useReview((state) => state.draft)
+  const drafts = useReview((state) => state.drafts)
   const owner = useCommentOwner(workspace)
   const base = scopeBase(scope, only)
+  const head = useSession((state) => scope.kind === "uncommitted" || scope.kind === "since" ? state.git?.head : undefined)
+  const view = useDraftView(owner, workspace, head, scopeKey(scope), only)
   const handle = useRef<CodeViewHandle<undefined>>(null)
   const harness = useAcp((state) => {
     const conversation = scope.kind === "turn" ? state.conversations[scope.conversation] : undefined
@@ -686,7 +594,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
   }, [turn?.changes, workspace])
   // Lines picked in one file, once the press that picked them ends; the
   // stream reports every step of a drag, kept here until then.
-  const [picked, setPicked] = useState<{ id: string; range: SelectedLineRange } | null>(null)
+  const pick = useReview((state) => state.picks.get(view))
   const picking = useRef<{ id: string; range: SelectedLineRange } | null>(null)
   /** The keyboard's lines: a file, and the first and last line of its range as places in `diffLines`. */
   const cursor = useRef<{ id: string; anchor: number; head: number; key: string } | null>(null)
@@ -695,31 +603,53 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     // Lines picked with the pointer are where the keys go on from.
     if (cursor.current && (!selection || rangeKey(selection.id, selection.range) !== cursor.current.key)) cursor.current = null
   }, [])
-  const onLineSelectionEnd = useCallback(() => setPicked(picking.current), [])
   const stream = useRef<HTMLDivElement>(null)
   const letGo = useCallback(() => {
-    setPicked(null)
+    review.pick(view, null)
     cursor.current = null
     handle.current?.clearSelectedLines()
     // The field held the focus: it goes back to the stream, so J, K and Escape go on working from the keyboard.
     requestAnimationFrame(() => {
       if (!document.activeElement || document.activeElement === document.body) stream.current?.focus({ preventScroll: true })
     })
-  }, [])
+  }, [view])
   const scrollTop = useRef(0)
   const [entries, setEntries] = useState(() => new Map<string, Entry>())
   const [opened, setOpened] = useState(() => new Map<string, boolean>())
-  const [queue] = useState(() => diffQueue(load, writers, (path, loaded) => setEntries((previous) => {
-    const current = previous.get(path)
-    return new Map(previous).set(path, { loaded: current && sameLoaded(current.loaded, loaded) ? current.loaded : loaded, stale: false })
-  })))
-  useEffect(() => {
-    queue.open()
-    return () => queue.close()
-  }, [queue])
-  useEffect(() => queue.use(load, writers), [load, writers, queue])
+  const { byPath, revision } = useMemo(() => ({
+    byPath: new Map(files.map((file) => [file.path, file])),
+    revision: Symbol(),
+  }), [files])
+  const [matches] = useState(reviewMatches)
+  useLayoutEffect(() => {
+    cursor.current = null
+    picking.current = null
+    matches.reset(revision)
+    return () => matches.reset()
+  }, [matches, revision])
+  const [queue] = useState(() => diffQueue((path, read) => {
+    if (!read.writers && read.loaded.kind === "diff" && !read.loaded.limited && !generated(path))
+      matches.add(read.revision, path, read.loaded.fileDiff)
+    // A mark made during the first read belongs to the first body that actually reaches this review.
+    if (read.loaded.kind === "diff" && viewedStore.get().marks[viewedKey(workspace, path)] === UNREAD)
+      setViewed(workspace, path, read.loaded.signature)
+    setEntries((previous) => {
+      const current = previous.get(path)
+      const loaded = current && sameLoaded(current.loaded, read.loaded) ? current.loaded : read.loaded
+      return new Map(previous).set(path, { ...read, loaded })
+    })
+  }))
+  // Change the source before any header asks again, even if its first read has yet to return.
+  useLayoutEffect(() => queue.use(revision, load, writers), [revision, load, writers, queue])
+  useLayoutEffect(() => () => queue.close(), [queue])
 
-  const byPath = useMemo(() => new Map(files.map((file) => [file.path, file])), [files])
+  const toggleWriters = useCallback((path: string) => {
+    setEntries((previous) => {
+      const entry = previous.get(path)
+      if (!entry?.writers) return previous
+      return new Map(previous).set(path, { ...entry, showWriters: !entry.showWriters })
+    })
+  }, [])
 
   const viewedFor = useCallback((path: string, entry: Entry | undefined) => {
     const mark = marks[viewedKey(workspace, path)]
@@ -747,15 +677,32 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     openRef.current = isOpen
   }, [byPath, entries, isOpen])
 
-  // The status is the source: a path that left it is forgotten, and every
-  // read diff is due again, re-read when it is next in view.
+  // Keep the last body visible until its replacement arrives. Forget paths that left the status.
   useEffect(() => {
     queueMicrotask(() => setEntries((previous) => {
-      const next = new Map<string, Entry>()
-      for (const [path, entry] of previous) if (byPath.has(path)) next.set(path, { ...entry, stale: true })
+      const removed = [...previous.keys()].filter((path) => !byPath.has(path))
+      if (!removed.length) return previous
+      const next = new Map(previous)
+      for (const path of removed) next.delete(path)
       return next
     }))
   }, [byPath])
+
+  const onLineSelectionEnd = useCallback(() => {
+    const selection = picking.current
+    if (!selection) return review.pick(view, null)
+    const entry = entriesRef.current.get(selection.id)
+    if (entry?.revision === revision && entry.loaded.kind === "diff")
+      review.pick(view, { ...selection, revision: draftRevision(entry.loaded.fileDiff) })
+  }, [revision, view])
+
+  const pickedEntry = pick && entries.get(pick.id)
+  const picked = pick && pickedEntry?.revision === revision && pickedEntry.loaded.kind === "diff" && draftRevision(pickedEntry.loaded.fileDiff) === pick.revision ? pick : null
+  const activeDrafts = useMemo(() => drafts.filter((draft) => {
+    if (draft.view !== view) return false
+    const entry = entries.get(draft.anchor.path)
+    return entry?.revision === revision && entry.loaded.kind === "diff" && draftRevision(entry.loaded.fileDiff) === draft.revision
+  }), [drafts, entries, revision, view])
 
   const items = useMemo(() => files.map((file): CodeViewDiffItem<undefined> => {
     const entry = entries.get(file.path)
@@ -769,15 +716,15 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
       annotations.push({ lineNumber, side })
     }
     for (const comment of allComments) if (comment.workspace === workspace && comment.path === file.path) annotate(comment.line, comment.side)
-    if (draft && draft.workspace === workspace && draft.path === file.path) annotate(draft.line, draft.side)
+    for (const { anchor } of activeDrafts) if (anchor.path === file.path) annotate(anchor.line, anchor.side)
     if (picked?.id === file.path) {
       const end = pickEnd(picked.range)
       annotate(end.lineNumber, end.side)
     }
     const loaded = entry?.loaded
     // Who wrote each stretch, under its last line, where another writer shares the file.
-    if (loaded?.kind === "diff" && loaded.writers)
-      for (const key of loaded.writers.keys()) {
+    if (entry?.revision === revision && entry.showWriters && entry.writers)
+      for (const key of entry.writers.keys()) {
         const [side, line] = key.split(":")
         annotate(Number(line), side === "deletions" ? "deletions" : "additions")
       }
@@ -792,7 +739,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
       annotations,
       version,
     }
-  }), [allComments, draft, entries, files, isOpen, picked, viewedFor, workspace])
+  }), [activeDrafts, allComments, entries, files, isOpen, picked, revision, viewedFor, workspace])
 
   const onScroll = useCallback((top: number) => {
     scrollTop.current = top
@@ -816,10 +763,13 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     })
   }, [workspace])
 
-  const reveal = useCallback((path: string) => {
-    setOpened((previous) => new Map(previous).set(path, true))
-    handle.current?.scrollTo({ type: "item", id: path, align: "start" })
-  }, [])
+  // The picker takes focus before the destination is known. Keep only the field identity,
+  // since the virtualizer may recycle the editor while the picker is open.
+  const pickerFocus = useRef<ReviewFocus | undefined>(undefined)
+  const navigation = useReviewJumps(handle, stream, revision, view, HEADER_HEIGHT, entries, (path) => {
+    const file = byPath.get(path)
+    if (file && !isOpen(file, entries.get(path))) setOpened((previous) => new Map(previous).set(path, true))
+  })
 
   /** `j` and `k`, as in a review on GitHub: the next or previous file's header to the top. */
   const step = useCallback((by: 1 | -1) => {
@@ -858,10 +808,24 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
    * Escape lets go of them.
    */
   const walkLines = (key: string, extend: boolean): boolean => {
-    const at = cursor.current
+    if (!["ArrowUp", "ArrowDown", "Enter", "Escape"].includes(key)) return false
+    // A jump highlights the destination without picking it as a comment. Start the keyboard
+    // there only when the reviewer asks to work on that range.
+    const selected = handle.current?.getInstance()?.getSelectedLines()
+    let at = selected ? cursor.current : null
+    if (selected && selected === navigation.highlight && rangeKey(selected.id, selected.range) !== at?.key) {
+      const { id, range } = selected
+      const lines = linesOf(id)
+      const anchor = lines.findIndex((line) => line.lineNumber === range.start && line.side === range.side)
+      const head = lines.findIndex((line) => line.lineNumber === range.end && line.side === range.endSide)
+      if (anchor >= 0 && head >= 0) {
+        at = { id, anchor, head, key: rangeKey(id, range) }
+        picking.current = selected
+      }
+    }
     if (key === "Enter") {
       if (!at) return false
-      setPicked(picking.current)
+      onLineSelectionEnd()
       return true
     }
     if (key === "Escape") {
@@ -938,7 +902,15 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
   }), [diffStyle, onLineSelectionEnd, wrapDiff])
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      onKeyDown={(event) => {
+        if (!navigation.back || !event.altKey || event.ctrlKey || event.metaKey || event.key !== "ArrowLeft") return
+        if (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable=true]")) return
+        event.preventDefault()
+        navigation.back()
+      }}
+    >
       <div className="flex h-8 shrink-0 items-center gap-2 pr-1.5 pl-1.5 text-label">
         {picker}
         {counts ? (
@@ -953,16 +925,27 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
           </>
         )}
         <div className="ml-auto flex items-center text-faint">
-          <SearchSelect
-            value=""
-            options={jumpOptions}
-            onChange={reveal}
-            label="Jump to file"
-            placeholder="Jump to…"
-            searchPlaceholder="Jump to file"
-            emptyMessage="No changed file matches."
-            className="h-6 w-24 bg-transparent text-label text-faint ring-0"
-          />
+          <ReviewBack {...navigation} />
+          <span
+            className="contents"
+            onPointerDownCapture={(event) => {
+              if (event.target instanceof Node && event.currentTarget.contains(event.target)) pickerFocus.current = reviewFocus()
+            }}
+            onKeyDownCapture={(event) => {
+              if (event.target instanceof Node && event.currentTarget.contains(event.target)) pickerFocus.current = undefined
+            }}
+          >
+            <SearchSelect
+              value=""
+              options={jumpOptions}
+              onChange={(path) => navigation.jump(path, undefined, pickerFocus.current)}
+              label="Jump to file"
+              placeholder={navigation.back ? "Jump" : "Jump to…"}
+              searchPlaceholder="Jump to file"
+              emptyMessage="No changed file matches."
+              className={cn("h-6 bg-transparent text-label text-faint ring-0", navigation.back ? "w-16 px-1" : "w-24")}
+            />
+          </span>
           <IconAction label={anyOpen ? "Fold every file" : "Unfold every file"} size="xs" onClick={() => setAll(!anyOpen)}>
             {anyOpen ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
           </IconAction>
@@ -1015,6 +998,9 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
                   onToggle={toggle}
                   onViewed={markViewed}
                   queue={queue}
+                  revision={revision}
+                  onWriters={writers ? toggleWriters : undefined}
+                  match={<MatchButton path={file.path} matches={matches} revision={revision} jump={navigation.jump} />}
                   root={workspace}
                   load={load}
                   base={base}
@@ -1028,28 +1014,29 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
             renderAnnotation={(annotation, item) => {
               const side = "side" in annotation ? annotation.side : "additions"
               const line = annotation.lineNumber
-              const found = entries.get(item.id)?.loaded
-              const note = found?.kind === "diff" ? found.writers?.get(noteKey(side, line)) : undefined
+              const entry = entries.get(item.id)
+              const found = entry?.loaded
+              const note = entry?.revision === revision && entry.showWriters ? entry.writers?.get(noteKey(side, line)) : undefined
               const comments = allComments.filter((comment) => comment.workspace === workspace && comment.path === item.id)
               const picks = picked?.id === item.id && isPickEnd(picked.range, { lineNumber: line, side })
-              const noted = picks || comments.some((comment) => comment.line === line && comment.side === side) || (draft?.workspace === workspace && draft.path === item.id && draft.line === line && draft.side === side)
+              const noted = picks || comments.some((comment) => comment.line === line && comment.side === side) || activeDrafts.some(({ anchor }) => anchor.path === item.id && anchor.line === line && anchor.side === side)
               const writer = note ? <WriterRow note={note} harness={harness} /> : null
               if (!noted) return writer
-              const loaded = picked?.id === item.id ? found : undefined
+              const content = entry?.revision === revision && found?.kind === "diff" ? draftRevision(found.fileDiff) : undefined
               return (
                 <>
                 {writer}
                 <Annotation
-                  workspace={workspace}
-                  path={item.id}
+                  editing={content ? { view, revision: content, drafts: matchingDrafts(activeDrafts, view, item.id, content) } : undefined}
                   line={annotation.lineNumber}
                   side={side}
                   comments={comments}
                   selection={picks && picked ? (
                     <PickedDiffLines
+                      draft={picked.field}
                       path={workspacePath(`${workspace}/${item.id}`, target.cwd())}
                       base={base}
-                      diff={loaded?.kind === "diff" ? loaded.fileDiff : null}
+                      diff={found?.kind === "diff" ? found.fileDiff : null}
                       range={picked.range}
                       onDone={letGo}
                     />
@@ -1064,12 +1051,14 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
                   const hovered = getHoveredLine()
                   const side = hovered && "side" in hovered && (hovered.side === "additions" || hovered.side === "deletions") ? hovered.side : undefined
                   if (!hovered || !side) return
-                  const loaded = entriesRef.current.get(item.id)?.loaded
-                  const lines = loaded?.kind === "diff" && !loaded.fileDiff.isPartial
+                  const entry = entriesRef.current.get(item.id)
+                  if (entry?.revision !== revision || entry.loaded.kind !== "diff") return
+                  const loaded = entry.loaded
+                  const lines = !loaded.fileDiff.isPartial
                     ? side === "deletions" ? loaded.fileDiff.deletionLines : loaded.fileDiff.additionLines
                     : undefined
                   letGo()
-                  review.start({ owner, workspace, path: item.id, line: hovered.lineNumber, side, code: lines?.[hovered.lineNumber - 1]?.replace(/\r?\n$/, ""), base })
+                  review.start({ owner, workspace, path: item.id, line: hovered.lineNumber, side, code: lines?.[hovered.lineNumber - 1]?.replace(/\r?\n$/, ""), base }, view, draftRevision(loaded.fileDiff))
                 }}
               />
             )}
@@ -1085,13 +1074,16 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
  * One file's header. The stream mounts headers only for files in its window,
  * so a header asks for its own diff while it is mounted and the diff is due.
  */
-function FileHeader({ file, entry, open, viewed, root, queue, load, base, discardable, only = false, unsure, away = false, onToggle, onViewed }: {
+function FileHeader({ file, entry, match, open, viewed, root, queue, revision, onWriters, load, base, discardable, only = false, unsure, away = false, onToggle, onViewed }: {
   file: GitFile
+  match: ReactNode
   entry: Entry | undefined
   open: boolean
   viewed: boolean
   root: string
   queue: ReturnType<typeof diffQueue>
+  revision: symbol
+  onWriters?: (path: string) => void
   load: (path: string) => Promise<GitDiff>
   /** What the diff compares against. */
   base: string
@@ -1107,12 +1099,12 @@ function FileHeader({ file, entry, open, viewed, root, queue, load, base, discar
   onViewed: (path: string, on: boolean) => void
 }) {
   const target = useCommentTarget()
-  const due = entry ? entry.stale : open
+  const due = entry ? entry.revision !== revision : open || viewed
   useEffect(() => {
     if (!due) return
     queue.need(file.path)
     return () => queue.drop(file.path)
-  }, [due, file.path, queue])
+  }, [due, file.path, queue, revision])
   const slash = file.path.lastIndexOf("/")
   const folder = slash > 0 ? file.path.slice(0, slash + 1) : ""
   const name = file.path.slice(slash + 1)
@@ -1158,6 +1150,22 @@ function FileHeader({ file, entry, open, viewed, root, queue, load, base, discar
           <StatusLetter status={file.status} />
         </span>
       </button>
+      {match}
+      {onWriters ? (
+        <span data-review-writers className="size-6 shrink-0">
+          {open && entry?.revision === revision && entry.writers ? (
+            <IconAction
+              size="xs"
+              label="Show who changed these lines"
+              tip={entry.showWriters ? "Hide writers" : "Show who changed these lines"}
+              aria-pressed={!!entry.showWriters}
+              onClick={() => onWriters(file.path)}
+            >
+              <UsersIcon />
+            </IconAction>
+          ) : null}
+        </span>
+      ) : null}
       <label className={cn("pressable ml-1 flex h-6 shrink-0 cursor-pointer items-center gap-1.5 px-1.5 transition-colors duration-100 hover:bg-fill-hover", viewed ? "text-muted-foreground" : "text-faint hover:text-foreground")}>
         <input
           type="checkbox"

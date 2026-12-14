@@ -24,6 +24,7 @@ const totals: UsageTotals = {
   cacheWrite: 2_500_000,
   output: 3_000_000,
   messages: 280,
+  cacheCoverage: { reads: 280, writes: 280, input: 96_500_000 },
   cacheSavings: 812.4,
   typeCost: { input: 12, cacheRead: 28, cacheWrite: 10, output: 40 },
 }
@@ -53,7 +54,15 @@ assert.equal((html.match(/data-share-segment=/g) ?? []).length, 9, "a segment fo
 assert.match(html, /title="93% of input read from the cache"/)
 
 // A host from before the split: tokens only.
-const older = renderToStaticMarkup(<TypeSplit totals={{ ...totals, typeCost: undefined }} />)
+const older = renderToStaticMarkup(<TypeSplit totals={{ ...totals, typeCost: undefined, cacheCoverage: undefined }} />)
+assert.match(older, /coverage unknown/)
+const partial = renderToStaticMarkup(<TypeSplit totals={{ ...totals, cacheCoverage: { reads: 200, writes: 260, input: 95_000_000 } }} />)
+assert.match(partial, /95% of measured input read from the cache · 200 of 280 records reported reads · 260 of 280 records reported writes/)
+const empty = { ...totals, typeCost: undefined, cacheRead: 0, cacheWrite: 0 }
+const missing = renderToStaticMarkup(<TypeSplit totals={{ ...empty, cacheCoverage: { reads: 0, writes: 0, input: 0 } }} />)
+assert.match(missing, /Cache reads unreported · Writes unreported/)
+const zero = renderToStaticMarkup(<TypeSplit totals={{ ...empty, cacheCoverage: { reads: 280, writes: 280, input: empty.input } }} />)
+assert.match(zero, /0% of input read from the cache · 0 writes/)
 assert.deepEqual(legend(older, "Cost by type"), [])
 assert.deepEqual(legend(older, "Tokens by type"), ["input", "cacheRead", "cacheWrite", "output"])
 

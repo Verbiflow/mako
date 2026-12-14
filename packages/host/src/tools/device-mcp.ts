@@ -44,7 +44,7 @@ const Catalog = z.lazy(() => z.object({
 }))
 const Text = z.lazy(() => z.object({ isError: z.literal(false).optional(), content: z.array(z.object({ type: z.literal("text"), text: z.string() })).min(1).max(32) }))
 
-async function invoke(call: DeviceMcpCall, url: string, token: string, send: typeof fetch, signal: AbortSignal, check: () => Promise<void>): Promise<string> {
+async function invoke(call: DeviceMcpCall, url: string, token: string, send: typeof fetch, signal: AbortSignal, check: (effect?: boolean) => Promise<void>): Promise<string> {
   const { Client, StreamableHTTPClientTransport } = await heavy.mcpClients.load("an explicitly shared device tool")
   const client = new Client({ name: "mako", version: "1" })
   const methods = ["initialize", "notifications/initialized", "tools/list", "tools/call"]
@@ -57,7 +57,7 @@ async function invoke(call: DeviceMcpCall, url: string, token: string, send: typ
       if (methods.shift() !== method) throw new Error()
       const headers = new Headers(init.headers)
       headers.set("authorization", `Bearer ${token}`)
-      await check()
+      await check(method === "tools/call")
       signal.throwIfAborted()
       const response = await send(url, { method: "POST", body: init.body, headers, signal, redirect: "error" })
       if (response.headers.has("mcp-session-id") || method === "notifications/initialized") {
@@ -112,9 +112,9 @@ export function deviceTools(deps: McpProxyDeps): DeviceMcp {
         const key = deps.list.signInKey(call.server)
         const auth = await untilStopped(Promise.resolve(deps.oauth?.deviceToken?.(key, url, issuer, login)), signal)
         if (!auth || !/^[A-Za-z0-9._~+/-]+=*$/.test(auth.token)) throw new Error()
-        return await invoke(call, url, auth.token, deps.fetch ?? hostFetch, signal, async () => {
+        return await invoke(call, url, auth.token, deps.fetch ?? hostFetch, signal, async (effect) => {
+          await check(effect)
           if (!await auth.current()) throw new Error()
-          await check()
         })
       } catch {
         throw new Error("The device could not confirm a safe MCP result. The outcome is unknown. Do not repeat the operation.")

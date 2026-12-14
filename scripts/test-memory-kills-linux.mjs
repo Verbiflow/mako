@@ -89,8 +89,29 @@ systemctl --user start mako-host`, "node")
   await inside(administer, "node")
   await inside("systemctl restart user@1000.service")
   await until("the user's systemd again", "systemctl is-active user@1000.service", "root", (said) => said === "active")
-  await inside("rm -f /tmp/memory-kills.json; systemctl --user start mako-host", "node")
+  // This time give the host a separate child budget. The unit's own limit remains a safety net.
+  const group = "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/mako-host.service"
+  await inside(`rm -f /tmp/memory-kills.json
+cat >/tmp/with-child-limit.sh <<'SH'
+set -eu
+cd ${group}
+mkdir -p supervisor work
+echo 0 > supervisor/cgroup.procs
+echo +memory > cgroup.subtree_control
+echo 314572800 > work/memory.max
+exec /usr/local/bin/node /mako/${bundle}
+SH
+cat >>~/.config/systemd/user/mako-host.service.d/proof.conf <<'UNIT'
+Delegate=memory
+Environment=MAKO_CHILD_CGROUP=${group}/work
+ExecStart=
+ExecStart=/bin/sh /tmp/with-child-limit.sh
+UNIT
+systemctl --user daemon-reload
+systemctl --user start mako-host`, "node")
   const protectedResult = JSON.parse(await until("the protected host's result", "cat /tmp/memory-kills.json", "node", (said) => said.startsWith("{"), 120_000))
+  const workEvents = await inside(`cat ${group}/work/memory.events`)
+  if (!/oom_kill [1-9]/.test(workEvents)) throw new Error("the child did not hit its own limit")
   const other = await inside("systemd-run --user --quiet --unit=mako-proof-other sleep 30 && sleep 0.5 && cat /proc/$(systemctl --user show -p MainPID --value mako-proof-other)/oom_score_adj", "node")
   const lows = await inside("for c in user.slice user.slice/user-1000.slice user.slice/user-1000.slice/user@1000.service user.slice/user-1000.slice/user@1000.service/app.slice/mako-host.service; do echo \"$c $(cat /sys/fs/cgroup/$c/memory.low)\"; done")
   console.log({ protectedResult, otherUserService: other, lows })

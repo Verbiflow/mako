@@ -1,12 +1,17 @@
-import { DEVICE_OPERATIONS_HEADER, type DeviceReceipt } from "@mako/protocol/device-control"
+import { z } from "zod"
+import { ApiRunBoundSchema } from "@mako/protocol/device-runs"
+import { DEVICE_MCP_HEADER, DEVICE_OPERATIONS_HEADER, type DeviceReceipt } from "@mako/protocol/device-control"
 import { heavy } from "../base/heavy-packages.js"
 import { KeptSaveSchema, type MachineSave } from "@mako/protocol/saves"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
+import { isJsonObject } from "../base/json-values.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { HandoffSchema, MoveIdSchema } from "../contracts/thread-execution.js"
+import { childAccess, ThreadParentSchema } from "../contracts/agents.js"
+import { HandoffSchema, MoveIdSchema, type Handoff } from "../contracts/thread-execution.js"
 import type { Actor } from "../contracts/thread-identity.js"
 import { namedUuid } from "./cloud-moves.js"
-import type { MachineSaveLink } from "./machine-saves.js"
+import { checkedFinSource } from "./fin-source.js"
+import type { MachineSaveLink, SavedFin } from "./machine-saves.js"
 import { applyArrivalCheckout, openArrivedSessions, type MoveArrivalDeps, type MoveArrivalInput } from "./move-arrival.js"
 
 /**
@@ -23,6 +28,7 @@ import { applyArrivalCheckout, openArrivedSessions, type MoveArrivalDeps, type M
 
 export type MachineRestoreDeps = {
   arrival: MoveArrivalDeps
+  restoreFin?(fin: SavedFin): void
   reconcile?(conversation: string, operations: DeviceReceipt[]): Promise<DeviceReceipt[]>
   continueTurn(conversationId: string, input: { requestId: string; reason: "machine-lost"; continues: string; operations?: DeviceReceipt[]; actor: Actor }): void
 }
@@ -32,11 +38,29 @@ export type Restored = { from: number; ms: number; conversations: number; contin
 /** The save the Thread's object keeps, and the generation that took it. */
 export async function readSave(link: MachineSaveLink): Promise<{ save: MachineSave; generation: number } | undefined> {
   const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
-  const response = await fetchWith(link.save.url, { headers: { authorization: link.save.authorization, [DEVICE_OPERATIONS_HEADER]: "1" }, signal: AbortSignal.timeout(30_000) })
+  const response = await fetchWith(link.save.url, { headers: { authorization: link.save.authorization, [DEVICE_OPERATIONS_HEADER]: "1", [DEVICE_MCP_HEADER]: "1" }, signal: AbortSignal.timeout(30_000) })
   if (response.status === 404) return undefined
   if (!response.ok) throw new Error(`the Thread's save couldn't be read: the cloud answered ${response.status}`)
   const kept = KeptSaveSchema.parse(await response.json())
   return kept.save && kept.generation !== undefined ? { save: kept.save, generation: kept.generation } : undefined
+}
+
+const SavedFinSchema = z.lazy(() => z.object({ edge: ThreadParentSchema, bound: ApiRunBoundSchema.optional() }).strict())
+
+/** The machine's own handoff names the child. The start operation names its original conversation. */
+function savedFin(raw: MachineSave["handoff"], handoff: Handoff | undefined, machine: string): SavedFin | undefined {
+  if (!isJsonObject(raw) || !("fin" in raw)) return undefined
+  const fin = SavedFinSchema.safeParse(raw.fin).data
+  const edge = fin?.edge
+  if (!edge?.remote || edge.remote.source || edge.placed || edge.run || edge.origin !== "started" ||
+      !handoff || handoff.target.kind !== "cloud" || edge.child !== handoff.thread.id || edge.parent === edge.child ||
+      handoff.move !== namedUuid(`mako save\0${machine}\0${edge.child}`) ||
+      edge.startedBy.kind !== "agent" || edge.startedBy.session !== edge.parentSession ||
+      !childAccess(edge.remote.access, edge.asked.access) || !edge.op.startsWith(`start:${edge.parentSession}:`) ||
+      !handoff.sessions.some((session) => session.journals.includes(namedUuid(edge.op))))
+    throw new Error("The saved Fin does not match the Thread and start being restored.")
+  if (edge.source) checkedFinSource(edge.source)
+  return fin
 }
 
 /** Restores the Thread's save onto this machine, generation `generation` of `machine`, if an earlier one took it. */
@@ -55,6 +79,7 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
     return { harness: conversation.harness, nativeId: conversation.nativeId, open }
   })
   const handoff = save.handoff === undefined ? undefined : HandoffSchema.safeParse(save.handoff)
+  const fin = savedFin(save.handoff, handoff?.data, machine)
   if (handoff && !handoff.success) hostWarn("machine", "a save's Thread doesn't read here; its conversations open under new IDs", { from: kept.generation })
   const records = deps.arrival.records()
   if (!records) throw new Error("This host isn't linked to its Thread's records, so it can't restore its save.")
@@ -73,7 +98,16 @@ export async function restoreSave(deps: MachineRestoreDeps, link: MachineSaveLin
   const arriving: Pick<MoveArrivalInput, "folder" | "sessions" | "handoff"> = { folder, sessions }
   // Under the restore's move: a repeat takes the Thread once.
   if (handoff?.success) arriving.handoff = { ...handoff.data, move }
-  if (sessions.length) await openArrivedSessions(deps.arrival, { ...arriving, tree: applied?.tree }, records)
+  // Take both directions of the tree in the claim transaction, before a Session can report or take a command.
+  const arrival: MoveArrivalDeps = fin ? {
+    ...deps.arrival,
+    take: (claim, adopt) => deps.arrival.take(claim, () => {
+      if (!deps.restoreFin) throw new Error("This machine cannot restore the Fin’s parent.")
+      deps.restoreFin(fin)
+      adopt?.()
+    }),
+  } : deps.arrival
+  if (sessions.length) await openArrivedSessions(arrival, { ...arriving, tree: applied?.tree }, records)
   let continued = 0
   for (const conversation of save.conversations) {
     if (!conversation.turn) continue

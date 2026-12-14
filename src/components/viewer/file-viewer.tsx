@@ -486,8 +486,6 @@ const LazyDiff = lazy(async () => {
         lineAnnotations={annotations}
         renderAnnotation={(annotation) => range && isPickEnd(range, annotation) ? (
           <Annotation
-            workspace={root}
-            path={path}
             line={annotation.lineNumber}
             side={annotation.side}
             comments={[]}

@@ -18,7 +18,7 @@ import { mockAuthoring } from "./mock-authoring"
 import { encodeControlVideoBatch } from "@mako/control-runtime/contracts"
 import { planContinuation } from "@mako/host/contracts/thread-continuation"
 import { workDefault } from "@mako/host/contracts/harness-defaults"
-import { TREE_BUDGET, type AgentRefused, type AgentsDirected, type AgentsDirectInput, type AgentsRespondInput, type ChildState } from "@mako/host/contracts/agents"
+import { TREE_BUDGET, unwrapReviewed, unwrapReviewedNote, type AgentRefused, type AgentsDirected, type AgentsDirectInput, type AgentsRespondInput, type ChildState } from "@mako/host/contracts/agents"
 import type { AgentsAnswered } from "@mako/host/contracts/agent-tools"
 import { fixtureUsageSummary } from "./usage-fixture"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
@@ -1900,6 +1900,7 @@ export function installMockBridge() {
     controlPreviewPage: async () => null,
     ...mockAppshots,
     controlPreview: async () => null,
+    elementPickSource: async () => false,
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),
     controlPreviewFrame: async () => "ended" as const,
     // Element picks: a fixture's tabs, and a pick the "person" finishes 1.5 s
@@ -1916,6 +1917,44 @@ export function installMockBridge() {
         { browser: "chrome", tab: "t3", title: "Design tokens – Docs", url: "https://docs.example.com/tokens", inUse: false },
       ],
     }),
+    freezeElementPick: async ({ id }: { id: string }) => {
+      pickStarted.set(id, Date.now())
+      const canvas = document.createElement("canvas")
+      canvas.width = 980
+      canvas.height = 600
+      const ctx = canvas.getContext("2d")
+      if (!ctx) throw new Error("No fixture canvas")
+      const targets = [{ x: 60, y: 68, width: 530, height: 62, tag: "h1" }]
+      const box = (x: number, y: number, width: number, height: number, fill: string) => {
+        ctx.fillStyle = fill
+        ctx.beginPath()
+        ctx.roundRect(x, y, width, height, 12)
+        ctx.fill()
+      }
+      const text = (line: string, x: number, y: number, size: number, color = "#292933") => {
+        ctx.font = `550 ${size}px system-ui`
+        ctx.fillStyle = color
+        ctx.fillText(line, x, y)
+      }
+      box(0, 0, 980, 600, "#f3f2ef")
+      text("Northwind   /   Pricing", 60, 48, 17, "#706b64")
+      text("Find your workspace", 60, 114, 44)
+      for (const [i, name] of ["Starter", "Team", "Studio"].entries()) {
+        const x = 60 + i * 292
+        box(x, 164, 276, 290, "#ffffff")
+        text(name, x + 24, 212, 24)
+        text(["$9", "$24", "$48"][i]!, x + 24, 283, 40)
+        text(["1 project", "12 projects", "Unlimited projects"][i]!, x + 24, 328, 16, "#706b64")
+        box(x + 24, 372, 228, 56, i === 1 ? "#5448ba" : "#292933")
+        text("Start a trial", x + 89, 406, 17, "#ffffff")
+        targets.push({ x: x + 24, y: 182, width: 174, height: 42, tag: "h2" }, { x: x + 24, y: 234, width: 125, height: 60, tag: "p" },
+          { x: x + 24, y: 372, width: 228, height: 56, tag: "button" })
+      }
+      text("Billing email", 60, 532, 17)
+      box(194, 498, 310, 52, "#323232")
+      return { id, width: 980, height: 600, x: 0, y: 0, targets, masks: [{ x: 194, y: 498, width: 310, height: 52 }], png: canvas.toDataURL("image/png").split(",")[1]! }
+    },
+    checkElementFrame: async (id: string) => pickStarted.has(id) ? "same" as const : "gone" as const,
     startElementPick: async (request: { id: string }) => {
       pickStarted.set(request.id, Date.now())
       return { status: "picking" as const, title: "Pricing · Fixture app", url: "http://rail-re-render-audit.thread.localhost:20140/pricing" }
@@ -2514,6 +2553,7 @@ export function installMockBridge() {
     return {
     useResetCredit: async (harness: string, name: string): Promise<ResetCreditOutcome> => {
       await new Promise((resolve) => setTimeout(resolve, 600))
+      if (harness === "claude" && name === "default") return "busy"
       if (harness !== "codex" || name !== "personal") return "no-credit"
       personalReset = true
       return "reset"
@@ -2542,6 +2582,16 @@ export function installMockBridge() {
             { usedPercent: 81, windowMinutes: 10_080, resetsAt: now + 3 * day, scope: "Opus" },
           ],
           balances: [{ label: "Extra usage", remaining: 37.6, total: 50, unit: "usd" }],
+          // Claude's kinds: a 5-hour reset it takes only at a limit, a model's own, and a weekly one.
+          resetCredits: {
+            available: 4,
+            expiresAt: loadedAt + 9 * day,
+            options: [
+              { id: "session-gift", kind: "session", label: "5-hour reset", description: "Refills the 5-hour limit.", available: 2, expiresAt: loadedAt + 9 * day, atLimitOnly: true },
+              { id: "launch-opus", kind: "model", scope: "Opus", label: "Opus reset", description: "Refills the Opus limit and gives back what it used of the week. It doesn't reset the whole week.", available: 1, expiresAt: loadedAt + 80 * day },
+              { id: "weekly-gift", kind: "weekly", label: "Weekly reset", description: "Refills the weekly limit.", available: 1, expiresAt: null },
+            ],
+          },
         },
         "claude:account-team": {
           status: "ok",
@@ -2565,7 +2615,7 @@ export function installMockBridge() {
           status: "ok",
           plan: "pro",
           windows: [{ usedPercent: 23, windowMinutes: 10_080, resetsAt: now + 4 * day }],
-          balances: [{ label: "Credits", remaining: 62_494, unit: "credits" }],
+          balances: [{ label: "Credits", remaining: 62_494, unit: "credits", prepaid: true }],
         },
         "codex:personal": personalReset
           ? {
@@ -2584,7 +2634,11 @@ export function installMockBridge() {
                 { usedPercent: 34, windowMinutes: 300, resetsAt: loadedAt + 48 * 60_000 },
                 { usedPercent: 92, windowMinutes: 10_080, resetsAt: loadedAt + 1.5 * day },
               ],
-              resetCredits: { available: 2, expiresAt: loadedAt + 22 * day },
+              resetCredits: {
+                available: 2,
+                expiresAt: loadedAt + 22 * day,
+                options: [{ id: "RateLimitResetCredit_mock", kind: "full", label: "Full reset", description: "Thanks for using Codex! You've been granted one free rate limit reset.", available: 2, expiresAt: loadedAt + 22 * day }],
+              },
             },
         "cursor:default": {
           status: "ok",
@@ -4054,11 +4108,12 @@ export function installMockBridge() {
     agentsThreadSpend: async (conversation: string) => (conversation === APEX_CONVERSATION ? apexThreadSpend() : null),
     agentsRedirect: async (_conversation: string, input: { to: string }) => ({ to: input.to, withdrawn: true, delivery: "turn" as const }),
     // As the host draws it: an event in the Apex's conversation, and no turn of the Apex's.
-    agentsDirect: async (conversation: string, input: AgentsDirectInput): Promise<AgentsDirected | AgentRefused> => {
+    agentsDirect: async (conversation: string, wire: AgentsDirectInput): Promise<AgentsDirected | AgentRefused> => {
+      const input = unwrapReviewedNote(wire)
       const snapshot = liveSnapshots.get(conversation)
       const agent = snapshot?.nativeAgents?.agents.find((each) => each.child?.thread === input.to)
       if (!snapshot || !agent?.child?.name) return { refused: "unknown-child", why: "That isn't one of this Thread's Fins." }
-      const direct = { to: agent.child.name, fin: agent.child.thread, request: input.request, received: crypto.randomUUID(), delivery: "turn" as const, at: Date.now() }
+      const direct = { exchange: input.exchange, to: agent.child.name, fin: agent.child.thread, request: input.request, received: crypto.randomUUID(), delivery: "turn" as const, at: Date.now() }
       if (!snapshot.blocks.some((block) => block.type === "event" && block.direct?.request === input.request)) {
         const event = { kind: "event" as const, label: `You wrote to ${direct.to} directly`, body: input.text, direct }
         const next = { ...snapshot, revision: snapshot.revision + 1, blocks: [...snapshot.blocks, { type: "event" as const, label: event.label, body: event.body, direct }] }
@@ -4136,7 +4191,8 @@ export function installMockBridge() {
       return true
     },
     // As the host answers it: the Fin goes on, and its entry says so in the Apex's next batch.
-    agentsRespond: async (conversation: string, input: AgentsRespondInput): Promise<AgentsAnswered | AgentRefused> => {
+    agentsRespond: async (conversation: string, wire: AgentsRespondInput): Promise<AgentsAnswered | AgentRefused> => {
+      const input = unwrapReviewed(wire)
       respondCalls.push({ conversation, ...input })
       const snapshot = liveSnapshots.get(conversation)
       const agent = snapshot?.nativeAgents?.agents.find((each) => each.child?.thread === input.fin)
@@ -4152,15 +4208,35 @@ export function installMockBridge() {
         emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: conversation, revision: next.revision, updates: [], nativeAgents })) })
         return { answered: "person", child: agent.child.thread, name: agent.child.name ?? agent.title }
       }
+      if (input.staged && input.ask === "report:swipe:372" && new URLSearchParams(location.search).has("decisionConflict"))
+        return { refused: "conflict", why: "This question was answered on another device." }
+      if (agent.child.questions?.some(q => q.ask.id === input.ask)) {
+        const child = { ...agent.child, questions: agent.child.questions.filter(q => q.ask.id !== input.ask) }
+        const nativeAgents = { ...snapshot.nativeAgents, agents: snapshot.nativeAgents.agents.map(each => each === agent ? { ...agent, child } : each) }
+        const next = { ...snapshot, revision: snapshot.revision + 1, nativeAgents }
+        liveSnapshots.set(conversation, next)
+        emit({ type: "live-batch", batch: { id: conversation, revision: next.revision, updates: [], nativeAgents } })
+        return { answered: "report", child: child.thread, name: child.name ?? agent.title, ask: input.ask, delivery: "turn" }
+      }
       if (!open?.ask || open.ask.id !== input.ask) return { refused: "conflict", why: `${agent.child.name ?? agent.title} no longer waits on that: it was answered.` }
       const picked = input.option === undefined ? input.answer : open.ask.options?.[input.option]?.label
       const going: ChildState = { kind: "working", step: "Read your answer", ...(open.ask.kind === "report" && picked && { answered: { by: "person" as const, answer: picked } }) }
       const moved: NativeAgent = { ...agent, state: { kind: "working" }, child: { ...agent.child, state: going } }
-      const nativeAgents = { ...snapshot.nativeAgents, agents: snapshot.nativeAgents.agents.map((each) => (each === agent ? moved : each)) }
+      // The decisions scene models a host that delivered this exact selection. Typing "Plain" is a different answer.
+      const decidedTone = input.ask === "report:push-wording:tone" && new URLSearchParams(location.search).get("fins") === "decisions"
+      const agents = snapshot.nativeAgents.agents.map((each): NativeAgent => {
+        if (each === agent) return moved
+        if (!decidedTone || each.child?.name !== "haptics" || each.child.state?.kind !== "queued") return each
+        const state: ChildState = input.option === 0
+          ? { kind: "starting", step: "launching" }
+          : { kind: "queued", ahead: 0, reason: "tree-running", refused: "A different choice answered the question. Review the result." }
+        return { ...each, child: { ...each.child, state } }
+      })
+      const nativeAgents = { ...snapshot.nativeAgents, agents }
       const next = { ...snapshot, revision: snapshot.revision + 1, nativeAgents }
       liveSnapshots.set(conversation, next)
       emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: conversation, revision: next.revision, updates: [], nativeAgents })) })
-      return { child: agent.child.thread, name: agent.child.name ?? agent.title, answered: open.ask.kind, ...(open.ask.kind === "report" && { delivery: "turn" as const }) }
+      return { child: agent.child.thread, name: agent.child.name ?? agent.title, answered: open.ask.kind, ...(open.ask.kind === "report" && { delivery: "turn" as const, ask: input.ask }) }
     },
     nativeRouting: async () => [
       { harness: "claude", state: "control", via: "The PreToolUse callback Mako registers denies a routed `Agent` or `Workflow` call with a message naming `agents_start`.", verified: { version: "2.1.314", how: "test:native-routing-live" }, installed: "2.1.314" },

@@ -31,6 +31,7 @@ import {
 } from "./scan.js"
 
 interface Bucket extends UsageTotals {
+  cacheCoverage: NonNullable<UsageTotals["cacheCoverage"]>
   key: string
   reportedCost: number
   estimatedCost: number
@@ -269,7 +270,7 @@ const BUILT_IN: JsonlReader<z.infer<typeof BuiltInContextSchema>> = {
     const message = objectValue(root.message)
     const usage = BuiltInUsage.safeParse(message?.usage).data
     if (!message || !usage) return null
-    const counts = usageCounts(exclusiveTokens(usage))
+    const counts = usageCounts(exclusiveTokens(usage), usage.cacheRead, usage.cacheWrite)
     const cost = usage.cost?.total
     if (tokenTotal(counts) === 0 && !cost) return null
     const id = stringValue(root.id)
@@ -547,6 +548,9 @@ function merge(target: Bucket, bucket: Bucket): void {
   target.estimatedCost += bucket.estimatedCost
   target.input += bucket.input
   target.output += bucket.output
+  target.cacheCoverage.reads += bucket.cacheCoverage.reads
+  target.cacheCoverage.writes += bucket.cacheCoverage.writes
+  target.cacheCoverage.input += bucket.cacheCoverage.input
   target.cacheRead += bucket.cacheRead
   target.cacheWrite += bucket.cacheWrite
   target.messages += bucket.messages
@@ -582,6 +586,7 @@ function empty(key: string): Bucket {
     output: 0,
     cacheRead: 0,
     cacheWrite: 0,
+    cacheCoverage: { reads: 0, writes: 0, input: 0 },
     messages: 0,
     pricedTokens: 0,
     unpricedTokens: 0,
@@ -607,6 +612,11 @@ function add(bucket: Bucket, event: LedgerEvent, tokens: number, estimate: numbe
   }
   bucket.input += event.input
   bucket.output += event.output
+  if (event.readKnown || event.cacheRead > 0) {
+    bucket.cacheCoverage.reads += 1
+    bucket.cacheCoverage.input += event.input + event.cacheRead + event.cacheWrite
+  }
+  if (event.writeKnown || event.cacheWrite > 0) bucket.cacheCoverage.writes += 1
   bucket.cacheRead += event.cacheRead
   bucket.cacheWrite += event.cacheWrite
   bucket.messages += 1
@@ -628,6 +638,7 @@ function totalsOf(bucket: Bucket): UsageTotals {
     output: bucket.output,
     cacheRead: bucket.cacheRead,
     cacheWrite: bucket.cacheWrite,
+    cacheCoverage: { ...bucket.cacheCoverage },
     messages: bucket.messages,
     pricedTokens: bucket.pricedTokens,
     unpricedTokens: bucket.unpricedTokens,

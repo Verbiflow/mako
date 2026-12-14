@@ -22,6 +22,8 @@ on:
       - packages/host/src/contracts/local-folder.ts
       - packages/host/src/workspaces/session-methods.ts
       - scripts/package-windows.mjs
+      - scripts/release-signing.mjs
+      - scripts/verify-windows-signing.mjs
       - scripts/smoke-windows-install.mjs
       - scripts/audit-package.mjs
       - scripts/test-packaged-imports.mjs
@@ -43,6 +45,8 @@ on:
       - .github/workflows/windows-release.yml
       - build/installer.nsh
       - scripts/package-windows.mjs
+      - scripts/release-signing.mjs
+      - scripts/verify-windows-signing.mjs
       - scripts/smoke-windows-install.mjs
       - native/video-windows/**
       - native/windows-helper/**
@@ -63,6 +67,8 @@ jobs:
     timeout-minutes: 90
     environment:
       name: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'test' }}
+    env:
+      MAKO_REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && vars.MAKO_REQUIRE_SIGNING || '' }}
     defaults:
       run:
         shell: bash
@@ -75,6 +81,25 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+
+      - name: Check signing inputs
+        env: &signing
+          MAKO_CLOUD_URL: ${{ vars.MAKO_CLOUD_URL }}
+          MAKO_WINDOWS_PUBLISHER: ${{ startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_PUBLISHER_NAME || '' }}
+          AZURE_TENANT_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_AZURE_CLIENT_SECRET || '' }}
+          MAKO_AZURE_SIGNING_ENDPOINT: ${{ startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_TRUSTED_SIGNING_ENDPOINT || '' }}
+          MAKO_AZURE_SIGNING_ACCOUNT: ${{ startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_TRUSTED_SIGNING_ACCOUNT || '' }}
+          MAKO_AZURE_SIGNING_PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_TRUSTED_SIGNING_PROFILE || '' }}
+          WIN_CSC_LINK: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_CERT_P12 || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_CERT_PASSWORD || '' }}
+        run: |
+          mode=$(node scripts/release-signing.mjs windows)
+          echo "Windows distribution $mode"
+          if [[ "$mode" != "unsigned" ]]; then
+            echo 'MAKO_REQUIRE_SIGNING=1' >> "$GITHUB_ENV"
+          fi
 
       - uses: ./.github/actions/install-dependencies
 
@@ -135,23 +160,14 @@ jobs:
             ${{ runner.temp }}/cua-target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
+      - run: npm run -s test:renderer-assets
+
       # Authenticode on a version tag, from the `release` environment's credentials (see scripts/package-windows.mjs);
       # every other run is unsigned and never sees them. Unsigned installs and runs but turns the updater off, as an
       # unsigned Mac build does.
       - name: Package the installer
-        env:
-          MAKO_CLOUD_URL: ${{ vars.MAKO_CLOUD_URL }}
-          MAKO_WINDOWS_PUBLISHER: ${{ startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_PUBLISHER_NAME || '' }}
-          AZURE_TENANT_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_AZURE_TENANT_ID || '' }}
-          AZURE_CLIENT_ID: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_AZURE_CLIENT_ID || '' }}
-          AZURE_CLIENT_SECRET: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_AZURE_CLIENT_SECRET || '' }}
-          MAKO_AZURE_SIGNING_ENDPOINT: ${{ startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_TRUSTED_SIGNING_ENDPOINT || '' }}
-          MAKO_AZURE_SIGNING_ACCOUNT: ${{ startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_TRUSTED_SIGNING_ACCOUNT || '' }}
-          MAKO_AZURE_SIGNING_PROFILE: ${{ startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_TRUSTED_SIGNING_PROFILE || '' }}
-          WIN_CSC_LINK: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_CERT_P12 || '' }}
-          WIN_CSC_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.WINDOWS_CERT_PASSWORD || '' }}
+        env: *signing
         run: |
-          npm run -s test:renderer-assets
           node scripts/package-windows.mjs
           cat release/package-inputs.json
 
@@ -164,7 +180,7 @@ jobs:
           sha256sum Mako-Setup-x64.exe > SHA256SUMS-windows.txt
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: success() || !startsWith(github.ref, 'refs/tags/v')
         with:
           name: Mako-Windows-x64-${{ github.run_id }}
           path: |

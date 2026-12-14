@@ -48,7 +48,7 @@ class WithoutRoomWatch extends HostJobs {
 /** The six harnesses, as an Apex or a child runs on them here: each a scripted driver, two of them steering at the next step as Claude's and OpenCode's do. */
 export const HARNESSES = ["claude", "codex", "cursor", "grok", "opencode", "devin"] as const
 /** Every harness a Thread here can start a Fin on: the six, and Antigravity, which per-harness cases don't run on. */
-const STARTABLE = [...HARNESSES, "antigravity"] as const
+export const STARTABLE = [...HARNESSES, "antigravity"] as const
 /**
  * The harnesses a test's per-harness cases run on: all six, or those `MAKO_TEST_HARNESSES` names (comma-separated), so
  * CI can spread one test's harnesses over several shards. A test still pairs harnesses from all six.

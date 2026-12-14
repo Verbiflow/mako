@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react"
 import { CheckIcon, XIcon } from "lucide-react"
-import { FIN_WORD } from "@mako/host/contracts/agents"
-import { approvalWords, childGroup, childStateOf, childWord, DONE_NEEDS_YOU, REVIEW_THE_CHANGE } from "@mako/host/contracts/children"
+import { approvalWords, finGroup, childStateOf, childWord, DONE_NEEDS_YOU, questionWords, REVIEW_THE_CHANGE } from "@mako/host/contracts/children"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import { FinMark } from "@/components/stage/child-tabs"
 import { HarnessIcon } from "@/components/ui/provider-icon"
@@ -37,7 +36,7 @@ export function FinsNeedYou({
   const children = useThreadChildren(thread)
   const needs = useMemo(
     () =>
-      children.filter((agent) => childGroup(childStateOf(agent)) === "needs"),
+      children.filter((agent) => finGroup(agent) === "needs"),
     [children]
   )
   const notice = useThreadAsks(thread).some((ask) => isLimitAsk(ask.ask.id))
@@ -110,17 +109,18 @@ export function FinAsks() {
  * Shiver card and the Inbox.
  */
 function FinAskSteps({ apex, asks, own = false }: { apex: string; asks: readonly PersonAsk[]; own?: boolean }) {
-  const [at, setAt] = useState(0)
-  const index = Math.min(at, asks.length - 1)
+  const [selected, select] = useState(asks[0]!)
+  const at = asks.findIndex((each) => each.fin === selected.fin && each.ask.id === selected.ask.id)
+  const index = Math.max(0, at)
   const ask = asks[index]!
   const approval = ask.ask.kind === "approval"
-  const summary = asks.length === 1 ? `${ask.title} needs you` : `${asks.length} ${FIN_WORD}s need you`
+  const summary = asks.length === 1 ? `${ask.title} needs you` : `${asks.length} questions for you`
   return (
     <AskCard
       askKey={`fin-asks:${apex}:${asks.map((each) => `${each.fin}:${each.ask.id}`).join(",")}`}
       at={index}
       steps={asks.length}
-      onStep={setAt}
+      onStep={(step) => select(asks[step]!)}
       summary={summary}
       data-fin-asks={asks.length}
       data-own-asks={own || undefined}
@@ -177,7 +177,7 @@ export function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
       aria-busy={sending || undefined}
       className="flex flex-col gap-1.5"
     >
-      <p className="max-w-prose text-ui text-foreground/90">{ask.question}</p>
+      <p className="max-w-prose text-ui break-words text-foreground/90">{questionWords(ask)}</p>
       {ask.ask.action ? (
         <p className="max-w-prose text-label text-muted-foreground">
           {ask.ask.action}

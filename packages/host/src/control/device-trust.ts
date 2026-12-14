@@ -1,11 +1,12 @@
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { DEVICE_MCP_CHECK_PATH, type DeviceMcpCheck } from "@mako/protocol/device-control"
 import { randomUUID } from "node:crypto"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import {
   CAPABILITY_WORDS, DEVICE_CAPABILITIES, DEVICE_TRUST_GRANTS_PATH, DEVICE_TRUST_KEYS_PATH, DEVICE_TRUST_PAIRINGS_PATH, DEVICE_TRUST_REVOKES_PATH,
   GrantSchema, PAIRING_MS, RUNNER_CERT_MOST_MS, STANDING_GRANT_MOST_MS, THREAD_GRANT_MOST_MS,
-  carriedAuth, carry, deviceTrustPairingPath, keyEntryHash, newNonce, newRunnerSigner, pairingCode, pairingNonce, pairingRevealed, possessionProof, possessionProven,
+  callDigest, carriedAuth, carry, deviceTrustPairingPath, keyEntryHash, newNonce, newRunnerSigner, pairingCode, pairingNonce, pairingRevealed, possessionProof, possessionProven,
   readKeyList, revokeSigned, signDeviceCall, signGrant, signKeyEntry, signRevoke, signRunnerCert, verifyDeviceCall,
   type CarriedAuth, type DeviceCallAuth, type DeviceCapability, type DeviceTrust, type DeviceTrustRefusal, type Grant, type KeyEntry, type KeyRecord,
   type NamedTrustKey, type NonceBook, type Pairing, type PlatformKey, type ProtectionMode, type RetiredKey, type RunnerCert, type TrustPostAnswer, type TrustSigner,
@@ -145,9 +146,11 @@ export type ApprovalCall = {
 /** How the person answered a call (`approve`): allowed, and by what; or not, and why, with the ask still open when it waits. */
 export type ApprovalOutcome = { run: true; by: "once" | "thread" | "always" } | { run: false; why: string; waiting?: { ask: string; device: string } }
 
+export type CloudTool = Omit<DeviceMcpCheck, "id"> & { runner: string }
+
 /** How a check went: run (granted, issued just now, unchecked, or would have been refused) or refused, and why. */
 export type TrustOutcome =
-  | { run: true; trust: "granted" | "issued" | "unchecked" | "would-refuse" | "free" | "per-call"; grant?: Grant; refusal?: DeviceTrustRefusal; why?: string }
+  | { run: true; trust: "granted" | "issued" | "unchecked" | "would-refuse" | "free" | "per-call"; cloudTool?: { sender: CloudTool; owner: string; expires: number }; grant?: Grant; refusal?: DeviceTrustRefusal; why?: string }
   | { run: false; refusal: DeviceTrustRefusal; why: string; grant?: Grant }
 
 const StateSchema = z.lazy(() => z.object({
@@ -462,6 +465,15 @@ export class DeviceTrustHost {
     return source?.device === device && !this.#denied({ thread, apex }) ? source.name : undefined
   }
 
+  cloudToolAllowed({ thread, apex, key }: CloudTool): boolean {
+    return this.#live.has(key) && !this.#denied({ thread, apex })
+  }
+
+  async cloudToolCurrent({ thread, apex, key, runtime }: CloudTool, id: string): Promise<boolean> {
+    const answer = await this.#deps.account.post(DEVICE_MCP_CHECK_PATH, { thread, ...(apex && { apex }), key, runtime, id })
+    return answer.ok
+  }
+
   /** A local approval can outlast a grant, or the person can revoke it while answering. */
   operationAllowed(grant: Grant): boolean {
     return grant.expires > this.#now() && !this.#state.revoked.includes(grant.id)
@@ -498,6 +510,15 @@ export class DeviceTrustHost {
     if (this.#deps.replayProof && auth) void this.#replayCheck(auth, { env: facts.env, account: facts.account, device: facts.device, own: this.#ownKey(key) }, { action: call.action, digest, needs: call.needs })
     if (call.deviceTool && verdict.ok) {
       if (mode !== "enforce" || !this.#live.has(key.id)) return { run: false, refusal: "auth-missing", why: "MCP sharing requires a paired device enforcing access." }
+      const { cert, thread, apex } = verdict
+      if (cert.issuer.kind === "platform") {
+        if (call.via !== `cloud:${thread}` || call.thread !== thread || !cert.machine || this.#denied({ thread, apex }))
+          return { run: false, refusal: "denied", why: "That runner cannot use a shared MCP tool here." }
+        const runner = await callDigest([cert.issuer.key, cert.runner, cert.runnerMldsa ?? ""])
+        const sender = { thread, ...(apex && { apex }), runtime: cert.machine, runner, key: key.id }
+        const owner = await callDigest([facts.env, facts.account, facts.device])
+        return { run: true, trust: "free", cloudTool: { sender, owner, expires: cert.expires } }
+      }
       // No capability was requested. The verifier has authenticated the request, not any attached grant.
       return { run: true, trust: "free" }
     }
@@ -619,15 +640,20 @@ export class DeviceTrustHost {
    */
   async approve(call: ApprovalCall): Promise<ApprovalOutcome> {
     await this.open()
-    if (await this.#deps.actsAlways()) return { run: true, by: "always" }
+    const cloudTool = call.via.startsWith("cloud:") && call.call.action === "mcp-call"
+    if (!cloudTool && await this.#deps.actsAlways()) return { run: true, by: "always" }
     const scope = { thread: call.thread, ...(call.apex && { apex: call.apex }), via: call.via, label: call.label }
-    if (this.#allowedFor(scope)) return { run: true, by: "thread" }
+    if (!cloudTool && this.#allowedFor(scope)) return { run: true, by: "thread" }
     const now = this.#now()
     const same = `${call.via}:${call.thread}:${call.same}`
     const once = this.#once.get(same)
     if (once !== undefined) {
       if (!call.lasting || once <= now) this.#once.delete(same)
       if (once > now) return { run: true, by: "once" }
+    }
+    if (cloudTool && this.#pending.size >= 32) {
+      for (const [id, pending] of this.#pending) if (pending.until <= now) this.#pending.delete(id)
+      if (this.#pending.size >= 32 && !this.#pending.has(same)) return { run: false, why: "Too many pending approvals." }
     }
     const { pending } = await this.#pendingAsk(same, scope, call.needs, { view: call.call, same, lasting: call.lasting === true })
     const answer = await this.#within(pending.answered)

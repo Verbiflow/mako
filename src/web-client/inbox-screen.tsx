@@ -15,8 +15,6 @@ import { useArchiving } from "./archive-thread"
 import { isUnread, useReadState } from "./read-state"
 import { foldThreads, type WebThread } from "./threads"
 
-const noTyped = () => undefined
-
 /**
  * The phone's Inbox: every Fin asking the person, its answers in reach of a thumb and sent through its Apex's host, so
  * the answer leaves the dock, the Shiver and the desk at once; then the Threads waiting on the person, opened to answer;
@@ -69,7 +67,7 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
             <h2 className="web-section-label -mx-2 text-attention">Needs you</h2>
             {fins.map((fin) => (
               <div key={fin.key} data-inbox-item={fin.key}>
-                <FinAskCard apex={fin.apex.conversation} ask={fin.ask} more={0} answerTyped={noTyped} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
+                <FinAskCard apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
               </div>
             ))}
           </section>

@@ -2,6 +2,7 @@ import {
   MachineGrantsAnswerSchema, RunnerCertAnswerSchema, carry, machineDeviceGrantsPath, machineRunnerCertPath, newNonce, newRunnerSigner, signDeviceCall,
   type CarriedAuth, type Grant, type RunnerCert, type RunnerCertAnswer, type TrustSigner,
 } from "@mako/protocol/device-trust"
+import { DEVICE_MCP_HEADER } from "@mako/protocol/device-control"
 import { hostStopping, untilStopped } from "../base/host-stopping.js"
 
 /*
@@ -53,7 +54,7 @@ export class MachineRunner {
     if (!link) return undefined
     const lifetime = hostStopping()?.signal
     const signal = AbortSignal.any([AbortSignal.timeout(CALL_MS), ...(lifetime ? [lifetime] : [])])
-    const headers = { authorization: `Bearer ${link.credential}`, ...(body !== undefined && { "content-type": "application/json" }) }
+    const headers = { authorization: `Bearer ${link.credential}`, ...(body !== undefined && { [DEVICE_MCP_HEADER]: "1", "content-type": "application/json" }) }
     const response = await untilStopped(this.#fetch(new URL(path(link.machine), link.gatewayUrl), { method: body === undefined ? "GET" : "POST", headers, ...(body !== undefined && { body }), signal }), signal)
     return { status: response.status, text: await untilStopped(response.text(), signal) }
   }
@@ -82,6 +83,11 @@ export class MachineRunner {
       }
     })()
     return this.#certing
+  }
+
+  /** A machine's journal Thread can differ from the Thread the account assigned to it. */
+  async toolThread(): Promise<string | undefined> {
+    return (await this.#certificate())?.cert.thread
   }
 
   /**
@@ -120,12 +126,12 @@ export class MachineRunner {
    * What a call to `device` carries: its grant, the runner's certificate and the request signed for it, under the names
    * a call carries them by (`CarriedAuth`), a cloud's P-256 certificate beside its hybrid one; none unsigned.
    */
-  async authorize(device: string, call: { action: string; digest: string }): Promise<CarriedAuth | undefined> {
+  async authorize(device: string, call: { action: string; digest: string; tool?: boolean }): Promise<CarriedAuth | undefined> {
     const answer = await this.#certificate()
     const cert = answer?.cert
     if (!answer || !cert?.thread || !this.#signer) return undefined
     const signer = await this.#signer
-    const grant = await this.#grantsFor(device, cert)
+    const grant = call.tool ? undefined : await this.#grantsFor(device, cert)
     const req = { device, thread: cert.thread, ...(cert.apex && { apex: cert.apex }), action: call.action, digest: call.digest, nonce: newNonce(), at: this.#now() }
     const signed = (each: RunnerCert, carrying: Grant | undefined) => signDeviceCall({ cert: each, ...(carrying && { grant: carrying }), req }, each.runnerMldsa ? signer : p256Half(signer))
     // The P-256 auth is for a device that can't check the hybrid certificate: one from before hybrid signatures, or one

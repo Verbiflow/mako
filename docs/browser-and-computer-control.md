@@ -57,7 +57,10 @@ for that device (`controlClient(call, {name, local})`), every call wrapped as
 control service) to `RemoteControl`, which sends it to that device's host over
 the account's link (`placeLink`, `mako:control-remote`). There each calling
 device and Thread has its own control session (`RemoteControlHost`, closed
-after ten minutes unused); only a desktop's call is taken, or the account's own
+after ten minutes unused). The receiving host gives its worker browser access
+for that binding only. Each browser request checks the live binding and device
+switch. The worker cannot forward calls to a third device. Ending the binding
+releases its browser tabs. Only a desktop's call is taken, or the account's own
 for one of its cloud Threads (`accountCall`, below), and looking is served at
 any access. A Thread at full access acts (input, commands, files written,
 recordings, forwards); one below full access acts only once the person on that
@@ -200,7 +203,17 @@ A caught control fault, the CLI error and the js report's error carry
 or `unknown`) and `recovery.next` (`observe`, `screenshot`, `correct-request`,
 `ask-user`, `use-different-tool` or `stop`). Earlier effects still count.
 A rejection alone doesn't prove that nothing went out. A person's pause or
-Stop ends control for this turn. A receipt with a focus change or a lost
+Stop ends control for this turn. When a failed js cell printed anything
+(including first-call documentation) or the diagnostic exceeds 512 characters,
+its first text block gives the outcome and next action from the report, with
+counts of completed and uncertain effects when recorded. It always warns against
+rerunning the cell, since an unsent step can follow one that ran even when the
+report lists no effects. It quotes no printed text, arguments
+or error messages. This keeps Stop and replay warnings visible even when the
+transcript clips the reply or the host keeps a long text in a file. The original
+output and diagnostic follow in their own blocks, in order.
+
+A receipt with a focus change or a lost
 window guard says the input went out and to observe the target. It stops
 a batch with `step-interrupted` before an expectation can clear the guard.
 
@@ -605,6 +618,84 @@ path that never clips a live screencast. The overlay removes itself 45 s
 after its host stops polling. `scripts/test-element-pick.ts` drives a React 19
 page on Vite's dev server in headless Chromium.
 
+A pick from the inspector names the preview binding the person saw. Its
+opaque ID changes with the tab, owner, connection or lease. A changed
+preview ends the pick, even if a new tab has the same title. The host
+checks the binding again before the desk adds chips and before a shortcut
+send, since the desk can still show the last frame. The browser lease
+stays on the host. A pick from the chooser names its own tab directly.
+
+Each selected node keeps its original slot through description, source
+lookup and cropping. A detached or changed node is skipped, as are form
+fields, editable areas and elements marked `data-private`. The page
+address on the chip omits credentials, query and fragment. Mako never
+looks up a replacement by selector.
+
+A crop stays inside the selected element. Before and after capture, the
+picker checks its bounds against fields and private markers in the page
+and open shadow roots, including overlays that ignore pointer events.
+The crop and frozen review both measure private text separately because
+it can extend past its parent or render when the parent has no box.
+They visit each open shadow tree before the host’s light children so a
+private slot also hides the text and elements it displays. A chip checks
+its own subtree and follows slots and shadow hosts back to the document.
+If that path exceeds 256 nodes, or a slot pulls in content the chip cannot
+check, the picker skips the chip. Reassigning a slot invalidates a selection
+that depends on it and any crop or frozen review in progress.
+The picker leaves out the image if a field intersects, the bounds move, the
+scan exceeds 20,000 elements and text nodes combined, 256 open shadow roots
+or 256 field boxes, or capture fails. An incomplete pick keeps the remaining chips, images and comment
+in order as a draft for review. The send shortcut requires every image.
+
+These checks cannot rule out unmarked sensitive text, content in embedded
+frames or closed shadow roots, or changes between the two checks. Review
+the markup and images before sharing them.
+
+Changing the draft or Thread cancels the pick. The send shortcut belongs
+to the draft that accepted every chip. A later edit, a different target,
+a routed message, a queue edit or a plan decision leaves sending to the
+person. A cancelled or superseded pick cannot add chips on a late reply.
+
+**Freeze & annotate** in the tab chooser, or **Freeze and annotate** in a
+browser preview, takes one picture of the visible page. The page keeps
+running. The desk marks elements by their rectangles in that picture.
+Click to pin an element, drag a region, or use the arrow keys to choose
+an element and Enter to pin it. R starts a region. Move it with arrows
+and resize it with Shift and arrows. Write a note for each pin. Select
+its number to edit it, or remove it to renumber the remaining notes.
+
+Review shows each PNG and its note, tag, position in the original page
+and size in CSS pixels. The message pairs these through numbered element
+chips and identifies the frozen viewport size. It contains no page URL,
+selector, markup, styles or whole frame. Pins use at most 60% of the
+frame in total, up to ten per review. A draft with content accepts pins
+for later sending. An empty draft can also send the reviewed pins once.
+Escape or Cancel discards the review. It expires after ten minutes.
+Connecting to the tab and capturing the picture have separate deadlines
+of 15 and 12 seconds. Once the picture is ready, each source check has
+three seconds to answer within the remaining review time.
+
+The host checks the original document and preview before capture returns,
+on review, on acceptance and again before a direct send. A page that
+changes during capture needs a fresh freeze. A later edit, scroll, zoom,
+resize or change of tracked bounds requires confirmation to use the
+original picture. Navigation to another document, losing the tab or a
+preview switch prevents delivery from the editor. A late change during
+staging leaves the chips for review in the original draft. Mako never
+looks up a replacement element or takes another picture to send.
+
+The host masks form fields, editable and private areas, embedded frames,
+canvas, video, embedded objects and opaque custom elements before the
+desk receives the picture. It scans open shadow roots and refuses crops
+touching a mask. It stops at 20,000 elements and text nodes combined,
+256 open shadow roots, 512 protected nodes, 1,200
+element targets and 1,600 pixels on the picture’s long side. A page
+that exceeds the privacy scan budget or uses pinch zoom cannot be frozen.
+The host keeps the source check, the desk holds the masked image and only
+accepted crops enter attachment staging. Check the crops before sharing.
+Unmarked text, closed shadow roots on ordinary elements, visual overflow
+and changes between checks can escape detection.
+
 An Appshot (a window's picture and its outline, attached from the + menu or
 the Appshot shortcut) is a Mako control read, not a system of its own. The
 outline is `@mako/control/computer/outline`, a sibling of the view
@@ -620,6 +711,12 @@ Screen Recording) as it connects, and again when the chooser opens or the
 shortcut is turned on if that was skipped. `packages/control/test/outline.mjs`
 covers the projection and `scripts/test-appshot-live.mjs` a real capture, the
 SDK and the CLI.
+
+An Appshot in a sent prompt opens where the reader pressed its chip. The
+preview stays there while a late picture or reply moves the transcript,
+so the reader can still turn on the element outlines. Escape gives focus
+back to the chip without scrolling to it. Opening the preview leaves the
+transcript free to follow the answer or keep the reader's place.
 
 One process talks to the driver daemon: the host's `DriverBroker`
 (`packages/control-runtime/src/driver-broker.ts`). It speaks the daemon's
@@ -706,11 +803,46 @@ in the transcript's top-right corner (`ControlPreviewOverlay`, the `transcript.o
   card was. Every picture path paints the device pixels it occupies: frames through the painter
   (`control-preview-painter.ts`) and the cloud stream onto canvases sized by `device-pixel-content-box`, desk and
   native captures as video fitted to the same box.
-- **When the source changes.** The panel and the card replace the canvas when the conversation, target or frame
-  stream changes. A remote viewer can also receive a new poster or a key that restarts the sequence on the same
+- **One visit to one source.** The host gives each visit a random `sourceId` scoped to the conversation. A change
+  of grant, tab lease, browser generation or window starts a new visit. Returning to the same handle starts
+  another. The native client marks visits before it combines pending observations, so even a visit too short
+  to deliver breaks the chain. The host keeps the grant, lease and native visit marker private. A pause alone
+  keeps the same source. A window replacement that reports exactly the same handles without a lifetime event
+  is indistinguishable to the producer.
+- **When the source changes.** The activity, JPEG envelope and pointer identify their visit. A viewer pins its
+  capture or media watch to that visit. On a switch the host retires that watch, including its unread packets.
+  The panel and card replace the canvas, decoder and capture even when the title, size and sequence agree.
+  Each frame server subscription owns its stream and cannot paint a later visit. A remote viewer can also
+  receive a new poster or a key that restarts the sequence on the same
   canvas. It clears that canvas and retires the old decoder, even if the new picture has the same dimensions and
   codec. Once live video paints, a pending poster cannot cover it or a later stream. A simulator streaming JPEGs
   can keep painting them in order. The player discards a late completion if a newer picture already painted.
+- **Across builds.** The native visit travels in an optional loopback header so older hosts can keep checking
+  the same body. Only a preview advertising `sourceId` gets a pinned page, window or video request. Only a
+  pinned video read opts into the reset bit (mask 2) in the local batch flags. A lost watch sets it so the
+  viewer clears pending output before accepting another key, regardless of sequence. Legacy readers keep
+  the original flags. The link carries the same opaque request and unchanged video packets, so its version
+  stays the same. Without producer support the viewer can only distinguish changes to the old target or
+  stream fields. The mixed cases run in `test-control-video.ts`, `test-control-preview-media.ts` and
+  `test-control-preview-state.ts`.
+- **A remote viewer catching up.** Each window has its own unread video queue. When it fills, an incoming key frame
+  that fits starts the new queue immediately. The viewer skips deltas until it has the key they need. The host
+  still acknowledges bytes on arrival so one slow window cannot stall the others. With all eight viewer slots taken,
+  another window waits for the next one-second sweep before trying again. Ending the preview wakes those reads too.
+  Changing the target closes the old media watch and retires its queues. Hiding a live window retires its decoder
+  and reads. On return it joins as a fresh viewer. A pause between turns keeps the last picture. If the decoder was
+  full when the turn paused, the viewer takes its remaining queued pictures once, even if the window hides
+  while it draws them. A different viewer cannot take that queue. If the agent
+  has already acted again on the same target when a pause arrives, the window takes its final pictures and
+  immediately reads for the new action.
+- **Pacing the remote canvas.** An isolated decoded picture paints immediately. If the player gets several
+  pictures between animation callbacks it keeps one pending picture, closing each one it replaces. A final
+  picture can paint even when the source goes still. The player decodes every key and delta in order. It
+  pauses its own packet reader when 6 to 12 pictures are outstanding, taking smaller steps when drawing is
+  expensive so intermediate results can still appear. A full decoder without progress for a second restarts
+  with a fresh viewer. Hiding or replacing a live viewer releases the wait and cancels its pending paint.
+  Animation callbacks estimate when the window can paint. Draw time includes synchronous stalls and cannot
+  tell us the GPU's actual load. The rate label counts draws against the source sequences they represent.
 - **What each picture costs.** A desk page plays as a tab capture in a `<video>`, decoded by the GPU. A tab in a Chrome
   reached over its debugging port arrives as JPEGs from the frame server's own screencast, which the painter decodes
   with `ImageDecoder` off the main thread and draws into the canvas. At the card the two cost the same; enlarged, the

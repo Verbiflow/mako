@@ -46,9 +46,10 @@ import type {
   AccountRemovalOutcome,
   AccountUsage,
   HarnessAccount,
+  ResetCreditOutcome,
   SelectedAccount,
 } from "../contracts/accounts.js"
-import { accountIdentity, sameLogin } from "../contracts/accounts.js"
+import { accountIdentity, sameLogin, selectionOf } from "../contracts/accounts.js"
 import type { MachineAccounts } from "./machine-accounts.js"
 import { clearLoginPending, loginPending, readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { childProcessEnv } from "../base/child-environment.js"
@@ -153,11 +154,6 @@ async function removingNames(root: AccountRoot, provider: string): Promise<Reado
 
 function capabilitySelection(root: AccountRoot, capability: ProviderAccountCapability): Promise<string | null> {
   return capability.mode === "selectable" ? root.readSelection(capability.provider) : Promise.resolve(null)
-}
-
-/** An account's name as a selection holds it: the CLI's own login is no selection. */
-function selectionOf(account: string): string | null {
-  return account === "default" ? null : account
 }
 
 function spentPercent(usage: AccountUsage): number | null {
@@ -751,6 +747,22 @@ export class HarnessAccounts {
       hostWarn("accounts", "a limit's warning wasn't kept; it may come again", { harness: offer.harness, error: error instanceof Error ? error.message : String(error) })
     }
     return true
+  }
+
+  /** Whether the harness's accounts can spend a reset credit (`useResetCredit`). */
+  spendsResets(harness: string): boolean {
+    return this.capabilities.get(harness)?.useResetCredit !== undefined
+  }
+
+  /**
+   * Spend one of `name`'s reset credits (`AccountUsageReadings.useResetCredit`): `credit`, a reading's option, or the
+   * provider's next. One that reset the account, now or on an earlier try of the same attempt, gives it its room back:
+   * its cooldowns end and what waits on it goes at once (`AccountCooldowns.restored`), not at the limit's own reset.
+   */
+  async useResetCredit(harness: string, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
+    const outcome = await this.usage.useResetCredit(harness, name, attempt, credit)
+    if (outcome === "reset" || outcome === "already-used") await this.cooldowns.restored(harness, name)
+    return outcome
   }
 
   /**

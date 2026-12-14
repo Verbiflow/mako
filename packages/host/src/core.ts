@@ -24,7 +24,7 @@ import { FinTargetSchema } from "./contracts/fin-tuning.js"
 import { machinePullsPath, type CloudRun, type CloudRunStart, type CloudRunStarted } from "@mako/protocol/automations-cloud"
 import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
-import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadHandOff, type ThreadReturnOptions, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
+import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadMoveTarget, type ThreadHandOff, type ThreadReturnOptions, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
 import { existsSync, watch, type FSWatcher } from "node:fs"
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
@@ -55,7 +55,7 @@ import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { ToolRefusals } from "./base/tool-refusals.js"
 import { errorMessage } from "./base/error-message.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
-import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, readPlaceHarnesses, warmPieces } from "./harnesses/index.js"
+import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, followAutoResets, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, readPlaceHarnesses, warmPieces } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -2050,6 +2050,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   late.conversations = opened
   // An account's limit has room again (a reading shows it, or a turn ran on it): what waits on it goes now, not at its reset.
   providerHost.accounts.cooldowns.onRoom((harness, account, model) => opened.live.roomBack(harness, account, model))
+  // A limit that would hold work for hours spends the account's reset by itself, while the person leaves that on.
+  followAutoResets(providerHost.accounts, {
+    enabled: () => preferences.value("limits.autoReset") !== false,
+    used: ({ harness, account, reset, until }) => emit({ type: "account-auto-reset", harness, name: account, reset, until }),
+  })
   // Mako's bot as the account's gateway names it, which agents' commits credit (`commit-attribution.ts`); a Mac signed
   // out, or a gateway that can't say, keeps the one the host knows.
   void late.cloud?.githubAuthorship?.().then((read) => { if (read?.bot) opened.commitAttribution.identify(read.bot) }, () => undefined)
@@ -2189,10 +2194,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     moves: live.moves,
     tree: (thread, planning) => late.conversations?.agents?.treePlace(thread, planning) ?? {},
     movableFins: (thread) => late.conversations?.agents?.movableFins(thread) ?? [],
-    checkMovingFin: (parent, child, op, device, following) => {
+    checkMovingFins: (parent, selected, device, following) => {
       const agents = late.conversations?.agents
       if (!agents) throw new Error("Reconnect this device to move the Fins.")
-      agents.checkMovingFin(parent, child, op, device, following)
+      agents.checkMovingFins(parent, selected, device, following)
     },
     prepareTree: async (thread, destination) => {
       const agents = late.conversations?.agents
@@ -2268,6 +2273,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await preferences.syncForMove()
     },
     ...harnessSkewLog && { skew: (moving: readonly string[]) => harnessSkewLog.note(moving) },
+    nativeVersion: (harness) => harnesses.updates.restoreRuntime(harness).version,
+    finEdge: (child) => threads.store?.edges().of(child),
     interchangeable: (harness) => harnesses.updates.restoreRuntime(harness).interchangeable,
   })
   late.cloudMoves = cloudMoves || undefined
@@ -3972,6 +3979,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     warm: async (harness, folder, tuning) => {
       await harnesses.profiles.resolveLaunch(harness, folder, tuning)
     },
+    takeFin: (edge) => {
+      const kept = threads.store?.keepEdge(edge)
+      if (!kept || kept.child !== edge.child || kept.parent !== edge.parent || kept.op !== edge.op || kept.parentSession !== edge.parentSession ||
+          kept.closedAt !== undefined || kept.remote?.device !== edge.remote?.device || kept.remote?.access !== edge.remote?.access)
+        throw new Error("The moving Fin conflicts with a Thread already on this machine.")
+    },
     signedIn: (harness) => machineSignIns?.some((install) => install.harness === harness && install.status === "installed"),
     refreshCarried: async () => shell.refreshMachineCarried?.(),
     label: (harness) => opened.harnessLabel(harness),
@@ -4101,6 +4114,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     remembered: (harness, nativeId) => threads.memory?.recall(harness, nativeId),
     store: () => threads.store ?? undefined,
     sendRecords: (link, paths) => catalog.sendRecords(link, paths),
+    redactFin: (edge) => redactHeld(edge, variableValues.redaction()),
     arrival,
     carry: { git, scratch: join(environment.dataRoot, "moves"), outside: threadOutside, history: threadHistory, tree: threadTree, notes: threadNotes },
   })
@@ -4522,7 +4536,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       }
       if (channel === "mako:thread-move" && cloudMoves) {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move`'s schema before routing it.
-        const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, MoveTarget | undefined]
+        const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, ThreadMoveTarget | undefined]
         if (!to?.withFins) late.agentAsks?.retire(conversationId, "move")
         return { handled: true, value: encodeRuntimeValue(await cloudMoves.move(conversationId, move, handOff, to ? { to } : {})) }
       }

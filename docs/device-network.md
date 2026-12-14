@@ -134,8 +134,25 @@ Keep both devices online until the destination answers. The owner carries the mo
 
 ### Moving selected Fins
 
-Choose individual local Fins in the Thread’s device picker. The selection names exact child IDs in
-`MoveTarget.withFins`. Without it, moving a parent leaves the Fins running where they are. Each selected
+Choose individual local Fins in the Thread’s picker. The selection names exact child IDs in
+`withFins`. For Mako Cloud the picker shows a rate for the parent and one machine per selected Fin.
+The device checks that rate again when it reserves the machines. Each Fin needs its own worktree, a
+compatible native Session, sign-in and access to its repository. Finish pending approvals and waits
+first. A Fin with open Fins of its own stays on the device. An older destination without group support
+can still take the parent alone. Cloud placement uses a separate reservation per move attempt. The
+original start still identifies the Fin’s reports. The parent carries the route back to the source
+device while the Fin carries the route to its parent. The parent checks the account for the exact
+claim before sending work to the new machine. A missing answer leaves work on hold.
+
+Pausing the parent for handoff leaves its turn open to continue. Mako waits until that turn ends
+before scheduling its next automatic Shiver check-in. Existing waits still block the move.
+
+Before reserving any machines, the source checks that each named account is available for the right
+harness and has not expired. Sessions using the default login rely on the destination’s sign-in check.
+The source keeps each Session’s exact account binding through launch, including an explicit default.
+Changing that binding during preparation stops the move.
+
+For another device the selection goes in `MoveTarget.withFins`. Without it, moving a parent leaves the Fins running where they are. Each selected
 worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
 checks the whole selection and confirms every report route. It transfers up to three Fin worktrees at
 once and applies their checkpoints in turn because sibling worktrees share Git’s temporary refs.

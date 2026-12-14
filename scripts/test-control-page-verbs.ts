@@ -159,6 +159,7 @@ const js = async (code: string) => {
     .map((block) => block.text ?? "")
   return {
     error: result.isError === true,
+    texts,
     text: texts.join("\n"),
     value: () => JSON.parse(texts.at(-1)!),
   }
@@ -360,8 +361,12 @@ await form.steps([
   {do:"click", at:{role:"button",name:"After"}},
 ])`)
   assert.equal(unmet.error, true)
-  assert.match(unmet.text, /^Error step-unmet \(rejected\): Step 1 of 2 \(click button "Next"\) was sent, but the change it expected, \{"text":"Step two"\}, didn't appear within 300 ms\. The target shows instead:\npage "Form"/)
-  assert.match(unmet.text, /\nStep 1 was sent; step 2 wasn't\.\nBefore failing, this cell ran: click e\d+\. Observe before acting again; do not rerun the cell\.$/)
+  // Keep the warning separate so it survives even if the page description gets clipped.
+  assert.equal(unmet.texts.length, 2)
+  const [warning, detail] = unmet.texts
+  assert.equal(warning, "Cell failed. The call was rejected. The failing step was sent. Cell effects: 1 completed, 0 unknown. Do not rerun the cell. Check the exact target before acting again.\n")
+  assert.match(detail!, /^Error step-unmet \(rejected\): Step 1 of 2 \(click button "Next"\) was sent, but the change it expected, \{"text":"Step two"\}, didn't appear within 300 ms\. The target shows instead:\npage "Form"/)
+  assert.match(detail!, /\nStep 1 was sent; step 2 wasn't\.\nBefore failing, this cell ran: click e\d+\. Observe before acting again; do not rerun the cell\.$/)
   const destructive = await js(`await form.steps([{do:"click", at:{role:"button",name:"Delete account"}}])`)
   assert.match(destructive.text, /^Error destructive-step \(nothing dispatched\): Step 1 \(click button "Delete account"\) can delete/)
   assert.deepEqual((await js(`await form.evaluate("[window.nexted ?? null, window.after ?? null, window.deleted ?? null]")`)).value(), [1, null, null], "Next once, nothing after it, nothing deleted")

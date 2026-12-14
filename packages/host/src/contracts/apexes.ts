@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { LISTED_PLAN_CHARS, type ListedApex } from "@mako/protocol/thread-listing"
 import { APEX_WORD, FIN_WORD, SHIVER_WORD } from "./agents.js"
-import { askWords, childGroup, childStateOf, finLine, openAsk } from "./children.js"
+import { askWords, childGroup, childStateOf, finLine, personQuestions, type OpenAsk } from "./children.js"
 import type { NativeAgent } from "./native-agents.js"
 import type { RoleRules } from "./fin-tuning.js"
 import { notedMemories, unnotedCount, type Memory, type MemoryKind, type MemoryScope } from "./memory.js"
@@ -666,6 +666,11 @@ function waitsOnPerson(section: string): boolean {
   return /^waiting on\b/i.test(section)
 }
 
+/** An answer belongs to this exact ask, even if another question on the same Fin has identical words. */
+export function digestAskKey(thread: string, open: OpenAsk): string {
+  return `ask:${thread}:${open.ask?.id ?? open.question}`
+}
+
 /**
  * An Apex's digest, from what Mako already holds of its Fins (their asks, decisions, reports, failures, work) and the
  * lines its plan says wait on the person. Nothing in it is written by hand, so it can't drift from how things stand:
@@ -680,12 +685,12 @@ export function apexDigest(fins: readonly NativeAgent[], plan: string | undefine
     const group = childGroup(state)
     const fin = { thread: agent.child.thread, ...(agent.child.name && { name: agent.child.name }), title: agent.title ?? agent.child.name ?? FIN_WORD }
     const at = agent.since ?? agent.settledAt ?? agent.observedAt
-    const ask = openAsk(state)
-    if (group === "needs" && ask) {
+    const questions = personQuestions(agent)
+    for (const ask of questions) {
       const kind = ask.on === "approval" ? "approval" : ask.done ? "decision" : "ask"
-      digest.needs.push({ key: `ask:${fin.thread}:${ask.ask?.id ?? ask.question}`, fin, line: askWords(ask), kind, at })
-      continue
+      digest.needs.push({ key: digestAskKey(fin.thread, ask), fin, line: askWords(ask), kind, at })
     }
+    if (questions.length) continue
     if (group === "failed" || group === "done") {
       if (seenAt !== undefined && at <= seenAt) continue
       const line = finLine(state) ?? (group === "failed" ? "Failed" : "Done")

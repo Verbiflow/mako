@@ -107,7 +107,7 @@ function devinEvent(source: string, row: z.infer<typeof RowSchema>, sessions: Re
   const [request, written, model, metrics, credits, acus] = fields ?? []
   const call = DevinStoredCall.safeParse({ request_id: request, created_at: written, generation_model: model, metrics, committed_credit_cost: credits, committed_acu_cost: acus }).data
   if (!call) return undefined
-  const counts = usageCounts(devinStoredTokens(call.metrics))
+  const counts = usageCounts(devinStoredTokens(call.metrics), call.metrics.cache_read_tokens, call.metrics.cache_creation_tokens)
   if (tokenTotal(counts) === 0) return undefined
   const bill = devinStoredBill(call)
   const billed: UnitSpend | undefined = bill?.credits ? { amount: bill.credits, unit: "credits" } : bill?.acus ? { amount: bill.acus, unit: "ACUs" } : undefined

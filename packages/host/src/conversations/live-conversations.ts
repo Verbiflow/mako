@@ -1252,7 +1252,7 @@ export class LiveConversations {
     targetBindingId?: string,
     displayText?: string,
     actor?: Actor,
-    marks: Pick<LiveRequest, "goal" | "review" | "verbatim" | "wake" | "digest" | "pause" | "grants" | "notification" | "expects"> = {}
+    marks: Pick<LiveRequest, "goal" | "review" | "verbatim" | "wake" | "digest" | "pause" | "grants" | "notification" | "expects" | "preserveQuestions"> = {}
   ): LiveRequest {
     // Settings may finish resolving after stop cleared the residents. A replay's earlier admission may be durable;
     // callers must read its receipt from the next host under the same ID, not treat this as a definitive refusal.
@@ -1368,7 +1368,7 @@ export class LiveConversations {
         displayText,
         ...marks.grants && { grants: marks.grants },
         ...marks.notification && { notification: marks.notification },
-      }, actor)
+      }, actor, undefined, marks.preserveQuestions)
       return request
     }
     request.inputDigest = inputDigest
@@ -1629,7 +1629,7 @@ export class LiveConversations {
   private admit(resident: Resident, request: LiveRequest): LiveRequest {
     request.attachments = this.assets.retainPrompt(request.attachments, request.id)
     const previousSnapshot = resident.snapshot
-    const control = request.continues?.auto ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
+    const control = request.continues?.auto || request.preserveQuestions ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
     // A fork's first request is the version of the prompt it was made before: kept with its ancestry, and indexed.
     const ancestry = control.ancestry
     const first = ancestry && ancestry.firstRequest === undefined && !request.continues?.auto && !resident.snapshot.requests.length ? { ...ancestry, firstRequest: request.id } : undefined
@@ -1822,7 +1822,7 @@ export class LiveConversations {
     return this.checkpoints.recover()
   }
 
-  transfer(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation): LiveSnapshot {
+  transfer(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation, preserveQuestions?: true): LiveSnapshot {
     this.admission.assert()
     const resident = this.records.require(id)
     if (resident.rewinding)
@@ -1830,7 +1830,7 @@ export class LiveConversations {
         "Wait for the workspace rewind to finish before switching providers"
       )
     this.moves.assertStarts(resident)
-    return this.transfers.accept(id, input, this.threads.actor(actor), continues)
+    return this.transfers.accept(id, input, this.threads.actor(actor), continues, undefined, preserveQuestions)
   }
 
   /**
@@ -1892,6 +1892,7 @@ export class LiveConversations {
       attachments: failed.attachments,
       tuning: failed.tuning,
       notification: failed.notification,
+      preserveQuestions: failed.preserveQuestions,
       status: "queued",
       continues: { requestId, reason: failed.interruption?.reason ?? "connection-lost", auto: false },
     })

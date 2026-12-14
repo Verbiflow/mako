@@ -106,7 +106,7 @@ assert.match(
 assert.equal(planText("pro"), "Pro")
 assert.equal(planText("X Premium+"), "X Premium+")
 
-// Reset credits show only on a harness that declares it spends them (Codex), whatever a reading carries.
+// Reset credits show only on a harness that declares it spends them (Claude Code, Codex), whatever a reading carries.
 threadsStore.set({ descriptors: fixtureHarnesses })
 accountsStore.set({
   loadedAt: now,
@@ -149,6 +149,7 @@ accountsStore.set({
       plan: "Team",
       windows: [],
       balances: [{ label: "Promotional credit", remaining: 3_730.31, total: 5_000, unit: "usd" }],
+      resetCredits: { available: 3, expiresAt: null },
     },
   },
 })
@@ -186,7 +187,8 @@ assert.match(menu, /\$3,730 of \$5,000 promotional credit left/)
 assert.match(menu, /No usage limits reported for this plan/)
 assert.match(menu, />Max</)
 assert.match(menu, />2 resets available · Read 40m ago</, "the menu names the credits; their expiry is in the tooltip")
-assert.doesNotMatch(menu, /5 resets available/, "Claude Code declares no reset credits, so a reading's are not shown")
+assert.match(menu, />5 resets available</, "Claude Code's resets are shown")
+assert.doesNotMatch(menu, /3 resets available/, "Cursor declares no reset credits, so a reading's are not shown")
 assert.match(menu, /title="2 resets available · first expires/)
 assert.match(menu, />Reads after its next run</, "another login is one line in the menu")
 const page = renderToStaticMarkup(<AccountLimits density="page" />)
@@ -197,8 +199,8 @@ assert.match(page, /data-pace-words="true">ahead of pace</, "Settings says when 
 assert.match(page, /data-pace-words="true">behind pace</)
 assert.match(menu, />Opus</, "the menu names a scoped window by its scope")
 assert.match(menu, /Read 40m ago/, "a kept reading says how old it is")
-assert.equal((menu.match(/Use a reset credit/g) ?? []).length, 1, "a reset is offered only where a window is nearly out")
-assert.ok(menu.indexOf("Use a reset credit") > menu.indexOf('aria-label="Codex accounts"'))
+assert.equal((menu.match(/>Use a reset</g) ?? []).length, 2, "a reset is offered wherever an account holds one, however full its windows")
+assert.ok(menu.lastIndexOf(">Use a reset<") > menu.indexOf('aria-label="Codex accounts"'))
 assert.equal((menu.match(/aria-pressed="true"/g) ?? []).length, 2, "each switchable harness marks its own active account")
 assert.doesNotMatch(
   menu.slice(menu.indexOf('aria-label="Cursor accounts"')),

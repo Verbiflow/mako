@@ -54,10 +54,11 @@ interface AccountCapabilityBase
    */
   shownReads?: { everyMs: number; reason: string }
   /**
-   * Spend one of the account's reset credits to empty its windows. The same
-   * `attempt` repeated after a lost answer spends nothing more.
+   * Spend one of the account's reset credits to empty its windows: `credit`, a reading's `ResetCreditOption.id`, or
+   * the provider's next when none is named. The same `attempt` repeated after a lost answer spends nothing more; an
+   * answer that can't say whether it spent one throws, so the attempt is tried again rather than a new one.
    */
-  useResetCredit?(name: string, attempt: string): Promise<ResetCreditOutcome>
+  useResetCredit?(name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome>
 }
 
 interface SelectableAccounts extends AccountCapabilityBase {

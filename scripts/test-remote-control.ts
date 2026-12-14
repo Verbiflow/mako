@@ -1,3 +1,4 @@
+import "./test-device-browser.ts"
 import "./test-device-mcp.ts"
 import "./test-device-operations.ts"
 import assert from "node:assert/strict"

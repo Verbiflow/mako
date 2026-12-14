@@ -51,7 +51,7 @@ assert.equal(rollupLabel(counts), "12 Fins: 2 need you · 5 working · 2 queued 
 assert.equal(rollupChip(counts), "12 Fins · 2 need you · 5 working", "the composer's chip")
 const card = renderToStaticMarkup(<ShiverCard thread={APEX_THREAD} />)
 assert.match(card, /data-shiver="12"/, "the header counts every Fin, not the first few")
-assert.match(text(card), /^12 Fins 2 need you · 5 working · 2 queued · 1 idle · 2 done Stop all$/, `the header's words: ${text(card)}`)
+assert.match(text(card), /^12 Fins 2 need you · 5 working · 2 queued · 1 idle · 2 done Discuss & review Stop all$/, `the header's words: ${text(card)}`)
 assert.deepEqual([...card.matchAll(/data-group="(\w+)"/g)].map((group) => group[1]), ["needs", "working", "queued", "idle", "done"], "the bar is split by every group that's here, in order")
 assert.doesNotMatch(card, /and \d+ more|Waiting on \d+ agents?/, "no cutoff and none of the old line's words")
 // Stop all asks about the Fins it reaches, never the Apex, which already settled.
@@ -81,6 +81,10 @@ roster(scene)
 const draw = (row: ReactElement) => renderToStaticMarkup(row)
 const needs = (agent: NativeAgent, compact = false) => draw(<NeedsRow agent={agent} apex={APEX_CONVERSATION} apexTitle={APEX_TITLE} onOpen={() => undefined} compact={compact} />)
 const line = (agent: NativeAgent, conversation?: string) => draw(<ShiverLineRow agent={agent} onOpen={() => undefined} conversation={conversation} />)
+for (const compact of [true, false]) {
+  const waiting = draw(<ShiverLineRow agent={byName(children, "haptics")} compact={compact} onOpen={() => undefined} />)
+  assert.match(text(waiting), /push-wording · Needs “Plain” from you/)
+}
 
 // Needs you: the question, the harness and model, the options with the recommended one first and labelled, its time in one unit.
 const wording = needs(byName(children, "push-wording"))
@@ -206,3 +210,5 @@ assert.equal(escalated.words.match(/asks you|needs you/g)?.length, 2, "two read 
 assert.match(escalated.fold, /^4 Fins finished/)
 
 console.log("Shiver card: every Fin counted and reachable, needs-you first, rows that say their turn and who they ask, quiet Fins, answers through the host, and one Shiver update per wake")
+
+await import("./test-shiver-conversation.ts")
