@@ -185,6 +185,7 @@ import {
 import { variablesCause } from "../contracts/ask-causes.js"
 import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, scopeDriftLine, sharingWords, FOCUS_MS, isBrief, apexAsk, apexNote, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, fromApex, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
+import { FinRestarts } from "./fin-restarts.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
@@ -438,6 +439,10 @@ interface OtherApexRef {
 function madePaused(request: LiveRequest): boolean {
   const hold = holdOf(request)
   return hold?.kind === "paused" && hold.by === "mako"
+}
+
+function pausedForFin(request: LiveRequest): boolean {
+  return madePaused(request) && (request.actor?.kind === "agent" || request.continues?.auto === true || makoSent(request))
 }
 
 /**
@@ -1194,6 +1199,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly queueHeard = new Map<string, string>()
   /** Fins' conversations whose cut turn's time came with no room (`mayWake`). */
   private readonly wakingForRoom = new Set<string>()
+  private readonly restarts = new FinRestarts()
   /** Fins holding a place now (`occupies`): one that lets go frees it for what waits, at once. */
   private readonly occupying = new Set<string>()
   private stopped = false
@@ -1493,7 +1499,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     await this.runs.reconciled()
     if (this.stopped) return
     // A host that stops meanwhile resumes nothing: the next one takes up what this one would have.
-    if ((await this.deps.live.readIn(this.resumeReads(store), "read in Fins to resume")) && !this.stopped) this.resume()
+    if (!(await this.deps.live.readIn(this.resumeReads(store), "read in Fins to resume")) || this.stopped) return
+    await this.observe()
+    if (!this.stopped) this.resume()
   }
 
   /**
@@ -1583,7 +1591,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       // So is one holding work for a sign-in: its row reads it from its conversation, as waiting for an execution place.
       if ((last?.status !== "done" && last?.status !== "failed") || (conversation && (this.deps.live.leftUnsettled(conversation) || this.deps.live.leftSignInHold(conversation)))) this.resumePaused(edge)
       // Whatever the last host left of it, a cut turn nothing picks up reaches its Apex.
-      if (conversation) this.watchCut(conversation)
+      if (conversation && !this.restarts.has(conversation)) this.watchCut(conversation)
       // One at work as this host starts is watched from the last activity its journal kept: a turn hung across a
       // restart is named as one hung before it would be (`QuietWatch`).
       if (conversation && !edge.placed && this.deps.live.atWork(conversation))
@@ -1621,7 +1629,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (edgeStopped(edges.of(apex))) continue
       for (const conversation of this.conversationsOfThread(apex)) {
         if (!this.deps.live.leftUnsettled(conversation)) continue
-        this.resumeWakes(conversation)
+        if (!this.restarts.has(conversation)) this.resumeWakes(conversation)
         // An Apex is a Fin of its own Fins' work: a crash's cut turn of one that isn't a Fin itself goes on as a Fin's does.
         if (!edges.of(apex)) this.continueCrashed(conversation, { apex })
       }
@@ -1704,10 +1712,17 @@ export class Agents implements AgentOperations, ConversationChildren {
    * Fin's are its Apex's, and nobody would press either. A quit's cut turn
    * the next host continues already (`LiveRestarts`).
    */
-  private resumePaused(edge: ThreadParent): void {
+  private resumePaused(edge: ThreadParent, admitted = false): void {
     const conversation = this.conversationOf(edge.child)
     const snapshot = conversation && this.deps.live.snapshot(conversation)
     if (!snapshot) return
+    if (!admitted && (this.restarts.has(conversation) || crashedChildTurn(snapshot.requests, this.now()) || snapshot.requests.some(pausedForFin))) {
+      if (this.deferRestart(conversation, () => {
+        const held = this.store()?.edges().of(edge.child)
+        if (held?.op === edge.op && this.conversationOf(edge.child) === conversation) this.resumePaused(held, true)
+        this.watchCut(conversation)
+      }, "paused")) return
+    }
     const unmoved = snapshot.control?.transfers.at(-1)
     if (unmoved?.state.kind === "failed" && unmoved.state.error === RESTART_RETIRED_MOVE)
       this.keepReport(edge, { id: `report:${edge.child}:move:${unmoved.input.id}`, child: ThreadIdSchema.parse(edge.child), status: "failed", summary: `${edge.name} didn't move to ${this.deps.harnessLabel(unmoved.input.provider)}: ${RESTART_RETIRED_MOVE}`, implicit: true, ownerGeneration: this.generation, at: this.now() })
@@ -1720,7 +1735,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const snapshot = this.deps.live.snapshot(conversation)
     if (!snapshot) return
     const binding = snapshot.control?.bindings.find((candidate) => candidate.id === snapshot.control?.activeBindingId)
-    const paused = snapshot.requests.filter((request) => madePaused(request) && (request.actor?.kind === "agent" || request.continues?.auto || makoSent(request)))
+    const paused = snapshot.requests.filter(pausedForFin)
     const waiting = (id: string) => this.deps.live.snapshot(conversation)?.requests.find((request) => request.id === id && madePaused(request))
     const resume = (requests: readonly LiveRequest[]) => {
       for (const { id } of requests) {
@@ -6807,6 +6822,11 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.wakingForRoom.clear()
         this.deps.live.wakeDue()
       }
+      this.restarts.drain((conversation) => {
+        const child = this.childOfConversation(conversation)
+        const edge = child && store.edges().of(child)
+        return Boolean(edge && this.full(HERE) === undefined && this.treeCounts(this.rootOf(edge.parent)).running < this.budget.running)
+      }, () => this.working(HERE) > 0)
       // Each place's own room: a device's count, or the cloud's plan and spend.
       // Counted once as the drain begins, plus what it starts: a Fin it launched isn't counted again as it comes up.
       const filled = new Map<string, number>()
@@ -8104,6 +8124,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   private checkCut(conversation: string): void {
+    if (this.restarts.has(conversation)) return
     const child = this.childOfConversation(conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
     if (!edge || edge.closedAt !== undefined || !this.deps.live.snapshot(conversation)) return
@@ -10434,6 +10455,23 @@ export class Agents implements AgentOperations, ConversationChildren {
     void this.drain()
   }
 
+  /** Let ordinary Threads resume immediately. A Fin here must reacquire its place, even after a host exit. */
+  deferRestart(conversation: string, resume: () => void, kind: "turn" | "paused" = "turn"): boolean {
+    const child = this.childOfConversation(conversation)
+    const edge = child && this.store()?.edges().of(child)
+    if (!edge || edge.placed || placeOf(edge.asked.place) !== HERE) return false
+    const { child: thread, op } = edge
+    const mark = this.deps.live.stopMark(conversation)
+    const current = () => {
+      const held = this.store()?.edges().of(thread)
+      return !this.stopped && held?.op === op && held.closedAt === undefined && !held.placed &&
+        this.deps.live.stopMark(conversation) === mark && !this.deps.archived?.(conversation)
+    }
+    this.restarts.hold(conversation, current, kind, resume)
+    this.roomDemand.set(true)
+    return true
+  }
+
   /**
    * Whether a Fin's turn a usage limit cut may go on: its place went while it waited, so it takes one again by the same
    * limits as a start. With no room it stays held, and the next place to free is its (`drain`).
@@ -10552,7 +10590,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * without its edge yet, or one queued for a place. A Fin taking a place turns it on (`childMoved`), as does a start.
    */
   private roomNeeded(atWork: boolean): boolean {
-    return atWork || this.unwritten(() => true) > 0 || (this.store()?.queuedSpawns().length ?? 0) > 0
+    return atWork || this.restarts.size > 0 || this.unwritten(() => true) > 0 || (this.store()?.queuedSpawns().length ?? 0) > 0
   }
 
   private workingEverywhere(): number {
@@ -10579,9 +10617,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     // The look that finds nothing at work and nothing waiting is the last until something is: its reading of none
     // still goes to the capacity below, so the mix isn't left at the last Fin's.
     this.roomDemand.set(this.roomNeeded(working > 0))
-    if (!this.deps.observeCapacity) return
-    await this.deps.observeCapacity(working, mix, sample ? fins : undefined).catch((error: Error) =>
+    if (this.deps.observeCapacity) await this.deps.observeCapacity(working, mix, sample ? fins : undefined).catch((error: Error) =>
       hostWarn("agents", "this device's capacity couldn't be read; it keeps its last", { error: errorMessage({ error }) }))
+    if (sample && this.restarts.size && !this.stopped) {
+      this.restarts.observed()
+      void this.drain()
+    }
   }
 
   /**

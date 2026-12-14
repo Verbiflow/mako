@@ -711,7 +711,9 @@ export class LiveConversations {
     if (session.status === "running" || session.status === "starting" || requests.some((request) => request.status === "dispatching") || resident.autoContinue) return true
     // A message waiting to go again goes by itself: work, as a continuation Mako scheduled is. A turn a usage limit cut is
     // the exception: it can wait days, so the Fin reads as its failure says, and holds no place meanwhile.
-    if (requests.some((request) => holdOf(request)?.kind === "retry" && !limitCut(request)) || this.transfers.pending(resident)?.retry) return true
+    // A queued automatic transfer already owns the place its continuation took, even before the provider starts.
+    const transfer = this.transfers.pending(resident)
+    if (transfer?.continues?.auto || transfer?.retry || requests.some((request) => holdOf(request)?.kind === "retry" && !limitCut(request))) return true
     const next = session.status === "failed" ? undefined : nextQueued(resident.snapshot)
     if (!next || next.ownerCheck) return false
     return Boolean(resident.driver || resident.starting || resident.opening || resident.waking || resident.hibernating || resident.transferring)
@@ -2230,9 +2232,11 @@ export class LiveConversations {
    * is scheduled as a dropped connection's is (`LiveAutoContinue.schedule`),
    * reopening its session, so its footer says Mako is continuing it.
    */
-  continueRestarted(): void {
-    for (const id of this.ordinaryCrashIds()) this.records.load(id)
+  continueRestarted(only?: string): void {
+    if (!only) for (const id of this.ordinaryCrashIds()) this.records.load(id)
     for (const { conversationId, requestId } of this.restarts.left()) {
+      if (only && only !== conversationId) continue
+      if (!only && this.dependencies.agents?.()?.deferRestart?.(conversationId, () => this.continueRestarted(conversationId))) continue
       try {
         const resident = this.records.load(conversationId)
         if (!resident) continue
