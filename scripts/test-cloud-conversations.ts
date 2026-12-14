@@ -2127,6 +2127,59 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
   assert.deepEqual(states().slice(0, 2), [["ready", undefined], ["ready", undefined]], "and quiet again")
 })
 
+for (const signal of ["account", "move check"]) test(`a returning owner heard through the ${signal} restores live controls before the next wake probe`, async () => {
+  const machine = await cloudMachine()
+  const owner = randomUUID()
+  const conversation = randomUUID()
+  const row: ListedSession = {
+    session: randomUUIDFor(conversation), thread: randomUUID(), conversation, harness: "codex", title: "Review", state: "working",
+    folder: "/Users/someone/worktrees/review", createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z",
+    generation: 1, nativeId: "review", runsOn: { kind: "device", deviceId: owner }, listedAt: "2026-10-24T20:00:01.000Z",
+  }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: owner, name: "Studio", kind: "desktop" }], current: (await machine.account.deviceId())! })
+  let tell: ((heard: AccountListHeard) => void) | undefined
+  machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
+  const at = Date.parse(row.activityAt)
+  const { router, events } = conversations(machine.account, join(scratch, `owner-back-${signal}`, "conversations.json"), {
+    page: async () => ({
+      header: { copy: 1, harness: "codex", nativeId: "review", title: "Review", cwd: CLONE, translator: "t-1", total: 0, stamp: "n:1", at },
+      entries: [], start: 0, total: 0,
+    }),
+  })
+  await router.start()
+  await until("listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  if (signal === "account") tell?.({ seq: 2, event: { type: "device-quiet", deviceId: owner, since: row.activityAt } })
+  const offline = await router.route("mako:live-snapshot", [conversation])
+  assert.ok(offline.handled)
+  assert.partialDeepStrictEqual(decodeRuntimeValue(offline.value), { copy: { at } })
+  const target = { device: await machine.account.deviceId(), name: "Desktop" }
+  const check = () => router.route("mako:thread-move-check", [conversation, target])
+  if (signal === "move check") await assert.rejects(check(), OwnerUnavailableError)
+  const before = events.filter((event) => event.type === "live-listed").length
+  const calls: { channel: string; args: unknown[] }[] = []
+  const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${owner}`, build: "test",
+    invoke: async (channel, args) => {
+      calls.push({ channel, args })
+      return JSON.stringify(channel === "mako:thread-move-check" ? { kind: "kept", reason: "A Fin is starting" } : { session: { id: conversation } })
+    },
+  })
+  after(() => runtime.close())
+  if (signal === "account") tell?.({ seq: 3, event: { type: "device-quiet", deviceId: owner, since: null } })
+  else assert.ok((await check()).handled)
+  assert.equal(events.filter((event) => event.type === "live-listed").length, before + 1)
+  await router.route("mako:live-snapshot", [conversation])
+  const steer = { kind: "steer", id: randomUUID(), requestId: randomUUID(), text: "Check the tests", attachments: [] }
+  assert.ok((await router.route("mako:live-action", [conversation, steer])).handled)
+  const next = randomUUID()
+  assert.ok((await router.route("mako:live-prompt", [conversation, next, "Then review", []])).handled)
+  const checked = signal === "move check" ? ["mako:thread-move-check"] : []
+  assert.deepEqual(calls.map((call) => call.channel), [...checked, "mako:live-snapshot", "mako:live-action", "mako:live-prompt"])
+  assert.deepEqual(calls.at(-2)?.args, [conversation, steer])
+  assert.equal(calls.at(-1)?.args[1], next)
+})
+
 test("another Mac's conversation while that Mac is off reads from the copy it keeps in the account, saying so, a page at a time; anything else is refused, saying why", async () => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
