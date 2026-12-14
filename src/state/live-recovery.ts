@@ -39,7 +39,7 @@ function readGoesOut(id: string): ReadOut {
  * against it (a start it can't order, and not the one it last learned is current), when it isn't taken either, and
  * the current host is read afresh where this window still holds the conversation. `fresh`: it's that read's answer.
  */
-function readAnswered(id: string, read: ReadOut, snapshot: { revision: number; epoch?: string } | null, fresh = false): boolean {
+function readAnswered(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "revision" | "epoch" | "copy"> | null, fresh = false): boolean {
   return readVerdict(id, read, snapshot, fresh) !== "take"
 }
 
@@ -47,7 +47,7 @@ function readAnswered(id: string, read: ReadOut, snapshot: { revision: number; e
  * `readAnswered`'s verdict: `take` it; `older` than what the window took of it while the read was out, and nothing
  * else (what holds it still takes only its view, `takeView`); or `past` altogether.
  */
-function readVerdict(id: string, read: ReadOut, snapshot: { revision: number; epoch?: string } | null, fresh = false): "take" | "older" | "past" {
+function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "revision" | "epoch" | "copy"> | null, fresh = false): "take" | "older" | "past" {
   const out = readsOut.get(id)
   out?.delete(read)
   if (out && !out.size) readsOut.delete(id)
@@ -59,6 +59,8 @@ function readVerdict(id: string, read: ReadOut, snapshot: { revision: number; ep
   // keeps only its view, and one that doesn't never takes it.
   if (read.heard && snapshot.epoch === read.heard.epoch && snapshot.revision < read.heard.revision) return "older"
   if (read.revision < 0) return "take"
+  // A copy's revision is a timestamp. Even an older owner without an epoch supersedes it on reconnect.
+  if (!read.moved && !snapshot.copy && acpStore.get().conversations[id]?.copy) return "take"
   const order = olderThan(snapshot, read)
   if (order === true) return "older"
   // A fresh read speaks for the current host only while nothing was taken since it was asked.
@@ -365,7 +367,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     baseCoveredBlocks: snapshot.baseCoveredBlocks,
     blocks: snapshot.blocks,
     revision: snapshot.revision,
-    epoch: snapshot.epoch ?? existing?.epoch,
+    epoch: snapshot.epoch ?? (existing?.copy ? undefined : existing?.epoch),
     activityAt: snapshot.activityAt,
     nativeActivity: snapshot.nativeActivity,
     history: snapshot.history,

@@ -1,15 +1,17 @@
 import { windowRoutesStore } from "@/state/window-routes"
-import { childGroup, childStateOf, rosterChildren } from "@mako/host/contracts/children"
+import { childGroup, childStateOf } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { FIN_WORD, type AgentsDirected, type AgentsRedirected, type AgentsRedirectInput } from "@mako/host/contracts/agents"
 import type { ThreadRef } from "@/lib/types"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { useMemo } from "react"
 import { toast } from "sonner"
+import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { personAsks, type PersonAsk } from "@/state/fin-asks"
 import { acp, acpStore, useAcp, type AcpState } from "@/state/acp"
-import { finSources, newestSaid, threadChildren, type AcpConversation } from "@/state/acp-state"
+import { listLive } from "@/state/live-recovery"
+import { finSources, remoteFinParent, rosterConversation, threadChildren, type AcpConversation } from "@/state/acp-state"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
 import { createHook, createStore } from "@/state/store"
 import { currentOnScreen } from "@/state/thread-sessions"
@@ -22,12 +24,8 @@ const NO_CHILDREN: readonly NativeAgent[] = []
 
 export { threadAsking, threadChildren, threadRollup }
 
-/**
- * What opens for a Fin's row: its live conversation in this window (its own device's, or listed from the device it
- * runs on), else its saved transcript here. Undefined for one this window can't open, a Fin on a device whose row
- * isn't listed: its row draws as not openable, and nothing sets a view with nothing behind it.
- */
-export type FinOpening = { kind: "conversation"; key: string } | { kind: "saved"; ref: ThreadRef } | { kind: "native"; ref: ThreadRef }
+/** A Fin on its parent's host can open through that parent even when only the roster is listed here. */
+export type FinOpening = { kind: "conversation"; key: string } | { kind: "remote"; parent: string } | { kind: "saved"; ref: ThreadRef } | { kind: "native"; ref: ThreadRef }
 
 export function finOpening(state: AcpState, child: NativeAgent): FinOpening | undefined {
   const thread = child.child?.thread
@@ -35,8 +33,13 @@ export function finOpening(state: AcpState, child: NativeAgent): FinOpening | un
   // Its conversation as its row names it; else, for a Fin on another device, that device's newest listed Session
   // (`finSources`, the one ranking every roster reads); else any conversation of its Thread held here.
   const source = finSources(state).get(thread)
-  const conversation = (child.child?.conversation ? state.conversations[child.child.conversation] : undefined) ?? (source?.kind === "device" ? source.listed : undefined) ?? childConversation(state, thread)
+  const named = child.child?.conversation ? state.conversations[child.child.conversation] : undefined
+  if (named?.threadId === thread) return { kind: "conversation", key: named.key }
+  const conversation = source?.kind === "device" ? source.listed : childConversation(state, thread)
   if (conversation) return { kind: "conversation", key: conversation.key }
+  // A path from another host is never a path on this computer.
+  const parent = remoteFinParent(state, thread)
+  if (parent) return child.child?.place || child.child?.state?.kind === "queued" ? undefined : { kind: "remote", parent }
   const saved = threadsStore.get().threads.find((ref) => ref.threadId === thread)
   if (saved) return { kind: "saved", ref: saved }
   if (child.child?.path && child.child.nativeId) return { kind: "native", ref: { harness: child.provider, nativeId: child.child.nativeId, path: child.child.path, title: child.title, threadId: thread } }
@@ -88,7 +91,7 @@ export function stopCounts(children: readonly NativeAgent[]): StopCounts {
 export function apexConversation(state: AcpState, thread: string): AcpConversation | undefined {
   const active = state.activeKey ? state.conversations[state.activeKey] : undefined
   if (active?.threadId === thread) return active
-  return newestSaid(state, (conversation) => (rosterChildren(conversation.nativeAgents).length ? [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: conversation, fullness: 0 }] : [])).get(thread)
+  return rosterConversation(state, thread)
 }
 
 /** A Fin's own conversation in this window, when it has one: what opens when its tab is pressed. */
@@ -117,8 +120,11 @@ export const apexViewStore = createStore<ApexViewState>({ open: null })
 
 export const useApexView = createHook(apexViewStore)
 
+let pick = 0
+
 /** Open `child` in place, inside the Apex's Thread: its live conversation, else its saved transcript. */
 export function openFinInApex(apex: string, apexTitle: string, child: NativeAgent): void {
+  const choice = ++pick
   const { routes } = windowRoutesStore.get()
   if (routes?.fin) {
     inboxView.close()
@@ -130,6 +136,30 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
   const state = acpStore.get()
   const opening = finOpening(state, child)
   if (!opening) return
+  if (opening.kind === "remote") {
+    const parent = opening.parent
+    if (state.conversations[parent]?.threadId !== apex || !hasBridge()) return
+    const viewing = threadsStore.get().viewing
+    const current = () => choice === pick && acpStore.get().activeKey === state.activeKey &&
+      threadsStore.get().viewing === viewing && remoteFinParent(acpStore.get(), thread) === parent
+    void getMako().remoteFin(parent, thread).then((summary) => {
+      if (!current()) return
+      if (!summary || summary.threadId !== thread || summary.parent?.thread !== apex)
+        throw new Error("The owner hasn’t listed a conversation for this Fin yet.")
+      const held = acpStore.get().conversations[summary.session.id]
+      if (held && held.threadId !== thread) throw new Error("The conversation changed. Open the Thread again.")
+      if (!held) listLive([summary])
+      apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false } })
+      acp.open(summary.session.id)
+    }).catch((error) => {
+      if (current()) toast.error("Couldn’t open this Fin", {
+        description: error instanceof Error ? error.message : String(error),
+        duration: ACTION_TOAST_MS,
+        action: { label: "Try again", onClick: () => { if (current()) openFinInApex(apex, apexTitle, child) } },
+      })
+    })
+    return
+  }
   apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false } })
   if (opening.kind === "conversation") acp.open(opening.key)
   else void threads.view(opening.ref, "native")
@@ -137,6 +167,7 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
 
 /** Back to the Apex: the Session last shown in it. */
 export function backToApex(): void {
+  ++pick
   const open = apexViewStore.get().open
   apexViewStore.set({ open: null })
   if (!open) return

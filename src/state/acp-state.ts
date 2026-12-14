@@ -474,7 +474,8 @@ const NO_CHILDREN: readonly NativeAgent[] = []
 // The three indexes below are of what the conversations say of their Threads' Fins (`sayings`): each is kept by the
 // conversations object it was built from, and follows a change that says nothing new (`replaceAcpConversation`).
 const finByThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, FinSource> }>()
-const byThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, readonly NativeAgent[]> }>()
+interface ThreadRoster { children: readonly NativeAgent[]; key: string }
+const byThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, ThreadRoster>; owners: Map<string, string> }>()
 const listedByThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, Rollup> }>()
 
 const NOTHING_SAID: readonly unknown[] = []
@@ -600,19 +601,40 @@ export function listedCounts(state: AcpState): Map<string, Rollup> {
  */
 export function threadChildren(state: AcpState, thread: string | undefined): readonly NativeAgent[] {
   if (!thread) return NO_CHILDREN
+  return rosters(state).index.get(thread)?.children ?? NO_CHILDREN
+}
+
+/** Which Session owns the roster, including when only the account list has reached the window. */
+export function rosterConversation(state: AcpState, thread: string): AcpConversation | undefined {
+  const key = rosters(state).index.get(thread)?.key
+  return key ? state.conversations[key] : undefined
+}
+
+/** The conversation that supplied this Fin's roster, when that conversation runs on another host. */
+export function remoteFinParent(state: AcpState, thread: string): string | undefined {
+  return rosters(state).owners.get(thread)
+}
+
+function rosters(state: AcpState) {
   let held = byThread.get(state.conversations)
   if (!held || held.order !== state.threadSessions) {
-    const index = newestSaid(state, (conversation) => {
-      const children = rosterChildren(conversation.nativeAgents)
-      if (children.length) return [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: children, fullness: 1 }]
-      return conversation.fins ? [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: finsAsChildren(conversation.fins), fullness: 0 }] : []
+    const index = newestSaid<ThreadRoster>(state, (conversation) => {
+      const live = rosterChildren(conversation.nativeAgents)
+      if (!live.length && !conversation.fins) return []
+      const children = live.length ? live : finsAsChildren(conversation.fins)
+      return [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: { children, key: conversation.key }, fullness: live.length ? 1 : 0 }]
     })
     const sources = finSources(state)
-    for (const [apex, children] of index) index.set(apex, fromSources(children, sources))
-    held = { order: state.threadSessions, index }
+    const owners = new Map<string, string>()
+    for (const roster of index.values()) {
+      roster.children = fromSources(roster.children, sources)
+      if (state.conversations[roster.key]?.elsewhere === undefined) continue
+      for (const agent of roster.children) if (agent.child) owners.set(agent.child.thread, roster.key)
+    }
+    held = { order: state.threadSessions, index, owners }
     byThread.set(state.conversations, held)
   }
-  return held.index.get(thread) ?? NO_CHILDREN
+  return held
 }
 
 /** A roster with each Fin on another device as its winning source says it (`finSources`): the same array while every source is its Apex's. */

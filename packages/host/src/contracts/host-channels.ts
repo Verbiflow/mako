@@ -512,6 +512,7 @@ export const HOST_CHANNELS = [
   "mako:reconnect-host",
   "mako:relaunch",
   "mako:remembered",
+  "mako:remote-fin",
   "mako:repo-avatar",
   "mako:report-crash",
   "mako:request-notification-permission",

@@ -40,7 +40,9 @@ import { OwnerCheck } from "./owner-check.js"
 import { CloudPreviews } from "./cloud-previews.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import type { ConversationRoutingResult } from "./shared-conversations.js"
-import { COPY_PAGE, CopyHistory, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
+import { LiveHistoryChunkSchema, readHistoryParts } from "../contracts/live-history.js"
+import { CHILDREN_BINDING, NativeAgentSchema } from "../contracts/native-agents.js"
+import { COPY_PAGE, CopyHistory, copyRefusals, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { localWords } from "@mako/protocol/computer-words"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
@@ -94,6 +96,21 @@ const OfferedSchema = z.lazy(() => z.object({
   projects: z.record(z.string(), z.array(z.object({ folder: z.string(), repository: CloudRepositorySchema }))).optional(),
 }))
 type Offered = z.infer<typeof OfferedSchema>
+
+// Read just the routing fields from the owner's newest page. An older host may say less about a Fin's state.
+const ParentPage = z.lazy(() => z.object({
+  session: z.object({ id: z.string() }),
+  threadId: z.string(),
+  sessionId: z.string(),
+  nativeAgents: z.object({ agents: z.array(
+    NativeAgentSchema.pick({ bindingId: true, provider: true, title: true, startedAt: true }).extend({
+      child: z.object({
+        thread: z.string().uuid(), conversation: z.string().min(1).optional(), session: z.string().uuid().optional(),
+        nativeId: z.string().optional(), place: z.string().optional(),
+      }).optional(),
+    }),
+  ) }),
+}))
 
 const SummaryIdentitySchema = z.lazy(() => z.object({ session: z.object({ id: z.string(), status: z.string() }).loose(), revision: z.number(), createdAt: z.number() }).loose())
 /** A cloud host's own `LiveSummary`, checked for the identity and revision this router reads. */
@@ -172,7 +189,8 @@ const EntrySchema = z.lazy(() => z.object({
   brought: z.string().optional(),
 }))
 
-type Entry = z.infer<typeof EntrySchema>
+// A Fin resolved from its parent's roster lives only as long as that owner. Never persist it as a cloud Thread.
+type Entry = z.infer<typeof EntrySchema> & { finOf?: Entry }
 
 /** What a look's answer says of the app, read leniently: a view of any kind names its project. */
 const LookedAppSchema = z.lazy(() => z.object({
@@ -570,6 +588,12 @@ export class CloudConversations {
 
   /** A call this router answers: a cloud start, or a call naming one of its conversations. */
   async route(channel: string, args: unknown[]): Promise<ConversationRoutingResult> {
+    if (channel === "mako:remote-fin") {
+      // SAFETY: the dispatcher checked both IDs against the remote-fin argument schema.
+      const [parent, thread] = args as [string, string]
+      await this.start()
+      return { handled: true, value: encodeRuntimeValue(await this.#remoteFin(parent, thread)) }
+    }
     if (channel === "mako:cloud-prepare") {
       // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-prepare`'s schema before routing it.
       const [folder, composingMs, launch] = args as [string, number, CloudPrepareLaunch | undefined]
@@ -640,6 +664,46 @@ export class CloudConversations {
       this.#watchForWaking()
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
+  }
+
+  /**
+   * A Fin on its parent's host has no account row. Resolve it only on a click, from the owner's roster, never
+   * from a conversation ID or a native path supplied by a window. The usual history reader then follows just
+   * that Fin's stream on a device, or the existing Thread stream on a machine.
+   */
+  async #remoteFin(id: string, thread: string): Promise<LiveSummary | null> {
+    const parent = await this.#current(id)
+    if (!parent || parent.capture || this.#list.archived().has(parent.threadId)) return null
+    const account = this.#accountId
+    if (!account) return null
+    const current = () => !this.#closed && this.#entries.get(id) === parent && this.#accountId === account
+    const page = await readHistoryParts<unknown>({ kind: "snapshot" }, async (part) => {
+      if (!current()) throw new Error("The Thread moved. Open it again.")
+      return LiveHistoryChunkSchema.parse(decodeRuntimeValue(await this.#call(parent, "mako:live-read", [id, part])))
+    })
+    const owner = ParentPage.safeParse(page).data
+    if (!current() || !owner || owner.session.id !== id || owner.threadId !== parent.summary?.threadId ||
+        owner.sessionId !== parent.summary.sessionId || thread === owner.threadId) return null
+    const agent = owner.nativeAgents.agents.find((item) => item.bindingId === CHILDREN_BINDING && item.child?.thread === thread)
+    const child = agent?.child
+    if (!agent || !child?.conversation || child.place) return null
+    const conversationId = child.conversation
+    const known = this.#entries.get(conversationId)
+    if (known) return known.finOf === parent && known.summary?.threadId === thread ? known.summary : null
+    const summary: LiveSummary = {
+      session: { id: conversationId, harness: agent.provider, title: agent.title, cwd: "", status: "ready",
+        connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
+      revision: 0, createdAt: agent.startedAt ?? parent.createdAt,
+      threadId: thread, sessionId: child.session, parent: { thread: owner.threadId, session: owner.sessionId },
+      elsewhere: parent.summary.elsewhere, elsewhereKind: parent.summary.elsewhereKind, placedOn: parent.summary.placedOn,
+    }
+    const runtime = parent.runtime
+    this.#entries.set(conversationId, {
+      conversationId, threadId: runtime ? sessionStream(runtime, conversationId) : parent.threadId,
+      runtime, finOf: parent, listed: true, created: true, seq: 0, harness: agent.provider,
+      nativeId: child.nativeId, createdAt: summary.createdAt, summary,
+    })
+    return summary
   }
 
   /**
@@ -717,13 +781,17 @@ export class CloudConversations {
    * and a message to it kept by the account until that device takes it, under the request's own ID.
    */
   #copyCall(entry: Entry): CopyCall {
-    const session = entry.summary?.sessionId
+    const session = entry.finOf ? undefined : entry.summary?.sessionId
     const account = this.#account()
     const { waitMessage, editWaiting, unwaitMessage } = account
     return {
       conversationId: entry.conversationId,
       where: entry.summary?.elsewhere ?? "Its computer",
-      capture: () => this.#copyCapture(entry),
+      capture: async () => {
+        const copy = await this.#copyCapture(entry)
+        if (!copy && entry.finOf) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
+        return copy
+      },
       ...session && waitMessage && editWaiting && unwaitMessage && {
         waiting: {
           wait: async (requestId, text) => {
@@ -1572,6 +1640,8 @@ export class CloudConversations {
   /** No longer answered here, and its Thread no longer followed once none of its conversations is. */
   #forget(entry: Entry): void {
     this.#entries.delete(entry.conversationId)
+    for (const child of this.#entries.values()) if (child.finOf === entry) this.#forget(child)
+    this.#copyHistory.released(entry.conversationId)
     this.#ended.delete(entry.conversationId)
     this.#endHeard.delete(entry.conversationId)
     this.#open.delete(entry.conversationId)
@@ -1644,7 +1714,7 @@ export class CloudConversations {
   /** The cloud conversations of a cloud Thread: their harness and native session, as their machine last said. */
   /** `mode`: the access mode it runs in there, as its last update said. */
   threadConversations(threadId: string): Array<{ conversationId: string; harness: string; nativeId: string | undefined; mode?: string }> {
-    return [...this.#entries.values()].filter((entry) => entry.threadId === threadId)
+    return [...this.#entries.values()].filter((entry) => entry.threadId === threadId && !entry.finOf)
       .map((entry) => {
         const mode = entry.summary?.session.currentMode
         return { conversationId: entry.conversationId, harness: entry.harness, nativeId: entry.summary?.session.nativeId || undefined, ...mode && { mode } }
@@ -2174,6 +2244,7 @@ export class CloudConversations {
     if (!account?.onThreadListings) return this.#ownerCheck.none()
     this.#unlisten = account.onThreadListings((heard) => {
       if (heard === "account-changed") {
+        this.#accountId = undefined
         this.#list.clear()
         this.#reconcile()
         this.#ownerCheck.away("account")
@@ -2235,15 +2306,19 @@ export class CloudConversations {
   #readList(): Promise<void> {
     this.#listing ??= (async () => {
       for (;;) {
+        const generation = this.#ownerCheck.asking()
         const account = this.#options.account()
         const accountId = account?.sessionListings ? await account.id() : undefined
         if (this.#closed) return
+        if (this.#ownerCheck.behind(generation)) continue
         if (!account?.sessionListings || !accountId) return this.#ownerCheck.none()
-        const generation = this.#ownerCheck.asking()
         account.checkAccountWaiting?.()
         try {
-          this.#device = await account.deviceId()
+          const deviceId = await account.deviceId()
           const [listings, devices, blocked] = await Promise.all([account.sessionListings(), account.devices?.().catch(() => undefined), account.cloudBlocked?.()])
+          // A sign-in can change while the old account's response is in flight. Never restore its routes.
+          if (this.#ownerCheck.behind(generation)) continue
+          this.#device = deviceId
           for (const device of devices?.devices ?? []) this.#heardDevice(device)
           this.#accountId = accountId
           this.#continuable = blocked === undefined
@@ -2318,9 +2393,12 @@ export class CloudConversations {
     const unlisted: string[] = []
     // Deleting from a Map as it's walked is safe: the walk goes on past what went.
     for (const entry of this.#entries.values()) {
-      if (!entry.listed || !picked(entry.conversationId) || undecided.has(entry.conversationId) || wanted.get(entry.conversationId)?.threadId === entry.threadId) continue
+      if (entry.finOf && !wanted.has(entry.conversationId)) {
+        if (this.#entries.get(entry.finOf.conversationId) === entry.finOf && this.#accountId && !this.#list.archived().has(entry.threadId)) continue
+      } else if (!entry.listed || !picked(entry.conversationId) || undecided.has(entry.conversationId) || wanted.get(entry.conversationId)?.threadId === entry.threadId) continue
       if (this.#awaitsList(entry.conversationId)) continue
       this.#entries.delete(entry.conversationId)
+      this.#copyHistory.released(entry.conversationId)
       this.#heardRows.delete(entry.conversationId)
       this.controlPreviews.forget(entry.conversationId)
       this.#capturing.delete(entry.conversationId)
@@ -2335,6 +2413,7 @@ export class CloudConversations {
     const quiet = this.#list.quiet()
     for (const [id, { row, threadId, runtime, where, quietSince, archived }] of wanted) {
       const known = this.#entries.get(id)
+      if (known?.finOf) delete known.finOf
       if (known && !known.listed) {
         // A cloud conversation this Mac started or moved: its machine's row says when the person last wrote to it, from
         // any device, which every rail ranks its project by. Its windows hear that in its batches while it's followed.
@@ -2622,6 +2701,7 @@ function summaryOf(snapshot: LiveSummary): LiveSummary {
   const summary: LiveSummary = { session: snapshot.session, revision: snapshot.revision, createdAt: snapshot.createdAt, elsewhere: snapshot.elsewhere ?? CLOUD_FOLDER_WHERE }
   if (snapshot.elsewhereKind) summary.elsewhereKind = snapshot.elsewhereKind
   // A Thread moved from this Mac has the same IDs in both stores: a window places its tabs by them.
+  if (snapshot.parent) summary.parent = snapshot.parent
   if (snapshot.threadId) summary.threadId = snapshot.threadId
   if (snapshot.sessionId) summary.sessionId = snapshot.sessionId
   if (snapshot.threadTitle) summary.threadTitle = snapshot.threadTitle

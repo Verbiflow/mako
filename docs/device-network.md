@@ -25,6 +25,16 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
+A Fin running beside its parent appears in the parent's roster. Listing that roster reads no transcripts.
+When you open the Fin from another desktop, that desktop asks the owner's newest page for the roster and
+uses the Fin's Thread ID to find its conversation. Only the owner supplies the conversation and native IDs.
+The desk follows the Fin on the device's own conversation stream or the cloud Thread's existing stream.
+A Fin placed separately still opens through its own listing.
+
+The first lookup needs the owner online. After that, an offline device's reading copy can supply earlier
+pages until the device comes back. The route lasts only in memory and goes away with the parent or account.
+The lookup is local to the desk (`mako:remote-fin`) and uses the existing paged read on the link.
+
 The desktop asks the current owner for app status, even when the window opened the folder before a move.
 A device answers on its runtime connection. The viewer shows the processes and checks but omits the device's
 loopback address, which would open a port on the viewing computer. Cloud machines use the preview route.
