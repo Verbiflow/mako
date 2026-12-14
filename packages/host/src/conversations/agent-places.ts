@@ -3,7 +3,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { z } from "zod"
 import type { Json } from "@mako/protocol"
-import { treeNoticeRefusalText, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer, type TreeNoticeRefusal } from "@mako/protocol/tree-notices"
+import { type TreeEvidenceAsk, type TreeEvidence, treeNoticeRefusalText, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer, type TreeNoticeRefusal } from "@mako/protocol/tree-notices"
 import { ACCESS_TIER_NAMES } from "../contracts/access.js"
 import { finProjectFolders } from "../contracts/fin-source.js"
 import {
@@ -167,6 +167,8 @@ export interface TreeAccount extends NoticePost {
    * then go with it at work or not: the account's link agreed `APEX_TREE_MOVE_LINK_VERSION`.
    */
   carries?(): boolean
+  /** An optional comparison with the original owner's records. */
+  evidence?(ask: TreeEvidenceAsk): Promise<TreeEvidence>
   /** An ask of the account's records, answered; `unserved` from an account that keeps none. */
   edge(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
 }
@@ -467,7 +469,7 @@ export class AgentPlaces {
     )
     if (notice.edge.remote?.source && !post) return
     if (!post) return void direct()
-    // Admitted before: the account puts the newer standing on the notice it holds, or sends it on to the owner once.
+    // The account can keep a cloud Fin's updated standing even after the parent took the report.
     this.restating += 1
     void this.posted(post, input).then(
       (sent) => {

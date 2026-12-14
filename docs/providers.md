@@ -1182,9 +1182,29 @@ report it made itself, or the person sent it on there) says its last report
 again with how it stands now (`restate`). This includes progress that told
 the parent about a wait, handoff or answer. Quiet progress stays local.
 The machine counts that final post as work until the request settles.
-When the parent already took the original notice, the account forwards the
-new standing once if the parent is connected. A parent that disconnected
-in between can miss it.
+After a parent takes a cloud Fin's report, an account with a receipt for
+that exact report can hold its newer standing under the same notice number.
+The parent can then learn that work ended while it was disconnected, even
+if the machine has since gone to sleep. Taking the same report again
+neither wakes the parent a second time nor closes an outstanding question.
+Older accounts and device senders can still miss that update.
+
+An account upgrade can split the acknowledgement and the final update.
+The optional `POST /v1/tree/evidence` read compares the original device's
+record and report digest without sending report text. A saved Session
+release identifies a journal. It grants no access and says nothing about
+whether the work ended. An older gateway answers 404, so neither the
+runtime link nor its version changes.
+
+On reconnect, if a passive list cannot confirm a working cloud Fin,
+the original parent can compare the last report it kept with the update.
+The parent's mark may have advanced since the report through a passive
+list. It must be at least the mark on the report and still older than
+the idle update from the same writer on that turn.
+A conflicting listing, changed owner, revoked device or missing
+report leaves the work unconfirmed. A verified idle update changes the
+cached standing once. It cannot answer a question, replay a brief or
+start queued work.
 
 Each place is also asked how the tree's Fins stand (`listAway`) before
 any start in that tree is admitted,
@@ -1193,14 +1213,26 @@ device never sent counts against the running budget before admission.
 A device answers for its Fins together. Each open cloud Thread answers for
 its own Fin. Lists and reads from a device use passive calls, so a sleeping
 machine stays asleep. If the owner cannot confirm a reading, `unconfirmed`
-explains why the state is the last one held here. Regaining confirmation
-counts as a change for a list's `since` mark.
+explains why the state is the last one held here. A failed check of a
+working cloud Fin stays unconfirmed across a restart and still counts
+against the budget. Only one direct row for that Fin with a newer mark
+can confirm the list. Regaining confirmation counts as a change for a
+list's `since` mark.
 
 A replacement opened from a save without its parent record cannot prove
 the relationship. The parent can still read a result it already received.
 The replacement grants no transcript access on that basis. Only a newer
 standing from the matching owner can reconcile the cached work after a
 missed notice. Never replay a start to reconstruct a missing relationship.
+
+For an old save, call `agents_read` with the exact child Thread ID and
+`view` set to `saved` from the original parent Session. This also works
+offline. The parent reads its original objective and boundaries, saved
+reports, pending decisions and follow-ups. Pass a stored report ID in
+`report` to put that report first. A passive account check can confirm
+the journal and release even if the replacement lost its parent record.
+This view cannot direct the child. Agree with the person on any new
+work after reviewing outstanding decisions and uncertain effects.
 
 Where it runs, a placed Fin is a Thread of its own in the rail, and the device
 running it writes its row to the account's list (`listedUnderApex`), since

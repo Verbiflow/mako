@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 41
     },
-    "sha256": "7e9061e333e55dd85c26e2a66ffaf93be5d7e759c9ec3e471058a1ebbed2a542",
+    "sha256": "b5dcc99c09c20a087739bc566d35cbf5306758c1d957452a8c5471bffeb99ac2",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -886,6 +886,7 @@
       "thread-taking:ThreadTakingSchema": "bd9c5f1fae468f27",
       "tree-notices:TREE_EDGES_PATH": "e0123e7153404eb3",
       "tree-notices:TREE_EDGE_LEASE_MS": "8961f1920779b168",
+      "tree-notices:TREE_EVIDENCE_PATH": "a8a12395676a6d1a",
       "tree-notices:TREE_FINS_OPEN": "b543b2a3edcc48cc",
       "tree-notices:TREE_NOTICES_CAPABILITY.capability": "6f568b2b29d58fc4",
       "tree-notices:TREE_NOTICES_CAPABILITY.version": "391552c099c101b1",
@@ -905,6 +906,8 @@
       "tree-notices:TreeEdgeEndSchema": "9a3bef4bcd97650b",
       "tree-notices:TreeEdgeRefusalSchema": "bc2317b5bc1b4198",
       "tree-notices:TreeEdgeSchema": "d8cb7082b17ce3a3",
+      "tree-notices:TreeEvidenceAskSchema": "000122ce10560ce2",
+      "tree-notices:TreeEvidenceSchema": "17e09d7af9fdedcc",
       "tree-notices:TreeNoticeAckSchema": "717465e3db152f75",
       "tree-notices:TreeNoticeAnswerSchema": "244072d3cc01a0ba",
       "tree-notices:TreeNoticeDeliverySchema": "7e2c0ca3e14a715e",
