@@ -6,7 +6,7 @@ import { setImmediate as tick } from "node:timers/promises"
 import { toast } from "sonner"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 import { isHostReadTimeout } from "../src/lib/quiet-retry"
-import { HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { HostCallTimeoutError, interruptionWords, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
 const { installMockBridge } = await import("../src/dev/mock-bridge")
@@ -131,6 +131,29 @@ try {
     await tick()
     assert.equal(current.mock.callCount(), 1, "a successful read also answers the return")
     current.mock.restore()
+    acp.deactivate()
+  }
+
+  // The device came back while its copy was still being checked. The old connection's refusal
+  // reaches Electron after the account lists the live owner again.
+  {
+    const id = auditId(514)
+    const owner = { ...auditSnapshot(1, providers[0]!), epoch: "device", elsewhere: "Studio" }
+    owner.session.id = id
+    applyLiveSnapshot({ ...owner, revision: 10_000, epoch: "copy-10000", copy: { at: 10_000 } })
+    const offline = Promise.withResolvers<typeof owner>()
+    const requests = mock.method(getMako(), "liveSnapshot", async () => owner)
+    requests.mock.mockImplementationOnce(() => offline.promise)
+    acp.activate(id)
+    listLive([owner])
+    offline.reject(new Error(interruptionWords({ interruption: "device", unconfirmed: false })))
+    await tick()
+    retryLiveRead(id)
+    assert.equal(requests.mock.callCount(), 2, "the listing replaces the failed copy read exactly once")
+    const current = acpStore.get().conversations[id]
+    assert.ok(current?.hydrated && !current.copy)
+    assert.equal(current.revision, owner.revision, "the live owner's revision supersedes the copy's timestamp")
+    requests.mock.restore()
     acp.deactivate()
   }
 
