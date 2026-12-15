@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import { attentionKey } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { once } from "node:events"
+import { EventEmitter, once } from "node:events"
 import { existsSync, readFileSync } from "node:fs"
 import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, connect, type AddressInfo, type Socket } from "node:net"
@@ -21,10 +21,12 @@ import {
   decodeClientFrame,
   encodeGatewayClientFrame,
   type ClientSession,
+  type Operation,
   type SshClient,
   type ClientSessionOverSockets,
   type Subscription,
 } from "@mako/protocol"
+import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
 import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-gateway"
 import { Git } from "@mako/git"
 import type { PlaceCheckout } from "@mako/host/contracts/place-checkout"
@@ -52,7 +54,7 @@ import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import { LiveHistoryReadSchema } from "@mako/host/contracts/live-history"
+import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import { finsAsChildren } from "@mako/host/contracts/children"
 import type { LiveBatch, LiveSummary, LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -2326,6 +2328,329 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
   assert.deepEqual(states().slice(0, 2), [["ready", undefined], ["ready", undefined]], "and quiet again")
 })
 
+/** The real route picker over an in-memory socket. The gateway can lose the owner while its direct ping is in flight. */
+async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
+  const { account, gateway } = await cloudMachine()
+  const deviceId = randomUUID()
+  const runtimeId = `d-${deviceId}`
+  const row = (): ListedSession => ({
+    thread: randomUUID(), conversation: randomUUID(), session: randomUUID(), nativeId: randomUUID(), harness: "codex", state: "idle",
+    createdAt: "2026-12-01T00:00:00Z", activityAt: "2026-12-01T00:00:00Z", listedAt: "2026-12-01T00:00:00Z",
+    runsOn: { kind: "device", deviceId }, generation: 1,
+  })
+  const first = row(), second = row(), unopened = row()
+  const sessions = [first, second, unopened]
+  account.cloudBlocked = async () => "no-cloud"
+  account.sessionListings = async () => ({ sessions, seq: 1 })
+  account.devices = async () => ({ devices: [{ id: deviceId, name: "Studio" }], current: (await account.deviceId())! })
+  let notify: ((change: AccountListHeard | "account-changed" | "linked") => void) | undefined
+  account.onThreadListings = (listener) => ((notify = listener), () => {})
+  const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false }
+  const history = new LiveHistoryReader()
+  const ownerCalls: string[] = []
+  const checks: string[] = []
+  const missing = new Set<string>()
+  const owner = await serveHostThroughGateway(await gateway.connectRuntime(), {
+    runtimeId, build: "test",
+    invoke: async (channel, args) => {
+      ownerCalls.push(channel)
+      const listed = sessions.find((session) => session.conversation === args[0])
+      assert.ok(listed)
+      const summary = listedSummary(listed, "Studio", undefined)
+      if (channel === "mako:live-state") {
+        checks.push(listed.conversation)
+        if (missing.has(listed.conversation)) return encodeRuntimeValue(null)
+        return encodeRuntimeValue(control.wrongId ? { id: unopened.conversation } : summary.session)
+      }
+      const live: LiveSnapshot = { ...summary, epoch: "owner", revision: 1, base: null, blocks: [], requests: [], permissions: [] }
+      if (channel === "mako:live-read") return encodeRuntimeValue(await history.read(listed.conversation, LiveHistoryReadSchema.parse(args[1]), async () => live))
+      return encodeRuntimeValue(live)
+    },
+  })
+  after(() => owner.close())
+  const gatewayCalls: string[] = []
+  const direct: Operation[] = []
+  const refused = Promise.withResolvers<void>()
+  const proof = Promise.withResolvers<void>()
+  const ping = Promise.withResolvers<void>()
+  const socket = new EventEmitter()
+  const route: DirectRoute = kind === "lan" ? { kind, url: "wss://192.168.1.2:47443", cert: "test" } : { kind, url: "wss://studio.example.ts.net:47443" }
+  const open = account.session
+  let routed: DirectRoutedSession | undefined
+  account.session = (changed) => {
+    const client = open()
+    routed = directRoutedSession({
+      ...client,
+      call: async (operation) => {
+        gatewayCalls.push(operation.op)
+        if (control.online) return client.call(operation)
+        if (control.holdRefusal) await refused.promise
+        return { v: PROTOCOL_VERSION, id: operation.id, ok: false,
+          problem: problem("owner-unavailable", "Unavailable", operation.correlationId, control.unknown ? "unknown" : "not-applied", { status: 503 }) }
+      },
+    }, {
+      changed, learn: async () => ({ runtimeId, routes: [route] }), usable: () => true,
+      open: () => ({
+        readyState: 1,
+        addEventListener(type, listener) { socket.on(type, listener) },
+        close() { socket.emit("close") },
+        send(data) {
+          if (data === PING) return ping.resolve()
+          const frame = decodeClientFrame(String(data))
+          if (frame.type !== "call") return
+          direct.push(frame.operation)
+          void client.call(frame.operation).then(async (reply) => {
+            if (control.holdProof && frame.operation.op === "host.live-state") await proof.promise
+            socket.emit("message", { data: encodeGatewayClientFrame({ type: "reply", reply }) })
+          })
+        },
+      }),
+    })
+    return routed
+  }
+  const { router, events } = conversations(account, join(scratch, randomUUID(), "peer.json"), copies)
+  await router.start()
+  await until("peer listed", () => router.summaries().length === sessions.length)
+  events.length = 0
+  const read = (id = first.conversation) => readHistoryParts<LiveSnapshot | null>({ kind: "snapshot" }, async (part) => {
+    const answer = await router.route("mako:live-read", [id, part])
+    assert.ok(answer.handled)
+    return LiveHistoryChunkSchema.parse(decodeRuntimeValue(answer.value))
+  })
+  const connect = async () => {
+    await ping.promise
+    socket.emit("message", { data: PONG })
+    assert.equal(routed?.routeOf(runtimeId)?.via, "direct")
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
+  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, gatewayCalls, direct, proof, refused,
+    link: () => notify?.("linked"), remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
+    unlist: () => notify?.({ seq: 2, event: { type: "sessions-unlisted", sessions: [first.session] } }), dispose: () => router.dispose() }
+}
+
+for (const resume of ["wake", "linked"] as const)
+  test(`an unchanged list after ${resume} checks open offline readers once through the gateway`, async () => {
+    const peer = await peerRoutes("lan")
+    assert.equal(await peer.read(), null)
+    assert.equal(await peer.read(peer.second.conversation), null)
+    assert.deepEqual(peer.gatewayCalls, ["host.live-read"])
+    peer.control.online = true
+    if (resume === "wake") peer.router.wake()
+    else peer.link()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.deepEqual(peer.gatewayCalls, ["host.live-read", "host.live-state"])
+    assert.deepEqual(peer.listings().flat().map(item => item.session.id), [peer.first.conversation, peer.second.conversation])
+    assert.equal((await peer.read())?.epoch, "owner")
+    assert.deepEqual(peer.ownerCalls, ["mako:live-state", "mako:live-read"])
+  })
+
+test("a verified LAN route restores open Threads without an account copy, with one passive owner read", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.holdProof = true
+  assert.equal(await peer.read(), null)
+  assert.equal(await peer.read(peer.second.conversation), null)
+  assert.deepEqual(peer.gatewayCalls, ["host.live-read"])
+  await peer.connect()
+  assert.deepEqual(peer.listings(), [], "the authenticated pong alone cannot confirm a conversation")
+  assert.deepEqual(peer.direct.map((op) => [op.op, op.passive]), [["host.live-state", true]])
+  peer.proof.resolve()
+  await until("the owner confirmed the open Threads", () => !!peer.listings().length)
+  assert.deepEqual(peer.listings().map((list) => list.map((item) => item.session.id)), [[peer.first.conversation, peer.second.conversation]])
+  assert.equal((await peer.read())?.epoch, "owner")
+  assert.deepEqual(peer.ownerCalls, ["mako:live-state", "mako:live-read"])
+})
+
+for (const path of ["LAN", "gateway", "reconnected gateway"] as const)
+  test(`a missing first Session cannot strand its sibling on the ${path}`, async (t) => {
+    const peer = await peerRoutes("lan")
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100_000 })
+    peer.missing.add(peer.first.conversation)
+    assert.equal(await peer.read(), null)
+    assert.equal(await peer.read(peer.second.conversation), null)
+    if (path === "LAN") await peer.connect()
+    else {
+      peer.control.online = true
+      if (path === "reconnected gateway") {
+        peer.router.wake()
+        peer.link()
+      } else t.mock.timers.tick(15_000)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    assert.deepEqual(peer.checks, [peer.first.conversation, peer.second.conversation])
+    assert.equal(peer.listings().length, 1)
+    assert.ok(peer.listings()[0]?.some((row) => row.session.id === peer.second.conversation))
+    assert.equal((await peer.read(peer.second.conversation))?.epoch, "owner")
+  })
+
+test("closing the reader under check leaves its sibling one fresh check", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.holdProof = true
+  assert.equal(await peer.read(), null)
+  assert.equal(await peer.read(peer.second.conversation), null)
+  await peer.connect()
+  await assert.rejects(peer.router.route("mako:live-close", [peer.first.conversation]), /off/)
+  assert.deepEqual(peer.checks, [peer.first.conversation], "only one check in flight")
+  assert.deepEqual(peer.listings(), [])
+  peer.proof.resolve()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(peer.checks, [peer.first.conversation, peer.second.conversation])
+  assert.deepEqual(peer.listings().map((list) => list.map((row) => row.session.id)), [[peer.second.conversation]])
+  assert.equal((await peer.read(peer.second.conversation))?.epoch, "owner")
+})
+
+test("a down runtime gets one check and missing siblings take turns within a fixed budget", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100_000 })
+  const ids = peer.router.summaries().map((row) => row.session.id)
+  for (const id of ids) assert.equal(await peer.read(id), null)
+  const tick = async () => {
+    t.mock.timers.tick(15_000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  await tick()
+  assert.deepEqual(peer.gatewayCalls, ["host.live-read", "host.live-state"], "a runtime refusal ends this round")
+  peer.control.online = true
+  peer.missing.add(ids[0]!)
+  peer.missing.add(ids[1]!)
+  await tick()
+  assert.deepEqual(peer.checks, ids.slice(0, 2), "at most two passive reads per round")
+  assert.deepEqual(peer.listings(), [], "null never proves recovery")
+  await tick()
+  assert.deepEqual(peer.checks, ids, "the next round starts at the untried reader")
+  assert.equal(peer.listings().length, 1)
+})
+
+test("a cancelled null answer cannot start a sibling check on another route", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.holdProof = true
+  peer.missing.add(peer.first.conversation)
+  assert.equal(await peer.read(), null)
+  assert.equal(await peer.read(peer.second.conversation), null)
+  await peer.connect()
+  peer.drop()
+  peer.proof.resolve()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(peer.checks, [peer.first.conversation])
+  assert.deepEqual(peer.gatewayCalls, ["host.live-read"])
+  assert.deepEqual(peer.listings(), [])
+})
+
+test("a peer route opens no checks or conversations for a closed reader", async () => {
+  const peer = await peerRoutes("lan")
+  assert.equal(await peer.read(), null)
+  await assert.rejects(peer.router.route("mako:live-close", [peer.first.conversation]), /off/)
+  await peer.connect()
+  assert.deepEqual(peer.ownerCalls, [])
+  assert.deepEqual(peer.listings(), [])
+})
+
+test("a verified LAN socket still needs evidence for the requested conversation", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.wrongId = true
+  assert.equal(await peer.read(), null)
+  await peer.connect()
+  assert.deepEqual(peer.ownerCalls, ["mako:live-state"])
+  assert.deepEqual(peer.listings(), [])
+  assert.equal(await peer.read(), null)
+  assert.deepEqual(peer.gatewayCalls, ["host.live-read"])
+})
+
+test("explicit reads share the new peer route without waiting on an old lookup or a slow proof", async () => {
+  const peer = await peerRoutes("tailnet")
+  peer.control.holdProof = true
+  assert.equal(await peer.read(), null)
+  await peer.connect()
+  const live = await Promise.all([peer.read(), peer.read()])
+  assert.deepEqual(live.map((item) => item?.epoch), ["owner", "owner"])
+  peer.proof.resolve()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(peer.ownerCalls, ["mako:live-state", "mako:live-read"])
+  assert.equal(peer.listings().length, 1)
+})
+
+test("a late gateway refusal cannot hide a newer successful owner read", async () => {
+  const peer = await peerRoutes("tailnet")
+  peer.control.holdRefusal = true
+  const old = peer.read()
+  await until("read at gateway", () => peer.gatewayCalls.length === 1)
+  await peer.connect()
+  assert.equal((await peer.read(peer.second.conversation))?.epoch, "owner")
+  peer.refused.resolve()
+  assert.equal((await old)?.epoch, "owner")
+  assert.equal((await peer.read())?.epoch, "owner")
+  assert.deepEqual(peer.gatewayCalls, ["host.live-read"])
+})
+
+test("a tailnet route returns during a copy read and relists only its reader", async () => {
+  const held = Promise.withResolvers<void>()
+  const copying = Promise.withResolvers<void>()
+  const peer = await peerRoutes("tailnet", {
+    page: async (_device, harness, nativeId) => {
+      copying.resolve()
+      await held.promise
+      return { header: { copy: 1, harness, nativeId, translator: "test", stamp: "old", total: 0, at: 1000 }, entries: [], start: 0, total: 0 }
+    },
+  })
+  const copy = peer.read()
+  await copying.promise
+  await peer.connect()
+  await until("one relist while the copy is still out", () => peer.listings().length === 1)
+  assert.deepEqual(peer.listings()[0]?.map((row) => row.session.id), [peer.first.conversation])
+  held.resolve()
+  assert.deepEqual((await copy)?.copy, { at: 1000 })
+  assert.equal((await peer.read())?.epoch, "owner")
+  assert.deepEqual(peer.ownerCalls, ["mako:live-state", "mako:live-read"])
+})
+
+for (const loss of ["drop", "remove", "change", "unlist", "dispose"] as const)
+  test(`a late route proof after ${loss} cannot relist the old owner`, async () => {
+    const peer = await peerRoutes("lan")
+    peer.control.holdProof = true
+    assert.equal(await peer.read(), null)
+    await peer.connect()
+    assert.deepEqual(peer.ownerCalls, ["mako:live-state"])
+    await peer[loss]()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const before = peer.listings().length
+    peer.proof.resolve()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(peer.listings().length, before)
+    if (loss === "drop" || loss === "remove") {
+      assert.equal(await peer.read(), null)
+      assert.deepEqual(peer.gatewayCalls, ["host.live-read"])
+    }
+    if (loss === "change") {
+      peer.control.online = true
+      assert.equal((await peer.read())?.epoch, "owner", "the next account inherits no offline state")
+    }
+  })
+
+test("a peer route cannot duplicate a queued prompt or redirect a send whose outcome is unknown", async () => {
+  for (const unknown of [false, true]) {
+    const peer = await peerRoutes("lan")
+    const queued: string[] = []
+    peer.account.waitMessage = async (_session, id) => { queued.push(id); return [] }
+    peer.account.unwaitMessage = peer.account.editWaiting = async () => []
+    peer.control.unknown = unknown
+    peer.control.holdRefusal = true
+    const request = randomUUID()
+    const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, request, "Review", []])
+    await until("one gateway send", () => peer.gatewayCalls.length === 1)
+    await peer.connect()
+    assert.deepEqual(peer.direct, [], "a new route alone sends nothing")
+    peer.refused.resolve()
+    if (unknown) await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed)
+    else assert.ok((await sent).handled)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.deepEqual(queued, unknown ? [] : [request])
+    assert.deepEqual(peer.gatewayCalls, ["host.live-prompt"])
+    assert.deepEqual(peer.ownerCalls, unknown ? [] : ["mako:live-state"])
+    assert.equal((await peer.read())?.epoch, "owner")
+  }
+})
+
 for (const signal of ["account", "move check"]) test(`a returning owner heard through the ${signal} restores live controls before the next wake probe`, async () => {
   const machine = await cloudMachine()
   const owner = randomUUID()
@@ -2411,7 +2736,7 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   }
   const next = { ...roster, child: { ...roster.child, session: randomUUID(), conversation: randomUUID(), nativeId: "next" } }
   const second: LiveSnapshot = {
-    ...fin, sessionId: next.child.session, session: { ...fin.session, id: next.child.conversation },
+    ...fin, requests: requests.slice(0, 48), sessionId: next.child.session, session: { ...fin.session, id: next.child.conversation },
     blocks: [{ id: "new", type: "text", text: "Second Session" }],
   }
   const calls: string[] = []
@@ -2585,6 +2910,9 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   assert.equal(acpStore.get().activeKey, next.child.conversation)
   assert.equal(childConversation(acpStore.get(), thread)?.key, next.child.conversation)
   assert.deepEqual(acpStore.get().conversations[next.child.conversation]?.blocks, second.blocks)
+  assert.deepEqual(acpStore.get().conversations[next.child.conversation]?.requests, second.requests)
+  assert.deepEqual(calls.slice(start), [`mako:live-fin ${parent}`, `mako:live-read ${next.child.conversation}`],
+    "a Fin with 384 KiB of receipts opens in one lookup and one history round trip")
   assert.ok((await router.route("mako:live-continue", [acpStore.get().activeKey, "binding", randomUUID(), "Continue"])).handled)
   assert.deepEqual(passive.slice(lookups), [true])
   t.diagnostic(`Unopened parent, cached A → B: ${calls.slice(start).map((call) => call.split(" ")[0]).join(", ")}. B alone was read and continued.`)
@@ -2762,7 +3090,7 @@ test("another Mac's conversation while that Mac is off reads from the copy it ke
   const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
     runtimeId: `d-${studio}`,
     build: "test",
-    invoke: async (channel) => (studioCalls.push(channel), JSON.stringify({ session: { id: conversation } })),
+    invoke: async (channel) => (studioCalls.push(channel), JSON.stringify(channel === "mako:live-state" ? { id: conversation } : { session: { id: conversation } })),
   })
   after(() => studioRuntime.close())
   const listedBefore = events.filter((event) => event.type === "live-listed").length
@@ -2983,7 +3311,7 @@ test("a message that waited in the account for this Mac's own Session is claimed
   assert.equal(taken.length, 1)
 })
 
-test("a message on a list heard late, which went to the cloud with a continue, is refused to this Mac and never runs here; a claim the network lost is asked again, and runs once", async () => {
+test("a message on a list heard late, which went to the cloud with a continue, is refused to this Mac and never runs here; a claim the network lost is asked again, and runs once", async (t) => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
   const session = randomUUID()
@@ -3025,18 +3353,74 @@ test("a message on a list heard late, which went to the cloud with a continue, i
 
   // Back on this Mac, a claim whose answer the network lost: asked again on the next change heard, granted, run once.
   tell?.({ seq: 5, event: { type: "sessions-listed", sessions: [{ ...row, generation: 3 }] } })
+  const turn = () => new Promise<void>((done) => setImmediate(done))
+  t.mock.timers.enable({ apis: ["setTimeout"] })
   const lost = message("Tag the release")
   answer = async () => { throw new Error("fetch failed") }
   tell?.({ seq: 6, event: { type: "messages-waiting", session, messages: [lost] } })
-  await until("claimed", () => claims.length === 2)
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await turn()
+  assert.equal(claims.length, 2)
   answer = async () => ({ granted: true })
   // The account took it off its list when it granted the lost claim: the list no longer says it waits.
   tell?.({ seq: 7, event: { type: "messages-waiting", session, messages: [] } })
-  await until("run", () => ran.length === 1)
+  await turn()
   tell?.({ seq: 8, event: { type: "messages-waiting", session, messages: [] } })
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await turn()
   assert.deepEqual([claims, ran], [[gone.id, lost.id, lost.id], [lost.id]], "asked again until answered, and run once")
+
+  // A lost answer can outlive the listing, including when the claim already removed the message.
+  const missing = message("Wait until this Session returns")
+  const queued = message("Still in the queue")
+  answer = async () => { throw new Error("Unavailable") }
+  tell?.({ seq: 9, event: { type: "messages-waiting", session, messages: [missing] } })
+  await turn()
+  tell?.({ seq: 10, event: { type: "sessions-unlisted", sessions: [session] } })
+  tell?.({ seq: 11, event: { type: "messages-waiting", session, messages: [queued] } })
+  let seq = 11
+  const unrelated = { ...row, session: randomUUID(), conversation: "elsewhere" }
+  for (let i = 0; i < 30; i++) {
+    await turn()
+    t.mock.timers.tick(60_000)
+    tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [unrelated] } })
+  }
+  await turn()
+  tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [{ ...row, runsOn: { kind: "cloud", threadId: row.thread }, generation: 4 }] } })
+  await turn()
+  assert.equal(claims.length, 4, "neither the queue nor an unsettled claim retries while ownership is away")
+  answer = async () => ({ granted: true })
+  tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [{ ...row, generation: 5 }] } })
+  await turn()
+  tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [unrelated] } })
+  await turn()
+  tell?.({ seq: ++seq, event: { type: "messages-waiting", session, messages: [] } })
+  await turn()
+  assert.deepEqual(claims.slice(4).sort(), [missing.id, queued.id].sort())
+  assert.deepEqual(ran.slice(1).sort(), [missing.id, queued.id].sort(), "each grant reaches admission once")
+
+  const hanging = message("Answer overtaken by a re-list")
+  const pending = Promise.withResolvers<WaitingClaim>()
+  answer = () => pending.promise
+  tell?.({ seq: ++seq, event: { type: "messages-waiting", session, messages: [hanging] } })
+  await turn()
+  tell?.({ seq: ++seq, event: { type: "sessions-unlisted", sessions: [session] } })
+  tell?.({ seq: ++seq, event: { type: "messages-waiting", session, messages: [] } })
+  tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [row] } })
+  answer = async () => ({ granted: true })
+  pending.reject(new Error("Answer lost"))
+  await turn()
+  assert.deepEqual(claims.slice(6), [hanging.id, hanging.id])
+  assert.deepEqual(ran.slice(3), [hanging.id], "the re-list still counts when the first answer settles late")
+
+  const previous = message("Previous account")
+  const old = Promise.withResolvers<WaitingClaim>()
+  answer = () => old.promise
+  tell?.({ seq: ++seq, event: { type: "messages-waiting", session, messages: [previous] } })
+  await turn()
+  tell?.("account-changed")
+  old.resolve({ granted: true })
+  await turn()
+  assert.deepEqual(claims.slice(8), [previous.id])
+  assert.ok(!ran.includes(previous.id), "a former account's grant cannot run here")
 })
 
 /** This Mac's store takes back a Thread that ran on the cloud runtime `runtime`, as a return's claim does (`CloudReturns`). */
