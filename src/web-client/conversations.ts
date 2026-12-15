@@ -153,6 +153,7 @@ export class WebConversations {
       },
       "mako:quit-client": () => undefined,
       "mako:reconnect-host": () => undefined,
+      "mako:checkout-update": () => ({ kind: "idle" }),
       "mako:restart-client": () => undefined,
       "mako:surface-window": () => undefined,
       "mako:appshot-shortcut": () => {

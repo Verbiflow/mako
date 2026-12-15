@@ -80,10 +80,37 @@ test exercises interrupted and orderly closes over a socket. Neither test change
 ### Choosing an update on Windows
 
 A **Development checkout** can serve compiled files through Electron with `MAKO_PROD=1`. It has no
-installer feed. **Open checkout** shows the folder of the running host. **Copy rebuild steps** copies plain
-instructions so you can keep them after Mako exits. Build while Mako is running. Run the commands one
-at a time in PowerShell and stop at any failure.
-Settings never pulls, executes source, changes a shortcut or replaces a checkout.
+installer feed. For the default profile on Windows, open Settings > Maintenance > Updates. Use **View commits**
+to choose a revision you trust, then **Review and build**. Compare the full commit ID in the Windows dialog
+with the one you reviewed. Cancel if it differs. This runs unsigned source. Git, Node.js 24 with npm,
+network access and room for a separate checkout and its dependencies are required.
+
+The desktop reads main from the public HTTPS URL, with redirects off. It shows the current revision and a
+sample of the paths that will stay in your checkout. After approval it clones into a new private folder under
+`%LOCALAPPDATA%`. It compares the commit before checkout and refuses a moved branch. It installs the locked
+dependencies with install scripts off, builds, checks the Electron entry point in Node mode and records a
+digest of the executable and key output files. The build environment excludes the launcher's credentials,
+Git configuration and npm settings. A failed build never switches the app.
+
+**Open build** shows the new checkout. **Switch when idle** asks again, then requests a normal restart.
+Save terminal work first. **Cancel restart** withdraws a waiting restart. The host waits for work and draft
+acknowledgements. The desktop checks the revision, clean tree and digest again before relaunching the new
+Electron executable with the default profile and current launch environment. If that check fails, the original
+checkout reopens. This checks startup files, not the health of a running replacement. If it fails to start,
+reopen the old launcher yourself. No pin or login item changes. A `launch.json` beside the new checkout records
+both executable paths, arguments, the profile name and the revision. It contains no environment values. The
+desktop never reads launch instructions back from a file. Keep the build folder for as long as you use it.
+
+The optional `defaultCheckout` host hint requires a compiled checkout using the default profile and data root.
+Older clients ignore the hint. The new `mako:checkout-update` call stays inside one desktop build and only
+accepts state, build or switch. The host, gateway and remote update actions cannot request the build. The
+existing restart protocol handles the handoff, so no cross-build protocol changes.
+
+#### Manual rebuild and rollback
+
+On a development server or a custom profile, or if the automatic steps are unavailable, expand
+**Manual rebuild and rollback**. **Open checkout** shows the current source. **Copy rebuild steps** keeps the
+instructions available through quit. Run one command at a time in PowerShell and stop at any failure.
 
 1. Save the current launcher's command, environment and folder. Check `git status` in the old checkout.
    Back up local work, including staged and untracked files. Leave this checkout and its build intact.
@@ -106,9 +133,7 @@ Settings never pulls, executes source, changes a shortcut or replaces a checkout
    quit it completely if running, then use the original launcher in the old folder. This rolls back the
    application files only. It does not undo changes the newer build made to profile data.
 
-The host adds the optional `defaultCheckout` hint to installation information only for the compiled default
-profile. A window without that hint keeps the original launcher instructions. Older windows ignore the hint.
-No new command or change to the update feed is needed.
+#### Installers
 
 An **Unsigned installation** needs a newer installer from the same trusted source. For the project's
 [Windows x64 builds](https://github.com/Verbiflow/mako/actions/workflows/windows-release.yml?query=branch%3Amain),

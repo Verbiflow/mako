@@ -3960,6 +3960,7 @@ export function installMockBridge() {
     }),
     quitClient: async () => {},
     reconnectHost: async () => {},
+    checkoutUpdate: async () => ({ kind: "idle" }),
     restartClient: async () => {},
     acknowledgeShutdown: async () => {},
     installationState: async () => ({

@@ -289,12 +289,12 @@ try {
   assert.ok(source.includes(String.raw`.\node_modules\.bin\electron.cmd . --mako-prod`))
   assert.match(source, /reopen the original checkout/)
   assert.doesNotMatch(source, /git pull|git reset|public update feed|Preparing an update|Install update/)
-  assert.deepEqual(buttons(source), ["Copy rebuild steps", "Open checkout", "View commits", "Quit when idle"])
+  assert.deepEqual(buttons(source), ["Review and build", "Open checkout", "View commits", "Copy rebuild steps", "Quit when idle"])
   applicationStore.set({ lifecycle: { revision: "waiting", work: [], operation: { kind: "waiting", action: "quit" } } })
   assert.ok(buttons(renderToStaticMarkup(<UpdatesSection />)).includes("Cancel quit"))
   for (const env of [{}, { MAKO_PROD: "1", MAKO_PROFILE: "test" }, { MAKO_PROD: "1", MAKO_DATA_ROOT: join(scratch, "custom") }]) {
     const custom = draw(host(env).installation())
-    assert.doesNotMatch(custom, /--mako-prod/)
+    assert.doesNotMatch(custom, /--mako-prod|Review and build|Switch when idle/)
     assert.match(custom, /same profile and environment/)
   }
   store.set({ machine: { fileManager: null, chooseFolder: false } })

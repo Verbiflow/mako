@@ -261,6 +261,11 @@ export type LocalBuildState =
       /** The failure in parts, when the build knows them; `message` says it whole. */
       failure?: BuildFailure
     }
+export type CheckoutUpdate =
+  | { kind: "idle" }
+  | { kind: "ready"; revision: string; edits: number; root: string }
+  | { kind: "error"; message: string }
+
 export interface UpdateInstallation {
   distribution: "development" | "local" | "signed" | "unsigned"
   build: BuildIdentity | null

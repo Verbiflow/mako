@@ -2342,6 +2342,10 @@ const inputs = {
   "mako:checkout-refresh": () => z.tuple([z.string()]),
   "mako:checkout-refresh-log": () => z.tuple([z.string()]),
   "mako:checkout-refresh-run": () => z.tuple([z.string()]),
+  "mako:checkout-update": () =>
+    z.tuple([
+      z.union([z.literal("state"), z.literal("build"), z.literal("switch")]),
+    ]),
   "mako:choose-file-reference": () =>
     z.tuple([
       sharedInput2(),
@@ -3068,8 +3072,8 @@ const inputs = {
       z.object({
         action: z.union([
           z.literal("update"),
-          z.literal("read"),
           z.literal("install"),
+          z.literal("read"),
         ]),
         harness: z.string().optional(),
         clientKey: z.string(),

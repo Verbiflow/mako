@@ -1,5 +1,5 @@
 import { AboutMako } from "./about-section"
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import {
   CheckIcon,
@@ -11,7 +11,7 @@ import {
   RefreshCwIcon,
   ShieldCheckIcon,
 } from "lucide-react"
-import type { BuildFailure, RevisionChanges, UncommittedChanges, UnsurePerformance, UpdateInstallation } from "@mako/host/contracts/app-lifecycle"
+import type { BuildFailure, CheckoutUpdate, RevisionChanges, UncommittedChanges, UnsurePerformance, UpdateInstallation } from "@mako/host/contracts/app-lifecycle"
 import {
   autoUpdateText,
   builtWith,
@@ -212,6 +212,29 @@ function CheckoutUpdate({ installation, windows }: { installation: UpdateInstall
   const operation = lifecycle?.operation
   const quitting = operation?.kind === "waiting" && operation.action === "quit"
   const root = installation.source
+  const supported = windows && installation.defaultCheckout
+  const [candidate, setCandidate] = useState<CheckoutUpdate>({ kind: "idle" })
+  const [working, setWorking] = useState(false)
+  const waiting = operation?.kind === "waiting" && operation.action === "restart"
+  const blocked = working || busy || !operation || (operation.kind !== "idle" && operation.kind !== "error")
+  useEffect(() => {
+    if (!supported) return
+    let live = true
+    void application.checkoutUpdate("state").then((state) => {
+      if (live) setCandidate(state)
+    }, () => {})
+    return () => { live = false }
+  }, [supported])
+  const request = async (action: "build" | "switch") => {
+    setWorking(true)
+    try {
+      setCandidate(await application.checkoutUpdate(action))
+    } catch {
+      setCandidate({ kind: "error", message: "Check the running checkout and any pending restart before trying again." })
+    } finally {
+      setWorking(false)
+    }
+  }
   const npm = windows ? "npm.cmd" : "npm"
   const steps = [
     ["Keep this checkout and launcher for rollback. Check for edits here and back them up.", "git status"],
@@ -243,12 +266,33 @@ function CheckoutUpdate({ installation, windows }: { installation: UpdateInstall
       <div>
         <h4 className="text-ui font-medium" data-testid="update-title">Update from source</h4>
         <p className="mt-1 text-ui leading-relaxed text-muted-foreground" data-testid="update-detail">
-          Build a separate checkout so this one stays usable. Reloading the interface only reads files already on disk.
+          {supported
+            ? "Review the official main commit before building it in a new folder. Your edits and original launcher stay here."
+            : "Build a separate checkout so this one stays usable. Reloading the interface only reads files already on disk."}
         </p>
         {root && <p className="mt-1 font-mono text-label break-all text-muted-foreground select-all">{root}</p>}
       </div>
+      {candidate.kind === "error" && <p role="alert" className="text-ui text-negative">{candidate.message}</p>}
+      {candidate.kind === "ready" && (
+        <p className="select-text text-ui text-muted-foreground">
+          Verified main at {candidate.revision.slice(0, 10)}. Local changes stay in the original checkout ({candidate.edits} paths).
+          <span className="block break-all font-mono text-label">{candidate.root}</span>
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
-        <Action tone="solid" size="md" onClick={copy}><CopyIcon />Copy rebuild steps</Action>
+        {supported && (waiting ? (
+          <Action tone="tonal" size="md" disabled={busy} onClick={() => void application.cancel()}>Cancel restart</Action>
+        ) : (
+          <Action tone="solid" size="md" disabled={blocked} onClick={() => void request(candidate.kind === "ready" ? "switch" : "build")}>
+            {working && <Spinner />}
+            {candidate.kind === "ready" ? working ? "Verifying…" : "Switch when idle" : working ? "Preparing build…" : "Review and build"}
+          </Action>
+        ))}
+        {candidate.kind === "ready" && (
+          <IfCanReveal>
+            <Action tone="tonal" size="md" onClick={() => void desktop.revealPath(candidate.root)}><FolderIcon />Open build</Action>
+          </IfCanReveal>
+        )}
         {root && (
           <IfCanReveal>
             <Action tone="tonal" size="md" onClick={() => void desktop.revealPath(root)}><FolderIcon />Open checkout</Action>
@@ -258,33 +302,37 @@ function CheckoutUpdate({ installation, windows }: { installation: UpdateInstall
           <ExternalLinkIcon />View commits
         </Action>
       </div>
-      <ol className="list-decimal space-y-2 pl-5 text-ui leading-relaxed text-muted-foreground select-text">
-        {steps.map(([step, ...commands]) => (
-          <li key={step}>
-            {step}
-            {commands.map((command) => (
-              <code key={command} className="block font-mono text-label break-all text-foreground select-all">{command}</code>
-            ))}
-          </li>
-        ))}
-      </ol>
-      <div className="flex flex-wrap items-center gap-2">
-        {windows && (
-          <Action
-            tone="tonal"
-            size="md"
-            disabled={busy || !operation || (!quitting && operation.kind !== "idle" && operation.kind !== "error")}
-            onClick={() => void (quitting ? application.cancel() : application.wait("quit"))}
-          >
-            {quitting ? "Cancel quit" : "Quit when idle"}
-          </Action>
-        )}
-        {(!windows || !installation.defaultCheckout) && (
-          <Action tone="tonal" size="md" onClick={() => runCommand("app.reload-interface")}>
-            <RefreshCwIcon />Reload interface only
-          </Action>
-        )}
-      </div>
+      <details open={!supported} className="text-ui">
+        <summary className="cursor-pointer">Manual rebuild and rollback</summary>
+        <Action tone="tonal" size="md" onClick={copy}><CopyIcon />Copy rebuild steps</Action>
+        <ol className="list-decimal space-y-2 pl-5 text-ui leading-relaxed text-muted-foreground select-text">
+          {steps.map(([step, ...commands]) => (
+            <li key={step}>
+              {step}
+              {commands.map((command) => (
+                <code key={command} className="block font-mono text-label break-all text-foreground select-all">{command}</code>
+              ))}
+            </li>
+          ))}
+        </ol>
+        <div className="flex flex-wrap items-center gap-2">
+          {windows && (
+            <Action
+              tone="tonal"
+              size="md"
+              disabled={quitting ? busy : blocked}
+              onClick={() => void (quitting ? application.cancel() : application.wait("quit"))}
+            >
+              {quitting ? "Cancel quit" : "Quit when idle"}
+            </Action>
+          )}
+          {(!windows || !installation.defaultCheckout) && (
+            <Action tone="tonal" size="md" onClick={() => runCommand("app.reload-interface")}>
+              <RefreshCwIcon />Reload interface only
+            </Action>
+          )}
+        </div>
+      </details>
       {error && <p role="alert" className="text-ui text-negative">{error}</p>}
     </div>
   )
