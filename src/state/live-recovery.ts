@@ -594,6 +594,8 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
         rereads.delete(id)
         return
       }
+      // A move can re-list the same ID before its old read fails. The retired caller still gets false.
+      if (read.unlisted && hydration.reopened) missing = "listing"
       // Unlisting cleared the old queue. Any batches waiting now belong to a subsequent listing.
       const waiting = (restored || read.unlisted) ? pending.get(id)?.[0] ?? missing : undefined
       if (!rereads.delete(id) && !waiting) {

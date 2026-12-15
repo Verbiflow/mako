@@ -16,7 +16,7 @@ const { acpStore } = await import("../src/state/acp-state")
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
-const { applyLiveSnapshot, applyLiveBatch, hydrateLive, retryLiveRead, listLive, hydrateLiveSummaries } = await import("../src/state/live-recovery")
+const { applyLiveSnapshot, applyLiveBatch, hydrateLive, retryLiveRead, listLive, unlistLive, hydrateLiveSummaries } = await import("../src/state/live-recovery")
 installMockBridge()
 const notices = mock.method(toast, "error", () => "fixture")
 const dismissed = mock.method(toast, "dismiss", () => "fixture")
@@ -131,6 +131,31 @@ try {
     await tick()
     assert.equal(current.mock.callCount(), 1, "a successful read also answers the return")
     current.mock.restore()
+    acp.deactivate()
+  }
+
+  // A move can withdraw the row and list the same conversation ID on a new device before the old read fails.
+  for (const visible of [true, false]) {
+    const id = auditId(visible ? 516 : 517)
+    const first = { ...auditSnapshot(1, providers[0]!), epoch: "first", elsewhere: "First" }
+    first.session.id = id
+    const second = { ...first, epoch: "second", elsewhere: "Second", revision: 2 }
+    const old = Promise.withResolvers<typeof first>()
+    const requests = mock.method(getMako(), "liveSnapshot", async () => second)
+    requests.mock.mockImplementationOnce(() => old.promise)
+    listLive([first])
+    acp.activate(id)
+    const retired = hydrateLive(id)
+    unlistLive([id])
+    listLive([second])
+    acp.activate(id)
+    if (!visible) acp.deactivate()
+    old.reject(new Error("The previous owner no longer holds this conversation"))
+    assert.equal(await retired, false, "a caller of the retired read cannot act on a new owner's answer")
+    await tick()
+    assert.equal(requests.mock.callCount(), visible ? 2 : 1, "only an open re-listed Session needs a new snapshot")
+    assert.equal(acpStore.get().conversations[id]?.hydrated, visible)
+    requests.mock.restore()
     acp.deactivate()
   }
 

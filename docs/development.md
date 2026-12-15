@@ -234,7 +234,9 @@ A reconnect or a new listing supersedes a snapshot still in flight. Its
 callers share one fresh read after it settles, even if the old connection
 answered that the cached view was unchanged. This includes a remote Thread
 on screen that the local host’s boot list omits. Removing the conversation
-cancels that follow-up.
+cancels that follow-up. If the same ID returns under a new owner and the
+person opens it before the retired read fails, the visible row gets its own
+snapshot. Callers of the retired read still receive no answer they can act on.
 `test-ask-notices.ts` generates host restarts, late and stray replies, and
 batches and listings while reads are out (300 runs, in `test:notifications`);
 `test-live-door.ts` drives each way in under a watch of the store that fails on
