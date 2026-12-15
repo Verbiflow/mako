@@ -18,6 +18,8 @@ import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mak
 import { HostMethods } from "@mako/host/transport/methods"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
+const ContentSchema = z.tuple([z.object({ type: z.literal("text"), text: z.string() })])
+const PageSchema = z.object({ items: z.array(ReportActionSchema), next: z.string().optional() })
 const root = mkdtempSync(join(tmpdir(), "fin-reminders-"))
 const encoder = new Tiktoken(o200kBase)
 const measure = (kind: string, text: string) => {
@@ -82,7 +84,7 @@ try {
   await client.connect(agent)
   const call = async (name: string, args: Parameters<Client["callTool"]>[0]["arguments"]) => {
     const result = await client.callTool({ name, arguments: args })
-    const [{ text }] = z.tuple([z.object({ type: z.literal("text"), text: z.string() })]).parse(result.content)
+    const [{ text }] = ContentSchema.parse(result.content)
     assert.ok(!result.isError, text)
     return AgentAnswerSchema.parse(JSON.parse(text))
   }
@@ -93,7 +95,7 @@ try {
   let afterAction: string | undefined
   do {
     const read = await call("agents_read", { child: source.child, ...(afterAction && { afterAction }) })
-    const page = z.object({ items: z.array(ReportActionSchema), next: z.string().optional() }).parse(read.actions)
+    const page = PageSchema.parse(read.actions)
     recovered.push(...page.items)
     afterAction = page.next
     assert.ok(recovered.length <= results.length)
