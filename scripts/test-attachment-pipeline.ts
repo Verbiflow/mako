@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { mock } from "node:test"
@@ -6,6 +7,8 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { performance } from "node:perf_hooks"
 import { setImmediate as nextTurn } from "node:timers/promises"
+import { ensurePrivateDirectory } from "@mako/host/base/private-directory"
+import { windowsPowerShell } from "@mako/host/base/system-tools"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { STAGED_PART_BYTES, type FileContents, type StagedFile } from "@mako/host/contracts/git-workspace-search"
 import { LiveAssets, promptFingerprint, type AssetWork } from "@mako/host/conversations/live-assets"
@@ -43,6 +46,29 @@ import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 const root = mkdtempSync(join(tmpdir(), "mako-attachment-pipeline-"))
 const MB = 1024 * 1024
 const PNG_1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXZkAAAAASUVORK5CYII=", "base64")
+
+/** Windows mode bits don't distinguish users. Check the file's inherited grants without printing account names or SIDs. */
+function assertPrivateAttachment(path: string): void {
+  if (process.platform !== "win32") {
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+    return
+  }
+  const grants = execFileSync(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", `
+    $ErrorActionPreference = 'Stop'
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $acl = Get-Acl -LiteralPath $env:MAKO_TEST_ATTACHMENT
+    if ($acl.AreAccessRulesProtected) { throw 'The attachment blocks inheritance' }
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+      if (-not $rule.IsInherited -or $rule.AccessControlType -ne 'Allow' -or $rule.FileSystemRights -ne 'FullControl') {
+        throw 'Expected inherited full control on the attachment'
+      }
+      if ($rule.IdentityReference.Value -eq $user) { 'user' }
+      elseif ($rule.IdentityReference.Value -eq 'S-1-5-18') { 'system' }
+      else { throw 'Another principal has access to the attachment' }
+    }
+  `], { env: { ...process.env, MAKO_TEST_ATTACHMENT: path }, encoding: "utf8", windowsHide: true })
+  assert.deepEqual(grants.trim().split(/\r?\n/).sort(), ["system", "user"])
+}
 
 /**
  * How the loop fared while `run` ran: the longest it went without a turn, in milliseconds, and how many turns it
@@ -104,6 +130,8 @@ function countingEncoder() {
 }
 
 try {
+  // Match the private root the Windows host creates, scoped to this test's disposable folder.
+  if (process.platform === "win32") await ensurePrivateDirectory(root, "attachment fixture")
   const { stageAttachment, promptAttachment } = await import("../src/lib/attachment-staging")
   const staged = join(root, "attachments")
   const picture = randomBytes(10 * MB)
@@ -181,7 +209,10 @@ try {
     assert.equal(kept.data, undefined)
     assert.equal(headOf(basename(kept.path!)), digest, "which is the head the sweep matches it by")
     assert.ok(readFileSync(kept.path!).equals(picture))
-    assert.equal(statSync(kept.path!).mode & 0o777, 0o600)
+    assertPrivateAttachment(kept.path!)
+    console.log(process.platform === "win32"
+      ? "PASS: the retained file inherits full control for only the Windows user and SYSTEM"
+      : "PASS: the retained file has mode 0600")
 
     // Attached again (another staging of the same picture): hashed, found, and not copied.
     const second = await stagePath(staged, onDisk)
