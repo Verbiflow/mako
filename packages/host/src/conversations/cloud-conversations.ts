@@ -879,6 +879,13 @@ export class CloudConversations {
     if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries }))
   }
 
+  /** A reconnect can leave the list unchanged. Check once on the new link after reconciling its owners. */
+  #gatewayBack(why: "linked" | "wake"): void {
+    for (const peer of this.#peers.values()) if (!peer.direct) peer.off?.checking?.abort()
+    this.#ownerCheck.away(why)
+    void this.#readList()
+  }
+
   /** Keep the periodic fallback for a device that comes back without a direct route. */
   #watchForWaking(): void {
     if (this.#waking || this.#closed) return
@@ -1268,8 +1275,7 @@ export class CloudConversations {
     this.#lookups = new WeakMap()
     this.#session?.session.wake()
     for (const resume of this.#pauses) resume()
-    this.#ownerCheck.away("wake")
-    void this.#readList()
+    this.#gatewayBack("wake")
   }
 
   /**
@@ -2469,10 +2475,7 @@ export class CloudConversations {
         return
       }
       // The link opened again: what the account said while it was down may be a continue of this Mac's.
-      if (heard === "linked") {
-        this.#ownerCheck.away("linked")
-        return void this.#readList()
-      }
+      if (heard === "linked") return this.#gatewayBack("linked")
       // The stream skipped a number: the list is read whole again, replacing what's held in one step.
       if ("gap" in heard) {
         this.#options.readings?.listGap(heard.gap)
@@ -2553,6 +2556,10 @@ export class CloudConversations {
           else this.#archivedNow()
           this.#takeWaiting()
           this.#ownerCheck.read(generation, this.#heldQuiet())
+          // No changed row to prompt an open window. Ask once per unreachable owner, never per listing.
+          for (const [runtime, peer] of this.#peers) {
+            if (peer.off && !peer.direct && !this.#list.quietSince(runtime.slice("d-".length))) void this.#checkOwner(runtime, peer)
+          }
         } catch (error) {
           hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { error: error instanceof Error ? error.message : String(error) })
         }

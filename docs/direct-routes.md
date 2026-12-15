@@ -241,6 +241,12 @@ again, even if there was no copy. A late refusal cannot undo a newer owner
 answer. The check never sends a message or wakes a machine. If no route
 comes back, the desktop keeps checking every 15 seconds while needed.
 
+After a wake or gateway reconnect, a fresh account list can show no change
+even though the owner is reachable again. On that link, the desktop checks
+each previously unreachable owner with open readers once, skipping devices
+the account still marks quiet. A reply from a superseded check cannot
+replace the current one. The regular check still covers a failed reconnect.
+
 Each conversation's live stream numbers its updates on the direct listener
 from `DIRECT_SEQ_BASE` (2^52), far above any gateway number, which counts from
 the clock. A follower that moves between the two subscribes with a number the

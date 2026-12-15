@@ -2343,7 +2343,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   account.cloudBlocked = async () => "no-cloud"
   account.sessionListings = async () => ({ sessions, seq: 1 })
   account.devices = async () => ({ devices: [{ id: deviceId, name: "Studio" }], current: (await account.deviceId())! })
-  let notify: ((change: AccountListHeard | "account-changed") => void) | undefined
+  let notify: ((change: AccountListHeard | "account-changed" | "linked") => void) | undefined
   account.onThreadListings = (listener) => ((notify = listener), () => {})
   const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false }
   const history = new LiveHistoryReader()
@@ -2420,9 +2420,25 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
   return { router, account, first, second, control, read, connect, listings, ownerCalls, gatewayCalls, direct, proof, refused,
-    remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
+    link: () => notify?.("linked"), remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
     unlist: () => notify?.({ seq: 2, event: { type: "sessions-unlisted", sessions: [first.session] } }), dispose: () => router.dispose() }
 }
+
+for (const resume of ["wake", "linked"] as const)
+  test(`an unchanged list after ${resume} checks open offline readers once through the gateway`, async () => {
+    const peer = await peerRoutes("lan")
+    assert.equal(await peer.read(), null)
+    assert.equal(await peer.read(peer.second.conversation), null)
+    assert.deepEqual(peer.gatewayCalls, ["host.live-read"])
+    peer.control.online = true
+    if (resume === "wake") peer.router.wake()
+    else peer.link()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.deepEqual(peer.gatewayCalls, ["host.live-read", "host.live-state"])
+    assert.deepEqual(peer.listings().flat().map(item => item.session.id), [peer.first.conversation, peer.second.conversation])
+    assert.equal((await peer.read())?.epoch, "owner")
+    assert.deepEqual(peer.ownerCalls, ["mako:live-state", "mako:live-read"])
+  })
 
 test("a verified LAN route restores open Threads without an account copy, with one passive owner read", async () => {
   const peer = await peerRoutes("lan")
