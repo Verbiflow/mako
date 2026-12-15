@@ -136,7 +136,7 @@ import { errorMessage } from "../base/error-message.js"
 import { SecretLocked, type LegacyFiles, type SecretRecord, type Secrets } from "../base/secrets.js"
 import { accountEventClock, type AccountEventClock, type AccountEventCursors, type AccountEventScope } from "./account-event-cursor.js"
 import { RequestTraces } from "./request-trace.js"
-import { CloudLink, PING_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
+import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
@@ -546,6 +546,7 @@ export class CloudAccounts {
   #tokenRequest: Promise<string> | undefined
   #networkWatch: AbortController | undefined
   #networkBurst: NodeJS.Timeout | undefined
+  #networkQuietUntil = 0
   #accountLink: CloudLink | undefined
   #runtimeLink: CloudLink | undefined
   /**
@@ -2261,13 +2262,26 @@ export class CloudAccounts {
 
   /** A switch generates several address and route notifications. Batch from the first without extending the window. */
   #pathChanged(): void {
-    if (this.#closed || !this.#accountLink || this.#networkBurst) return
+    if (this.#closed || !this.#accountLink || this.#networkBurst || Date.now() < this.#networkQuietUntil) return
     this.#freshRefresh = Boolean(this.#pool)
     this.#networkBurst = setTimeout(() => {
       this.#networkBurst = undefined
-      this.#accountLink?.wake("path")
-      this.#runtimeLink?.wake("path")
+      this.#checkLinks("path")
     }, NETWORK_BURST_MS)
+  }
+
+  /** A viewer can lose its socket while both of this device's own links keep answering. */
+  #checkLinks(reason: "path" | "network"): void {
+    this.#accountLink?.wake(reason)
+    this.#runtimeLink?.wake(reason)
+    for (const session of this.#sessions) session.wake()
+  }
+
+  #resetNetworkBurst(quietUntil = 0): void {
+    this.#networkQuietUntil = quietUntil
+    this.#freshRefresh = false
+    clearTimeout(this.#networkBurst)
+    this.#networkBurst = undefined
   }
 
   /** After sleep, reconnect now rather than at the next backoff step. */
@@ -2280,13 +2294,9 @@ export class CloudAccounts {
     if (this.#state.status !== "signed-in" || this.#closed) return
     const stale = this.#pool
     this.#pool = undefined
-    this.#freshRefresh = false
     void stale?.destroy().catch(() => undefined)
-    clearTimeout(this.#networkBurst)
-    this.#networkBurst = undefined
-    this.#accountLink?.wake("network")
-    this.#runtimeLink?.wake("network")
-    for (const session of this.#sessions) session.wake()
+    this.#resetNetworkBurst()
+    this.#checkLinks("network")
   }
 
   /** Whether the account's link is open and heard from within a ping (`CloudLink.heard`). */
@@ -2316,6 +2326,8 @@ export class CloudAccounts {
    */
   leaving(why: "sleep" | "quit"): void {
     if (this.#state.status !== "signed-in" || this.#closed) return
+    // A cancelled sleep releases the hold at the same time as the runtime's own quiet period.
+    this.#resetNetworkBurst(why === "quit" ? Infinity : Date.now() + QUIET_HOLD_MS)
     this.#goingQuiet(why)
     this.#runtimeLink?.quiet()
   }
@@ -2959,9 +2971,7 @@ export class CloudAccounts {
   #disconnect(): void {
     this.#networkWatch?.abort()
     this.#networkWatch = undefined
-    this.#freshRefresh = false
-    clearTimeout(this.#networkBurst)
-    this.#networkBurst = undefined
+    this.#resetNetworkBurst()
     this.#accountLink?.stop()
     this.#accountLink = undefined
     this.#runtimeLink?.stop()

@@ -69,7 +69,7 @@ const WAITING_ANSWER_MS = 3_000
  */
 const BACKOFF_MS = [250, 1_000, 2_000, 5_000, 10_000, 30_000] as const
 /** A link closed for a sleep (`quiet`) opens again after this should the Mac not go after all; a wake opens it at once. */
-const QUIET_HOLD_MS = 30_000
+export const QUIET_HOLD_MS = 30_000
 const OFFLINE_AFTER_MS = 15_000
 
 type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }

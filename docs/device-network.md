@@ -384,9 +384,12 @@ Only an unanswered link reconnects. An ordinary request to reach the account sti
 While signed in, a device host listens for address and default route changes even with direct routes off. On
 macOS the bundled helper watches System Configuration. On Windows the host helper listens to IP Helper. Linux
 uses `ip monitor` where installed. A burst shares a single 200 ms window starting at the first notification.
-The host checks only the account and runtime links as above. It leaves active requests and client sessions alone.
-If the links need a new token after the switch, the next refresh uses a fresh HTTP connection. A route going away
-during sleep does not reopen a runtime that deliberately went quiet.
+The host checks the account and runtime links as above. Each viewer session also runs its existing wake check.
+Watches on the same connection share one ping. If the connection stays silent, the watches end so their readers
+can subscribe again. A call that lost its answer stays unknown and is never replayed by this check. Healthy
+connections and the HTTP pool stay open.
+If the links need a new token after the switch, the next refresh uses a fresh HTTP connection. Going to sleep
+cancels pending notifications and holds off new ones until wake or the end of the runtime's quiet period.
 
 A missing or failed listener falls back to address changes seen by the direct listener's existing check, where
 enabled. Without a signal, an otherwise idle link still checks for over 60 seconds of silence at each 25-second
