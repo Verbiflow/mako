@@ -20,8 +20,8 @@ const Waiting = z.lazy(() => z.object({
 }))
 const Questions = z.lazy(() => z.object({ asks: z.array(z.object({ id: z.string(), on: z.string() })), more: z.number().optional() }))
 const Reports = z.lazy(() => z.array(z.object({ status: ReportStatusSchema })))
-const Unconfirmed = z.lazy(() => z.array(z.object({ unconfirmed: z.string().optional() })))
-const Move = z.lazy(() => z.object({ state: z.string().optional() }))
+const Unconfirmed = z.lazy(() => z.array(z.object({ name: z.string().optional(), unconfirmed: Message.optional() })))
+const Move = z.lazy(() => z.object({ name: z.string().optional(), state: z.string().optional() }))
 const Moves = z.lazy(() => z.array(Move))
 
 function parseBody(text: string) {
@@ -40,21 +40,31 @@ function diagnostic(value: string) {
 /** A batch can include both confirmed and outstanding operations. A row count alone would hide that. */
 function batch(reply: Record<string, Json>) {
   const counts: Record<string, number> = {}
+  const examples: Record<string, Json> = {}
   for (const [key, value] of Object.entries(reply)) if (Array.isArray(value)) counts[key] = value.length
   if (counts.children) {
-    const rows = Unconfirmed.safeParse(reply.children).data
-    const uncertain = rows?.filter(row => row.unconfirmed !== undefined).length
-    if (uncertain) counts.unconfirmed = uncertain
+    const uncertain = Unconfirmed.safeParse(reply.children).data?.filter(row => row.unconfirmed !== undefined)
+    if (uncertain?.length) {
+      counts.unconfirmed = uncertain.length
+      examples.unconfirmedExample = uncertain[0]!
+    }
   }
   if (counts.moved) {
     const shared = Move.safeParse(reply.each).data?.state
-    const moving = Moves.safeParse(reply.moved).data?.filter(row => (row.state ?? shared) === "moving").length
-    if (moving) counts.moving = moving
+    const moving = Moves.safeParse(reply.moved).data?.filter(row => (row.state ?? shared) === "moving")
+    if (moving?.length) {
+      counts.moving = moving.length
+      examples.movingExample = { ...moving[0], state: "moving" }
+    }
   }
   const reports = counts.reports ? Reports.safeParse(reply.reports).data : undefined
   const reportStatus: Record<string, number> = {}
   for (const { status } of reports ?? []) reportStatus[status] = (reportStatus[status] ?? 0) + 1
-  return { ...(Object.keys(counts).length && { counts }), ...(reports && { reportStatus }) }
+  if (reports && Array.isArray(reply.reports)) {
+    const index = reports.findIndex(row => row.status !== "done" && row.status !== "progress")
+    if (index >= 0) examples.reportExample = reply.reports[index]!
+  }
+  return { totals: { ...(Object.keys(counts).length && { counts }), ...(reports && { reportStatus }) }, examples }
 }
 
 /** Keep each field that fits independently. One large page mustn't erase a refusal, a pending stop or a question. */
@@ -73,7 +83,8 @@ function summary(reply: Record<string, Json>, overflow: { chars: number; file?: 
 
   // Status refusal readers take the code from the first field. The other tools have a separate first line.
   keep("refused", reply.refused)
-  keep("overflow", { ...overflow, ...batch(reply) })
+  const { totals, examples } = batch(reply)
+  keep("overflow", { ...overflow, ...totals })
   for (const key of ["outcome", "status", "deduped", "delivery", "answered", "timedOut", "cursor", "what", "live", "cut", "truncated", "more"])
     keep(key, reply[key])
   for (const key of ["unconfirmed", "unconfirmedWhy", "why", "error", "reason", "next", "fix", "note"])
@@ -96,6 +107,7 @@ function summary(reply: Record<string, Json>, overflow: { chars: number; file?: 
     const value = reply[key]
     if (!keep(key, value) && Array.isArray(value) && value.length) keep(key + "Example", value[0])
   }
+  if (overflow.unkept) for (const [key, value] of Object.entries(examples)) keep(key, value)
   return prefix + JSON.stringify(fields)
 }
 

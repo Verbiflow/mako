@@ -114,15 +114,22 @@ try {
       const moved = await check("agents_move", { all: true, harness: "two", clientKey: "example" }, agentToolText(reply, "agents_move"))
       assert.deepEqual(moved.overflow.counts, { moved: 122, left: 1, moving: 1 })
       assert.deepEqual(moved.left, reply.left)
+      if (storage !== "saved") assert.deepEqual(moved.movingExample, { name: "worker-121", state: "moving" })
       reply = { children: [{ name: "worker", unconfirmed: problem, report: { line: huge } }] }
       const list = await check("agents_list", {}, agentToolText(reply, "agents_list"))
       assert.deepEqual(list.overflow.counts, { children: 1, unconfirmed: 1 })
+      if (storage !== "saved") assert.deepEqual(list.unconfirmedExample, { name: "worker", unconfirmed: problem })
 
-      reply = { reports: [{ child: "worker", name: "review", line: huge, status: "needs-input", at: 1 }], cursor: 1, timedOut: false }
+      const reports = Array.from({ length: 122 }, (_, i) => ({
+        child: "00000000-0000-4000-8000-" + String(i).padStart(12, "0"), name: "inspect-workspace-" + i,
+        at: 1760212101000 + i, status: i === 121 ? "needs-input" : "done", line: i === 121 ? "Which branch?" : "x".repeat(160),
+      }))
+      reply = { reports, cursor: reports.at(-1)!.at, timedOut: false }
       const wait = await check("agents_wait", {})
-      assert.deepEqual(wait.overflow.reportStatus, { "needs-input": 1 })
+      assert.deepEqual(wait.overflow.reportStatus, { done: 121, "needs-input": 1 })
       assert.equal(wait.timedOut, false)
-      assert.equal(wait.cursor, 1)
+      assert.equal(wait.cursor, reply.cursor)
+      if (storage !== "saved") assert.deepEqual(wait.reportExample, reports.at(-1))
 
       reply = { outcome: "proposed", status: "pending", proposal: "request", expiresAt: "2030-01-01", diff: { prompt: huge }, next: "Wait for approval." }
       const proposal = await check("automation", { action: "create", clientKey: "example" })
@@ -135,6 +142,10 @@ try {
       assert.equal(consoleRead.cursor, 300)
       assert.equal(consoleRead.what, "console")
       assert.deepEqual(consoleRead.overflow.counts, { state: 300 })
+      reply = { path: join(root, "shot.png"), width: 400, height: 800, inline: { type: "image/png", data: "AAAA".repeat(10_000) } }
+      const shot = await check("simulator_shot", { simulator: "sim", host: "host", inline: true })
+      assert.equal(shot.path, reply.path)
+      assert.ok(!("inline" in shot), "no fragment of the inline bytes")
       assert.match(await call("call_tool", {}), /^1 lines, /, "forwarded text keeps its own format")
       reply = new Error(JSON.stringify({ outcome: "done", message: huge }))
       assert.match(await call("thread_move", move, true), /^1 lines, /, "a thrown message is prose even when it looks like a receipt")

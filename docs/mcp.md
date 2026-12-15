@@ -315,10 +315,12 @@ The object keeps outcomes and references first. Long explanations show
 their beginning and end. `overflow.counts` gives row counts, including
 pending stops, moves still in flight (`moving`) and unconfirmed children.
 `overflow.reportStatus` counts reports by status. A field ending in
-`Example` shows one row when the list doesn't fit. Missing rows say
-nothing about whether an action completed. Treat an unsettled result
-as unknown even if the file is unavailable. The standalone `mako mcp`
-command has no Thread output limit.
+`Example` shows one row when the list doesn't fit. Without a file, look
+for `movingExample`, `unconfirmedExample` or `reportExample` to identify a Fin
+to inspect with `agents_read`. Missing rows say nothing about whether an
+action completed. Treat an unsettled result as unknown even if the
+file is unavailable. The standalone `mako mcp` command has no Thread
+output limit.
 
 ### Reading long run output
 
