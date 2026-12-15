@@ -371,7 +371,8 @@ export function declarePreferenceMethods(methods: MethodTable, store: Preference
   })
   // Settings' Open settings file: where these are kept, made when nothing is yet.
   methods.handle("mako:preferences-file", (): string => store.file())
-  // What a window kept before the account kept it, offered once with when it was edited there (0: unknown).
+  // Older clients of the shared host offer their theme at startup to read the full snapshot.
+  // A window's unowned settings can only be adopted locally.
   methods.handle("mako:preference-offer", (name: string, value: JsonValue, at: number) => {
     if (!isPreferenceName(name)) throw new Error(`No preference ${name}`)
     if (store.owner === "local") store.offer(name, readPreference(name, value), at)

@@ -1470,10 +1470,6 @@ export function installMockBridge() {
       preferenceWindows?.postMessage(preferenceValues)
       return preferenceValues
     },
-    offerPreference: async (name, value) => {
-      if (preferenceValues[name] === undefined) preferenceValues = { ...preferenceValues, [name]: value }
-      return preferenceValues
-    },
     finDefaults: async () => finChoices,
     chooseFinDefault: async (harness, settings) => {
       const chosen = { ...finChoices.chosen }

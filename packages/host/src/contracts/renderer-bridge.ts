@@ -341,8 +341,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     preferencesFile: () => invokeTrustedHost<string>("mako:preferences-file"),
     /** The person changed one here (null: back to Mako's default): in effect at once, and the account's once it takes it. */
     setPreference: (name: PreferenceName, value: JsonValue | null) => invokeTrustedHost<PreferenceValues>("mako:preference-set", name, value),
-    /** What a window kept before the account kept it, offered once with when it was edited (0: unknown). */
-    offerPreference: (name: PreferenceName, value: JsonValue, at: number) => invokeTrustedHost<PreferenceValues>("mako:preference-offer", name, value, at),
     /** Every deliberate Apex (`contracts/apexes.ts`), as the rail, the Overview and the addressee picker read them. */
     apexes: () => invokeTrustedHost<ApexEntry[]>("mako:apexes"),
     /** A new Apex, its Thread started in its folder on its harness: from the New Apex form or the palette. */

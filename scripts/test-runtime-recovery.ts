@@ -81,7 +81,7 @@ function link(reconnectAfterMs: number | null) {
 }
 
 // A lost reply leaves these writes uncertain. Repeating one could reach a different account or owner.
-for (const channel of ["mako:preference-set", "mako:live-transfer", "mako:live-edit-queued", "mako:git-commit", "mako:agents-respond", "mako:agents-direct"]) {
+for (const channel of ["mako:preference-set", "mako:preference-offer", "mako:live-transfer", "mako:live-edit-queued", "mako:git-commit", "mako:agents-respond", "mako:agents-direct"]) {
   const { value, calls } = link(10)
   let attempts = 0
   const failure = await rejection(invokeWithRecovery(channel, async () => {
