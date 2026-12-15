@@ -2,6 +2,13 @@
 
 This page holds the session tree, exchanges, and never losing a paragraph. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
+## Edited prompts
+
+The owner answers a prompt version request from the fork index. Each fork made just before a prompt connects that
+prompt to the fork's first request. The host decodes each point once per lookup and follows those connections only
+for prompts with edits or for the first request of an edit. Later follow-ups keep their own identities. Versions
+stay in creation order even when an earlier fork's journal is unloaded.
+
 ## The built-in runtime's session tree is not a tree
 
 It is a parent-linked chain: every entry is a child of the previous one, so

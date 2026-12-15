@@ -1798,47 +1798,60 @@ export class LiveConversations {
    * version whose conversation isn't loaded still counts.
    */
   promptVersions(id: string): PromptVersionsByRequest {
+    const requests = this.records.get(id)?.snapshot.requests
     const forks = this.records.forks
+    if (!requests?.length || !forks.size) return {}
     const beforeRun = (point: string) => {
       const parsed = BeforeRunSchema.safeParse((() => { try { return JSON.parse(point) } catch { return undefined } })())
       return parsed.success ? parsed.data.requestId : undefined
     }
     // A fork made before this build kept no first request: the one on screen still says its own.
     const firstOf = (conversation: string) => forks.get(conversation)?.firstRequest ?? this.records.get(conversation)?.snapshot.requests[0]?.id
+    // Decode each fork point once for both directions, however many later prompts its Thread holds.
+    const parentOf = new Map<string, { conversation: string; requestId: string }>()
     const childrenOf = new Map<string, string[]>()
+    const edited = new Set<string>()
     for (const [child, fork] of forks) {
       const at = beforeRun(fork.point)
       if (!at) continue
       const key = `${fork.parentId}\0${at}`
-      childrenOf.set(key, [...childrenOf.get(key) ?? [], child])
+      parentOf.set(child, { conversation: fork.parentId, requestId: at })
+      if (fork.parentId === id) edited.add(at)
+      const children = childrenOf.get(key)
+      if (children) children.push(child)
+      else childrenOf.set(key, [child])
     }
+    // Only an edited prompt or this fork's first request can have another version.
+    const first = parentOf.has(id) && firstOf(id)
+    if (first) edited.add(first)
+    if (!edited.size) return {}
     const versionsOf = (conversation: string, requestId: string): PromptVersions | undefined => {
       // Up to where the chain starts: while this is a before-run fork's first request, its parent's prompt came first.
       let root = { conversation, requestId }
       for (let hops = 0; hops < 64; hops++) {
-        const fork = forks.get(root.conversation)
-        const at = fork && beforeRun(fork.point)
-        if (!fork || !at || firstOf(root.conversation) !== root.requestId) break
-        root = { conversation: fork.parentId, requestId: at }
+        const parent = parentOf.get(root.conversation)
+        if (!parent || firstOf(root.conversation) !== root.requestId) break
+        root = parent
       }
       // Down the tree: each version's forks from just before its prompt, each holding the next.
-      const found: string[] = []
+      const found = new Set<string>()
       const walk = (node: { conversation: string; requestId: string }) => {
         for (const child of childrenOf.get(`${node.conversation}\0${node.requestId}`) ?? []) {
-          if (found.includes(child)) continue
-          found.push(child)
+          if (found.has(child)) continue
+          found.add(child)
           const next = firstOf(child)
           if (next) walk({ conversation: child, requestId: next })
         }
       }
       walk(root)
-      if (!found.length) return undefined
-      found.sort((left, right) => (forks.get(left)?.createdAt ?? 0) - (forks.get(right)?.createdAt ?? 0))
-      const conversations = [root.conversation, ...found]
+      if (!found.size) return undefined
+      const edits = [...found].sort((left, right) => (forks.get(left)?.createdAt ?? 0) - (forks.get(right)?.createdAt ?? 0))
+      const conversations = [root.conversation, ...edits]
       return { conversations, at: Math.max(0, conversations.indexOf(conversation)) }
     }
     const answers: PromptVersionsByRequest = {}
-    for (const request of this.records.get(id)?.snapshot.requests ?? []) {
+    for (const request of requests) {
+      if (!edited.has(request.id)) continue
       const versions = versionsOf(id, request.id)
       if (versions) answers[request.id] = versions
     }
