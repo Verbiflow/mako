@@ -374,7 +374,9 @@ whole backlog, including deferred work. Custody reminders keep the owner and req
 running process remembers which rows it showed. A restart, failed send, compaction, rewind or switch to
 another harness restores detail from the store. Reading a reminder never answers or settles anything.
 
-Use `agents_list` to find Fins with pending work. For each Fin, `agents_read` returns questions and actions.
+For the oldest pending action, call `agents_status` and pass `actions.oldest.agents_read` to `agents_read`.
+This works even when the latest changes push that action out of the reminder. For an overview by Fin,
+`agents_list` gives pending counts. For each Fin, `agents_read` returns questions and actions.
 Page with `pending.next` as `afterAsk` or `actions.next` as `afterAction`. Use the exact question ID as
 `ask` with `agents_answer`. A custodian reads its assignments with its own Thread ID as `child` and
 `view: actions`. Only the source can settle the exact report, version and target with `agents_settle`.

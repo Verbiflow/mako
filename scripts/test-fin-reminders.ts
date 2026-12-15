@@ -19,6 +19,10 @@ import { HostMethods } from "@mako/host/transport/methods"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 const ContentSchema = z.tuple([z.object({ type: z.literal("text"), text: z.string() })])
+const StatusActions = z.object({
+  total: z.number(),
+  oldest: z.object({ agents_read: z.object({ child: z.string(), report: z.string() }) }),
+})
 const PageSchema = z.object({ items: z.array(ReportActionSchema), next: z.string().optional() })
 const root = mkdtempSync(join(tmpdir(), "fin-reminders-"))
 const encoder = new Tiktoken(o200kBase)
@@ -88,13 +92,21 @@ try {
     assert.ok(!result.isError, text)
     return AgentAnswerSchema.parse(JSON.parse(text))
   }
+  // The short reminder points to the oldest action, even though the wake describes the eight newest.
+  const status = await call("agents_status", {})
+  const actions = StatusActions.parse(status.actions)
+  assert.equal(actions.total, 28)
+  assert.deepEqual(actions.oldest.agents_read, { child: fin.child, report: results[0]!.id })
+  const combined = measure("Unchanged reminder and compact status", repeat + "\n" + JSON.stringify(status))
+  assert.match(repeat, /agents_status.*actions\.oldest\.agents_read/)
   const listed = await call("agents_list", {})
   const [source] = z.tuple([z.object({ child: z.string(), pendingActions: z.number(), pendingQuestions: z.number() })]).parse(listed.children)
   assert.deepEqual(source, { child: fin.child, pendingActions: 28, pendingQuestions: 1 })
   const recovered: ReportAction[] = []
   let afterAction: string | undefined
   do {
-    const read = await call("agents_read", { child: source.child, ...(afterAction && { afterAction }) })
+    const read = await call("agents_read", afterAction ? { child: source.child, afterAction } : actions.oldest.agents_read)
+    if (!afterAction) assert.deepEqual(ReportActionSchema.parse(read.followUp), results[0]!.followUp)
     const page = PageSchema.parse(read.actions)
     recovered.push(...page.items)
     afterAction = page.next
@@ -118,6 +130,7 @@ try {
   assert.deepEqual(pending.asks, [{ id: question.id }])
   assert.equal((await call("agents_answer", { to: child, ask: pending.asks[0]!.id, answer: "Park", clientKey: "park" })).ask, question.id)
   assert.equal(world.store.reportActionInbox(world.store.journalPlacement(apex.conversation)!.thread).total, 29)
+  assert.ok(combined.bytes < 1500 && combined.tokens < 500)
   assert.ok(size.bytes < 600 && size.tokens < 150, "unchanged turns carry only a short reminder")
   assert.match(repeat, /28 pending/)
   assert.match(repeat, /fin:review.*you/)

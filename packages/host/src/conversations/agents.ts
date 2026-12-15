@@ -5215,7 +5215,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       return fresh(line) ? line : `fin:${edge.name} · ${who}: ${noteLine(report.question!, 64)}`
     })
     const note = questions.length ? [
-      `${pending.length} open question${pending.length === 1 ? "" : "s"}${pending.length > questions.length ? " (latest shown, agents_list finds all Fins)" : ""}. Use agents_read (child, afterAsk) for exact IDs, then agents_answer (to, ask).`,
+      `${pending.length} open question${pending.length === 1 ? "" : "s"}${pending.length > questions.length ? " (latest shown, agents_list finds all Fins)" : ""}. Use agents_read with child for exact IDs, page with afterAsk, then agents_answer with to and ask.`,
       ...questions,
     ] : []
     const actions = this.store()!.reportActionReminders(thread)
@@ -5236,7 +5236,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...note,
       `${actions.total} pending action${actions.total === 1 ? "" : "s"}${actions.deferred ? ` (${actions.deferred} deferred)` : ""}. ${changed.length ? `Latest shown below. ` : ""}Only the source lead uses agents_settle.`,
       ...actionLines, ...custody,
-      ...(actions.total > actions.delegated ? ["agents_list shows pendingActions by Fin. Use agents_read with child and page with afterAction."] : []),
+      ...(actions.total > actions.delegated ? ["For the oldest, call agents_status and pass actions.oldest.agents_read to agents_read. agents_list shows pendingActions by Fin. Page agents_read with afterAction."] : []),
       ...(actions.delegated ? [`${actions.delegated} in your custody. agents_read ${JSON.stringify({ child: thread, view: "actions" })} pages with afterAction.`] : []),
     ]
   }
