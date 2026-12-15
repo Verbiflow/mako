@@ -67,7 +67,10 @@ try {
   const burst = last()
   const cards = readFinReports(burst).reports
   assert.deepEqual(cards.map(card => card.report).sort(), [question, ...results].map(r => r.id).sort())
-  measure("28 actions and one question", burst)
+  const large = measure("28 actions and one question", burst)
+  assert.ok(large.bytes < 16_000 && large.tokens < 6_000)
+  assert.equal(burst.match(/ · action /g)?.length, 8)
+  assert.ok(burst.includes(results.at(-1)!.followUp!.target.version))
   const repeat = await send("Continue.")
   const size = measure("Unchanged", repeat)
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
@@ -83,10 +86,13 @@ try {
     assert.ok(!result.isError, text)
     return AgentAnswerSchema.parse(JSON.parse(text))
   }
+  const listed = await call("agents_list", {})
+  const [source] = z.tuple([z.object({ child: z.string(), pendingActions: z.number(), pendingQuestions: z.number() })]).parse(listed.children)
+  assert.deepEqual(source, { child: fin.child, pendingActions: 28, pendingQuestions: 1 })
   const recovered: ReportAction[] = []
   let afterAction: string | undefined
   do {
-    const read = await call("agents_read", { child, ...(afterAction && { afterAction }) })
+    const read = await call("agents_read", { child: source.child, ...(afterAction && { afterAction }) })
     const page = z.object({ items: z.array(ReportActionSchema), next: z.string().optional() }).parse(read.actions)
     recovered.push(...page.items)
     afterAction = page.next
@@ -96,11 +102,11 @@ try {
   const { report: id, target, version } = recovered[11]!
   await call("agents_settle", { to: child, report: id, version, target, disposition: { kind: "defer", reason: "Still waiting.", resume: "Review slot opens." }, clientKey: "defer" })
   const changed = await send("Continue.")
-  measure("Deferred off-page action", changed)
+  assert.ok(measure("Deferred off-page action", changed).tokens < 400)
   const latest = await report(28)
   await world.settle(100)
   const wake = last()
-  measure("Next wake", wake)
+  assert.ok(measure("Next wake", wake).tokens < 600)
   assert.deepEqual(readFinReports(wake).reports.map(card => card.report), [latest.id])
   const again = await send("Continue.")
   measure("Unchanged after wake", again)

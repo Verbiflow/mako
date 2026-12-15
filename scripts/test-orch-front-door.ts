@@ -649,3 +649,4 @@ try {
 }
 
 await import("./test-orch-action-cadence.ts")
+await import("./test-fin-reminders.ts")

@@ -361,6 +361,25 @@ A Fin can acknowledge a note or answer while a timer or another blocking questio
 That acknowledgement leaves dependent Fins queued. Once the last blocking question is answered and no timer
 remains, the turn can finish normally. An explicit result still counts.
 
+### What a prompt repeats about Fin reports
+
+A wake carries the first paragraph of an explicit finished result in its structured report card.
+The heading keeps the Fin and outcome. If any card fails validation or the block exceeds its limit,
+the prose still describes every result. Waited results, decisions and host explanations keep their words.
+
+Each prompt checks the current open questions and actions. It shows up to eight recent questions with
+who decides, shortening unchanged ones to a preview. Of the eight most recently updated pending actions,
+it gives exact details for those new to this prompt or changed since the previous one. Counts include the
+whole backlog, including deferred work. Custody reminders keep the owner and request state. Only the
+running process remembers which rows it showed. A restart, failed send, compaction, rewind or switch to
+another harness restores detail from the store. Reading a reminder never answers or settles anything.
+
+Use `agents_list` to find Fins with pending work. For each Fin, `agents_read` returns questions and actions.
+Page with `pending.next` as `afterAsk` or `actions.next` as `afterAction`. Use the exact question ID as
+`ask` with `agents_answer`. A custodian reads its assignments with its own Thread ID as `child` and
+`view: actions`. Only the source can settle the exact report, version and target with `agents_settle`.
+Dispatch, handoff, deferral and a custodian's result all leave the action pending.
+
 ### When a question stops waiting
 
 A Fin's question (a report's `question`, `done` with a decision or `blocked`/`needs-input`) is live until one of

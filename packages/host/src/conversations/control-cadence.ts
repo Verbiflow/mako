@@ -23,6 +23,14 @@ export interface ControlSaid {
   /** The native session it went into, when the binding had named one. */
   nativeId?: string
   lines: ReadonlyMap<string, string>
+  /** Only this process remembers recent reminders. A resumed transcript gets fresh detail even when it retains the rules. */
+  reminders?: ReadonlySet<string>
+}
+
+/** The last prompt's reminder marks and the ones being prepared. Neither set enters the journal. */
+export interface ReminderCadence {
+  heard?: ReadonlySet<string>
+  next: Set<string>
 }
 
 /** The standing lines a prompt carries, and what its process will have heard once it does. */

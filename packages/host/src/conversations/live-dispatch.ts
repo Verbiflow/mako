@@ -699,7 +699,9 @@ export class LiveDispatch {
         const standing = instructions || Object.keys(rules).length || guidance
           ? standingLines(heard, { bindingId: active, generation: resident.bindingGenerations.get(active) ?? 0, ...nativeId !== undefined && { nativeId } }, { ...instructions?.standing, ...rules, "front-door-guidance": guidance })
           : undefined
+        const reminders = { heard: forgot ? undefined : heard?.reminders, next: new Set<string>() }
         if (standing) {
+          standing.said.reminders = reminders.next
           resident.controlSaid = standing.said
           const carried = Object.entries(rules).filter(([, line]) => line !== undefined && standing.lines.includes(line)).map(([name]) => name)
           if (carried.length) {
@@ -717,7 +719,7 @@ export class LiveDispatch {
             ...(standing?.lines ?? []),
             ...(instructions?.notices ?? []),
             ...(told ? [checkout ? `${told.account}\n${checkout}` : told.account] : []),
-            ...(dependencies.agents?.()?.frontDoor(resident.snapshot.session.id, request, false, !heardNote, forgot) ?? []),
+            ...(dependencies.agents?.()?.frontDoor(resident.snapshot.session.id, request, false, !heardNote, forgot, reminders) ?? []),
           ]),
           current.context.reduce((text, manifest) => {
             const from = contextConversation(resident.snapshot.session.id, manifest, control.merges)
