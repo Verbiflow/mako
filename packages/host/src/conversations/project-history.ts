@@ -87,8 +87,8 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
       }
       if (held?.local && here) {
         if (held.conversation === conversation && held.harness === row.harness && held.nativeId === row.nativeId) {
+          // The account may still echo a file timestamp reported by an older host. This journal owns its activity.
           held.listed = row
-          held.activity = Math.max(held.activity, Date.parse(row.activityAt))
         }
         continue
       }
