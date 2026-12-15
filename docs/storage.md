@@ -127,7 +127,11 @@ A journal or native edit checks all eligible Sessions in that Thread together,
 even when the Thread has already aged off the list. A Session at work stays
 listed regardless of age. Paired devices share this list without a cloud plan.
 
-The cloud plan also keeps reading copies for the sync window. Older originals
+The cloud plan also keeps reading copies for the sync window. A listed Fin
+that is at work or started within the window qualifies even if its parent
+is older or lacks a readable path. Only that Fin's eligible Sessions go with
+it. The device still checks catalog paths, archives and account ownership.
+Older originals
 catch up separately while plugged in and out of Low Power Mode.
 A Thread about to go cold is pushed first, whatever its age.
 

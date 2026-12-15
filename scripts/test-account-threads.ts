@@ -1217,6 +1217,53 @@ test("a conversation's work moving with no batch (a checkpoint released, a start
   assert.deepEqual(sent.at(-1)!.listed.map((each) => `${each.conversation} ${each.state}`), ["c-2 idle"], "and goes now, not at the reconcile")
 })
 
+test("a Fin qualifies by its own work or start when its parent is expired or has no path", async () => {
+  const cutoff = NOW - SYNC_WINDOW_MS
+  const old = cutoff - 1
+  const power = { onBattery: true, lowPower: true, percent: 10 }
+  const fin = (id: number, state: ListedFin["state"], at = old): ListedFin => ({
+    thread: ThreadIdSchema.parse(uuid(200 + id)), name: `Fin ${id}`, harness: "claude", state, startedAt: new Date(at).toISOString(),
+  })
+  const fins = [
+    fin(2, { kind: "working" }), fin(3, { kind: "ended", outcome: "done" }, cutoff), fin(4, { kind: "ended", outcome: "done" }),
+    fin(5, { kind: "blocked", question: "Continue?", on: "person" }), fin(6, { kind: "working" }), fin(7, { kind: "working" }),
+    fin(8, { kind: "working" }), fin(9, { kind: "working" }), fin(10, { kind: "working" }),
+  ]
+  const rows = ownedSessions({ ...host([summary("c-1", old, { nativeId: "parent" })]), fins: () => fins })
+  assert.equal(rows.length, 1)
+  const parent = rows[0]!
+  const refs = [2, 3, 4, 5, 6, 7, 8, 9].map(id => nativeRow(id, NOW, { archived: id === 6, nativeArchived: id === 7 }))
+  const window = new ReportWindow(refs)
+  const hidden = new Set([threadArchiveKey({ kind: "file", path: nativeRow(8, NOW).path }), threadArchiveKey({ kind: "native", provider: "claude", nativeId: "native-9" })])
+  const lookup = (harness: string, id: string) => window.fin(harness, id, hidden)
+  const agents = new Map([[parent.thread, [...refs, nativeRow(10, NOW), refs[0]!]]])
+  const select = (row: ReportedSession, path?: string, now = NOW) => uploadScope([row], power, () => path, now, agents, lookup)
+  const ids = (scope: SyncScope) => scope.sessions.map(item => item.nativeId)
+  const expected = ["native-2", "native-5", "native-3"]
+  assert.deepEqual(ids(select(parent, "/parent")), expected)
+  assert.deepEqual(ids(select({ ...parent, activityAt: new Date(NOW).toISOString() })), expected)
+  assert.deepEqual(ids(select({ ...parent, nativeId: undefined })), expected)
+  assert.deepEqual(ids(select(parent, "/parent", NOW + 1)), expected.slice(0, 2))
+  assert.deepEqual(ids(select({ ...parent, state: "working" }, "/parent")), ["parent", "native-2", "native-3", "native-4", "native-5"])
+  assert.deepEqual(ids(select({ ...parent, fins: undefined }, "/parent")), [])
+  assert.deepEqual(select(parent).sessions.map(item => [item.thread, item.busy, item.tier]), [
+    [parent.thread, true, "now"], [parent.thread, true, "now"], [parent.thread, false, "week"],
+  ])
+  const scopes: SyncScope[] = []
+  const link = { id: "fixture", base: "https://example.com", authorization: randomUUID() }
+  const uploads = new SessionUploads({
+    rows: () => rows, agents: () => agents, fins: () => lookup, path: () => undefined,
+    natives: () => new Map([["claude\nnative-2", uuid(2)]]),
+    links: async () => ({ state: "on", copies: link, originals: link }), power: async () => power,
+    scope: async scope => { scopes.push(scope) }, copies: async () => {}, originals: async () => {},
+    status: async () => null, backfill: async () => undefined, now: () => NOW,
+  })
+  await uploads.tick()
+  assert.deepEqual(ids(scopes[0]!), ["native-2"], "only native IDs attributed to this account can upload")
+  assert.equal(scopes[0]?.paused, true)
+  assert.equal(scopes[0]?.inventory?.history, "paused")
+})
+
 test("a look at the uploads that left something undone says so, and one that didn't, doesn't", async () => {
   const link = { id: "l-1", base: "https://gateway.test/", authorization: "Bearer t" }
   let refuse = true

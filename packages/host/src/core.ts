@@ -1231,6 +1231,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       natives: () => publication().natives,
       path: (harness, nativeId) => reportWindow().native(harness, nativeId)?.path,
       agents: () => threads.store?.childSessions() ?? new Map(),
+      fins: () => {
+        const window = reportWindow()
+        const hidden = threads.archives.hidden()
+        return (harness, nativeId) => window.fin(harness, nativeId, hidden)
+      },
       scopeVersion: () => (threads.store ? `${threads.store.version()}:${catalogMoves}` : undefined),
       links: async () => {
         const cloud = late.cloud

@@ -1,16 +1,16 @@
 import { readFile } from "node:fs/promises"
 import type { SyncRecorder } from "../contracts/sync-readings.js"
 import { join } from "node:path"
-import type { ReportedSession } from "@mako/protocol/thread-listing"
+import type { ListedFin, ReportedSession } from "@mako/protocol/thread-listing"
 import { BACKFILL_PROGRESS, BackfillProgressSchema } from "@mako/sessions/record-backfill"
 import type { RecordsLink } from "@mako/sessions/record-sync"
-import { SYNC_TIERS, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope } from "@mako/sessions/scoped-uploads"
+import { SYNC_TIERS, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope, type SyncTier } from "@mako/sessions/scoped-uploads"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { LogFold } from "../base/log-fold.js"
 import type { MethodTable } from "../base/methods.js"
 import type { PowerReading } from "../base/power.js"
 import type { SyncStatus } from "../contracts/sync-status.js"
-import { busyRow, syncOrder, threadActivity } from "./session-report.js"
+import { busyRow, finTier, syncOrder, threadActivity } from "./session-report.js"
 import { syncTier } from "./sync-window.js"
 
 /** Catching up waits below this battery percentage, and in Low Power Mode; a Session at work goes up as it's written regardless. */
@@ -20,6 +20,8 @@ const POWER_EVERY_MS = 60_000
 
 /** Where this device's two forms go in the account, its reading copies and its originals; or why nothing goes. */
 export type UploadLinks = { state: "on"; copies: RecordsLink; originals: RecordsLink } | { state: "off"; reason: "signed-out" | "no-cloud" }
+
+type FinLookup = (harness: string, nativeId: string) => { threadId?: string; path: string } | undefined
 
 /** What uploads read of the host: the Sessions the account lists of it, where they go, its power, and the catalog's sync. */
 export type UploadSources = {
@@ -34,6 +36,8 @@ export type UploadSources = {
    * with their parent, so another device reads each under it as this one shows it. Read once a tick.
    */
   agents?(): ReadonlyMap<string, readonly { harness: string; nativeId?: string }[]>
+  /** The catalog placement and path of an unarchived Fin, with archive keys read once for the scope. */
+  fins?(): FinLookup
   /**
    * What moves when anything else the scope is made from does: the store `agents` reads, as a new child has no row of
    * its own, and what `path` knows. Without one, a tick always works the scope out.
@@ -69,31 +73,53 @@ export function uploadScope(
   power: PowerReading,
   pathOf: (harness: string, nativeId: string) => string | undefined,
   now: number,
-  agents: ReadonlyMap<string, readonly { harness: string; nativeId?: string }[]> = new Map()
+  agents: ReadonlyMap<string, readonly { harness: string; nativeId?: string }[]> = new Map(),
+  finOf?: FinLookup
 ): SyncScope {
   const threads = threadActivity(rows)
   const seen = new Set<string>()
-  const walked = new Set<string>()
   const sessions: SyncScope["sessions"] = []
+  // The roster may be on a different Session than the parent's first eligible copy.
+  const rosters = new Map<string, readonly ListedFin[]>()
+  for (const row of rows) if (row.fins) rosters.set(row.thread, row.fins)
+  const children = (thread: string, parentTier?: SyncTier) => {
+    const agentsHere = agents.get(thread)
+    if (!agentsHere) return
+    const fins = new Map<string, ListedFin>((rosters.get(thread) ?? []).map(fin => [fin.thread, fin]))
+    rosters.delete(thread)
+    for (const { harness, nativeId } of agentsHere) {
+      if (!nativeId) continue
+      const key = `${harness}\n${nativeId}`
+      if (seen.has(key)) continue
+      const ref = finOf?.(harness, nativeId)
+      const path = finOf ? ref?.path : pathOf(harness, nativeId)
+      if (!path) continue
+      const fin = ref?.threadId && fins.get(ref.threadId)
+      const own = fin ? finTier(fin, now) : undefined
+      const tier = own === "now" ? own : parentTier ?? own
+      if (!tier) continue
+      seen.add(key)
+      sessions.push({ harness, nativeId, path, thread, busy: tier === "now", tier })
+    }
+  }
+  const walked = new Set<string>()
   for (const row of [...rows].sort((left, right) => syncOrder(left, right, threads))) {
     if (!row.nativeId) continue
     const key = `${row.harness}\n${row.nativeId}`
-    const path = row.capture?.path ?? pathOf(row.harness, row.nativeId)
     const tier = syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now)
-    if (!path || !tier || seen.has(key)) continue
+    if (!tier || seen.has(key)) continue
+    const path = row.capture?.path ?? pathOf(row.harness, row.nativeId)
+    if (!path) continue
     seen.add(key)
     sessions.push({ harness: row.harness, nativeId: row.nativeId, path, thread: row.thread, busy: busyRow(row), tier })
-    // A Thread's children follow its first Session in the order; an Apex can have dozens of each.
     if (walked.has(row.thread)) continue
     walked.add(row.thread)
-    for (const agent of agents.get(row.thread) ?? []) {
-      const at = agent.nativeId && pathOf(agent.harness, agent.nativeId)
-      const own = agent.nativeId && `${agent.harness}\n${agent.nativeId}`
-      if (!at || !own || seen.has(own)) continue
-      seen.add(own)
-      sessions.push({ harness: agent.harness, nativeId: agent.nativeId!, path: at, thread: row.thread, busy: busyRow(row), tier })
-    }
+    children(row.thread, tier)
   }
+  // A Fin can keep its parent listed even when no parent Session has an eligible copy.
+  for (const thread of rosters.keys()) children(thread)
+  // A busy Fin under a quiet parent belongs ahead of catch-up, even on low power.
+  sessions.sort((left, right) => SYNC_TIERS.indexOf(left.tier) - SYNC_TIERS.indexOf(right.tier))
   const paused = power.lowPower || (power.onBattery && (power.percent ?? 100) < UPLOAD_BATTERY_FLOOR)
   return { sessions, paused, history: power.onBattery || power.lowPower ? "paused" : "on" }
 }
@@ -210,7 +236,7 @@ export class SessionUploads {
     const version = this.#sources.scopeVersion?.()
     const looked = this.#looked
     if (looked && version !== undefined && looked.rows === rows && looked.power === power && looked.version === version) return looked.scope
-    const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), this.#sources.now(), this.#sources.agents?.())
+    const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), this.#sources.now(), this.#sources.agents?.(), this.#sources.fins?.())
     const natives = this.#sources.natives?.()
     if (natives) {
       // An older reader that ignores this field must never see an unrestricted history request.

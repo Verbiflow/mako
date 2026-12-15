@@ -24,7 +24,7 @@ import { encodeRuntimeEvent, type RuntimeEvent, type RuntimeEventChannel } from 
 import { gatewayCompactLine, gatewayEventLine, historyChangedNotice, type DirectSink } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
+import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
 import { namedUuid } from "./cloud-moves.js"
 import { syncTier } from "./sync-window.js"
 import { asks, needsYouWaiting, type Waiting } from "@mako/protocol/attention"
@@ -432,9 +432,13 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
  * decision its finished work leaves the person, which every Inbox reads off this row), or it started within the window.
  */
 function finKeeps(fin: NonNullable<ReportedSession["fins"]>[number], now: number): boolean {
-  if (fin.state.kind === "queued" || fin.state.kind === "starting" || fin.state.kind === "working" || fin.state.kind === "blocked") return true
-  if (fin.state.kind === "ended" && fin.state.decision?.on === "person") return true
-  return syncTier(Date.parse(fin.startedAt), false, now) !== undefined
+  return (fin.state.kind === "ended" && fin.state.decision?.on === "person") || finTier(fin, now) !== undefined
+}
+
+/** A pending decision keeps a finished Fin visible, but only its work or start time qualifies its copies. */
+export function finTier(fin: NonNullable<ReportedSession["fins"]>[number], now: number) {
+  const busy = fin.state.kind === "queued" || fin.state.kind === "starting" || fin.state.kind === "working" || fin.state.kind === "blocked"
+  return syncTier(Date.parse(fin.startedAt), busy, now)
 }
 
 /**
@@ -650,6 +654,14 @@ export class ReportWindow {
   native(harness: string, nativeId: string): ThreadRef | undefined {
     const index = this.#natives.get(`${harness}\n${nativeId}`)
     return index === undefined ? undefined : this.rows[index]
+  }
+
+  /** A nested Fin has no row of its own on which to check its archive keys. */
+  fin(harness: string, nativeId: string, hidden: ReadonlySet<string>): ThreadRef | undefined {
+    const ref = this.native(harness, nativeId)
+    if (!ref || ref.archived || ref.copyOnly || ref.nativeArchived) return undefined
+    if (hidden.has(threadArchiveKey({ kind: "native", provider: harness, nativeId })) || hidden.has(threadArchiveKey({ kind: "file", path: ref.path }))) return undefined
+    return ref
   }
 
   /** Use the same journals and native rows as a full report, even for a Thread that aged off the list. */
