@@ -133,6 +133,8 @@ export class PreferenceStore {
       const value = readPreference(name, this.#entry(name, stored)?.value)
       if (value !== undefined) Object.assign(values, { [name]: value })
     }
+    // A clear still retires path placements. Its null is absent from the effective snapshot.
+    if (this.#entry("rail.projectSlots", stored)) delete values["rail.projectOrder"]
     return values
   }
 

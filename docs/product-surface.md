@@ -583,12 +583,14 @@ it was dropped at while the rest go on moving around it. `rail.projectSlots` lis
 with `:` for each open place. A drag preserves the slots of projects the window doesn’t show. An old
 `rail.projectOrder` stays readable until a portable drag. The desk never writes a path back to it.
 
-The account knows a placed, pinned or hidden project by a Session filed there. The desk picks a stable Session ID
-in the unfiltered list and resolves it against the other desk’s own project grouping. Two projects called “shop”
-remain separate. If that Session is missing or listed under conflicting projects, the choice waits for it.
-A Session moving to a different project takes the choice with it. Independent checkouts with no shared Session
-have no portable project identity. A folder without a Session can be placed only in the window.
-These are ordinary preference keys and need no change to the preferences wire.
+A project has no shared ID. Placing, pinning or hiding one records up to five recent Thread IDs from its
+unfiltered rows. Two distinct Threads must still agree on exactly one folder, using the same owner and worktree
+mappings as the rail. One Thread in two folders counts for neither. One moved Thread can’t carry the choice.
+An older Session can leave the list without losing the choice while two Threads still agree. If two folders
+qualify or only one Thread remains, the choice waits. Moving several Threads together can still look like a move
+of the project itself. Independent checkouts and folders with fewer than two shared Threads need local choices.
+The desk never infers a match from a name. Edits that would exceed the preference limit stay local and leave
+the account list intact. These are ordinary preference keys and need no change to the preferences wire.
 
 A project that would draw its header and nothing under it waits behind "N more folders"
 (`listedThreadFolders`): one gone cold (nothing in it for seven days, and not worked in either), or one whose Threads

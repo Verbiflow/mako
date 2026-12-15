@@ -5,47 +5,74 @@ import { selectAcpPresence } from "@/state/acp-presence"
 import { prefsStore, setPref, usePrefs } from "@/state/prefs"
 import { threadsStore, useThreads } from "@/state/thread-store"
 import { useWorktrees, worktreesStore } from "@/state/worktrees"
-import { SessionIdSchema } from "@mako/host/contracts/thread-identity"
+import { PROJECT_THREADS, projectListFits } from "@mako/host/contracts/rail-choices"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 
 /**
- * A desktop knows folders, but no portable project ID. Save a Session filed there and resolve its owner’s
- * grouping on the other desktop. Never infer a match from a path, a repository name or a provider ID.
- * A Session listed under two different projects is ambiguous until the lists agree.
+ * Worktree mappings tell us which folder a row belongs to here. There is no shared project ID.
+ * A single Thread can move, and several Sessions can move with it. Count it once, and ignore
+ * Threads filed in multiple folders. Never match by title, device name or path across desktops.
  */
-export function projectSessions(refs: readonly ProjectRow[], live: readonly ProjectRow[], folderMap: FolderMap) {
+export function projectThreads(refs: readonly ProjectRow[], live: readonly ProjectRow[], folderMap: FolderMap) {
   const folders = new Map<string, string>()
   const collect = (row: ProjectRow) => {
-    if (!row.sessionId) return
+    if (!row.threadId) return
     const folder = threadFolderKey(row, folderMap)
     if (!folder) return
-    const held = folders.get(row.sessionId)
-    folders.set(row.sessionId, held === undefined || held === folder ? folder : "")
+    const held = folders.get(row.threadId)
+    folders.set(row.threadId, held === undefined || held === folder ? folder : "")
   }
   refs.forEach(collect)
   live.forEach(collect)
-  // Only a deliberate edit needs the reverse index. Pick the same Session in either input order.
-  let sessions: Map<string, string> | undefined
-  const session = (path: string) => {
-    if (!sessions) {
-      sessions = new Map()
+
+  // Only an edit needs candidates. Prefer recent Threads so an old row leaving the list costs less.
+  let candidates: Map<string, string[]> | undefined
+  const evidence = (path: string) => {
+    if (!candidates) {
+      candidates = new Map()
+      const starts = new Map<string, number>()
+      const remember = (row: ProjectRow) => {
+        if (!row.threadId || !folders.get(row.threadId)) return
+        const at = "path" in row ? Date.parse(row.startedAt ?? "") : row.createdAt
+        starts.set(row.threadId, Math.max(starts.get(row.threadId) ?? 0, at || 0))
+      }
+      refs.forEach(remember)
+      live.forEach(remember)
       for (const [id, folder] of folders) {
-        if (!folder) continue
-        const held = sessions.get(folder)
-        if ((held === undefined || id < held) && SessionIdSchema.safeParse(id).success) sessions.set(folder, id)
+        if (!folder || !ThreadIdSchema.safeParse(id).success) continue
+        const ids = candidates.get(folder) ?? []
+        ids.push(id)
+        ids.sort((a, b) => starts.get(b)! - starts.get(a)! || a.localeCompare(b))
+        if (ids.length > PROJECT_THREADS) ids.pop()
+        candidates.set(folder, ids)
       }
     }
-    return sessions.get(path)
+    const ids = candidates.get(path)
+    return ids && ids.length >= 2 ? ids.join(".") : undefined
+  }
+  const folder = (choice: string) => {
+    let match: string | undefined
+    const seen = new Set<string>()
+    for (const id of new Set(choice.split("."))) {
+      const path = folders.get(id)
+      if (!path) continue
+      if (seen.has(path)) {
+        if (match && match !== path) return undefined
+        match = path
+      }
+      seen.add(path)
+    }
+    return match
   }
   return {
-    session,
-    folder: (session: string) => folders.get(session) || undefined,
-    paths: (ids: string[], local: string[]) => ids.length ? [...new Set([...ids.flatMap((id) => folders.get(id) || []), ...local])] : local,
-    order: (ids: readonly string[]) => ids.map((id) => folders.get(id) || id),
+    evidence, folder,
+    paths: (ids: string[], local: string[]) => ids.length ? [...new Set([...ids.flatMap((id) => folder(id) ?? []), ...local])] : local,
+    order: (ids: readonly string[]) => ids.map((id) => folder(id) ?? id),
   }
 }
 
 export function currentProjects() {
-  return projectSessions(threadsStore.get().threads, selectAcpPresence(railAcpStore.get()), worktreesStore.get().folderMap)
+  return projectThreads(threadsStore.get().threads, selectAcpPresence(railAcpStore.get()), worktreesStore.get().folderMap)
 }
 
 /** Reuse the rail's unfiltered lists. No lookup waits on the host or needs a repository scan. */
@@ -60,7 +87,7 @@ export function useRailProjects() {
   const localHidden = usePrefs((prefs) => prefs.hiddenProjects)
   return useMemo(() => {
     if (!pins.length && !hidden.length && !slots.length) return { pinnedProjects: localPins, hiddenProjects: localHidden, slots }
-    const projects = projectSessions(refs, live, folderMap)
+    const projects = projectThreads(refs, live, folderMap)
     return { pinnedProjects: projects.paths(pins, localPins), hiddenProjects: projects.paths(hidden, localHidden), slots: projects.order(slots) }
   }, [refs, live, folderMap, pins, hidden, slots, localPins, localHidden])
 }
@@ -79,8 +106,9 @@ function chooseProject(path: string, name: "railProjectPins" | "railHiddenProjec
     if (there) setPref(name, remaining)
     return
   }
-  const session = projects.session(path)
-  if (session) setPref(name, [session, ...remaining].slice(0, 400))
+  const evidence = projects.evidence(path)
+  const next = evidence && [evidence, ...remaining]
+  if (next && projectListFits(next)) setPref(name, next)
   else setPref(local, [path, ...prefs[local]])
 }
 

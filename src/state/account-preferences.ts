@@ -29,7 +29,7 @@ const last = new Map<string, string>()
 /** Every host answer is a full snapshot. Missing keys revert to defaults without sending them back as edits. */
 export function applyPreferences(values: PreferenceValues): void {
   latest++
-  applyProjectOrder(values["rail.projectSlots"]?.length ? undefined : values["rail.projectOrder"])
+  applyProjectOrder(values["rail.projectSlots"] !== undefined ? undefined : values["rail.projectOrder"])
   applyProjectIcons(values["rail.projectIcons"])
   applyHarnessOrder(values.harnessOrder)
   applyModelOrder(values["models.order"])

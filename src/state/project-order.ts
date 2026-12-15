@@ -1,9 +1,10 @@
+import { projectListFits } from "@mako/host/contracts/rail-choices"
 import { prefsStore, setPref } from "@/state/prefs"
 import { currentProjects } from "@/state/rail-projects"
 import { createHook, createStore } from "@/state/store"
 
 /**
- * Local placements for folders with no Session, and the old `rail.projectOrder` until the first portable drag.
+ * Local placements for folders without corroboration, and the old `rail.projectOrder` until the first portable drag.
  * A folder holds the place it was dropped at. Unplaced projects fill the open slots (`UNPLACED`) and every
  * place after the end in the order they were last worked in (`rail-ranks`).
  *
@@ -78,15 +79,15 @@ export function placeProject(key: string, before: string | null, shown: readonly
   const unseen = [...placed].filter((each) => !visible.has(each))
   // It ends with a place nobody chose, which changes no project's place and says the list keeps them one at a time.
   const order = [...places, ...unseen].slice(0, 399).concat(UNPLACED)
-  if (!projects.session(key)) {
+  if (!projects.evidence(key)) {
     projectOrderStore.set({ order })
     return order
   }
 
-  // Reuse a resolved Session even when more Sessions have arrived. Leave every missing or filtered
+  // Keep previous choices even when more Threads arrive. Leave every missing or filtered
   // project's slot alone, filling the other slots in the order the person just chose.
   const previous = new Map(earlier.map((folder, index) => [folder, slots[index]!]))
-  const moved = places.map((folder) => previous.get(folder) ?? projects.session(folder) ?? UNPLACED)
+  const moved = places.map((folder) => previous.get(folder) ?? projects.evidence(folder) ?? UNPLACED)
   const next: string[] = []
   let index = 0
   for (const [at, folder] of earlier.entries()) {
@@ -95,9 +96,10 @@ export function placeProject(key: string, before: string | null, shown: readonly
   }
   next.push(...moved.slice(index))
   while (next.at(-1) === UNPLACED) next.pop()
-  if (next.length < 400) {
+  next.push(UNPLACED)
+  if (projectListFits(next)) {
     projectOrderStore.set({ order: [] })
-    setPref("railProjectSlots", [...next, UNPLACED])
-  }
+    setPref("railProjectSlots", next)
+  } else projectOrderStore.set({ order })
   return order
 }

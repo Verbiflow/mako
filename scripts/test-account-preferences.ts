@@ -632,12 +632,12 @@ test("two desktops retain independent rail choices through offline edits and an 
   const other = account(undefined, "other")
   const mac = store(scratch(), shared)
   const windows = store(scratch(), shared)
-  const session = "10000000-0000-4000-8000-000000000001"
   const thread = "20000000-0000-4000-8000-000000000001"
+  const project = thread + ".20000000-0000-4000-8000-000000000002"
   const apexes = { sort: "manual" as const, folders: [{ id: "first", name: "Launch", apexes: [thread], folded: true }], loose: [] }
   mac.change("rail.grouping", "project")
   mac.change("rail.apexes", apexes)
-  mac.change("rail.projectSlots", [session, ":"])
+  mac.change("rail.projectSlots", [project, ":"])
   mac.change("rail.pins", [thread])
   await mac.sync()
   await windows.sync()
@@ -662,8 +662,16 @@ test("two desktops retain independent rail choices through offline edits and an 
   assert.deepEqual(windows.values(), mac.values())
   assert.deepEqual(windows.values(), {
     "rail.density": "compact", "rail.sortBy": "name", "rail.grouping": "project",
-    "rail.pins": [thread], "rail.projectSlots": [session, ":"], "rail.apexes": apexes,
+    "rail.pins": [thread], "rail.projectSlots": [project, ":"], "rail.apexes": apexes,
   })
   assert.deepEqual(Object.keys(shared.writes.at(-1)!), ["rail.density"])
   assert.deepEqual(Object.keys(other.held()), ["rail.grouping"])
+})
+
+test("clearing portable placements never restores an old path order", async () => {
+  const root = scratch()
+  const host = store(root, undefined)
+  await host.set("rail.projectOrder", ["/project", ":"])
+  await host.set("rail.projectSlots", null)
+  assert.equal(store(root, undefined).values()["rail.projectOrder"], undefined)
 })

@@ -101,7 +101,7 @@ export interface Prefs {
   /** Archiving a Thread removes its worktree too, once its work is in its project's branch and nothing is left uncommitted. */
   removeLandedOnArchive: boolean
   selectedDiffs: PreferenceStringMap
-  /** Project placement, hiding and pinning by a Session filed in that project. */
+  /** Project placement, hiding and pinning by independent Threads filed in that project. */
   railProjectSlots: string[]
   railHiddenProjects: string[]
   railProjectPins: string[]

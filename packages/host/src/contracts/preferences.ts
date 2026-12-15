@@ -1,4 +1,4 @@
-import { RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS } from "./rail-choices.js"
+import { PROJECT_THREADS, projectListFits, RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS } from "./rail-choices.js"
 import type { Preferences, PreferencesAnswer } from "@mako/protocol/preferences"
 import { z } from "zod"
 import { CloudSpendCeilingSchema, FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
@@ -46,6 +46,13 @@ const RecipeApprovedSchema = z.lazy(() => z.record(z.string().min(1).max(160), z
   at: z.number().int().nonnegative(),
 })).refine((map) => Object.keys(map).length <= RECIPE_APPROVED_PROJECTS))
 export type RecipeApproved = z.infer<typeof RecipeApprovedSchema>
+
+const ProjectThreads = z.array(z.uuid()).min(2).max(PROJECT_THREADS)
+const ProjectEvidence = z.string().max(37 * PROJECT_THREADS - 1).refine((value) => {
+  const ids = value.split(".")
+  return ProjectThreads.safeParse(ids).success && new Set(ids).size === ids.length
+})
+const ProjectList = z.array(ProjectEvidence).refine(projectListFits)
 
 /** Mako's own MCP list as the account keeps it (`mcp.list`). */
 export type AccountMcpList = Record<string, { server: McpListServer | null; at: number }>
@@ -123,10 +130,10 @@ export const PREFERENCE_SCHEMAS = {
   "rail.apexes": ApexPlacesSchema,
   // Independent edits on two devices should only replace the choice the person touched.
   "rail.pins": z.array(z.uuid()).max(400),
-  // A Session filed under a project identifies that folder across devices without copying its path.
-  "rail.projectPins": z.array(z.uuid()).max(400),
-  "rail.hiddenProjects": z.array(z.uuid()).max(400),
-  "rail.projectSlots": z.array(z.union([z.literal(":"), z.uuid()])).max(400),
+  // Projects travel only where independent Threads agree on the folder.
+  "rail.projectPins": ProjectList,
+  "rail.hiddenProjects": ProjectList,
+  "rail.projectSlots": z.array(z.union([z.literal(":"), ProjectEvidence])).refine(projectListFits),
   "rail.grouping": z.enum(RAIL_GROUPINGS),
   "rail.density": z.enum(RAIL_DENSITIES),
   "rail.scope": z.enum(RAIL_SCOPES),
