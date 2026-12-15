@@ -188,6 +188,11 @@ try {
     const legacy = bridgeOver(async () => { throw new Error("Unknown Mako host method") }, legacyCalls)
     await assert.rejects(legacy.liveCancelRequest("conversation", "request"), /Unknown Mako host method/)
     assert.deepEqual(legacyCalls, [cancel], "a mixed build cannot fall back to an unguarded Stop")
+    const checks = [{ callId: "show", path: "/Users/someone/project/shot.png", evidence: "shown" }] as const
+    await assert.rejects(legacy.liveTurnMedia("studio", [...checks]), /Unknown Mako host method/)
+    assert.deepEqual(legacyCalls.slice(1), ["mako:live-turn-media"], "an older owner never causes a local media lookup")
+    await assert.rejects(legacy.resolveTurnMedia([...checks]), /Unknown Mako host method/)
+    assert.equal(legacyCalls.at(-1), "mako:resolve-turn-media")
     let methods = 0
     let screen = 0
     let kept = 0

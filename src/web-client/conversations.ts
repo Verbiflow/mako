@@ -37,8 +37,6 @@ import { heardWebPlan, webApexesStore, webPlanOf } from "./apexes"
 import { macOfFolder } from "./places"
 import { SHARE_CALLS, answerShareCall } from "./shares"
 
-/** What `mako:resolve-file-references` names first: the conversation whose transcript's words are being resolved. */
-const FileReferencesSourceSchema = z.object({ liveId: z.string().optional() })
 /** A file read's signed URLs: what a browser can't load as they are. */
 const SignedFileSchema = z.object({ previewUrl: z.string().optional(), posterUrl: z.string().optional(), thumbnailUrl: z.string().optional() }).loose()
 const SIGNED_FILES = "mako-file://asset/"
@@ -180,10 +178,11 @@ export class WebConversations {
       if (BELONGING.has(channel)) return this.#belongingCall(channel, args)
       if (channel === "mako:project-board") return this.#board(args)
       if (channel === "mako:board-pull" || channel === "mako:board-issue") return this.#boardPull(channel, args)
-      const conversation = conversationCallId(channel, args) ?? this.#ownerAsked(channel, args)
+      const active = channel === "mako:harness-tuning" ? acpStore.get().activeKey : undefined
+      const conversation = conversationCallId(channel, args) ?? (active && this.#row(active) ? active : undefined)
+      // With no listed owner, draw the words unchecked. Never use the front conversation for another's links.
+      if (channel === "mako:resolve-file-references" && (!conversation || !this.#row(conversation))) return null
       if (conversation) return this.#answerFor(conversation, channel, args)
-      // No owner to ask: the null the bridge declares, so links are drawn as they are, unchecked (`file-references.ts`).
-      if (channel === "mako:resolve-file-references") return null
       console.warn(`[mako] ${channel} isn't offered in the browser`)
       throw new Error("That isn't offered in the browser.")
     }
@@ -434,13 +433,6 @@ export class WebConversations {
     const owner = this.#boardOwners.get(request.repository.toLowerCase())
     if (!owner) throw new Error("Open the list this is in first.")
     return this.#answerFor(owner, channel, [request])
-  }
-
-  #ownerAsked(channel: string, args: readonly unknown[]): string | undefined {
-    const listed = (conversation: string | null | undefined) => (conversation && this.#row(conversation) ? conversation : undefined)
-    if (channel === "mako:resolve-file-references") return listed(FileReferencesSourceSchema.safeParse(args[0]).data?.liveId)
-    if (channel === "mako:harness-tuning") return listed(acpStore.get().activeKey)
-    return undefined
   }
 
   /**

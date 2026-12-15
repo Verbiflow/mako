@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react"
 import type { MediaCheck, MediaConfirmation } from "@mako/host/contracts/turn-media"
 import type { MediaCandidate } from "@mako/sessions/turn-media"
+import { resolveBatches, type TranscriptFileSource } from "./transcript-owner"
 import { getMako, hasBridge } from "@/lib/bridge"
 
 /**
@@ -19,7 +20,7 @@ const MAX_BATCH = 200
 
 const kept = new Map<string, { answer: MediaConfirmation; at: number }>()
 const inFlight = new Set<string>()
-const asking = new Map<string, MediaCheck>()
+const asking = new Map<string, { source: TranscriptFileSource; items: [string, MediaCheck][] }>()
 const listeners = new Map<string, Set<() => void>>()
 let scheduled = false
 
@@ -33,30 +34,36 @@ export function mediaCheck(candidate: MediaCandidate): MediaCheck | undefined {
   return check
 }
 
-const keyOf = (check: MediaCheck) => `${check.callId}\u0000${check.path}\u0000${check.endedAt ?? ""}`
+const keyOf = (group: string, check: MediaCheck) => JSON.stringify([group, check.callId, check.path, check.evidence, check.digest, check.endedAt])
 
 function fresh(entry: { answer: MediaConfirmation; at: number } | undefined, now: number): boolean {
   return Boolean(entry) && (entry!.answer.kind !== "pending" || now - entry!.at < PENDING_MS)
 }
 
-function request(check: MediaCheck, key: string): void {
+function request(source: TranscriptFileSource, group: string, check: MediaCheck, key: string): void {
   if (inFlight.has(key)) return
   inFlight.add(key)
-  asking.set(key, check)
+  let batch = asking.get(group)
+  if (!batch) asking.set(group, (batch = { source, items: [] }))
+  batch.items.push([key, check])
   if (scheduled) return
   scheduled = true
   queueMicrotask(() => {
     scheduled = false
-    const batch = [...asking.entries()]
+    const batches = [...asking.values()]
     asking.clear()
-    for (let i = 0; i < batch.length; i += MAX_BATCH) void send(batch.slice(i, i + MAX_BATCH))
+    resolveBatches(batches, MAX_BATCH, send)
   })
 }
 
-async function send(batch: [string, MediaCheck][]): Promise<void> {
+async function send(source: TranscriptFileSource, batch: [string, MediaCheck][], current: boolean): Promise<void> {
+  const remote = source.owner?.remote ? source.liveId : undefined
   let answers: readonly MediaConfirmation[] = []
   try {
-    if (hasBridge()) answers = await getMako().resolveTurnMedia(batch.map(([, check]) => check))
+    if (current && hasBridge()) {
+      const checks = batch.map(([, check]) => check)
+      answers = remote ? await getMako().liveTurnMedia(remote, checks) : await getMako().resolveTurnMedia(checks)
+    }
   } catch {
     answers = []
   }
@@ -75,25 +82,30 @@ async function send(batch: [string, MediaCheck][]): Promise<void> {
  * same array comes back while no answer changes. With `ask` false it only
  * reads what the host already answered, asking nothing.
  */
-export function useMediaAnswers(checks: readonly (MediaCheck | undefined)[], ask = true): readonly MediaAnswer[] {
-  const keys = checks.map((check) => (check ? keyOf(check) : ""))
+export function useMediaAnswers(source: TranscriptFileSource, checks: readonly (MediaCheck | undefined)[], ask = true): readonly MediaAnswer[] {
+  const group = JSON.stringify([source.liveId, source.threadPath, source.owner?.generation])
+  const keys = checks.map((check) => (check ? keyOf(group, check) : ""))
   const signature = keys.join("\u0001")
   const answers = useSyncExternalStore(
     (listener) => {
-      const sets = keys.filter(Boolean).map((key) => {
+      const subscribed = keys.filter(Boolean)
+      const sets = subscribed.map((key) => {
         let set = listeners.get(key)
         if (!set) listeners.set(key, (set = new Set()))
         set.add(listener)
         return set
       })
-      return () => sets.forEach((set) => set.delete(listener))
+      return () => sets.forEach((set, index) => {
+        set.delete(listener)
+        if (!set.size) listeners.delete(subscribed[index]!)
+      })
     },
     () => {
       const now = Date.now()
       const found: MediaAnswer[] = keys.map((key, index) => {
         if (!key) return undefined
         const entry = kept.get(key)
-        if (ask && !fresh(entry, now)) request(checks[index]!, key)
+        if (ask && !source.owner?.unavailable && !fresh(entry, now)) request(source, group, checks[index]!, key)
         return entry?.answer
       })
       return remembered(signature, found)

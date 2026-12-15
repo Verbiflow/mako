@@ -367,7 +367,9 @@ test("another device's conversation keeps where it runs through its live batches
   for (const device of [box, studio]) {
     const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
       runtimeId: `d-${device}`, build: "test",
-      invoke: async (channel) => JSON.stringify(channel === "mako:thread-app"
+      invoke: async (channel, args) => JSON.stringify(channel === "mako:resolve-file-references" || channel === "mako:live-turn-media"
+        ? { device, args }
+        : channel === "mako:thread-app"
         ? { ...app, project: device, address: { host: "app.thread.localhost", port: 20000 } }
         : { channel }),
       watch: (conversations) => watched.push([...conversations]),
@@ -408,6 +410,18 @@ test("another device's conversation keeps where it runs through its live batches
     runtimes.get(device)!.live(conversation, Payload.encoded(runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision: 2, updates: [], sessionChanges: { status: "running" } } } as never)).slice(0, -1)), { n: 1 })
     await until("its batch read", () => placed(conversation)?.revision === 2)
   }
+  // Enrich the answer on the device that owns it, even with another conversation in front.
+  const spellings = ["tracker.ts", "src/notes.md:9", `${folder}/shot.png`]
+  for (const [channel, args] of [
+    ["mako:resolve-file-references", [{ liveId: onStudio, asOf: 123 }, spellings]],
+    ["mako:live-turn-media", [onStudio, [{ path: spellings[2], callId: "show", evidence: "shown" }]]],
+  ] as const) {
+    const reply = await router.route(channel, new HostCallInputs().of(channel).parse(args))
+    assert.ok(reply.handled, channel)
+    assert.deepEqual(decodeRuntimeValue(reply.value), { device: studio, args })
+  }
+  assert.equal((await router.route("mako:resolve-file-references", [{ threadPath: folder }, spellings])).handled, false)
+  assert.equal((await router.route("mako:choose-file-reference", [{ liveId: onStudio }, "tracker.ts", folder])).handled, false)
   // Another window opens after the batches: its first list still says the machine and the Mac, with their kinds.
   assert.deepEqual(placed(onBox), { where: "build-box", kind: "runtime", revision: 2 }, "a machine's conversation stays the machine's after its batch")
   assert.deepEqual(placed(onStudio), { where: "Studio", kind: "desktop", revision: 2 }, "and a Mac's the Mac's")

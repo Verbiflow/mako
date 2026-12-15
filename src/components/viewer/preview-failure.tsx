@@ -2,7 +2,8 @@ import { useContext } from "react"
 import { DownloadIcon, FileSymlinkIcon, FolderOpenIcon, ImageOffIcon, RotateCwIcon } from "lucide-react"
 import { toast } from "sonner"
 import { Action } from "@/components/ui/kit"
-import { desktop } from "@/state/desktop"
+import { useTranscriptSource } from "@/components/transcript/source-context"
+import { desktop, useCanOpenHere } from "@/state/desktop"
 import { useSession } from "@/state/session"
 import { cn } from "@/lib/utils"
 import { hostWords } from "@/lib/mend"
@@ -21,7 +22,7 @@ export function PreviewFailure({ what, reason, className }: {
 }) {
   const { retry, path, download } = useContext(PreviewRecoveryContext)
   const fileManager = useSession((state) => state.machine.fileManager)
-  const original = fileManager !== null && path && (path.startsWith("/") || path.startsWith("~/")) ? path : undefined
+  const original = useCanOpenHere(useTranscriptSource(), path) && fileManager !== null && path && (path.startsWith("/") || path.startsWith("~/")) ? path : undefined
   const attempt = (run: () => Promise<void>) => () => void run().catch((cause) => toast(hostWords(cause)))
   return (
     <div role="status" data-preview-failure={what} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 p-4 text-ui", className)}>
