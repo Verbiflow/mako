@@ -689,8 +689,9 @@ export class CloudConversations {
     try {
       // A session its device's harness keeps that Mako there hasn't opened: opened there first, as this conversation.
       if (entry.capture) await this.#captureListed(entry, entry.capture)
-      // A window opened one known only from the account's list: from now its batches come here, from the stream's head.
-      if (entry.listed && !this.#following.has(entry.threadId)) {
+      // Opening a rail menu asks the device for controls. Keep taking status and attention from the list until a reader opens it.
+      const peerMenu = entry.runtime && channel === "mako:thread-controls"
+      if (entry.listed && !peerMenu && !this.#following.has(entry.threadId)) {
         this.#fromHead.add(entry.threadId)
         this.#follow(entry)
       }
