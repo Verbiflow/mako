@@ -272,10 +272,10 @@ export const THREAD_MOVE_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "thread_move",
     description: [
-      localWords("Move this Thread, its worktree, branch, files and every Session, to the cloud or another of the person's devices, as the app does. Call it when the person asks to move or hand off this work, or to keep it going while their Mac is off. Not agents_start: a Fin is new work beside this Thread, which stays here."),
-      "On full access it goes now; on other access Mako asks the person first.",
-      "A Thread in its own worktree hands off: keep working, and your turn pauses here and goes on there. One in the main checkout moves onto its own branch first, once your turn ends.",
-      "In a cloud Thread, to: back asks the person to bring it back.",
+      localWords("Move this Thread with all Sessions and files when asked to hand off or continue while this Mac sleeps. Choose cloud or device as the destination. For device, include its name."),
+      "Below full access Mako asks first.",
+      "Follow next in the result. Keep working while approval is pending or until a handoff pauses your turn. For an after-turn move from main, finish now.",
+      "From the cloud, back or device asks the person even on full access.",
     ].join(" "),
     fields: {
       to: "cloud; device, with device naming it; or back from a cloud Thread.",
@@ -292,7 +292,7 @@ export const THREAD_ACT_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "thread",
-    description: "Rename, Archive or Restore this Thread, or file it under an Apex, as its menu does in the app. Call it when the person asks, or to give this Thread the title its work earned. On full access it happens now; on other access Mako asks the person first. Archive once the work is finished: it leaves the list, and a turn still running stops. file makes this Thread one of that Apex's Fins, history and all; unfile takes a filed Thread back out.",
+    description: "Mark status or unread immediately. Rename, archive, restore, file under an Apex as its Fin or unfile when asked. You can also name the Thread for its work. Below full access, Mako asks before these changes. Archive only when done. It stops the turn.",
     fields: {
       action: "rename, archive, restore, file, unfile, status or unread.",
       status: "status: backlog, in-progress, in-review, done or none. status and unread mark it in the list, at once.",
@@ -310,11 +310,11 @@ export const SETTINGS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "settings",
-    description: "Read or change the settings an agent may change for the person, as Settings does: handing off on sleep, continuing after a restart, their models' order, what happens when one runs out, the commit model and attribution, keeping awake, the theme, hot days and freeing space. Call it when the person asks. read answers at once; set happens now on full access, and on other access Mako asks the person first. Sign-ins, access and spend are the person's own: this can't change them.",
+    description: "Read or set sleep, restart, model order, run-out, commit, wake, theme or storage settings on request. Below full access, Mako asks before changes. Sign-ins, access and spend stay with the person.",
     fields: {
       action: "read or set.",
       setting: "set: which one: hand-off-on-sleep, continue-after-restart, models (Your models: the order Mako picks and falls back through, and ⌃⌘1–5), run-out (wait or ask when a model runs out), commit-model, commit-attribution (agents' commits and pull requests credit Mako, not their harness), keep-awake, keep-awake-lid-closed, theme, hot-days (days Threads stay whole here) or free-space (now: Storage's Free up).",
-      value: "set: true or false; for models, the list top to bottom, each a harness (its default model) or harness:model (an added model), harnesses left out keeping their place after; wait or ask; a model; system, light or dark; 3, 7, 14 or 30 for hot-days; now for free-space.",
+      value: "set: true or false; for models, the list top to bottom, each a harness (its default model) or harness:model (an added model), harnesses left out keeping their place after; wait or ask; a model; system, light or dark; the string \"3\", \"7\", \"14\" or \"30\" for hot-days; now for free-space.",
       clientKey: "Your own key for this: a repeat with it is the same change.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -362,7 +362,7 @@ export const HARNESS_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "harness",
-    description: "Read each harness's installed, Update and newer-release versions, or Install or Update one, as Settings › Harnesses does. Call it when the person asks, or when a harness you need is missing or too old. read answers at once; install and update start now on full access, and on other access Mako asks the person first.",
+    description: "Read harness versions. Install or update on request or when missing or outdated. Below full access Mako asks first.",
     fields: {
       action: "read, install or update.",
       harness: "install, update: its id, as read lists them.",
@@ -400,7 +400,7 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
   filled: [],
   mcp: {
     name: "automation",
-    description: "The person's automations: prompts Mako runs as Threads on a trigger or Run now. Use when the person asks, or as an Apex for a routine you keep repeating. list (with a definition guide), get, runs, proposal read; disable and run_now act on full access, else once allowed; create, update, delete, enable propose for the person to decide. to: where runs go (an Apex's own unless named); route suits varying events, not schedules.",
+    description: "Manage recurring or triggered Threads when the person asks. List for the definition guide. Create, update, enable and delete propose changes for approval. Disable and run_now need approval below full access. Only run approved definitions.",
     fields: {
       id: "The automation, as list names it.",
       proposal: "proposal: its id, to read how it stands.",
@@ -428,7 +428,7 @@ export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
   onlyInRuns: true,
   mcp: {
     name: "automation_run",
-    description: "In an automation's run: result ends it; memory keeps notes for the next run. Only Mako's record changes.",
+    description: "Record this run only. Use memory to read notes and gate output, or pass text to replace notes (8 KB). Use result with decision (notify or silent), outcome (findings, no-findings, changed or needs-you), title and summary to finish.",
     fields: {
       action: "result or memory.",
       decision: "notify, or silent if nothing needs the person.",
@@ -448,19 +448,19 @@ export const WAIT_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "wait",
     description: [
-      "Wait for your Fins, a pull request or a time, then end your turn: Mako wakes this Thread with a note once it's over, so never poll or sleep.",
-      "Name what you wait on in `on` (\"merge it once checks pass\": a pull request until checks), a time, or both, the time then the longest; up to 7 days.",
-      "`returnWhen: all` wakes on the last instead of the first. One wait per Thread: a new one replaces the last. A wait that could never end is refused.",
-      "action cancel ends it; list says what it waits on. agents_wait is for a result you need within 30 seconds.",
+      "Wait for Fins, pull requests, app checks, device answers or a time. Only start requires a description. Supply events in on, a deadline or both.",
+      "Set seconds or at (ISO time) for a deadline within 7 days. Replaces any prior wait. Defaults to the first event unless returnWhen is all.",
+      "If armed, end your turn. Mako wakes you. If already done, continue now. Never poll or sleep.",
+      "Pass clientKey even for list and cancel. For a finished Fin use agents_read. For a report due in seconds use agents_wait.",
     ].join(" "),
     fields: {
       action: "start (the default), cancel or list.",
-      description: "start: 5 to 10 words the person reads while it waits, \"Waiting for CI on #412\".",
+      description: "Required to start. Give 5 to 10 words the person reads while it waits, \"Waiting for CI on #412\".",
       on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device.",
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",
-      clientKey: "Your own key for this: a repeat with it is the same wait.",
+      clientKey: "Required for every action. Reuse only for the same request.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
@@ -548,9 +548,9 @@ export const SKILL_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "skill",
-    description: "Skills every harness can use: list and read them, and create, edit or remove one.",
+    description: "List or read skills across harnesses. Create and edit require name, description and body. Remove by name. Changes default to this Thread.",
     fields: {
-      action: "list: the skills this Thread reaches, and whether your harness loads each itself; read: one's instructions, to follow it; create, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision).",
+      action: "List shows what the harness loads. Read returns instructions. Shared changes may need approval.",
       name: "The skill's name: lowercase words joined by hyphens.",
       scope: "thread (default; this Thread only), project (.agents/skills here) or you (the person's, everywhere).",
       description: "create, edit: when to use it, in a sentence.",
@@ -568,9 +568,9 @@ export const HOOK_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "hook",
-    description: "A harness's hooks: the commands it runs on its events.",
+    description: "List a harness's hooks and events. Add with event and command. Edit or remove by listed id. Changes may need approval.",
     fields: {
-      action: "list: your harness's hooks and its events; add, edit, remove: one in the project's files or the person's settings, once the person approves (you hear their decision).",
+      action: "List, add, edit or remove a hook.",
       harness: "Whose hooks: yours when absent.",
       scope: "add: project (its files) or you (the person's settings).",
       event: "add, edit: what fires it, as list names it.",
@@ -590,10 +590,10 @@ export const MCP_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "mcp",
-    description: "Add any MCP server here, a hosted one too (\"add the Linear MCP server\"): every harness gets it through Mako. Use this, not your harness's own mcp add, plugins or config.",
+    description: "List, add, edit or remove MCP servers across harnesses. Add with name and either command or url. Defaults to this Thread. Give secret names only. Changes apply next launch.",
     fields: {
-      action: "list: the servers this Thread reaches, and the values each waits on; add, edit, remove: this Thread's at once, the project's or the person's once the person approves (you hear their decision).",
-      name: "The server's name, lowercase.",
+      action: "List includes missing values by name. Project or personal changes may need approval.",
+      name: "Use a lowercase letter or digit first, then lowercase letters, digits, underscores, dots or hyphens. Up to 64 characters. Mako's own server names are reserved.",
       scope: "add: thread (default; this Thread only), project or you (every Thread).",
       command: "add, edit: a local server's command.",
       args: "add, edit: its arguments.",

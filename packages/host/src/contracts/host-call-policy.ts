@@ -253,6 +253,7 @@ const reads = [
   "mako:checkout-refresh",
   "mako:checkout-refresh-log",
   /** How this device's Sessions stand in the account, as last read. */
+  "mako:review-sessions",
   "mako:sync-status",
   /** How this device's sync goes, from memory. */
   "mako:sync-readings",
@@ -703,20 +704,8 @@ const replays = [
   "mako:thread-titles-import",
   /** Choosing a task's model a second time is the same choice. */
   "mako:utility-choice",
-  /** Saving the same harness order again leaves the same order. */
-  "mako:harness-order",
-  /** `FinDefaultsStore.choose`: the same choice for a harness saved twice is one choice. */
-  "mako:fin-default-choose",
-  /** `FinDefaultsStore.savePolicy`: the whole policy replaces the last, so saving it twice is saving it once. */
-  "mako:fin-policy-save",
-  /** `FinDefaultsStore.saveRoleRules`: the same words for a role saved twice are saved once. */
-  "mako:fin-role-rules-save",
-  /** `FinDefaultsStore.setLimit`: the same number saved twice is one choice. */
+  /** This device limit can repeat. Replaying account preferences, including other Fin settings, could reach a new sign-in. */
   "mako:fin-limit-set",
-  /** `FinDefaultsStore.setCeiling`: the same number saved twice is one choice. */
-  "mako:fin-ceiling-set",
-  /** `FinDefaultsStore.chooseRunOut`: the same choice made twice is made once. */
-  "mako:fin-on-run-out",
   /** `Telemetry.choose`: the same choice saved twice is one choice. */
   "mako:telemetry-choose",
   /** `ThreadWorktreeService.want`: stamps the project wanted and tops its spares up to a fixed count. */
@@ -743,10 +732,6 @@ const replays = [
   "mako:access-choose",
   /** `AccessChoiceStore.adopt`: takes only where no choice is made, so a repeat takes nothing. */
   "mako:access-adopt",
-  /** `PreferenceStore.set`: the same value again is the same preference in effect. */
-  "mako:preference-set",
-  /** `PreferenceStore.offer`: each preference is offered once, so a repeat offers nothing. */
-  "mako:preference-offer",
   /** `RecipeApprovals.approve`: approving the same text again leaves it approved. */
   "mako:recipe-approve",
   /** `PlanBuilds.record`: keyed by plan id, and a build no newer than the recorded one changes nothing. */

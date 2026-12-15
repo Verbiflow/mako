@@ -9,6 +9,7 @@ import { FRONT_DOOR_GUIDANCE } from "../contracts/agent-tools.js"
 import { foldedSeparator, JOINED_CHARS, JOINED_MAX, type FoldedBy, type LiveRequest, type LiveSnapshot } from "../contracts/live-conversations.js"
 import { fromAnotherThread } from "../contracts/children.js"
 import { isMakoNote } from "../contracts/thread-identity.js"
+import { captureDispatchOrigin } from "./dispatch-origin.js"
 import { promptFingerprint } from "./live-assets.js"
 import { quietSwitch } from "../contracts/conversation-control.js"
 import { retireQuestionsForInput } from "../contracts/live-questions.js"
@@ -27,7 +28,7 @@ import { cutAccount } from "./cut-account.js"
 import { heardBy, standingLines } from "./control-cadence.js"
 import type { LiveActions } from "./live-actions.js"
 import type { LiveCheckpoints } from "./live-checkpoints.js"
-import { contextPrompt } from "./live-context.js"
+import { contextConversation, contextPrompt } from "./live-context.js"
 import { activeBinding, letGoLingering, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
@@ -597,13 +598,14 @@ export class LiveDispatch {
         nativeId: binding?.nativeId,
         path: binding?.path,
       })
+      const origin = handoff ? captureDispatchOrigin(dependencies, resident.snapshot.session.id, delivery.ownerGeneration) : delivery.origin
       const beforeFold = resident.snapshot.requests
       const control = this.access.control(resident)
       const rosterCleared = handoff && rosterWent && control.rosterForgotten === true
       resident.snapshot = {
         ...resident.snapshot,
         requests: resident.snapshot.requests.map((item) =>
-          item === target ? { ...item, nativePrompt: prompt, nativeDelivery: { ...delivery, evidence: next } } : item
+          item === target ? { ...item, nativePrompt: prompt, nativeDelivery: { ...delivery, evidence: next, ...origin && { origin } } } : item
         ),
         ...rosterCleared && { control: withoutRosterForgotten(control) },
       }
@@ -709,6 +711,7 @@ export class LiveDispatch {
             }
           }
         }
+        const store = dependencies.threads
         const text = asWritten ? request.text : notedPrompt(
           controlNote([
             ...(standing?.lines ?? []),
@@ -716,7 +719,11 @@ export class LiveDispatch {
             ...(told ? [checkout ? `${told.account}\n${checkout}` : told.account] : []),
             ...(dependencies.agents?.()?.frontDoor(resident.snapshot.session.id, request, false, !heardNote, forgot) ?? []),
           ]),
-          current.context.reduce((text, manifest) => contextPrompt(manifest, text, dependencies.harnessLabel), moved ? `${words}\n\n${moved}` : words),
+          current.context.reduce((text, manifest) => {
+            const from = contextConversation(resident.snapshot.session.id, manifest, control.merges)
+            const source = from && store?.journalPlacement(from)
+            return contextPrompt(manifest, text, dependencies.harnessLabel, source ? store?.transcriptSource(source.session) : undefined)
+          }, moved ? `${words}\n\n${moved}` : words),
         )
         if (liveStages.heard) liveStages.publish({ stage: "assembled", conversation: resident.snapshot.session.id, request: request.id, chars: text.length })
         // Where writes are held the message went ahead of its checkpoint; one whose submission runs the person's

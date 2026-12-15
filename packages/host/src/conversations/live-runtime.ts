@@ -1,3 +1,4 @@
+import type { DispatchHost } from "./dispatch-origin.js"
 import type { Git } from "@mako/git"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import type { Admission } from "../base/admission.js"
@@ -245,7 +246,7 @@ export function noteStartedWith(resident: Resident, bindingId: string, cwd: stri
 /** A launch's native routing (`ProviderStartOptions.nativeRouting`): only a Thread given Mako's tools has `agents_start` to route to. */
 export function launchRouting(dependencies: Pick<Dependencies, "agents">, session: string, tools: ConversationTools | undefined): (() => RoutedThread) | undefined {
   const agents = dependencies.agents
-  if (!tools || !agents) return undefined
+  if (!tools?.makoUrl || !agents) return undefined
   return () => ({ role: agents()?.leadsFins(session) ? "lead" : "thread" })
 }
 
@@ -529,6 +530,9 @@ export interface Dependencies {
    * run as before and carry no Thread identity.
    */
   threads?: ThreadStore
+  dispatchHost?(): DispatchHost
+  /** Only a fresh launch can establish the account that may publish a local journal. */
+  publicationOwner?: () => string | undefined
   /**
    * Whether the account this binding's process runs on is being removed: the
    * session then lets go of it as soon as it is idle. Called on every idle
@@ -632,7 +636,7 @@ export interface LiveAccess {
   snapshot(id: string): LiveSnapshot | null
   summaries(): LiveSummary[]
   actor(explicit?: Actor): Actor | undefined
-  register(snapshot: LiveSnapshot, actor: Actor | undefined): void
+  register(snapshot: LiveSnapshot, actor: Actor | undefined, creator?: string): void
   markPurpose(conversationId: string, purpose: StartPurpose, options: LiveStartOptions): void
   /** The name a new Thread was started under, kept as its own (`LiveThreads.markTitle`). */
   markTitle(conversationId: string, title: string): void

@@ -20,6 +20,8 @@ assert.ok(Buffer.byteLength(routes) > CONTEXT_ENTRY_BYTES && values.length === 4
 assert.equal(values.slice(0, 2).join("\n"), routes, "cut between lines, nothing lost")
 assert.deepEqual(Object.keys(entries), ["mako_01", "mako_02", "mako_03", "mako_04"])
 assert.deepEqual(Object.keys(entries), Object.keys(entries).toSorted(), "Codex shows them in its keys' order")
+const many = primerEntries(Array.from({ length: 100 }, (_, index) => String(index)))
+assert.deepEqual(Object.keys(many), Object.keys(many).toSorted(), "even across a third digit")
 const sentences = Array.from({ length: 300 }, (_, at) => `Sentence ${at} says one thing.`).join(" ")
 assert.equal(Object.values(primerEntries([sentences])).join(""), sentences, "a line past the limit is cut between its sentences")
 assert.ok(Object.values(primerEntries([sentences])).every((value) => Buffer.byteLength(value) <= CONTEXT_ENTRY_BYTES))
@@ -67,35 +69,31 @@ try {
   assert.equal(await rolloutHoldsPrimer(rollout([...primer(PRIMER), user(huge), user("hi")]), PRIMER), true, "past a line too long to read")
   assert.equal(await rolloutHoldsPrimer(rollout([...primer(PRIMER), compacted, user(huge)]), PRIMER), false, "a compaction before such a line still counts")
 
-  // The cadence: Codex compares each turn's context with the turn before's, and forgets an entry left out.
+  // A repeated delivery must work even if Codex remembers the previous entries.
   const fresh = new CodexPrimer(PRIMER, false)
-  assert.equal(fresh.forTurn(), true, "a transcript without it gets it")
-  assert.equal(fresh.forTurn(), false, "then never again")
-  assert.equal(fresh.forTurn(), false)
+  assert.deepEqual(fresh.forTurn(), PRIMER, "a transcript without it gets it")
+  assert.equal(fresh.forTurn(), undefined, "then no repeat")
   fresh.forgot()
-  assert.equal(fresh.forTurn(), true, "a compaction sends it again")
-  assert.equal(fresh.forTurn(), false)
+  const again = fresh.forTurn()!
+  assert.deepEqual(Object.values(again), Object.values(PRIMER))
+  assert.equal(fresh.forTurn(), undefined)
+  assert.equal(await rolloutHoldsPrimer(rollout([...primer(PRIMER), compacted, ...primer(again)]), PRIMER), true)
+  assert.equal(await rolloutHoldsPrimer(rollout([...primer(PRIMER), entry(Object.keys(again)[0]!, "Older.")]), PRIMER), false, "a newer delivery supersedes the original key")
+  assert.equal(await rolloutHoldsPrimer(rollout([...primer(again), rolledBack]), PRIMER), false)
+  assert.equal(new CodexPrimer(PRIMER, true).forTurn(), undefined, "a resumed thread that holds it doesn't get it again")
 
-  const resumed = new CodexPrimer(PRIMER, true)
-  assert.equal(resumed.forTurn(), false, "a resumed thread that holds it doesn't get it again")
-
+  // Codex may have cached any of these attempts before refusing the start.
   const refused = new CodexPrimer(PRIMER, false)
-  const sent = refused.forTurn()
-  refused.failed(sent)
-  assert.equal(refused.forTurn(), false, "after a refused turn/start Codex may hold it, so that turn leaves it out to empty Codex's store")
-  assert.equal(refused.forTurn(), true, "and the next carries it")
-
-  const compactedAtOnce = new CodexPrimer(PRIMER, false)
-  assert.equal(compactedAtOnce.forTurn(), true)
-  compactedAtOnce.forgot()
-  assert.equal(compactedAtOnce.forTurn(), false, "compacted in the turn that carried it: Codex would skip it as unchanged, so this turn empties its store")
-  assert.equal(compactedAtOnce.forTurn(), true, "and the next carries it")
-
-  const steered = new CodexPrimer(PRIMER, false)
-  assert.equal(steered.forTurn(), true)
-  steered.steered()
-  steered.forgot()
-  assert.equal(steered.forTurn(), true, "a steer emptied Codex's store, so a compaction after it resends at once")
+  const seen = new Set<string>()
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const sent = refused.forTurn()!
+    assert.deepEqual(Object.values(sent), Object.values(PRIMER))
+    for (const key of Object.keys(sent)) {
+      assert.ok(!seen.has(key), "the next attempt carries each entry under a fresh key")
+      seen.add(key)
+    }
+    refused.forgot()
+  }
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

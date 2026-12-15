@@ -101,8 +101,11 @@ confirms paths in one call per turn (`mako:resolve-turn-media`,
 `packages/host/src/media/`): a named file counts only when it changed
 while its command ran, each kept file is copied by content hash so the
 turn keeps its own bytes after an overwrite or a `/tmp` cleanup, and the
-answer is stored by call and path, so a reopened conversation reads no
-disk. The turn's record of changes (`LiveRequest.changes`) adds media no
+answer is stored by call and path. On reopen the host checks the copy
+against its recorded SHA-256. After cleanup the original can restore a
+missing copy only if the bytes still match. Another device can read only
+a verified copy named by that conversation's records. The turn's record
+of changes (`LiveRequest.changes`) adds media no
 call names, such as a PNG a script drew (`changedMedia` in
 `src/lib/media-shelf.ts`), but only files the Thread changed for sure
 (`own`): a file only timing names (`maybe`) may be what a pull or another
@@ -211,10 +214,13 @@ turn's end its host reads the turn from the records as the transcript does
 (`turnMedia`, confirmed by `TurnMedia`, never a harness's own shape): images
 a call returned, files a call showed, made or wrote, images the answer
 attached or embedded, files its Fin reports name, and the branch's diff when
-it has commits of its own. Each goes to the account once by its SHA-256,
-then the turn's manifest; past 64 MiB a file, or past 512 MiB and 200 files
-a Thread, is named as skipped with why, never dropped unsaid. Copies go up in
-the background, one turn at a time, every read a stream; on a cloud machine
+it has commits of its own. The host snapshots reported files and media
+with a digest before sending them. A report's SHA-256 identifies the only
+bytes that can fill that entry. A missing file, a link, or different bytes
+at that path are skipped. Uploads and retries use the same snapshot until
+the turn's manifest is recorded. The manifest lists files that exceed
+the file, run or account limits and gives the reason for each skip.
+Copies go up in the background, one turn at a time, every read a stream; on a cloud machine
 they're its work (`ARTIFACTS_WORK`), so it says it's idle, and pauses, only
 once they're kept. Only a Thread that keeps them is read at all: an API
 run's by default, any Thread its person turns it on for

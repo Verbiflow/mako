@@ -7,7 +7,8 @@ const { HostJobs } = await tsImport("@mako/host/base/host-jobs", import.meta.url
 const { ThreadStore } = await tsImport("@mako/host/threads/store", import.meta.url)
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { mkdtemp, rm } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -299,6 +300,8 @@ try {
   )
   state.list.resolve([
     { harness: "codex", path: "updated", title: "newest snapshot" },
+    ...Array.from({ length: 601 }, (_, index) => ({ harness: "other", nativeId: String(index), path: "other-" + index })),
+    { harness: "other", nativeId: "old", identity: "older-store", path: "old" },
   ])
   await tick()
   assert.equal(threads.ready(), true)
@@ -307,6 +310,9 @@ try {
     "newest snapshot"
   )
   assert.ok(!threads.list().some((ref) => ref.path === "removed"))
+  assert.ok(!threads.list({ harness: "other" }).some((ref) => ref.path === "old"))
+  assert.equal(threads.referenceRows("other", "older-store")[0].path, "old", "exact identities past the rail cap still count")
+  assert.equal(threads.referenceRows("other", "old")[0].identity, "older-store")
   // Another Mako on this Mac lists this Mac's own sessions too: the catalog says which it keeps, by harness, native ID
   // and folder, in step with each row it hears.
   assert.equal(threads.keepsNative("claude", "0b7e", "/Users/ana/api"), false, "a session the catalog hasn't heard of isn't kept here")
@@ -619,6 +625,89 @@ try {
       assert.ok(!service.rail().some(ref => ref.path === old.path))
       console.log("Catalog internal-review projection: retained history, stale refs/events, worker and unknown-source controls passed")
     } finally { service.stop(); store.close(); state.list = null }
+  }
+
+  // A reference can be prepared on one host, read on another, and reused after
+  // the Session moved again without the native transcript changing at all.
+  {
+    const { referenceItems } = await import("@mako/sessions/thread-references")
+    const { writeMessage, readMessage } = await import("@mako/sessions/context-wire")
+    const mac = new ThreadStore(join(root, "mac.sqlite"))
+    const cloud = new ThreadStore(join(root, "cloud.sqlite"), { self: { kind: "cloud", runtime: randomUUID() } })
+    const windows = new ThreadStore(join(root, "windows.sqlite"))
+    const actor = { kind: "service", name: "handoff" }
+    const ref = { harness: "codex", nativeId: "first", title: "Original", path: join(root, "record"), cwd: "/Users/someone/project", revision: "a" }
+    const first = mac.place(ref, actor)
+    const thread = first.thread
+    mac.attachWorktree({ thread, path: ref.cwd, repoRoot: "/fixture", project: "/fixture", branch: "private-branch", base: "base" })
+    const service = threadCatalog({ ...deps, threadStore: mac })
+    state.list = deferred()
+    service.start()
+    await tick()
+    const reader = state.clients.at(-1)
+    let reads = 0
+    reader.page = async () => {
+      reads++
+      return { ref, entries: [{ type: "user", text: "A historical request" }], start: 0, total: 1, hasEarlier: false }
+    }
+    state.list.resolve([ref])
+    await tick()
+    const move = (from, to) => {
+      const move = randomUUID()
+      from.beginMove({ move, thread, target: to.self, actor })
+      const handoff = from.release({ operationId: randomUUID(), move, actor })
+      const receipt = to.claim({ operationId: randomUUID(), handoff, actor })
+      from.confirm({ operationId: randomUUID(), receipt, actor })
+    }
+    const token = "thread:codex:first"
+    const message = async () => {
+      const items = await referenceItems([token, token], () => service.list()[0], rows => Promise.all(rows.map(row => service.transcriptArtifact(row.path))))
+      const text = writeMessage({ body: "Review it", items })
+      assert.equal(readMessage(text).items.length, 1)
+      assert.equal(items[0].attrs.ref, token)
+      assert.doesNotMatch(text, /someone|private-branch|historical request|[0-9a-f]{8}-[0-9a-f]{4}-|transcript\.md/)
+      return text
+    }
+    try {
+      const prepared = await service.transcriptArtifact(ref.path)
+      assert.doesNotMatch(await readFile(prepared.file, "utf8"), /someone/)
+      assert.match(await message(), /Thread worktree registered/)
+      move(mac, cloud)
+      assert.match(await message(), /recorded owner cloud.*device→cloud/)
+      const second = cloud.createSession({ operationId: randomUUID(), thread, actor })
+      move(cloud, windows)
+      assert.deepEqual(cloud.transcriptSource(first.session).moves, ["device→cloud", "cloud→device"])
+      assert.deepEqual(cloud.transcriptSource(second.session).moves, ["cloud→device"], "the second Session joined later")
+      assert.deepEqual(windows.transcriptSource(first.session).moves, ["cloud→device"], "a destination never invents earlier moves")
+      assert.doesNotMatch(await message(), /cloud→device/, "the offline store knows only its own handoff")
+      move(windows, mac)
+      move(mac, cloud)
+      move(cloud, mac)
+      assert.deepEqual(mac.transcriptSource(first.session).moves, ["device→device", "device→cloud", "cloud→device"])
+      assert.match(await message(), /Session 1 of 2.*device→device, device→cloud, cloud→device/)
+      assert.equal(reads, 1, "placement updates without reading the native history again")
+      const cancelled = randomUUID()
+      mac.beginMove({ move: cancelled, thread, target: cloud.self, actor })
+      assert.match(await message(), /leaving/)
+      mac.cancelMove({ move: cancelled, operationId: randomUUID(), actor })
+      assert.doesNotMatch(await message(), /leaving|cloud→device, device→cloud/)
+      ref.revision = "b"
+      for (const listener of reader.events) listener({ event: "updated", ref })
+      await message()
+      assert.equal(reads, 2, "a record revision can change without bytes or time changing")
+      ref.title = "Renamed"
+      for (const listener of reader.events) listener({ event: "updated", ref })
+      assert.match(await message(), /Renamed/)
+      assert.equal(mac.transcriptSource(undefined), undefined)
+      assert.equal(mac.transcriptSource(randomUUID()), undefined)
+      console.log("Transcript context: bounded Session handoffs, stale replicas, late tabs, cache, rename and pathless references passed")
+    } finally {
+      service.stop()
+      mac.close()
+      cloud.close()
+      windows.close()
+      state.list = null
+    }
   }
 
   console.log(

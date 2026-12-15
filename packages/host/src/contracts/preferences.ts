@@ -1,3 +1,4 @@
+import type { Preferences, PreferencesAnswer } from "@mako/protocol/preferences"
 import { z } from "zod"
 import { CloudSpendCeilingSchema, FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
 import type { JsonValue } from "./json.js"
@@ -8,6 +9,21 @@ import { ApexPlacesSchema } from "./apex-places.js"
 import { McpListServerSchema } from "./config-kinds.js"
 import { OwnPricesSchema } from "./own-prices.js"
 import { AppearanceSchema, SavedThemesSchema } from "./appearance.js"
+
+/** An authenticated answer, labeled before it leaves the enrollment that received it. */
+export type AccountPreferences = PreferencesAnswer & { account: string }
+
+/** The account's end of them (`GET`/`PATCH /v1/preferences`); undefined from a cloud that doesn't keep them yet. */
+export interface PreferencesAccount {
+  /** One instance per enrollment. A new enrollment of the same account can resume its edits. */
+  readonly account: string
+  readonly origin: string
+  /** Files from before the origin was recorded belong only to the installed cloud. */
+  readonly legacy?: boolean
+  read(): Promise<AccountPreferences | undefined>
+  /** Sends edits; answers every preference the account keeps after them. */
+  write(preferences: Preferences): Promise<AccountPreferences | undefined>
+}
 
 /** An MCP server as it follows the account: its definition with the names of what it reads, never a value. */
 const AccountMcpServerSchema = z.lazy(() => z.object({

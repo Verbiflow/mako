@@ -389,7 +389,7 @@ files, and the GitHub repository cloud Threads use (the folder's `origin`). The 
 everywhere a start point is read, falling back to Mako's own rule while the branch is gone. A script edited there
 goes, like every recipe change, to a new Thread as a request with the recipe attached (`changeWithAgent`); nothing
 writes `.mako/*` from Settings. What every project shares goes above the list (`PROJECTS_DEFAULTS`). Open settings
-file (Settings' footer, the palette) opens `<user root>/preferences.json` (`mako:preferences-file`) in the person's
+file (Settings' footer, the palette) opens the current `preferences.json` (`mako:preferences-file`) in the person's
 editor. `scripts/test-project-settings.ts` and `test-project-settings-page.tsx` cover them.
 
 A recipe committed with the project (`.mako/recipe.json`) runs only once the person approved it as it's written:

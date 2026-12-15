@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { McpServer } from "@agentclientprotocol/sdk"
-import { agyMcpName } from "@mako/sessions/harnesses"
+import { agyMcpName, VOCABULARIES, type NativeTool } from "@mako/sessions/harnesses"
 import { AskedCallSchema, asksNobody } from "../contracts/apexes.js"
 import { MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
@@ -8,17 +8,9 @@ import type { WriteHolds } from "./write-holds.js"
 import { readOnlyCommand } from "../attribution/index.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { CallNotes } from "./call-notes.js"
-import { mcpToolName, routeNativeTool, routeShellCall, scriptFlag, type CallRoute, type CallThread } from "../contracts/native-calls.js"
+import { mcpToolName, routeNativeTool, routeShellCall, type CallRoute, type CallThread } from "../contracts/native-calls.js"
+import { deliveredRoute, type LaunchCalls } from "./tool-delivery.js"
 import { messageRefusal, nativeMessage, nativeSpawn, SpawnArguments, spawnRefusal, type NativeSpawnTools } from "../contracts/native-routing.js"
-
-/** A shell tool's command as one line: argv (`["bash", "-lc", "…"]`) reads as its script. */
-const CommandLine = z.lazy(() => z.union([
-  z.string(),
-  z.array(z.string()).transform((argv) => {
-    const script = argv.findIndex(scriptFlag)
-    return script >= 0 && argv[script + 1] !== undefined ? argv[script + 1]! : argv.join(" ")
-  }),
-]))
 
 /**
  * One tool call as a harness's command hook posts it to the conversation
@@ -27,10 +19,19 @@ const CommandLine = z.lazy(() => z.union([
  */
 export const HookCall = z.lazy(() => z.object({
   tool_name: z.string().optional(),
-  tool_input: z.object({ command: CommandLine.optional(), workdir: z.string().optional() }).loose().optional(),
+  tool_input: z.object({ command: z.union([z.string(), z.array(z.string())]).optional(), workdir: z.string().optional() }).loose().optional(),
   cwd: z.string().optional(),
 }).loose())
 export type HookCall = z.infer<typeof HookCall>
+
+/** The gate receives every kind of tool. An MCP tool's command field can be data, even a read-only example. */
+const SHELL_TOOLS = new Set(VOCABULARIES.flatMap(({ tools }) =>
+  Object.entries<NativeTool>(tools).flatMap(([name, tool]) => tool.kind === "shell" ? [name, ...tool.aliases ?? []] : [])
+))
+
+function shellCommand(call: HookCall | undefined): string | string[] | undefined {
+  return call?.tool_name && SHELL_TOOLS.has(call.tool_name) ? call.tool_input?.command : undefined
+}
 
 /**
  * How long a command hook's call may wait on Mako for a turn's checkpoint: under the 8 s each hook gives up after
@@ -48,8 +49,8 @@ const READ_ONLY_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "read", "glob", "
  */
 export function hookMayWrite(call: HookCall | undefined): boolean {
   if (READ_ONLY_TOOLS.has(call?.tool_name ?? "")) return false
-  const command = call?.tool_input?.command
-  return !(command && readOnlyCommand(command))
+  const command = shellCommand(call)
+  return !(command && readOnlyCommand(Array.isArray(command) ? command.join(" ") : command))
 }
 
 /** Whether a gate's answer refuses the call, which then never runs. */
@@ -69,8 +70,10 @@ export async function heldAnswer(holds: Pick<WriteHolds, "beforeWrite">, event: 
 
 /** A hooked call's route: a shell tool by its command, an MCP tool (`mcp__<server>__<tool>`) by its server. */
 function hookRoute(call: HookCall, thread: CallThread): CallRoute {
-  const command = call.tool_input?.command
-  if (command) {
+  const input = shellCommand(call)
+  if (input) {
+    // Preserve argv boundaries so only the shell parser interprets a shell's -c. Git and rg have their own -c.
+    const command = Array.isArray(input) ? input.map((word) => `'${word.replaceAll("'", "'\\''")}'`).join(" ") : input
     const cwd = call.tool_input?.workdir ?? call.cwd ?? thread.folder
     return routeShellCall(thread, { command, ...cwd && { cwd } })
   }
@@ -108,14 +111,14 @@ export function spawnGateRefusal(spawns: NativeSpawnTools | undefined, tool: str
  * With `spawns`, the harness's tools that start an agent (its `nativeRouting`'s, where it decides each call) are
  * refused before they run.
  */
-export function callGateAnswer(event: "pre" | "post" | "before", call: HookCall | undefined, thread: CallThread, conversation: string, notes?: CallNotes, spawns?: NativeSpawnTools): JsonObject {
+export function callGateAnswer(event: "pre" | "post" | "before", call: HookCall | undefined, thread: LaunchCalls, conversation: string, notes?: CallNotes, spawns?: NativeSpawnTools): JsonObject {
   if (!call) return {}
   const spawned = event === "post" ? undefined : spawnGateRefusal(spawns, call.tool_name, SpawnArguments.parse(call.tool_input), conversation)
-  if (spawned) return refusal(spawned)
+  if (spawned) return refusal(thread.limit ?? spawned)
   // An Apex's own bookkeeping and a tree's talk within itself through Mako's tools ask nobody, whatever the access (`asksNobody`).
   const mako = mcpToolName(call.tool_name ?? "")
-  if (event !== "post" && mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(call.tool_input), thread.startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
-  const route = hookRoute(call, thread)
+  if (!thread.limit && event !== "post" && mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(call.tool_input), thread.startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
+  const route = deliveredRoute(thread, hookRoute(call, thread))
   if (route.kind === "deny" && event !== "post") {
     hostLog("routing", "native call denied", { tool: call.tool_name, conversation, family: route.family, rule: route.rule })
     return refusal(route.message)
@@ -199,7 +202,7 @@ export class PendingNotes {
 }
 
 export interface NamedHookContext {
-  thread: CallThread
+  thread: LaunchCalls
   conversation: string
   binding: string
   notes: CallNotes
@@ -226,7 +229,7 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
   switch (run.hookEventName) {
     case "PreToolUse": {
       const spawned = spawnGateRefusal(context.spawns, run.toolCall?.name, SpawnArguments.parse(run.toolCall?.args), context.conversation, run.conversationId)
-      if (spawned) return { decision: "deny", reason: spawned }
+      if (spawned) return { decision: "deny", reason: context.thread.limit ?? spawned }
       const call = namedHookCall(run)
       const answer = callGateAnswer("pre", call, context.thread, context.conversation, context.notes)
       if (gateDenies(answer)) return { decision: "deny", reason: Refusal.safeParse(answer).data?.reason ?? "Mako's routing refused this call." }
@@ -247,7 +250,7 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
       const main = run.rootConversationId === undefined || run.rootConversationId === run.conversationId
       if (!main || run.terminationReason !== "NO_TOOL_CALL" || run.fullyIdle === false || run.continuationActive === true) return undefined
       const reason = context.finStop?.()
-      return reason ? { decision: "continue", reason } : undefined
+      return reason ? { decision: "continue", reason: context.thread.limit ?? reason } : undefined
     }
     default:
       return undefined

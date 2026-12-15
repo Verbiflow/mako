@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 41
     },
-    "sha256": "ba703eedfe41f0a699043dcebaec28f30b86c1cbde7cb2445f841bb47cc873a7",
+    "sha256": "2b1c56100dcd431c953ea56e959f7764e3be41a3eb7cfb21776a50f3bcd6f0a0",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -511,6 +511,7 @@
       "device-trust:TRUST_GRANTS_MOST": "e39eef82f61b21e2",
       "device-trust:TRUST_KEYS_MOST": "51e8ea280b44e169",
       "device-trust:TrustPostAnswerSchema": "164d180ff0f744f7",
+      "direct-routes:DIRECT_FRAME_BYTES": "3ac5cd0af3b3c3af",
       "direct-routes:DIRECT_PROBE_MS": "5a0b83e19c5750ee",
       "direct-routes:DIRECT_RELEARN_MS": "a3c25177bb8fb18a",
       "direct-routes:DIRECT_RETRY_MS[0]": "81a83544cf93c245",
@@ -1224,9 +1225,9 @@
   },
   "syncd": {
     "versions": {
-      "PROTOCOL_VERSION": 35
+      "PROTOCOL_VERSION": 36
     },
-    "sha256": "22880ea6f9975f74e39abe918a90643ae4e0566d75b3bb0cb6cf70d3736f668b",
+    "sha256": "a341b02e20bd9a5362e68ed0a393af5aa9065c979269b015ec61ef3cbd12735b",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
@@ -1278,15 +1279,10 @@
       "daemon-wire:frames.requests.records": "5bbcb8c9abbd8970",
       "daemon-wire:frames.requests.send-records": "dfdc52cd607af5d8",
       "daemon-wire:frames.requests.stage-records": "4b4429c2053f6f3b",
-      "daemon-wire:frames.requests.sync-scope": "f58131988440aad8",
+      "daemon-wire:frames.requests.sync-scope": "8e24948719bb2d9c",
       "daemon-wire:frames.requests.verify-held": "33ec15c822fe369f"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "22880ea6f9975f74e39abe918a90643ae4e0566d75b3bb0cb6cf70d3736f668b",
-        "reason": "The optional exchange on a direct route groups notes in the sender's view. Older readers strip it and newer readers accept either shape, as scripts/test-shiver-conversation.ts verifies."
-      }
-    ]
+    "compatibleChanges": []
   },
   "terminal": {
     "versions": {

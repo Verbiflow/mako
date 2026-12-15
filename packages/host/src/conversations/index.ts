@@ -152,6 +152,7 @@ export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WOR
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
+export { declareSessionReview } from "./session-review.js"
 export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"
 export { CloudReadiness, READY_EVERY_MS, type ReadinessLedger } from "./cloud-readiness.js"
@@ -253,6 +254,8 @@ export interface Conversations {
 export interface ConversationsDeps {
   /** The proof a Session's agent is started with (`MAKO_SESSION_PROOF`, `SessionProofs`); none where no key is kept. */
   sessionProof?(session: string): string | undefined
+  /** The active account's layers and lessons, or the local files when signed out. */
+  rulesRoot?(): string
   /** An agent's change to a rule layer, applied or proposed as the person's switch says (`RuleProposals`). */
   ruleProposals?(): RuleProposals | undefined
   /** An agent's merge of the person's lessons, always proposed (`MemoryProposals`). */
@@ -274,6 +277,7 @@ export interface ConversationsDeps {
   /** Remote routing owns continued conversations, even after the local journal closes. */
   elsewhere?(conversation: string): boolean
   git: Git
+  publicationOwner?: () => string | undefined
   threads: Threads
   harnesses: Harnesses
   workspaces: Workspaces
@@ -290,6 +294,7 @@ export interface ConversationsDeps {
   start?: import("../base/host-start.js").HostStart
   /** A new conversation was written and placed, before its harness starts (`Dependencies.opened`). */
   opened?(conversationId: string): void
+  dispatchHost?: LiveDependencies["dispatchHost"]
   /** Since when a conversation of this Mac's waits to hear its account before it runs a turn (`Dependencies.ownerCheck`). */
   ownerCheck?: LiveDependencies["ownerCheck"]
   emit(event: HostEvent): void
@@ -514,9 +519,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...(deps.writeHolds && { writeHolds: deps.writeHolds }),
     opened: deps.opened,
     ownerCheck: deps.ownerCheck,
+    dispatchHost: deps.dispatchHost,
     memory: memory ?? undefined,
     ...(deps.start && { start: deps.start }),
     threads: threads.store ?? undefined,
+    publicationOwner: deps.publicationOwner,
     mcpSnapshot: deps.mcpSnapshot,
     workspaceSnapshots,
     rewindWriters: deps.rewindWriters,
@@ -837,6 +844,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       worktrees: async (conversation, cwd, name) => (await workspaces.worktrees?.plannedCheckout(conversation, cwd, name)) !== undefined,
       ...(deps.archived && { archived: deps.archived }),
       userRoot: environment.userRoot,
+      rulesRoot: deps.rulesRoot,
       emit,
       // The name a conversation's row shows from its harness's own record (its summary), as the rail reads it.
       sessionTitle: (conversation) => {

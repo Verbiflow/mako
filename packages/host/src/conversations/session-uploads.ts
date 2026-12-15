@@ -25,6 +25,8 @@ export type UploadLinks = { state: "on"; copies: RecordsLink; originals: Records
 export type UploadSources = {
   /** The Sessions the account lists of this host (`SessionPublisher.listed`); undefined until they're known. */
   rows(): readonly ReportedSession[] | undefined
+  enrollment?(): string | undefined
+  natives?(): ReadonlyMap<string, string>
   /** Where the catalog reads a native session, by its harness and ID; undefined for one it doesn't list. */
   path(harness: string, nativeId: string): string | undefined
   /**
@@ -106,6 +108,7 @@ export function uploadScope(
 export class SessionUploads {
   readonly #sources: UploadSources
   #scopeKey: string | undefined
+  #enrollment?: string
   #links: string | undefined
   #paused: boolean | undefined
   #power: { reading: PowerReading; at: number } | undefined
@@ -157,15 +160,22 @@ export class SessionUploads {
   }
 
   async #tick(): Promise<void> {
+    const enrollment = this.#sources.enrollment?.()
+    const current = () => enrollment === this.#sources.enrollment?.()
     const links = await this.#sources.links()
-    if (links.state === "off") {
-      if (this.#links) {
-        this.#links = undefined
-        await this.#sources.copies(null)
-        await this.#sources.originals(null)
-        hostLog("sync", "this device's Sessions stopped going to the account", { reason: links.reason })
-      }
+    if (!current()) return
+    if (links.state === "off" || enrollment !== this.#enrollment) {
       this.#looked = undefined
+      this.#catalog = null
+      this.#enrollment = undefined
+      if (this.#scopeKey !== undefined || this.#links) {
+        this.#links = undefined
+        await Promise.all([this.#sources.copies(null), this.#sources.originals(null)])
+        this.#scopeKey = undefined
+      }
+      if (!current()) return
+    }
+    if (links.state === "off") {
       this.#said({ state: "off", reason: links.reason })
       this.#retry = false
       return
@@ -179,8 +189,12 @@ export class SessionUploads {
     // Once a scope was given, the links go first, whatever the scope does: a scope the catalog's process was too busy
     // to take in time once kept every renewed token from it, and its pushes went with an expired one.
     if (this.#scopeKey !== undefined) await this.#give(links)
-    const scope = await this.#scope(rows)
+    if (!current()) return
+    const scope = await this.#scope(rows, links, current)
+    if (!scope || !current()) return
+    this.#enrollment = enrollment
     await this.#give(links)
+    if (!current()) return
     await this.#read(scope, rows)
     // Done but for the links, if the catalog didn't take them (`#give` leaves `#links` unset then).
     this.#retry = this.#links === undefined
@@ -190,15 +204,24 @@ export class SessionUploads {
    * The scope, worked out again only when something it's made from moved. It's all known here: the rows, the power,
    * read afresh each minute, which is as late as a tier's edge is seen, and `scopeVersion` for the rest.
    */
-  async #scope(rows: readonly ReportedSession[]): Promise<SyncScope> {
+  async #scope(rows: readonly ReportedSession[], links: Extract<UploadLinks, { state: "on" }>, current: () => boolean): Promise<SyncScope | undefined> {
     const power = await this.#reading()
+    if (!current()) return
     const version = this.#sources.scopeVersion?.()
     const looked = this.#looked
     if (looked && version !== undefined && looked.rows === rows && looked.power === power && looked.version === version) return looked.scope
     const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), this.#sources.now(), this.#sources.agents?.())
+    const natives = this.#sources.natives?.()
+    if (natives) {
+      // An older reader that ignores this field must never see an unrestricted history request.
+      scope.inventory = { copies: links.copies.id, originals: links.originals.id, keys: [...natives.keys()], history: scope.history ?? "paused" }
+      delete scope.history
+      scope.sessions = scope.sessions.filter(session => natives.has(`${session.harness}\n${session.nativeId}`))
+    }
     const scopeKey = JSON.stringify(scope)
     if (scopeKey !== this.#scopeKey) {
       await this.#sources.scope(scope)
+      if (!current()) return
       this.#scopeKey = scopeKey
       if (scope.paused !== this.#paused) {
         this.#paused = scope.paused
@@ -211,9 +234,10 @@ export class SessionUploads {
 
   /** The catalog's process says a link is due or was refused (`ThreadCatalog.onLinkDue`): the links go now, renewed. */
   async renew(): Promise<void> {
-    if (this.#scopeKey === undefined) return
+    const enrollment = this.#enrollment
+    if (this.#scopeKey === undefined || enrollment !== this.#sources.enrollment?.()) return
     const links = await this.#sources.links()
-    if (links.state === "on") await this.#give(links)
+    if (links.state === "on" && this.#scopeKey !== undefined && enrollment === this.#enrollment && enrollment === this.#sources.enrollment?.()) await this.#give(links)
   }
 
   /** Gives the catalog the links where they changed: each on its own, so one it was too slow to take holds back neither. */

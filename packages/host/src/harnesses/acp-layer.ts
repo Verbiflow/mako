@@ -1,3 +1,4 @@
+import type { ToolDelivery } from "./tool-delivery.js"
 import type { McpServer } from "@agentclientprotocol/sdk"
 import type { LayerAdapter, LayerCapabilities } from "../contracts/mako-layer.js"
 import type { NativeRoutingCapability } from "../contracts/native-routing.js"
@@ -24,4 +25,9 @@ export function acpLayer(harness: string, capabilities: LayerCapabilities, routi
       }
     },
   }
+}
+
+/** A prepared hook can use the grant without handing either MCP server to the agent. */
+export function acpDelivery(delivery: ToolDelivery, prepared: readonly McpServer[], handed: readonly McpServer[]): void {
+  for (const server of prepared) if (!handed.includes(server)) delivery.record(server.name, "unavailable")
 }

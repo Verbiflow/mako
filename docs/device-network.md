@@ -475,6 +475,13 @@ When the live Thread is running a turn, choosing a device asks its owner to hand
 checks the worktree, the destination and the Fin routes before pausing. Picking the cloud from another
 device still moves between turns. An offline copy cannot request a pause based on stale activity.
 
+Watched conversations on the same device connection share a liveness check while it waits for an
+answer. A wake or another silent conversation can shorten the wait but never extend it. Any frame on
+that socket answers the check. A replacement socket inherits no pending check.
+
+The host closes its account before the last calls finish. While those calls drain, a conversation
+that loses its stream cannot open another connection through the closed account.
+
 When the account reconnects during a session list request, it needs a fresh list for the new connection.
 The host combines overlapping requests into one follow-up read even if the earlier read failed. A failure
 alone does not schedule a retry. See `test-cloud-conversations.ts` and `test-owner-check.ts`.

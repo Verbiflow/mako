@@ -13,6 +13,8 @@ const readers = new Map<number, number>()
 
 /** The rail and Settings share one read; supported hosts push invalidations, older ones retain visible polling. */
 export const syncStatus = {
+  reviewSessions: () => getMako().reviewSessions(),
+  confirmSessions: (choices: string[]) => getMako().confirmSessions(choices),
   /** Reads a Session this Mac couldn't read into its records again, then the status: whether it was read. */
   async readAgain(harness: string, nativeId: string): Promise<boolean> {
     const read = await getMako().syncReadAgain(harness, nativeId)

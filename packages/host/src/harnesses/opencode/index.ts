@@ -89,6 +89,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
     skillEditing: { provider: "opencode", route: "skill-registry", operations: ["import", "remove"] },
     mcpEditing: createOpenCodeMcpEditing(),
     live: createOpenCodeLiveDriver({
+      toolDelivery: host.liveDrivers.toolDelivery,
       stores: context.stores,
       approvalRoot: () => Promise.resolve(approvalRoot(context)),
       streams: context.streams,

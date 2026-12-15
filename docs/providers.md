@@ -1423,7 +1423,12 @@ check-in). A finished Fin's digest line
 (`finishedLine`) is its report's first paragraph past any heading, on one
 line, at most `FINISHED_CHARS`, with how many more characters the
 report holds (`agents_read` gives them), and every artifact by its ref with
-its label beside it.
+its label beside it. A supplied SHA-256 accompanies the file in the wake
+and in `agents_read`. Paths refer to the host that reported them. Verify
+the bytes of an independently authorized copy against the reported hash.
+A report grants no access to a file. If the references would crowd out the
+report, a short read gives whole hashes by artifact position. Increase
+`maxChars` for more detail.
 `agents_status` is an Apex's work in one read (`AgentsStatus`, `Agents.status`,
 `conversations/agent-status.ts`), so it paces itself on numbers, not on a
 list it reads row by row: its Fins counted as every surface counts them
@@ -1607,7 +1612,7 @@ goes (`ThreadStore.releaseEdge`), so it's a Thread of its own in every device's 
 child, `childThread`, and the Apex's row its Fin), its Apex hears it left (`releasedNote`) and its turns no longer
 reach it; the router doesn't offer it as Part of that Apex again, and the toast's Undo moves it back.
 `test-apexes.ts` holds the rules, and `prove-apex-adopt.ts` all of it on a real host in a scratch home, OpenCode answered by the scripted model.
-Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (`<user root>/rule-layers.json`),
+Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (the current [rule file](agent-abilities.md#5-rules-and-memory-follow-the-account)),
 the Apex's own and its Fins' (a Fin reads its Apex's Fin rules each turn, never the Apex's own); the person's rules
 for every Fin, every Thread that starts Fins and every Apex stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,
 merged in `Agents.ruleLines`), said whole once and again only when it changes, within `RULES_BUDGET_CHARS`, the most
@@ -2684,6 +2689,58 @@ numbers them (`ColdJournal.turnOpeners`); what it left is named as a `turns`
 range that reaches it. It gives way to the host every 64 turns and between
 Sessions. On 420 turns (4.6M characters) the newest took 45 ms, the loop held
 15 ms at most, nothing read in (`test-history-search-cold.ts`).
+
+A conversation chip or a Fin's `context` may travel to another computer.
+Each names the reference to pass as `thread` to `thread_history`. Use
+`turns` to see the Sessions available there and `export` to request a bundle
+there. The preparing host's absolute bundle path stays out of the item.
+The composer resolves a draft against the catalog again when it sends.
+An old prefetch cannot attach a record that disappeared or resolve a
+prefix that has become ambiguous.
+
+At read time `thread_history` checks the exact reference against the catalog
+past the rail's limit and the conversations' current and earlier bindings.
+A provider's distinct store identity takes precedence over a bare native ID.
+Conflicting Sessions, a missing tab and a record replaced at the same path
+do not select another history. A resume path alone grants no history.
+
+A live tool input or output may end in a marker naming an attachment.
+`thread_history` pages just the retained preview, labels it partial and
+points to the surrounding turn. A marker and a filename cannot prove
+ownership of the original bytes. A shortened native page can still be
+expanded by the catalog when the record, entry and output head agree.
+
+A transcript note gives the Session's position among the Thread's tabs
+when known. The preparing host checks its own store even when it reuses
+the same transcript file. It reports its record of the owner, whether it
+has a worktree registered for the Thread, and up to three completed
+handoffs that included that Session, in generation order. A host may have
+seen only part of the moves. Those facts neither place an individual turn
+nor establish that a checkout, a retained artifact or scratch still exists.
+The latest working directory is omitted from the handoff transcript header.
+
+For newer requests, `thread_history read` can also show the dispatch host.
+At the driver’s send gate the journal records the executing host’s kind
+and system alongside the delivery attempt’s Session and owner generation.
+Submission proves only that the host reached that gate. Acceptance is a
+separate receipt. Neither identifies the producer of a file. A fresh attempt
+gets its own evidence. Steers share the opening turn’s heading.
+
+A read joins a unique prompt to its retained block and request in that
+Session, including blocks merged into a native checkpoint. Inherited turns,
+older journals and arrivals carrying native records alone have unknown
+dispatch. Explicitly reading one accepted device turn can match this
+signed-in device using a Session-scoped digest. For a different device
+the host checks only matching file grants through the project history
+permission reader, under the caller’s Thread or Apex. It drops the hint
+if pairing, account, trust or caller ownership changes during the check.
+The hint identifies a possible place to investigate. It grants no file
+access. The lookup never lists, contacts or wakes devices. Default reads,
+ranges, searches and turns without a verifiable reference skip the check.
+
+The optional journal field `nativeDelivery.origin` needs no protocol version
+change. Older readers can discard it and new readers tolerate its absence.
+The move protocol still carries no dispatch history with native records.
 
 Mako never writes a session a harness didn't. A conversation goes on in
 another harness as a new real session of that harness, whose first turn
