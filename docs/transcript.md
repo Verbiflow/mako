@@ -68,6 +68,13 @@ The desk, the web client, the phone and a shared page all draw the entries
 the host builds there, so none of them parses a harness's raw records.
 `scripts/test-internal-envelopes.ts` covers it.
 
+For a live answer, the conversation owner resolves file names in batches through
+`mako:resolve-file-references`. The conversation ID is inside the first argument.
+The owner uses its journal, including the answer time for a finished turn, and
+opens files through the existing `mako:read-live-file` access checks. A match
+says where a file is. It grants no access to its contents. A missing conversation
+cannot resolve an absolute path against the viewer's disk. Saved records stay local.
+
 An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
 turns inline code into one when the whole span reads as a path with a known
 extension, alongside the providers' own citation forms. Most of those names
