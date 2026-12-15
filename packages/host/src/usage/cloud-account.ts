@@ -2259,8 +2259,8 @@ export class CloudAccounts {
     const stale = this.#pool
     this.#pool = undefined
     void stale?.destroy().catch(() => undefined)
-    this.#accountLink?.wake()
-    this.#runtimeLink?.wake()
+    this.#accountLink?.wake("network")
+    this.#runtimeLink?.wake("network")
     for (const session of this.#sessions) session.wake()
   }
 

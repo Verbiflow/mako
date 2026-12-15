@@ -376,6 +376,11 @@ Asleep and off are the account's word: a device's runtime link says why it goes 
 `quit` or `sign-out`), the account keeps it, and `device-quiet` and `/v1/devices` carry it. Quiet without a word (a
 crash, a pulled cable, a lost network) reads as off.
 
+A wake checks both the account link and the device runtime link, even when the last reply was recent. A network
+change can strand both sockets without closing either. Each open link gets one ping and the same 1.5 seconds to
+answer as a machine wake. Repeated wakes and watched sends share that check without extending the deadline.
+Only an unanswered link reconnects. An ordinary request to reach the account still trusts a recent frame.
+
 When an owner sends an update to a gateway watcher, three seconds of silence on its runtime link trigger one
 ping. Any incoming frame settles that check immediately. A later send starts its own check, even if the previous
 deadline hasn't passed.

@@ -72,7 +72,7 @@ const BACKOFF_MS = [250, 1_000, 2_000, 5_000, 10_000, 30_000] as const
 const QUIET_HOLD_MS = 30_000
 const OFFLINE_AFTER_MS = 15_000
 
-type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout }
+type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
 
 /**
  * A wake's probe of its connection (`reconnect`): who waits to hear how the link came back, and the connection opened
@@ -142,7 +142,7 @@ export class CloudLink {
     // Connecting uses the existing backoff; opening this successor calls us again.
     if (!open?.opened) return
     if (open.socket.readyState !== WebSocket.OPEN) return this.#closed(open, 1006, "unanswered")
-    if (!open.waiting) {
+    if (!open.waiting && !open.probe) {
       // Only a frame after this ping counts, even if both arrived in the same millisecond.
       const received = open.received
       const deadline = this.#afterIO(WAITING_ANSWER_MS, () => {
@@ -172,11 +172,17 @@ export class CloudLink {
     this.#reached(false)
   }
 
-  /** After sleep or a network change: reconnect now, rather than at the next backoff step. */
-  wake(): void {
+  /** A reach can trust a recent frame. After a network change even that frame may predate a silent loss. */
+  wake(reason: "reach" | "network" = "reach"): void {
     if (!this.#running) return
     const open = this.#open
-    if (open?.opened && Date.now() - open.lastHeard < WOKEN_QUIET_MS) return
+    if (open?.opened && open.socket.readyState === WebSocket.OPEN) {
+      if (reason === "network") {
+        this.#clearProbe(open, "watched")
+        return this.#probe(open, RESUME_PROBE_MS)
+      }
+      if (open.probe || Date.now() - open.lastHeard < WOKEN_QUIET_MS) return
+    }
     this.#attempt = 0
     this.#reconnect(0)
   }
@@ -287,7 +293,7 @@ export class CloudLink {
    */
   probeIfSilent(silentMs: number, answerMs: number): void {
     const open = this.#open
-    if (!this.#running || !open?.opened || open.watched || open.socket.readyState !== WebSocket.OPEN) return
+    if (!this.#running || !open?.opened || open.watched || open.probe || open.socket.readyState !== WebSocket.OPEN) return
     const silent = Date.now() - open.lastHeard
     if (silent < silentMs) {
       open.watched = this.#after(silentMs - silent, () => {
@@ -296,15 +302,22 @@ export class CloudLink {
       })
       return
     }
+    this.#probe(open, answerMs, silentMs)
+  }
+
+  /** A wake and any watched sends share one ping and the original deadline. */
+  #probe(open: Open, answerMs: number, silentMs?: number): void {
+    if (open.probe || this.#waking) return
     const asked = Date.now()
     const deadline = this.#afterIO(answerMs, () => {
-      if (open !== this.#open || open.watched !== deadline) return
-      this.#options.log?.(`cloud ${this.#options.name}: silent while sending what's watched, and unanswered; replacing it`, { silentMs, answerMs, elapsedMs: Date.now() - asked })
+      if (open !== this.#open || open.probe !== deadline) return
+      const reason = silentMs === undefined ? "unanswered after a wake" : "silent while sending what's watched, and unanswered"
+      this.#options.log?.(`cloud ${this.#options.name}: ${reason}; replacing it`, { answerMs, elapsedMs: Date.now() - asked, ...silentMs !== undefined && { silentMs } })
       this.#attempt = 0
       this.#reconnect(0)
     })
-    open.watched = deadline
-    open.socket.send(PING)
+    open.probe = deadline
+    try { open.socket.send(PING) } catch { this.#closed(open, 1006, "unanswered") }
   }
 
   /**
@@ -360,6 +373,7 @@ export class CloudLink {
       open.received += 1
       // A send after this frame needs its own check, even in the same millisecond.
       this.#clearProbe(open, "watched")
+      this.#clearProbe(open, "probe")
       const waking = this.#waking
       if (waking?.open !== open) return
       this.#waking = undefined
@@ -399,6 +413,7 @@ export class CloudLink {
     this.#waking = undefined
     this.#clearProbe(open, "waiting")
     this.#clearProbe(open, "watched")
+    this.#clearProbe(open, "probe")
     this.#clearWaiting()
     this.#open = undefined
     open.detach?.close()
@@ -445,7 +460,7 @@ export class CloudLink {
       // Recover a missed wait notification; an existing fast probe keeps its own cadence and deadline.
       if (this.#options.waiting?.()) {
         if (!this.#waitingTimer) this.checkWaiting()
-      } else if (!this.#waking) {
+      } else if (!this.#waking && !open.probe) {
         if (Date.now() - open.lastHeard > SILENT_MS) {
           this.#options.log?.(`cloud ${this.#options.name}: nothing heard for a minute; reconnecting`)
           this.#closed(open, 1006, "unanswered")
@@ -466,7 +481,7 @@ export class CloudLink {
     }
   }
 
-  #clearProbe(open: Open, kind: "waiting" | "watched"): void {
+  #clearProbe(open: Open, kind: "waiting" | "watched" | "probe"): void {
     const timer = open[kind]
     if (!timer) return
     clearTimeout(timer)
@@ -509,6 +524,7 @@ export class CloudLink {
     if (open) {
       this.#clearProbe(open, "waiting")
       this.#clearProbe(open, "watched")
+      this.#clearProbe(open, "probe")
     }
     // Dropped under a wake's probe (a reach replaced it first): the wake hears of the connection after it.
     const waking = this.#waking
