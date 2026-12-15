@@ -410,7 +410,9 @@ indexes in hidden `.recovered-<account>-*` folders beside the account, outside t
 
 [Codex 0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/rollout/src/session_index.rs)
 appends names under a persistent lock. The index and its lock each have a hard link in the managed home, so these
-homes must share a volume. A legacy index contributes newer names once. Deleting a thread in either home can
+homes must share a volume. A native Windows writer can lock even the first byte of the empty lock file.
+Mako checks for contention on that byte if SQLite cannot read its header and waits before preparing the index.
+A legacy index contributes newer names once. Deleting a thread in either home can
 replace the index and break a hard link. Each managed home records the file identity, length and digest it last
 shared with the terminal. While the link holds, Codex only appends, so an unchanged length and identity let
 Mako skip reading the index on launch.

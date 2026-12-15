@@ -157,7 +157,7 @@ export async function shareWindowsStores(
       }
       const current = await lstat(shared, { bigint: true })
       await publishFile(marker, identity(current) + (hash ?? await digest(shared)), { mode: 0o600, foreignFolder: true })
-    })
+    }, { wholeFileLock: true })
     if (!joined) {
       if (localLock?.isSymbolicLink()) await unlink(ownLock)
       else if (localLock) await preserve(ownLock)

@@ -1,6 +1,8 @@
 // The platform switch exercises the Windows account path on POSIX too. Only directory junctions
 // may reach the filesystem, even on a Windows runner where the test user can create symlinks.
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
 import streams from "node:fs"
 import fs, { appendFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
@@ -9,6 +11,7 @@ import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { mock } from "node:test"
 import { parse } from "smol-toml"
+import { FileLockBusyError, withFileLock } from "@mako/host/base/file-lock"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import { codexAccountCapability } from "@mako/host/harnesses/codex/accounts"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
@@ -23,6 +26,33 @@ const names = (dir: string) => readFile(join(dir, index), "utf8")
 const launch = (name: string) => accounts.accountEnv(name, {})
 const line = (id: string, thread_name: string, day: number) =>
   JSON.stringify({ id, thread_name, updated_at: `2026-10-0${day}T00:00:00Z` }) + "\n"
+// Windows enforces native byte-range locks on reads too. Hold the account's link in another
+// process, then try the terminal path. The child releases only when this test closes its input.
+async function nativeWriter(own: string) {
+  const holder = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+    $ErrorActionPreference = 'Stop'
+    $file = [IO.File]::Open($env:LOCK_PATH, 'Open', 'ReadWrite', 'ReadWrite')
+    try {
+      $file.Lock(0, 2147483647)
+      [Console]::WriteLine('held')
+      [Console]::ReadLine() | Out-Null
+    } finally { $file.Dispose() }
+  `], { env: { ...process.env, LOCK_PATH: join(own, index + ".lock") }, stdio: ["pipe", "pipe", "inherit"] })
+  const exited = once(holder, "exit")
+  try {
+    const ready = once(holder.stdout, "data").then(([data]) => String(data).trim())
+    assert.equal(await Promise.race([ready, exited]), "held")
+    const lock = join(home, index + ".lock")
+    await assert.rejects(withFileLock(lock, async () => assert.fail("native writer still holds the lock"),
+      { waitMs: 0, wholeFileLock: true }), FileLockBusyError)
+  } finally {
+    holder.stdin.end("release\r\n")
+    assert.deepEqual(await exited, [0, null])
+  }
+  await launch("one")
+  console.log("PASS: the native Windows writer blocks the shared lock until release")
+}
+
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!
 const symlink = fs.symlink
 let denied = 0
@@ -54,6 +84,7 @@ try {
   for (const file of [index, index + ".lock"])
     assert.equal((await stat(join(one, file), { bigint: true })).ino, (await stat(join(home, file), { bigint: true })).ino)
 
+  if (platform.value === "win32") await nativeWriter(one)
   assert.equal((await stat(join(home, index + ".lock"))).size, 0)
   await appendFile(join(one, index), line("same", "canonical", 2).trimEnd())
   await writeFile(join(two, index), line("same", "older", 1) + line("new", "adopt", 3) + line("new", "stale", 2))
