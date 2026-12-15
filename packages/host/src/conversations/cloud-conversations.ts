@@ -539,11 +539,11 @@ export class CloudConversations {
    */
   readonly #waitingChanges = new Map<string, number>()
   /** Waiting messages being taken here now, by ID: a list heard twice meanwhile takes each once. */
-  readonly #taking = new Set<string>()
+  readonly #taking = new Map<string, { relisted: boolean }>()
   /**
    * Waiting messages claimed here and not settled yet, by ID: the claim went unanswered (the network, the cloud
-   * failing), or was granted and the message didn't run. Tried again whatever the list says since, as a granted claim
-   * takes the message off it; the account grants the device that took it again, and it's admitted under the same ID.
+   * failing), or was granted and the message didn't run. Retried while its Session is here even if the message left the list, as a grant
+   * removes it. Admission always uses the same ID.
    */
   readonly #unsettled = new Map<string, WaitingMessage>()
   #takeAgain: ReturnType<typeof setTimeout> | undefined
@@ -1007,16 +1007,18 @@ export class CloudConversations {
    * the account's list, read whole when this Mac comes back and changed on its stream while it's on; what the list
    * says of the Session only spares asking for one that's plainly another's.
    */
-  #takeWaiting(): void {
+  #takeWaiting(changed?: ReadonlySet<string>): void {
     if (!this.#options.takeWaiting || !this.#options.account()?.claimWaiting || !this.#device || this.#closed) return
+    const here = (session: string) => (!changed || changed.has(session)) && this.#takesHere(session)
     for (const [session, messages] of this.#list.allWaiting()) {
-      const row = this.#list.sessions().get(session)
-      if (row?.runsOn.kind !== "device" || row.runsOn.deviceId !== this.#device) continue
-      // Continuing in the cloud: what waited goes there with it, and runs there once.
-      if (row.continued && row.continued.phase !== "failed") continue
-      for (const message of messages) this.#claimAndTake(message)
+      if (here(session)) for (const message of messages) this.#claimAndTake(message)
     }
-    for (const message of this.#unsettled.values()) this.#claimAndTake(message)
+    for (const message of this.#unsettled.values()) if (here(message.session)) this.#claimAndTake(message)
+  }
+
+  #takesHere(session: string): boolean {
+    const row = this.#list.sessions().get(session)
+    return row?.runsOn.kind === "device" && row.runsOn.deviceId === this.#device && (!row.continued || row.continued.phase === "failed")
   }
 
   /** One waiting message claimed, then run here if the account granted it (`#takeWaiting`). Once at a time. */
@@ -1024,27 +1026,39 @@ export class CloudConversations {
     const take = this.#options.takeWaiting
     const account = this.#options.account()
     if (!take || !account?.claimWaiting || this.#taking.has(message.id)) return
-    this.#taking.add(message.id)
+    const attempt = { relisted: false }
+    this.#taking.set(message.id, attempt)
+    const current = () => !this.#closed && this.#taking.get(message.id) === attempt
     const fields = { session: message.session, requestId: message.id, from: message.from }
     let granted = false
     const claim = async () => {
+      if (!current() || !this.#takesHere(message.session)) return false
       this.#unsettled.set(message.id, message)
       const claimed = await account.claimWaiting!(message.session, message.id)
+      if (!current()) return false
+      if (claimed.granted && !this.#takesHere(message.session)) throw new Error("The Session moved while its message was being claimed.")
       if (!claimed.granted) hostLog("cloud-conversations", "the account refused this Mac a message that waited for it; it doesn't run here", { ...fields, status: claimed.status, why: claimed.why })
       granted = claimed.granted
       return granted
     }
     void take(message, claim)
       .then((outcome) => {
+        if (!current()) return
         if (outcome !== "later") this.#unsettled.delete(message.id)
         if (outcome === "taken") hostLog("cloud-conversations", "a message that waited for this Mac was claimed and taken", fields)
         else if (outcome === "later") this.#takeLater()
       })
       .catch((error: Error) => {
+        if (!current()) return
         hostWarn("cloud-conversations", "a message that waited for this Mac couldn't be taken yet", { ...fields, granted, error: error.message })
         this.#takeLater()
       })
-      .finally(() => this.#taking.delete(message.id))
+      .finally(() => {
+        if (!current()) return
+        this.#taking.delete(message.id)
+        // A re-list can race the lost answer. Consume that one wake only if this claim is still outstanding.
+        if (attempt.relisted && this.#unsettled.has(message.id) && this.#takesHere(message.session)) this.#claimAndTake(message)
+      })
   }
 
   #takeLater(): void {
@@ -2444,6 +2458,10 @@ export class CloudConversations {
         this.#session = undefined
         this.#forgetPeers()
         this.#accountId = undefined
+        this.#taking.clear()
+        this.#unsettled.clear()
+        clearTimeout(this.#takeAgain)
+        this.#takeAgain = undefined
         this.#list.clear()
         this.#reconcile()
         this.#ownerCheck.away("account")
@@ -2464,11 +2482,21 @@ export class CloudConversations {
       this.#options.readings?.listHeard(heard.seq)
       if (heard.event.type === "sessions-listed") for (const row of heard.event.sessions) if (row.changedAt) this.#options.readings?.listChanged(row.changedAt)
       const named = this.#named(heard)
+      const event = heard.event
+      const returning = event.type === "sessions-listed" ? new Set(event.sessions.filter(row => !this.#takesHere(row.session)).map(row => row.session)) : undefined
       if (this.#list.heard(heard)) {
         // Only the rows the change names are looked at again: one Session's state, while hundreds are listed.
         this.#reconcile(named)
-        this.#takeWaiting()
-        if (heard.event.type === "messages-waiting") this.#retoldWaiting(heard.event.session)
+        if (event.type === "messages-waiting") {
+          this.#takeWaiting(new Set([event.session]))
+          this.#retoldWaiting(event.session)
+        } else if (returning?.size) {
+          for (const [id, message] of this.#unsettled) {
+            const taking = this.#taking.get(id)
+            if (taking && returning.has(message.session) && this.#takesHere(message.session)) taking.relisted = true
+          }
+          this.#takeWaiting(returning)
+        }
         if (heard.event.type === "device-quiet" && heard.event.deviceId === this.#device) this.#ownerCheck.quiet(this.#heldQuiet())
       } else if (!this.#list.known) void this.#readList()
     })

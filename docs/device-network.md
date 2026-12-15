@@ -470,6 +470,13 @@ there, Use Claude Code). A Thread another device runs has the same chip (`Device
 cloud, its moves asked of the device that runs it (`CloudConversations` relays `mako:thread-move` and its check to
 that device), which takes it straight there. `test-thread-move-ui.mjs` scenes 16 and 17.
 
+A device checks for waiting messages when it receives the list, when a Session returns to it, or
+when that Session’s queue changes. A claim with a lost answer keeps its original message ID, even
+if the queue no longer lists the message. While the Session is unlisted, moving to the cloud or
+owned elsewhere, the device makes no further claims for it. If a claim is still out when the
+Session returns, that return counts once after the claim settles. Switching accounts discards
+outstanding claims. Only a grant for the current account can reach local admission.
+
 Sending to a Thread on another device and moving it are separate actions. The owner can accept a message or
 steer while a move is blocked. An offline copy hides the picker. When the account reports that a quiet
 device is back, the window reads the live Thread again without waiting for the next wake probe. A move

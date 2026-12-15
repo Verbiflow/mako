@@ -3268,6 +3268,60 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   tell?.({ seq: 8, event: { type: "messages-waiting", session, messages: [] } })
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.deepEqual([claims, ran], [[gone.id, lost.id, lost.id], [lost.id]], "asked again until answered, and run once")
+
+  // A lost answer can outlive the listing, including when the claim already removed the message.
+  const missing = message("Wait until this Session returns")
+  const queued = message("Still in the queue")
+  const turn = () => new Promise<void>((done) => setImmediate(done))
+  answer = async () => { throw new Error("Unavailable") }
+  tell?.({ seq: 9, event: { type: "messages-waiting", session, messages: [missing] } })
+  await turn()
+  tell?.({ seq: 10, event: { type: "sessions-unlisted", sessions: [session] } })
+  tell?.({ seq: 11, event: { type: "messages-waiting", session, messages: [queued] } })
+  let seq = 11
+  const unrelated = { ...row, session: randomUUID(), conversation: "elsewhere" }
+  for (let i = 0; i < 30; i++) {
+    await turn()
+    tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [unrelated] } })
+  }
+  await turn()
+  tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [{ ...row, runsOn: { kind: "cloud", threadId: row.thread }, generation: 4 }] } })
+  await turn()
+  assert.equal(claims.length, 4, "neither the queue nor an unsettled claim retries while ownership is away")
+  answer = async () => ({ granted: true })
+  tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [{ ...row, generation: 5 }] } })
+  await turn()
+  tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [unrelated] } })
+  await turn()
+  tell?.({ seq: ++seq, event: { type: "messages-waiting", session, messages: [] } })
+  await turn()
+  assert.deepEqual(claims.slice(4).sort(), [missing.id, queued.id].sort())
+  assert.deepEqual(ran.slice(1).sort(), [missing.id, queued.id].sort(), "each grant reaches admission once")
+
+  const hanging = message("Answer overtaken by a re-list")
+  const pending = Promise.withResolvers<WaitingClaim>()
+  answer = () => pending.promise
+  tell?.({ seq: ++seq, event: { type: "messages-waiting", session, messages: [hanging] } })
+  await turn()
+  tell?.({ seq: ++seq, event: { type: "sessions-unlisted", sessions: [session] } })
+  tell?.({ seq: ++seq, event: { type: "messages-waiting", session, messages: [] } })
+  tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [row] } })
+  answer = async () => ({ granted: true })
+  pending.reject(new Error("Answer lost"))
+  await turn()
+  assert.deepEqual(claims.slice(6), [hanging.id, hanging.id])
+  assert.deepEqual(ran.slice(3), [hanging.id], "the re-list still counts when the first answer settles late")
+
+  const previous = message("Previous account")
+  const old = Promise.withResolvers<WaitingClaim>()
+  answer = () => old.promise
+  tell?.({ seq: ++seq, event: { type: "messages-waiting", session, messages: [previous] } })
+  await turn()
+  tell?.("account-changed")
+  old.resolve({ granted: true })
+  await turn()
+  assert.deepEqual(claims.slice(8), [previous.id])
+  assert.ok(!ran.includes(previous.id), "a former account's grant cannot run here")
 })
 
 /** This Mac's store takes back a Thread that ran on the cloud runtime `runtime`, as a return's claim does (`CloudReturns`). */
