@@ -102,7 +102,7 @@ const listed = [
 const { groupThreadFolders, threadBelongsToWorkspace, threadFolderKey } = await import("@/lib/thread-folders")
 const { applyThreads } = await import("@/state/threads")
 const grouped = groupThreadFolders({ refs: listed, pinnedThreads: [], pinnedFolders: [], sortBy: "recent" })
-assert.deepEqual(grouped.map((folder) => [folder.key, folder.refs.map((entry) => entry.nativeId)]), [[project, ["c-1", "x-1", "x-2", "u-1", "c-2"]]],
+assert.deepEqual(grouped.map((folder) => [folder.key, folder.rows.map((entry) => entry.nativeId)]), [[project, ["c-1", "x-1", "x-2", "u-1", "c-2"]]],
   "Claude's, Codex's (one whose worktree is gone) and the project's own sessions share one project, before any head is read")
 assert.equal(threadFolderKey({ cwd: `${codexTree.path}/web`, worktrees: [codexTree] }), threadFolderKey({ cwd: `${project}/web` }),
   "a worktree's subfolder files where the project's same subfolder does")

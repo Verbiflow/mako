@@ -888,7 +888,7 @@ assert.deepEqual(
   }).map((folder) => ({
     cwd: folder.cwd,
     name: folder.name,
-    count: folder.refs.length,
+    count: folder.rows.length,
     current: folder.current,
   })),
   [{ cwd: "/Users/dev", name: "Home", count: 0, current: true }]
@@ -900,7 +900,7 @@ assert.deepEqual(
     pinnedThreads: [],
     pinnedFolders: [],
     sortBy: "recent",
-  }).map((folder) => ({ cwd: folder.cwd, count: folder.refs.length })),
+  }).map((folder) => ({ cwd: folder.cwd, count: folder.rows.length })),
   [{ cwd: "/repo", count: 2 }]
 )
 assert.deepEqual(
@@ -925,7 +925,7 @@ assert.deepEqual(
     pinnedFolders: [],
     priorities: { "/one": 5 },
     sortBy: "recent",
-  })[0]?.refs.map((ref) => ref.path),
+  })[0]?.rows.map((ref) => "path" in ref ? ref.path : ref.key),
   ["/two", "/one"],
   "urgency changes a row's mark, never its place"
 )

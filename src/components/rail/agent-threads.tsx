@@ -1,4 +1,6 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
+import { threadName } from "@mako/host/contracts/thread-names"
+import { projectRowTimes } from "@/state/thread-sessions"
 import { folderPage } from "@/lib/folder-page"
 import { nudgeProject, startProjectDrag, useProjectDrag } from "@/components/rail/project-drag"
 import { ProjectDragLayer } from "@/components/rail/project-drag-layer"
@@ -38,7 +40,8 @@ import {
   showsInRecent,
   stableThreadRanks,
   threadBelongsToWorkspace,
-  threadFolderKey,
+  projectRowKey,
+  type ProjectRow,
   unsentFolder,
   visibleThreadFolders,
   workedFolderRanks,
@@ -66,7 +69,7 @@ import { useTabs } from "@/state/tabs"
 import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { useThreadTitleLookup } from "@/state/thread-titles"
-import { useRailAcp } from "@/state/acp-state"
+import { useRailAcp, type AcpState } from "@/state/acp-state"
 import { useApexes } from "@/state/apexes"
 import { runCommand, useCommandOffered } from "@/extend/commands"
 import { ApexMark } from "@/components/ui/apex-mark"
@@ -176,10 +179,6 @@ const LIVE_TIME_MS = 60_000
 /** A hidden project with a run going or waiting on you stays until that's done, so work never vanishes from view. */
 const staysHidden = (folder: ThreadFolder, hidden: readonly string[]) => folder.cwd !== null && hidden.includes(folder.cwd) && !folder.running && !folder.needsInput
 
-/** Conversations in a folder, the one that moved last first: another device's by its listed time, this Mac's by its start. */
-function byLatestMove(left: AcpPresence, right: AcpPresence): number {
-  return (right.movedAt ?? right.createdAt) - (left.movedAt ?? left.createdAt)
-}
 /** When a row's Thread began: its first Session's start, of every Session a folded row stands for. */
 function threadStarted(row: { createdAt?: number; startedAt?: string }, folded: FoldedThread | undefined): number {
   const starts = (folded?.members ?? []).map((member) => rowStarted(member.kind === "native" ? member.ref : member.presence)).filter((at) => !Number.isNaN(at))
@@ -192,7 +191,7 @@ type OrganisedRow = { key: string; at: string; thread: string | undefined; creat
 const INITIAL_TIME = Date.now()
 const NO_FOLDERS: ThreadFolder[] = []
 const NO_REFS: ThreadRef[] = []
-const NO_LIVE: AcpPresence[] = []
+const NO_TIMES = new Map<string, number>()
 const NO_RANKS: FolderRanks = {}
 /** How long what the rail ranks on stays still, once the catalog is ready, before it's saved for the next window. */
 const SAVE_QUIET_MS = 2_000
@@ -298,7 +297,7 @@ export function AgentThreads() {
   // The order caught when the pointer entered the rail; held until it leaves,
   // so nothing can change place under a click.
   // The folders' order is caught only where folders show: one caught under a search holds the rows alone.
-  const [hold, setHold] = useState<{ ranks: RailRanks; folderRanks: FolderRanks | null } | null>(null)
+  const [hold, setHold] = useState<{ ranks: RailRanks; times: ReadonlyMap<string, number>; folderRanks: FolderRanks | null } | null>(null)
   const focus = useWorkspaceFocus()
   const listedProject = useRailAcp((state) => focus.elsewhere ? state.conversations[focus.elsewhere]?.rail?.project?.folder ?? focus.cwd : undefined)
   const cwd = listedProject ?? focus.cwd
@@ -504,6 +503,18 @@ export function AgentThreads() {
     return list
   }, [byProject, shownRefs, pinned])
 
+  // Keep the parent's visible clock and its position together, even when
+  // only a Fin's report or a background journal write changed on its host.
+  const projectTimes = useRailAcp(useCallback((state: AcpState) => {
+    if (!byProject || sortBy !== "recent") return NO_TIMES
+    return projectRowTimes(state, shownRefs, shownLive, threadOf, apexThreads)
+  }, [byProject, sortBy, threadOf, apexThreads, shownRefs, shownLive]), (a, b) => {
+    if (a === b) return true
+    if (a.size !== b.size) return false
+    for (const [key, time] of a) if (time !== b.get(key)) return false
+    return true
+  })
+  const shownTimes = hold?.times ?? projectTimes
   const folderMap = useWorktrees((state) => state.folderMap)
   const grouped = useMemo(
     () =>
@@ -511,6 +522,10 @@ export function AgentThreads() {
         ? groupThreadFolders({
             refs: shownRefs,
             live: countedLive,
+            times: shownTimes,
+            rowTitle: (row) => titleOf(rowThread(row, threadOf), "path" in row ? row.path : row.threadPath)
+              ?? threadName("path" in row ? undefined : row.threadTitle, row, harnessLabel),
+            started: (row) => threadStarted(row, fold.byLead.get(projectRowKey(row))),
             currentCwd: cwd,
             listedProject,
             pinnedThreads: pinned,
@@ -522,7 +537,7 @@ export function AgentThreads() {
             folderMap,
           })
         : NO_FOLDERS,
-    [byProject, cwd, listedProject, shownRefs, countedLive, pinned, pinnedProjects, priorities, shownRanks, sortBy, threadActivity, folderMap]
+    [byProject, cwd, listedProject, shownRefs, countedLive, shownTimes, titleOf, threadOf, fold, pinned, pinnedProjects, priorities, shownRanks, sortBy, threadActivity, folderMap]
   )
   // A folder sits by when you last worked there, on any device: every Session counts, a Thread's folded ones too, so
   // agent output never moves one and every device puts them in the same order.
@@ -578,19 +593,6 @@ export function AgentThreads() {
     })
     return () => cancelAnimationFrame(frame)
   }, [reveal, revealedShown])
-  // Each folder's conversations, the one that moved last first; the ones in no folder ("") as they're listed.
-  const liveByFolder = useMemo(() => {
-    const byFolder = new Map<string, AcpPresence[]>()
-    if (!byProject) return byFolder
-    for (const presence of shownLive) {
-      const key = threadFolderKey(presence, folderMap)
-      const present = byFolder.get(key)
-      if (present) present.push(presence)
-      else byFolder.set(key, [presence])
-    }
-    for (const [key, present] of byFolder) if (key) present.sort(byLatestMove)
-    return byFolder
-  }, [byProject, shownLive, folderMap])
   const recent = useMemo(() => byProject || organised ? [] : [
     ...shownRefs.filter((ref) => showsInRecent(ref, threadActivity[ref.path])).map((ref) => ({ kind: "native" as const, key: ref.path, at: shownRanks[ref.path]?.at ?? ref.updatedAt ?? "", ref })),
     ...shownLive.map((presence) => ({ kind: "live" as const, key: presence.key, at: new Date(presence.movedAt ?? presence.createdAt).toISOString(), presence })),
@@ -626,11 +628,11 @@ export function AgentThreads() {
   const showPages = useCallback((key: string, next: number) => setPages((prev) => ({ ...prev, [key]: next })), [])
   const hiddenFold = useFoldAway(!showHidden)
   // The folders that would draw a header and nothing under it, by key: every Thread in them is pinned or folded as
-  // Done, and no conversation is in them. Kept as one string, so a mark changing elsewhere draws nothing again.
+  // Done. Kept as one string, so a mark changing elsewhere draws nothing again.
   const rowlessKeys = useThreadMarks((state) => {
     let keys = ""
     for (const folder of folders)
-      if (!liveByFolder.get(folder.key)?.length && folder.refs.every((ref) => foldedAsDone(state.byThread[rowThread(ref, threadOf) ?? ""], now))) keys += `${folder.key}\n`
+      if (folder.rows.every((ref) => foldedAsDone(state.byThread[rowThread(ref, threadOf) ?? ""], now))) keys += `${folder.key}\n`
     return keys
   })
   const handOrder = useProjectOrder((state) => state.order)
@@ -649,8 +651,8 @@ export function AgentThreads() {
   }, [folders, hiddenProjects, rowlessKeys, handOrder, unfiltered, now, revealed, sortBy])
   // The rows' order can change only when one of these does; the glide reads the page again then, and at no other draw.
   const rowOrder = useMemo(
-    () => ({ folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces }),
-    [folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, liveByFolder, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces]
+    () => ({ folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces }),
+    [folders, listed, resting, held, recent, sections, settledKeys, threadPages, showSettled, pages, collapsed, hiddenProjects, showAllPinned, showAllFolders, showHidden, apexPlaces]
   )
   useRowFlip(scroller, `${grouping}:${searchActive}`, rowOrder)
   const inboxOpen = useInboxView((state) => state.open || state.automations || state.pulls)
@@ -677,7 +679,6 @@ export function AgentThreads() {
       folder={folder}
       now={now}
       fold={fold}
-      liveAgents={liveByFolder.get(folder.cwd === null ? "" : folder.key) ?? NO_LIVE}
       collapsed={collapsed.includes(`ws:${folder.key}`)}
       unsent={unsentIn === folder.key}
       revealed={revealedOpen === folder.key}
@@ -741,7 +742,7 @@ export function AgentThreads() {
       <div className="scroll-fade-scope flex min-h-0 flex-1 flex-col">
         <div
           ref={scroller}
-          onPointerEnter={() => setHold((current) => current ?? { ranks, folderRanks: byProject ? folderRanks : null })}
+          onPointerEnter={() => setHold((current) => current ?? { ranks, times: projectTimes, folderRanks: byProject ? folderRanks : null })}
           onPointerLeave={() => setHold(null)}
           data-rail-scroller
           className="rail-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-gutter:stable]"
@@ -1276,7 +1277,6 @@ interface FolderSectionProps {
   folder: ThreadFolder
   now: number
   fold: ThreadFold
-  liveAgents: AcpPresence[]
   collapsed: boolean
   /** The Thread the person just started here and hasn't sent yet: drawn first, lit (`revealFolder`). */
   unsent?: boolean
@@ -1316,10 +1316,8 @@ function sameFolderSection(before: FolderSectionProps, after: FolderSectionProps
     was.failed === is.failed &&
     was.unread === is.unread &&
     was.active === is.active &&
-    was.refs.length === is.refs.length &&
-    was.refs.every((ref, index) => ref === is.refs[index] && before.fold.byLead.get(ref.path) === after.fold.byLead.get(ref.path)) &&
-    before.liveAgents.length === after.liveAgents.length &&
-    before.liveAgents.every((presence, index) => presence === after.liveAgents[index] && before.fold.byLead.get(presence.key) === after.fold.byLead.get(presence.key))
+    was.rows.length === is.rows.length &&
+    was.rows.every((row, index) => row === is.rows[index] && before.fold.byLead.get(projectRowKey(row)) === after.fold.byLead.get(projectRowKey(row)))
   )
 }
 
@@ -1327,7 +1325,6 @@ const FolderSection = memo(function FolderSection({
   folder,
   now,
   fold,
-  liveAgents,
   collapsed,
   unsent = false,
   revealed = false,
@@ -1355,12 +1352,15 @@ const FolderSection = memo(function FolderSection({
 
   // A Thread Done for three days leaves the rows for one "N done" line, which opens them in place.
   const threadOf = useThreadGroups((state) => state.threadOf)
-  const doneKeys = useThreadMarks((state) => folder.refs.filter((ref) => foldedAsDone(state.byThread[rowThread(ref, threadOf) ?? ""], now)).map((ref) => ref.path).join("\n"))
+  const doneKeys = useThreadMarks((state) => folder.rows.filter((ref) => foldedAsDone(state.byThread[rowThread(ref, threadOf) ?? ""], now)).map(projectRowKey).join("\n"))
   const [showDone, setShowDone] = useState(false)
   const folded = doneKeys ? new Set(doneKeys.split("\n")) : null
-  const refs = folded ? folder.refs.filter((ref) => !folded.has(ref.path)) : folder.refs
-  const doneRefs = folded && showDone ? folder.refs.filter((ref) => folded.has(ref.path)) : []
-  const { shownLive, visible, more } = folderPage(refs, liveAgents, pages)
+  const refs = folded ? folder.rows.filter((row) => !folded.has(projectRowKey(row))) : folder.rows
+  const doneRefs = folded && showDone ? folder.rows.filter((row) => folded.has(projectRowKey(row))) : []
+  const { visible, more } = folderPage(refs, pages)
+  const renderRow = (row: ProjectRow) => "path" in row
+    ? <ThreadRow key={row.path} threadRef={row} folded={fold.byLead.get(row.path)} indent />
+    : <LiveAgentRow key={row.key} presence={row} folded={fold.byLead.get(row.key)} indent now={now} />
   const project = folder.cwd === null ? null : { ...folder, cwd: folder.cwd }
   // A project with a folder moves by hand, when the list is in the order worked in; a hidden one stays under Hidden.
   const sortBy = usePrefs((prefs) => prefs.railSortBy)
@@ -1456,10 +1456,7 @@ const FolderSection = memo(function FolderSection({
               <span className="min-w-0 flex-1 truncate text-ui text-foreground/85">New thread</span>
             </div>
           ) : null}
-          {shownLive.map((presence) => <LiveAgentRow key={presence.key} presence={presence} folded={fold.byLead.get(presence.key)} indent now={now} />)}
-          {visible.map((ref) => (
-            <ThreadRow key={ref.path} threadRef={ref} folded={fold.byLead.get(ref.path)} indent />
-          ))}
+          {visible.map(renderRow)}
           {more > 0 ? (
             <button
               type="button"
@@ -1493,9 +1490,7 @@ const FolderSection = memo(function FolderSection({
             </button>
           ) : null}
           {/* The Done Threads it holds, under it, all of them: they're out of the project's paging. */}
-          {doneRefs.map((ref) => (
-            <ThreadRow key={ref.path} threadRef={ref} folded={fold.byLead.get(ref.path)} indent />
-          ))}
+          {doneRefs.map(renderRow)}
           </> : null}
         </div>
       </div>

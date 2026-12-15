@@ -1,3 +1,6 @@
+import { projectRowKey, type ProjectRow } from "@/lib/thread-folders"
+import { parentWorkedAt, threadRollup } from "@/state/fin-rollup"
+import { railDerived } from "@/state/acp-state"
 import { useEffect, useMemo, useState } from "react"
 import { everyWhileShown } from "@/lib/window-shown"
 import type { ThreadGroup } from "@mako/host/contracts/thread-groups"
@@ -347,13 +350,44 @@ export function sessionTabFacts(tab: Extract<SessionTab, { kind: "session" }>, g
   return facts
 }
 
+// Sorting can ask for every Session at once, including closed conversations.
+const promptsBySession = railDerived((state) => {
+  const times = new Map<string, number>()
+  for (const conversation of Object.values(state.conversations)) {
+    if (conversation.kind === "starting" || !conversation.sessionId || conversation.promptedAt === undefined) continue
+    times.set(conversation.sessionId, Math.max(times.get(conversation.sessionId) ?? 0, conversation.promptedAt))
+  }
+  return times
+})
+
 /** When the person last sent a Session a message, from any conversation of it this window holds, closed ones too. */
 export function sessionPromptedAt(state: AcpState, session: string): number | undefined {
-  let latest: number | undefined
-  for (const conversation of Object.values(state.conversations))
-    if (conversation.sessionId === session && conversation.kind !== "starting" && conversation.promptedAt !== undefined)
-      latest = Math.max(latest ?? 0, conversation.promptedAt)
-  return latest
+  return promptsBySession(state).get(session)
+}
+
+/** The timestamps the project list shows, including those it can hold under the pointer.
+ * A catalog row without an override keeps its existing stable file rank. */
+export function projectRowTimes(
+  state: AcpState,
+  shownRefs: readonly ThreadRef[],
+  shownLive: readonly AcpPresence[],
+  threadOf: Readonly<Record<string, string>>,
+  apexThreads: ReadonlySet<string>
+): ReadonlyMap<string, number> {
+  const times = new Map<string, number>()
+  const add = (row: ProjectRow) => {
+    const thread = rowThread(row, threadOf)
+    const live = "key" in row
+    let at = live ? row.movedAt ?? row.createdAt : undefined
+    if (thread && (apexThreads.has(thread) || threadRollup(state, thread).total)) {
+      const prompted = live ? row.promptedAt : row.sessionId ? sessionPromptedAt(state, row.sessionId) : undefined
+      at = parentWorkedAt(state, thread, prompted) ?? at
+    }
+    if (at !== undefined) times.set(projectRowKey(row), at)
+  }
+  shownRefs.forEach(add)
+  shownLive.forEach(add)
+  return times
 }
 
 /** The time, read again each minute: a Session's age moves on while it shows. */

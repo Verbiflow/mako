@@ -1,3 +1,4 @@
+import { apexWorkedAt } from "@mako/host/contracts/apex-belonging"
 import { finGroup, rollup, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { listedCounts, threadChildren, type AcpState } from "@/state/acp-state"
@@ -22,6 +23,12 @@ export function threadRollup(state: AcpState, thread: string | undefined): Rollu
   const children = threadChildren(state, thread)
   // As its host listed it (`listedCounts`): an Apex's count before this window holds its roster, its newest Session's.
   return children.length || !thread ? counted(children) : (listedCounts(state).get(thread) ?? counted(children))
+}
+
+/** The clock shown beside a parent row. A report can touch its journal without moving this time. */
+export function parentWorkedAt(state: AcpState, thread: string | undefined, promptedAt: number | undefined): number | undefined {
+  const children = threadChildren(state, thread)
+  return counted(children).working ? undefined : apexWorkedAt(promptedAt, children)
 }
 
 const askingOf = new WeakMap<readonly NativeAgent[], readonly NativeAgent[]>()
