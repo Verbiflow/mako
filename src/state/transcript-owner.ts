@@ -38,7 +38,8 @@ hostConnectionStore.subscribe(() => owners.clear())
 /** Even a return from a saved copy to the same host epoch needs fresh answers, including for already mounted rows. */
 export function transcriptOwner(liveId?: string): TranscriptOwner {
   const live = liveId ? acpConversations.get(liveId) : undefined
-  const key = JSON.stringify([live?.sessionId, live?.epoch, live?.control?.activeBindingId, live?.movedAt, live?.elsewhere, live?.accountListed, live?.copy?.at, live?.quietSince, live?.cwd])
+  // The account's movedAt follows activity, even when the same device is still serving the same open file.
+  const key = JSON.stringify([live?.sessionId, live?.epoch, live?.control?.activeBindingId, live?.elsewhere, live?.accountListed, live?.copy?.at, live?.quietSince, live?.cwd])
   const previous = owners.get(liveId ?? "")
   if (previous?.key === key) return previous.owner
   const remote = !!liveId && (!live || live.elsewhere !== undefined || !!live.copy || !!live.accountListed)
@@ -65,16 +66,32 @@ export function useTranscriptOwner(liveId?: string): TranscriptOwner {
   return useSyncExternalStore(subscribe, read, read)
 }
 
-/** A long transcript can have many different answer times. Limit one paint's lookups and discard superseded work. */
+// A page arriving while another is still resolving shares its budget, as do files and media.
+const pending: Array<() => Promise<void>> = []
+let available = 4
+
+function flush(): void {
+  const slots = Math.min(available, pending.length)
+  if (!slots) return
+  available -= slots
+  void mapLimit(pending.splice(0), slots, run => run()).finally(() => {
+    available += slots
+    flush()
+  })
+}
+
+/** Keep each answer's time distinct. Check the owner again when a queued batch actually starts. */
 export function resolveBatches<T, Source extends TranscriptFileSource>(
   groups: Iterable<{ source: Source; items: Iterable<T> }>,
   limit: number,
   send: (source: Source, items: T[], current: boolean) => Promise<void>,
 ): void {
-  const batches: { source: Source; items: T[] }[] = []
   for (const { source, items } of groups) {
     const all = [...items]
-    for (let i = 0; i < all.length; i += limit) batches.push({ source, items: all.slice(i, i + limit) })
+    for (let i = 0; i < all.length; i += limit) {
+      const batch = all.slice(i, i + limit)
+      pending.push(() => send(source, batch, !source.owner || source.owner === transcriptOwner(source.liveId)))
+    }
   }
-  void mapLimit(batches, 4, ({ source, items }) => send(source, items, !source.owner || source.owner === transcriptOwner(source.liveId)))
+  flush()
 }

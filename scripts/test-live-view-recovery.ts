@@ -290,4 +290,47 @@ const window = (id: string) => {
   assert.equal(sends.mock.callCount(), 0)
   console.log("PASS: device stream gaps check only held history and refresh a missed wait and roster once")
 }
+{
+  const { transcriptOwner, resolveBatches } = await import("../src/state/transcript-owner")
+  const snapshot = { ...conversation(8, 2), epoch: "g1.viewhost.a", elsewhere: "Studio", movedAt: 1 }
+  const liveId = snapshot.session.id
+  listLive([snapshot])
+  applyLiveSnapshot(snapshot)
+  const owner = transcriptOwner(liveId)
+  const release = Promise.withResolvers<void>()
+  const started: number[] = []
+  for (let page = 0; page < 3; page++) {
+    const groups = Array.from({ length: 12 }, (_, index) => ({
+      source: { liveId, owner, asOf: page * 12 + index },
+      items: ["file.ts", "guide.md"],
+    }))
+    resolveBatches(groups, 400, async (source, items, current) => {
+      if (!current) return
+      assert.deepEqual(items, ["file.ts", "guide.md"])
+      started.push(source.asOf)
+      await release.promise
+    })
+    await tick()
+  }
+  const overlap = started.length
+  release.resolve()
+  await tick()
+  assert.deepEqual(started.toSorted((a, b) => a - b), Array.from({ length: 36 }, (_, n) => n))
+  let changes = 0
+  for (let n = 1; n <= 8; n++) {
+    const next = { ...snapshot, movedAt: n + 1, revision: snapshot.revision + n }
+    listLive([next])
+    applyLiveSnapshot(next)
+    if (transcriptOwner(liveId) !== owner) changes++
+  }
+  assert.deepEqual({ overlap, changes }, { overlap: 4, changes: 0 }, "paging shares one limit and activity does not invalidate a viewer")
+  for (let n = 9; n <= 48; n++) {
+    applyLiveBatch({ id: liveId, epoch: snapshot.epoch, revision: snapshot.revision + n, updates: [] })
+    assert.equal(transcriptOwner(liveId), owner)
+  }
+  assert.equal(acpStore.get().conversations[liveId]?.revision, snapshot.revision + 48)
+  applyLiveSnapshot({ ...snapshot, epoch: "g2.viewhost.b", revision: 1 })
+  assert.notEqual(transcriptOwner(liveId), owner)
+  console.log("PASS: 36 historical batches across three pages share four calls at a time and changing activity keeps the open file")
+}
 process.exit(0)
