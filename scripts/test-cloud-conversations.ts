@@ -2411,7 +2411,7 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   }
   const next = { ...roster, child: { ...roster.child, session: randomUUID(), conversation: randomUUID(), nativeId: "next" } }
   const second: LiveSnapshot = {
-    ...fin, sessionId: next.child.session, session: { ...fin.session, id: next.child.conversation },
+    ...fin, requests: requests.slice(0, 48), sessionId: next.child.session, session: { ...fin.session, id: next.child.conversation },
     blocks: [{ id: "new", type: "text", text: "Second Session" }],
   }
   const calls: string[] = []
@@ -2585,6 +2585,9 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   assert.equal(acpStore.get().activeKey, next.child.conversation)
   assert.equal(childConversation(acpStore.get(), thread)?.key, next.child.conversation)
   assert.deepEqual(acpStore.get().conversations[next.child.conversation]?.blocks, second.blocks)
+  assert.deepEqual(acpStore.get().conversations[next.child.conversation]?.requests, second.requests)
+  assert.deepEqual(calls.slice(start), [`mako:live-fin ${parent}`, `mako:live-read ${next.child.conversation}`],
+    "a Fin with 384 KiB of receipts opens in one lookup and one history round trip")
   assert.ok((await router.route("mako:live-continue", [acpStore.get().activeKey, "binding", randomUUID(), "Continue"])).handled)
   assert.deepEqual(passive.slice(lookups), [true])
   t.diagnostic(`Unopened parent, cached A → B: ${calls.slice(start).map((call) => call.split(" ")[0]).join(", ")}. B alone was read and continued.`)

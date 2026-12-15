@@ -97,8 +97,8 @@ Four rules hold this together, and each has a specific failure it prevents:
   conversations goes in as one change (`admitAcpConversations`). The rows
   of a Fin roster share one lookup of the first conversation key per Thread
   (`childConversation`). The active Session still wins and each row reads
-  its conversation from the current list. A
-  transcript's rows read their own conversation through `useAcpConversation`
+  its conversation from the current list. A transcript's rows read their
+  own conversation through `useAcpConversation`
   (`keyedSubscriptions` in `store.ts`), which another conversation's batch
   doesn't wake, and find a turn's request with `requestOf`, a map made once
   for the requests as they stand; what delivery and recovery read of the requests is kept per list too
@@ -120,6 +120,13 @@ Four rules hold this together, and each has a specific failure it prevents:
   its own (`acp.openThread`), never its owner's as well; one it holds nothing
   of is read at its newest page, and a place a pane was reading further back
   is read after that page is drawn, in one read (`loadEarlierLive`).
+  A long Fin can have more receipts than fit beside its newest page.
+  `readHistoryParts` accepts snapshot frames of up to 524,288 UTF-16
+  code units. It uses the first frame’s actual length to ask for the
+  following parts. Older owners ignore the offer and older readers still
+  receive up to 262,144 code units per frame. When the host can see
+  that the next part is short, it reports the total length so the reader
+  can stop asking for parts beyond the end.
 - **Long lists are virtualized, long content uses `content-visibility`.** The
   rail isn't windowed: it draws only the rows of open folders, a few per
   folder behind "More" (`FolderSection`), and a closed folder's rows aren't
