@@ -7,13 +7,13 @@ import { mediaFacts } from "@mako/sessions/turn-media"
 import type { JsonObject, JsonValue } from "./json.js"
 import type { ContextManifest } from "./conversation-control.js"
 import type { LiveSnapshot } from "./live-conversations.js"
-import { HISTORY_PARTS_IN_FLIGHT, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot } from "./live-history.js"
+import { HISTORY_PARTS_IN_FLIGHT, LIVE_HISTORY_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot } from "./live-history.js"
 
 /**
  * How a view of a conversation's history goes to a window, whichever reader holds the view: a host's of its own
  * conversations (`LiveHistoryReader`), or a copy's, on a Mac or in a browser (`CopyHistory`). Pages of at most
  * `PAGE_ITEMS` items and about `PAGE_CHARS`, each large call as its head (`detail` reads the whole), and every read's
- * answer in bounded frames (`HistoryRecords`).
+ * answer in frames of `LIVE_HISTORY_CHUNK_CHARS` (`HistoryRecords`).
  */
 export const PAGE_CHARS = 192 * 1024
 export const PAGE_ITEMS = 80
@@ -395,7 +395,6 @@ export type HistoryValue = LiveHistorySnapshot | LiveHistoryPage | Entry | Entry
 interface HistoryRecord {
   id: string
   value: HistoryValue
-  stride: number
   reader: Generator<string>
   next: IteratorResult<string>
   offset: number
@@ -416,11 +415,10 @@ export class HistoryRecords {
   }
 
   /** A read's answer for conversation `id`, held: its first part. */
-  open(id: string, value: HistoryValue, wide = false): LiveHistoryChunk {
+  open(id: string, value: HistoryValue): LiveHistoryChunk {
     const key = crypto.randomUUID()
-    const stride = wide ? SNAPSHOT_CHUNK_CHARS : LIVE_HISTORY_CHUNK_CHARS
-    const reader = historyJsonChunks(value, stride)
-    const held: HistoryRecord = { id, value, stride, reader, next: reader.next(), offset: 0, recent: new Map(), used: Date.now() }
+    const reader = historyJsonChunks(value, LIVE_HISTORY_CHUNK_CHARS)
+    const held: HistoryRecord = { id, value, reader, next: reader.next(), offset: 0, recent: new Map(), used: Date.now() }
     this.#records.set(key, held)
     this.prune()
     return this.#part(key, held, 0)
@@ -446,7 +444,7 @@ export class HistoryRecords {
   }
 
   #part(key: string, record: HistoryRecord, offset: number): LiveHistoryChunk {
-    if (offset % record.stride !== 0)
+    if (offset % LIVE_HISTORY_CHUNK_CHARS !== 0)
       throw new Error("Invalid history read position")
     record.used = Date.now()
     const cached = record.recent.get(offset)
@@ -459,7 +457,7 @@ export class HistoryRecords {
     if (offset !== record.offset) {
       // Re-reading an older part is harmless. Rebuild its stream from the
       // pinned value with bounded memory, never from a newer journal snapshot.
-      record.reader = historyJsonChunks(record.value, record.stride)
+      record.reader = historyJsonChunks(record.value, LIVE_HISTORY_CHUNK_CHARS)
       record.next = record.reader.next()
       record.offset = 0
       while (record.offset < offset && !record.next.done) {
@@ -478,10 +476,7 @@ export class HistoryRecords {
     const data = record.next.value
     record.offset += data.length
     record.next = record.reader.next()
-    // A short next part is the last. Say so now to spare the reader calls past the end.
-    const total = record.next.done ? record.offset
-      : record.next.value.length < record.stride ? record.offset + record.next.value.length : undefined
-    const chunk: LiveHistoryChunk = { record: key, offset, data, total,
+    const chunk: LiveHistoryChunk = { record: key, offset, data, total: record.next.done ? record.offset : undefined,
       next: record.next.done ? null : record.offset, ahead: true }
     record.recent.set(offset, chunk)
     if (record.recent.size > HISTORY_PARTS_IN_FLIGHT + 2) record.recent.delete(record.recent.keys().next().value!)

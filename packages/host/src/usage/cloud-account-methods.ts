@@ -15,7 +15,7 @@ import type { TreeEvidence, TreeEvidenceAsk, TreeEdgeAnswer, TreeEdgeAsk, TreeNo
 import type { ApiRunBoundAnswer, ApiRunBoundAsk, ApiRunHanded, ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
-import type { Advertisement, Payload } from "@mako/protocol"
+import type { Advertisement, ClientSessionOverSockets, Payload } from "@mako/protocol"
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import type { MacBanners } from "../contracts/notice-route.js"
@@ -123,7 +123,7 @@ export interface CloudAccount {
    * Calls through the cloud as this Mac, to a Thread, another device's runtime or the account, for
    * `gatewayHostCalls`; throws in a build without a cloud. Signing out closes it.
    */
-  session: CloudAccounts["session"]
+  session(): ClientSessionOverSockets
   /** This Mac's device in the account, which its calls act for; undefined while signed out. */
   deviceId(): Promise<string | undefined>
   /** Why this Mac can't use the cloud now: signed out, or an account without it; undefined when it can. */
@@ -783,7 +783,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       const { state } = await cloud.ready()
       return state.status === "signed-in" ? state.device.name : undefined
     },
-    session: (changed) => cloud.session(changed),
+    session: () => cloud.session(),
     sourceProjectControl: (input) => cloud.sourceProjectControl(input),
     deviceId: () => cloud.deviceId(),
     cloudBlocked: () => cloud.signInsBlocked(),

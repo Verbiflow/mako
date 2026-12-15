@@ -266,7 +266,7 @@ export class LiveHistoryReader {
       }
       if (value === undefined) throw new Error("That retained history item is unavailable.")
     }
-    return this.records.open(id, value, input.kind === "snapshot" && input.wide)
+    return this.records.open(id, value)
   }
 
   /**

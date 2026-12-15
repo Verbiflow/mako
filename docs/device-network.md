@@ -376,21 +376,6 @@ Asleep and off are the account's word: a device's runtime link says why it goes 
 `quit` or `sign-out`), the account keeps it, and `device-quiet` and `/v1/devices` carry it. Quiet without a word (a
 crash, a pulled cable, a lost network) reads as off.
 
-A wake checks both the account link and the device runtime link, even when the last reply was recent. A network
-change can strand both sockets without closing either. Each open link gets one ping and the same 1.5 seconds to
-answer as a machine wake. Repeated wakes and watched sends share that check without extending the deadline.
-Only an unanswered link reconnects. An ordinary request to reach the account still trusts a recent frame.
-
-When an owner sends an update to a gateway watcher, three seconds of silence on its runtime link trigger one
-ping. Any incoming frame settles that check immediately. A later send starts its own check, even if the previous
-deadline hasn't passed.
-
-The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. A watched update
-and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
-A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
-an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
-probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.
-
 A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from
 the app's version: an older device's answer has none, and it reads "needs Mako's update".
 
@@ -478,13 +463,6 @@ desk: an open Thread's chip lists every other device of the account that runs Th
 there, Use Claude Code). A Thread another device runs has the same chip (`DeviceRunPlace`): this Mac, the other devices and the
 cloud, its moves asked of the device that runs it (`CloudConversations` relays `mako:thread-move` and its check to
 that device), which takes it straight there. `test-thread-move-ui.mjs` scenes 16 and 17.
-
-A device checks for waiting messages when it receives the list, when a Session returns to it, or
-when that Session’s queue changes. A claim with a lost answer keeps its original message ID, even
-if the queue no longer lists the message. While the Session is unlisted, moving to the cloud or
-owned elsewhere, the device makes no further claims for it. If a claim is still out when the
-Session returns, that return counts once after the claim settles. Switching accounts discards
-outstanding claims. Only a grant for the current account can reach local admission.
 
 Sending to a Thread on another device and moving it are separate actions. The owner can accept a message or
 steer while a move is blocked. An offline copy hides the picker. When the account reports that a quiet

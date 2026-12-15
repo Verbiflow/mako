@@ -6,7 +6,7 @@ import { setImmediate as tick } from "node:timers/promises"
 import { toast } from "sonner"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 import { isHostReadTimeout } from "../src/lib/quiet-retry"
-import { HostCallTimeoutError, interruptionWords, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
 const { installMockBridge } = await import("../src/dev/mock-bridge")
@@ -16,7 +16,7 @@ const { acpStore } = await import("../src/state/acp-state")
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
-const { applyLiveSnapshot, applyLiveBatch, hydrateLive, retryLiveRead, listLive, unlistLive, hydrateLiveSummaries } = await import("../src/state/live-recovery")
+const { applyLiveSnapshot, applyLiveBatch, hydrateLive, retryLiveRead, listLive } = await import("../src/state/live-recovery")
 installMockBridge()
 const notices = mock.method(toast, "error", () => "fixture")
 const dismissed = mock.method(toast, "dismiss", () => "fixture")
@@ -70,120 +70,6 @@ try {
   retryLiveRead(target)
   assert.equal(restored.mock.callCount(), 1, "a wake and the button share one read, and recovery retires the button")
   restored.mock.restore()
-
-  // Switching back while the first open still waits shares its read. Only the visible Thread needs a
-  // replacement if that read fails, and an uninterrupted stream can prove it has already caught up.
-  const { acp } = await import("../src/state/acp")
-  for (const remote of [false, true]) {
-    const first = { ...auditSnapshot(1, providers[0]!), ...(remote && { elsewhere: "Studio" }) }
-    const second = auditSnapshot(1, providers[1]!)
-    const id = auditId(remote ? 512 : 510)
-    const other = auditId(remote ? 513 : 511)
-    first.session.id = id
-    second.session.id = other
-    applyLiveSnapshot(first)
-    applyLiveSnapshot(second)
-    const original = acpStore.get().conversations[id]!.blocks
-    const opening = Promise.withResolvers<typeof first>()
-    const away = Promise.withResolvers<typeof second>()
-    let reads = 0
-    const requests = mock.method(getMako(), "liveSnapshot", async (key: string) => {
-      if (key === other) return away.promise
-      assert.equal(key, id)
-      if (++reads === 1) return opening.promise
-      return { ...first, revision: 2 }
-    })
-    acp.activate(id)
-    for (let i = 0; i < 32; i++) {
-      acp.activate(other)
-      acp.activate(id)
-    }
-    assert.equal(requests.mock.callCount(), 2, "repeated switches share both outstanding reads")
-    assert.equal(acpStore.get().conversations[id]?.blocks, original)
-    away.reject(slow)
-    opening.reject(remote ? new RuntimeDisconnectedError(false, id) : slow)
-    await tick()
-    assert.equal(requests.mock.callCount(), 3, "only the Thread reopened on screen replaces its failed read")
-    assert.equal(acpStore.get().conversations[id]?.revision, 2)
-    retryLiveRead(id)
-    assert.equal(reads, 2, "a successful replacement retires the retry")
-    requests.mock.restore()
-
-    const failure = mock.method(getMako(), "liveSnapshot", async () => { throw slow })
-    acp.activate(other, false)
-    acp.activate(id)
-    acp.activate(other, false)
-    acp.activate(id)
-    await tick()
-    assert.equal(failure.mock.callCount(), 2, "a persistent outage stops after the replacement")
-    retryLiveRead(id)
-    await tick()
-    assert.equal(failure.mock.callCount(), 3, "the person can retry the persistent failure")
-    applyLiveBatch({ id, revision: 3, updates: [{ kind: "text", text: "next" }] })
-    retryLiveRead(id)
-    assert.equal(failure.mock.callCount(), 3, "the next contiguous update made the cached transcript current")
-    failure.mock.restore()
-
-    const current = mock.method(getMako(), "liveSnapshot", async () => ({ ...first, revision: 4 }))
-    acp.activate(id)
-    acp.activate(other, false)
-    acp.activate(id)
-    await tick()
-    assert.equal(current.mock.callCount(), 1, "a successful read also answers the return")
-    current.mock.restore()
-    acp.deactivate()
-  }
-
-  // A move can withdraw the row and list the same conversation ID on a new device before the old read fails.
-  for (const visible of [true, false]) {
-    const id = auditId(visible ? 516 : 517)
-    const first = { ...auditSnapshot(1, providers[0]!), epoch: "first", elsewhere: "First" }
-    first.session.id = id
-    const second = { ...first, epoch: "second", elsewhere: "Second", revision: 2 }
-    const old = Promise.withResolvers<typeof first>()
-    const requests = mock.method(getMako(), "liveSnapshot", async () => second)
-    requests.mock.mockImplementationOnce(() => old.promise)
-    listLive([first])
-    acp.activate(id)
-    const retired = hydrateLive(id)
-    unlistLive([id])
-    listLive([second])
-    acp.activate(id)
-    if (!visible) acp.deactivate()
-    old.reject(new Error("The previous owner no longer holds this conversation"))
-    assert.equal(await retired, false, "a caller of the retired read cannot act on a new owner's answer")
-    await tick()
-    assert.equal(requests.mock.callCount(), visible ? 2 : 1, "only an open re-listed Session needs a new snapshot")
-    assert.equal(acpStore.get().conversations[id]?.hydrated, visible)
-    requests.mock.restore()
-    acp.deactivate()
-  }
-
-  // The device came back while its copy was still being checked. The old connection's refusal
-  // reaches Electron after the account lists the live owner again, or our host reconnects without
-  // the remote conversation in its boot list.
-  for (const listed of [true, false]) {
-    const id = auditId(listed ? 514 : 515)
-    const owner = { ...auditSnapshot(1, providers[0]!), epoch: "device", elsewhere: "Studio" }
-    owner.session.id = id
-    applyLiveSnapshot({ ...owner, revision: 10_000, epoch: "copy-10000", copy: { at: 10_000 } })
-    const offline = Promise.withResolvers<typeof owner>()
-    const requests = mock.method(getMako(), "liveSnapshot", async () => owner)
-    requests.mock.mockImplementationOnce(() => offline.promise)
-    acp.activate(id)
-    if (listed) listLive([owner])
-    else hydrateLiveSummaries([], true)
-    const reconnect = hydrateLive(id)
-    offline.reject(new Error(interruptionWords({ interruption: "device", unconfirmed: false })))
-    assert.ok(await reconnect, "a remote conversation survives reconnect even outside the local boot list")
-    retryLiveRead(id)
-    assert.equal(requests.mock.callCount(), 2, "reconnect replaces the failed copy read exactly once")
-    const current = acpStore.get().conversations[id]
-    assert.ok(current?.hydrated && !current.copy)
-    assert.equal(current.revision, owner.revision, "the live owner's revision supersedes the copy's timestamp")
-    requests.mock.restore()
-    acp.deactivate()
-  }
 
   const { store, actions } = await import("../src/state/session")
   const status = await getMako().gitStatus()
@@ -242,6 +128,7 @@ try {
   info.mock.restore()
   pull.mock.restore()
   // Different surfaces, repeated presses and a refresh all see the same outstanding Stop.
+  const { acp } = await import("../src/state/acp")
   const { checkStop, retryStop } = await import("../src/state/live-stop")
   const { activeLiveAcp } = await import("../src/state/acp-state")
   const { CLOUD_CALL_UNCONFIRMED_MESSAGE } = await import("@mako/host/contracts/host-connection")

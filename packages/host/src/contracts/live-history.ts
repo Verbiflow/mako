@@ -17,7 +17,7 @@ export const LiveHistoryAddressSchema = z.lazy(() => z.discriminatedUnion("kind"
 export type LiveHistoryAddress = z.infer<typeof LiveHistoryAddressSchema>
 
 export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("snapshot"), wide: z.literal(true).optional(), from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
+  z.object({ kind: z.literal("snapshot"), from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
     ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional() }),
   z.object({ kind: z.literal("earlier"), token: z.string().uuid(), before: LiveHistoryCursorSchema }),
   z.object({ kind: z.literal("range"), token: z.string().uuid(), from: LiveHistoryCursorSchema, to: LiveHistoryCursorSchema }),
@@ -57,7 +57,7 @@ export interface LiveHistoryPage {
 export const LiveHistoryChunkSchema = z.lazy(() => z.object({
   record: z.string(),
   offset: z.number().int().nonnegative(),
-  /** Known when the final part has been made, sometimes one part before it is sent. */
+  /** Known once the final part is reached; no complete serialization is needed up front. */
   total: z.number().int().nonnegative().optional(),
   data: z.string(),
   next: z.number().int().nonnegative().nullable(),
@@ -68,10 +68,6 @@ export type LiveHistoryChunk = z.infer<typeof LiveHistoryChunkSchema>
 
 // A JSON-escaped frame is at most ~1.6 MiB, including pathological strings.
 export const LIVE_HISTORY_CHUNK_CHARS = 256 * 1024
-// The data is already serialized JSON. Its control characters are escaped, so quoting it for the wire
-// takes at most three UTF-8 bytes per code unit, plus a possible split surrogate at each end.
-// Keep the frame under 2 MiB and use this size only for readers that learn it from the first part.
-export const SNAPSHOT_CHUNK_CHARS = 512 * 1024
 /**
  * How many parts of one answer a window asks for at once. Asked one after another, a 3.6 MB answer was 15 round trips,
  * each a gateway's from a phone; the host makes them in order either way, keeping those it passes (`HistoryRecords`).
@@ -87,9 +83,7 @@ export function isHistoryExpired(error: Error): boolean {
 
 /** Read one paged answer on either side of the desk bridge, checking the record and offsets before decoding it. */
 export async function readHistoryParts<T>(input: LiveHistoryRead, read: (part: LiveHistoryRead) => Promise<LiveHistoryChunk>): Promise<T> {
-  // An older owner ignores wide. Follow the part size it actually served for this record.
-  let chunk = await read(input.kind === "snapshot" ? { ...input, wide: true } : input)
-  const stride = chunk.data.length
+  let chunk = await read(input)
   const record = chunk.record
   let offset = 0
   const pieces: string[] = []
@@ -98,13 +92,13 @@ export async function readHistoryParts<T>(input: LiveHistoryRead, read: (part: L
   const asked = new Map<number, Promise<LiveHistoryChunk>>()
   let ahead = 0
   const ask = () => {
-    while (asked.size < HISTORY_PARTS_IN_FLIGHT && (chunk.total === undefined || ahead < chunk.total)) {
+    while (asked.size < HISTORY_PARTS_IN_FLIGHT) {
       const at = ahead
       const part = read({ kind: "part", record, offset: at })
       // An ask past the end may fail on a host from before it answered one; only a part this read takes can fail it.
       part.catch(() => {})
       asked.set(at, part)
-      ahead += stride
+      ahead += LIVE_HISTORY_CHUNK_CHARS
     }
   }
   for (;;) {
