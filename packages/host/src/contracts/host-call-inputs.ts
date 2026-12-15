@@ -2448,6 +2448,7 @@ const inputs = {
       z.string(),
       z.boolean(),
     ]),
+  "mako:confirm-sessions": () => z.tuple([z.array(z.string())]),
   "mako:continue-readings": () => z.tuple([]),
   "mako:control-preview": () =>
     z.tuple([
@@ -4806,6 +4807,7 @@ const inputs = {
   "mako:restore-version": () => z.tuple([z.string(), z.number()]),
   "mako:reveal": () => z.tuple([z.string(), z.literal("folder").optional()]),
   "mako:reveal-plugins": () => z.tuple([]),
+  "mako:review-sessions": () => z.tuple([]),
   "mako:routing-cluster-draft": () => z.tuple([z.string()]),
   "mako:routing-clusters": () => z.tuple([]),
   "mako:routing-move": () =>
@@ -5877,6 +5879,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:computer-permissions-revoke", "control"],
   ["mako:config-proposal", "tools"],
   ["mako:config-proposal-decide", "tools"],
+  ["mako:confirm-sessions", "conversations"],
   ["mako:continue-readings", "conversations"],
   ["mako:control-preview", "control"],
   ["mako:control-preview-frame", "control"],
@@ -6202,6 +6205,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:restore-version", "attribution"],
   ["mako:reveal", "workspaces"],
   ["mako:reveal-plugins", "tools"],
+  ["mako:review-sessions", "conversations"],
   ["mako:routing-cluster-draft", "conversations"],
   ["mako:routing-clusters", "conversations"],
   ["mako:routing-move", "conversations"],

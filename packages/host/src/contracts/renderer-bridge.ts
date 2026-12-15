@@ -743,6 +743,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     checkoutRefreshLog: (folder: string) => invokeTrustedHost<string>("mako:checkout-refresh-log", folder),
     checkoutRefreshRun: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh-run", folder),
     /* How this device's Sessions stand in the account: what's there, what's catching up, and what failed. */
+    reviewSessions: () => invokeTrustedHost<import("./sync-status.js").SessionReview | null>("mako:review-sessions"),
+    confirmSessions: (choices: string[]) => invokeTrustedHost<boolean>("mako:confirm-sessions", choices),
     syncStatus: () => invokeTrustedHost<SyncStatus>("mako:sync-status"),
     syncReadings: () => invokeTrustedHost<SyncReadings>("mako:sync-readings"),
     /** Reads a Session this Mac couldn't read into its records again, now: whether it was read. */

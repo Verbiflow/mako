@@ -71,6 +71,12 @@ const nextAction = {
   "use-different-tool": "Use a different tool.",
 } satisfies Record<Exclude<ControlRecovery["next"], "stop">, string>
 
+/** Keep this ahead of user output and arbitrary error text on both transports. */
+export function effectCounts(effects: readonly ControlEffect[]): string {
+  const unknown = effects.reduce((count, effect) => count + Number(effect.outcome === "unknown"), 0)
+  return `${effects.length - unknown} completed, ${unknown} unknown`
+}
+
 /** Only typed facts and counts belong here. Messages, call arguments and even fault codes can be arbitrary text. */
 function failureNotice({ error, effects }: FailedReport): string {
   const { outcome, recovery } = error
@@ -84,14 +90,15 @@ function failureNotice({ error, effects }: FailedReport): string {
       unknown: "Dispatch unknown.",
     }[recovery.dispatch])
   }
-  const unknown = effects.reduce((count, effect) => count + Number(effect.outcome === "unknown"), 0)
-  if (effects.length) lines.push(`Cell effects: ${effects.length - unknown} completed, ${unknown} unknown.`)
+  if (effects.length) lines.push(`Cell effects: ${effectCounts(effects)}.`)
   if (recovery?.next === "stop") return lines.join(" ") + " Stop here. Do not rerun the cell."
   // Dispatch describes the failing step alone. Earlier steps can have run even without an effect recorder.
   lines.push("Do not rerun the cell.")
-  if (unknown || outcome === "unknown" || recovery?.dispatch === "unknown")
+  if (effects.some(effect => effect.outcome === "unknown") || outcome === "unknown" || recovery?.dispatch === "unknown")
     lines.push("Do not repeat uncertain actions.")
-  lines.push(nextAction[recovery?.next ?? "observe"])
+  const next = recovery?.next ?? "observe"
+  if (effects.length && next !== "observe" && next !== "screenshot") lines.push("Check the exact target.")
+  lines.push(nextAction[next])
   return lines.join(" ")
 }
 

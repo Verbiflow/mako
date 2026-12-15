@@ -23,11 +23,11 @@ export const controlCommands = new Map<string, CommandHelp>(
     },
     browsers: {
       summary:
-        "List browser IDs, connection state and saved preference. Does not connect.",
+        "List IDs, state and preference. Desks open Mako only.",
       usage: "browsers",
       flags: [],
       output:
-        "JSON browser discovery result; use the exact browser ID for connect/tabs/open. Each browser's next field names the SDK call its state allows or the user action it waits for.",
+        "JSON with next steps. For websites choose an eligible non-desk ID. Stop if none qualifies. Never switch a requested browser.",
       examples: ["mako-control browsers | jq ."],
     },
     connect: {
@@ -47,13 +47,13 @@ export const controlCommands = new Map<string, CommandHelp>(
       examples: ["mako-control tabs --browser chromium:example | jq '.pages'"],
     },
     open: {
-      summary: "Create a task-owned page, optionally navigating to a URL.",
+      summary: "Open a task page. Desks accept only their origin.",
       usage: "open --browser ID [--url URL] [--input FILE|-]",
       flags: ["browser", "url", "input"],
       output:
         "JSON receipt {target,url,title}: the exact page target plus where the tab is after opening. Save the whole receipt; --target-file and control.tab() accept it. url and title are omitted only if that lookup fails. A failed navigation adds navigation with its fault and exits nonzero; inspect the same target before retrying.",
       notes:
-        "--input accepts browser open options such as disposition, background, context and lifetime. An explicit flag overrides the same JSON option.",
+        "Use browsers first. --input accepts disposition, background, context and lifetime. Flags override JSON.",
       examples: [
         "mako-control open --browser chromium:example --url https://example.com > target.json",
       ],
@@ -295,7 +295,7 @@ export function controlCommandHelp(
       "\n"
     )
   return `mako-control — browser and computer use for one persistent task
-Use direct APIs, local commands and file tools here. Use Mako tools for the project app and worktree.
+Prefer direct APIs, CLI and file tools here. Use Mako tools for the app and worktree.
 Other device or online status → printf '%s' 'return await control.devices()' | mako-control exec --source-file -
 See api --topic devices for d.run, d.pull, d.push and approvals.
 Browser → browsers → follow next for the exact ID → open or claim → observe → act → expect

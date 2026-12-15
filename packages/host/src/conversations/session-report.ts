@@ -1,3 +1,4 @@
+import type { SessionPublication } from "../threads/index.js"
 import type { RemoteAppHint } from "../contracts/remote-app.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { LISTED_ASK_OPTIONS, LISTED_LINEAGE, LISTED_PER_FRAME, LISTED_PER_OWNER, ReportedSessionSchema, rowsForLink, sameApex, sameHead, type ListedAsking, type ListedHead, type ListedMove, type ListedState, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
@@ -33,6 +34,7 @@ export type NativeRow = Pick<ThreadRef, "harness" | "nativeId" | "path" | "cwd" 
 
 /** What the report reads of this host: its conversations, their work, the sessions its harnesses keep, and its Thread store. */
 export type ReportSources = {
+  publication?: SessionPublication
   /** Every conversation this host has, loaded or not (`LiveConversations.summaries`). */
   summaries(): readonly LiveSummary[]
   /**
@@ -316,6 +318,16 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
 
   const bySession = new Map<string, ReportedSession>()
   const add = (row: ReportedSession) => {
+    const allowed = sources.publication
+    if (allowed) {
+      if (!allowed.sessions.has(row.session) || !allowed.threads.has(row.thread)) return
+      if (!allowed.conversations.has(row.conversation) && row.conversation !== nativeConversation(row.session)) return
+      if (row.nativeId && allowed.natives.get(`${row.harness}\n${row.nativeId}`) !== row.session) return
+      if (row.fins) {
+        row.fins = row.fins.filter(fin => allowed.threads.has(fin.thread))
+        if (!row.fins.length) delete row.fins
+      }
+    }
     const held = bySession.get(row.session)
     bySession.set(row.session, held ? preferred(held, row) : row)
   }
@@ -682,6 +694,9 @@ export class SessionPublisher {
   readonly #appPosition: (() => { epoch: string; revision: number }) | undefined
   readonly #appsFollowing: (() => ReadonlySet<string> | undefined) | undefined
   readonly #threadPassing: ((event: RuntimeEvent) => void) | undefined
+  readonly #publication?: () => SessionPublication
+  readonly #enrollment?: () => string | undefined
+  #listedFor?: string
   readonly #rows: () => readonly ReportedSession[] | undefined
   readonly #label: (harness: string) => string
   /** Each row as last named (`withThreadNames`), by the row as made. */
@@ -768,6 +783,8 @@ export class SessionPublisher {
      * to a conversation's watchers, throttled alike, routed by its conversation.
      */
     threadPassing?: (event: RuntimeEvent) => void
+    publication?: () => SessionPublication
+    enrollment?: () => string | undefined
     rows: () => readonly ReportedSession[] | undefined
     /**
      * The rows of these conversations alone, as `rows` would make them: a batch reworks its own conversation's row, never
@@ -811,6 +828,8 @@ export class SessionPublisher {
     this.#appPosition = options.appPosition
     this.#appsFollowing = options.appsFollowing
     this.#threadPassing = options.threadPassing
+    this.#publication = options.publication
+    this.#enrollment = options.enrollment
     this.#rows = options.rows
     this.#rowsOf = options.rowsOf
     this.#rowsOfNative = options.rowsOfNative
@@ -828,7 +847,7 @@ export class SessionPublisher {
 
   /** The Sessions the account lists of this host as last worked out, every link's version alike; undefined until then. */
   listed(): readonly ReportedSession[] | undefined {
-    return this.#listed
+    return this.#listedFor === this.#enrollment?.() ? this.#listed : undefined
   }
 
   /** No report may read a store after the host releases it, even if an early callback was already queued. */
@@ -984,6 +1003,13 @@ export class SessionPublisher {
 
   #reportOn(current: SessionLink | undefined): void {
     // A link reported on before, served again after a moment without one, already holds the rows.
+    const enrollment = this.#enrollment?.()
+    if (this.#listedFor !== enrollment) {
+      this.#listed = undefined
+      this.#listedFor = enrollment
+      this.#reporter.forget()
+      this.#dirty = true
+    }
     if (current && current.link !== this.#reportedLink) this.#dirty = true
     this.#current = current
     this.#cancelDeadline()
@@ -1036,7 +1062,15 @@ export class SessionPublisher {
       return at === undefined ? undefined : new Date(at).toISOString()
     })
     if (!reports.length) return
-    for (const report of reports) report.reportedAt = new Date(now).toISOString()
+    // Without a complete, attributable inventory an owned set would erase the previous device listing.
+    const publication = this.#publication?.()
+    for (const report of reports) {
+      if (publication?.review) {
+        delete report.owned
+        report.gone = report.gone.filter(row => publication.sessions.has(row.session))
+      }
+      report.reportedAt = new Date(now).toISOString()
+    }
     if (reports.every((report) => current.served.sessions(report))) {
       this.#reporter.sent(rows)
       this.#rowsSent?.()
@@ -1051,7 +1085,8 @@ export class SessionPublisher {
 
   /** The list as last reported, each Thread named as every device shows it (`withThreadNames`); undefined before one. */
   named(): ReportedSession[] | undefined {
-    return this.#listed && withThreadNames(this.#listed, this.#label, this.#named)
+    const listed = this.listed()
+    return listed && withThreadNames(listed, this.#label, this.#named)
   }
 
   /**
@@ -1124,6 +1159,8 @@ export class SessionPublisher {
    * 13 the live form every watcher of each reads (`forms`), the one its updates go in from now (`live-form.ts`).
    */
   watch(link: RuntimeLink, conversations: readonly string[], after?: Readonly<Record<string, number>>, forms: Readonly<Record<string, LiveForm>> = {}): void {
+    const publication = this.#publication?.()
+    if (publication) conversations = conversations.filter(id => publication.conversations.has(id))
     const before = this.#watching?.link === link ? this.#watching.forms : {}
     for (const conversation of conversations) {
       const form = forms[conversation] ?? WHOLE_LIVE_FORM

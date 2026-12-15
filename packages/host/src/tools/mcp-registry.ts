@@ -523,7 +523,7 @@ export interface McpRegistry {
  * listed borrows another checkout's listing for the harnesses a start doesn't wait for. `kept.list` is Mako's own
  * list, whose servers every harness gets.
  */
-export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string; list?: Pick<McpList, "definitions" | "missing" | "signIns"> } = {}): McpRegistry {
+export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string; list?: Pick<McpList, "definitions" | "missing" | "signIns"> & Partial<Pick<McpList, "enrollment" | "accountServers">> } = {}): McpRegistry {
   const cliListings = cliListingCache<CliListing>({ refreshAfterMs: 5 * 60_000, limit: 64, idle, ...kept.listings !== undefined && { store: mcpListingStore(kept.listings) } })
   /** Each folder's repository as last read: a kept listing's folder is asked about on every start in a new one. */
   const repositories = new Map<string, string>()
@@ -574,7 +574,8 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
 
   const identities = new Map<string, ServerIdentities>()
 
-  async function snapshot(cwd: string, how: (provider: McpProvider) => CliRead): Promise<McpRegistrySnapshot> {
+  async function snapshot(cwd: string, how: (provider: McpProvider) => CliRead, starting?: McpProvider): Promise<McpRegistrySnapshot> {
+    const enrollment = kept.list?.enrollment
     const routes = await Promise.all(
       harnesses.mcpSources.list().map(({ provider }) => resolveSource(provider, cwd, how(provider)))
     )
@@ -601,7 +602,16 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
       if ("id" in entry) known.set(entry.id, identities.get(cwd)?.get(entry.id) ?? [])
       else known.set(entry.provider, [])
     }
-    const servers = mergeMcpDefinitions([...groups.flat(), ...listed], known)
+    const definitions = [...groups.flat(), ...listed]
+    const account = kept.list?.accountServers
+    if (starting && account?.length && harnesses.mcpEditing.get(starting)?.imports &&
+        providers.some((entry) => entry.id === starting && entry.available) &&
+        routes.some((entry) => !("id" in entry) && entry.provider === starting && entry.write.kind !== "none")) {
+      // A native, project or Mako definition always reserves its name, even when disabled.
+      const reserved = new Set(definitions.map((entry) => entry.definition.name))
+      for (const entry of account) if (!reserved.has(entry.definition.name)) definitions.push(entry)
+    }
+    const servers = mergeMcpDefinitions(definitions, known)
     identities.delete(cwd)
     const oldest = identities.size >= 64 ? identities.keys().next().value : undefined
     if (oldest !== undefined) identities.delete(oldest)
@@ -624,6 +634,7 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
         server.availability = "unknown"
       })
     )
+    if (enrollment !== kept.list?.enrollment) throw new Error("The MCP account changed.")
     return {
       cwd,
       generatedAt: Date.now(),
@@ -633,7 +644,7 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
   }
 
   return {
-    discover: (cwd, starting) => snapshot(cwd, (provider) => starting !== undefined && provider !== starting ? { kind: "behind", sameRepository } : { kind: "now" }),
+    discover: (cwd, starting) => snapshot(cwd, (provider) => starting !== undefined && provider !== starting ? { kind: "behind", sameRepository } : { kind: "now" }, starting),
     discoverKept: (cwd) => snapshot(cwd, () => ({ kind: "unchanged" })),
     route,
   }

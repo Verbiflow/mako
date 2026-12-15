@@ -264,12 +264,17 @@ function named(checkout: Pick<ThreadCheckout, "path">, worktree: Pick<ThreadWork
   return relative(checkout.path, worktree.path) || basename(worktree.path)
 }
 
+async function existingPlacement(current: ThreadCheckout | undefined, cwd: string): Promise<string | undefined> {
+  if (current && (await within(current.path, cwd)))
+    return `Continue here. This Session already edits in this Thread's worktree, ${current.path}, on ${current.branch}.`
+}
+
 /** The same folder's project root and uncommitted files, for a move's request. */
 export async function moveablePlace(git: Git, worktrees: Worktrees | null, conversationId: string, cwd: string) {
   if (!worktrees) return { refused: "Worktrees need the Thread store, which didn't open." }
   const current = worktrees.threadCheckout(conversationId)
-  if (current && (await within(current.path, cwd)))
-    return { refused: `This Session already edits in this Thread's worktree, ${current.path}, on ${current.branch}.` }
+  const refused = await existingPlacement(current, cwd)
+  if (refused) return { refused }
   const linked = (await locateCheckout(cwd))?.linked
   // Another Thread's worktree (a Fin started in its Apex's) is a checkout it moves out of, taking only its own changes,
   // as a Fin started with a workspace is made from it. Only one Mako didn't make is the agent's own to keep.
@@ -446,7 +451,11 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
     async move(conversationId, wanted = {}) {
       if (wanted.branch || wanted.base) {
         if (!deps.worktrees) throw new Error("Worktrees aren't available here.")
-        await deps.worktrees.wantBranch(conversationId, cwdOf(conversationId), wanted)
+        // A Session already there needs no branch validated or remembered for a later move.
+        const cwd = cwdOf(conversationId)
+        const refused = await existingPlacement(deps.worktrees.threadCheckout(conversationId), cwd)
+        if (refused) throw new Error(refused)
+        await deps.worktrees.wantBranch(conversationId, cwd, wanted)
       }
       const asked = await deps.moves.ask(conversationId)
       const named = [wanted.branch && `on ${wanted.branch}`, wanted.base && `from ${wanted.base}`].filter(Boolean).join(" ")
@@ -636,7 +645,7 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_status",
     {
       description:
-        "Call before changing checkouts or using another worktree tool. Shows where edits land, who owns the checkout, branch, uncommitted files and, in main, who changed them. In this Thread's worktree, check afterMove, commits, distance behind base, landing and PR checks.",
+        "Call before changing checkouts or using another worktree tool. Use editsIn to identify the current checkout. Check branch, uncommitted files and, in main, who changed them. In this Thread's worktree, check afterMove, commits, distance behind base, landing and PR checks.",
       inputSchema: z.object({ ignored: z.boolean().optional().describe("true: list the main checkout's ignored paths.") }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -664,10 +673,10 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_move",
     {
       description:
-        "Call when you need a new branch or worktree instead of `git worktree add`, `git checkout -b` or a copy. With several repositories Mako makes a branch in each. Set branch for a name and base for a starting revision. Only this Thread's own edits follow, so others' changes can stay. Check worktree_status afterMove for worktree_bring. Returns a preview. This Session and the Thread's other Sessions in this checkout move together when your turn ends. It goes without asking, as your own work, except on a read-only access, where it's refused.",
+        "Call when you need a new branch instead of `git worktree add`. Check worktree_status first. Stay in this Thread's worktree. You can move out of another Thread's worktree, but not one made outside Mako. With several repositories omit base. Only this Thread's edits follow. Check afterMove for worktree_bring. This Session and the Thread's other Sessions in this checkout move together when your turn ends. It goes without asking, as your own work, except on a read-only access, where it's refused.",
       inputSchema: z.object({
         branch: z.string().min(1).max(200).optional().describe("The new branch's name; it must not exist yet."),
-        base: z.string().min(1).max(200).optional().describe("The commit, branch or tag to start it from; the checkout's own commit when left out."),
+        base: z.string().min(1).max(200).optional().describe("One repository only. Start from this commit, branch or tag. Defaults to the checkout's commit."),
       }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

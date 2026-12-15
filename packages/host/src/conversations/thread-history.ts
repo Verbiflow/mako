@@ -9,10 +9,13 @@ import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { BATCH_LIMIT, LIST_LIMIT, projectHistory, projectOf, type ProjectReads } from "./project-history.js"
 import type { ThreadCatalog, ThreadStore } from "../threads/index.js"
 import { resumed } from "./resumed-history.js"
-import { heldReferences, treeEdges, type HeldReference } from "./thread-tree.js"
+import { heldReferences, rootThread, treeEdges, type HeldReference } from "./thread-tree.js"
 import { parseThreadToken, threadReferenceId } from "@mako/sessions/thread-references"
 import { sameNativeSession } from "../contracts/thread-list.js"
 import { readMessage } from "@mako/sessions/context-wire"
+import { matchesDispatch, type DispatchCaller } from "./dispatch-origin.js"
+import { access } from "./history-pages.js"
+import type { DispatchOrigin, PromptDelivery } from "../contracts/prompt-delivery.js"
 import { fieldPreview } from "./live-assets.js"
 
 /**
@@ -73,6 +76,8 @@ const WHOLE_PROJECT = "project"
 const CallArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 type Action = (typeof ACTIONS)[number]
 
+type DispatchMatch = "peer" | "here" | undefined
+
 export interface ThreadHistoryDeps {
   project?: ProjectReads
   /** Every conversation this host keeps, loaded or not, with the Thread and Session it belongs to. */
@@ -92,6 +97,8 @@ export interface ThreadHistoryDeps {
   archived?(id: string): boolean
   /** Native sessions as the catalog reads them. */
   catalog: Pick<ThreadCatalog, "list" | "ref" | "open" | "entry"> & Partial<Pick<ThreadCatalog, "nativePath" | "page" | "referenceRows" | "thread">>
+  /** Identity checks available now to the caller, never copied from the Thread being read. */
+  dispatchCaller?(caller: string): DispatchCaller | undefined
   /** A Session's whole transcript as a file, the bundle a switch and an `@` chip hand over: a conversation's, or a native session's. */
   bundle?: {
     live(conversation: string): Promise<{ file: string } | null>
@@ -160,6 +167,7 @@ interface Part {
   record?: ThreadRef
   baseLength: number
   entries: readonly Entry[]
+  journal?: LiveSnapshot
   turns: Turn[]
   /** Its first entries are a parent Session's, which this one forked from: search counts them there. */
   inherited: number
@@ -383,6 +391,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       return thread && snapshot.base && sameRecord(snapshot.base.ref, thread.ref) ? thread : null
     } }, snapshot)
     part.harness = snapshot.session.harness
+    if (snapshot.session.id === id && (!snapshot.sessionId || snapshot.sessionId === summary.sessionId)) part.journal = snapshot
     part.baseLength = base.length
     part.entries = [...base, ...snapshot.blocks.slice(snapshot.baseCoveredBlocks ?? 0)]
     if (snapshot.session.title) part.title = snapshot.session.title
@@ -773,6 +782,25 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     return [`${read.title ?? "This Thread"}, as transcript files. Some fields may be previews:`, ...lines].join("\n")
   }
 
+  /** Check the caller's current grant for this exact historical device. No file or device is read. */
+  async function dispatchMatch(caller: string, origin: DispatchOrigin): Promise<DispatchMatch> {
+    const current = deps.dispatchCaller?.(caller)
+    if (!current) return
+    if (matchesDispatch(origin, current, current.device)) return "here"
+    const places = deps.project?.places
+    const store = deps.store()
+    if (!places || !store || places.cloud()?.cloudOrigin?.() !== current.origin) return
+    const apex = rootThread(store.edges(), current.thread)
+    const permission = await access(places, current.thread, apex, { matchesDevice: (device) => matchesDispatch(origin, current, device) })
+    if (permission.partial || permission.devices.size !== 1 || permission.account !== current.account || permission.device !== current.device) return
+    const cloud = places.cloud()
+    if (!cloud?.accountHeard?.() || cloud.accountId?.() !== current.account || cloud.cloudOrigin?.() !== current.origin) return
+    const now = deps.dispatchCaller?.(caller)
+    if (now && now.account === current.account && now.origin === current.origin && now.device === current.device &&
+      now.revision === current.revision && now.thread === current.thread && now.session === current.session && now.generation === current.generation &&
+      places.listed()?.account === current.account && store === deps.store() && rootThread(store.edges(), now.thread) === apex) return "peer"
+  }
+
   const pages = projectHistory(deps, (entry, pattern) => {
     const kind = kindOf(entry)
     const stamp = entry.at === undefined || entry.at > 8.64e15 ? "" : new Date(entry.at).toISOString() + " "
@@ -802,7 +830,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
         case "turns":
           return index(read, input)
         case "read":
-          return readTurns(read, input)
+          return readTurns(read, input, (origin) => dispatchMatch(conversationId, origin))
         case "search":
           return search(read, input)
         case "payload":
@@ -1207,6 +1235,52 @@ function renderEntry(entry: Entry, ref: string): string {
   return lines.join("\n")
 }
 
+/** A native checkpoint can cover a journal's own prompts. Only the portion merged from retained blocks counts. */
+function dispatches(part: Part): Map<number, PromptDelivery> {
+  const found = new Map<number, PromptDelivery>()
+  const journal = part.journal
+  if (!part.sessionId || !journal?.requests.some((request) => request.nativeDelivery?.origin)) return found
+  const base = journal.base
+  const covered = journal.baseCoveredBlocks ?? 0
+  const merged = base && !base.preview && covered && journal.baseLiveStart !== undefined && journal.baseLiveStart >= base.start
+    ? part.baseLength - base.entries.length + journal.baseLiveStart - base.start : part.baseLength
+  const requests = new Map<string, PromptDelivery | undefined>()
+  for (const { id, nativeDelivery } of journal.requests)
+    requests.set(id, requests.has(id) ? undefined : nativeDelivery)
+
+  const openers = new Map<string, Turn | undefined>()
+  for (const turn of part.turns) {
+    const { start, number } = turn
+    const entry = part.entries[start]
+    if (entry?.type !== "user" || !entry.requestId || entry.steeringFor || !number) continue
+    const own = start >= merged && start >= part.inherited && !openers.has(entry.requestId)
+    openers.set(entry.requestId, own ? turn : undefined)
+  }
+  // A repeated opener or a copied base without a matching retained block proves nothing.
+  for (const [index, block] of journal.blocks.entries()) {
+    if (block.type !== "user" || !block.requestId || block.steeringFor) continue
+    const turn = openers.get(block.requestId)
+    if (!turn) continue
+    const delivery = requests.get(block.requestId)
+    if (!delivery?.gated || !delivery.ownerGeneration || delivery.origin?.session !== part.sessionId) continue
+    if (delivery.evidence.kind === "prepared" || delivery.evidence.kind === "not-accepted") continue
+    if (found.has(turn.number) || (index < covered) !== (turn.start < part.baseLength)) {
+      found.delete(turn.number)
+      openers.delete(block.requestId)
+    } else found.set(turn.number, delivery)
+  }
+  return found
+}
+
+function dispatchNote(delivery: PromptDelivery | undefined, match: DispatchMatch): string {
+  if (!delivery?.origin) return "dispatch unknown"
+  const { kind, system } = delivery.origin
+  const host = kind === "slot" ? "machine slot" : kind
+  const route = match === "here" ? " · this device"
+    : match === "peer" ? " · dispatch device matched a current grant. Check control.devices(). For verified scratch, use d.scratchList then d.scratch with preview:true" : ""
+  return `dispatch on ${system} ${host} (generation ${delivery.ownerGeneration}, ${delivery.evidence.kind}) · file producer unknown${route}`
+}
+
 function turnHeading(view: View, turn: Turn): string {
   const at = turn.part.entries[turn.start]?.at
   const where = view.parts.length > 1 ? ` · session ${turn.part.session}` : ""
@@ -1215,12 +1289,22 @@ function turnHeading(view: View, turn: Turn): string {
 }
 
 /** Turns whole, a page at a time; the newest when none is named. */
-function readTurns(view: View, input: ThreadHistoryInput): string {
+async function readTurns(view: View, input: ThreadHistoryInput, resolve: (origin: DispatchOrigin) => Promise<DispatchMatch>): Promise<string> {
   const newest = view.home.turns.at(-1)
   if (!newest && input.turns === undefined) return "No turns yet."
   const asked = range(input.turns, view) ?? { part: view.home, from: newest!.number, fromEntry: 0, to: newest!.number }
   const at = prefix(view, asked.part)
   const out: string[] = []
+  const sent = dispatches(asked.part)
+  let match: DispatchMatch
+  const selected = input.turns !== undefined && asked.from === asked.to ? sent.get(asked.from) : undefined
+  if (selected?.evidence.kind === "accepted" && selected.origin?.kind === "device" && selected.origin.deviceRef) {
+    try {
+      match = await resolve(selected.origin)
+    } catch {
+      // History remains readable when the account cannot be reached.
+    }
+  }
   let chars = 0
   for (const turn of asked.part.turns) {
     if (turn.number < asked.from || turn.number > asked.to) continue
@@ -1228,10 +1312,12 @@ function readTurns(view: View, input: ThreadHistoryInput): string {
     const first = turn.number === asked.from ? asked.fromEntry : 0
     const last = turn.number === asked.to && asked.toEntry !== undefined ? Math.min(asked.toEntry, size - 1) : size - 1
     if (first >= size) throw new Error(`Turn ${at}${turn.number} has entries ${turn.number}.0–${turn.number}.${size - 1}.`)
-    out.push(turnHeading(view, turn) + (first ? ` (from entry ${turn.number}.${first})` : ""))
+    const heading = turnHeading(view, turn) + (first ? ` (from entry ${turn.number}.${first})` : "") + ` · ${dispatchNote(sent.get(turn.number), match)}`
+    out.push(heading)
+    chars += heading.length + 1
     for (let k = first; k <= last; k++) {
       const text = renderEntry(turn.part.entries[turn.start + k]!, `${at}${turn.number}.${k}`)
-      if (chars > 0 && chars + text.length > PAGE_CHARS) {
+      if (out.length > 1 && chars + text.length > PAGE_CHARS) {
         const until = asked.toEntry !== undefined ? `-${asked.to}.${asked.toEntry}` : asked.to !== turn.number ? `-${asked.to}` : ""
         out.push(`\nMore: read turns="${at}${turn.number}.${k}${until}".`)
         return out.join("\n")

@@ -1423,7 +1423,12 @@ check-in). A finished Fin's digest line
 (`finishedLine`) is its report's first paragraph past any heading, on one
 line, at most `FINISHED_CHARS`, with how many more characters the
 report holds (`agents_read` gives them), and every artifact by its ref with
-its label beside it.
+its label beside it. A supplied SHA-256 accompanies the file in the wake
+and in `agents_read`. Paths refer to the host that reported them. Verify
+the bytes of an independently authorized copy against the reported hash.
+A report grants no access to a file. If the references would crowd out the
+report, a short read gives whole hashes by artifact position. Increase
+`maxChars` for more detail.
 `agents_status` is an Apex's work in one read (`AgentsStatus`, `Agents.status`,
 `conversations/agent-status.ts`), so it paces itself on numbers, not on a
 list it reads row by row: its Fins counted as every surface counts them
@@ -2713,6 +2718,29 @@ handoffs that included that Session, in generation order. A host may have
 seen only part of the moves. Those facts neither place an individual turn
 nor establish that a checkout, a retained artifact or scratch still exists.
 The latest working directory is omitted from the handoff transcript header.
+
+For newer requests, `thread_history read` can also show the dispatch host.
+At the driver’s send gate the journal records the executing host’s kind
+and system alongside the delivery attempt’s Session and owner generation.
+Submission proves only that the host reached that gate. Acceptance is a
+separate receipt. Neither identifies the producer of a file. A fresh attempt
+gets its own evidence. Steers share the opening turn’s heading.
+
+A read joins a unique prompt to its retained block and request in that
+Session, including blocks merged into a native checkpoint. Inherited turns,
+older journals and arrivals carrying native records alone have unknown
+dispatch. Explicitly reading one accepted device turn can match this
+signed-in device using a Session-scoped digest. For a different device
+the host checks only matching file grants through the project history
+permission reader, under the caller’s Thread or Apex. It drops the hint
+if pairing, account, trust or caller ownership changes during the check.
+The hint identifies a possible place to investigate. It grants no file
+access. The lookup never lists, contacts or wakes devices. Default reads,
+ranges, searches and turns without a verifiable reference skip the check.
+
+The optional journal field `nativeDelivery.origin` needs no protocol version
+change. Older readers can discard it and new readers tolerate its absence.
+The move protocol still carries no dispatch history with native records.
 
 Mako never writes a session a harness didn't. A conversation goes on in
 another harness as a new real session of that harness, whose first turn

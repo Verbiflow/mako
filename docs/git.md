@@ -322,12 +322,26 @@ said 14 a minute, of which about 8 were checkouts that were gone, failing in
 a millisecond, and under one a minute at rest reached GitHub.
 `test-github-idle.ts` holds a minute at rest over such a world.
 
+For a numbered pull request, job or run, `pull_request_status` needs one
+repository. If the project folder leaves that choice open, it lists the folder
+names before contacting GitHub. A log that GitHub says is still in progress
+returns `state: running`. With a pull request number, its running checks name
+the `wait` to use until checks settle. A running check linked to the requested
+job or run already answers the question, so Mako skips that log request.
+Read the log with the same repository and ID once the job or run finishes.
+
 When a base uses GitHub's merge queue, the full pull request query reads the
 node ID and head commit alongside the checks. The Git sidebar and
 `pull_request_merge` send that same pair to `enqueuePullRequest` even if a
 push invalidates the cached answer while they wait. GitHub checks
 `expectedHeadOid` against the current head. If either field is missing, Mako
-stops before sending the mutation. A lost reply never triggers a second write.
+stops before sending the mutation. A queue entry in the reply confirms the
+submission. Otherwise a read can confirm it only for the same head. Issue
+events lack that head, so only merge waits use them as a fallback. After a
+confirmed refusal Mako names the blockers it can read. Check
+`pull_request_status` for a change in eligibility or use `wait` for running
+checks. A lost reply leaves the outcome uncertain. An open pull request
+alone cannot resolve it, and Mako never repeats the write.
 
 ### Rate limits
 

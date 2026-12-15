@@ -18,7 +18,13 @@ field guidance for retry keys, rules, settings and the person's choice to
 use an app for a pull request. Put conditions that the schema cannot express
 in the tool description. For example, `worktree_bring` takes at most one of
 `entries`, `stayed` and `putBack`. Starting a `wait` needs a description even
-though listing and cancelling a wait do not.
+though listing and cancelling a wait do not. All three require a `clientKey`.
+
+Use `worktree_status.editsIn` to decide whether to move. A Session already
+in this Thread's worktree gets its folder and branch before `worktree_move`
+validates a requested branch or base. A Session in another Thread's worktree
+can still move out. For a move across several repositories omit `base` so
+each starts at its own commit.
 
 `npm run test:tool-budget` measures each role and checks the UTF-8 bytes
 counted by `fitTools`, including a run with simulators, `mako-computer` and
@@ -36,7 +42,7 @@ state read-only, destructive, idempotent, and open-world behavior. Provider
 OAuth remains provider-owned. Never send secret values over IPC, logs, tests,
 or registry snapshots.
 
-Mako keeps a list of its own (`tools/mcp-list.ts`, `<userRoot>/mcp-servers.json`,
+Mako keeps a list of its own (`tools/mcp-list.ts`,
 Settings › Integrations › MCP servers › Every harness): a server added there is
 origin provider `mako` in the registry and every harness's launch gets it
 through the same projection as another harness's portable server
@@ -46,7 +52,7 @@ a conflict, projected nowhere. The list holds no secret (a server whose
 arguments or URL carry one is refused) and is read once per host, so a launch
 reads nothing more for it. A server can name secrets instead (a stdio server's
 environment variables, an HTTP server's headers); their values are typed in
-Settings, kept in `Secrets` (kind `mcp-secret`, `<server>/<name>`), and never
+Settings, kept in `Secrets` (kind `mcp-secret`, by owner, server and name), and never
 reach a harness: such a server is never projected, and every launch is handed
 it as one of Mako's servers, on the binding's endpoint (`/servers/<name>`,
 `ToolGrant.servers`, `conversationServers`) with the grant's token, once its
@@ -86,6 +92,14 @@ with when it was last edited, a removal kept as `null` for a month, at most 64
 and 16 KB. Definitions and the names of their values only: a device that lacks a
 value shows the server waiting on it. A project's server follows by its
 repository's key; one of a folder without a GitHub remote stays on its device.
+The signed-in list and its agreement live together under
+`<userRoot>/preferences/<owner>/`. The owner is the same hash of the cloud
+origin and account ID that selects desktop settings. Saved values and OAuth
+sign-ins use that owner's prefix. Signing out restores the device's own
+`<userRoot>/mcp-servers.json`. That older file has no owner, so Mako keeps it
+local and leaves its agreement and values in place. Each enrollment retires the
+previous enrollment's queued edits and background repairs.
+
 Each look compares the list here, the account's and what the two last agreed on
 (`mcp-list-account.json`): a server changed only here goes up, one changed only
 in the account comes down, and where both changed the account's stands. It runs
@@ -94,15 +108,20 @@ on the ten-minute look and five seconds after the list changes here
 runs joins it. Background repair keeps the changes that succeeded and leaves failed entries pending.
 A move checks that the whole list applied, even when it joins background repair. A missing
 change, a newer definition or a list that exceeds the account limits stops the move.
-The source follows the list before checking the account. A receiving device checks the account
-first and applies the definitions before warming a harness. Local edits need an account receipt,
-including edits discovered on the receiving device. A cloud machine reads the account
+Both devices refresh the account first, apply the definitions and check agreement before
+departure or warmup. Local edits need an account receipt on either device. A cloud machine reads the account
 directly. An unchanged list needs one account read and no write. The local list stays usable
 offline. The next check can retry missing changes without replacing successful ones.
-Its own key, not `mcp.servers`: a build before it reads that as
-harness servers to install and writes it back as it read it
-(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`). A
-cloud machine serves the account's list read-only (`McpList.followed`,
+
+A harness configuration on this device does not identify a Mako account. Automatic
+sync leaves native files and the old `mcp-account.json` alone. Settings can still
+copy a server to a harness when the person requests it. Portable definitions already
+in the account's older `mcp.servers` preference can reach an eligible desktop launch
+while the owner is signed in. The harness must be available and accept imports,
+the name must be free and the definition must require no saved values.
+See `test-mcp-list-account.ts` and `test-mcp-account.ts`.
+
+A cloud machine serves the account's list read-only (`McpList.followed`,
 `followedServers`, from `mcp.list` as its preferences route reads it), beside
 any server its own file holds, which wins a name: a server with no value reaches
 every harness's launch there as on a Mac. Values and sign-ins never come to a

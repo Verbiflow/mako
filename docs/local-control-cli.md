@@ -29,6 +29,12 @@ mako-control api --topic command
 See [Choosing a first call](local-control-api.md#choosing-a-first-call) for local
 and remote operations and how to handle approval and uncertain outcomes.
 
+On a failed `exec`, the CLI writes the JSON fault to stderr before any partial
+output on stdout. The fault describes the failed step. When earlier calls may
+have changed something, the message starts with completed and unknown counts.
+Stop on a pause or stop request. Otherwise observe the target before further
+input. Never rerun the script to recover its output.
+
 ## Earlier CLI-only migration
 
 The September 24 source now starts task-owned desktop workers independently of

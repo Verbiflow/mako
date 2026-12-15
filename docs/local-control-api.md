@@ -35,6 +35,16 @@ same device. Never replay uncertain input. A failed cell reports earlier device
 actions by operation, without their arguments. A completed call can leave a job or
 transfer running. Verify its result separately.
 
+For a historical Thread, use its records to confirm the source device and scratch
+folder. Ask if either is unknown. Never infer a path or upload an entire scratch
+folder automatically. With authorization, use `d.scratchList` to select specific
+entries and pass the same revision and selection to `d.scratch` with `preview:true`
+before pulling with `preview:false`. Check the final receipt’s verified bytes,
+skipped paths and destination files. See the devices topic for full examples.
+Scratch listings, previews and `d.transfer(id)` status reads leave no effect label.
+A copy or `d.cancelTransfer(id)` does. Cancellation can leave published files in
+place. After interruption inspect progress and preview again before continuing.
+
 Read `await control.help({topic:"devices"})` for remote operations or
 `await control.help({topic:"command"})` for local command receipts. The offline
 fixture `node packages/control-runtime/test/discovery.mjs` runs after building
@@ -57,10 +67,12 @@ documentation has left context. `js_reset` clears program bindings and shared
 documentation again. Ordinary errors, and callbacks that throw after their cell
 returned, preserve bindings; a late throw is reported at the start of the next cell.
 A timeout, cancellation or worker failure resets bindings and prints a one-line
-notice instead of the documentation. A failed cell prints one line,
-`Error code (outcome): message`, then `Before failing, this cell ran: setValue e4, navigate`
-when earlier calls in it may have changed something. Those effects stand: observe
-the exact target before deciding what to do next, never replay a program.
+notice instead of the documentation. A failed cell names the failing step and
+lists earlier actions. Long errors and cells with output start with a short
+notice so a clipped preview still shows completed and uncertain action counts.
+A refused step says nothing about earlier actions. Stop on a pause or stop
+request. Otherwise observe the exact target before further input. Never replay
+the cell, even when saving an output artifact failed.
 Calling a method this SDK lacks under its Playwright name (`fill`, `goto`,
 `waitForSelector`, `textContent`, …) names the method to use instead.
 
@@ -81,6 +93,11 @@ input never reconnects automatically or switches profiles. Existing handles keep
 their exact browser. Any call may be a host's first: one naming a browser the
 host hasn't listed yet lists the browsers itself, so an ID known from before
 connects without `control.browsers()` running first.
+
+A `desk` opens only its own Mako origin. For a website, use
+`await control.browsers()` and follow the requested web profile’s `next` step.
+If no web profile can open or connect, stop and check setup guidance.
+A suggested browser never changes the selected target.
 
 For Mako development, match the `desk` browser’s `origin` and `sourceRoot` to the
 requested checkout, connect its ID, then open a task tab there. This creates a

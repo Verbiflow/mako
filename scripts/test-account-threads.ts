@@ -1,3 +1,11 @@
+import type { ThreadRef } from "@mako/sessions"
+import type { CloudAccountState } from "@mako/host/contracts/cloud-account"
+import type { SessionReview } from "@mako/host/contracts/sync-status"
+import { withHostClient } from "@mako/host/base/host-client"
+import { hostCallSchema, type HostArguments } from "@mako/host/contracts/host-call-inputs"
+import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
+import { declareSessionReview } from "@mako/host/conversations/session-review"
+import { ThreadStore } from "@mako/host/threads/store"
 import { QuietSessions, historyProject } from "@mako/host/conversations/quiet-sessions"
 import { HistoryHeadsSchema, HistoryWriteSchema, type HistoryHeads, type HistoryWrite } from "@mako/protocol/session-history"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
@@ -5,7 +13,7 @@ import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LAST_MOVED_FILE, LastMovedStamps, SETTLE_MS } from "@mako/host/conversations/last-moved"
 import { tmpdir } from "node:os"
@@ -1837,4 +1845,274 @@ test("a look at this device's Sessions that failed waits out its backoff, and sa
   release()
   await new Promise((resolve) => setTimeout(resolve, 200))
   assert.equal(looks, 5, "stopped: no retry runs")
+})
+
+test("an account switch keeps a previous quiet inventory until the owner can be reviewed", async () => {
+  const { rows, writes, inventory, cloud } = quietFixture(2)
+  cloud.historyHeads = async () => ({ revision: 5, held: [] })
+  await inventory.update(rows, true)
+  await inventory.update([], true)
+  assert.equal(writes.length, 0)
+})
+
+test("an account switch keeps signed-out work local and protects prior inventories through restart and stale renewals", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-publication-"))
+  const open = () => new ThreadStore(join(root, "threads.sqlite"))
+  let store = open()
+  let now = NOW
+  const a = JSON.stringify(["https://example.com", "a"])
+  const b = JSON.stringify(["https://example.com", "b"])
+  let owner = a
+  let enrollment: string | undefined = "a1"
+  const summaries: LiveSummary[] = []
+  const create = (title: string, creator?: string, quiet = false) => {
+    const createdAt = quiet ? NOW - 20 * 86_400_000 : NOW
+    const facts = { conversationId: randomUUID(), createdAt, harness: "codex", bindings: [] }
+    const placed = store.registerJournal(facts, store.person(), creator)
+    const nativeId = randomUUID()
+    store.registerJournal({ ...facts, bindings: [{ provider: "codex", nativeId }] }, store.person())
+    summaries.push(summary(facts.conversationId, createdAt, { title, nativeId }))
+    return { ...placed, facts, nativeId }
+  }
+  const recent = create("first", a)
+  const old = create("older", a, true)
+  const unowned = create("offline")
+  store.registerJournal(unowned.facts, store.person(), b)
+  const publication = () => store.publication(owner)
+  const sent: SessionsReport[] = []
+  const pages: HistoryWrite[] = []
+  const history = new QuietSessions(() => ({
+    accountId: () => owner, sessionEnrollment: () => enrollment, deviceId: async () => uuid(owner === a ? 1 : 2),
+    historyHeads: async () => ({ revision: pages.length, held: [] }),
+    publishHistory: async page => ({ revision: pages.push(HistoryWriteSchema.parse(page)), held: [] }),
+  }), async () => "github.com/example/test")
+  let written: Promise<void> | undefined
+  const publisher = new SessionPublisher({
+    publication, enrollment: () => enrollment, now: () => now, schedule: () => {},
+    rows: () => ownedSessions({
+      ...host(summaries), publication: publication(), placement: id => store.journalPlacement(id),
+      executions: ids => store.executionsOf(ids), titles: ids => store.titlesOf(ids),
+    }, rows => { written = history.update(rows, publication().review) }),
+  })
+  const report = async () => {
+    now += 120_000
+    publisher.report({ link: await newLink(), served: { version: 19, sessions: frame => (sent.push(frame), true), ephemeral: () => false, live: () => true } })
+    await written
+    assert.equal(sent.at(-1)?.owned, undefined, "a partial inventory cannot withdraw older rows")
+    return sent.at(-1)?.listed.map(row => row.session)
+  }
+  const scopes: SyncScope[] = []
+  const links: string[] = []
+  const hold = Promise.withResolvers<void>()
+  let delay = false
+  const uploads = new SessionUploads({
+    rows: () => publisher.listed(), enrollment: () => enrollment, natives: () => publication().natives,
+    path: (_, nativeId) => join(root, nativeId), agents: () => new Map([[recent.thread, [{ harness: "codex", nativeId: unowned.nativeId }]]]),
+    links: async () => {
+      const active = enrollment
+      if (!active) return { state: "off", reason: "signed-out" }
+      if (delay) await hold.promise
+      const link = { id: active, base: "https://example.com", authorization: randomUUID() }
+      return { state: "on", copies: link, originals: link }
+    },
+    power: async () => ({ onBattery: false, percent: 100, lowPower: false }), scope: async scope => { scopes.push(scope) },
+    copies: async link => { if (link) links.push(link.id) }, originals: async () => {},
+    status: async () => null, backfill: async () => undefined, now: () => now,
+  })
+  try {
+    assert.deepEqual(await report(), [recent.session])
+    assert.equal(pages[0]?.withdrawn, undefined, "the first inventory has no prior revision")
+    assert.deepEqual(pages[0]?.rows.map(row => row.session), [old.session])
+    await uploads.tick()
+    assert.deepEqual(scopes[0]?.sessions.map(row => row.nativeId), [recent.nativeId])
+    assert.equal(scopes[0]?.history, undefined)
+    delay = true
+    const renewing = uploads.renew()
+    enrollment = undefined
+    publisher.report(undefined)
+    await uploads.tick()
+    store.close()
+    store = open()
+    enrollment = "b1"
+    owner = b
+    const second = create("second", b)
+    delay = false
+    await uploads.tick()
+    await uploads.renew()
+    assert.deepEqual(links, ["a1"])
+    assert.deepEqual(await report(), [second.session])
+    await uploads.tick()
+    hold.resolve()
+    await renewing
+    assert.deepEqual(links, ["a1", "b1"])
+    assert.deepEqual(scopes.at(-1)?.inventory?.keys, [`codex\n${second.nativeId}`])
+    assert.ok(pages.filter(page => page.account === b).every(page => !page.rows.length))
+    owner = a
+    enrollment = "a2"
+    assert.equal(publisher.listed(), undefined)
+    assert.deepEqual(await report(), [recent.session])
+    await uploads.tick()
+    assert.deepEqual(links, ["a1", "b1", "a2"])
+    assert.equal(publication().sessions.has(unowned.session), false)
+    assert.equal(store.publication(JSON.stringify(["https://other.example.com", "a"])).sessions.size, 0)
+    assert.deepEqual(store.journalPlacement(unowned.facts.conversationId), { session: unowned.session, thread: unowned.thread })
+    store.registerJournal({ ...second.facts, bindings: [{ provider: "codex", nativeId: recent.nativeId, path: join(root, "other") }] }, store.person())
+    assert.ok(!publication().natives.has(`codex\n${recent.nativeId}`), "a disputed native identity stays local")
+  } finally {
+    publisher.close()
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("review confirms exactly the selected local launches for one enrollment, once", () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-review-"))
+  const open = () => new ThreadStore(join(root, "threads.sqlite"))
+  let store = open()
+  const state: Extract<CloudAccountState, { status: "signed-in" }> = {
+    status: "signed-in", connection: "connected", kept: "memory",
+    account: { id: "a", name: "Example", email: "a@example.com", image: null, entitlements: [] },
+    device: { id: uuid(1), kind: "desktop", platform: "test", name: "Example", enrolledBy: "browser", appVersion: null, createdAt: "1", lastSeenAt: "1" },
+  }
+  const owner = () => JSON.stringify(["https://example.com", state.account.id])
+  const native: ThreadRef[] = []
+  const live: LiveSummary[] = []
+  const launch = (title: string, creator?: string, folder = root) => {
+    const facts = { conversationId: randomUUID(), harness: "codex", createdAt: NOW, bindings: [] }
+    const placed = store.registerJournal(facts, store.person(), creator)
+    const nativeId = randomUUID()
+    const path = join(folder, nativeId)
+    store.registerJournal({ ...facts, bindings: [{ provider: facts.harness, nativeId, path }] }, store.person())
+    const ref = { nativeId, path, harness: facts.harness, sessionId: placed.session, threadId: placed.thread, revision: "1" }
+    assert.deepEqual(store.place(ref, store.person()), placed)
+    const row = summary(facts.conversationId, NOW, { nativeId, title })
+    native.push(ref)
+    live.push(row)
+    return { ...placed, facts, ref, row }
+  }
+  let enrollment: string | undefined = "first"
+  let moved = false
+  let changed = 0
+  const desk = () => {
+    let read!: () => SessionReview | null
+    let confirm!: (choices: string[]) => boolean
+    declareSessionReview({ handle(channel, listener) {
+      if (channel === "mako:review-sessions") {
+        // SAFETY: this registered channel takes no arguments and returns the local review synchronously.
+        read = listener as typeof read
+      }
+      if (channel === "mako:confirm-sessions") confirm = choices => {
+        // SAFETY: the generated schema for this channel validates the exact argument tuple of its listener.
+        const args = hostCallSchema(channel).parse([choices]) as HostArguments<typeof channel>
+        return listener(...args) === true
+      }
+    } }, {
+      store: () => store, owner, enrollment: () => enrollment, account: () => ({ cloud: "example.com", state }),
+      summaries: () => live, hidden: () => new Set(), native: () => native, moving: () => moved, changed: () => { changed++ },
+    })
+    return { read, confirm }
+  }
+  try {
+    const a = owner()
+    const first = launch("First")
+    // The catalog can use a directory alias while the store keeps the physical path.
+    const alias = join(root, "alias")
+    const records = join(root, "records")
+    mkdirSync(records)
+    symlinkSync(records, alias, "junction")
+    const second = launch("Second", undefined, alias)
+    const owned = launch("Owned", a)
+    const mixed = launch("Multiple journals")
+    store.registerJournal({ ...mixed.facts, conversationId: randomUUID(), bindings: [{ provider: mixed.ref.harness, nativeId: mixed.ref.nativeId, path: mixed.ref.path }] }, store.person())
+    const disputed = launch("Duplicate native ID")
+    native.push({ ...disputed.ref, path: join(root, "other") })
+    const { read, confirm } = desk()
+    const candidates = read()!.sessions
+    assert.deepEqual(candidates.map(row => row.title).sort(), ["First", "Second"])
+    assert.deepEqual([...store.publication(a).sessions], [owned.session], "closing without confirming is a read")
+    const one = candidates.find(row => row.session === first.session)!.choice
+    const two = candidates.find(row => row.session === second.session)!.choice
+    assert.equal(hostCallReplay("mako:confirm-sessions"), "never")
+    assert.equal(withHostClient("gateway:web:test", read), null)
+    assert.equal(withHostClient("app", () => confirm([one]), false, undefined, { sessionProof: "fixture" }), false)
+    assert.equal(confirm([]), false)
+    assert.equal(confirm([one, one]), false)
+    assert.equal(confirm([one, ""]), false)
+    assert.equal(confirm([one, owned.session]), false)
+    unlinkSync(alias)
+    const replacement = join(root, "moved")
+    mkdirSync(replacement)
+    symlinkSync(replacement, alias, "junction")
+    assert.equal(confirm([two]), false, "a redirected alias no longer matches the stored record")
+    unlinkSync(alias)
+    symlinkSync(records, alias, "junction")
+    state.account.id = "b"
+    assert.equal(confirm([one]), false)
+    state.account.id = "a"
+    enrollment = undefined
+    assert.equal(confirm([one]), false)
+    enrollment = "second"
+    assert.equal(confirm([one]), false)
+    enrollment = "first"
+    state.connection = "offline"
+    assert.equal(read(), null)
+    assert.equal(confirm([one]), false)
+    state.connection = "connected"
+    state.account.entitlements.push("cloud")
+    assert.equal(confirm([one]), false)
+    state.account.entitlements.pop()
+    moved = true
+    assert.equal(confirm([one]), false)
+    moved = false
+    const original = first.ref.path
+    first.ref.path = join(root, "replacement")
+    assert.deepEqual(read()!.sessions.map(row => row.title), ["Second"], "a stale locator cannot transfer a native identity")
+    first.ref.path = original
+    first.ref.revision = "2"
+    assert.equal(confirm([one, two]), false, "never apply the other half")
+    first.ref.revision = "1"
+    first.row.revision++
+    assert.equal(confirm([one, two]), false)
+    assert.equal(desk().confirm([two]), false, "a restart invalidates an outstanding review")
+    assert.equal(changed, 0)
+    assert.deepEqual([...store.publication(a).sessions], [owned.session])
+    const competing = new ThreadStore(store.path)
+    try {
+      competing.registerJournal({ ...first.facts, bindings: [{ provider: "codex", nativeId: randomUUID() }] }, competing.person())
+    } finally {
+      competing.close()
+    }
+    assert.deepEqual(read()!.sessions.map(row => row.title), ["Second"])
+    assert.equal(confirm([two]), true)
+    assert.equal(confirm([two]), false, "a lost answer cannot reassign the Session")
+    assert.equal(changed, 1)
+    const race = launch("In two windows")
+    const before = read()!.sessions[0]!
+    state.account.id = "b"
+    const b = owner()
+    const other = desk()
+    const otherChoice = other.read()!.sessions.find(row => row.session === race.session)!.choice
+    assert.equal(other.confirm([otherChoice]), true)
+    state.account.id = "a"
+    assert.equal(confirm([before.choice]), false)
+    assert.equal(changed, 2)
+    store.close()
+    store = open()
+    const listed = (account: string) => ownedSessions({
+      ...host(live), publication: store.publication(account), placement: id => store.journalPlacement(id),
+      executions: ids => store.executionsOf(ids), titles: ids => store.titlesOf(ids),
+    }).map(row => row.session).sort()
+    assert.deepEqual(listed(a), [owned.session, second.session].sort())
+    assert.deepEqual(listed(b), [race.session])
+    assert.deepEqual(store.publication(b).sessions, new Set([race.session]))
+    assert.deepEqual(store.publication(a).sessions, new Set([owned.session, second.session]))
+    assert.ok(store.publication(a).review, "unresolved work still protects previous inventory")
+    state.account.id = "b"
+    assert.deepEqual(store.publication(owner()).sessions, new Set([race.session]))
+    assert.deepEqual(read()!.sessions, [])
+    assert.equal(confirm([two]), false)
+  } finally {
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  }
 })

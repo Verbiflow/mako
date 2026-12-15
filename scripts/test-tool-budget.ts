@@ -103,13 +103,18 @@ for (const role of [...AGENT_TOOL_ROLES, undefined]) {
     const tool = regular.find((each) => each.name === name)
     assert.match(JSON.stringify(tool?.inputSchema), /only when the person has chosen it/, `${name} keeps the condition for using the app`)
   }
+  const description = (name: string) => regular.find((tool) => tool.name === name)?.description ?? ""
   if (role === undefined) {
-    const merge = regular.find((tool) => tool.name === "pull_request_merge")
-    assert.match(merge?.description ?? "", /^Call only when the user asks/, "before the turn, full access cannot yet be confirmed")
+    assert.match(description("pull_request_merge"), /^Call only when the user asks/, "before the turn, full access cannot yet be confirmed")
   }
-  const history = regular.find((tool) => tool.name === "thread_history")
-  assert.match(history?.description ?? "", /search requires query/i)
-  assert.match(history?.description ?? "", /thread to project.*list.*batch.*next/i)
+  assert.match(description("thread_history"), /search requires query/i)
+  assert.match(description("thread_history"), /thread to project.*list.*batch.*next/i)
+  assert.match(description("worktree_move"), /several repositories.*omit base/i)
+  assert.match(description("agents_start"), /workspace\.base.*workspace\.branch/)
+  assert.match(description("agents_read"), /omit view.*actions.*exact Thread ID/)
+  assert.match(description("wait"), /clientKey.*list.*finished Fin.*agents_read/)
+  assert.match(description("pull_request_status"), /finished jobs.*pass repository/)
+  assert.match(description("pull_request_merge"), /queued.*nothing was queued.*uncertain/)
   const lean = listedBytes(regular)
   assert.ok(lean <= budget * LEAN_SHARE, `${label}'s lean listing is ${lean} bytes, over ${Math.round(LEAN_SHARE * 100)}% of agy's ${budget}: shorten the largest descriptions`)
   // Count UTF-8 bytes exactly as fitTools does. Optional tools also compete with the two overflow tools.

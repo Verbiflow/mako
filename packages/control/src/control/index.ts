@@ -31,6 +31,7 @@ export {
   pageElementLine,
   pageElementLines,
 } from "./projection.js"
+export { webBrowserCandidate } from "./discovery.js"
 export {
   CONTROL_HELP_TOPICS,
   controlClient,

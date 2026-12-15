@@ -278,6 +278,12 @@ export interface CloudAccount {
   landLease?(ask: LandLeaseAsk): Promise<LandLeaseAnswer | "unserved">
   /** This Mac's account, while it's signed in. */
   accountId?(): string | undefined
+  /** The signed-in device at the send gate, without waiting on a connection. */
+  currentDevice?(): { origin: string; account: string; device: string; revision: number } | undefined
+  /** Current local account facts for a synchronous confirmation. */
+  sessionAccount?(): CloudAccountView
+  /** Identifies this sign-in across token renewals, until the device leaves. */
+  sessionEnrollment?(): string | undefined
   /** The account's device trust (`CloudAccounts.deviceTrust`); null from a cloud that keeps none. */
   deviceTrust?(): Promise<DeviceTrust | null>
   /** One object for the account's device trust, and its answer (`CloudAccounts.postDeviceTrust`). */
@@ -479,6 +485,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   let status: string | undefined
   /** What the sign-ins depend on in the account: who it is and whether it has the cloud. */
   let standing: string | undefined
+  // A peer lookup must discard an answer spanning a change, even a sign-out followed by the same sign-in.
+  let deviceRevision = 0
   let described: Promise<{ name: string; platform: string; appVersion: string }> | undefined
   const { dataRoot } = environment
   secrets.adoptLegacy(cloudLegacyFiles(dataRoot))
@@ -560,6 +568,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       const changed = standing !== undefined && next !== standing
       standing = next
       if (changed) {
+        deviceRevision++
         void sync?.check()
         for (const listener of threadListeners) listener("account-changed")
         for (const listener of recipeListeners) listener()
@@ -576,7 +585,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onAccountEvent: (heard) => {
       const { event } = heard
       // Another device removed or signed out: its direct connections to this one end now, not when its token runs out.
-      if (event.type === "device-removed" && !heard.mine) direct?.revoke(event.deviceId)
+      if (event.type === "device-removed") {
+        deviceRevision++
+        if (!heard.mine) direct?.revoke(event.deviceId)
+      }
       if (isAccountListEvent(event)) {
         for (const listener of threadListeners) listener({ seq: heard.seq, event })
         return
@@ -605,6 +617,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       }
       // A grant revoked or given, a key added or a pairing's step: read again now, so a revocation is held at once.
       if (event.type === "device-trust-changed") {
+        deviceRevision++
         deviceTrust?.()?.heard(event.revision)
         return
       }
@@ -617,6 +630,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     // The stream skipped a number: what lists the account reads it whole again.
     onAccountGap: (gap) => {
+      deviceRevision++
       hostLog("cloud", "the account's stream skipped; its list is read again", gap)
       for (const listener of threadListeners) listener({ gap })
       accessChoices?.again()
@@ -627,6 +641,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       for (const listener of recipeListeners) listener()
     },
     onAccountLinked: () => {
+      deviceRevision++
       preferences?.linked()
       deviceTrust?.()?.heard()
       // Read once as the link opens; after that, on the account's word (`fins-changed`, `sign-ins-changed`, `recipes-changed`).
@@ -852,7 +867,14 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     postApexMail: (mail) => cloud.postApexMail(mail),
     holdsLandLeases: () => cloud.holdsLandLeases(),
     landLease: (ask) => cloud.landLease(ask),
+    sessionAccount: () => cloud.account(),
+    sessionEnrollment: () => cloud.signInEnrollment(),
     accountId: () => cloud.accountId(),
+    currentDevice: () => {
+      const { state } = cloud.account()
+      const origin = cloud.cloudOrigin()
+      return origin && state.status === "signed-in" ? { origin, account: state.account.id, device: state.device.id, revision: deviceRevision } : undefined
+    },
     deviceTrust: () => cloud.deviceTrust(),
     postDeviceTrust: (path, body, method) => cloud.postDeviceTrust(path, body, method),
     cloudOrigin: () => cloud.cloudOrigin(),

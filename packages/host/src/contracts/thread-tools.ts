@@ -448,10 +448,10 @@ export const WAIT_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "wait",
     description: [
-      "Wait for Fins, pull requests, app checks, device answers or a time. Start requires a description. Supply events in on, a deadline or both.",
+      "Wait for Fins, pull requests, app checks, device answers or a time. Only start requires a description. Supply events in on, a deadline or both.",
       "Set seconds or at (ISO time) for a deadline within 7 days. Replaces any prior wait. Defaults to the first event unless returnWhen is all.",
       "If armed, end your turn. Mako wakes you. If already done, continue now. Never poll or sleep.",
-      "Use list or cancel without a description. Use agents_wait for a Fin report due in seconds.",
+      "Pass clientKey even for list and cancel. For a finished Fin use agents_read. For a report due in seconds use agents_wait.",
     ].join(" "),
     fields: {
       action: "start (the default), cancel or list.",
@@ -460,7 +460,7 @@ export const WAIT_TOOL: ThreadToolDefinition = {
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",
-      clientKey: "Your own key for this: a repeat with it is the same wait.",
+      clientKey: "Required for every action. Reuse only for the same request.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },

@@ -6,7 +6,7 @@ import { getEncoding } from "js-tiktoken"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { ControlFault } from "@mako/control/control"
-import { controlAgent, createControlMcpServer } from "@mako/control-runtime/mcp"
+import { controlAgent, createControlMcpServer, JS_REPORT_META } from "@mako/control-runtime/mcp"
 import { createControlSession } from "@mako/control-runtime/session"
 import { controlCommandHelp } from "../dist/control-cli-help.js"
 
@@ -17,15 +17,44 @@ const devices = [
   { name: "studio", kind: "mac", online: true, operations: true },
 ]
 const calls = []
+const browserCalls = []
+const desk = { id: "desk", name: "Development", kind: "desk", connection: { status: "connected", generation: "1" } }
+const web = { id: "web", name: "Work", kind: "chromium", connection: { status: "disconnected" } }
+const browsers = [desk, web]
+const revision = "a".repeat(64)
+const privatePath = "private-frame.exr"
 const session = createControlSession(undefined, "fixture", undefined, {
   artifacts,
   previewEnvironment: {},
+  async browserCall(command) {
+    browserCalls.push(command.action)
+    assert.equal(command.action, "status")
+    return browsers
+  },
   async deviceCall(route, body) {
     if (route === "devices") return devices
     assert.equal(body.device, "studio")
     const command = body.command
     calls.push(command)
     if (command.action === "status") return { native: { configured: false } }
+    if (command.action === "scratch-list")
+      return { entries: [{ path: privatePath, kind: "file", size: 7, version: revision }], count: 1, bytes: 7, revision }
+    if (command.action === "scratch") {
+      if (command.direction === "push") throw new ControlFault("disconnected", "Lost copy reply", "unknown")
+      const bytes = command.preview ? 0 : 7
+      return {
+        path: command.local, files: 1, bytes: 7, sent: bytes, reused: 0, written: command.preview ? 0 : 1,
+        removed: 0, ms: 1, mbps: 0, wireMbps: 0,
+        scratch: { preview: command.preview, required: 7, available: 100, reserve: 0, verified: bytes, skipped: 0,
+          fitFiles: 1, fitPaths: [privatePath], skippedPaths: [], pathsTruncated: false, fits: true },
+      }
+    }
+    if (command.action === "transfer") {
+      if (!command.cancel) return { running: true, transfer: command.transfer, what: privatePath, bytes: 7, sent: 0, ms: 1 }
+      if (command.transfer === "private-lost") throw new ControlFault("disconnected", "Lost stop reply", "unknown")
+      return { stopping: true }
+    }
+    if (command.action === "page") return {}
     if (command.key === "lost") throw new ControlFault("disconnected", "Lost reply", "unknown")
     assert.equal(command.action, "exec")
     return { job: "fixture", from: 0, next: 1, output: "fixture", running: false, exitCode: 0, ms: 1 }
@@ -34,12 +63,13 @@ const session = createControlSession(undefined, "fixture", undefined, {
 const server = createControlMcpServer(controlAgent(session))
 const client = new Client({ name: "fixture", version: "1" })
 const [agent, far] = InMemoryTransport.createLinkedPair()
-const js = async (code, fails = false) => {
+const cell = async (code, fails = false) => {
   const reply = await client.callTool({ name: "js", arguments: { code } })
   const text = reply.content.map(block => block.text).join("\n")
   assert.equal(Boolean(reply.isError), fails, text)
-  return text
+  return { text, effects: reply._meta[JS_REPORT_META].effects }
 }
+const js = async (code, fails = false) => (await cell(code, fails)).text
 try {
   await server.connect(far)
   await client.connect(agent)
@@ -56,6 +86,25 @@ try {
   const repeat = await js("await control.devices()")
   assert.deepEqual(JSON.parse(repeat), devices)
   assert.ok(first.endsWith(repeat))
+  const mixed = await js("await control.browsers()")
+  browsers.pop()
+  const deskOnly = await js("await control.browsers()")
+  browsers.push({ ...web, connection: { status: "setup-required" } })
+  const blocked = await js("await control.browsers()")
+  browsers[0] = { ...desk, connection: { status: "disconnected" } }
+  browsers[1] = { ...web, connection: { status: "unavailable", reason: "Offline." } }
+  const offline = await js("await control.browsers()")
+  browsers.length = 0
+  const empty = await js("await control.browsers()")
+  assert.match(description, /desk.*Mako only/i)
+  assert.match(first, /desk.*Mako only.*never switch/i)
+  assert.match(mixed, /desk "Development".*Mako only/)
+  assert.match(mixed, /web "Work".*connectBrowser\("web"\)/)
+  assert.doesNotMatch(mixed, /no web browser/i)
+  for (const unavailable of [deskOnly, blocked, offline]) assert.match(unavailable, /no web browser/i)
+  assert.match(offline, /disconnected Mako only/)
+  assert.match(empty, /No browsers found/)
+  assert.deepEqual(browserCalls, Array(5).fill("status"), "discovery never connects or navigates")
   const root = controlCommandHelp([])
   assert.match(root, /return await control\.devices\(\)/)
   assert.match(root, /api --topic devices/)
@@ -86,8 +135,41 @@ try {
   assert.equal(calls[1].cmd, "node --version")
   assert.ok(calls[1].reason)
   assert.equal(calls[3].key, "lost")
+  // A failed cell must distinguish prior changes from reads, even when the reply was lost.
+  const effect = async (code, call, outcome) => {
+    const failed = await cell(code + '; throw Error("later")', true)
+    assert.deepEqual(failed.effects, call ? [{ call, outcome }] : [])
+    assert.doesNotMatch(failed.text, /private-|studio|journal|[a-f0-9]{64}/)
+    if (call) {
+      assert.ok(failed.text.includes(call))
+      assert.match(failed.text, /do not rerun/)
+      if (outcome === "unknown") assert.match(failed.text, /outcome unknown/)
+      else assert.match(failed.text, /Error: later/)
+    } else assert.equal(failed.text, "Error: later")
+  }
+  await effect(`const d=state.d
+    const source={direction:"pull",path:"private-source",reason:"Recover journal"}
+    const page=await d.scratchList(source)
+    const choice={...source,local:"private-local",revision:page.revision,select:[page.entries[0].path]}
+    await d.scratch({...choice,preview:true})
+    await d.transfer("private-id")`)
+  await effect("await d.scratch({...choice,preview:false})", "device scratch copy", "completed")
+  await effect('await d.scratch({...choice,direction:"push",preview:false})', "device scratch copy", "unknown")
+  await effect('await d.cancelTransfer("private-id")', "device transfer cancellation", "completed")
+  await effect('await d.cancelTransfer("private-lost")', "device transfer cancellation", "unknown")
+  assert.deepEqual(calls.slice(4).map(c => [c.action, c.preview ?? c.cancel]), [
+    ["scratch-list", undefined], ["scratch", true], ["transfer", undefined],
+    ["scratch", false], ["scratch", false], ["transfer", true], ["transfer", true],
+  ])
+  assert.deepEqual(calls[7].select, [privatePath])
+  assert.equal(calls[7].revision, revision)
+  await effect(`const tab=d.tab({kind:"page",browser:"private-browser",tab:"private-tab",generation:"1",lease:"private-lease"})
+    await tab.dialog({})`)
+  await effect('await tab.dialog({respond:"accept",promptText:"private-text"})', "device UI", "completed")
+  assert.match(reference.devices, /historical Thread.*unknown.*Never guess/)
+  assert.match(reference.devices, /scratchList[\s\S]+preview:true[\s\S]+preview:false[\s\S]+scratch\.verified/)
   const encoding = getEncoding("o200k_base")
-  for (const [name, value] of Object.entries({ listing: JSON.stringify(listing), description, first, repeat, root, exec: controlCommandHelp(["exec"]), api: JSON.stringify(reference) }))
+  for (const [name, value] of Object.entries({ listing: JSON.stringify(listing), description, first, repeat, mixed, deskOnly, root, exec: controlCommandHelp(["exec"]), api: JSON.stringify(reference) }))
     console.log(`${name}: ${Buffer.byteLength(value)} bytes, ${encoding.encode(value).length} o200k_base tokens`)
 } finally {
   await client.close()

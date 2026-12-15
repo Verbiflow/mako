@@ -1,4 +1,4 @@
-import { controlAgent, JS_REPORT_META } from "./control-agent.js"
+import { controlAgent, effectCounts, JS_REPORT_META } from "./control-agent.js"
 import { controlJournal } from "./control-journal.js"
 import type { JsonObject, JsonValue } from "./json.js"
 import { createServer } from "node:http"
@@ -14,6 +14,7 @@ import { onWindows } from "./platform.js"
 import {
   controlClient,
   controlFaultData,
+  controlRecovery,
   ControlFault,
   controlInput,
   type ControlLocator,
@@ -214,7 +215,7 @@ function controlSessionTransport(
           blocks = await session.execute(
             { source: operation.source },
             signal,
-            { yield: false }
+            { yield: false, report: (cell) => { effects = cell.effects } }
           )
         } catch (error) {
           if (!(error instanceof ControlProgramError) || !error.output.length) throw error
@@ -247,7 +248,7 @@ function controlSessionTransport(
             })
           } catch (error) {
             // The program's own fault outranks a lost image receipt.
-            if (!failure) throw error
+            failure ??= new ControlFault("result-unavailable", "Could not save script output.", "unknown")
             output.push({
               type: "text",
               text: JSON.stringify({ image: "unsaved", reason: error instanceof Error ? error.message : String(error) }),
@@ -447,12 +448,17 @@ function controlSessionTransport(
               ? cause.message
               : "Local Control request failed",
         }
+        // Keep the decision visible even if a shell clips the message or the list of prior calls.
+        const effects = error instanceof ControlProgramError ? error.effects : []
+        const stop = detail && controlRecovery(detail).next === "stop"
+        const advice = stop ? "Stop here. Do not rerun." : "Do not rerun. Observe first."
+        const prefix = effects.length ? `${effectCounts(effects)}. ${advice} ` : ""
         answer({
           ok: false,
           requestId,
-          fault: { ...fault, outcome },
+          fault: { code: fault.code, outcome, message: prefix + fault.message },
           ...partial?.length && { output: partial },
-          ...error instanceof ControlProgramError && error.effects.length && { ran: error.effects.map(effectText) },
+          ...effects.length && { ran: effects.map(effectText) },
         })
       })
       .finally(() => {

@@ -2647,7 +2647,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write"
+    const checkReply = route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || path.startsWith(SESSION_HISTORY_PATH)
     const guarded = checkReply || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()

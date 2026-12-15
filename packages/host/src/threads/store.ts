@@ -135,7 +135,7 @@ const PLACE_BATCH = 500
 export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "neither">(Object.entries({
   thread_parents: "edges", native_claims: "edges", sources: "edges",
   memberships: "both", threads: "both", sessions: "both",
-  journals: "threads",
+  journals: "threads", journal_accounts: "neither", journal_natives: "neither",
   agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
@@ -297,6 +297,21 @@ export interface JournalFacts {
 }
 
 export type SourceRef = Pick<ThreadRef, "harness" | "nativeId" | "path" | "identity" | "parentNativeId">
+
+/** Local evidence for the uploader. An incomplete view may add rows, but cannot replace an inventory. */
+export interface SessionPublication {
+  conversations: ReadonlySet<string>
+  sessions: ReadonlySet<string>
+  threads: ReadonlySet<string>
+  natives: ReadonlyMap<string, string>
+  review: boolean
+}
+
+const ReviewCandidateSchema = z.lazy(() => z.object({
+  thread: ThreadIdSchema, session: SessionIdSchema, conversation: z.string(),
+  harness: z.string(), native: z.string(), revision: z.number(), title: z.string().nullable(), path: z.string().nullable(),
+}))
+type ReviewCandidate = z.infer<typeof ReviewCandidateSchema>
 
 export interface ThreadRecord {
   id: ThreadId
@@ -1069,6 +1084,7 @@ export class ThreadStore {
   private readonly threadWrites = new Set<string>()
   private threadsTouched = false
   /** The statements that write what a Session's execution is read from (`writesExecutions`), and whether one ran since. */
+  private readonly publicationWrites = new Set<string>()
   private readonly executionWrites = new Set<string>()
   private executionsTouched = false
   /** Moves whenever a placement this store holds is new, changed or forgotten (`placementVersion`). */
@@ -1080,6 +1096,7 @@ export class ThreadStore {
   private readonly versionPerTurn: boolean
   /** Whether this turn of the loop has looked for other processes' commits already (`versionPerTurn`). */
   private versionRead = false
+  private published?: { owner: string; value: SessionPublication }
   /**
    * Counts the commits this store has seen, this host's and every other's. What's read of many Sessions or Threads at
    * once (`executionsOf`, `titlesOf`, `groups`) is answered from memory until it moves; never inside a write.
@@ -1304,8 +1321,113 @@ export class ThreadStore {
     })
   }
 
-  registerJournal(facts: JournalFacts, actor: Actor): ThreadPlacement {
-    return this.write(() => this.placeSession(this.registerOne(facts, actor)))
+  registerJournal(facts: JournalFacts, actor: Actor, creator?: string): ThreadPlacement {
+    return this.write(() => {
+      // Only a new launch can attest to its creator. Discovery, reopening and migration cannot.
+      const fresh = creator && !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path) &&
+        !this.sql("SELECT 1 FROM journals WHERE conversation_id = ?").get(facts.conversationId) ? creator : undefined
+      const placed = this.placeSession(this.registerOne(facts, actor))
+      if (fresh) this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, fresh)
+      return placed
+    })
+  }
+
+  /** On request only. An isolated local launch must have one journal and one undisputed native identity. */
+  reviewCandidates(): ReviewCandidate[] {
+    if (!this.writable) return []
+    const rows = this.sql(`WITH bindings AS (
+        SELECT session_id, harness, native_id FROM locators
+        UNION SELECT session_id, harness, native_id FROM native_claims
+        UNION SELECT session_id, harness, key FROM sources
+      ), unique_bindings AS (
+        SELECT *, count(*) OVER (PARTITION BY session_id) AS identities,
+          count(*) OVER (PARTITION BY harness, native_id) AS claims FROM bindings
+      )
+      SELECT j.conversation_id AS conversation, s.id AS session, t.id AS thread, t.revision, t.title, n.harness, n.native, l.path
+      FROM journals j JOIN sessions s ON j.session_id=s.id JOIN memberships m ON m.session_id=s.id
+      JOIN threads t ON t.id=m.thread_id JOIN journal_natives n ON n.conversation=j.conversation_id
+      JOIN unique_bindings b ON b.session_id=s.id AND b.harness=n.harness AND b.native_id=n.native
+      LEFT JOIN locators l ON l.session_id=s.id
+      WHERE b.identities=1 AND b.claims=1 AND s.origin='started' AND s.parent_session IS NULL
+        AND s.merged_into IS NULL AND t.merged_into IS NULL AND t.owner_id=?
+        AND s.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
+        AND s.id NOT IN (SELECT parent_session FROM sessions WHERE parent_session IS NOT NULL)
+        AND t.id NOT IN (SELECT merged_into FROM threads WHERE merged_into IS NOT NULL)
+        AND t.id NOT IN (SELECT child_thread FROM thread_parents UNION SELECT parent_thread FROM thread_parents)
+        AND t.id NOT IN (SELECT thread_id FROM memberships GROUP BY thread_id HAVING count(*)>1)
+        AND s.id NOT IN (SELECT session_id FROM journals GROUP BY session_id HAVING count(*)>1)
+        AND s.id NOT IN (SELECT session_id FROM locators GROUP BY session_id HAVING count(*)>1)
+        AND n.conversation NOT IN (SELECT conversation FROM journal_natives GROUP BY conversation HAVING count(*)>1)
+        AND (n.harness,n.native) NOT IN (SELECT harness,native FROM journal_natives GROUP BY harness,native HAVING count(*)>1)
+        AND n.conversation NOT IN (SELECT conversation FROM journal_accounts)
+        AND s.id NOT IN (SELECT session FROM journal_accounts) AND t.id NOT IN (SELECT thread FROM journal_accounts)`).all(this.localPrincipal)
+    return rows.map(row => ReviewCandidateSchema.parse(row)).filter(row => {
+      const execution = this.executionState(row.session)
+      return execution.state === "here" && execution.generation === 1
+    })
+  }
+
+  /** Recheck under the write lock. A stale choice invalidates the entire selection. */
+  confirmSessions(owner: string, choices: string[], choiceOf: (candidate: ReviewCandidate) => string | undefined): boolean {
+    const selected = new Set(choices)
+    if (!selected.size || selected.size !== choices.length || !owner || !this.writable) return false
+    return this.write(() => {
+      const rows = this.reviewCandidates().filter(row => {
+        const choice = choiceOf(row)
+        return choice && selected.delete(choice)
+      })
+      if (selected.size) return false
+      for (const row of rows)
+        this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(row.conversation, row.session, row.thread, owner)
+      return true
+    })
+  }
+
+  /** Every journal in a Session must agree. Neither a merged Session nor a reused native ID carries ownership across. */
+  publication(owner: string): SessionPublication {
+    this.syncVersion()
+    if (this.published?.owner === owner) return this.published.value
+    const conversations = new Set<string>()
+    const sessions = new Set<string>()
+    const threads = new Set<string>()
+    const natives = new Map<string, string>()
+    let review = !this.writable
+    if (this.writable) {
+      const withheld = new Set<string>()
+      const rows = this.sql(`SELECT m.thread_id AS thread, m.session_id AS session, j.conversation_id AS conversation, a.owner
+        FROM memberships m LEFT JOIN journals j ON j.session_id=m.session_id
+        LEFT JOIN journal_accounts a ON a.conversation=j.conversation_id AND a.session=m.session_id AND a.thread=m.thread_id`).all()
+      for (const row of rows) {
+        if (!row.owner) review = true
+        if (row.owner !== owner) withheld.add(String(row.thread))
+      }
+      for (const row of rows) {
+        if (withheld.has(String(row.thread))) {
+          if (row.owner === owner) review = true
+          continue
+        }
+        threads.add(String(row.thread))
+        sessions.add(String(row.session))
+        conversations.add(String(row.conversation))
+      }
+      const disputed = new Set<string>()
+      for (const row of this.sql(`SELECT n.harness, n.native, n.conversation, a.session
+        FROM journal_natives n LEFT JOIN journal_accounts a ON n.conversation=a.conversation`).all()) {
+        const key = `${row.harness}\n${row.native}`
+        if (!conversations.has(String(row.conversation)) || (natives.has(key) && natives.get(key) !== row.session)) disputed.add(key)
+        else natives.set(key, String(row.session))
+      }
+      for (const key of disputed) if (natives.delete(key)) review = true
+      for (const row of this.sql(`SELECT harness, native_id, session_id FROM locators WHERE native_id IS NOT NULL
+        UNION ALL SELECT harness, native_id, session_id FROM native_claims
+        UNION ALL SELECT harness, key AS native_id, session_id FROM sources`).all()) {
+        const key = `${row.harness}\n${row.native_id}`
+        if (natives.get(key) !== row.session_id && natives.delete(key)) review = true
+      }
+    }
+    const value = { conversations, sessions, threads, natives, review }
+    this.published = { owner, value }
+    return value
   }
 
   /** Where a journal's Session is, answered from memory until any commit moves a Session. */
@@ -4398,6 +4520,8 @@ export class ThreadStore {
   }
 
   private registerOne(facts: JournalFacts, actor: Actor): string {
+    for (const binding of facts.bindings)
+      if (binding.nativeId) this.sql("INSERT OR IGNORE INTO journal_natives VALUES (?, ?, ?)").run(facts.conversationId, binding.provider, binding.nativeId)
     const known = this.sql("SELECT session_id FROM journals WHERE conversation_id = ?").get(facts.conversationId)
     if (known) {
       const session = SessionRowSchema.parse(known).session_id
@@ -4831,6 +4955,11 @@ export class ThreadStore {
   }
 
   private migrate(self: ExecutionOwner | undefined): void {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS journal_accounts (
+      conversation TEXT PRIMARY KEY, session TEXT NOT NULL, thread TEXT NOT NULL, owner TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS journal_natives (
+        conversation TEXT NOT NULL, harness TEXT NOT NULL, native TEXT NOT NULL,
+        PRIMARY KEY (conversation, harness, native))`)
     this.db.exec(EXECUTION_TABLES)
     this.db.exec(PLACEMENT_LOG)
     this.db.prepare("DELETE FROM placement_changes WHERE seq <= (SELECT max(seq) FROM placement_changes) - ?").run(PLACEMENT_LOG_KEEP)
@@ -5077,8 +5206,10 @@ export class ThreadStore {
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
       if (writesExecutions(text)) this.executionWrites.add(text)
+      if (/^(journal_accounts|journal_natives|journals|memberships|locators|sources|native_claims)$/.test(TABLE_WRITE.exec(text)?.[1] ?? "")) this.publicationWrites.add(text)
     }
     // Asked for to be run: what the edges are read from is about to change.
+    if (this.publicationWrites.has(text)) this.published = undefined
     if (this.edgeWrites.has(text)) {
       this.edgesEpoch += 1
       // A claim or a source of this device's is added where it's written (`nativeAdded`); anything else reads them again.
@@ -5162,8 +5293,10 @@ export class ThreadStore {
     this.titlesSeen.clear()
     // Each Thread's record and conversations stand through a commit that wrote none of what they're read from: read
     // again at every commit, 30 Fins ending their turns at once re-read every Fin's of 356 for each of their commits.
-    if (external) this.dropHeld()
-    else if (this.threadsTouched) {
+    if (external) {
+      this.published = undefined
+      this.dropHeld()
+    } else if (this.threadsTouched) {
       this.conversationsSeen.clear()
       this.threadsSeen.clear()
       this.threadsTouched = false

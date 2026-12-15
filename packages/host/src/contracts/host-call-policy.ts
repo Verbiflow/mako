@@ -253,6 +253,7 @@ const reads = [
   "mako:checkout-refresh",
   "mako:checkout-refresh-log",
   /** How this device's Sessions stand in the account, as last read. */
+  "mako:review-sessions",
   "mako:sync-status",
   /** How this device's sync goes, from memory. */
   "mako:sync-readings",

@@ -9,6 +9,7 @@ import { FRONT_DOOR_GUIDANCE } from "../contracts/agent-tools.js"
 import { foldedSeparator, JOINED_CHARS, JOINED_MAX, type FoldedBy, type LiveRequest, type LiveSnapshot } from "../contracts/live-conversations.js"
 import { fromAnotherThread } from "../contracts/children.js"
 import { isMakoNote } from "../contracts/thread-identity.js"
+import { captureDispatchOrigin } from "./dispatch-origin.js"
 import { promptFingerprint } from "./live-assets.js"
 import { quietSwitch } from "../contracts/conversation-control.js"
 import { retireQuestionsForInput } from "../contracts/live-questions.js"
@@ -597,13 +598,14 @@ export class LiveDispatch {
         nativeId: binding?.nativeId,
         path: binding?.path,
       })
+      const origin = handoff ? captureDispatchOrigin(dependencies, resident.snapshot.session.id, delivery.ownerGeneration) : delivery.origin
       const beforeFold = resident.snapshot.requests
       const control = this.access.control(resident)
       const rosterCleared = handoff && rosterWent && control.rosterForgotten === true
       resident.snapshot = {
         ...resident.snapshot,
         requests: resident.snapshot.requests.map((item) =>
-          item === target ? { ...item, nativePrompt: prompt, nativeDelivery: { ...delivery, evidence: next } } : item
+          item === target ? { ...item, nativePrompt: prompt, nativeDelivery: { ...delivery, evidence: next, ...origin && { origin } } } : item
         ),
         ...rosterCleared && { control: withoutRosterForgotten(control) },
       }
