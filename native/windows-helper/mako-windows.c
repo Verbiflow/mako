@@ -1,6 +1,7 @@
 // mako-windows: what Mako's host on Windows needs of Win32 that Node doesn't expose, as one small static .exe run by its
-// whole path (packages/host/src/base/windows-helper.ts). Each command prints one line per argument and exits 0; a
-// usage error exits 2.
+// whole path (packages/host/src/base/windows-helper.ts). A usage error exits 2.
+//
+//   mako-windows watch-network           prints "ready", then "changed" for default routes and addresses until stdin closes.
 //
 //   mako-windows sid                     this process's user, as a SID string (S-1-5-21-...)
 //   mako-windows secure-pipe <pipe>...   narrows each listening pipe's DACL to D:P(D;;FA;;;NU)(A;;FA;;;SY)(A;;FA;;;<user>):
@@ -21,7 +22,10 @@
 //
 // Built with MSVC, /MT (scripts/build-windows-helper.mjs).
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
 #include <windows.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
 #include <aclapi.h>
 #include <sddl.h>
 #include <fcntl.h>
@@ -31,6 +35,7 @@
 #include <wchar.h>
 
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "iphlpapi.lib")
 
 static PSID user_sid(void) {
   static BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
@@ -402,7 +407,42 @@ static int run_in_job(void) {
   return (int)code;
 }
 
+// A route can change without an address changing. Ignore lifetime updates to addresses already assigned.
+static VOID CALLBACK route_changed(PVOID context, PMIB_IPFORWARD_ROW2 row, MIB_NOTIFICATION_TYPE type) {
+  (void)context;
+  (void)type;
+  if (row && row->DestinationPrefix.PrefixLength == 0) {
+    puts("changed");
+    fflush(stdout);
+  }
+}
+
+static VOID CALLBACK address_changed(PVOID context, PMIB_UNICASTIPADDRESS_ROW row, MIB_NOTIFICATION_TYPE type) {
+  (void)context;
+  (void)row;
+  if (type == MibAddInstance || type == MibDeleteInstance) {
+    puts("changed");
+    fflush(stdout);
+  }
+}
+
+static int watch_network(void) {
+  HANDLE routes = NULL, addresses = NULL;
+  if (NotifyRouteChange2(AF_UNSPEC, route_changed, NULL, FALSE, &routes) != NO_ERROR) return 1;
+  if (NotifyUnicastIpAddressChange(AF_UNSPEC, address_changed, NULL, FALSE, &addresses) != NO_ERROR) {
+    CancelMibChangeNotify2(routes);
+    return 1;
+  }
+  puts("ready");
+  fflush(stdout);
+  while (getchar() != EOF) {}
+  CancelMibChangeNotify2(addresses);
+  CancelMibChangeNotify2(routes);
+  return 0;
+}
+
 int wmain(int argc, wchar_t **argv) {
+  if (argc == 2 && wcscmp(argv[1], L"watch-network") == 0) return watch_network();
   // Paths go out as UTF-8, whatever the console's code page.
   if (argc >= 4 && wcscmp(argv[1], L"run-in-job") == 0) return run_in_job();
   _setmode(_fileno(stdout), _O_U8TEXT);

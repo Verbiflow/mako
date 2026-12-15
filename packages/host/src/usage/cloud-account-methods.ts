@@ -426,6 +426,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   banners,
   deviceTrust,
   directRoutes,
+  watchNetwork,
   runLogs,
 }: {
   /** Where this device's API run logs outlive its runtime's link and the process (`RunLogStore`); a fixture desk keeps none. */
@@ -436,6 +437,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    * hands in its own Tailscale and interfaces.
    */
   directRoutes?: Pick<DirectRoutesHostOptions, "tailscale" | "addresses" | "fetch" | "off">
+  watchNetwork?: CloudAccountOptions["watchNetwork"]
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
   deviceTrust?: () => { heard(revision?: number): void } | undefined
@@ -522,6 +524,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const directOperations = new CarriedOperations()
   const direct = directRoutes && new DirectRoutesHost({
     ...directRoutes,
+    addressesChanged: () => cloud.addressesChanged(),
     dataRoot,
     webSockets: () => heavy.ws.load("direct routes"),
     cloud: () => {
@@ -545,6 +548,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       ...account, legacy: !!environment.build.makoCloud && new URL(environment.build.makoCloud).origin === account.origin,
     }),
     direct: Boolean(directRoutes) && !directRoutes?.off,
+    watchNetwork,
     secrets: secrets.secrets,
     secretName: cloudSignInName(dataRoot),
     eventCursors: fixture ? memoryAccountEventCursors() : new FileAccountEventCursors(join(dataRoot, "account-events")),

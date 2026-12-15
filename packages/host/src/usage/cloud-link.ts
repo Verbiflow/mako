@@ -69,7 +69,7 @@ const WAITING_ANSWER_MS = 3_000
  */
 const BACKOFF_MS = [250, 1_000, 2_000, 5_000, 10_000, 30_000] as const
 /** A link closed for a sleep (`quiet`) opens again after this should the Mac not go after all; a wake opens it at once. */
-const QUIET_HOLD_MS = 30_000
+export const QUIET_HOLD_MS = 30_000
 const OFFLINE_AFTER_MS = 15_000
 
 type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout; probe?: NodeJS.Timeout }
@@ -87,6 +87,7 @@ export class CloudLink {
   readonly #options: CloudLinkOptions
   #running = false
   #open: Open | undefined
+  #quiet = false
   #attempt = 0
   /** At once only the first time in a row: a cloud that keeps refusing fresh tokens gets the backoff. */
   #expiredInARow = 0
@@ -173,11 +174,12 @@ export class CloudLink {
   }
 
   /** A reach can trust a recent frame. After a network change even that frame may predate a silent loss. */
-  wake(reason: "reach" | "network" = "reach"): void {
-    if (!this.#running) return
+  wake(reason: "reach" | "network" | "path" = "reach"): void {
+    // A route going away as the device sleeps must not undo an intentional departure.
+    if (!this.#running || (reason === "path" && this.#quiet)) return
     const open = this.#open
     if (open?.opened && open.socket.readyState === WebSocket.OPEN) {
-      if (reason === "network") {
+      if (reason !== "reach") {
         this.#clearProbe(open, "watched")
         return this.#probe(open, RESUME_PROBE_MS)
       }
@@ -329,6 +331,7 @@ export class CloudLink {
   quiet(): void {
     if (!this.#running || !this.#open) return
     this.#options.log?.(`cloud ${this.#options.name}: closed while this Mac goes away`)
+    this.#quiet = true
     this.#drop(1000)
     this.#attempt = 0
     clearTimeout(this.#reconnectTimer)
@@ -337,6 +340,7 @@ export class CloudLink {
 
   #connect(): void {
     if (!this.#running || this.#open) return
+    this.#quiet = false
     this.#options.token().then(
       (token) => {
         if (!this.#running || this.#open) return
