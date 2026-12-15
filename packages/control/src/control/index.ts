@@ -32,6 +32,7 @@ export {
   pageElementLines,
 } from "./projection.js"
 export {
+  CONTROL_HELP_TOPICS,
   controlClient,
   controlSelector,
   ControlHandle,

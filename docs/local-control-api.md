@@ -1,11 +1,51 @@
 # Local Control API
 
-Mako agents use the `mako-control` MCP `js` tool for browser and computer use.
+Mako agents use `js` on the `mako-computer` MCP server. It accepts `code` and
+an optional `title` and `timeout_ms` (default 30000, capped at 60000).
+`timeoutMs` is an alias and `timeout_ms` wins if both are supplied.
+The other tool, `js_reset`, clears program state. The CLI is named `mako-control`.
+Its `exec` command accepts an async function body through `--source-file FILE|-`.
+
+## Choosing a first call
+
+Use a direct API, CLI or file tool where the Thread runs. Use Mako's own tools for
+the project app (`app_status`, `app_logs`), worktree (`worktree_status`) and media
+already on disk (`show`). For a control task, start with one read and review the
+guide it prints before acting.
+
+| Task | First read in `js` |
+| --- | --- |
+| Check this session’s UI backends | `await control.status()` |
+| Find a device or check whether it is online | `await control.devices()` |
+| Work with a page or browser profile | `await control.browsers()` |
+| Work with a native window | `await control.apps()` or `await control.windows(pid)` for a known process |
+
+Use `const d=control.device(name)` with the exact name of another device. A row
+with `you:true` means this machine. Check the other device's UI configuration with
+`await d.status()`. Use `await d.run({cmd,reason,key})` for a command there and
+inspect `exitCode`. A missing or empty `cmd` fails before dispatch. Pull files with
+`await d.pull(path,local,{reason})` and send them with `await d.push(local,path,{reason,key})`.
+Use `timeout_ms:60000` for large transfers so the progress receipt can arrive,
+then call `await d.transfer(transfer)` for a running copy.
+
+Below full access, wait for the person's approval as instructed. After approval,
+submit only that call. Stop on denial. Give each distinct command or push a unique
+non-secret key. Recover a lost reply only with the identical keyed request on the
+same device. Never replay uncertain input. A failed cell reports earlier device
+actions by operation, without their arguments. A completed call can leave a job or
+transfer running. Verify its result separately.
+
+Read `await control.help({topic:"devices"})` for remote operations or
+`await control.help({topic:"command"})` for local command receipts. The offline
+fixture `node packages/control-runtime/test/discovery.mjs` runs after building
+the control packages. It checks discovery, examples and failure reports against
+an in-memory device and prints byte and token counts.
+
+## JavaScript cells
+
 The initialized `control` SDK supports top-level await and persistent JavaScript
-bindings. Start with `await control.browsers()` or `await control.apps()`; read the
-documentation the first call prints, once per session, before acting. `const` and
-`let` bindings can be redeclared in later cells. A cell may end with `return`; it then
-runs as a function, and its declarations stay local. The last expression prints,
+bindings. You can redeclare `const` and `let` in later cells. A cell ending with
+`return` runs as a function whose declarations stay local. The last expression prints,
 and `console.log(value)` prints more: a string as itself, an SDK result in its
 compact printed form (see [Keep context small](#keep-context-small)), and any other
 value as compact JSON exactly as the program built it. `emitImage(...)` shows images.
@@ -341,14 +381,15 @@ after an uncertain dispatch until fresh evidence is obtained.
 the browser service. Event delivery itself does not verify a postcondition.
 
 `tab.navigate`, `screenshot`, `upload`, `release`, `close`, and `cdp` expose
-browser operations. `help({domain, method})` provides pinned CDP schemas.
+browser operations. `control.help({domain, method})` provides pinned CDP schemas.
 `window.raw(name,args)`, `tab.raw(name,args)`, and `control.native(name,args)`
-are explicit backend calls; `help({tool})` loads a native action's schema on
+are explicit backend calls; `control.help({tool})` loads a native action's schema on
 demand. Raw calls invalidate unified refs. Existing ownership, session,
 foreground and backend validation still apply. Native launch with
 `page_route: true` registers an Electron/Chromium page route.
 
 `control.command({language,source,cwd?})` supports shell, AppleScript and JXA.
+`control.shell({cmd,cwd?})` is shorthand for a shell command with `source:cmd`.
 Inspect its result's `exit_code`, `timed_out` and output. Dispatch does not mean
 the command succeeded. Control programs remain trusted local code, not an OS
 sandbox.

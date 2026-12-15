@@ -198,7 +198,7 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
 export { McpAccount, portableUserServers } from "./mcp-account.js"
 export { McpProxy } from "./mcp-proxy.js"
 export { SkillAccount } from "./skill-account.js"
-export { RulesAccount } from "./rules-account.js"
+export { RulesAccount, accountRulesRoot } from "./rules-account.js"
 export { SkillTool, declareSkillToolMethods } from "./skill-tool.js"
 export { SkillSnapshots } from "./skill-snapshots.js"
 export { BackupHistory, declareBackupHistoryMethods } from "./backup-history.js"

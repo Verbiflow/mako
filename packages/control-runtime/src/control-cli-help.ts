@@ -14,7 +14,7 @@ export const controlCommands = new Map<string, CommandHelp>(
   Object.entries({
     status: {
       summary:
-        "Read this task's backend availability without requesting permission.",
+        "Check this session’s browser and native configuration without asking for permission.",
       usage: "status",
       flags: [],
       output:
@@ -210,16 +210,16 @@ export const controlCommands = new Map<string, CommandHelp>(
     },
     exec: {
       summary:
-        "Run trusted async JavaScript against the shared browser/computer API.",
+        "Run JavaScript here. Use control.device(name) to act on another device.",
       usage: "exec --source-file FILE|-",
       flags: ["source-file"],
       output:
         "JSON array of result/log/artifact blocks. Explicit images and large values are saved to files. Waits for completion; no tickets to collect.",
       notes:
-        "control, state, console.log, emitImage and artifacts are available. Await actions; return only needed results. state survives separate invocations. Timeout/cancellation resets the script worker; normal script errors retain state. Read api once for the complete reference, or api --topic examples for recipes. To use an existing CLI target, pass the complete open/claim JSON to control.tab(TARGET_JSON) and store it in state.tab; native targets use control.window({pid,window_id}). Scripts are trusted local code, not a sandbox.",
+        "Use trusted JavaScript with control, state, console.log, emitImage and artifacts. Await calls and return the result explicitly. Only state persists across scripts. Timeout or cancellation resets it. Keep a CLI receipt as state.tab=control.tab(TARGET_JSON) or use control.window({pid,window_id}). See api --topic devices for remote approvals and recovery.",
       examples: [
         "printf '%s' 'return await control.browsers()' | mako-control exec --source-file -",
-        "mako-control exec --source-file workflow.js > results.json",
+        "printf '%s' 'return await control.devices()' | mako-control exec --source-file -",
         `jq -r '"state.tab=control.tab(" + tojson + "); return await state.tab.observe();"' target.json | mako-control exec --source-file -`,
       ],
     },
@@ -232,6 +232,7 @@ export const controlCommands = new Map<string, CommandHelp>(
         "JSON signatures, return contracts and examples. Without a topic, returns the complete control reference.",
       notes: `Topics: ${controlHelpTopics.join(", ")}. Native --tool help may connect the driver; ordinary command --help never needs a session.`,
       examples: [
+        "mako-control api --topic devices",
         "mako-control api --topic examples",
         "mako-control api --domain Page --method navigate",
       ],
@@ -293,5 +294,17 @@ export function controlCommandHelp(
       JSON.stringify({ commands: Object.fromEntries(commands), contract }) +
       "\n"
     )
-  return `mako-control — browser and computer use for one persistent task\n\n${commands.map(([name, entry]) => `  ${name.padEnd(15)} ${entry.summary}`).join("\n")}\n\nRun mako-control COMMAND --help for flags, output and examples. Add --json for structured help.\nBrowser workflow: browsers → connect --browser ID (only if that browser's next field asks for it) → open --browser ID --url URL > target.json → observe --target-file target.json → act / expect by role and name → close.\nNative workflow: apps → windows --pid PID → observe or appshot --target-file window.json → exec with control.window({pid,window_id}).\nFor a multi-step job, read mako-control api once: it includes handles, selectors, dialogs, verification and recording. api --topic TOPIC returns one section: ${controlHelpTopics.join(", ")}.\n\n${contract}\n`
+  return `mako-control — browser and computer use for one persistent task
+Use direct APIs, local commands and file tools here. Use Mako tools for the project app and worktree.
+Other device or online status → printf '%s' 'return await control.devices()' | mako-control exec --source-file -
+See api --topic devices for d.run, d.pull, d.push and approvals.
+Browser → browsers → follow next for the exact ID → open or claim → observe → act → expect
+Native → apps → windows --pid PID → observe --target-file FILE → act → expect
+
+${commands.map(([name, entry]) => `  ${name.padEnd(15)} ${entry.summary}`).join("\n")}
+
+Use mako-control COMMAND --help for examples, --json for structured help.
+Use mako-control api --topic TOPIC for ${controlHelpTopics.join(", ")}.
+
+${contract}\n`
 }

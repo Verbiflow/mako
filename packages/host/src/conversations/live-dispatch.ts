@@ -27,7 +27,7 @@ import { cutAccount } from "./cut-account.js"
 import { heardBy, standingLines } from "./control-cadence.js"
 import type { LiveActions } from "./live-actions.js"
 import type { LiveCheckpoints } from "./live-checkpoints.js"
-import { contextPrompt } from "./live-context.js"
+import { contextConversation, contextPrompt } from "./live-context.js"
 import { activeBinding, letGoLingering, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
@@ -709,6 +709,7 @@ export class LiveDispatch {
             }
           }
         }
+        const store = dependencies.threads
         const text = asWritten ? request.text : notedPrompt(
           controlNote([
             ...(standing?.lines ?? []),
@@ -716,7 +717,11 @@ export class LiveDispatch {
             ...(told ? [checkout ? `${told.account}\n${checkout}` : told.account] : []),
             ...(dependencies.agents?.()?.frontDoor(resident.snapshot.session.id, request, false, !heardNote, forgot) ?? []),
           ]),
-          current.context.reduce((text, manifest) => contextPrompt(manifest, text, dependencies.harnessLabel), moved ? `${words}\n\n${moved}` : words),
+          current.context.reduce((text, manifest) => {
+            const from = contextConversation(resident.snapshot.session.id, manifest, control.merges)
+            const source = from && store?.journalPlacement(from)
+            return contextPrompt(manifest, text, dependencies.harnessLabel, source ? store?.transcriptSource(source.session) : undefined)
+          }, moved ? `${words}\n\n${moved}` : words),
         )
         if (liveStages.heard) liveStages.publish({ stage: "assembled", conversation: resident.snapshot.session.id, request: request.id, chars: text.length })
         // Where writes are held the message went ahead of its checkpoint; one whose submission runs the person's

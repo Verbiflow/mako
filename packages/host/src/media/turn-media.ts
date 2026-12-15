@@ -1,13 +1,15 @@
 import { mkdirSync } from "node:fs"
-import { open, stat } from "node:fs/promises"
+import { open, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { extname, join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
+import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { imageSize } from "image-size"
 import mimeTypes from "mime"
 import { z } from "zod"
 import { keepFileCopy } from "@mako/sessions/attachment-storage"
 import { mediaKind, type MediaKind } from "@mako/sessions/turn-media"
+import { fileSha256 } from "../base/file-hash.js"
+import { evidenceStat, localEvidencePath } from "./evidence-file.js"
 import { otherAppsData } from "../base/other-apps-data.js"
 import type { KeptMedia, MediaCheck, MediaConfirmation } from "../contracts/turn-media.js"
 import { keepPage, keptPage } from "./page-copy.js"
@@ -51,7 +53,7 @@ const AnswerSchema = z.lazy(() => z.discriminatedUnion("kind", [
  * content-addressed folder, and the answer kept by the call and path. A
  * turn then points at its own bytes: a file the agent overwrites in a later
  * turn, or one `/tmp` loses, still shows what this turn made, and a
- * reopened conversation reads the answer instead of the disk.
+ * reopened conversation checks the retained bytes against that answer.
  *
  * A file a command line only named is the turn's when it changed while the
  * command ran; any file that changed after its call ended is no longer the
@@ -59,6 +61,7 @@ const AnswerSchema = z.lazy(() => z.discriminatedUnion("kind", [
  */
 export class TurnMedia {
   private readonly db: DatabaseSync
+  private readonly readAnswer: StatementSync
   private readonly root: string
   private readonly now: () => number
 
@@ -77,6 +80,7 @@ export class TurnMedia {
       // mode calls it from `execute`, whose result keeps no `_meta`), so a turn's copy finds what it showed here.
       "CREATE TABLE IF NOT EXISTS shows (conversation TEXT NOT NULL, path TEXT NOT NULL, at INTEGER NOT NULL, caption TEXT, media TEXT NOT NULL, PRIMARY KEY (conversation, path, at))",
     ].join(";"))
+    this.readAnswer = this.db.prepare("SELECT answer FROM answers WHERE call = ? AND path = ?")
   }
 
   close(): void {
@@ -96,7 +100,7 @@ export class TurnMedia {
   async show(path: string, by?: { conversation: string; caption?: string }): Promise<KeptMedia> {
     const kind = mediaKind(path)
     if (!kind) throw new Error(`${path} isn't an image, video, audio file, HTML page or PDF.`)
-    const found = await stat(path).catch(() => undefined)
+    const found = await evidenceStat(path)
     if (!found?.isFile()) throw new Error(`No file at ${path}.`)
     const media = await this.keep(path, kind, found.size)
     const at = this.now()
@@ -130,56 +134,68 @@ export class TurnMedia {
     return version
   }
 
-  /**
-   * What the host already answered for each check, read only: kept (with its copy still there), dropped, or undefined
-   * when nothing was decided. Nothing is copied or decided here.
-   */
-  async answered(checks: readonly Pick<MediaCheck, "callId" | "path">[]): Promise<(MediaConfirmation | undefined)[]> {
-    const read = this.db.prepare("SELECT answer FROM answers WHERE call = ? AND path = ?")
-    const answers: (MediaConfirmation | undefined)[] = []
+  private answer(check: Pick<MediaCheck, "callId" | "path">) {
+    const row = this.readAnswer.get(check.callId, check.path)
+    if (!row) return undefined
+    const { answer } = z.object({ answer: z.string() }).parse(row)
+    return AnswerSchema.safeParse(JSON.parse(answer)).data
+  }
+
+  /** Grant only the requested, intact copy. Never re-create a missing copy while authorizing another device. */
+  async hasCopy(checks: Iterable<MediaCheck>, real: string): Promise<boolean> {
     for (const check of checks) {
-      const row = read.get(check.callId, check.path)
-      const answer = row ? AnswerSchema.safeParse(JSON.parse(z.object({ answer: z.string() }).parse(row).answer)) : undefined
-      answers.push(answer?.success && (answer.data.kind === "dropped" || await this.present(answer.data.media)) ? answer.data : undefined)
+      if (!localEvidencePath(check.path)) continue
+      const answer = this.answer(check)
+      if (answer?.kind !== "kept" || !answer.media.digest || (check.digest && check.digest !== answer.media.digest)) continue
+      const resolved = await realpath(answer.media.file).catch(() => undefined)
+      if (resolved === real && await this.present(answer.media)) return true
     }
-    return answers
+    return false
   }
 
   private async check(check: MediaCheck): Promise<MediaConfirmation> {
     const kind = mediaKind(check.path)
-    if (!kind) return { kind: "dropped", reason: "Not an image, video, audio file, HTML page or PDF" }
-    const row = this.db.prepare("SELECT answer FROM answers WHERE call = ? AND path = ?").get(check.callId, check.path)
-    if (row) {
-      const answer = AnswerSchema.safeParse(JSON.parse(z.object({ answer: z.string() }).parse(row).answer))
-      // A copy removed since (a machine's cap removes the oldest, `MachineArtifacts`) is decided again from the original.
-      if (answer.success && (answer.data.kind === "dropped" || await this.present(answer.data.media))) return answer.data
+    if (!kind || !localEvidencePath(check.path)) return { kind: "dropped", reason: "Not a local media file" }
+    const prior = this.answer(check)
+    if (prior?.kind === "dropped") return prior
+    if (prior?.kind === "kept" && prior.media.digest) {
+      if (check.digest && check.digest !== prior.media.digest) return changed()
+      if (await this.present(prior.media)) return prior
+      // Cleanup can remove the copy. Its digest still identifies the only bytes that can restore it.
+      return this.decide({ ...check, digest: prior.media.digest }, kind)
     }
     const answer = await this.decide(check, kind)
     // A call still running may yet write the file; only a finished call's answer stands.
-    if (answer.kind !== "pending" && check.endedAt !== undefined)
-      this.db.prepare("INSERT OR REPLACE INTO answers VALUES (?, ?, ?)").run(check.callId, check.path, JSON.stringify(answer))
+    if (answer.kind === "pending" || check.endedAt === undefined) return answer
+    // Concurrent confirmations may finish out of order. Never replace the first saved identity.
+    const result = this.db.prepare("INSERT OR IGNORE INTO answers VALUES (?, ?, ?)").run(check.callId, check.path, JSON.stringify(answer))
+    if (!result.changes && !prior && this.answer(check)) return this.check(check)
     return answer
   }
 
   private async decide(check: MediaCheck, kind: MediaKind): Promise<MediaConfirmation> {
+    if (check.digest !== undefined && !/^[a-f0-9]{64}$/.test(check.digest)) return changed()
     const end = (check.endedAt ?? this.now()) + AFTER_MS
     if (check.evidence === "shown" || check.digest) {
       const kept = check.digest ? await this.kept(check.path, check.digest, kind) : this.shownBetween(check.path, (check.startedAt ?? 0) - BEFORE_MS, end)
-      if (kept && await this.present(kept)) return { kind: "kept", media: kept }
+      if (kept && (check.digest || await this.present(kept))) return { kind: "kept", media: kept }
+      if (kept?.digest) check = { ...check, digest: kept.digest }
     }
     // A file in another app's container is that app's, and a stat there makes macOS ask the person to let Mako read it.
     if (otherAppsData(check.path, homedir())) return { kind: "dropped", reason: `${check.path} is another app's data` }
-    const found = await stat(check.path).catch(() => undefined)
+    const found = await evidenceStat(check.path)
     if (!found) return check.endedAt === undefined ? { kind: "pending" } : { kind: "dropped", reason: `No file at ${check.path}` }
     if (!found.isFile()) return { kind: "dropped", reason: `${check.path} isn't a file` }
-    if (check.endedAt !== undefined && found.mtimeMs > end) return { kind: "dropped", reason: "It changed after the turn made it" }
+    if (check.endedAt !== undefined && found.mtimeMs > end) return changed()
     if (check.evidence === "named") {
       if (check.startedAt === undefined) return { kind: "dropped", reason: "The call's records don't say when it ran" }
       if (found.mtimeMs < check.startedAt - BEFORE_MS) return check.endedAt === undefined ? { kind: "pending" } : { kind: "dropped", reason: "The command named it but didn't change it" }
     }
+    // Reject a stale source before retaining it or collecting any assets beside a page.
+    if (check.digest && (found.size > copyLimit(kind) || await fileSha256(check.path) !== check.digest)) return changed()
     const media = await this.keep(check.path, kind, found.size)
     // The turn's record names the bytes it left: a file holding others since isn't what the turn made.
-    if (check.evidence !== "shown" && check.digest && media.digest && media.digest !== check.digest) return { kind: "dropped", reason: "It changed after the turn made it" }
+    if (check.digest && media.digest !== check.digest) return changed()
     return { kind: "kept", media }
   }
 
@@ -191,28 +207,30 @@ export class TurnMedia {
     return media.success ? media.data : undefined
   }
 
-  /** Whether a kept answer's file is still there: its copy, or the original when it was too large to copy. */
+  /** A digest in a filename or database row does not verify what the file holds now. */
   private async present(media: KeptMedia): Promise<boolean> {
-    return media.file === media.path || (await stat(media.file).catch(() => undefined))?.isFile() === true
+    if (!media.digest || media.path === media.file) return false
+    const info = await evidenceStat(media.file)
+    return !!info?.isFile() && info.size === media.bytes && await fileSha256(media.file).catch(() => undefined) === media.digest
   }
 
   /** The copy named `digest`, when it is still here. */
   private async kept(path: string, digest: string, kind: MediaKind): Promise<KeptMedia | undefined> {
     const file = kind === "html" ? await keptPage(path, digest, this.root) : join(this.root, `${digest}${extname(path).toLowerCase()}`)
     if (!file) return undefined
-    const found = await stat(file).catch(() => undefined)
-    if (!found?.isFile()) return undefined
+    const found = await evidenceStat(file)
+    if (!found?.isFile() || await fileSha256(file).catch(() => undefined) !== digest) return undefined
     return this.described({ path, file, digest, kind, mimeType: mimeOf(path, kind), bytes: found.size })
   }
 
   private async keep(path: string, kind: MediaKind, bytes: number): Promise<KeptMedia> {
-    const limit = kind === "video" ? MAX_VIDEO_COPY : MAX_COPY
     const media: KeptMedia = { path, file: path, kind, mimeType: mimeOf(path, kind), bytes }
-    if (bytes <= limit) {
+    if (bytes <= copyLimit(kind)) {
       const copy = await keepFileCopy(path, this.root, extname(path).toLowerCase())
       // A page is drawn from a folder of its own, with the styles and pictures it links.
       media.file = kind === "html" ? await keepPage(path, copy.path, copy.digest, this.root) : copy.path
       media.digest = copy.digest
+      if (kind === "html" && !await this.present(media)) throw new Error("The kept page changed.")
     }
     return this.described(media)
   }
@@ -238,6 +256,14 @@ export class TurnMedia {
     }
     return media
   }
+}
+
+function copyLimit(kind: MediaKind): number {
+  return kind === "video" ? MAX_VIDEO_COPY : MAX_COPY
+}
+
+function changed(): MediaConfirmation {
+  return { kind: "dropped", reason: "It changed after the turn made it" }
 }
 
 function mimeOf(path: string, kind: MediaKind): string {

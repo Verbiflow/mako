@@ -2,6 +2,30 @@
 
 This page holds Mako's MCP registry and servers. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
+## What a Thread sees
+
+The `mako` server lists tools for the calling Thread. Top-level Threads can
+link issues and change appearance. Fins can report to the Thread that started
+them. Both keep the tools to lead Fins because they can start one after a
+harness has cached its listing. An automation run also gets `automation_run`.
+Simulator tools depend on setup or borrowing and project consent. A listing
+before the first turn can precede that consent check. The host checks access
+again when a tool runs.
+
+A harness with a tool budget gets a shorter listing (`fields=0`). Each tool
+keeps its description, field names, types and choices. The listing keeps
+field guidance for retry keys, rules, settings and the person's choice to
+use an app for a pull request. Put conditions that the schema cannot express
+in the tool description. For example, `worktree_bring` takes at most one of
+`entries`, `stayed` and `putBack`. Starting a `wait` needs a description even
+though listing and cancelling a wait do not.
+
+`npm run test:tool-budget` measures each role and checks the UTF-8 bytes
+counted by `fitTools`, including a run with simulators, `mako-computer` and
+room for `more_tools` and `call_tool`. Those last two appear only when a
+launch has servers that did not fit. The host validates calls against the
+same schemas for both listings.
+
 ## MCP
 
 Mako owns a redacted, provider-neutral MCP registry. Use the current
@@ -140,11 +164,14 @@ back what Mako wrote with Codex, Grok and Devin in scratch homes.
 Whether a harness's own route for work Mako has a tool for goes ahead is one
 decision (`routeShellCall`, `routeNativeTool`, `contracts/native-calls.ts`;
 `spawnRefusal`, `contracts/native-routing.ts`), each driver delivering it
-as its harness allows: Claude's PreToolUse in process, Codex's and Devin's
-command hooks and OpenCode's plugin through `callGateAnswer`, Grok's client
-hooks, Cursor's shell rewrite. A warn reaches Codex, Grok, OpenCode and Devin
-only after the command ran, and each rule's note once per conversation
-(`CallNotes`), so a workaround of how a Thread hands off and waits is a deny,
+as its harness allows. Claude and Codex can give a note before the call.
+Grok, OpenCode, Devin and Antigravity give it after the command runs.
+Cursor rewrites the shell command. The shared gate reads commands only on
+declared shell tools and their aliases. A patch or an MCP tool can quote a
+command without running it. Arguments stay separate so a Git option or
+search term can't become a shell script.
+
+A workaround of how a Thread hands off and waits is a deny,
 refused before it runs with the exact Mako call to make: an agent CLI
 (`agent-cli-*`, foreground or nohup'd: `agents_start` with its harness),
 watching checks (`gh-watch`), a sleep loop that polls `gh` or sleeps 10 s or

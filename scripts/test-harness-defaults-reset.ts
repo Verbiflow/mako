@@ -26,13 +26,11 @@ storage.set(
       [JSON.stringify(["claude", "new", "/pods"])]: { model: "claude-fable-5-1" },
       [thread]: { model: "claude-sonnet-5" },
     },
-    modelLoadout: [{ harness: "claude", model: "claude-fable-5-1" }],
   })
 )
 const { prefsStore, setPref } = await import("../src/state/prefs.ts")
 assert.deepEqual(prefsStore.get().providerSettings, {}, "picks that became defaults are dropped")
 assert.deepEqual(prefsStore.get().settingsOverrides, { [thread]: { model: "claude-sonnet-5" } }, "a workspace's pending pick for its next conversation goes; a conversation's own stays")
-assert.deepEqual(prefsStore.get().modelLoadout, [{ harness: "claude", model: "claude-fable-5-1" }], "the loadout is untouched")
 
 setPref("providerSettings", { codex: { source: "saved", settings: { model: "gpt-6.1-sol" } } })
 await Promise.resolve()

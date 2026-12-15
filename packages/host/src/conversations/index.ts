@@ -253,6 +253,8 @@ export interface Conversations {
 export interface ConversationsDeps {
   /** The proof a Session's agent is started with (`MAKO_SESSION_PROOF`, `SessionProofs`); none where no key is kept. */
   sessionProof?(session: string): string | undefined
+  /** The active account's layers and lessons, or the local files when signed out. */
+  rulesRoot?(): string
   /** An agent's change to a rule layer, applied or proposed as the person's switch says (`RuleProposals`). */
   ruleProposals?(): RuleProposals | undefined
   /** An agent's merge of the person's lessons, always proposed (`MemoryProposals`). */
@@ -837,6 +839,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       worktrees: async (conversation, cwd, name) => (await workspaces.worktrees?.plannedCheckout(conversation, cwd, name)) !== undefined,
       ...(deps.archived && { archived: deps.archived }),
       userRoot: environment.userRoot,
+      rulesRoot: deps.rulesRoot,
       emit,
       // The name a conversation's row shows from its harness's own record (its summary), as the rail reads it.
       sessionTitle: (conversation) => {

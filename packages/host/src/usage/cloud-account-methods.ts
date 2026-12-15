@@ -19,7 +19,7 @@ import type { Advertisement, ClientSessionOverSockets, Payload } from "@mako/pro
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import type { MacBanners } from "../contracts/notice-route.js"
-import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
+import { FileAccountEventCursors, memoryAccountEventCursors, type AccountEventScope } from "./account-event-cursor.js"
 import type { UsageDestination } from "./account-digest.js"
 import type { MachineTime, ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type RuntimeOutbox, type WaitingClaim } from "./cloud-account.js"
@@ -27,7 +27,7 @@ import { isAccountListEvent, type AccountListHeard } from "@mako/protocol/accoun
 import type { SessionListings } from "@mako/protocol/thread-listing"
 import type { WaitingInput, WaitingMessage } from "@mako/protocol/waiting"
 import type { AccessChoices as AccountAccessChoices, AccessChoicesAnswer } from "@mako/protocol/access-choices"
-import type { Preferences, PreferencesAnswer } from "@mako/protocol/preferences"
+import type { AccountPreferences, PreferencesAccount } from "../contracts/preferences.js"
 import type { SessionPublishing } from "./machine-runtime.js"
 import type { ContinueState } from "@mako/protocol/continues"
 import type { ThreadTaking } from "@mako/protocol/thread-taking"
@@ -88,7 +88,7 @@ export interface CloudAccount {
   /** The skills that follow the account (`tools/skill-account.ts`), through this device's sign-in. */
   skills?: SkillAccountStore
   /** The person's rules and lessons that follow the account (`tools/rules-account.ts`), through this device's sign-in. */
-  rules?: { read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
+  rules?: { scope(): AccountEventScope | undefined; read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
   /** The person's own instruction files the account keeps for cloud Threads (`@mako/protocol/account-home`). */
   homeInstructions?: { keep(home: AccountHome): Promise<AccountHomeAnswer>; drop(): Promise<AccountHomeAnswer> }
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
@@ -296,10 +296,6 @@ export interface CloudAccount {
   accessChoices?(): Promise<AccessChoicesAnswer | null>
   /** Makes `choices` the account's (with `fill`, only where it has none); all of them after, or null as above. */
   chooseAccess?(choices: AccountAccessChoices, fill: boolean): Promise<AccessChoicesAnswer | null>
-  /** The preferences that follow the person, as the account keeps them, or null from a cloud that doesn't keep them yet. */
-  preferences?(): Promise<PreferencesAnswer | null>
-  /** Sends edits, each kept where it's later than the account's; all of them after, or null as above. */
-  writePreferences?(preferences: Preferences): Promise<PreferencesAnswer | null>
   /** A project's carried files in the account's secret store, by its repository: listed, put and removed, never read. */
   carriedFiles?: {
     accountId?(): string | undefined
@@ -471,7 +467,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    * The preferences that follow the person: what the account's stream says changed (`preferences-changed`), and when
    * they should be read again, as for access choices.
    */
-  preferences?: { heard(answer: PreferencesAnswer): void; again(): void }
+  preferences?: { bind(account: PreferencesAccount | undefined): void; heard(answer: AccountPreferences): void; again(): void; linked(): void }
   /** What this Mac lends under borrowing's leases, as its runtime's link carries it (`CloudAccountOptions.lending`). */
   lending?: CloudAccountOptions["lending"]
   /**
@@ -537,6 +533,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   }
   const cloud = new CloudAccounts({
     url: cloudUrl(environment),
+    onPreferencesAccount: (account) => preferences?.bind(account && {
+      ...account, legacy: !!environment.build.makoCloud && new URL(environment.build.makoCloud).origin === account.origin,
+    }),
     direct: Boolean(directRoutes) && !directRoutes?.off,
     secrets: secrets.secrets,
     secretName: cloudSignInName(dataRoot),
@@ -568,7 +567,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         // cloud says nothing more until then): read them again.
         void Promise.resolve().then(() => cloud.heardFinLimits())
         accessChoices?.again()
-        preferences?.again()
       }
     },
     log: (message, fields) => hostLog("cloud", message, fields),
@@ -588,7 +586,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         return
       }
       if (event.type === "preferences-changed") {
-        preferences?.heard({ preferences: event.preferences, revision: event.revision })
+        const account = cloud.accountId()
+        if (account) preferences?.heard({ account, preferences: event.preferences, revision: event.revision })
         return
       }
       if (event.type === "automations-changed") {
@@ -628,6 +627,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       for (const listener of recipeListeners) listener()
     },
     onAccountLinked: () => {
+      preferences?.linked()
       deviceTrust?.()?.heard()
       // Read once as the link opens; after that, on the account's word (`fins-changed`, `sign-ins-changed`, `recipes-changed`).
       cloud.heardFinLimits()
@@ -747,6 +747,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       get: (sha256) => cloud.skillFile(sha256),
     },
     rules: {
+      scope: () => cloud.rulesScope(),
       read: () => cloud.accountRules(),
       write: (rules) => cloud.writeAccountRules(rules),
     },
@@ -857,8 +858,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     cloudOrigin: () => cloud.cloudOrigin(),
     accessChoices: () => cloud.accessChoices(),
     chooseAccess: (choices, fill) => cloud.chooseAccess(choices, fill),
-    preferences: () => cloud.preferences(),
-    writePreferences: (preferences) => cloud.writePreferences(preferences),
     carriedFiles: {
       accountId: () => cloud.accountId(),
       list: (repository) => cloud.carriedFiles(repository),

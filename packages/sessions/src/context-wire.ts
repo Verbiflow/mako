@@ -8,7 +8,9 @@
  *   <mako_context version="1">
  *   Context the person attached. …
  *   <item n="1" kind="conversation" ref="thread:cursor:e50f…" title="Fix the login redirect">
- *   Local transcript bundle: /Users/…/transcript.md
+ *   <mako_transcript>
+ *   …
+ *   </mako_transcript>
  *   …
  *   </item>
  *   </mako_context>

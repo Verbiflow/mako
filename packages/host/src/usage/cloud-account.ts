@@ -29,7 +29,8 @@ import { setTimeout as delay } from "node:timers/promises"
 import { basename, join } from "node:path"
 import { AccountEventSchema, accountStream, type AccountEvent } from "@mako/protocol/account-events"
 import { ACCESS_CHOICES_PATH, AccessChoicesAnswerSchema, type AccessChoices as AccountAccessChoices, type AccessChoicesAnswer } from "@mako/protocol/access-choices"
-import { PREFERENCES_PATH, PreferencesAnswerSchema, type Preferences, type PreferencesAnswer } from "@mako/protocol/preferences"
+import type { PreferencesAccount } from "../contracts/preferences.js"
+import { PREFERENCES_PATH, PreferencesAnswerSchema, type Preferences } from "@mako/protocol/preferences"
 import { CORRELATION_HEADER } from "@mako/protocol/gateway-http"
 import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thread-listing"
 import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
@@ -400,6 +401,7 @@ export type CloudAccountOptions = {
   device: () => Promise<{ name: string; platform: string; appVersion: string }>
   /** A fixture desk reaches nothing beyond this Mac, so it signs in only to a cloud on loopback. */
   fixture?: boolean
+  onPreferencesAccount?: (account: PreferencesAccount | undefined) => void
   onFinLimitsChanged?: () => void
   onChange: (account: CloudAccount) => void
   /** Whether local work is waiting for an authoritative account ownership answer. */
@@ -513,6 +515,7 @@ export class CloudAccounts {
   #finLimits: { account: string; refreshAt: number; status: CloudFinStatus } | undefined
   #state: CloudAccountState = { status: "signed-out" }
   #stored: Stored | undefined
+  #enrollment: AccountEventScope | undefined
   /** The last event of the account's stream this device heard: kept with `#stored` when it's next written. */
   #seen: number | undefined
   #seenSave: (() => void) | undefined
@@ -1100,16 +1103,20 @@ export class CloudAccounts {
     return CloudFinAnswerSchema.parse(await response.json())
   }
 
-  /** The preferences that follow the person, as the account keeps them; null from a cloud that doesn't keep them yet. */
-  async preferences(): Promise<PreferencesAnswer | null> {
-    const response = await this.#call("preferences.read", "GET", PREFERENCES_PATH, undefined, false, [404])
-    return response.status === 404 ? null : PreferencesAnswerSchema.parse(await response.json())
-  }
-
-  /** Sends edits; each kept where it's later than the account's. All of them after, or null as above. */
-  async writePreferences(preferences: Preferences): Promise<PreferencesAnswer | null> {
-    const response = await this.#call("preferences.write", "PATCH", PREFERENCES_PATH, { preferences }, false, [404])
-    return response.status === 404 ? null : PreferencesAnswerSchema.parse(await response.json())
+  /** Bind both the request and its one token retry to the enrollment that owns the edits. */
+  #enrolled(stored: Stored): void {
+    this.#stored = stored
+    const scope = eventScope(stored)
+    this.#enrollment = scope
+    const ask = async (preferences?: Preferences) => {
+      const response = preferences
+        ? await this.#call("preferences.write", "PATCH", PREFERENCES_PATH, { preferences }, false, [404], undefined, scope)
+        : await this.#call("preferences.read", "GET", PREFERENCES_PATH, undefined, false, [404], undefined, scope)
+      if (response.status === 404) return undefined
+      const answer = PreferencesAnswerSchema.parse(await response.json())
+      return this.#enrollment === scope ? { account: scope.account, ...answer } : undefined
+    }
+    this.#options.onPreferencesAccount?.({ account: scope.account, origin: scope.cloud, read: () => ask(), write: ask })
   }
 
   /** One automation registered with the account (`PUT /v1/automations`): 200, or 409 with why it wasn't. */
@@ -1322,9 +1329,15 @@ export class CloudAccounts {
     }
   }
 
+  /** The owner of local rule files and the device that may send their edits. */
+  rulesScope(): AccountEventScope | undefined {
+    return this.#stored && !this.#closed ? eventScope(this.#stored) : undefined
+  }
+
   /** The person's rules and lessons that follow the account; undefined from a cloud without them, or with no account here. */
   async accountRules(): Promise<AccountRulesAnswer | undefined> {
-    if ((await this.signInsBlocked()) !== undefined) return undefined
+    const scope = this.rulesScope()
+    if (!scope || (await this.signInsBlocked()) !== undefined || !this.#stored || !hasEventScope(this.#stored, scope)) return undefined
     const response = await this.#call("rules.read", "GET", accountRulesPath(this.#accountId()), undefined, false, [404])
     return response.status === 404 ? undefined : AccountRulesAnswerSchema.parse(await response.json())
   }
@@ -2103,7 +2116,7 @@ export class CloudAccounts {
   /** This Mac's device in the account, while it's signed in. */
   async deviceId(): Promise<string | undefined> {
     await this.#ready
-    return this.#state.status === "signed-in" ? this.#state.device.id : undefined
+    return !this.#closed && this.#state.status === "signed-in" ? this.#state.device.id : undefined
   }
 
   #signInsPath(): string {
@@ -2341,8 +2354,8 @@ export class CloudAccounts {
     this.#inlineSave = undefined
     const saved = await this.#save(stored)
     const kept = this.#options.fixture ? "fixture" : saved ? "keychain" : "memory"
-    this.#stored = stored
     this.#token = hold(enrollment.connection)
+    this.#enrolled(stored)
     this.#set({ status: "signed-in", account: enrollment.account, device: enrollment.device, connection: "connecting", runtime: this.#runtimeWanted(stored) ? "connecting" : "off", kept })
     this.#options.log?.("cloud signed in", { device: enrollment.device.id, kept })
     this.#connect()
@@ -2369,7 +2382,7 @@ export class CloudAccounts {
       return undefined
     })
     if (!stored || this.#closed) return
-    this.#stored = stored
+    this.#enrolled(stored)
     this.#seen = stored.seen
     this.#scheduleInline()
     this.#set({ status: "signed-in", account: stored.account, device: stored.device, connection: "connecting", runtime: this.#runtimeWanted(stored) ? "connecting" : "off", kept: "keychain" })
@@ -2481,6 +2494,8 @@ export class CloudAccounts {
 
   async #forget(notice?: CloudSignedOutNotice): Promise<void> {
     this.#stored = undefined
+    this.#enrollment = undefined
+    this.#options.onPreferencesAccount?.(undefined)
     this.#seen = undefined
     this.#inlineSave?.()
     this.#inlineSave = undefined
@@ -2547,15 +2562,25 @@ export class CloudAccounts {
       },
       // A host trusts a device's own certificate on its local-network route, having learned it from the device.
       usable: (route) => route.kind === "tailnet" || route.cert !== undefined,
-      open: async (route, endpoint) => directSocket(route, new URL(clientEndpointPath(endpoint, LIVE_FORM), route.url), await this.#connectionToken()),
+      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, LIVE_FORM), route.url), await this.#connectionToken(), signal),
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => this.#options.log?.("another device is reached another way", { runtime: runtimeId, ...routeFields(state) }),
     })
     const session = routed ?? gateway
-    this.#sessions.add(session)
+    // The host closes the account before calls finish draining. A follower keeping its session must
+    // not reopen a socket after the account has closed all the ones it owns.
+    const active = () => {
+      if (this.#closed) throw new CloudAccountError("The account connection is closed.")
+      return session
+    }
+    this.#sessions.add(active())
     if (routed) this.#routed.add(routed)
     return {
       ...session,
+      call: async (operation, signal) => active().call(operation, signal),
+      subscribe: (request) => active().subscribe(request),
+      watch: (request) => active().watch(request),
+      ssh: (request) => active().ssh(request),
       close: () => {
         this.#sessions.delete(session)
         if (routed) this.#routed.delete(routed)
@@ -2588,9 +2613,9 @@ export class CloudAccounts {
     }
     if (!response.ok) throw new CloudAccountError(await problemOf(response, "The Mako cloud didn't answer."))
     const refreshed = RefreshSchema.parse(await response.json())
-    if (this.#stored !== stored) throw new Removed()
-    this.#token = hold(refreshed.connection)
     let next: Stored = { ...stored, account: refreshed.account, device: refreshed.device }
+    if (this.#stored !== stored || !this.#enrollment || !hasEventScope(next, this.#enrollment)) throw new Removed()
+    this.#token = hold(refreshed.connection)
     if (refreshed.credential) {
       // The successor is kept before it's used, so a restart never brings back a credential the cloud retired. One
       // that can't be kept is left: the old credential works until the successor's first use, and the next refresh
@@ -2612,19 +2637,26 @@ export class CloudAccounts {
     return refreshed.connection.token
   }
 
+  #checkEnrollment(scope: AccountEventScope | undefined): void {
+    if (scope && scope !== this.#enrollment) throw new CloudAccountError("The account changed.")
+  }
+
   /**
    * A call as this Mac; a status in `answers` (any, for `"any"`) is an answer to read, not a refusal. `correlationId`:
    * the one a caller keeps, else a fresh one.
    */
-  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string): Promise<CloudResponse> {
-    const usageScope = path === ACCOUNT_USAGE_PATH && this.#stored && eventScope(this.#stored)
+  async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
+    // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
+    const checkReply = route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write"
+    const guarded = checkReply || path === ACCOUNT_USAGE_PATH
+    const scope = original ?? (guarded ? this.#enrollment : undefined)
+    if (guarded && (!scope || this.#closed)) throw new Removed()
+    this.#checkEnrollment(scope)
     const token = await this.#connectionToken().catch((error) => {
       throw error instanceof Removed ? new CloudAccountError(localWords("This Mac isn't signed in to Mako.")) : error
     })
     // A sign-out while acquiring the token invalidates it even before the first dispatch.
-    const signIn = route.startsWith("sign-ins.")
-    const signInScope = signIn && this.#stored && eventScope(this.#stored)
-    if (signIn && (!signInScope || this.#token?.token !== token)) throw new Removed()
+    if (scope && this.#token?.token !== token) throw new Removed()
     const init: CloudRequest = {
       method,
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
@@ -2645,15 +2677,13 @@ export class CloudAccounts {
       init.headers["content-type"] = "application/json"
       init.body = JSON.stringify(body)
     }
-    const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers)
-    // A 401 can renew the same enrollment, never dispatch the previous device's request as its replacement.
-    if (signInScope && (!this.#stored || !hasEventScope(this.#stored, signInScope))) throw new Removed()
+    const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers, scope)
+    if (checkReply && scope !== this.#enrollment) throw new Removed()
     // The token can lapse between being handed out and arriving; one fresh one settles it.
     if (response.status === 401 && !retried) {
-      // A fresh token for a different sign-in must never carry the previous device's usage.
-      if (usageScope && (!this.#stored || !hasEventScope(this.#stored, usageScope))) throw new Removed()
+      this.#checkEnrollment(scope)
       if (this.#token?.token === token) this.#token = undefined
-      return this.#call(route, method, path, body, true, answers, correlationId)
+      return this.#call(route, method, path, body, true, answers, correlationId, scope)
     }
     if (!response.ok && answers !== "any" && !answers.includes(response.status)) {
       const document = await response.json().catch(() => undefined)
@@ -2670,7 +2700,7 @@ export class CloudAccounts {
    * Every call to the cloud: sent under a fresh correlation ID, and reported when it ends. `expected`: the answers its
    * caller asked for (a checkpoint the cloud doesn't have yet, a move nobody answered yet), reported as ok with their status.
    */
-  async #fetch(route: CloudRoute, url: URL, init: CloudRequest, correlationId: string = randomUUID(), expected: readonly number[] = []): Promise<CloudResponse> {
+  async #fetch(route: CloudRoute, url: URL, init: CloudRequest, correlationId: string = randomUUID(), expected: readonly number[] = [], scope?: AccountEventScope): Promise<CloudResponse> {
     const started = performance.now()
     const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { error?: string; reached: string }) => {
       const ms = Math.round(performance.now() - started)
@@ -2683,6 +2713,7 @@ export class CloudAccounts {
     try {
       const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
       if (this.#closed) throw new CloudAccountError("The account connection is closed.")
+      this.#checkEnrollment(scope)
       this.#pool ??= new Agent()
       response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher: this.#pool })
     } catch (error) {
@@ -2765,12 +2796,14 @@ export class CloudAccounts {
     const renewing = renewal(this.#credential(), (token) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(encodeClientFrame({ type: "renew", token }))
     })
+    const enrollment = this.#enrollment
     const following = this.#stored
     if (following && socket.readyState === WebSocket.OPEN) {
       socket.send(encodeClientFrame({ type: "subscribe", stream: accountStream(following.account.id), after: this.#seen ?? 0 }))
       this.#options.onAccountLinked?.()
     }
     socket.addEventListener("message", (event) => {
+      if (enrollment !== this.#enrollment) return
       const text = TextSchema.safeParse(event.data)
       if (!text.success) return
       let frame
@@ -2978,8 +3011,10 @@ function sameJson(a: CloudPerson | CloudDevice, b: CloudPerson | CloudDevice): b
  * A direct connection's socket: on a local-network route the device's own certificate, learned from the device through
  * the account, is the only one taken, whatever address answers; on a tailnet route, Tailscale's public one for its name.
  */
-async function directSocket(route: DirectRoute, url: URL, token: string): Promise<WebSocketClient> {
+async function directSocket(route: DirectRoute, url: URL, token: string, signal: AbortSignal): Promise<WebSocketClient> {
+  signal.throwIfAborted()
   const { WebSocket: WebSocketClient } = await heavy.ws.load("a direct route to another device")
+  signal.throwIfAborted()
   if (!route.cert) return new WebSocketClient(url, subprotocols(token), { handshakeTimeout: 5_000 })
   const pinned = new X509Certificate(route.cert).fingerprint256
   // Its own certificate is the route's only trust anchor, and the one certificate it may present, at any address.

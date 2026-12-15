@@ -4,6 +4,9 @@ import { z } from "zod"
 /** The prefix of the keys Mako's instructions go under in `turn/start`'s `additionalContext`; Codex renders each `<mako_01>…</mako_01>`. */
 export const PRIMER_KEY = "mako"
 
+/** A developer entry's full tag and its stable key. A fresh suffix makes Codex deliver a repeated entry. */
+export const PRIMER_ENTRY = /^<((mako_\d+)(?:_\d+)?)>/
+
 /**
  * The most of one `additionalContext` value Codex shows whole: 1,000 tokens, counted as 4 bytes a token. It replaces
  * the middle of a longer one with "…387 tokens truncated…" and tells the client nothing. Mako's routes, policy and
@@ -47,7 +50,8 @@ function pieces(text: string, limit: number): string[] {
  */
 export function primerEntries(blocks: readonly string[], limit = CONTEXT_ENTRY_BYTES): PrimerEntries {
   const parts = blocks.flatMap((block) => pieces(block, limit))
-  return Object.fromEntries(parts.map((part, index) => [`${PRIMER_KEY}_${String(index + 1).padStart(2, "0")}`, part]))
+  const width = Math.max(2, String(parts.length).length)
+  return Object.fromEntries(parts.map((part, index) => [`${PRIMER_KEY}_${String(index + 1).padStart(width, "0")}`, part]))
 }
 
 /** How far back a rollout is read for the primer at most; past it, the transcript is taken to lack it. */
@@ -94,7 +98,7 @@ function lineMark(line: string): Mark {
  * `SCAN_LIMIT`, doesn't.
  */
 export async function rolloutHoldsPrimer(path: string, entries: PrimerEntries): Promise<boolean> {
-  const wanted = new Map(Object.entries(entries).map(([key, value]) => [key, `<${key}>${value}</${key}>`.trim()]))
+  const wanted = new Map(Object.entries(entries))
   if (!wanted.size) return true
   const file = await open(path, "r").catch(() => undefined)
   if (!file) return false
@@ -105,12 +109,14 @@ export async function rolloutHoldsPrimer(path: string, entries: PrimerEntries): 
       if (mark === undefined) return undefined
       if (mark === "forgot") return false
       for (const text of mark) {
-        const key = /^<([A-Za-z0-9_]+)>/.exec(text)?.[1]
-        const rendered = key === undefined ? undefined : wanted.get(key)
-        if (rendered === undefined) continue
+        const tag = PRIMER_ENTRY.exec(text)
+        if (!tag) continue
+        const key = tag[2]!
+        const expected = wanted.get(key)
+        if (expected === undefined) continue
         // The newest under this key says something else: the primer changed since.
-        if (text !== rendered) return false
-        wanted.delete(key!)
+        if (text !== `<${tag[1]}>${expected}</${tag[1]}>`) return false
+        wanted.delete(key)
       }
       return wanted.size ? undefined : true
     }
@@ -149,47 +155,29 @@ export async function rolloutHoldsPrimer(path: string, entries: PrimerEntries): 
 }
 
 /**
- * When Mako's primer goes with a Codex turn: once per transcript, never once
- * per process. Codex gives the model each `additionalContext` entry that
- * differs from the turn before's, and an entry left out is forgotten
- * (`AdditionalContextStore::merge` replaces the whole map), so the primer goes
- * only when the thread's transcript lacks it (`heard`: read from the rollout
- * as the thread opens, cleared by a compaction or rollback), and is left out
- * of every other turn. `held` is whether Codex's store has it from the turn
- * before, where passing it again would be skipped as unchanged: that turn
- * leaves it out, which empties the store, and the next carries it.
+ * Codex skips context entries unchanged since the last turn. A compaction,
+ * rollback or refused start can leave that cache intact while the transcript
+ * loses the primer. Give each delivery in this process fresh keys so the
+ * very next turn receives it, even after repeated refusals.
  */
 export class CodexPrimer {
-  readonly entries: PrimerEntries
-  heard: boolean
-  private held = false
+  private readonly entries: PrimerEntries
+  private heard: boolean
+  private delivery = 0
 
   constructor(entries: PrimerEntries, heard: boolean) {
     this.entries = entries
     this.heard = heard
   }
 
-  /** Whether this `turn/start` carries the primer; `started` or `failed` says how it went. */
-  forTurn(): boolean {
-    const send = !this.heard && !this.held
-    this.held = send
-    if (send) this.heard = true
-    return send
+  forTurn(): PrimerEntries | undefined {
+    if (this.heard) return undefined
+    this.heard = true
+    this.delivery += 1
+    if (this.delivery === 1) return this.entries
+    return Object.fromEntries(Object.entries(this.entries).map(([key, value]) => [`${key}_${this.delivery}`, value]))
   }
 
-  /** A `turn/start` Codex refused: what it carried may not be in the transcript, and Codex may hold it. */
-  failed(sent: boolean): void {
-    if (!sent) return
-    this.heard = false
-    this.held = true
-  }
-
-  /** A steer carries no context, which empties Codex's store. */
-  steered(): void {
-    this.held = false
-  }
-
-  /** A compaction or rollback may have dropped it from the transcript. */
   forgot(): void {
     this.heard = false
   }

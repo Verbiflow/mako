@@ -15,6 +15,20 @@ engine. The previous CLI-only delivery decision below is superseded by
 [LC-29](local-control-map.md#lc-29--agent-discovery-and-mcp-integration). Its tests
 remain evidence for the underlying engine, not acceptance of the new MCP adapter.
 
+For offline command discovery use `mako-control --help`. The attached CLI shares
+the session and `state` with `js` on `mako-computer`. Use `status` for configured
+UI backends and `diagnostics` for recent command and request timings. To list
+other devices, run the SDK through `exec` and return the result explicitly.
+
+```sh
+printf '%s' 'return await control.devices()' | mako-control exec --source-file -
+mako-control api --topic devices
+mako-control api --topic command
+```
+
+See [Choosing a first call](local-control-api.md#choosing-a-first-call) for local
+and remote operations and how to handle approval and uncertain outcomes.
+
 ## Earlier CLI-only migration
 
 The September 24 source now starts task-owned desktop workers independently of

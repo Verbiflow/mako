@@ -7,7 +7,6 @@ import type { ThreadRef } from "@/lib/types"
 import { threadLabel } from "@/lib/chip-label"
 import {
   findThreadReference,
-  locateTokens,
   prepareThreadTokens,
   type ConversationContext,
   type PreparedThreadReference,
@@ -42,13 +41,6 @@ const TOKEN_TRAILER = / — (@thread:\S+)$/
 const HARNESS_TRAILER = / \(([^()\s]+)\)$/
 
 
-const pending = new Map<string, Promise<ConversationContext | null>>()
-const remembered = new Map<string, ThreadRef>()
-
-function tokenKey(harness: string, id: string): string {
-  return `${harness}\0${id}`
-}
-
 function threadTokens(text: string): ThreadTokenUse[] {
   return tokenize(text).flatMap((segment) => (segment.kind === "thread" ? [segment] : []))
 }
@@ -80,24 +72,6 @@ export function threadLabelMap(key: string): ReadonlyMap<string, string> {
   const labels = new Map<string, string>()
   for (let index = 0; index + 1 < parts.length; index += 2) labels.set(parts[index]!, parts[index + 1]!)
   return labels
-}
-
-/**
- * Remembering a prior resolution lets a draft survive a catalog refresh or
- * deletion between selection and send.
- */
-function resolveThread(
-  harness: string,
-  id: string,
-  threads: ThreadRef[]
-): ThreadRef | undefined {
-  const key = tokenKey(harness, id)
-  const found = findThreadReference(threads, harness, id)
-  if (found) {
-    remembered.set(key, found)
-    return found
-  }
-  return remembered.get(key)
 }
 
 /**
@@ -134,78 +108,34 @@ export function parseThreadReferenceAppendix(text: string): ParsedThreadAppendix
   return { body: text.slice(0, at).trimEnd(), references }
 }
 
-/** Put each known token back where its placeholder stands, so the body reads as it was written. */
-function contextVersion(thread: ThreadRef): string {
-  return `${thread.bytes ?? "?"}:${thread.updatedAt ?? "?"}`
-}
-
-function contextKey(thread: ThreadRef): string {
-  return `${thread.path}\0${contextVersion(thread)}`
-}
-
-function context(thread: ThreadRef): Promise<ConversationContext | null> {
-  const key = contextKey(thread)
-  const prefix = `${thread.path}\0`
-  for (const cached of pending.keys()) {
-    if (cached !== key && cached.startsWith(prefix)) pending.delete(cached)
-  }
-  const held = pending.get(key)
-  if (held) return held
-  const request = contextBatch([thread]).then((items) => items[0] ?? null)
-  pending.set(key, request)
-  return request
-}
+// The host caches the file. Keep only an in-flight read of this exact catalog row
+// here. A move can change the note while leaving the native record untouched.
+const pending = new WeakMap<ThreadRef, Promise<ConversationContext | null>>()
 
 function contextBatch(threads: ThreadRef[]): Promise<Array<ConversationContext | null>> {
-  const unique = [...new Map(threads.map((thread) => [thread.path, thread])).values()]
-  const missing = unique.filter(
-    (thread) => !pending.has(contextKey(thread))
-  )
-  if (missing.length > 0) {
-    const paths = missing.map((thread) => thread.path)
-    const request: Promise<Array<ConversationContext | null>> = getMako().threadContexts(paths)
-    for (let index = 0; index < missing.length; index += 1) {
-      const thread = missing[index]!
-      const key = contextKey(thread)
-      pending.set(
-        key,
-        request
-          .then((items) => {
-            const item = items[index] ?? null
-            if (!item) pending.delete(key)
-            return item
-          })
-          .catch(() => {
-            pending.delete(key)
-            return null
-          })
-      )
-    }
+  const missing = threads.filter((thread) => !pending.has(thread))
+  if (missing.length) {
+    const request = getMako().threadContexts(missing.map((thread) => thread.path))
+    missing.forEach((thread, index) => {
+      pending.set(thread, request.then((items) => items[index] ?? null, () => null).finally(() => pending.delete(thread)))
+    })
   }
-  return Promise.all(threads.map((thread) => context(thread)))
+  return Promise.all(threads.map((thread) => pending.get(thread)!))
 }
 
-/**
- * What each conversation token in `text` stands for at send, keyed by the
- * token as typed: the row it resolves to (remembered across a catalog
- * refresh), the token to write, and its prepared bundle. Bundles are made
- * in one batch, and a bundle a prefetch started is reused.
- */
+/** A prefetch never resolves a token the catalog now finds ambiguous or no longer lists. */
 export async function prepareThreadReferences(
   text: string,
   threads: ThreadRef[]
 ): Promise<Map<string, PreparedThreadReference>> {
-  return prepareThreadTokens(threadTokens(text), (harness, id) => resolveThread(harness, id, threads), contextBatch)
+  return prepareThreadTokens(threadTokens(text), (harness, id) => findThreadReference(threads, harness, id), contextBatch)
 }
 
 export function prefetchThreadReferences(
   text: string,
   threads: ThreadRef[]
 ): void {
-  const referenced = locateTokens(threadTokens(text), (harness, id) => resolveThread(harness, id, threads)).references.flatMap((reference) =>
-    reference.thread ? [reference.thread] : []
-  )
-  if (referenced.length > 0) void contextBatch(referenced)
+  void prepareThreadReferences(text, threads)
 }
 
 export function stripThreadReferenceAppendix(text: string): string {

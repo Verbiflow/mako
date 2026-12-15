@@ -245,7 +245,7 @@ export function noteStartedWith(resident: Resident, bindingId: string, cwd: stri
 /** A launch's native routing (`ProviderStartOptions.nativeRouting`): only a Thread given Mako's tools has `agents_start` to route to. */
 export function launchRouting(dependencies: Pick<Dependencies, "agents">, session: string, tools: ConversationTools | undefined): (() => RoutedThread) | undefined {
   const agents = dependencies.agents
-  if (!tools || !agents) return undefined
+  if (!tools?.makoUrl || !agents) return undefined
   return () => ({ role: agents()?.leadsFins(session) ? "lead" : "thread" })
 }
 

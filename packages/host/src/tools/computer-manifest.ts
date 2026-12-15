@@ -27,7 +27,7 @@ export const COMPUTER_MANIFEST: ComputerManifest = {
   "tools": [
     {
       "name": "js",
-      "description": "Control browsers and native apps using persistent JavaScript and the initialized control SDK. Prefer a purpose-built API/CLI when it directly supports the task.\nThe first call prints the SDK documentation once; read it before acting. Start with one discovery call:\n- Browser work: await control.browsers()\n- Native app work: await control.apps(); if the task already supplies a pid, use await control.windows(pid) instead.\nIf you already have exact target IDs, bind that target and observe it instead. Never guess IDs or silently substitute a browser.\nUse top-level await; bindings persist and can be redeclared in later cells. The last expression, or a returned value, prints: strings as text, SDK results in compact forms, your own values as compact JSON. Wait with expect() or tab.waitFor(), never fixed sleeps. Images require emitImage(await handle.screenshot()).\nFocused help: await control.help({topic:\"actions\"}). Call control.rewriteDocumentation() only if the documentation is no longer in your context. Await every operation, verify the exact outcome, and never replay unknown input. This tool waits for completion; there are no numeric continuation tickets.",
+      "description": "Drive a browser or native UI, or use another device’s commands, files and network. Prefer direct APIs, local CLI and file tools here. Use Mako tools for Thread, worktree and app operations.\nThe first call prints the SDK documentation once. Start with one read and review the guide before acting.\n- Other device or online status → await control.devices(), then const d=control.device(name) for d.run({cmd,reason,key}), d.pull, d.push or UI there.\n- Browser page → await control.browsers()\n- Native window → await control.apps() or await control.windows(pid) for a known pid.\nUse exact targets only. Never silently switch browsers. Await calls, respect approvals and verify outcomes. Never replay uncertain actions.\nThe last expression prints. Use await control.help({topic:\"devices\"}) for details. Call await control.rewriteDocumentation() only after losing the guide.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -36,7 +36,7 @@ export const COMPUTER_MANIFEST: ComputerManifest = {
             "type": "string",
             "minLength": 1,
             "maxLength": 100000,
-            "description": "JavaScript with top-level await; normal bindings persist between calls."
+            "description": "JavaScript with top-level await. Bindings persist across calls."
           },
           "timeout_ms": {
             "description": "Execution deadline in milliseconds, default 30000; values past 60000 run with 60000. Timeout resets program bindings; never replay an uncertain action.",
@@ -45,7 +45,7 @@ export const COMPUTER_MANIFEST: ComputerManifest = {
             "maximum": 9007199254740991
           },
           "timeoutMs": {
-            "description": "The same deadline under the SDK's spelling.",
+            "description": "Alias for timeout_ms. If both are set, timeout_ms wins.",
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
@@ -74,7 +74,7 @@ export const COMPUTER_MANIFEST: ComputerManifest = {
     },
     {
       "name": "js_reset",
-      "description": "Clear persistent JavaScript bindings and shared CLI program state. Does not close apps, browser tabs, leases or recordings. Wait for any running call to finish first. The next js call returns documentation again. Use control.rewriteDocumentation() when only documentation was lost.",
+      "description": "Clear idle JS bindings and shared CLI state. Apps, tabs, leases and recordings survive. The next js call includes the guide. For lost docs alone use await control.rewriteDocumentation().",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",

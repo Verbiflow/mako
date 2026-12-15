@@ -3828,6 +3828,37 @@ export class ThreadStore {
     return found ? TitleRowSchema.parse(found) : undefined
   }
 
+  /**
+   * Placement evidence for a transcript note. Each host sees only some moves.
+   * A Session added later must never inherit its siblings' earlier handoffs.
+   * The local owner is the preparing host, which can itself be a cloud runtime.
+   */
+  transcriptSource(sessionId: string | undefined) {
+    const session = SessionIdSchema.safeParse(sessionId).data
+    if (!session) return undefined
+    const placement = this.sessionPlacement(session)
+    if (!placement || placement.session !== session) return undefined
+    const sessions = this.thread(placement.thread)?.sessions
+    if (!sessions?.includes(session)) return undefined
+    const execution = this.execution(session)
+    const owner = execution?.state === "elsewhere" ? execution.owner.kind
+      : execution?.state === "here" ? "preparing host"
+      : execution?.state === "leaving" ? "preparing host (leaving)"
+      : execution?.state === "in-transit" ? "none (in transit)" : undefined
+    const moves = this.sql(`SELECT m.source_kind, m.target_kind FROM moves m, json_each(m.handoff, '$.sessions') s
+      WHERE m.thread_id = ? AND m.phase = 'arrived' AND json_extract(s.value, '$.id') = ?
+      ORDER BY json_extract(s.value, '$.generation') DESC LIMIT 3`).all(placement.thread, session)
+    const worktree = this.sql("SELECT 1 FROM thread_worktrees WHERE thread_id = ? AND device_id = ?").get(placement.thread, this.deviceId)
+    return {
+      number: sessions.indexOf(session) + 1,
+      total: sessions.length,
+      fork: this.forksOf([session]).has(session),
+      owner,
+      worktree: Boolean(worktree),
+      moves: moves.reverse().map(({ source_kind, target_kind }) => `${source_kind}→${target_kind}`),
+    }
+  }
+
   /** Who may execute a Session now, following merges; undefined for a Session this store never saw. */
   execution(session: SessionId): SessionExecution | undefined {
     return this.executionsOf([session]).get(session)
