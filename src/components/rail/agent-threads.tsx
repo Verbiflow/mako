@@ -1,3 +1,4 @@
+import { useRailProjects, setProjectHidden, togglePinnedProject } from "@/state/rail-projects"
 import { pinnedRowKeys } from "@/state/rail-pins"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -88,7 +89,7 @@ import {
 } from "@/state/acp-presence"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { useWindowRoutes } from "@/state/window-routes"
-import { prefsStore, setPref, setProjectHidden, toggleApexOpen, toggleGroupCollapsed, togglePinnedProject, usePrefs } from "@/state/prefs"
+import { prefsStore, setPref, toggleApexOpen, toggleGroupCollapsed, usePrefs } from "@/state/prefs"
 import { openProjectSettings } from "@/state/project-settings"
 import { SlidersHorizontalIcon } from "lucide-react"
 import { desktop } from "@/state/desktop"
@@ -274,10 +275,9 @@ export function AgentThreads() {
     () => canonicalThreadRefs(nativeRefs, owners, localPins),
     [nativeRefs, owners, localPins]
   )
-  const pinnedProjects = usePrefs((prefs) => prefs.pinnedProjects)
+  const { pinnedProjects, hiddenProjects, slots } = useRailProjects()
   // How the person arranged the Apexes (folders, the sort): the rows glide when it changes, and ⌘1–9 count afresh.
   const apexPlaces = usePrefs((prefs) => prefs.railApexes)
-  const hiddenProjects = usePrefs((prefs) => prefs.hiddenProjects)
   const [showHidden, setShowHidden] = useState(false)
   const collapsed = usePrefs((prefs) => prefs.collapsedGroups)
   const scope = usePrefs((prefs) => prefs.railScope)
@@ -641,7 +641,8 @@ export function AgentThreads() {
       if (folder.rows.every((ref) => foldedAsDone(state.byThread[rowThread(ref, threadOf) ?? ""], now))) keys += `${folder.key}\n`
     return keys
   })
-  const handOrder = useProjectOrder((state) => state.order)
+  const localOrder = useProjectOrder((state) => state.order)
+  const handOrder = localOrder.length ? localOrder : slots
   const revealed = reveal?.key
   // The projects as listed: a cold one, or one with no row to draw, waits behind "N more folders" unless the person
   // placed it there themselves or just added it; a search or a filter lists whatever it found. Then the places the

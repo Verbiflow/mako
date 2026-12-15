@@ -1,3 +1,4 @@
+import { useRailProjects } from "@/state/rail-projects"
 import { windowsPath } from "@mako/host/contracts/worktree-paths"
 import { useMemo } from "react"
 import { toast } from "sonner"
@@ -6,7 +7,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { threadFolderKey, type FolderMap } from "@/lib/thread-folders"
 import type { ThreadRef } from "@/lib/types"
 import { desktop } from "@/state/desktop"
-import { prefsStore, usePrefs } from "@/state/prefs"
+import { prefsStore } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
 import { useThreads } from "@/state/thread-store"
 import { useWorktrees } from "@/state/worktrees"
@@ -77,7 +78,7 @@ export function projectGroups(roots: readonly string[], hidden: readonly string[
 
 export function useProjectGroups(): ProjectGroups {
   const roots = useProjectRoots()
-  const hidden = usePrefs((prefs) => prefs.hiddenProjects)
+  const hidden = useRailProjects().hiddenProjects
   return useMemo(() => projectGroups(roots, hidden), [roots, hidden])
 }
 

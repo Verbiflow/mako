@@ -579,10 +579,18 @@ GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host
 `https://github.com/<owner>.png` once and keeps it under `<dataRoot>/avatars`), else a monogram on one of eight hues
 hashed from the folder (`.rail-hue-*`). Folded, a project shows only a 6 px attention dot. Projects order as worked
 in (`rail-ranks`), and a project the person dragged (`project-drag.ts`, or Move up/down in its menu) holds the place
-it was dropped at while the rest go on moving around it: `rail.projectOrder`, which follows the account, lists the
-rail's places from the top, a folder for a place the person chose and `:` (`UNPLACED`) for one they didn't. A list
-with no `:` is from when a drag placed every project shown; it reads as it did, and the next drag keeps only the
-project dragged. A project that would draw its header and nothing under it waits behind "N more folders"
+it was dropped at while the rest go on moving around it. `rail.projectSlots` lists those places from the top,
+with `:` for each open place. A drag preserves the slots of projects the window doesn’t show. An old
+`rail.projectOrder` stays readable until a portable drag. The desk never writes a path back to it.
+
+The account knows a placed, pinned or hidden project by a Session filed there. The desk picks a stable Session ID
+in the unfiltered list and resolves it against the other desk’s own project grouping. Two projects called “shop”
+remain separate. If that Session is missing or listed under conflicting projects, the choice waits for it.
+A Session moving to a different project takes the choice with it. Independent checkouts with no shared Session
+have no portable project identity. A folder without a Session can be placed only in the window.
+These are ordinary preference keys and need no change to the preferences wire.
+
+A project that would draw its header and nothing under it waits behind "N more folders"
 (`listedThreadFolders`): one gone cold (nothing in it for seven days, and not worked in either), or one whose Threads
 are all pinned or folded as Done. The window's own project, a pinned one, one with something working, waiting or
 unread, and one the person placed by hand stay listed; a search or a filter lists whatever it found.

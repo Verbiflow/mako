@@ -1,9 +1,9 @@
 import { RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy } from "@mako/host/contracts/rail-choices"
 import { z } from "zod"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { terminalGroupSchema, type TerminalGroup } from "@/lib/terminal-layout"
 import { SessionSettingsSchema, SettingsPreferenceSchema, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
 import { createHook, createStore } from "@/state/store"
-import { threadFolderKey } from "@/lib/thread-folders"
 import type { AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
 import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/usage-windows"
 import type { PreferenceName } from "@mako/host/contracts/preferences"
@@ -22,7 +22,7 @@ export type Theme = "dark" | "light" | "system"
 /** What the left rail is showing: your conversations, or the project. */
 export type RailMode = "threads" | "agents" | "files"
 
-export { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy } from "@mako/host/contracts/rail-choices"
+export { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy }
 
 interface PreferenceStringMap {
   [key: string]: string
@@ -101,6 +101,10 @@ export interface Prefs {
   /** Archiving a Thread removes its worktree too, once its work is in its project's branch and nothing is left uncommitted. */
   removeLandedOnArchive: boolean
   selectedDiffs: PreferenceStringMap
+  /** Project placement, hiding and pinning by a Session filed in that project. */
+  railProjectSlots: string[]
+  railHiddenProjects: string[]
+  railProjectPins: string[]
   /** Thread IDs in pin order. A native row without a Thread can only be pinned locally. */
   railPins: string[]
   pinnedThreads: string[]
@@ -242,6 +246,9 @@ const defaults: Prefs = {
   newThreadsInWorktree: false,
   scanGuardedFolders: false,
   selectedDiffs: {},
+  railProjectSlots: [],
+  railHiddenProjects: [],
+  railProjectPins: [],
   railPins: [],
   pinnedThreads: [],
   pinnedProjects: [],
@@ -290,6 +297,9 @@ export const FOLLOWED = [
   ["keybindings", "keybindings"],
   ["models.defaults", "providerSettings"],
   ["rail.apexes", "railApexes"],
+  ["rail.projectSlots", "railProjectSlots"],
+  ["rail.hiddenProjects", "railHiddenProjects"],
+  ["rail.projectPins", "railProjectPins"],
   ["rail.pins", "railPins"],
   ["rail.grouping", "railGrouping"],
   ["rail.density", "railDensity"],
@@ -524,6 +534,9 @@ function parsePrefs(value: JsonValue): Prefs | null {
     cloneInto: readOptionalString(value.cloneInto)?.slice(0, 1024),
     scanGuardedFolders: readBoolean(value.scanGuardedFolders, defaults.scanGuardedFolders),
     selectedDiffs: readStringRecord(value.selectedDiffs),
+    railProjectSlots: defaults.railProjectSlots,
+    railHiddenProjects: defaults.railHiddenProjects,
+    railProjectPins: defaults.railProjectPins,
     railPins: defaults.railPins,
     pinnedThreads: readStringList(value.pinnedThreads, defaults.pinnedThreads),
     pinnedProjects: readStringList(
@@ -682,36 +695,9 @@ export function togglePinned(path: string | undefined, thread: string | undefine
     setPref("pinnedThreads", pinnedThreads.filter((entry) => entry !== path))
     if (!thread || !railPins.includes(thread)) return
   }
-  if (thread && z.uuid().safeParse(thread).success) {
+  if (thread && ThreadIdSchema.safeParse(thread).success) {
     setPref("railPins", railPins.includes(thread) ? railPins.filter((id) => id !== thread) : [thread, ...railPins].slice(0, 400))
   } else if (path) setPref("pinnedThreads", [path, ...pinnedThreads])
-}
-
-export function togglePinnedProject(path: string) {
-  const current = prefsStore.get().pinnedProjects
-  setPref(
-    "pinnedProjects",
-    current.includes(path)
-      ? current.filter((entry) => entry !== path)
-      : [path, ...current]
-  )
-}
-
-export function setProjectHidden(path: string, hidden: boolean) {
-  const current = prefsStore.get().hiddenProjects
-  if (current.includes(path) === hidden) return
-  setPref("hiddenProjects", hidden ? [path, ...current] : current.filter((entry) => entry !== path))
-}
-
-/**
- * You worked in `cwd`: a prompt went out or a thread started there, which
- * brings a hidden project back. Where the project sits isn't this device's
- * to say: its Sessions' hosts keep when you last sent each a message
- * (`workedFolderRanks`).
- */
-export function revealWorkedProject(cwd: string | undefined) {
-  const key = threadFolderKey({ cwd })
-  if (key) setProjectHidden(key, false)
 }
 
 export function togglePref(key: BooleanPref) {

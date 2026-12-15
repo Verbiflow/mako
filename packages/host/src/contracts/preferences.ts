@@ -108,10 +108,7 @@ export const PREFERENCE_SCHEMAS = {
   harnessOrder: z.array(z.string().min(1).max(64)).max(32),
   /** Settings › Models' list with the rows the person pinned, in their order; none while nothing is pinned (`model-order.ts`). */
   "models.order": ModelOrderSchema,
-  /**
-   * The rail's projects in the order the person dragged them to, by folder, first first. Projects not in it follow,
-   * in the order they were last worked in (`rail-ranks`); a folder no longer listed is passed over.
-   */
+  /** Older builds placed projects by path. Read until the first portable placement, never write it back. */
   "rail.projectOrder": z.array(z.string().min(1).max(4096)).max(400),
   /**
    * The icon the person chose for a project in Settings › Projects & Git, by its name as every device knows it
@@ -126,6 +123,10 @@ export const PREFERENCE_SCHEMAS = {
   "rail.apexes": ApexPlacesSchema,
   // Independent edits on two devices should only replace the choice the person touched.
   "rail.pins": z.array(z.uuid()).max(400),
+  // A Session filed under a project identifies that folder across devices without copying its path.
+  "rail.projectPins": z.array(z.uuid()).max(400),
+  "rail.hiddenProjects": z.array(z.uuid()).max(400),
+  "rail.projectSlots": z.array(z.union([z.literal(":"), z.uuid()])).max(400),
   "rail.grouping": z.enum(RAIL_GROUPINGS),
   "rail.density": z.enum(RAIL_DENSITIES),
   "rail.scope": z.enum(RAIL_SCOPES),
