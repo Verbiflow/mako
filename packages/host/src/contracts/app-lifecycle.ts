@@ -265,6 +265,8 @@ export interface UpdateInstallation {
   distribution: "development" | "local" | "signed" | "unsigned"
   build: BuildIdentity | null
   source: string | null
+  /** Only a compiled checkout on the default data root can reopen without a profile-specific launcher. */
+  defaultCheckout?: true
   local: LocalBuildState
   /** The source checkout against its upstream; null until read, and without a source. */
   checkout: UpdateSource | null

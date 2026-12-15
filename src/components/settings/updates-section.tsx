@@ -1,9 +1,12 @@
 import { AboutMako } from "./about-section"
 import { useEffect } from "react"
+import { toast } from "sonner"
 import {
   CheckIcon,
   ChevronRightIcon,
+  CopyIcon,
   DownloadIcon,
+  ExternalLinkIcon,
   FolderIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
@@ -20,9 +23,11 @@ import {
   type UpdateSourceText,
 } from "@mako/host/contracts/update-source-text"
 import { Action, Chip, SettingRow, Toggle } from "@/components/ui/kit"
-import { IfCanChooseFolder } from "@/components/ui/machine-gate"
+import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
 import { MakoTile } from "@/components/ui/mako-mark"
 import { Spinner } from "@/components/ui/spinner"
+import { desktop } from "@/state/desktop"
+import { useSession } from "@/state/session"
 import { updates, useUpdates } from "@/state/updates"
 import { application, useApplication } from "@/state/application"
 import { runCommand } from "@/extend/commands"
@@ -199,6 +204,117 @@ function localCopy(installation: UpdateInstallation, text: UpdateSourceText | nu
   return { title: "Update from your checkout", detail: "Build and verify a new app without leaving Mako." }
 }
 
+/** Plain instructions survive quitting. Never put a checkout path or the contents of a Git remote in a command. */
+function CheckoutUpdate({ installation, windows }: { installation: UpdateInstallation; windows: boolean }) {
+  const lifecycle = useApplication((state) => state.lifecycle)
+  const busy = useApplication((state) => state.busy)
+  const error = useApplication((state) => state.error)
+  const operation = lifecycle?.operation
+  const quitting = operation?.kind === "waiting" && operation.action === "quit"
+  const root = installation.source
+  const npm = windows ? "npm.cmd" : "npm"
+  const steps = [
+    ["Keep this checkout and launcher for rollback. Check for edits here and back them up.", "git status"],
+    ["In a new empty folder outside this checkout, get the official source.", "git clone --branch main --single-branch https://github.com/Verbiflow/mako.git mako-next"],
+    ["Open a terminal inside mako-next. Verify this commit on GitHub before running its code. Review and bring over any local edits you need.", "git rev-parse HEAD"],
+    [
+      "Use Node.js 24. Run each line separately and stop on any error. Confirm the last line prints an Electron path.",
+      `${npm} ci --ignore-scripts`,
+      `${npm} run build`,
+      `node -p "require('electron')"`,
+    ],
+    [windows
+      ? "Save terminal work and choose Quit when idle below. Wait for Mako to exit completely."
+      : "Save terminal work, let agents finish and quit Mako completely."],
+    windows && installation.defaultCheckout
+      ? ["From mako-next, use your usual launch environment and the default profile.", String.raw`.\node_modules\.bin\electron.cmd . --mako-prod`]
+      : ["Point your usual launcher at mako-next, keeping the same profile and environment."],
+    ["Check your Threads before changing any shortcut. To go back, quit completely and reopen the original checkout with its launcher."],
+  ]
+  const copy = () => {
+    const guide = steps.map(([step, ...commands], index) => [`${index + 1}. ${step}`, ...commands].join("\n")).join("\n\n")
+    void navigator.clipboard.writeText(guide).then(
+      () => toast("Rebuild steps copied"),
+      () => toast.error("Select the steps and copy them manually."),
+    )
+  }
+  return (
+    <div className="flex flex-col gap-3 bg-raised p-4">
+      <div>
+        <h4 className="text-ui font-medium" data-testid="update-title">Update from source</h4>
+        <p className="mt-1 text-ui leading-relaxed text-muted-foreground" data-testid="update-detail">
+          Build a separate checkout so this one stays usable. Reloading the interface only reads files already on disk.
+        </p>
+        {root && <p className="mt-1 font-mono text-label break-all text-muted-foreground select-all">{root}</p>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Action tone="solid" size="md" onClick={copy}><CopyIcon />Copy rebuild steps</Action>
+        {root && (
+          <IfCanReveal>
+            <Action tone="tonal" size="md" onClick={() => void desktop.revealPath(root)}><FolderIcon />Open checkout</Action>
+          </IfCanReveal>
+        )}
+        <Action tone="tonal" size="md" onClick={() => void desktop.openUrl("https://github.com/Verbiflow/mako/commits/main/")}>
+          <ExternalLinkIcon />View commits
+        </Action>
+      </div>
+      <ol className="list-decimal space-y-2 pl-5 text-ui leading-relaxed text-muted-foreground select-text">
+        {steps.map(([step, ...commands]) => (
+          <li key={step}>
+            {step}
+            {commands.map((command) => (
+              <code key={command} className="block font-mono text-label break-all text-foreground select-all">{command}</code>
+            ))}
+          </li>
+        ))}
+      </ol>
+      <div className="flex flex-wrap items-center gap-2">
+        {windows && (
+          <Action
+            tone="tonal"
+            size="md"
+            disabled={busy || !operation || (!quitting && operation.kind !== "idle" && operation.kind !== "error")}
+            onClick={() => void (quitting ? application.cancel() : application.wait("quit"))}
+          >
+            {quitting ? "Cancel quit" : "Quit when idle"}
+          </Action>
+        )}
+        {(!windows || !installation.defaultCheckout) && (
+          <Action tone="tonal" size="md" onClick={() => runCommand("app.reload-interface")}>
+            <RefreshCwIcon />Reload interface only
+          </Action>
+        )}
+      </div>
+      {error && <p role="alert" className="text-ui text-negative">{error}</p>}
+    </div>
+  )
+}
+
+function UnsignedUpdate({ windows }: { windows: boolean }) {
+  return (
+    <div className="flex flex-col gap-3 bg-raised p-4">
+      <div>
+        <h4 className="text-ui font-medium" data-testid="update-title">Update with an installer</h4>
+        <p className="mt-1 text-ui leading-relaxed text-muted-foreground" data-testid="update-detail">
+          This build is unsigned. Get a newer installer from the same trusted source and run it after agents finish.
+        </p>
+      </div>
+      {windows && (
+        <>
+          <p className="text-label leading-relaxed text-muted-foreground">
+            For a GitHub build, sign in and choose a successful run on main. Extract its Windows x64 artifact.
+            Check Mako-Setup-x64.exe against SHA256SUMS-windows.txt. A match checks the download only.
+          </p>
+          <Action tone="solid" className="self-start" size="md"
+            onClick={() => void desktop.openUrl("https://github.com/Verbiflow/mako/actions/workflows/windows-release.yml?query=branch%3Amain")}>
+            Windows builds<ExternalLinkIcon />
+          </Action>
+        </>
+      )}
+    </div>
+  )
+}
+
 /** Which version is running, and whether there is a newer one. */
 export function UpdatesSection() {
   const release = useUpdates((state) => state)
@@ -219,6 +335,9 @@ export function UpdatesSection() {
   const building = installation?.local.kind === "building"
   const ready =
     installation?.local.kind === "ready" || release.status === "ready"
+  const windows = useSession((state) => state.platform === "win32")
+  // A Linux host can have a verified update ready without a packaged desktop.
+  const manual = installation?.distribution === "unsigned" || (installation?.distribution === "development" && (windows || !ready))
   const pending =
     lifecycle?.operation.kind === "waiting" ||
     lifecycle?.operation.kind === "applying" ||
@@ -306,7 +425,8 @@ export function UpdatesSection() {
         </div>
       </div>
 
-      <div className="overflow-hidden bg-raised">
+      {manual && (installation.distribution === "unsigned" ? <UnsignedUpdate windows={windows} /> : <CheckoutUpdate installation={installation} windows={windows} />)}
+      {!manual && installation && <div className="overflow-hidden bg-raised">
         <div className="flex items-start justify-between gap-4 p-4">
           <div className="min-w-0">
             <h4 className="text-ui font-medium" data-testid="update-title">
@@ -314,18 +434,14 @@ export function UpdatesSection() {
                 ? copy.title
                 : ready
                   ? "Your update is ready"
-                  : published
-                    ? "Keep Mako up to date"
-                    : "Updates for this installation"}
+                  : "Keep Mako up to date"}
             </h4>
             <p className="mt-1 text-ui leading-relaxed text-muted-foreground" data-testid="update-detail">
               {copy
                 ? copy.detail
                 : ready
                   ? "Verified and ready. Install after agents finish, or choose when to stop them."
-                  : published
-                    ? "Updates download in the background. You decide when they install."
-                    : "This installation does not use the public update feed."}
+                  : "Updates download in the background. You decide when they install."}
             </p>
             {local && text?.offline && !building && (
               <p className="mt-1.5 text-label leading-relaxed text-faint" data-testid="update-offline">
@@ -549,22 +665,12 @@ export function UpdatesSection() {
                 : "Check for updates"}
             </Action>
           )}
-          {installation?.distribution === "development" && (
-            <Action
-              tone="tonal"
-              size="md"
-              onClick={() => runCommand("app.reload-interface")}
-            >
-              <RefreshCwIcon />
-              Reload interface
-            </Action>
-          )}
           {published && release.status === "current" && (
             <span className="text-label text-faint">You're up to date.</span>
           )}
         </div>
-      </div>
-      {release.notes && (
+      </div>}
+      {!manual && release.notes && (
         <div>
           <h4 className="text-ui font-medium">What's new</h4>
           <pre className="mt-2 max-h-40 overflow-auto font-sans text-ui leading-relaxed whitespace-pre-wrap text-muted-foreground">
@@ -572,14 +678,16 @@ export function UpdatesSection() {
           </pre>
         </div>
       )}
-      <div className="flex items-start gap-2 text-label leading-relaxed text-faint">
-        <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" />
-        <p>
-          Preparing an update never stops agents. Installing replaces the host
-          after active work finishes. You can cancel a waiting update at any
-          time.
-        </p>
-      </div>
+      {installation && !manual && (
+        <div className="flex items-start gap-2 text-label leading-relaxed text-faint">
+          <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" />
+          <p>
+            Preparing an update never stops agents. Installing replaces the host
+            after active work finishes. You can cancel a waiting update at any
+            time.
+          </p>
+        </div>
+      )}
       <AboutMako />
     </div>
   )
