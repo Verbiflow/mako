@@ -6,7 +6,7 @@ import { existsSync } from "node:fs"
 import { localFolderPath } from "../base/folder-return.js"
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import type { ThreadStore } from "../threads/index.js"
@@ -37,6 +37,14 @@ import { fillWorktree, ProjectMissingError, reattachWorktree, workingCheckout } 
 import { childBackend, type WatchBackend } from "./watch-backend.js"
 import { HEAD_MARKER, REF_MARKERS, INDEX_MARKER, watchGitMarkers, type GitDirWatch } from "./git-dir-watch.js"
 import { localWords } from "@mako/protocol/computer-words"
+
+// A missing checkout cannot be realpathed. Compare whole names in its path style, even when
+// Git wrote forward slashes and the Thread kept a native Windows working directory.
+function insideCheckout(root: string, folder: string): string | undefined {
+  if (!localFolderPath(root) || !localFolderPath(folder)) return undefined
+  const suffix = relative(root, folder)
+  return suffix === ".." || suffix.startsWith(`..${sep}`) || isAbsolute(suffix) ? undefined : suffix
+}
 
 /** Git's own markers for work under way, which a removal would throw away. */
 const UNDER_WAY: readonly (readonly [string, string])[] = [
@@ -2308,8 +2316,15 @@ export class ThreadWorktreeService {
    * commit gone from the repository. One at a time per path.
    */
   restoreRetired(folder: string): Promise<WorktreeRestored | undefined> {
-    const retired = this.threads.retiredWorktrees().find((each) => folder === each.path || folder.startsWith(`${each.path}/`))
-    if (!retired) return Promise.resolve(undefined)
+    const retired = this.retiredAt(folder)
+    return retired ? this.restoreOnce(retired) : Promise.resolve(undefined)
+  }
+
+  private retiredAt(folder: string): RetiredWorktree | undefined {
+    return this.threads.retiredWorktrees().find((each) => insideCheckout(each.path, folder) !== undefined)
+  }
+
+  private restoreOnce(retired: RetiredWorktree): Promise<WorktreeRestored | undefined> {
     const going = this.restoring.get(retired.path)
     if (going) return going
     const restoring = this.restore(retired).finally(() => this.restoring.delete(retired.path))
@@ -2326,14 +2341,10 @@ export class ThreadWorktreeService {
    * changes nothing; `project` says it's the project the worktree is made from that's gone.
    */
   async remakeGone(folder: string): Promise<WorktreeRestored | undefined> {
-    if (this.threads.retiredWorktrees().some((each) => folder === each.path || folder.startsWith(`${each.path}/`))) return this.restoreRetired(folder)
+    const retired = this.retiredAt(folder)
+    if (retired) return this.restoreOnce(retired)
     const found = await this.goneRecord(folder)
-    if (!found || found.kind === "failed") return found
-    const going = this.restoring.get(found.record.path)
-    if (going) return going
-    const restoring = this.restore(found.record).finally(() => this.restoring.delete(found.record.path))
-    this.restoring.set(found.record.path, restoring)
-    return restoring
+    return found?.kind === "found" ? this.restoreOnce(found.record) : found
   }
 
   /**
@@ -2342,14 +2353,17 @@ export class ThreadWorktreeService {
    * same place in `chosen`, which must hold the Thread's branch or its commit, and the worktree is made again from there.
    */
   async remakeFrom(folder: string, chosen: string): Promise<WorktreeRestored | undefined> {
-    const retired = this.threads.retiredWorktrees().find((each) => folder === each.path || folder.startsWith(`${each.path}/`))
+    const retired = this.retiredAt(folder)
     const found = retired ? { kind: "found" as const, record: retired } : await this.goneRecord(folder, true)
     if (!found || found.kind === "failed") return found
     const { record } = found
     const members = record.repositories ?? [record]
     const old = (await Promise.all(members.map(async (member) => (await this.git.succeeds(member.repoRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) ? undefined : member.repoRoot))).find((root) => root !== undefined)
     if (!old) return this.remakeGone(folder)
-    const moved = (path: string) => (path === old || path.startsWith(`${old}/`) ? `${chosen}${path.slice(old.length)}` : path)
+    const moved = (path: string) => {
+      const suffix = insideCheckout(old, path)
+      return suffix === undefined ? path : join(chosen, suffix)
+    }
     const [first] = members
     if (!first) return undefined
     const repoRoot = moved(first.repoRoot)
@@ -2390,7 +2404,7 @@ export class ThreadWorktreeService {
    * say what commit it was at. `anyProject` reads it whether or not its project is there, for `remakeFrom`.
    */
   private async goneRecord(folder: string, anyProject = false): Promise<{ kind: "found"; record: RetiredWorktree } | Extract<WorktreeRestored, { kind: "failed" }> | undefined> {
-    const inside = (path: string) => folder === path || folder.startsWith(`${path}/`)
+    const inside = (path: string) => insideCheckout(path, folder) !== undefined
     const receipt = (await this.receiptsList()).find(({ receipt }) => receipt.state === "ready" && (inside(receipt.path) || membersOf(receipt).some((member) => inside(member.path))))?.receipt
     if (!receipt) return undefined
     const path = receipt.path
