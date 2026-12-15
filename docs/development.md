@@ -232,7 +232,8 @@ speaks for what came after it was asked. A reconnect's summary carries no
 permission, so a Session of this host keeps the one it had and is read again.
 A reconnect or a new listing supersedes a snapshot still in flight. Its
 callers share one fresh read after it settles, even if the old connection
-answered that the cached view was unchanged. Removing the conversation
+answered that the cached view was unchanged. This includes a remote Thread
+on screen that the local host’s boot list omits. Removing the conversation
 cancels that follow-up.
 `test-ask-notices.ts` generates host restarts, late and stray replies, and
 batches and listings while reads are out (300 runs, in `test:notifications`);
@@ -252,8 +253,8 @@ takes a current view and reads once more (`withLiveView` in
 every batch since merged in order (`takeView`), and rereads that bring nothing
 newer back off, then stop after five retries. This also covers reopening a
 listed Thread whose owner keeps answering behind the listing, even when
-there is no buffered batch. Leaving it cancels that listing’s next retry. A client making the same call about the same thing 40
-times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
+there is no buffered batch. Leaving it cancels that listing’s next retry.
+A client making the same call about the same thing 40 times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
 window's console warnings and errors land in desktop.log under `renderer`.
 `test-live-view-recovery.ts`, `test-live-history-paging.ts` and
 `test-repeated-calls.ts` cover them.

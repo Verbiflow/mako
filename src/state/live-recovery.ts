@@ -1039,6 +1039,8 @@ export function hydrateLiveSummaries(
   const active = acpStore.get().activeKey
   if (active && summaries.some((summary) => summary.session.id === active))
     void hydrateLive(active)
+  // A remote Thread can be absent from this host's boot list. The reconnect still reads it by its saved route.
+  else if (active && reconnect) supersedeHydration(active)
   if (reconnect) return
   const selection = reloadSelection(summaries, globalThis.sessionStorage?.getItem("mako:reload-conversation"), acpStore.get().activeKey)
   if (selection?.kind === "elsewhere") {

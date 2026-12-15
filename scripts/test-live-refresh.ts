@@ -16,7 +16,7 @@ const { acpStore } = await import("../src/state/acp-state")
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
-const { applyLiveSnapshot, applyLiveBatch, hydrateLive, retryLiveRead, listLive } = await import("../src/state/live-recovery")
+const { applyLiveSnapshot, applyLiveBatch, hydrateLive, retryLiveRead, listLive, hydrateLiveSummaries } = await import("../src/state/live-recovery")
 installMockBridge()
 const notices = mock.method(toast, "error", () => "fixture")
 const dismissed = mock.method(toast, "dismiss", () => "fixture")
@@ -135,9 +135,10 @@ try {
   }
 
   // The device came back while its copy was still being checked. The old connection's refusal
-  // reaches Electron after the account lists the live owner again.
-  {
-    const id = auditId(514)
+  // reaches Electron after the account lists the live owner again, or our host reconnects without
+  // the remote conversation in its boot list.
+  for (const listed of [true, false]) {
+    const id = auditId(listed ? 514 : 515)
     const owner = { ...auditSnapshot(1, providers[0]!), epoch: "device", elsewhere: "Studio" }
     owner.session.id = id
     applyLiveSnapshot({ ...owner, revision: 10_000, epoch: "copy-10000", copy: { at: 10_000 } })
@@ -145,11 +146,13 @@ try {
     const requests = mock.method(getMako(), "liveSnapshot", async () => owner)
     requests.mock.mockImplementationOnce(() => offline.promise)
     acp.activate(id)
-    listLive([owner])
+    if (listed) listLive([owner])
+    else hydrateLiveSummaries([], true)
+    const reconnect = hydrateLive(id)
     offline.reject(new Error(interruptionWords({ interruption: "device", unconfirmed: false })))
-    await tick()
+    assert.ok(await reconnect, "a remote conversation survives reconnect even outside the local boot list")
     retryLiveRead(id)
-    assert.equal(requests.mock.callCount(), 2, "the listing replaces the failed copy read exactly once")
+    assert.equal(requests.mock.callCount(), 2, "reconnect replaces the failed copy read exactly once")
     const current = acpStore.get().conversations[id]
     assert.ok(current?.hydrated && !current.copy)
     assert.equal(current.revision, owner.revision, "the live owner's revision supersedes the copy's timestamp")
