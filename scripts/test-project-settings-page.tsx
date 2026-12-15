@@ -212,7 +212,7 @@ assert.deepEqual(sent.at(-1), { call: "saveProjectSettings", args: [API, { baseB
 
 // The project's right-click: one row for its settings, which hold its app, leading the folder's own group.
 {
-  const folder = { key: API, name: "api", cwd: API, refs: [], current: false, pinned: false, pinRank: -1, latest: "", order: "", priority: 0, running: 0, needsInput: 0, failed: 0, unread: 0, active: 0 }
+  const folder = { key: API, name: "api", cwd: API, rows: [], current: false, pinned: false, pinRank: -1, latest: "", order: "", priority: 0, running: 0, needsInput: 0, failed: 0, unread: 0, active: 0 }
   const menu = draw(
     <DropdownMenu.Root open modal={false}>
       <DropdownMenu.Trigger />

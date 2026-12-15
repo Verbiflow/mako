@@ -452,6 +452,19 @@ function dropHeld(existing: Extract<AcpConversation, { kind: "live" }>): void {
   else pending.delete(existing.key)
 }
 
+/**
+ * A watched device stream missed events. Check the view even if the relay last heard an older revision.
+ * The owner may confirm it unchanged. A read already in flight predates the gap, so check once more after it.
+ */
+export function refreshAfterGap(id: string): void {
+  receiveLive(id, { from: "said" }, () => {
+    const state = acpStore.get()
+    const held = state.conversations[id]
+    if (held?.kind !== "live" || held.elsewhere === undefined) return
+    if (held.hydrated || state.activeKey === id || fetching.has(id)) rereadLive(id)
+  })
+}
+
 /** Refreshes that must run again once the one in flight lands, over the window on screen by then. */
 const rereads = new Set<string>()
 

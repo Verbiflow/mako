@@ -13,6 +13,17 @@ ids or branch on all known providers. Provider-specific wire syntax and paths
 belong under that provider's directory. A new provider adds one module to
 `packages/host/src/harnesses/harness-host.ts`; it does not add switches to shared consumers.
 
+On a start, resume or transfer, the driver names the harness that needs MCP discovery.
+If its account setup fails, the launch fails. If another harness can't prepare its
+account, the registry reports that harness as unavailable and retries on the next
+start. It reads neither that harness's default profile nor a cached listing in its
+place. Healthy sources still contribute their portable servers. To keep a known
+conflict from becoming a new launch permission, the registry remembers server
+names and fingerprints for the last 64 folders in this host. These can block a
+conflicting definition but can never supply a server. Full discovery and account
+sync still require every route, since a partial list could look like a removal.
+`scripts/test-mcp-startup.ts` exercises both launch and recovery.
+
 OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
 `nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
 still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that

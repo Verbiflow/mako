@@ -128,9 +128,7 @@ export function FinishSheet({ open, conversation, row, harness, mode, running, o
           if (!went) throw new Error("The Session didn't take the message. Try again in a moment.")
           return true
         }
-        await addSession(client.gateway, client.deviceId, owner.kind === "cloud" ? { kind: "cloud", threadId: owner.threadId } : { kind: "mac", deviceId: owner.deviceId }, {
-          thread: row.thread,
-          folder: row.folder!,
+        await addSession(client.gateway, client.deviceId, row, {
           harness: harness ?? row.harness,
           mode,
           message: { text, attachments: [], title: `Review: ${commentWords(count)}` },

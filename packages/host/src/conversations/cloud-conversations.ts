@@ -2191,15 +2191,11 @@ export class CloudConversations {
     return entry.summary?.session.status === "running"
   }
 
-  /**
-   * What another device's conversation said while this Mac couldn't hear it is gone from what its gateway keeps: every
-   * window reading it reads it again, as for any notice that its history changed.
-   */
+  /** The relay's summary may trail the window or already be current. Neither tells us the next owner revision. */
   #reread(entry: Entry): void {
-    const summary = entry.summary
-    const batch = { id: entry.conversationId, revision: (summary?.revision ?? 0) + 1, ...(summary?.epoch !== undefined && { epoch: summary.epoch }), updates: [], historyChanged: true }
+    this.#lookups.delete(entry)
     hostLog("cloud-conversations", "a watched conversation's stream can't be picked up where it was; its windows read it again", { conversation: entry.conversationId })
-    this.#options.emit({ type: "live-batch", conversation: entry.conversationId, payload: JSON.stringify({ type: "live-batch", batch }) })
+    this.#options.emit(encodeRuntimeEvent({ type: "live-stream-gap", id: entry.conversationId }))
   }
 
   /** Waits `ms`, or less when the Mac wakes or this closes. */

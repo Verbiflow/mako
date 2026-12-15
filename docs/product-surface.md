@@ -559,6 +559,12 @@ The rail uses that project for grouping, search and the focused folder, includin
 offline copy. The working directory still names the actual checkout. An older listing without a project falls back
 to that directory. A worktree on the reading computer with the same path says nothing about the remote project.
 
+Inside each project the desk sorts local and remote Threads together before showing the first four.
+Latest activity uses the time shown on the row. For a parent with quiet Fins that means the later of the
+person’s last message and the latest Fin start. A Fin report alone cannot bring an old parent to the top.
+A busy row can hold its place until it settles, and the order holds under the pointer. Newest first uses
+the Thread’s first Session. By name uses the displayed title. Opening a row selects it without pinning it.
+
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
 `https://github.com/<owner>.png` once and keeps it under `<dataRoot>/avatars`), else a monogram on one of eight hues

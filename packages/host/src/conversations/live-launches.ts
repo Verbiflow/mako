@@ -2,7 +2,7 @@ import { failureEvidenceOf } from "../contracts/provider-failure.js"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import type { AdmittedLiveDriver } from "../harnesses/index.js"
+import { MissingWorkingDirectoryError, type AdmittedLiveDriver } from "../harnesses/index.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
 import { folderHeld } from "../contracts/folder-hold.js"
 import { startNamesThread, type LiveSnapshot, type LiveStartOptions } from "../contracts/live-conversations.js"
@@ -81,15 +81,13 @@ export class LiveLaunches {
   }
 
   /**
-   * Where a start runs. A new tab of a Thread, or a closed conversation
-   * reopened under its native session, whose worktree was removed goes on in
-   * the project folder the worktree was made from; a resume does only when
-   * its harness resumes a session in another folder.
+   * Only a native resume that supports relocation can follow a removed worktree
+   * to its project. A new tab must start where the person opened it.
    */
   folder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session">): string {
     const { dependencies } = this.access
     const driver = dependencies.driver(provider)
-    const moves = options.resume ? driver?.resume.kind === "native" && Boolean(driver.resume.elsewhere) : options.session !== undefined
+    const moves = options.resume && driver?.resume.kind === "native" && driver.resume.elsewhere
     const home = moves ? dependencies.projectFolderOfRemoved?.(cwd) : undefined
     if (!home) return cwd
     hostLog("residency", "a session starts in the project folder of its removed worktree", { conversation: options.conversationId, from: cwd, to: home })
@@ -298,6 +296,8 @@ export class LiveLaunches {
       .then(async () => {
         // A Thread's worktree gone since the last start (a relaunch's, a first start's) is made again first.
         await this.access.remakeWorktree(resident, cwd)
+        // Check before tools or a provider can substitute the home folder for a missing checkout.
+        if (dependencies.folderMissing?.(cwd)) throw new MissingWorkingDirectoryError(cwd)
         const conversationTools = await dependencies.tools?.(id, conversation)
         const threadEnvironment = await dependencies.threadEnvironment?.(conversation, options.title, cwd)
         noteStartedWith(resident, id, cwd, options.title, threadEnvironment)

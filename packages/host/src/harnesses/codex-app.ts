@@ -33,7 +33,6 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { closeProviderProcess, endProviderProcess, killedForMemory, MEMORY_KILL, spawnProviderProcess } from "./provider-process.js"
-import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { mergeWindows } from "../contracts/account-usage.js"
 import { CodexDecoder } from "./codex/decoder.js"
@@ -226,7 +225,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
   async function startCodex(cwd: string, options: AdmittedStartOptions): Promise<LiveSessionState> {
     const { trace } = options
     const id = options.conversationId
-    const workingDir = cwd && existsSync(cwd) ? cwd : homedir()
+    const workingDir = cwd || homedir()
     const mcpSnapshot = await trace.step("mcp-preparation", () => options.mcpSnapshot?.() ?? Promise.resolve({ cwd: workingDir, generatedAt: Date.now(), servers: [], providers: [] }))
     const { env, account: configuredAccount } = options.accountLaunch
     if (options.conversationTools)

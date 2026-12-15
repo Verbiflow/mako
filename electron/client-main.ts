@@ -16,7 +16,7 @@ import { FixtureDeskRefusedError, fixtureDeskRefusal } from "@mako/host/contract
 import { AGENT_VIEWS_CLIENT, clientRoot, ensureRuntime, hostCommand, runtimeDataRoot, runtimeLocation } from "@mako/host/transport/service"
 import { hostLockHolder, hostLockName } from "@mako/host/base/host-lock"
 import { hostProbe } from "@mako/host/base/host-command"
-import { desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
+import { CHECKOUT_PRODUCTION, desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
 import { elapsedMs, endHungHost, holdsAny, HostReconnect, later, shareAttachment } from "./host-reconnect.js"
 import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { decodeRuntimeValue, encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -66,6 +66,9 @@ const directory = dirname(fileURLToPath(import.meta.url))
 const role: DesktopRole = process.env[AGENT_VIEWS_ENV] === "1" ? "agent-views" : "desktop"
 /** The agent views app ends itself once it has had no window this long. */
 const AGENT_VIEWS_IDLE_MS = 60_000
+const windowsChrome = process.platform === "win32"
+// A taskbar relaunch of a built checkout needs the same renderer and host as the original launch.
+if (windowsChrome && !app.isPackaged && app.commandLine.hasSwitch(CHECKOUT_PRODUCTION)) process.env.MAKO_PROD = "1"
 const isDev = !app.isPackaged && !process.env.MAKO_PROD
 const dataRoot = runtimeDataRoot(app.getPath("appData"), process.env)
 const flavor = role === "agent-views"
@@ -129,9 +132,7 @@ let pendingConversation: string | null = null
 let menuBar: MenuBar | null = null
 /** What the preload reports of the renderer's theme, for the caption buttons (`mako:window-theme`). */
 const WindowThemeSchema = z.tuple([z.enum(["light", "dark"])])
-/** Windows: the caption buttons are drawn by the system over the title strip, not by macOS beside it. */
-const windowsChrome = process.platform === "win32"
-const taskbar = windowsChrome ? windowsTaskbar(app.getAppPath(), app.isPackaged ? process.execPath : undefined) : undefined
+const taskbar = windowsChrome ? windowsTaskbar(app.getAppPath(), process.execPath, app.isPackaged, process.env) : undefined
 /** Started by Windows at sign-in (the login item): the host starts, the first window stays hidden until asked for. */
 let hideFirstWindow = false
 /** A window of the person's has opened: until one has, no window closing is theirs. */
@@ -680,8 +681,7 @@ async function start() {
   if (taskbar) {
     const { link, hidden } = desktopLaunch(process.argv, true)
     hideFirstWindow = hidden
-    // Toasts are attributed to the Start menu entry the installer made, which carries the app's id.
-    app.setAppUserModelId(taskbar.details.appId)
+    app.setAppUserModelId(taskbar.processAppId)
     if (installedDesktop(app.isPackaged, app.commandLine.hasSwitch("background"), process.env)) {
       // `mako:` links open here; the uninstaller removes the registration (`build/installer.nsh`).
       // `"Mako.exe" "--" "%1"`: after `--` Chromium reads no switch, so a link can't pass one.

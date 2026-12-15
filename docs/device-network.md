@@ -43,6 +43,12 @@ link. This is additive. Only an owner that explicitly reports the new call missi
 read of the parent’s newest history page. An empty answer, a refusal or a dropped connection never triggers
 that larger read.
 
+When a device stream has lost updates that the gateway can no longer replay, the desktop host tells its
+windows which conversation missed them. Each open view checks its history with the owner, who can confirm
+that nothing changed or return the current page with its roster and wait. A check already underway finishes
+before one more check covers the gap. This local host event adds no device or gateway operation. Older windows
+ignore the event and still refresh on open. A history check never resends a message.
+
 The desktop asks the current owner for app status, even when the window opened the folder before a move.
 A device answers on its runtime connection. The viewer shows the processes and checks but omits the device's
 loopback address, which would open a port on the viewing computer. Cloud machines use the preview route.
@@ -320,11 +326,25 @@ painting its saved list. A removed device disappears from the choices even while
 The picker displays matching GitHub origins together and keeps every device and path selectable. Names alone
 do not join projects. A project folder holding several repositories stays one folder on its owner.
 
-Choosing an existing folder runs there with that device’s harnesses. Reading the list downloads no checkout and
+A project in New and a Thread already open in it have different destinations. New can reuse the
+account’s last explicit folder on its saved device while that folder is listed. Switching devices requires a
+project choice, even if a single repository URL matches. A project shortcut keeps the exact requested root
+and device or waits for a choice. Choosing an existing folder runs there with that device’s harnesses. Reading the list downloads no checkout and
 grants no access to a repository or its secrets. A typed repository can trigger a clone on start. A clone that
 runs out of space stays out of the list, and another device’s existing checkout remains available. Devices work
 without a Cloud entitlement. Cloud projects are read separately when Cloud is chosen.
 
+Opening a Thread reads from its owner. Sending a message continues its existing Session. Neither starts a
+local copy. The Thread’s + opens a sibling in the same place, or another conversation of an Apex.
+The browser keeps the selected Session, generation, owner and working folder through placement. A change
+before launch stops the send. For a managed worktree the host checks the Thread’s recorded place and
+each repository’s link to its source. Two Threads can deliberately share a place after a split, while
+two worktrees of the same project can have different branches, local commits and uncommitted files.
+A missing worktree cannot redirect a new tab into the main checkout. Native resume and restoration of
+retired worktrees have their own rules.
+
+Only a move hands over execution. A clone alone lacks unpushed commits, changes in the index and
+untracked files. A copy kept by a follow does not grant local execution or permission to copy secrets.
 Device moves and Cloud returns map each project member relative to its original root, preserving the primary
 repository and rejecting overlapping paths. The picker and mapping understand Windows drives and shares.
 A Windows destination can map the members of a POSIX project onto its own drive. The current carry format

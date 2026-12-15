@@ -25,14 +25,14 @@ import { continueRefusalShown } from "@mako/host/contracts/cloud-continues"
 import { moveKept, startMove, type MoveMac } from "./move-actions"
 import type { MoveWay } from "./move-progress"
 import { askBringBack, listedMove, useBringBackAsked, useMoves } from "./moves"
-import { StartSheet, type AddingTo } from "./new-thread"
+import { StartSheet, sessionTarget } from "./new-thread"
 import { OriginCrumb } from "./thread-origin"
 import { useIsWebApex } from "./apexes"
 import { startedFromHere } from "./started"
 import { PreviewSheet, ServerCard } from "./preview"
 import { appKey, appShownAs, askPreview, loopbackTarget, useApps, useThreadApp } from "./previews"
 import { useForm } from "./route"
-import { CLOUD_WHERE, openingSession, ownerOf, sessionListRows, subtitle, type WebSession, type WebThread } from "./threads"
+import { openingSession, ownerOf, sessionListRows, subtitle, type WebSession, type WebThread } from "./threads"
 import { Sheet, SheetScroll } from "./sheet"
 import { startingWhere } from "./started"
 import { useThread } from "./use-thread"
@@ -107,8 +107,7 @@ export function ThreadScreen({ threadId, sessionId, onBack, onSession, onOpenThr
   }
   const session = thread.sessions.find((each) => each.row.session === (sessionId ?? openedOn)) ?? openingSession(thread)
   if (sessionId === undefined && openedOn !== session.row.session && !thread.sessions.some((each) => each.row.session === openedOn)) setOpenedOn(session.row.session)
-  const owner = ownerOf(session)
-  const addingTo: AddingTo | undefined = session.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner, where: session.where === CLOUD_WHERE ? "Cloud" : session.where, conversation: session.row.conversation, harness: session.row.harness, ...(apex && { apex: true as const }) } : undefined
+  const addingTo = thread.archived ? undefined : sessionTarget(session, apex)
   const opened = child ? child.own ?? childSession(session, child.agent) : undefined
   const openChild = (agent: NativeAgent) => {
     if (!agent.child?.conversation) return

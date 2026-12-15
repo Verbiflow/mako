@@ -22,6 +22,7 @@ import { titleFromPrompt } from "@/state/acp-start"
 import { accessTierInfo } from "@mako/host/contracts/access"
 import { chooseAccess, macLadders, orderedModes, readAccessChoices, startAccess, type AccessChoices, type AccessInEffect, type CarriedAccess, type Ladder } from "./access"
 import { accountProjects, cloudHarnesses, typedRepository } from "./account"
+import { CLOUD_WHERE, type WebSession } from "./threads"
 import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { webGitHubCloud } from "./github-cloud"
@@ -38,7 +39,7 @@ import { useWebPlaceFixes } from "./place-fixes"
 import { Sheet, SheetScroll } from "./sheet"
 import { DeviceSignIn } from "./device-sign-in"
 import { WEB_HARNESSES } from "./labels"
-import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startTuning, startInCloud, startOnDevice, type Catalog, type CloudStep, type HostCalling, type OfferedHarness, type Owner, type Started } from "./start"
+import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startTuning, startInCloud, startOnDevice, type Catalog, type CloudStep, type HostCalling, type OfferedHarness, type Started } from "./start"
 
 const CLOUD_ENTITLEMENT = "cloud"
 const CLOUD_STEPS = { making: "Making its Thread…", preparing: "Starting a machine…", starting: "Starting the harness…" } satisfies Record<CloudStep, string>
@@ -47,22 +48,20 @@ const CLOUD_STEPS = { making: "Making its Thread…", preparing: "Starting a mac
  * The `+` of a Thread that's already running somewhere: a new Thread in its place, or on an Apex a new conversation of
  * it (`docs/one-conversation.md`). Its place and folder are the Thread's.
  */
-export interface AddingTo {
-  thread: string
-  /** The Thread is an Apex, so this is a new conversation of it rather than a new Thread beside it. */
-  apex?: true
-  folder: string
-  owner: Owner
-  /** Where it runs, in words, for the sheet's line. */
+interface AddingTo {
+  row: WebSession["row"]
   where: string
-  /** The conversation on screen when `+` was pressed, and its harness: the sheet starts on both, in its live mode. */
-  conversation: string
-  harness: string
+  apex?: true
+}
+
+export function sessionTarget(session: WebSession, apex: boolean): AddingTo | undefined {
+  if (!session.row.folder || session.quietSince) return
+  return { row: session.row, where: session.where === CLOUD_WHERE ? "Cloud" : session.where, ...apex && { apex: true } }
 }
 
 /** A new Thread asked for in one project (a rail folder's +): where it runs and its folder, chosen to begin with. */
 export interface StartIn {
-  place: PlaceKey
+  place: PlaceKey | undefined
   project: string
 }
 
@@ -70,10 +69,8 @@ export interface StartIn {
 type Picking = "place" | "project" | "loadout" | "access" | undefined
 
 /**
- * New: one composer, its keyboard up, and in its card what a start needs, each already chosen: where it runs and the
- * project above the field, the harness and model and the access it runs with (the person's choice for that harness,
- * which their account keeps for every device) in the bar under it, as the desk's composer carries them. So the common
- * start is New, a sentence, Send. Each chip opens its own choices. Adding a Session to a Thread is the same sheet with
+ * New shows the destination, any remembered project and the settings for the start. The
+ * harness, model and access level can be changed in the bar below the field. A new tab uses the same sheet with
  * the Thread's place and project fixed.
  */
 export function StartSheet({ open, onDismiss, onStarted, adding }: { open: boolean; onDismiss: () => void; onStarted: (started: Started, where: string) => void; adding?: AddingTo }) {
@@ -109,7 +106,9 @@ export function StartPane({ onDismiss, onStarted }: { onDismiss: () => void; onS
   )
 }
 
-export function StartForm({ onStarted, adding, startIn, desk = false }: { onStarted: (started: Started, where: string) => void; adding?: AddingTo; startIn?: StartIn; desk?: boolean }) {
+export function StartForm({ onStarted, adding: target, startIn, desk = false }: { onStarted: (started: Started, where: string) => void; adding?: AddingTo; startIn?: StartIn; desk?: boolean }) {
+  // Pin the Session the sheet opened on. A move or a tab switch must never retarget its draft.
+  const [adding] = useState(target)
   const client = useWebClient()
   const list = useAccountList((state) => state)
   const cloud = client.account.entitlements.includes(CLOUD_ENTITLEMENT)
@@ -117,12 +116,12 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const defaults = useWebPreferences((state) => state.values["models.defaults"])
   const all = useMemo(() => places(list, cloud), [list, cloud])
   const [chosenPlace, setChosenPlace] = useState<string | undefined>(() => {
-    if (adding) return adding.owner.kind === "cloud" ? CLOUD_PLACE : adding.owner.deviceId
+    if (adding) return adding.row.runsOn.kind === "cloud" ? CLOUD_PLACE : adding.row.runsOn.deviceId
     if (startIn) return startIn.place
     const first = defaultPlace(all, memory.place)
     return first ? placeKey(first) : undefined
   })
-  const place = all.find((each) => placeKey(each) === chosenPlace) ?? (adding?.owner.kind === "cloud" ? ({ kind: "cloud", key: CLOUD_PLACE, name: "Cloud", mark: "cloud" } as const) : undefined)
+  const place = all.find((each) => placeKey(each) === chosenPlace) ?? (adding?.row.runsOn.kind === "cloud" ? ({ kind: "cloud", key: CLOUD_PLACE, name: "Cloud", mark: "cloud" } as const) : undefined)
   const key = place ? placeKey(place) : undefined
   const remembered = key ? memory.loadouts[key] : undefined
 
@@ -136,7 +135,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const [catalog, setCatalog] = useState<Catalog | undefined>(undefined)
   // Each harness signed in on the device from here: its harnesses are read again.
   const [signedIn, setSignedIn] = useState(0)
-  const [pickedProject, setPickedProject] = useState<string | null | undefined>(startIn?.project)
+  const [pickedProject, setPickedProject] = useState<string | null | undefined>(startIn && !startIn.place ? null : startIn?.project)
   const [picked, setPicked] = useState<{ harness: string; model: string | undefined } | undefined>(undefined)
   const [picking, setPicking] = useState<Picking>(undefined)
   // The chip a choice was opened from: wide, its choices grow from it.
@@ -162,9 +161,9 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const [ladders, setLadders] = useState<Record<string, Ladder> | undefined>(undefined)
   // A `+` starts on its Thread's harness and live mode; a level picked in its sheet is for this start alone, as the
   // desk's draft keeps it, never the account's choice for every new session.
-  const live = useLiveMode(adding?.conversation)
+  const live = useLiveMode(adding?.row.conversation)
   const [pickedHere, setPickedHere] = useState<CarriedAccess | undefined>(undefined)
-  const carried: CarriedAccess | undefined = pickedHere ?? (adding ? { harness: adding.harness, ...(live && { mode: live.id, ...(live.access && { access: live.access }) }) } : undefined)
+  const carried: CarriedAccess | undefined = pickedHere ?? (adding ? { harness: adding.row.harness, ...(live && { mode: live.id, ...(live.access && { access: live.access }) }) } : undefined)
 
   useEffect(() => {
     let current = true
@@ -205,7 +204,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         (found) => current && setLadders(found),
         () => undefined
       )
-    if (at.kind === "device") void macCatalog(client.gateway, client.deviceId, at.deviceId, into?.folder, (found) => current && setCatalog(found))
+    if (at.kind === "device") void macCatalog(client.gateway, client.deviceId, at.deviceId, into?.row.folder, (found) => current && setCatalog(found))
     else {
       // The cloud's harnesses, with the models the person's most recent Mac lists for each.
       let macs: Catalog | undefined
@@ -235,14 +234,14 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     }
   }, [key, client, signedIn, online])
 
-  // Pin even the default. An arriving row or a removed project must never redirect a draft.
-  const project = adding?.folder ?? draftProject(projects, pickedProject, remembered?.project)
+  // Pin a remembered choice. A routed or changed destination never inherits one.
+  const project = adding ? adding.row.folder : draftProject(projects, pickedProject, key === memory.place ? remembered?.project : undefined)
   if (!adding && online && !legacy && pickedProject === undefined && project) setPickedProject(project)
   const offered = useMemo(() => (catalog ? orderedHarnesses(catalog, list.rows) : []), [catalog, list.rows])
   const usable = offered.filter((each) => each.available || each.pending)
   const preferred = picked
     ? offered.find((each) => each.harness === picked.harness)
-    : usable.find((each) => each.harness === adding?.harness) ?? usable.find((each) => each.harness === remembered?.harness) ?? usable[0]
+    : usable.find((each) => each.harness === adding?.row.harness) ?? usable.find((each) => each.harness === remembered?.harness) ?? usable[0]
   const chosenHarness = preferred?.available ? preferred : undefined
   const harness = chosenHarness?.harness
   const resolved = chosenHarness && startTuning(chosenHarness, defaults?.[chosenHarness.harness], picked?.model, !picked && remembered?.harness === chosenHarness.harness ? remembered.model : undefined)
@@ -254,7 +253,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     ? `${webHarnessLabel(picked.harness)} isn't available here. Choose another harness or place.`
     : resolved?.issues[0]?.message
   const access = harness && choices ? startAccess(harness, carried, choices, ladders?.[harness]) : undefined
-  const projectName = adding ? folderName(adding.folder) : (projects?.find((each) => each.id === project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
+  const projectName = adding && project ? folderName(project) : (projects?.find((each) => each.id === project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
   const problem = issue ?? failure
   const ready = online && !issue && project !== undefined && harness !== undefined && status === undefined
 
@@ -296,7 +295,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
       let started: Started
       if (adding) {
         setStatus(`Starting ${webHarnessLabel(harness)} ${adding.apex ? "in this Apex" : "beside this Thread"}…`)
-        started = await addSession(client.gateway, client.deviceId, adding.owner, { thread: adding.thread, folder: adding.folder, harness, tuning, mode: access?.mode, message })
+        started = await addSession(client.gateway, client.deviceId, adding.row, { harness, tuning, mode: access?.mode, message })
       } else if (place.kind === "device") {
         // A repository the device has no Thread in yet: its checkout found there, or cloned, first.
         const repository = projects?.some((each) => each.id === project) ? undefined : typedRepository(project)
@@ -338,12 +337,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
       setChosenPlace(next)
     }
     if (folder) setPickedProject(folder)
-    else if (next !== chosenPlace) {
-      // A switch can follow an unambiguous existing checkout. Otherwise wait for an explicit project.
-      const origin = local.find((each) => each.id === project)?.repository
-      const matches = origin ? locations.filter((each) => each.device === next && each.repository === origin) : []
-      setPickedProject(matches.length === 1 ? matches[0]!.id : null)
-    }
+    // An origin groups choices for display. It cannot choose a checkout on another device.
+    else if (next !== chosenPlace) setPickedProject(null)
     setPicking(undefined)
   }
   const where = (
@@ -394,7 +389,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
           </button>
         </div>
       ) : null}
-      <Composer autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={start} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.thread}` : "thread")} />
+      <Composer autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={start} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.row.thread}` : "thread")} />
       <PlaceSheet anchor={chip} open={picking === "place"} onDismiss={() => setPicking(undefined)} all={all} chosen={chosenPlace} now={placesAt} onPick={choose} />
       <ProjectSheet anchor={chip} open={picking === "project"} onDismiss={() => setPicking(undefined)} place={place} all={all} live={list.phase === "live"} locations={locations} hosted={hosted} chosen={project} onPick={choose} />
       <AccessSheet

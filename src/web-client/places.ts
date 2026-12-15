@@ -77,9 +77,9 @@ export function harnessOrder(rows: readonly ListedSession[], signedIn: readonly 
 }
 
 /** Once a draft has a project, a list update can never redirect it. A null
- * choice means the destination changed without a unique matching checkout. */
+ * choice means the destination changed and needs a fresh choice. */
 export function draftProject(projects: readonly StartProject[] | undefined, picked: string | null | undefined, remembered?: string): string | undefined {
-  if (picked === undefined) return (projects?.find((each) => each.id === remembered) ?? projects?.[0])?.id
+  if (picked === undefined) return projects?.find((each) => each.id === remembered)?.id
   if (!picked) return undefined
   if (projects?.some((each) => each.id === picked)) return picked
   return picked.startsWith("https://github.com/") && typedRepository(picked) ? picked : undefined
@@ -124,6 +124,18 @@ export function orderedHarnesses(catalog: Catalog, rows: readonly ListedSession[
     return at === -1 ? order.length + catalog.order.indexOf(harness) : at
   }
   return [...catalog.harnesses].sort((left, right) => rank(left.harness) - rank(right.harness))
+}
+
+/** A folder can belong to several computers. A routed start then needs a destination choice. */
+export function projectPlace(rows: readonly ListedSession[], folder: string): PlaceKey | undefined {
+  let place: PlaceKey | undefined
+  for (const row of rows) {
+    if (row.folder !== folder && row.project?.folder !== folder) continue
+    const next = row.runsOn.kind === "cloud" ? CLOUD_PLACE : row.runsOn.deviceId
+    if (place && place !== next) return undefined
+    place = next
+  }
+  return place
 }
 
 /**

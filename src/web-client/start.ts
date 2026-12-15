@@ -1,3 +1,5 @@
+import { sameRunsOn, type ListedSession } from "@mako/protocol/thread-listing"
+import { accountListStore } from "./account-list"
 import type { ClientSession, Json } from "@mako/protocol"
 import { bootFolder, type CloudRepository } from "@mako/host/contracts/cloud-threads"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
@@ -271,17 +273,31 @@ export async function ownerCall<Result>(gateway: HostCalling, webDeviceId: strin
   return decodeRuntimeValue(value) as Result
 }
 
-/**
- * The desk's `+` from here: on the Thread's owner (`mako:thread-create-session`) a new Thread in its place, or on an
- * Apex a new conversation of it, then the harness started in it in the Thread's folder, in the person's mode for it,
- * with the first message. `threadId` is the Thread the host placed it in, which a plain Thread's `+` makes anew.
- */
-export function addSession(gateway: Gateway, webDeviceId: string, owner: Owner, start: Loadout & { thread: string; folder: string; message: FirstMessage }): Promise<Started> {
+/** A project groups Sessions, but only the original Session can identify where its new tab belongs. */
+function sessionFolder(source: ListedSession): string {
+  const list = accountListStore.get()
+  const row = list.rows.find((each) => each.session === source.session)
+  const owner = source.runsOn
+  if (list.phase !== "live" || (owner.kind === "device" && (!list.devices.has(owner.deviceId) || list.quiet.has(owner.deviceId))))
+    throw new Error("Reconnect to the Thread’s computer before starting a new conversation.")
+  if (!row?.folder || row.move || row.thread !== source.thread || row.conversation !== source.conversation ||
+      row.generation !== source.generation || !sameRunsOn(row.runsOn, owner) || row.folder !== source.folder ||
+      row.project?.folder !== source.project?.folder || row.worktree?.branch !== source.worktree?.branch)
+    throw new Error("The Thread’s checkout changed. Reopen the Thread before starting a new conversation.")
+  return row.folder
+}
+
+/** A plain Thread's + makes a new Thread beside it. An Apex keeps its new conversation in the same Thread. */
+export function addSession(gateway: Gateway, webDeviceId: string, source: ListedSession, start: Loadout & { message: FirstMessage }): Promise<Started> {
   return whileBusy(
     (async () => {
-      const placement = await ownerCall<ThreadPlacement>(gateway, webDeviceId, owner, "mako:thread-create-session", [crypto.randomUUID(), start.thread])
+      const owner: Owner = source.runsOn.kind === "cloud" ? source.runsOn : { kind: "mac", deviceId: source.runsOn.deviceId }
+      sessionFolder(source)
+      const placement = await ownerCall<ThreadPlacement>(gateway, webDeviceId, owner, "mako:thread-create-session", [crypto.randomUUID(), source.thread])
       const conversationId = crypto.randomUUID()
-      await ownerCall<Json>(gateway, webDeviceId, owner, "mako:live-start", [start.harness, start.folder, startOptions(conversationId, start.message, start, { session: placement.session })], { history: true })
+      // The account stream can announce a transfer or removal while the owner creates the tab.
+      const folder = sessionFolder(source)
+      await ownerCall<Json>(gateway, webDeviceId, owner, "mako:live-start", [start.harness, folder, startOptions(conversationId, start.message, start, { session: placement.session })], { history: true })
       return { conversationId, threadId: placement.thread }
     })()
   )

@@ -3,13 +3,16 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { summaryRows, summaryTips, summaryChanges } from "./worktree-summary-rows.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
+import { sameFolder, withinFolder } from "../base/real-folders.js"
+import { pathInside, worktreeIn, worktreePathKey } from "../contracts/worktree-paths.js"
+import { isFolder, localFolderPath } from "../base/folder-return.js"
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import type { ThreadStore } from "../threads/index.js"
-import type { ThreadId } from "../contracts/thread-identity.js"
+import { SessionIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { WORKTREE_BRANCH_PREFIX as BRANCH_PREFIX, PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, worktreeCheckout, worktreeSlug, type RetiredRepository, type RetiredWork } from "../contracts/thread-worktrees.js"
 import { privateIgnored } from "./worktree-rebuildable.js"
 import { applyMoveCheckpoint, captureMoveCheckpoint } from "./move-checkpoint.js"
@@ -829,6 +832,39 @@ export class ThreadWorktreeService {
   /** A worktree of the Thread this conversation's journal joined, on this device; a project of several repositories has one per repository. */
   ofConversation(conversationId: string): ThreadWorktree | undefined {
     return this.threadCheckout(conversationId)?.worktrees[0]
+  }
+
+  /** A new tab stays in the exact place it was opened beside. Split Threads can
+   * share a checkout. A sibling on its own branch cannot use that checkout. */
+  async checkSessionFolder(session: string, cwd: string): Promise<void> {
+    const id = SessionIdSchema.parse(session)
+    const placed = this.threads.sessionPlacement(id)
+    if (!placed || this.threads.execution(id)?.state !== "here")
+      throw new Error("Open the Thread on its current device before starting another conversation.")
+    if (!isFolder(cwd)) throw new Error("Restore the Thread’s folder before starting another conversation.")
+    const place = this.threads.placeOf(placed.thread)
+    const all = this.threads.worktrees()
+    const members = all.filter((member) => member.thread === place)
+    const wrong = "The Thread’s checkout changed. Reopen it in the original worktree before starting another conversation."
+    if (!members.length) {
+      if (worktreeIn(all, cwd) || withinFolder(cwd, this.root)) throw new Error(wrong)
+      return
+    }
+    const first = members[0]!
+    const checkout = worktreeCheckout(first)
+    const physical = await realpath(checkout)
+    if (!worktreeIn(members, cwd) || !pathInside(physical, await realpath(cwd)) ||
+        worktreePathKey(join(await realpath(dirname(checkout)), basename(checkout))) !== worktreePathKey(physical)) throw new Error(wrong)
+    // Read Git afresh. A folder recreated at a remembered path can now be
+    // another clone, even with the same remote and branch.
+    for (const member of members) {
+      if (worktreeCheckout(member) !== checkout || !pathInside(physical, await realpath(member.path))) throw new Error(wrong)
+      const [root, common, dir] = (await this.git.readOutput(member.path,
+        ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--git-dir"])).split("\n")
+      const source = await this.git.readOutput(member.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+      if (!dir || !sameFolder(root, member.path) || !sameFolder(common, source) || sameFolder(dir, common) ||
+          !sameFolder(resolve(dir, (await readFile(join(dir, "gitdir"), "utf8")).trim()), join(member.path, ".git"))) throw new Error(wrong)
+    }
   }
 
   /** The checkout of the Thread this conversation's journal joined, on this device. */
@@ -2919,6 +2955,7 @@ export class ThreadWorktreeService {
 
   private async create(conversationId: string, cwd: string, name: string | undefined, from: WorktreeFrom, onStep?: (step: WorktreeStep) => void, branch?: string): Promise<Receipt> {
     const began = performance.now()
+    if (!localFolderPath(cwd)) throw new Error("Choose a project folder on this computer before making a worktree.")
     const source = await realpath(cwd)
     let receipt = await this.receipt(conversationId)
     if (receipt && receipt.source !== source) throw new Error("This conversation's worktree was made from another folder")

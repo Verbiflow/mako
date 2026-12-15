@@ -130,10 +130,7 @@ assert.deepEqual(hungFins([placedFin], [settled], true).placed, [settled])
 
 // A folder pages its Threads, whether or not they lead Fins: the lead rows, then "Show N more", a page per press.
 const rows = Array.from({ length: 12 }, (_, index) => `apex-${index}`)
-assert.deepEqual(folderPage(rows, [], 0), { shownLive: [], visible: rows.slice(0, FOLDER_LEAD_ROWS), more: 12 - FOLDER_LEAD_ROWS }, "a folder shows its first rows only, and offers the rest")
-assert.deepEqual(folderPage(rows, [], 1).visible, rows.slice(0, FOLDER_LEAD_ROWS + PAGE_ROWS), "a press shows a page more")
-assert.equal(folderPage(rows, [], 2).more, 0)
-const live = ["agent-a", "agent-b"]
-assert.deepEqual(folderPage(rows, live, 0), { shownLive: live, visible: rows.slice(0, FOLDER_LEAD_ROWS - 2), more: 12 - 2 }, "its live agents come first, within the same rows")
-
+assert.deepEqual(folderPage(rows, 0), { visible: rows.slice(0, FOLDER_LEAD_ROWS), more: 12 - FOLDER_LEAD_ROWS }, "a folder shows its first rows only, and offers the rest")
+assert.deepEqual(folderPage(rows, 1).visible, rows.slice(0, FOLDER_LEAD_ROWS + PAGE_ROWS), "a press shows a page more")
+assert.equal(folderPage(rows, 2).more, 0)
 console.log("Apex row Fins: one ring and whose, the first ask folded, six open Fins needs-you first, the phone's alike with a placed Fin once, folders paged")

@@ -19,10 +19,10 @@ import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
-import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable } from "../src/web-client/places"
+import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
 import { DeviceProjects, projectLocations } from "../src/web-client/device-projects"
 import { placeLine } from "@mako/host/contracts/run-places"
-import { startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
+import { addSession, startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -380,6 +380,8 @@ test("New lists each device root, joins only matching origins and removes stale 
     [[STUDIO, "store"]], [[box, "store"]], [[pc, "storefront"], [STUDIO, "store"]],
   ])
   const studio = projects.filter((each) => each.device === STUDIO)
+  assert.equal(draftProject(studio, undefined), undefined, "recency never chooses an unrequested project")
+  assert.equal(draftProject(studio, undefined, "/removed"), undefined, "a stale remembered path needs an explicit choice")
   const pinned = draftProject(studio, undefined, studio[1]!.id)
   assert.equal(pinned, studio[1]!.id)
   assert.equal(draftProject([...studio].reverse(), pinned), pinned)
@@ -393,6 +395,47 @@ test("New lists each device root, joins only matching origins and removes stale 
   assert.equal(projectLocations(index.read(rows), new Set([box])).length, 1, "removing devices hides their locations even with old rows")
   assert.equal(index.read(rows.slice(1)).length, 3, "the last session leaving removes that checkout")
   assert.deepEqual(index.read([]), [])
+})
+
+test("opening beside a Thread keeps its own worktree and refuses a change during placement", async (t) => {
+  const project = { folder: "/code/shop" }
+  const runsOn = { kind: "device" as const, deviceId: STUDIO }
+  const first = row(1, { runsOn, project, thread: uuid(41), folder: "/trees/a", worktree: { branch: "a" } })
+  const second = row(2, { runsOn, project, thread: uuid(42), folder: "/trees/b", worktree: { branch: "b" } })
+  const rows = [second, first]
+  assert.deepEqual(new DeviceProjects().read(rows).map((each) => each.id), [project.folder])
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const calls: unknown[] = []
+  let change: ListedSession | undefined
+  t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
+    assert.equal(operation.target.kind === "runtime" && operation.target.runtimeId, `d-${STUDIO}`)
+    const args = MacCallArgsSchema.parse(operation.input.decode()).args
+    assert.ok(operation.op === "host.thread-create-session" || operation.op === "host.live-start")
+    calls.push(args[1]?.value)
+    if (change) accountListStore.set({ rows: [second, change] })
+    return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue({ thread: uuid(44), session: uuid(45) })!) }
+  })
+  const add = (source: ListedSession) => addSession(gateway, uuid(7), source, { harness: source.harness, mode: undefined, message: { text: "Check", attachments: [] } })
+  try {
+    accountListStore.set({ phase: "live", devices, rows, quiet: new Map() })
+    await add(first)
+    await add(second)
+    assert.deepEqual(calls, [first.thread, first.folder, second.thread, second.folder])
+    accountListStore.set({ quiet: new Map([[STUDIO, at(3)]]) })
+    await assert.rejects(add(first), /Reconnect/)
+    accountListStore.set({ quiet: new Map(), rows: [second] })
+    await assert.rejects(add(first), /checkout changed/)
+    assert.equal(calls.length, 4, "an offline or removed source cannot place a tab elsewhere")
+    for (change of [{ ...first, folder: second.folder }, { ...first, generation: 2 }, { ...first, worktree: second.worktree }, { ...first, runsOn: { kind: "device" as const, deviceId: uuid(8) } }]) {
+      accountListStore.set({ rows })
+      await assert.rejects(add(first), /checkout changed/)
+    }
+    assert.deepEqual(calls.slice(4), Array(4).fill(first.thread), "no launch after the source changes")
+  } finally {
+    accountListStore.set(before)
+    gateway.close()
+  }
 })
 
 test("a Windows project mirrors both members under one root, and a listed worktree without a known owner is never offered", () => {
@@ -434,6 +477,16 @@ test("renewal cannot use a different account to read projects or start work", as
   clock.mock.mockImplementation(() => now + 2_000)
   await assert.rejects(gateway.connection(), SignedOutError)
   gateway.close()
+})
+
+test("a routed project needs one exact destination, including worktree listings", () => {
+  const folder = "/Users/someone/api"
+  const first = row(30, { runsOn: { kind: "device", deviceId: STUDIO }, folder: "/worktrees/api", project: { folder } })
+  const second = row(31, { runsOn: { kind: "device", deviceId: uuid(901) }, folder })
+  assert.equal(projectPlace([first], folder), STUDIO)
+  assert.equal(projectPlace([first, second], folder), undefined)
+  assert.equal(projectPlace([second, first], folder), undefined)
+  assert.equal(projectPlace([first], "/other/api"), undefined)
 })
 
 test("the browser's New Apex is made on the Mac that runs Threads in its folder, one that's awake first", () => {

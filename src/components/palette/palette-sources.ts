@@ -22,7 +22,7 @@ import { settingsItems, type SettingsEntry } from "@/components/palette/settings
 import { useAutomations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { inboxModel, openInboxItem, useInbox, sameItems, type InboxAsk } from "@/state/inbox"
-import { openConversation, windowRoutesStore } from "@/state/window-routes"
+import { openConversation } from "@/state/window-routes"
 import { currentThreadTabs } from "@/state/thread-sessions"
 import { openInPane } from "@/state/session-panes"
 import { desktop } from "@/state/desktop"
@@ -270,12 +270,6 @@ export function needsItems(): PaletteItem[] {
   return inboxModel().asks.map(askItem)
 }
 
-function newThreadIn(cwd: string): void {
-  const { routes } = windowRoutesStore.get()
-  if (routes) routes.newThreadIn(cwd)
-  else void actions.newConversationIn(cwd)
-}
-
 /** Every project with a Thread, newest work first: Enter starts a Thread there; Tab looks inside. */
 export function useProjectItems(open: boolean): PaletteItem[] {
   // Read from the stores and ranked only while open: closed, a catalog change costs the palette nothing.
@@ -299,7 +293,7 @@ export function useProjectItems(open: boolean): PaletteItem[] {
             suggested: index,
             verb: "New Thread",
             alternate: { label: "Project settings", run: () => openProjectSettings(project.path) },
-            run: () => newThreadIn(project.path),
+            run: () => void actions.newConversationIn(project.path),
           }))
         : [],
     [open, refs, kept, chatRoot]

@@ -25,7 +25,7 @@ import { makoRecords } from "@mako/sessions/record-streams"
 import type { Git } from "@mako/git"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { isFolder } from "../base/folder-return.js"
+import { isFolder, localFolderPath } from "../base/folder-return.js"
 import { join } from "node:path"
 import type { Admission } from "../base/admission.js"
 import { readPull, RequiredChecks } from "../git/index.js"
@@ -467,7 +467,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const remakeWorktree = (id: string, cwd: string): Promise<WorktreeRestored | undefined> | undefined => {
     const worktrees = workspaces.worktrees
     const retired = threads.store?.retiredWorktrees().some((each) => cwd === each.path || cwd.startsWith(`${each.path}/`)) ?? false
-    if (!worktrees || (!retired && existsSync(cwd))) return undefined
+    if (!worktrees || !localFolderPath(cwd) || (!retired && existsSync(cwd))) return undefined
     return worktrees.remakeGone(cwd).then((restored) => {
       if (restored?.kind === "restored")
         live.recordNote(id, "Worktree made again", retired
@@ -1178,10 +1178,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     }
     const remembered = options.resume ? threads.memory?.recall(harness, options.resume) : undefined
     // A new Thread in a worktree starts there, and a new Thread outside any
-    // project in a chat folder of its own; a resume or a new tab of an
-    // existing Thread runs where that Thread already does. Once its
-    // worktree is removed, that's the project it was made from.
+    // project in a chat folder of its own. A new tab belongs to its Thread’s
+    // checkout, even if another worktree has the same Git origin.
     const fresh = !options.resume && !options.session
+    if (options.session && !options.resume && worktrees && !live.snapshot(options.conversationId))
+      await worktrees.checkSessionFolder(options.session, cwd)
     const landed = live.startFolder(harness, cwd, options)
     const chat = fresh && standsForNoProject(cwd) ? newChatFolder() : undefined
     if (options.worktree && !chat && !worktrees) throw new Error("Worktrees need the Thread store, which didn't open. Choose Project folder to work in the folder itself.")
