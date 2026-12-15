@@ -285,6 +285,10 @@ It cannot verify that each server is reachable or signed in.
 
 ### Reading status and oversized agent results
 
+Simulator replies put the JSON on one line so indentation in a console or
+accessibility tree doesn't push a complete reading out of the reply.
+A refusal still starts with its own line naming the code.
+
 `agents_status` returns one JSON object. A refused status read keeps
 `isError`, `refused` and `why` in place of repeating the refusal code on a
 separate line. A failed host call returns `isError` with the message in

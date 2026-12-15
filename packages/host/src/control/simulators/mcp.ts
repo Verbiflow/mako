@@ -28,7 +28,7 @@ export function simulatorToolSchema(tool: SimulatorToolDefinition): z.ZodType {
 
 /** What a tool says back: the host's answer as JSON, a refusal's reason on its first line. */
 export function simulatorToolText(answer: Json | undefined): string {
-  const json = JSON.stringify(answer, null, 2)
+  const json = JSON.stringify(answer)
   const refused = z.object({ refused: z.string() }).safeParse(answer)
   return refused.success ? `refused: ${refused.data.refused}\n${json}` : json
 }
