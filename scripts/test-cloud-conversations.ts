@@ -2462,7 +2462,7 @@ test("a verified LAN route restores open Threads without an account copy, with o
   assert.deepEqual(peer.ownerCalls, ["mako:live-state", "mako:live-read"])
 })
 
-for (const path of ["LAN", "gateway"] as const)
+for (const path of ["LAN", "gateway", "reconnected gateway"] as const)
   test(`a missing first Session cannot strand its sibling on the ${path}`, async (t) => {
     const peer = await peerRoutes("lan")
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100_000 })
@@ -2472,7 +2472,10 @@ for (const path of ["LAN", "gateway"] as const)
     if (path === "LAN") await peer.connect()
     else {
       peer.control.online = true
-      t.mock.timers.tick(15_000)
+      if (path === "reconnected gateway") {
+        peer.router.wake()
+        peer.link()
+      } else t.mock.timers.tick(15_000)
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
     assert.deepEqual(peer.checks, [peer.first.conversation, peer.second.conversation])
@@ -3308,7 +3311,7 @@ test("a message that waited in the account for this Mac's own Session is claimed
   assert.equal(taken.length, 1)
 })
 
-test("a message on a list heard late, which went to the cloud with a continue, is refused to this Mac and never runs here; a claim the network lost is asked again, and runs once", async () => {
+test("a message on a list heard late, which went to the cloud with a continue, is refused to this Mac and never runs here; a claim the network lost is asked again, and runs once", async (t) => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
   const session = randomUUID()
@@ -3350,23 +3353,24 @@ test("a message on a list heard late, which went to the cloud with a continue, i
 
   // Back on this Mac, a claim whose answer the network lost: asked again on the next change heard, granted, run once.
   tell?.({ seq: 5, event: { type: "sessions-listed", sessions: [{ ...row, generation: 3 }] } })
+  const turn = () => new Promise<void>((done) => setImmediate(done))
+  t.mock.timers.enable({ apis: ["setTimeout"] })
   const lost = message("Tag the release")
   answer = async () => { throw new Error("fetch failed") }
   tell?.({ seq: 6, event: { type: "messages-waiting", session, messages: [lost] } })
-  await until("claimed", () => claims.length === 2)
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await turn()
+  assert.equal(claims.length, 2)
   answer = async () => ({ granted: true })
   // The account took it off its list when it granted the lost claim: the list no longer says it waits.
   tell?.({ seq: 7, event: { type: "messages-waiting", session, messages: [] } })
-  await until("run", () => ran.length === 1)
+  await turn()
   tell?.({ seq: 8, event: { type: "messages-waiting", session, messages: [] } })
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await turn()
   assert.deepEqual([claims, ran], [[gone.id, lost.id, lost.id], [lost.id]], "asked again until answered, and run once")
 
   // A lost answer can outlive the listing, including when the claim already removed the message.
   const missing = message("Wait until this Session returns")
   const queued = message("Still in the queue")
-  const turn = () => new Promise<void>((done) => setImmediate(done))
   answer = async () => { throw new Error("Unavailable") }
   tell?.({ seq: 9, event: { type: "messages-waiting", session, messages: [missing] } })
   await turn()
@@ -3376,6 +3380,7 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   const unrelated = { ...row, session: randomUUID(), conversation: "elsewhere" }
   for (let i = 0; i < 30; i++) {
     await turn()
+    t.mock.timers.tick(60_000)
     tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [unrelated] } })
   }
   await turn()
