@@ -21,7 +21,7 @@ const POWER_EVERY_MS = 60_000
 /** Where this device's two forms go in the account, its reading copies and its originals; or why nothing goes. */
 export type UploadLinks = { state: "on"; copies: RecordsLink; originals: RecordsLink } | { state: "off"; reason: "signed-out" | "no-cloud" }
 
-type FinLookup = (harness: string, nativeId: string) => { threadId?: string; path: string } | undefined
+type FinLookup = (parent: string, harness: string, nativeId: string) => { threadId: string; path: string } | undefined
 
 /** What uploads read of the host: the Sessions the account lists of it, where they go, its power, and the catalog's sync. */
 export type UploadSources = {
@@ -91,10 +91,10 @@ export function uploadScope(
       if (!nativeId) continue
       const key = `${harness}\n${nativeId}`
       if (seen.has(key)) continue
-      const ref = finOf?.(harness, nativeId)
+      const ref = finOf?.(thread, harness, nativeId)
       const path = finOf ? ref?.path : pathOf(harness, nativeId)
       if (!path) continue
-      const fin = ref?.threadId && fins.get(ref.threadId)
+      const fin = ref && fins.get(ref.threadId)
       const own = fin ? finTier(fin, now) : undefined
       const tier = own === "now" ? own : parentTier ?? own
       if (!tier) continue

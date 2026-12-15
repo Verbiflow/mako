@@ -1232,9 +1232,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       path: (harness, nativeId) => reportWindow().native(harness, nativeId)?.path,
       agents: () => threads.store?.childSessions() ?? new Map(),
       fins: () => {
-        const window = reportWindow()
-        const hidden = threads.archives.hidden()
-        return (harness, nativeId) => window.fin(harness, nativeId, hidden)
+        const edges = threads.store?.edges()
+        return reportWindow().fins(threads.archives.hidden(), child => {
+          const edge = edges?.of(child)
+          return listedUnderApex(edge) ? edge.parent : undefined
+        })
       },
       scopeVersion: () => (threads.store ? `${threads.store.version()}:${catalogMoves}` : undefined),
       links: async () => {

@@ -1227,15 +1227,16 @@ test("a Fin qualifies by its own work or start when its parent is expired or has
   const fins = [
     fin(2, { kind: "working" }), fin(3, { kind: "ended", outcome: "done" }, cutoff), fin(4, { kind: "ended", outcome: "done" }),
     fin(5, { kind: "blocked", question: "Continue?", on: "person" }), fin(6, { kind: "working" }), fin(7, { kind: "working" }),
-    fin(8, { kind: "working" }), fin(9, { kind: "working" }), fin(10, { kind: "working" }),
+    fin(8, { kind: "working" }), fin(9, { kind: "working" }), fin(10, { kind: "working" }), fin(11, { kind: "working" }), fin(12, { kind: "working" }),
   ]
   const rows = ownedSessions({ ...host([summary("c-1", old, { nativeId: "parent" })]), fins: () => fins })
   assert.equal(rows.length, 1)
   const parent = rows[0]!
-  const refs = [2, 3, 4, 5, 6, 7, 8, 9].map(id => nativeRow(id, NOW, { archived: id === 6, nativeArchived: id === 7 }))
+  const refs = [2, 3, 4, 5, 6, 7, 8, 9, 11, 12].map(id => nativeRow(id, NOW, { archived: id === 6, nativeArchived: id === 7 }))
   const window = new ReportWindow(refs)
   const hidden = new Set([threadArchiveKey({ kind: "file", path: nativeRow(8, NOW).path }), threadArchiveKey({ kind: "native", provider: "claude", nativeId: "native-9" })])
-  const lookup = (harness: string, id: string) => window.fin(harness, id, hidden)
+  // Both still have local paths. One moved away and the other now belongs to a different parent.
+  const lookup = window.fins(hidden, child => child === uuid(211) ? undefined : child === uuid(212) ? uuid(101) : parent.thread)
   const agents = new Map([[parent.thread, [...refs, nativeRow(10, NOW), refs[0]!]]])
   const select = (row: ReportedSession, path?: string, now = NOW) => uploadScope([row], power, () => path, now, agents, lookup)
   const ids = (scope: SyncScope) => scope.sessions.map(item => item.nativeId)

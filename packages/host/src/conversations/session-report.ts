@@ -656,12 +656,14 @@ export class ReportWindow {
     return index === undefined ? undefined : this.rows[index]
   }
 
-  /** A nested Fin has no row of its own on which to check its archive keys. */
-  fin(harness: string, nativeId: string, hidden: ReadonlySet<string>): ThreadRef | undefined {
-    const ref = this.native(harness, nativeId)
-    if (!ref || ref.archived || ref.copyOnly || ref.nativeArchived) return undefined
-    if (hidden.has(threadArchiveKey({ kind: "native", provider: harness, nativeId })) || hidden.has(threadArchiveKey({ kind: "file", path: ref.path }))) return undefined
-    return ref
+  /** A cached path can outlive a Fin's move. Check the current local parent before using it. */
+  fins(hidden: ReadonlySet<string>, localParent: (child: string) => string | undefined) {
+    return (parent: string, harness: string, nativeId: string) => {
+      const ref = this.native(harness, nativeId)
+      if (!ref?.threadId || localParent(ref.threadId) !== parent || ref.archived || ref.copyOnly || ref.nativeArchived) return undefined
+      if (hidden.has(threadArchiveKey({ kind: "native", provider: harness, nativeId })) || hidden.has(threadArchiveKey({ kind: "file", path: ref.path }))) return undefined
+      return { threadId: ref.threadId, path: ref.path }
+    }
   }
 
   /** Use the same journals and native rows as a full report, even for a Thread that aged off the list. */
