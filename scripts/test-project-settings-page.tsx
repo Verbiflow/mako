@@ -26,7 +26,8 @@ import { setProjectHidden } from "@/state/rail-projects"
 import { prefsStore } from "@/state/prefs"
 import { projectGroups, projectSettingsStore, saveProjectBase } from "@/state/project-settings"
 import { changeWithAgent } from "@/state/recipe-change"
-import { actions } from "@/state/session"
+import { actions, store } from "@/state/session"
+import { META } from "@/dev/mock-fixtures"
 import { threadsStore } from "@/state/thread-store"
 import { parseMarkup, query, queryAll, textOf } from "./lib/static-markup"
 
@@ -200,7 +201,12 @@ assert.deepEqual(sent.at(-1), { call: "saveProjectSettings", args: [API, { baseB
 // Change with an agent: Settings closes, a new Thread in the project, the recipe attached, the words the person's.
 {
   const opened: string[] = []
-  Object.assign(actions, { newConversationIn: async (folder: string) => { opened.push(folder); return true } })
+  Object.assign(actions, { newConversationIn: async (folder: string) => {
+    opened.push(folder)
+    // Attachment checks the draft still belongs to the requested folder after opening the tab.
+    store.set({ meta: { ...META, cwd: folder } })
+    return true
+  } })
   events.length = 0
   await changeWithAgent(apiApp)
   assert.deepEqual(opened, [API], "a new Thread in the project")
