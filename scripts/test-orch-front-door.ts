@@ -566,7 +566,7 @@ function routedCalls(): void {
   assert.equal(call("mako", "agents_send", { forward: true }), undefined)
 }
 
-/** Only invariant routing paragraphs use cadence; facts and unresolved decisions still accompany every person message. */
+/** Unresolved decisions accompany every message. A fresh process also gets their exact IDs. */
 async function routingGuidanceCadence(): Promise<void> {
   let rules = "Keep the original rule and every unanswered decision."
   let refuse = false
@@ -589,13 +589,14 @@ async function routingGuidanceCadence(): Promise<void> {
     assert.ok(!("refused" in report))
     await world.settle(40)
     const count = () => world.prompts.filter(p => p.conversation === apex.conversation).reduce((n, p) => n + Number(p.text.includes(FRONT_DOOR_GUIDANCE[0])), 0)
-    const send = async (text: string) => {
+    const send = async (text: string, fresh = false) => {
       world.say(apex.conversation, text)
       await world.settle(30)
       const prompt = promptsOf(world, apex.conversation).filter(p => p.text.endsWith(text)).at(-1)
       assert.ok(prompt)
       assert.equal(spoken(prompt.text), text, "person's message stays exact")
-      assert.ok(prompt.text.includes(report.id) && prompt.text.includes("Mutation outcome is unknown; do not retry."), "pending identity and unknown outcome are rebuilt every time")
+      assert.equal(prompt.text.includes(`ask ${report.id}`), fresh, "the exact ID returns after a reset or failed handoff")
+      assert.ok(prompt.text.includes("Mutation outcome is unknown; do not retry.") && prompt.text.includes("agents_read"), "the unknown outcome and recovery path remain visible")
       assert.ok(prompt.text.includes("fin:worker"), "the dynamic roster is never deduplicated")
       return prompt.text
     }
@@ -613,17 +614,17 @@ async function routingGuidanceCadence(): Promise<void> {
     assert.ok((await send("Read the changed person rule.")).includes(rules))
     assert.equal(count(), initial + 1, "changing other rules does not repeat routing guidance")
     world.live.observe({ type: "live-update", id: apex.conversation, update: { kind: "event", label: CONTEXT_COMPACTED } })
-    const compacted = await send("After compaction.")
+    const compacted = await send("After compaction.", true)
     for (const line of FRONT_DOOR_GUIDANCE) assert.ok(compacted.includes(line))
     assert.ok(!(await send("After that.")).includes(FRONT_DOOR_GUIDANCE[0]))
     world.live.observe({ type: "live-rewound", id: apex.conversation, run: "fixture-rewind" })
-    assert.ok((await send("After rewind.")).includes(FRONT_DOOR_GUIDANCE[0]))
+    assert.ok((await send("After rewind.", true)).includes(FRONT_DOOR_GUIDANCE[0]))
     refuse = true
     world.say(apex.conversation, "Refused fixture message.")
     await world.settle(30, 20_000, "ignore")
-    assert.ok(!(await send("After failed delivery.")).includes(FRONT_DOOR_GUIDANCE[0]), "a refused send changes nothing the transcript holds: the guidance it heard before stands")
+    assert.ok(!(await send("After failed delivery.", true)).includes(FRONT_DOOR_GUIDANCE[0]), "a refused send changes nothing the transcript holds: the guidance it heard before stands")
     await world.restart()
-    assert.ok(!(await send("After host reconstruction.")).includes(FRONT_DOOR_GUIDANCE[0]), "a restarted host resuming the same session doesn't repeat what its transcript holds")
+    assert.ok(!(await send("After host reconstruction.", true)).includes(FRONT_DOOR_GUIDANCE[0]), "a restarted host resuming the same session doesn't repeat what its transcript holds")
     assert.ok(!(await send("After reconstruction settles.")).includes(FRONT_DOOR_GUIDANCE[0]))
     const full = world.agents.frontDoor(apex.conversation, {})
     const facts = world.agents.frontDoor(apex.conversation, {}, false)
