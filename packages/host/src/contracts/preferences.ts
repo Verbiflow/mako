@@ -1,3 +1,4 @@
+import { RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS } from "./rail-choices.js"
 import type { Preferences, PreferencesAnswer } from "@mako/protocol/preferences"
 import { z } from "zod"
 import { CloudSpendCeilingSchema, FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
@@ -123,6 +124,13 @@ export const PREFERENCE_SCHEMAS = {
    * level's placed by hand, by Thread, and the sort (Manual, Updated, Created). None: no folders, as last worked.
    */
   "rail.apexes": ApexPlacesSchema,
+  // Independent edits on two devices should only replace the choice the person touched.
+  "rail.grouping": z.enum(RAIL_GROUPINGS),
+  "rail.density": z.enum(RAIL_DENSITIES),
+  "rail.scope": z.enum(RAIL_SCOPES),
+  "rail.sortBy": z.enum(RAIL_SORTS),
+  "rail.harnesses": z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)).max(64),
+  "rail.nav": z.strictObject({ search: z.boolean(), inbox: z.boolean(), pulls: z.boolean(), automations: z.boolean(), setup: z.boolean() }),
   /** Settings › Keyboard: each command's chord the person set, by command ID; a command not named keeps Mako's. */
   keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
   /** The MCP servers that carry no secret, from every harness's user scope (`tools/mcp-account.ts`). */

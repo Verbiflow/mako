@@ -554,6 +554,11 @@ through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at fir
 `⋯` and a right-click on the top rows. The header names the view in use ("Apexes & Threads", "By project", …), and its
 Filter, `+` and `⋯` show under the pointer.
 
+The chosen view, density, sort, folder scope, harness filter and Customize sidebar choices follow the account
+independently. “This folder only” uses each window’s current folder. Focus, search, scroll and panel sizes stay local.
+A desktop takes these choices from its host, including cached offline edits. It never offers an old window’s
+unowned choices to an account. A missing choice uses the default without writing it back.
+
 For a Thread running on another computer, the owner lists its project separately from its working directory.
 The rail uses that project for grouping, search and the focused folder, including when the Thread opens from an
 offline copy. The working directory still names the actual checkout. An older listing without a project falls back
@@ -617,7 +622,8 @@ them first), and opens as its row does. The Apexes header's `⋯` makes folders 
 language and sorts them Manual, Updated (as last worked, the default) or Created; an Apex is dragged onto a folder's
 header to go in, onto the Apexes title to come out, and under Manual between rows to its place (`apex-drag.ts`; out of
 the rail the drag is the row's own `pressTab`). Folders stand above the Apexes in none; under Manual a new Apex goes
-to the top. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
+to the top. Equal dates break ties by Thread ID, and moving one Apex in Manual preserves the relative order of
+the others, including pinned and filtered Apexes. All of it is `rail.apexes` (`contracts/apex-places.ts`), kept in prefs and following the account like the
 theme (`account-preferences.ts`); a folded folder is remembered there, and deleting one puts its Apexes back at the
 top level. `test-apex-places.ts` holds it. In Apexes & Threads, a Thread at rest (Done for three days, or quiet for a week
 with nothing waiting, unread or given a Status, and not pinned) waits under one "N settled" line at the foot.

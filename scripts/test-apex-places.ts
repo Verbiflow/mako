@@ -25,6 +25,15 @@ assert.deepEqual(threads(arrangeApexes(rows, NO_APEX_PLACES).loose), ["a", "b", 
 assert.deepEqual(threads(arrangeApexes(rows, { ...NO_APEX_PLACES, sort: "created" }).loose), ["d", "b", "c", "a"])
 assert.deepEqual(threads(arrangeApexes(rows, { sort: "manual", folders: [], loose: ["c", "a"] }).loose), ["d", "b", "c", "a"])
 
+const tied = ["c", "a", "b"].map((id) => row(id, "", Number.NaN))
+for (const sort of ["manual", "created", "updated"] as const) {
+  const places = { ...NO_APEX_PLACES, sort }
+  assert.deepEqual(threads(arrangeApexes(tied, places).loose), threads(arrangeApexes(tied.toReversed(), places).loose), "equal dates cannot expose the device’s input order")
+}
+const partial = placeApex({ ...NO_APEX_PLACES, sort: "manual", loose: ["a", "b", "c"] }, "c", { folder: null, before: "a" }, { "": ["a", "c"] })
+assert.deepEqual(partial.loose, ["c", "a", "b"], "a hidden Apex stays after its neighbor")
+assert.deepEqual(placeApex({ ...NO_APEX_PLACES, sort: "manual", loose: ["a", "b", "c"] }, "d", { folder: null, before: "c" }, { "": ["a", "c"] }).loose, ["a", "b", "d", "c"], "a partial view preserves other Apexes’ relative order")
+
 // A folder holds its Apexes, ordered by the same sort; the rest stand at the top level.
 const folder: ApexPlaces = { sort: "updated", folders: [{ id: "f", name: "Design", apexes: ["c", "b"] }], loose: [] }
 const arranged = arrangeApexes(rows, folder)

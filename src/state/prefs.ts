@@ -1,3 +1,4 @@
+import { RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy } from "@mako/host/contracts/rail-choices"
 import { z } from "zod"
 import { terminalGroupSchema, type TerminalGroup } from "@/lib/terminal-layout"
 import { SessionSettingsSchema, SettingsPreferenceSchema, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
@@ -21,20 +22,7 @@ export type Theme = "dark" | "light" | "system"
 /** What the left rail is showing: your conversations, or the project. */
 export type RailMode = "threads" | "agents" | "files"
 
-/** How the session rail is scoped and grouped, mirroring ORCA's sidebar model. */
-export type RailScope = "workspace" | "all"
-export type RailSortBy = "recent" | "created" | "name"
-
-/**
- * How the rail organises Threads: Apexes on top and every other Thread below (the default); the same with each Apex's
- * Fins all shown; by project; every Thread newest first; or the archive.
- */
-export const RAIL_GROUPINGS = ["apexes", "apex-fins", "project", "recent", "archived"] as const
-export type RailGrouping = (typeof RAIL_GROUPINGS)[number]
-
-/** How much an Apex's row says: its name, its project and its Fins on two lines (the default), or its name alone. */
-export const RAIL_DENSITIES = ["detailed", "compact"] as const
-export type RailDensity = (typeof RAIL_DENSITIES)[number]
+export { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy } from "@mako/host/contracts/rail-choices"
 
 interface PreferenceStringMap {
   [key: string]: string
@@ -300,6 +288,12 @@ export const FOLLOWED = [
   ["keybindings", "keybindings"],
   ["models.defaults", "providerSettings"],
   ["rail.apexes", "railApexes"],
+  ["rail.grouping", "railGrouping"],
+  ["rail.density", "railDensity"],
+  ["rail.sortBy", "railSortBy"],
+  ["rail.scope", "railScope"],
+  ["rail.harnesses", "agentHarnessFilter"],
+  ["rail.nav", "railNav"],
   ["agents.addTools", "agentsAddTools"],
   ["agents.addServers", "agentsAddServers"],
   ["agents.editRules", "agentsEditRules"],
@@ -497,12 +491,12 @@ function parsePrefs(value: JsonValue): Prefs | null {
     ),
     railScope: readChoice(
       value.railScope,
-      ["workspace", "all"],
+      RAIL_SCOPES,
       defaults.railScope
     ),
     railSortBy: readChoice(
       value.railSortBy,
-      ["recent", "created", "name"],
+      RAIL_SORTS,
       defaults.railSortBy
     ),
     collapsedGroups: readStringList(

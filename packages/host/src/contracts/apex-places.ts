@@ -109,8 +109,9 @@ export interface ArrangedApexes<Row> {
 
 /** `rows` in the order `sort` gives them, `listed` the order placed by hand for Manual. */
 function ordered<Row extends ApexPlaceRow>(rows: readonly Row[], sort: ApexSort, listed: readonly string[]): Row[] {
-  const byCreated = (left: Row, right: Row) => (Number.isNaN(right.created) ? -Infinity : right.created) - (Number.isNaN(left.created) ? -Infinity : left.created) || right.at.localeCompare(left.at)
-  if (sort === "updated") return [...rows].sort((left, right) => right.at.localeCompare(left.at))
+  const byUpdated = (left: Row, right: Row) => right.at.localeCompare(left.at) || left.thread.localeCompare(right.thread)
+  const byCreated = (left: Row, right: Row) => (Number.isNaN(right.created) ? -Infinity : right.created) - (Number.isNaN(left.created) ? -Infinity : left.created) || byUpdated(left, right)
+  if (sort === "updated") return [...rows].sort(byUpdated)
   if (sort === "created") return [...rows].sort(byCreated)
   const place = new Map(listed.map((thread, index) => [thread, index]))
   const unplaced = rows.filter((row) => !place.has(row.thread)).sort(byCreated)
@@ -146,7 +147,11 @@ export function arrangeApexes<Row extends ApexPlaceRow>(rows: readonly Row[], pl
   for (const row of rows) {
     const folder = folderOf.get(row.thread)
     if (folder === undefined) loose.push(row)
-    else inFolder.set(folder, [...(inFolder.get(folder) ?? []), row])
+    else {
+      const inside = inFolder.get(folder)
+      if (inside) inside.push(row)
+      else inFolder.set(folder, [row])
+    }
   }
   return {
     folders: places.folders.map((folder) => ({ folder, rows: ordered(inFolder.get(folder.id) ?? [], places.sort, folder.apexes) })),
@@ -163,10 +168,10 @@ export interface ApexLanding {
   before: string | null
 }
 
-/** `listed` in the order `shown` draws them, with those not drawn now (filtered out, archived) kept after. */
+/** Manual already draws the saved order with new Apexes above it. Keep filtered and pinned rows in place. */
 function asShown(listed: readonly string[], shown: readonly string[]): string[] {
-  const drawn = new Set(shown)
-  return [...shown, ...listed.filter((thread) => !drawn.has(thread))]
+  const placed = new Set(listed)
+  return [...shown.filter((thread) => !placed.has(thread)), ...listed]
 }
 
 /**
