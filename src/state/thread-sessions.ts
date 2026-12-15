@@ -9,7 +9,7 @@ import { laterPrompt } from "@mako/host/contracts/worked-at"
 import type { PromptAttachment, ThreadRef } from "@/lib/types"
 import { harnessLabel } from "@/lib/harness-label"
 import { getMako } from "@/lib/bridge"
-import { foldRowSession, type FoldRow } from "@/lib/thread-fold"
+import { EMPTY_FOLD, foldRowSession, type FoldRow, type ThreadFold } from "@/lib/thread-fold"
 import { acp, acpForThread, acpStore, activeAcp, useAcp, type AcpState, type StartFirst } from "@/state/acp"
 import { sameAcpPresence, selectAcpPresence, type AcpPresence } from "@/state/acp-presence"
 import { currentDescriptor, sayUnavailable } from "@/state/new-thread-start"
@@ -350,40 +350,66 @@ export function sessionTabFacts(tab: Extract<SessionTab, { kind: "session" }>, g
   return facts
 }
 
-// Sorting can ask for every Session at once, including closed conversations.
+// Index closed conversations too. A catalog entry can stand for a conversation by path
+// or by native identity before the Session id lands (see readsThreadRefs).
 const promptsBySession = railDerived((state) => {
-  const times = new Map<string, number>()
-  for (const conversation of Object.values(state.conversations)) {
-    if (conversation.kind === "starting" || !conversation.sessionId || conversation.promptedAt === undefined) continue
-    times.set(conversation.sessionId, Math.max(times.get(conversation.sessionId) ?? 0, conversation.promptedAt))
+  const sessions = new Map<string, number>()
+  const paths = new Map<string, number>()
+  const identities = new Map<string, number>()
+  const keep = (index: Map<string, number>, key: string, at: number) => {
+    if (at > (index.get(key) ?? -Infinity)) index.set(key, at)
   }
-  return times
+  for (const conversation of Object.values(state.conversations)) {
+    if (conversation.kind === "starting" || conversation.promptedAt === undefined) continue
+    const { sessionId, promptedAt, threadPath, nativePaths } = conversation
+    if (sessionId) keep(sessions, sessionId, promptedAt)
+    if (threadPath) keep(paths, threadPath, promptedAt)
+    for (const path of nativePaths ?? []) keep(paths, path, promptedAt)
+    if (conversation.session.nativeId) keep(identities, `${conversation.harness}:${conversation.session.nativeId}`, promptedAt)
+  }
+  return { sessions, paths, identities }
 })
 
 /** When the person last sent a Session a message, from any conversation of it this window holds, closed ones too. */
 export function sessionPromptedAt(state: AcpState, session: string): number | undefined {
-  return promptsBySession(state).get(session)
+  return promptsBySession(state).sessions.get(session)
 }
 
-/** The timestamps the project list shows, including those it can hold under the pointer.
- * A catalog row without an override keeps its existing stable file rank. */
+/** A journal write can outlive the last message by days. Use the person's clock where known,
+ * even if an older owner listed a later write. A native file without one keeps its stable rank. */
 export function projectRowTimes(
   state: AcpState,
   shownRefs: readonly ThreadRef[],
   shownLive: readonly AcpPresence[],
   threadOf: Readonly<Record<string, string>>,
-  apexThreads: ReadonlySet<string>
+  apexThreads: ReadonlySet<string>,
+  fold: ThreadFold = EMPTY_FOLD
 ): ReadonlyMap<string, number> {
   const times = new Map<string, number>()
+  const prompts = promptsBySession(state)
+  const prompt = (row: ProjectRow) => {
+    const session = row.sessionId ? prompts.sessions.get(row.sessionId) : undefined
+    if ("key" in row) return laterPrompt(session, row.promptedAt)
+    return session ?? prompts.paths.get(row.path) ?? prompts.identities.get(`${row.harness}:${row.identity ?? row.nativeId}`)
+  }
   const add = (row: ProjectRow) => {
+    const key = projectRowKey(row)
     const thread = rowThread(row, threadOf)
-    const live = "key" in row
-    let at = live ? row.movedAt ?? row.createdAt : undefined
-    if (thread && (apexThreads.has(thread) || threadRollup(state, thread).total)) {
-      const prompted = live ? row.promptedAt : row.sessionId ? sessionPromptedAt(state, row.sessionId) : undefined
-      at = parentWorkedAt(state, thread, prompted) ?? at
+    const folded = fold.byLead.get(key)
+    let prompted = folded ? undefined : prompt(row)
+    let at = prompted
+    for (const member of folded?.members ?? []) {
+      const each = member.kind === "live" ? member.presence : member.ref
+      const sent = prompt(each)
+      prompted = laterPrompt(prompted, sent)
+      const moved = sent ?? ("path" in each ? Date.parse(each.updatedAt ?? each.startedAt ?? "") : each.movedAt ?? each.createdAt)
+      if (Number.isFinite(moved)) at = laterPrompt(at, moved)
     }
-    if (at !== undefined) times.set(projectRowKey(row), at)
+    if (thread && (apexThreads.has(thread) || threadRollup(state, thread).total))
+      at = parentWorkedAt(state, thread, prompted)
+    if (at === undefined && "key" in row) at = row.movedAt ?? row.createdAt
+    if (at === undefined && "path" in row && !row.updatedAt && row.startedAt) at = Date.parse(row.startedAt)
+    if (at !== undefined && Number.isFinite(at)) times.set(key, at)
   }
   shownRefs.forEach(add)
   shownLive.forEach(add)

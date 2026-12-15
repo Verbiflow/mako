@@ -58,12 +58,14 @@ const IDLE: ThreadStatus = { kind: "idle" }
 export const LiveAgentRow = memo(function LiveAgentRow({
   presence,
   folded,
+  projectAt,
   indent = false,
   detailed = false,
 }: {
   presence: AcpPresence
   /** Set when this row stands for a Thread with several Sessions. */
   folded?: FoldedThread
+  projectAt?: number
   indent?: boolean
   /** The rail's minute: the times the row says (when it moved, when its device was last seen) are read again as it turns. */
   now?: number
@@ -89,8 +91,8 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
   // A row with Fins says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
-  const workedAt = useApexWorkedAt(withFins ? thread : undefined, presence.promptedAt)
-  const rowAt = withFins && workedAt !== undefined ? workedAt : presence.movedAt
+  const workedAt = useApexWorkedAt(withFins && projectAt === undefined ? thread : undefined, presence.promptedAt)
+  const rowAt = projectAt ?? (withFins ? workedAt : undefined) ?? presence.movedAt
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
   const viewedMember = useThreads((state) => {
@@ -188,7 +190,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const end = (
     <>
       {presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
-      <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={mark.fins === "beside"} work={work} dot={dot}>
+      <RowEnd status={status} updatedAt={rowAt} finsWorking={mark.fins === "beside"} work={work} dot={dot}>
         {quiet ? (
           <span data-last-seen title={placeName ? `${quietTitle(placeName, presence.quietWhy)}, ${lastSeen}` : `Last seen ${copyAge(presence.quietSince!)}`} className="tabular text-label text-faint">
             {/* "seen", so it doesn't read as an idle row's time of its last change. */}

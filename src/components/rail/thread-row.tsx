@@ -115,7 +115,7 @@ export const TWO_LINE_ACTIONS = "items-start pt-0.5"
  * beside a dot that asks for the person (`finsWorking`) is their ring a mark of its own. Hover gives the slot to the
  * row's actions; ⌘ held, to its jump key.
  */
-export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: { status: ThreadStatus; updatedAt?: string; finsWorking?: boolean; work?: WorkStatus | null; dot?: ReactNode; children?: ReactNode }) {
+export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: { status: ThreadStatus; updatedAt?: string | number; finsWorking?: boolean; work?: WorkStatus | null; dot?: ReactNode; children?: ReactNode }) {
   return (
     <span data-row-end className="flex min-w-7 shrink-0 items-center justify-end gap-1.5">
       {finsWorking ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
@@ -199,6 +199,7 @@ function shownPath(state: ThreadsState): string | undefined {
 export const ThreadRow = memo(function ThreadRow({
   threadRef: ref,
   folded,
+  projectAt,
   indent,
   showFolder,
   detailed,
@@ -206,6 +207,9 @@ export const ThreadRow = memo(function ThreadRow({
   threadRef: ThreadRef
   /** Set when this row stands for a Thread with several Sessions. */
   folded?: FoldedThread
+  projectAt?: number
+  /** Read the age again on each minute of the project list. */
+  now?: number
   indent?: boolean
   /** In a list of every project's Threads: the row leads with its project's icon, and names it in its tip. */
   showFolder?: boolean
@@ -251,8 +255,9 @@ export const ThreadRow = memo(function ThreadRow({
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
   // A row with Fins says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
-  const promptedAt = useRailAcp((state) => (withFins && ref.sessionId ? sessionPromptedAt(state, ref.sessionId) : undefined))
-  const workedAt = useApexWorkedAt(withFins ? thread : undefined, promptedAt)
+  const parent = withFins && projectAt === undefined ? thread : undefined
+  const promptedAt = useRailAcp((state) => (parent && ref.sessionId ? sessionPromptedAt(state, ref.sessionId) : undefined))
+  const workedAt = useApexWorkedAt(parent, promptedAt)
   // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
   const health = useApexes((state) => (thread ? state.byThread[thread]?.health : undefined))
   // An Apex takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
@@ -374,7 +379,7 @@ export const ThreadRow = memo(function ThreadRow({
   const end = (
     <>
       {health ? <HealthMarks health={health} /> : null}
-      <RowEnd status={status} updatedAt={withFins && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
+      <RowEnd status={status} updatedAt={projectAt ?? workedAt ?? ref.updatedAt} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
     </>
   )
 
