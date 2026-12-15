@@ -596,6 +596,24 @@ async function sleepyProxy(port: number) {
   return { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, sleep: () => pairs.forEach((pair) => (pair.asleep = true)) }
 }
 
+test("waking an idle owner replaces recently heard account and runtime sockets that silently lost traffic", async () => {
+  const cloud = await fakeCloud()
+  const network = await sleepyProxy(Number(new URL(cloud.url).port))
+  let linked = 0
+  const mac = await signedIn(cloud, { url: network.url, runtime: laptop, onRuntimeLinked: () => { linked += 1 } })
+  try {
+    await waitFor(() => linked === 1 && cloud.subscribes.length === 1, "the idle owner enrolled and subscribed")
+    network.sleep()
+    const began = performance.now()
+    mac.accounts.wake()
+    mac.accounts.wake()
+    await waitFor(() => linked === 2 && cloud.subscribes.length === 2, "both links recovered without a watched send or ownership wait")
+    assert.equal(cloud.enrolments.length, 2)
+    assert.ok(connected(mac.accounts.account().state))
+    console.log(`  idle owner recovered both links in ${(performance.now() - began).toFixed(0)} ms`)
+  } finally { await mac.accounts.close() }
+})
+
 test("a held ownership check promptly replaces a half-open account, then returns to idle", async () => {
   const cloud = await fakeCloud()
   const network = await sleepyProxy(Number(new URL(cloud.url).port))

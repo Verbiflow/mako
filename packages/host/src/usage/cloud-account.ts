@@ -2259,8 +2259,8 @@ export class CloudAccounts {
     const stale = this.#pool
     this.#pool = undefined
     void stale?.destroy().catch(() => undefined)
-    this.#accountLink?.wake()
-    this.#runtimeLink?.wake()
+    this.#accountLink?.wake("network")
+    this.#runtimeLink?.wake("network")
     for (const session of this.#sessions) session.wake()
   }
 
@@ -2539,7 +2539,7 @@ export class CloudAccounts {
     return SourceProjectReceiptSchema.parse(await (await this.#call("source-project.control", "POST", SOURCE_PROJECT_PATH, input)).json())
   }
 
-  session(): ClientSessionOverSockets {
+  session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets {
     const cloud = this.#require()
     const gateway = clientSessionOverSockets(
       // Saying the live form its followers read (`CloudConversations`, which relays it to windows that read it too).
@@ -2564,7 +2564,10 @@ export class CloudAccounts {
       usable: (route) => route.kind === "tailnet" || route.cert !== undefined,
       open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, LIVE_FORM), route.url), await this.#connectionToken(), signal),
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
-      changed: (runtimeId, state) => this.#options.log?.("another device is reached another way", { runtime: runtimeId, ...routeFields(state) }),
+      changed: (runtimeId, state) => {
+        this.#options.log?.("another device is reached another way", { runtime: runtimeId, ...routeFields(state) })
+        changed?.(runtimeId, state)
+      },
     })
     const session = routed ?? gateway
     // The host closes the account before calls finish draining. A follower keeping its session must

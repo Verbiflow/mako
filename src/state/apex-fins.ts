@@ -11,7 +11,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { personAsks, type PersonAsk } from "@/state/fin-asks"
 import { acp, acpStore, useAcp, type AcpState } from "@/state/acp"
 import { listLive } from "@/state/live-recovery"
-import { finSources, remoteFinParent, rosterConversation, threadChildren, type AcpConversation } from "@/state/acp-state"
+import { finSources, railDerived, remoteFinParent, rosterConversation, threadChildren, type AcpConversation } from "@/state/acp-state"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
 import { createHook, createStore } from "@/state/store"
 import { currentOnScreen } from "@/state/thread-sessions"
@@ -99,11 +99,23 @@ export function apexConversation(state: AcpState, thread: string): AcpConversati
   return rosterConversation(state, thread)
 }
 
+// Each roster row checks whether it opens. Keep just the first key per Thread so a streamed
+// update can reuse the lookup while the active Session and the conversation itself stay current.
+const firstByThread = railDerived((state) => {
+  const keys = new Map<string, string>()
+  for (const conversation of Object.values(state.conversations)) {
+    const thread = conversation.threadId
+    if (thread && !keys.has(thread)) keys.set(thread, conversation.key)
+  }
+  return keys
+})
+
 /** A Fin's own conversation in this window, when it has one: what opens when its tab is pressed. */
 export function childConversation(state: AcpState, child: string): AcpConversation | undefined {
   const active = state.activeKey ? state.conversations[state.activeKey] : undefined
   if (active?.threadId === child) return active
-  return Object.values(state.conversations).find((conversation) => conversation.threadId === child)
+  const key = firstByThread(state).get(child)
+  return key ? state.conversations[key] : undefined
 }
 
 /**

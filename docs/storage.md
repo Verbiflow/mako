@@ -121,7 +121,17 @@ Its local copies can go once the account holds them all:
 - **Records:** every session's newest capture was pushed whole (`remote_pushed` ≥ the session's newest capture), and the account, asked just before, holds each unit at the store's version and every chunk of its content (`verifyHeld`).
 - **Worktree:** clean and pushed or landed. Otherwise a Git bundle of its unpushed commits and changes (the moves checkpoint) is in the account, verified by its SHA-256.
 
-Sync normally pushes only Threads worked in within 7 days (`SYNC_WINDOW_MS`).
+A device lists a Thread through seven days after its last eligible activity
+(`SYNC_WINDOW_MS`), including its older Sessions up to the owner limit.
+A journal or native edit checks all eligible Sessions in that Thread together,
+even when the Thread has already aged off the list. A Session at work stays
+listed regardless of age. Paired devices share this list without a cloud plan.
+
+The cloud plan also keeps reading copies for the sync window. A listed local Fin
+that is at work or started within the window qualifies even if its parent
+is older or lacks a readable path. Only that Fin's eligible Sessions go with
+it. The device still checks catalog paths, archives and account ownership.
+Older originals catch up separately while plugged in and out of Low Power Mode.
 A Thread about to go cold is pushed first, whatever its age.
 
 **Resuming a cold Thread:**

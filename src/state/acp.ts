@@ -30,7 +30,7 @@ import type { SideQuestionCommand } from "@mako/host/contracts/live-side-questio
 import { submitTransfer } from "@/state/live-transfers"
 import { performLiveAction } from "@/state/live-actions"
 import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
-import { hydrateLive, readContinuation, readLive, readLives } from "@/state/live-recovery"
+import { hydrateLive, readContinuation, readLive, readLives, refreshOnOpen } from "@/state/live-recovery"
 import { letGoLive } from "@/state/live-door"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type {
@@ -231,7 +231,7 @@ export const acp = {
       })
     acpStore.set({ activeKey: key })
     if (conversation.kind === "live" && refresh)
-      void hydrateLive(key)
+      refreshOnOpen(key)
     threadsStore.set({ composerHarness: conversation.control?.bindings.find((binding) => binding.id === conversation.replyBindingId)?.provider ?? conversation.harness })
     // Opening the conversation acknowledges its failure, the way opening a
     // thread acknowledges an unread answer; the rail row and its folder's
