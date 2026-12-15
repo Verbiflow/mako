@@ -261,7 +261,7 @@ export const ThreadRow = memo(function ThreadRow({
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
   const working = status.kind === "working"
   const activeElsewhere = status.kind === "external-active"
-  const isPinned = usePrefs((prefs) => prefs.pinnedThreads.includes(ref.path))
+  const isPinned = usePrefs((prefs) => prefs.pinnedThreads.includes(ref.path) || Boolean(thread && prefs.railPins.includes(thread)))
   // The rail follows project folders; a row in a worktree, or moved by its harness, follows its own for the branch.
   const ownCheckouts = [...(ref.worktrees ?? []).filter((worktree) => !worktree.mirrors).map((worktree) => worktree.path), ref.currentCwd ?? ""].filter(Boolean).join("\n")
   useEffect(() => {
@@ -338,7 +338,7 @@ export const ThreadRow = memo(function ThreadRow({
     cwd: ref.cwd,
     archiveTargets: folded?.members.map(foldRowTarget),
     pinned: isPinned,
-    onPin: () => togglePinned(ref.path),
+    onPin: () => togglePinned(ref.path, thread),
     onRename: () => setEditing(named ?? ref.title ?? ""),
   }
   // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).

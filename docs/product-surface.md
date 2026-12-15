@@ -564,6 +564,10 @@ The rail uses that project for grouping, search and the focused folder, includin
 offline copy. The working directory still names the actual checkout. An older listing without a project falls back
 to that directory. A worktree on the reading computer with the same path says nothing about the remote project.
 
+Thread pins follow the Thread ID, including when the visible Session changes or the other computer has only a live
+row. A pinned Apex without a catalog entry takes a full row above the folders. Older path pins and native rows
+without a Thread ID stay local. Project Settings lists Windows drive roots as well as Unix roots.
+
 Inside each project the desk sorts local and remote Threads together before showing the first four.
 Latest activity uses the time shown on the row. For a parent with quiet Fins that means the later of the
 person’s last message and the latest Fin start. A Fin report alone cannot bring an old parent to the top.

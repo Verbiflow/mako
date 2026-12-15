@@ -101,7 +101,8 @@ export interface Prefs {
   /** Archiving a Thread removes its worktree too, once its work is in its project's branch and nothing is left uncommitted. */
   removeLandedOnArchive: boolean
   selectedDiffs: PreferenceStringMap
-  /** Threads kept at the top of both rails, by session path. */
+  /** Thread IDs in pin order. A native row without a Thread can only be pinned locally. */
+  railPins: string[]
   pinnedThreads: string[]
   pinnedProjects: string[]
   /** Projects kept out of the rail's project list, by folder; working in one brings it back. */
@@ -241,6 +242,7 @@ const defaults: Prefs = {
   newThreadsInWorktree: false,
   scanGuardedFolders: false,
   selectedDiffs: {},
+  railPins: [],
   pinnedThreads: [],
   pinnedProjects: [],
   hiddenProjects: [],
@@ -288,6 +290,7 @@ export const FOLLOWED = [
   ["keybindings", "keybindings"],
   ["models.defaults", "providerSettings"],
   ["rail.apexes", "railApexes"],
+  ["rail.pins", "railPins"],
   ["rail.grouping", "railGrouping"],
   ["rail.density", "railDensity"],
   ["rail.sortBy", "railSortBy"],
@@ -521,6 +524,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     cloneInto: readOptionalString(value.cloneInto)?.slice(0, 1024),
     scanGuardedFolders: readBoolean(value.scanGuardedFolders, defaults.scanGuardedFolders),
     selectedDiffs: readStringRecord(value.selectedDiffs),
+    railPins: defaults.railPins,
     pinnedThreads: readStringList(value.pinnedThreads, defaults.pinnedThreads),
     pinnedProjects: readStringList(
       value.pinnedProjects,
@@ -671,15 +675,16 @@ type BooleanPref = {
   [K in keyof Prefs]-?: Prefs[K] extends boolean ? K : never
 }[keyof Prefs]
 
-/** Pin or unpin a thread by its session path, newest pin first. */
-export function togglePinned(path: string) {
-  const current = prefsStore.get().pinnedThreads
-  setPref(
-    "pinnedThreads",
-    current.includes(path)
-      ? current.filter((entry) => entry !== path)
-      : [path, ...current]
-  )
+/** Only a deliberate pin can add a Thread to the account. Never offer an existing file path. */
+export function togglePinned(path: string | undefined, thread: string | undefined) {
+  const { pinnedThreads, railPins } = prefsStore.get()
+  if (path && pinnedThreads.includes(path)) {
+    setPref("pinnedThreads", pinnedThreads.filter((entry) => entry !== path))
+    if (!thread || !railPins.includes(thread)) return
+  }
+  if (thread && z.uuid().safeParse(thread).success) {
+    setPref("railPins", railPins.includes(thread) ? railPins.filter((id) => id !== thread) : [thread, ...railPins].slice(0, 400))
+  } else if (path) setPref("pinnedThreads", [path, ...pinnedThreads])
 }
 
 export function togglePinnedProject(path: string) {

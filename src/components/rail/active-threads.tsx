@@ -47,7 +47,7 @@ import { useThreadPurposes } from "@/state/thread-purposes"
 import { useThreadTitle } from "@/state/thread-titles"
 import { openFoldedThread } from "@/state/thread-sessions"
 import { cn } from "@/lib/utils"
-import { usePrefs } from "@/state/prefs"
+import { togglePinned, usePrefs } from "@/state/prefs"
 
 const IDLE: ThreadStatus = { kind: "idle" }
 
@@ -160,12 +160,15 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const archiveTargets = folded?.members.map((member): ThreadTarget =>
     member.kind === "native" ? nativeThreadTarget(member.ref) : { kind: "live", id: member.key }
   )
+  const pinned = usePrefs((prefs) => Boolean(thread && prefs.railPins.includes(thread)))
   const menu: ThreadMenuProps = {
     target: { kind: "live", id: presence.key },
     title,
     archived,
     running: presence.status === "running" || presence.status === "starting" || presence.status === "needs-permission",
     controlled: true,
+    pinned,
+    onPin: thread ? () => togglePinned(undefined, thread) : undefined,
     path: presence.threadPath,
     thread,
     cwd: presence.cwd,

@@ -125,6 +125,7 @@ export const PREFERENCE_SCHEMAS = {
    */
   "rail.apexes": ApexPlacesSchema,
   // Independent edits on two devices should only replace the choice the person touched.
+  "rail.pins": z.array(z.uuid()).max(400),
   "rail.grouping": z.enum(RAIL_GROUPINGS),
   "rail.density": z.enum(RAIL_DENSITIES),
   "rail.scope": z.enum(RAIL_SCOPES),

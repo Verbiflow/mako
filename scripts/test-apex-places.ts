@@ -94,6 +94,7 @@ assert.equal(promoteFolder(promoted, "gone", "x"), promoted, "a folder already g
 // its list; unpinned, it's back in its list, in its folder. A Thread filed in a folder, or a row with nothing to draw, stays.
 const slot = (thread: string, made = true) => ({ ...row(thread, "2026-12-01T10:00:00Z", 1), key: `/s/${thread}.jsonl`, made, tileRef: made ? { path: `/s/${thread}.jsonl` } : undefined })
 const slots = [slot("a"), slot("b"), slot("c"), slot("t", false)]
+assert.deepEqual(threads(apexTiles([slot("a", true, false)], ["/s/a.jsonl"]).tiles), ["a"], "a live-only Apex stands at the top too")
 const pinned = apexTiles(slots, ["/s/b.jsonl", "/s/a.jsonl", "/s/t.jsonl"])
 assert.deepEqual(threads(pinned.tiles), ["b", "a"], "in pin order, newest first")
 assert.deepEqual(threads(pinned.listed), ["c", "t"], "a pinned Apex leaves the list; a Thread that isn't one is never a tile")

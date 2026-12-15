@@ -1,3 +1,4 @@
+import { windowsPath } from "@mako/host/contracts/worktree-paths"
 import { useMemo } from "react"
 import { toast } from "sonner"
 import type { ProjectSettingsView } from "@mako/host/contracts/project-settings"
@@ -50,7 +51,7 @@ export function projectRoots(refs: readonly ThreadRef[], folderMap: FolderMap): 
   for (const ref of refs) {
     if (ref.workspaceMissing) continue
     const root = threadFolderKey(ref, folderMap)
-    if (!root || !root.startsWith("/")) continue
+    if (!root || (!root.startsWith("/") && !windowsPath(root))) continue
     const at = Date.parse(ref.updatedAt ?? ref.startedAt ?? "") || 0
     latest.set(root, Math.max(latest.get(root) ?? 0, at))
   }
