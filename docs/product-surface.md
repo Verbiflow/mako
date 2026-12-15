@@ -578,7 +578,8 @@ Latest activity and the row’s age use the person’s last message or steer whe
 device reports a later journal write. A Session without a known message keeps its file or listed activity
 time, or its start if that’s all it has. A folded Thread uses the latest of its Sessions’ times. For a parent
 with quiet Fins, only the person’s latest message or steer across those Sessions and the latest Fin start
-count. A Fin report alone cannot bring an old parent to the top.
+count. A Fin report alone cannot bring an old parent to the top. Pinning a row, paging it back into view or switching
+between By project and Apexes & Threads keeps that age for both catalog and live rows.
 A busy row can hold its place until it settles, and the order holds under the pointer. Newest first uses
 the Thread’s first Session. By name uses the displayed title. Opening a row selects it without pinning it.
 
