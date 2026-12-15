@@ -6,7 +6,7 @@ import { test } from "node:test"
 import type { ListedFin, ListedSession } from "@mako/protocol/thread-listing"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
-import { foldThreads, openingSession, subtitle } from "../src/web-client/threads"
+import { foldThreads, openingSession, projectOf, sessionTarget, subtitle } from "../src/web-client/threads"
 import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
@@ -452,7 +452,7 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
       const id = opened.row.conversation
       await web.call(id, "mako:live-snapshot", [id])
       await web.call(id, "mako:live-prompt", [id, crypto.randomUUID(), "Check"])
-      await add(opened.row)
+      await add(sessionTarget(opened, false)!.row)
     }
     assert.deepEqual(calls, [first, sibling].flatMap((each) => [each.conversation, each.conversation, each.thread, first.folder]),
       "split Threads view and continue independently while a new tab from either uses the same checkout")
@@ -465,6 +465,7 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
 test("a Windows project mirrors both members under one root, and a listed worktree without a known owner is never offered", () => {
   const project = "C:\\projects\\shop"
   const path = "C:\\worktrees\\one"
+  assert.equal(projectOf(project), "shop")
   const worktrees = ["api", "web"].map((name) => ({
     project, path: path + "\\" + name, repoRoot: project + "\\" + name, thread: uuid(77), branch: "fix", base: "abc", createdAt: 0,
   }))

@@ -22,7 +22,7 @@ import { titleFromPrompt } from "@/state/acp-start"
 import { accessTierInfo } from "@mako/host/contracts/access"
 import { chooseAccess, macLadders, orderedModes, readAccessChoices, startAccess, type AccessChoices, type AccessInEffect, type CarriedAccess, type Ladder } from "./access"
 import { accountProjects, cloudHarnesses, typedRepository } from "./account"
-import { CLOUD_WHERE, type WebSession } from "./threads"
+import type { AddingTo } from "./threads"
 import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { webGitHubCloud } from "./github-cloud"
@@ -43,21 +43,6 @@ import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, sta
 
 const CLOUD_ENTITLEMENT = "cloud"
 const CLOUD_STEPS = { making: "Making its Thread…", preparing: "Starting a machine…", starting: "Starting the harness…" } satisfies Record<CloudStep, string>
-
-/**
- * The `+` of a Thread that's already running somewhere: a new Thread in its place, or on an Apex a new conversation of
- * it (`docs/one-conversation.md`). Its place and folder are the Thread's.
- */
-interface AddingTo {
-  row: WebSession["row"]
-  where: string
-  apex?: true
-}
-
-export function sessionTarget(session: WebSession, apex: boolean): AddingTo | undefined {
-  if (!session.row.folder || session.quietSince) return
-  return { row: session.row, where: session.where === CLOUD_WHERE ? "Cloud" : session.where, ...apex && { apex: true } }
-}
 
 /** A new Thread asked for in one project (a rail folder's +): where it runs and its folder, chosen to begin with. */
 export interface StartIn {
