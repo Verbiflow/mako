@@ -75,6 +75,7 @@ export function InlineFilePreview({
   const key = JSON.stringify([
     path,
     context.liveId,
+    context.owner,
     context.threadPath,
     attempt,
   ])
@@ -86,8 +87,8 @@ export function InlineFilePreview({
   // A read this window already holds draws at once: a row scrolled back into view, a Thread opened again. A
   // Retry or Refresh (`attempt`) asks the host again.
   const held = useMemo(
-    () => (resolvedFile || attempt > 0 ? undefined : heldTranscriptFile({ path, liveId: context.liveId, threadPath: context.threadPath, purpose })),
-    [resolvedFile, attempt, path, context.liveId, context.threadPath, purpose]
+    () => (resolvedFile || attempt > 0 || context.owner?.unavailable ? undefined : heldTranscriptFile({ path, liveId: context.liveId, threadPath: context.threadPath, purpose })),
+    [resolvedFile, attempt, path, context.liveId, context.threadPath, context.owner, purpose]
   )
   useEffect(() => {
     const element = host.current

@@ -4,7 +4,7 @@ import { GitLoading } from "@/components/inspector/git-loading"
 import { Prose } from "@/components/transcript/markdown"
 import { CopyPlanAction, PlanMenu } from "@/components/transcript/plan-actions"
 import { openPlanTab, usePlanBuilding, usePlanState } from "@/components/transcript/plan-state"
-import { TranscriptSourceContext } from "@/components/transcript/source-context"
+import { TranscriptSourceContext, useOwnedSource } from "@/components/transcript/source-context"
 import { Action, Chip } from "@/components/ui/kit"
 import { proposedPlanFilename, proposedPlanTitle } from "@/lib/proposed-plan"
 import { useLatestPlan, useSourcePlan } from "@/state/plan-mode"
@@ -23,6 +23,7 @@ const View = lazy(() =>
  * conversation is open, and keeps the last version it saw after that.
  */
 export function PlanDocumentView({ document, of }: { document: ViewerDocument; of: PlanOf }) {
+  const source = useOwnedSource(of.source)
   const current = useSourcePlan(of.source, of.id)
   const plan = current ?? of.snapshot
   const title = proposedPlanTitle(plan.text)
@@ -39,7 +40,7 @@ export function PlanDocumentView({ document, of }: { document: ViewerDocument; o
   }
   const preview = document.renderMode === "preview"
   return (
-    <TranscriptSourceContext value={of.source}>
+    <TranscriptSourceContext value={source}>
       <div className="flex h-8 shrink-0 items-center gap-1 px-2">
         <span className="min-w-0 flex-1 truncate px-1 text-label text-faint" title={title}>
           {state.awaiting && !state.built ? "Proposed plan" : state.label}

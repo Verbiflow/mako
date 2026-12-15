@@ -1,0 +1,80 @@
+import { mapLimit } from "@mako/protocol/map-limit"
+import { useCallback, useSyncExternalStore } from "react"
+import { acpConversations } from "./acp-state"
+import { cloudAccountStore } from "./cloud-account"
+import { hostConnectionStore } from "./host-connection"
+
+/** Local cache identity only. The host routes by conversation ID, never by a device name from a window. */
+export interface TranscriptOwner {
+  generation: number
+  remote: boolean
+  unavailable: boolean
+}
+
+export interface TranscriptFileSource {
+  liveId?: string
+  threadPath?: string
+  owner?: TranscriptOwner
+}
+
+let generation = 0
+const owners = new Map<string, { key: string; owner: TranscriptOwner }>()
+
+function accountKey(): string | undefined {
+  const state = cloudAccountStore.get().account?.state
+  return state?.status === "signed-in" ? JSON.stringify([state.account.id, state.device.id, state.connection]) : state?.status
+}
+
+let account = accountKey()
+cloudAccountStore.subscribe(() => {
+  const next = accountKey()
+  if (next !== account) {
+    for (const [id, entry] of owners) if (entry.owner.remote) owners.delete(id)
+  }
+  account = next
+})
+hostConnectionStore.subscribe(() => owners.clear())
+
+/** Even a return from a saved copy to the same host epoch needs fresh answers, including for already mounted rows. */
+export function transcriptOwner(liveId?: string): TranscriptOwner {
+  const live = liveId ? acpConversations.get(liveId) : undefined
+  const key = JSON.stringify([live?.sessionId, live?.epoch, live?.control?.activeBindingId, live?.movedAt, live?.elsewhere, live?.accountListed, live?.copy?.at, live?.quietSince, live?.cwd])
+  const previous = owners.get(liveId ?? "")
+  if (previous?.key === key) return previous.owner
+  const remote = !!liveId && (!live || live.elsewhere !== undefined || !!live.copy || !!live.accountListed)
+  const unavailable = hostConnectionStore.get().kind !== "connected" || (!!liveId && !live) || !!live?.copy || live?.quietSince !== undefined
+  const owner = { generation: ++generation, remote, unavailable }
+  owners.set(liveId ?? "", { key, owner })
+  if (owners.size > 2_000) owners.delete(owners.keys().next().value!)
+  return owner
+}
+
+/** Listen once around the transcript, independent of the number of links and streaming updates. */
+export function useTranscriptOwner(liveId?: string): TranscriptOwner {
+  const subscribe = useCallback((listener: () => void) => {
+    const conversation = liveId ? acpConversations.subscribe(liveId, listener) : undefined
+    const cloud = cloudAccountStore.subscribe(listener)
+    const host = hostConnectionStore.subscribe(listener)
+    return () => {
+      conversation?.()
+      cloud()
+      host()
+    }
+  }, [liveId])
+  const read = () => transcriptOwner(liveId)
+  return useSyncExternalStore(subscribe, read, read)
+}
+
+/** A long transcript can have many different answer times. Limit one paint's lookups and discard superseded work. */
+export function resolveBatches<T, Source extends TranscriptFileSource>(
+  groups: Iterable<{ source: Source; items: Iterable<T> }>,
+  limit: number,
+  send: (source: Source, items: T[], current: boolean) => Promise<void>,
+): void {
+  const batches: { source: Source; items: T[] }[] = []
+  for (const { source, items } of groups) {
+    const all = [...items]
+    for (let i = 0; i < all.length; i += limit) batches.push({ source, items: all.slice(i, i + limit) })
+  }
+  void mapLimit(batches, 4, ({ source, items }) => send(source, items, !source.owner || source.owner === transcriptOwner(source.liveId)))
+}

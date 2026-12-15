@@ -75,6 +75,15 @@ opens files through the existing `mako:read-live-file` access checks. A match
 says where a file is. It grants no access to its contents. A missing conversation
 cannot resolve an absolute path against the viewer's disk. Saved records stay local.
 
+The text and web links draw before those checks return. An explicit path can
+open through its conversation while the check is pending or unsupported.
+A bare name waits for a match. A remote pick among ties stays in the window.
+File matches, previews and media checks are scoped to the conversation and
+owner, so a move, account change or return from a saved copy asks again.
+For remote media the window sends batches to `mako:live-turn-media` with the
+conversation ID. Only its owner checks them against its records. An older
+owner that cannot answer never sends the viewer to its own disk.
+
 An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
 turns inline code into one when the whole span reads as a path with a known
 extension, alongside the providers' own citation forms. Most of those names

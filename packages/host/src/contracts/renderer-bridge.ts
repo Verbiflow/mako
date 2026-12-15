@@ -323,6 +323,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     resolveFileReferences: (source: FileReferenceSource, spellings: string[]) =>
       invokeTrustedHost<FileResolution[] | null>("mako:resolve-file-references", source, spellings),
     resolveTurnMedia: (checks: MediaChecks) => invokeTrustedHost<MediaConfirmation[]>("mako:resolve-turn-media", checks),
+    liveTurnMedia: (id: string, checks: MediaChecks) => invokeTrustedHost<MediaConfirmation[]>("mako:live-turn-media", id, checks),
     chooseFileReference: (source: FileReferenceSource, spelling: string, path: string) =>
       invokeTrustedHost<void>("mako:choose-file-reference", source, spelling, path),
     lostVersions: (target: { thread: string } | { path: string }) => invokeTrustedHost<LostVersion[]>("mako:lost-versions", target),
