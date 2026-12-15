@@ -11,7 +11,7 @@ import { WorkGlyph } from "@/components/rail/work-status"
 import { foldedAsDone, useThreadMarks } from "@/state/thread-marks"
 import { rowStarted, rowThread } from "@/state/thread-groups"
 import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows } from "@/components/rail/rail-keys"
-import { moreFoldersWords, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
+import { moreFoldersWords, projectHints, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
 import { archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
 import { markThreads, markedUnread } from "@/state/thread-marks"
 import { everyWhileShown } from "@/lib/window-shown"
@@ -545,6 +545,7 @@ export function AgentThreads() {
         : NO_FOLDERS,
     [byProject, cwd, listedProject, shownRefs, countedLive, shownTimes, titleOf, threadOf, fold, pinned, pinnedProjects, priorities, shownRanks, sortBy, threadActivity, folderMap]
   )
+  const hints = useMemo(() => projectHints(grouped), [grouped])
   // A folder sits by when you last worked there, on any device: every Session counts, a Thread's folded ones too, so
   // agent output never moves one and every device puts them in the same order.
   const workedRanks = useMemo(
@@ -684,6 +685,7 @@ export function AgentThreads() {
     <FolderSection
       key={folder.key}
       folder={folder}
+      hint={hints.get(folder.key)}
       now={now}
       fold={fold}
       collapsed={collapsed.includes(`ws:${folder.key}`)}
@@ -1282,6 +1284,7 @@ function hideProject(folder: ThreadFolder & { cwd: string }, hidden: boolean) {
 
 interface FolderSectionProps {
   folder: ThreadFolder
+  hint?: string
   now: number
   fold: ThreadFold
   collapsed: boolean
@@ -1305,6 +1308,7 @@ function sameFolderSection(before: FolderSectionProps, after: FolderSectionProps
   const is = after.folder
   return (
     before.now === after.now &&
+    before.hint === after.hint &&
     before.collapsed === after.collapsed &&
     before.unsent === after.unsent &&
     before.revealed === after.revealed &&
@@ -1330,6 +1334,7 @@ function sameFolderSection(before: FolderSectionProps, after: FolderSectionProps
 
 const FolderSection = memo(function FolderSection({
   folder,
+  hint,
   now,
   fold,
   collapsed,
@@ -1406,6 +1411,7 @@ const FolderSection = memo(function FolderSection({
         </span>
         <span className={cn("rail-fade min-w-8 flex-1 text-ui font-medium", folder.current ? "text-foreground" : "text-foreground/80")}>
           {folder.name}
+          {hint && <span className="ml-2 text-label font-normal text-muted-foreground">{hint}</span>}
         </span>
         {/* Folded away, a project says only that something inside needs the person. */}
         <span data-row-end className="flex shrink-0 items-center pr-1.5">

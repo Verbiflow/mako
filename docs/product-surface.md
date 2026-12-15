@@ -579,6 +579,9 @@ person’s last message and the latest Fin start. A Fin report alone cannot brin
 A busy row can hold its place until it settles, and the order holds under the pointer. Newest first uses
 the Thread’s first Session. By name uses the displayed title. Opening a row selects it without pinning it.
 
+Only duplicate project headings add a short parent folder label. If those parents repeat or could show a
+home directory, a number distinguishes the rows instead. The hint is only for display.
+
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
 `https://github.com/<owner>.png` once and keeps it under `<dataRoot>/avatars`), else a monogram on one of eight hues

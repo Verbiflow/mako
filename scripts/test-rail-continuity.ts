@@ -241,3 +241,11 @@ try {
 } finally {
   rmSync(home, { recursive: true, force: true })
 }
+
+const { projectHints } = await import("@/lib/rail-marks")
+const headings = (keys: string[]) => keys.map((key) => ({ key, name: key.split("/").at(-1)! }))
+assert.deepEqual(projectHints(headings(paths)), new Map([[paths[0], "one"], [paths[1], "two"]]))
+const duplicates = ["c:/users/someone/shop", "/Users/someone/shop", "/home/someone/shop"]
+assert.deepEqual([...projectHints(headings(duplicates.toReversed())).values()].sort(), ["#1", "#2", "#3"], "never show account folders")
+assert.deepEqual(projectHints(headings(duplicates)), projectHints(headings(duplicates.toReversed())))
+assert.equal(projectHints(headings(["/studio", "/docs"])).size, 0)
