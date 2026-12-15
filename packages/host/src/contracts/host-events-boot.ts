@@ -184,6 +184,8 @@ export type HostEventBody =
   | { type: "live-listed"; summaries: LiveSummary[] }
   /** Conversations the account no longer lists here: gone from every window. */
   | { type: "live-unlisted"; ids: string[] }
+  /** The device stream lost its place. Only the owner can say which revision is current. */
+  | { type: "live-stream-gap"; id: string }
   | { type: "live-owner-connection"; ids: string[]; connected: boolean }
   /**
    * A cloud Thread's machine fell asleep, began waking for a call of this Mac's, or was heard awake (it answered, or
