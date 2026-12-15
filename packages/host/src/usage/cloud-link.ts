@@ -72,7 +72,7 @@ const BACKOFF_MS = [250, 1_000, 2_000, 5_000, 10_000, 30_000] as const
 const QUIET_HOLD_MS = 30_000
 const OFFLINE_AFTER_MS = 15_000
 
-type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; answered: boolean; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout }
+type Open = { socket: WebSocket; token: string; opened: boolean; openedAt: number; lastHeard: number; detach: CloudLinkAttachment | undefined; received: number; waiting?: NodeJS.Timeout; watched?: NodeJS.Timeout }
 
 /**
  * A wake's probe of its connection (`reconnect`): who waits to hear how the link came back, and the connection opened
@@ -143,16 +143,16 @@ export class CloudLink {
     if (!open?.opened) return
     if (open.socket.readyState !== WebSocket.OPEN) return this.#closed(open, 1006, "unanswered")
     if (!open.waiting) {
-      const asked = Date.now()
-      open.waiting = this.#after(WAITING_ANSWER_MS, () => {
+      // Only a frame after this ping counts, even if both arrived in the same millisecond.
+      const received = open.received
+      const deadline = this.#afterIO(WAITING_ANSWER_MS, () => {
+        if (open !== this.#open || open.waiting !== deadline) return
         open.waiting = undefined
-        if (open !== this.#open || !this.#options.waiting?.()) return
-        // Any frame proves liveness, including a backlog replay. An open handshake alone is not an answer.
-        if (!open.answered || open.lastHeard < asked) {
-          this.#options.log?.(`cloud ${this.#options.name}: unanswered while ownership waits; reconnecting`, { answerMs: WAITING_ANSWER_MS })
-          this.#closed(open, 1006, "unanswered")
-        }
+        if (open.received !== received || !this.#options.waiting?.()) return
+        this.#options.log?.(`cloud ${this.#options.name}: unanswered while ownership waits; reconnecting`, { answerMs: WAITING_ANSWER_MS })
+        this.#closed(open, 1006, "unanswered")
       })
+      open.waiting = deadline
       try { open.socket.send(PING) } catch { this.#closed(open, 1006, "unanswered"); return }
     }
     this.#waitingTimer = this.#after(WAITING_PING_MS, () => this.checkWaiting())
@@ -212,7 +212,7 @@ export class CloudLink {
       this.#waking = waking
       open.socket.send(PING)
       this.#openSpare(waking)
-      this.#after(RESUME_PROBE_MS, () => {
+      this.#afterIO(RESUME_PROBE_MS, () => {
         if (this.#waking !== waking) return
         this.#waking = undefined
         this.#options.log?.(`cloud ${this.#options.name}: its connection didn't survive the pause; replacing it`, { probeMs: RESUME_PROBE_MS })
@@ -297,14 +297,11 @@ export class CloudLink {
       return
     }
     const asked = Date.now()
-    const deadline = this.#after(answerMs, () => {
-      // After a busy turn the timer can run before a pong already waiting on the socket. Give I/O its turn.
-      setImmediate(() => {
-        if (open !== this.#open || open.watched !== deadline) return
-        this.#options.log?.(`cloud ${this.#options.name}: silent while sending what's watched, and unanswered; replacing it`, { silentMs, answerMs, elapsedMs: Date.now() - asked })
-        this.#attempt = 0
-        this.#reconnect(0)
-      })
+    const deadline = this.#afterIO(answerMs, () => {
+      if (open !== this.#open || open.watched !== deadline) return
+      this.#options.log?.(`cloud ${this.#options.name}: silent while sending what's watched, and unanswered; replacing it`, { silentMs, answerMs, elapsedMs: Date.now() - asked })
+      this.#attempt = 0
+      this.#reconnect(0)
     })
     open.watched = deadline
     open.socket.send(PING)
@@ -350,7 +347,7 @@ export class CloudLink {
     const url = new URL(this.#options.url)
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
     const socket = new WebSocket(url, subprotocols(token))
-    const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: Date.now(), detach: undefined, answered: false }
+    const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: Date.now(), detach: undefined, received: 0 }
     socket.addEventListener("open", () => {
       if (open === this.#open) return this.#opened(open)
       if (this.#waking?.spare !== open) return
@@ -360,7 +357,7 @@ export class CloudLink {
     socket.addEventListener("message", () => {
       if (open !== this.#open) return
       open.lastHeard = Date.now()
-      open.answered = true
+      open.received += 1
       // A send after this frame needs its own check, even in the same millisecond.
       this.#clearProbe(open, "watched")
       const waking = this.#waking
@@ -410,7 +407,7 @@ export class CloudLink {
     // A spare opened for a link that has stopped, or with the token the cloud just refused, is no use to what follows.
     if (!this.#running || code === CLOSE_CODES.credentialRevoked || code === CLOSE_CODES.credentialExpired) this.#closeSpare(waking)
     if (!this.#running) return waking?.done("down")
-    if (why !== "unanswered" && open.answered && open.opened && Date.now() - open.openedAt >= STABLE_MS) this.#attempt = 0
+    if (why !== "unanswered" && open.received > 0 && open.opened && Date.now() - open.openedAt >= STABLE_MS) this.#attempt = 0
     if (code === CLOSE_CODES.credentialRevoked) {
       this.#options.log?.(`cloud ${this.#options.name}: this device was removed`)
       this.#running = false
@@ -448,7 +445,7 @@ export class CloudLink {
       // Recover a missed wait notification; an existing fast probe keeps its own cadence and deadline.
       if (this.#options.waiting?.()) {
         if (!this.#waitingTimer) this.checkWaiting()
-      } else {
+      } else if (!this.#waking) {
         if (Date.now() - open.lastHeard > SILENT_MS) {
           this.#options.log?.(`cloud ${this.#options.name}: nothing heard for a minute; reconnecting`)
           this.#closed(open, 1006, "unanswered")
@@ -456,9 +453,9 @@ export class CloudLink {
         }
         if (open.socket.readyState === WebSocket.OPEN) open.socket.send(PING)
       }
-      this.#after(PING_MS, tick)
+      this.#afterIO(PING_MS, tick)
     }
-    this.#after(PING_MS, tick)
+    this.#afterIO(PING_MS, tick)
   }
 
   #clearWaiting(): void {
@@ -522,6 +519,11 @@ export class CloudLink {
     }
     open?.detach?.close()
     if (open && (open.socket.readyState === WebSocket.OPEN || open.socket.readyState === WebSocket.CONNECTING)) open.socket.close(code)
+  }
+
+  /** After a busy turn, a timer can run ahead of queued socket events. Recheck the same probe after I/O. */
+  #afterIO(ms: number, run: () => void): NodeJS.Timeout {
+    return this.#after(ms, () => setImmediate(run))
   }
 
   #after(ms: number, run: () => void): NodeJS.Timeout {
