@@ -8,7 +8,7 @@ const Kept = z.lazy(() => z.object({ at: ActivityTime, through: z.number() }))
 
 /** The existing listing reads one row at the end of the log, never its payloads. An older host can append events
  * without updating the activity row. Facts imported from an old journal have only the time they were imported. */
-export function journalActivity(db: DatabaseSync): { at: number; ready: boolean } {
+export function journalActivity(db: DatabaseSync) {
   const tail = Tail.safeParse(db.prepare("SELECT seq, at, origin FROM log ORDER BY seq DESC LIMIT 1").get()).data
   const kept = db.prepare("PRAGMA table_info(activity)").get()
     ? Kept.safeParse(db.prepare("SELECT at, through FROM activity WHERE id=1").get()).data
