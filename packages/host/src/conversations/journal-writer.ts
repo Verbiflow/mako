@@ -6,7 +6,6 @@ import { hostWarn } from "../base/host-log.js"
 /** One row a streamed flush writes: a block whole (its appends cleared), or what a block grew by, at its place among its appends. */
 export type JournalWriteOp =
   | ["block", index: number, value: string, turn: [type: string, steering: number, request: string | null, message: string | null] | null]
-  | ["activity", at: number]
   | ["append", index: number, sequence: number, value: string]
 
 /** A journal's streamed writes, in the writer's hands. */

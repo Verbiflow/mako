@@ -35,7 +35,9 @@ try {
 } finally {
   db.close()
 }
-// Compaction adds no work. Keep the file time for storage maintenance and hosts that still use it.
+// Compacting rewrites the file but adds nothing to the conversation: its time stays the last write's, which is when
+// the conversation last moved (`LiveConversations.lastMoved`). Stamped now, a closed journal compacted hours on was
+// listed on every device as worked in then.
 if (!skipped) utimesSync(path, atime, mtime)
 parentPort?.postMessage(skipped ? { skipped: true } : { before, after: statSync(path).size })
 

@@ -43,7 +43,7 @@ function streaming(root: string, writer: JournalWriter | undefined) {
       // And now and then a block the turn index has a line for: a message the person steered in.
       if (words % 7 === 6) blocks.push({ type: "user", id: `steer-${words}`, text: "and this", requestId: `request-${words}`, steeringFor: "request-0" })
       words += 1
-      snapshot = { ...previous, blocks, revision: previous.revision + 1, activityAt: 1_000 + words }
+      snapshot = { ...previous, blocks, revision: previous.revision + 1 }
       journal.commit(snapshot, previous)
     },
     /** A change only the journal's own connection commits: the turn's end. */
@@ -200,13 +200,9 @@ try {
     assert.ok(await writer.started())
     const turn = streaming(join(root, "closed"), writer)
     for (let flush = 0; flush < 200; flush += 1) turn.flush()
-    assert.equal(turn.journal.lastMoved, 1_200, "streaming output is activity before the worker catches up")
     const closing = turn.journal.close()
     const stopping = writer.stop()
     await Promise.all([closing, stopping])
-    const reopenedJournal = new LiveJournal(join(root, "closed"), turn.id)
-    assert.equal(reopenedJournal.lastMoved, 1_200, "the writer persisted the last output with its blocks")
-    await reopenedJournal.close()
     assert.deepEqual(reopened(join(root, "closed"), turn.id), turn.snapshot().blocks, "a close writes what was waiting before it closes")
   }
 
@@ -289,7 +285,6 @@ try {
     for (let flush = 0; flush < 10; flush += 1) turn.flush()
     assert.deepEqual(turn.journal.read()?.blocks, turn.snapshot().blocks, "what the writer couldn't write, the journal wrote")
     assert.equal(turn.journal["writes"], undefined, "and it writes its own from there")
-    assert.equal(other.prepare("SELECT at FROM activity").get()?.at, 1_020, "writer recovery keeps the last output time")
     turn.flush()
     turn.end()
     assert.deepEqual(reopened(join(root, "failed"), turn.id), turn.snapshot().blocks)

@@ -178,9 +178,6 @@ export async function checkProjectHistory(own: LiveSummary, store: ReturnType<Th
   older = async () => ({ rows: [{ ...aged, device: self }], through: 2, partial: false })
   assert.equal((await list()).sessions.length, 1, "an old local summary and its backup count once")
   await checkCopy(aged.nativeId, (cursor) => batch(aged.session, cursor))
-  rows.push({ ...copy, activityAt: until })
-  assert.equal((await list()).sessions.length, 1, "a stale account date for this device cannot override local activity")
-  rows.pop()
   summaries.pop()
   rows.push({ ...missing, activityAt: new Date(aged.activity + 1).toISOString() })
   older = async ({ before }) => {

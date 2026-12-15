@@ -817,23 +817,6 @@ batch over `MAX_EVENT_BYTES` goes as the notice that its history changed
 (`historyChangedNotice`, the same one a window's event stream sends for a
 batch over its limit), which the watcher answers by reading it again.
 
-For a local conversation the seven-day list and project history use the time
-of recorded work (`LiveConversations.lastMoved`). The journal commits one
-`activity` row with requests, answers and other work, including output
-written by the streaming worker. Restoring a Session, updating a binding's
-coverage, changing a suggestion and checkpointing SQLite leave that time
-alone. Creation and the person's last prompt are lower bounds. A busy
-Session stays eligible even if its last activity is older.
-
-The existing startup listing reads the row and the last log header by
-sequence. If an older build wrote beyond the row or the row is missing,
-a host event supplies its recorded time. Importing old facts supplies no
-new time. Reports use the listing or the resident journal's in-memory
-value. The old `last-moved.json` file could preserve the time of a
-checkpoint, so the host ignores it even at the same revision. Project
-history also keeps local activity when an account row echoes an older
-host's estimate.
-
 A dropped or stalled link costs a watcher nothing it can see
 (`@mako/protocol/live-tail`, link version 9). The gateway numbers each
 watched conversation's stream itself, from a base above every number it gave

@@ -1094,7 +1094,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       work: () => only ? [...only].flatMap((id) => live.workOf(id) ?? []) : application.lifecycle.snapshot().work,
       waitingOn: (id) => live.waitingOn(id),
       hidden: () => threads.archives.hidden(),
-      lastMoved: (id) => live.lastMoved(id),
+      lastMoved: (id, revision) => live.lastMoved(id, revision),
       placement: (id) => store.journalPlacement(id),
       sessionOrder: (placed) => sessionOrderIn(store.thread(placed.thread)?.sessions, placed.session),
       childThread: (thread) => listedUnderApex(store.edges().of(thread)),
@@ -3542,7 +3542,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     project: {
       local: (id, input) => opened.history.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, true)),
       origin: (folder) => threads.origins.projectFolder(folder),
-      lastMoved: (id) => live.lastMoved(id),
+      lastMoved: (id, revision) => live.lastMoved(id, revision),
       hide: (text) => redactHeld(text, variableValues.redaction()),
       ...(cloudConversations && deviceTrust && { places: {
         cloud: () => late.cloud,
