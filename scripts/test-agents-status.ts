@@ -9,12 +9,12 @@ import { Tiktoken } from "js-tiktoken/lite"
 import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { HarnessStanding } from "@mako/host/contracts/account-usage"
-import { STATUS_LISTED, STATUS_SPEND_BASIS, type AgentsStartInput, type AgentsStatusInput } from "@mako/host/contracts/agent-tools"
+import { AGENT_TOOL_ROLES, STATUS_LISTED, STATUS_SPEND_BASIS, type AgentsStartInput, type AgentsStatusInput } from "@mako/host/contracts/agent-tools"
 import type { AgentRefused, ChildState } from "@mako/host/contracts/agents"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState, TokenCounts } from "@mako/host/contracts/providers-acp"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
-import { conversationBuckets, harnessRow, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFinFacts } from "@mako/host/conversations/agent-status"
+import { conversationBuckets, harnessRow, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFacts, type StatusFinFacts } from "@mako/host/conversations/agent-status"
 import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { HostMethods } from "@mako/host/transport/methods"
 import { z } from "zod"
@@ -44,6 +44,116 @@ const MINUTE = 60_000
 function kept<T extends object>(value: T | AgentRefused): T {
   assert.ok(!("refused" in value), JSON.stringify(value))
   return value
+}
+
+// Exercise the model's JSON separately from the engine. Hold its facts fixed while timing MCP round trips.
+const unconfirmed = "Last known working. The last check could not confirm this Fin. List it again to check its owner without waking it."
+const report = "6d02cbbc-4934-4083-a1b5-53bc640bdd8a"
+const child = "59856b4b-3417-42c2-8779-1cda1c028999"
+const owner = "f0710776-4d38-4eb9-a290-1a5ce344076b"
+const large: StatusFacts = {
+  fins: Array.from({ length: 122 }, (_, i) => ({
+    name: `verify-release-${i}`, harness: "codex", runsOn: "GPT · Extra high · Fast", startedAt: NOW - (i + 20) * MINUTE,
+    state: i < 11 ? { kind: "working" } : i === 11 ? { kind: "idle" } : { kind: "ended", outcome: "done" },
+    ...(i < 5 && { unconfirmed, where: "cloud" }),
+    report: { status: "done", at: NOW - 15 * MINUTE, line: "Previous checks passed. " + "More details in the review. ".repeat(5) },
+    prs: [{ number: 400 + i, repository: "example/app", state: "reported", url: `https://github.com/example/app/pull/${400 + i}` }],
+    spent: { usd: 0.25, tokens: 20_000 },
+  })),
+  room: { tree: { running: 11, of: 32 }, here: { working: 6, of: 8 }, machines: { running: 0, of: 5 }, cloud: { runs: ["codex", "claude"], not: ["cursor"] } },
+  actions: { total: 28, oldest: { owner, report, version: 3, agents_read: { child, report } } },
+  harnesses: [
+    { harness: "codex", working: 6, account: "fixture@example.com", route: "subscription", left: 14, window: "5h", resets: "in 1h", read: "2m ago" },
+    { harness: "claude", working: 0, account: "fixture@example.com", route: "subscription", left: 0, out: true, window: "7d", resets: "in 1d" },
+  ],
+  spend: {
+    threads: 118, unread: 5,
+    models: [
+      { harness: "codex", model: "gpt", route: "subscription", usd: 29, tokens: 2_320_000 },
+      { harness: "claude", model: "opus", route: "api", usd: 0.5, tokens: 10_000 },
+      { harness: "devin", model: "swe", route: "subscription", usd: 0, tokens: 900, unpriced: 1, billed: { credits: 2 } },
+    ],
+    byRole: [{ role: "worker", fins: 117, usd: 29, tokens: 2_320_900 }, { role: "apex", fins: 1, usd: 0.5, tokens: 10_000 }],
+  },
+  context: { used: 95_000, size: 200_000 },
+}
+const small: StatusFacts = {
+  fins: [
+    { name: "check", harness: "codex", startedAt: NOW, state: { kind: "blocked", on: "lead", question: "Which release?" } },
+    { name: "build", harness: "codex", startedAt: NOW, state: { kind: "ended", outcome: "failed", reason: "Outcome unknown" }, report: { status: "failed", line: "Outcome unknown. Do not retry.", at: NOW } },
+  ],
+  room: { tree: { running: 1, of: 32 } }, spend: { threads: 3, unread: 0, models: [] }, harnesses: [],
+}
+const ToolResult = z.object({ content: ToolText, isError: z.boolean().optional() })
+for (const role of AGENT_TOOL_ROLES) {
+  const server = new McpServer({ name: "mako", version: "1" })
+  const client = new Client({ name: role, version: "1" })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  let facts = large
+  const status = (detail: boolean) => statusAnswer(facts, detail, NOW)
+  const snapshot = () => ({ compact: status(false), full: status(true) })
+  let answers = snapshot()
+  registerAgentTools(server, {
+    caller: () => ({ kind: "agent", session: "fixture" }), filled: () => ({}),
+    invoke: async (_, args) => AgentAnswerSchema.parse(z.object({ detail: z.boolean().optional() }).parse(args[1]).detail ? answers.full : answers.compact),
+  }, role)
+  await server.connect(a)
+  await client.connect(b)
+  try {
+    const call = async (detail: boolean) => {
+      const result = ToolResult.parse(await client.callTool({ name: "agents_status", arguments: detail ? { detail } : {} }))
+      assert.ok(!result.isError)
+      return result.content[0]!.text
+    }
+    if (role === AGENT_TOOL_ROLES[0]) {
+      for (facts of [small, large]) {
+        answers = snapshot()
+        for (const detail of [false, true]) {
+          const text = await call(detail)
+          const samples = []
+          for (let i = 0; i < 60; i++) {
+            const start = performance.now()
+            await call(detail)
+            if (i >= 10) samples.push(performance.now() - start)
+          }
+          samples.sort((x, y) => x - y)
+          console.log(`MCP ${facts.fins.length} Fins detail=${detail}: ${Buffer.byteLength(text)} bytes, ${tokensOf(text)} o200k_base, p50 ${samples[24]!.toFixed(3)} ms, p95 ${samples[47]!.toFixed(3)} ms`)
+        }
+      }
+    }
+    const compact = await call(false)
+    const full = await call(true)
+    const answer = DoorStatus.parse(JSON.parse(compact))
+    assert.ok(!compact.includes("@example.com") && !full.includes("@example.com"), "MCP never sends account labels")
+    assert.deepEqual(answer.fins, { total: 122, needs: 0, working: 6, queued: 0, idle: 1, failed: 0, done: 110, unconfirmed: 5 })
+    assert.equal(answer.more, 111)
+    assert.equal(answer.list.filter(row => row.state === "unconfirmed").length, 5)
+    assert.equal(answer.unconfirmedWhy, unconfirmed)
+    assert.equal(compact.split(unconfirmed).length, 2)
+    assert.doesNotMatch(compact, /Previous checks|byRole|"prs"|Extra high/)
+    assert.deepEqual(answer.actions, large.actions)
+    assert.deepEqual(answer.room, large.room)
+    assert.deepEqual(answer.context, { ...large.context, left: 53 })
+    assert.deepEqual(answer.harnesses, large.harnesses.map(({ account: _account, ...room }) => room))
+    assert.deepEqual(answer.spend, { models: large.spend.models, threads: 118, unread: 5, usd: 29.5, basis: "API prices, excludes billed units" })
+    assert.deepEqual(JSON.parse(full), { ...status(true), harnesses: answer.harnesses })
+    assert.ok(tokensOf(compact) < 750 && Buffer.byteLength(compact) < 2400)
+    assert.deepEqual(answers, snapshot(), "the model view never edits the host answer")
+    answers.compact.list[0]!.why = "Owner unavailable"
+    const mixed = DoorStatus.parse(JSON.parse(await call(false)))
+    assert.equal(mixed.unconfirmedWhy, undefined)
+    assert.equal(mixed.list[0]!.why, "Owner unavailable")
+    assert.equal(mixed.list[1]!.why, unconfirmed)
+    facts = small
+    answers = snapshot()
+    const brief = await call(false)
+    assert.ok(tokensOf(brief) < 150)
+    assert.match(brief, /Which release/)
+    assert.match(brief, /Outcome unknown. Do not retry/)
+  } finally {
+    await client.close()
+    await server.close()
+  }
 }
 
 // ── The answer's parts ──

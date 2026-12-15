@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { STATUS_SPEND_BASIS } from "../contracts/agent-tools.js"
 import type { AgentAnswer } from "./agent-tools.js"
 
 /** A Shiver mate's topic as the model reads it: what it was asked, cut here. */
@@ -134,4 +135,33 @@ export function compactAnswer(tool: string | undefined, answer: AgentAnswer, now
   if (tool === "agents_list") return compactList(answer, now)
   if (tool === "agents_move") return compactMove(answer)
   return answer
+}
+
+const StatusHarnesses = z.lazy(() => z.array(z.looseObject({ account: z.unknown().optional() })))
+const StatusSummary = z.lazy(() => z.looseObject({
+  list: z.array(z.looseObject({ state: z.string(), why: z.string().optional(), report: z.string().optional() })),
+  spend: z.looseObject({ basis: z.string() }),
+}))
+
+/** The model needs room, never the account label. Keep model spend (including unpriced turns and native
+ * units) and exact action reads in both views. A failure may be explained only in its report. */
+export function statusForModel(answer: AgentAnswer, detail: boolean): AgentAnswer {
+  if (answer.refused !== undefined) return answer
+  const harnesses = StatusHarnesses.safeParse(answer["harnesses"])
+  const result = harnesses.success ? { ...answer, harnesses: harnesses.data.map(({ account: _account, ...room }) => room) } : answer
+  if (detail) return result
+  const summary = StatusSummary.safeParse(result)
+  if (!summary.success) return result
+  const { list, spend } = summary.data
+  const uncertain = list.filter(row => row.state === "unconfirmed")
+  const unconfirmedWhy = uncertain.length > 1 && uncertain.every(row => row.why === uncertain[0]?.why) ? uncertain[0]?.why : undefined
+  delete spend["byRole"]
+  if (spend.basis === STATUS_SPEND_BASIS) spend.basis = "API prices, excludes billed units"
+  for (const row of list) {
+    delete row["on"]
+    delete row["prs"]
+    if (unconfirmedWhy && row.state === "unconfirmed") delete row.why
+    if ((row.state === "working" || row.state === "unconfirmed") && (row.report?.startsWith("done ") || row.report?.startsWith("progress "))) delete row.report
+  }
+  return { ...result, list, spend, ...(unconfirmedWhy && { unconfirmedWhy }) }
 }

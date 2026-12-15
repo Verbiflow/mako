@@ -1082,12 +1082,12 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_status",
       description: [
-        `Check ${FIN_WORD} states, models, locations, reports, PRs, ${SHIVER_WORD} spend, harness limits, cloud capacity and context left.`,
+        `Check ${FIN_WORD} states, waits, ${SHIVER_WORD} spend, harness limits, cloud capacity and context left.`,
         "Inspect pending work, even after completion, with agents_read using actions.oldest.agents_read.",
         `Call before planning more ${FIN_WORD}s or answering status questions. Never poll.`,
       ].join(" "),
       fields: {
-        detail: `true: every ${FIN_WORD}, idle and done ones too, each with what it spent and its PRs' links. Absent: only those that aren't idle or done, at most ${STATUS_LISTED}.`,
+        detail: `true adds every ${FIN_WORD}, models, reports, PR links and spend by ${FIN_WORD} and role. Default names up to ${STATUS_LISTED} active or failed.`,
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
