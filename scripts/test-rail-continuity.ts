@@ -171,12 +171,11 @@ applyPreferences({ "rail.projectSlots": [], "rail.projectOrder": [paths[1]!, ":"
 assert.deepEqual(projectOrderStore.get().order, [], "an empty portable order supersedes the old path list")
 console.log("Two desktops with distinct roots, same-named projects and partial lists verified")
 
-const { mkdtempSync, rmSync } = await import("node:fs")
-const { tmpdir } = await import("node:os")
+const { testScratch } = await import("./lib/test-scratch.mjs")
 const { join } = await import("node:path")
 const { PreferenceStore } = await import("@mako/host/harnesses/preferences")
-const home = mkdtempSync(join(tmpdir(), "rail-upgrade-"))
-try {
+{
+  const home = testScratch("rail-upgrade-")
   const offline = (account: string) => ({
     account, origin: "https://example.com", read: async () => undefined,
     write: async () => undefined,
@@ -185,19 +184,19 @@ try {
   const b = offline("b")
   const options = { file: join(home, "preferences.json"), announce: applyPreferences }
   let host = new PreferenceStore(options)
-  writes.length = 0
+  const edits: Array<[PreferenceName, PreferenceValue<PreferenceName>]> = []
   Object.assign(window.mako!, {
     preferences: async () => host.snapshot(),
     setPreference: (name: PreferenceName, value: PreferenceValue<PreferenceName>, scope?: string) => {
       assert.equal(scope, host.owner)
-      writes.push([name, value])
+      edits.push([name, value])
       return host.set(name, value, scope)
     },
   })
   await loadPreferences()
   assert.deepEqual(view(), ["recent", "compact", "name", "workspace", ["claude"], false, 319])
   assert.deepEqual(prefsStore.get().hiddenProjects, ["/old"])
-  assert.deepEqual(writes, [])
+  assert.deepEqual(edits, [])
   setPref("railGrouping", "project")
   host.bind(a)
   assert.deepEqual(view(), ["apexes", "detailed", "recent", "all", [], true, 319])
@@ -209,7 +208,7 @@ try {
   placeProject(paths[1]!, paths[0]!, paths)
   setPref("railGrouping", "archived")
   assert.deepEqual(projectOrderStore.get().order, [paths[1], ":"])
-  assert.deepEqual(writes, [["rail.grouping", "project"], ["rail.grouping", "archived"]])
+  assert.deepEqual(edits, [["rail.grouping", "project"], ["rail.grouping", "archived"]])
   const previous = host.snapshot()
   host.bind(b)
   await assert.rejects(host.set("rail.grouping", "recent", previous.localScope), /account changed/)
@@ -228,7 +227,7 @@ try {
   assert.deepEqual(prefsStore.get().hiddenProjects, [paths[2]])
   assert.deepEqual(projectOrderStore.get().order, [paths[1], ":"])
   assert.deepEqual(host.values(), { "rail.grouping": "archived" })
-  assert.equal(writes.length, 2, "reloads and switches emit no offers, echoes or paths")
+  assert.equal(edits.length, 2, "reloads and switches emit no offers, echoes or paths")
   threadsStore.set({ threads: siblings(mac) })
   placeProject(paths[2]!, paths[1]!, [paths[1]!, paths[0]!, paths[2]!])
   assert.deepEqual(host.values()["rail.projectSlots"], [evidence(2), ":"], "a drag cannot promote earlier local placements")
@@ -238,8 +237,6 @@ try {
   assert.deepEqual(combinedOrder(projectOrderStore.get().order, [paths[2]!, ":"]), [paths[2], paths[1], ":"])
   await host.sync()
   console.log("Signed-out upgrade, real host snapshots, local placements and offline account switching verified")
-} finally {
-  rmSync(home, { recursive: true, force: true })
 }
 
 const { projectHints } = await import("@/lib/rail-marks")

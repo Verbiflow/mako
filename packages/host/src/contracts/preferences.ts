@@ -47,12 +47,12 @@ const RecipeApprovedSchema = z.lazy(() => z.record(z.string().min(1).max(160), z
 })).refine((map) => Object.keys(map).length <= RECIPE_APPROVED_PROJECTS))
 export type RecipeApproved = z.infer<typeof RecipeApprovedSchema>
 
-const ProjectThreads = z.array(z.uuid()).min(2).max(PROJECT_THREADS)
+const ProjectThreads = z.lazy(() => z.array(z.uuid()).min(2).max(PROJECT_THREADS))
 const ProjectEvidence = z.string().max(37 * PROJECT_THREADS - 1).refine((value) => {
   const ids = value.split(".")
   return ProjectThreads.safeParse(ids).success && new Set(ids).size === ids.length
 })
-const ProjectList = z.array(ProjectEvidence).refine(projectListFits)
+const ProjectList = z.lazy(() => z.array(ProjectEvidence).refine(projectListFits))
 
 /** Mako's own MCP list as the account keeps it (`mcp.list`). */
 export type AccountMcpList = Record<string, { server: McpListServer | null; at: number }>
