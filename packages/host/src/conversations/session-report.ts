@@ -54,8 +54,8 @@ export type ReportSources = {
    * listing names one (`liveArchiveKeys`) is its owner's word, so every other device's list drops it too.
    */
   hidden(): ReadonlySet<string>
-  /** When a conversation last moved (its journal's last write), if known; read again only once its revision moved. */
-  lastMoved(conversationId: string, revision: number): number | undefined
+  /** The last recorded work in this conversation, read from the listing or the live journal in memory. */
+  lastMoved(conversationId: string): number | undefined
   placement(conversationId: string): ThreadPlacement | undefined
   /** The Session's place among its Thread's Sessions as this host's store keeps them (`ReportedSession.order`); undefined where unknown. */
   sessionOrder?(placement: ThreadPlacement): number | undefined
@@ -336,7 +336,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     const execution = executions.get(placed.session)
     if (execution?.state === "elsewhere") continue
     const shown = conversationShown({ session, working: work.get(session.id), execution, waitingOn: sources.waitingOn, background: sources.background?.(session.id), promptedAt: summary.promptedAt, asking: sources.asking, fins: sources.fins })
-    const movedAt = Math.max(summary.createdAt, sources.lastMoved(session.id, summary.revision) ?? 0)
+    const movedAt = Math.max(summary.createdAt, sources.lastMoved(session.id) ?? 0)
     const row: ReportedSession = {
       session: placed.session,
       thread: placed.thread,

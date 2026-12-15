@@ -303,7 +303,7 @@ test("an idle fork keeps its recorded activity through a listing, checkpoint, re
   const rows = (owner: LiveConversations, busy = false) => ownedSessions({
     ...host(owner.summaries(), { work: busy ? [work(id, "running")] : [] }),
     placement: () => placement,
-    lastMoved: (key, revision) => owner.lastMoved(key, revision),
+    lastMoved: (key) => owner.lastMoved(key),
   })
   let owner: LiveConversations | undefined
   let opens = 0
@@ -330,7 +330,7 @@ test("an idle fork keeps its recorded activity through a listing, checkpoint, re
       db.close()
     }
     assert.equal(owner.listedOne(id)?.revision, 4)
-    assert.equal(owner.lastMoved(id, 4), old, "a settled file stamp at this revision cannot promote the fork")
+    assert.equal(owner.lastMoved(id), old, "a settled file stamp at this revision cannot promote the fork")
     assert.deepEqual(rows(owner), [], "outside the seven-day list")
     assert.deepEqual(rows(owner, true).map(row => [row.activityAt, row.promptedAt]), [[new Date(old).toISOString(), new Date(prompted).toISOString()]])
     assert.equal(owner.loaded(id), false, "listing never loads history")
@@ -338,10 +338,10 @@ test("an idle fork keeps its recorded activity through a listing, checkpoint, re
     assert.equal(owner.snapshot(id)?.goal?.status, "paused", "recovery wrote a change to the log")
     assert.ok(owner.offerSuggestion(id, { by: "utility", after: snapshot.requests[0]!.id, text: "Try another case" }))
     assert.equal(owner.listedOne(id)?.revision, 5, "a suggestion advances only the revision")
-    assert.equal(owner.lastMoved(id, 5), old)
+    assert.equal(owner.lastMoved(id), old)
     await owner.stop()
     owner = open()
-    assert.equal(owner.lastMoved(id, 5), old, "reading it left it quiet at the next start too")
+    assert.equal(owner.lastMoved(id), old, "reading it left it quiet at the next start too")
     assert.deepEqual(rows(owner), [])
     await owner.stop()
     const working = new LiveJournal(root, id)

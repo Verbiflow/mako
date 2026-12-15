@@ -919,7 +919,9 @@ export class LiveConversations {
   }
 
   /** Only recorded work moves a conversation. A revision can change for a suggestion or a restored roster. */
-  readonly lastMoved: (id: string, revision: number) => number | undefined = (id) => this.records.lastMoved(id)
+  lastMoved(id: string): number | undefined {
+    return this.records.lastMoved(id)
+  }
 
   snapshot(id: string): LiveSnapshot | null {
     const resident = this.records.load(id)

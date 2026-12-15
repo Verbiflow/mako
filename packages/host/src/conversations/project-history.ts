@@ -11,7 +11,7 @@ import type { ThreadHistoryDeps, ThreadHistoryInput } from "./thread-history.js"
 export interface ProjectReads {
   local: LocalHistory
   places?: HistoryPlaces
-  lastMoved(id: string, revision: number): number | undefined
+  lastMoved(id: string): number | undefined
   origin(folder: string): string | undefined
   hide<T>(value: T): T
 }
@@ -66,7 +66,7 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
       continue
     }
     if (summary.elsewhere !== undefined) continue
-    const activity = Math.max(summary.createdAt, summary.promptedAt ?? 0, lastMoved(live.id, summary.revision) ?? 0)
+    const activity = Math.max(summary.createdAt, summary.promptedAt ?? 0, lastMoved(live.id) ?? 0)
     if ((rows.get(session)?.activity ?? -1) < activity)
       rows.set(session, { thread, session, conversation: live.id, harness: live.harness, nativeId: live.nativeId, local: true, title: summary.threadTitle ?? live.title, activity })
   }
