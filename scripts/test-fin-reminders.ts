@@ -1,0 +1,125 @@
+import assert from "node:assert/strict"
+import { createHash, randomUUID } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { Tiktoken } from "js-tiktoken/lite"
+import o200kBase from "js-tiktoken/ranks/o200k_base"
+import { z } from "zod"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import type { AgentRefused } from "@mako/host/contracts/agents"
+import { readFinReports } from "@mako/host/contracts/fin-reports"
+import { ReportActionSchema, type ReportAction } from "@mako/host/contracts/report-actions"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mako/host/conversations/agent-tools"
+import { HostMethods } from "@mako/host/transport/methods"
+import { AgentsWorld } from "./lib/agents-world.ts"
+
+const root = mkdtempSync(join(tmpdir(), "fin-reminders-"))
+const encoder = new Tiktoken(o200kBase)
+const measure = (kind: string, text: string) => {
+  const size = { bytes: Buffer.byteLength(text), tokens: encoder.encode(text).length }
+  console.log(kind, size)
+  return size
+}
+function kept<T extends object>(value: T | AgentRefused): T {
+  assert.ok(!("refused" in value), JSON.stringify(value))
+  return value
+}
+const held = Promise.withResolvers<void>()
+const world = new AgentsWorld({ root, policy: () => ({ rules: [], forLeads: "Verify the exact target." }), script: async turn => {
+  if (turn.text.endsWith("Hold Apex")) {
+    held.resolve()
+    await turn.world.hold(turn.conversation)
+  }
+  return "ok"
+} })
+const client = new Client({ name: "reminders", version: "1" })
+try {
+  const apex = await world.apex("codex", "full")
+  const child = "review"
+  const fin = kept(await world.agents.start(apex.caller, { name: child, clientKey: child, harness: "claude", cwd: root, brief: { objective: "Return review results." } }))
+  await world.settle(80)
+  const caller = world.caller(fin.conversation!)
+  const last = () => world.prompts.filter(p => p.conversation === apex.conversation).at(-1)!.text
+  const send = async (text: string) => {
+    world.live.submit(apex.conversation, randomUUID(), text, [], undefined, undefined, undefined, { kind: "service", name: "auto-continue" })
+    await world.settle(80)
+    assert.ok(last().endsWith(text))
+    return last()
+  }
+  const summary = (i: number) => `Review ${i} verified the proposed changes. The relevant tests pass and the follow-up needs a separate decision on the exact revision.`
+  const report = async (i: number) => kept(await world.agents.report(caller, {
+    clientKey: `review-${i}-${randomUUID()}`, status: "done", summary: summary(i),
+    action: `Review the changes in proposal ${i} and record the disposition once the independent checks finish.`,
+    followUp: { ref: `https://example.com/example/project/pull/${100 + i}`, version: createHash("sha1").update(String(i)).digest("hex") },
+  }))
+  world.say(apex.conversation, "Hold Apex")
+  await held.promise
+  const question = kept(await world.agents.report(caller, { status: "done", clientKey: "ask", summary: "A separate question.", question: "Which target should receive the next review?" }))
+  const results = []
+  for (let i = 0; i < 28; i++) results.push(await report(i))
+  world.release(apex.conversation)
+  await world.settle(100)
+  const burst = last()
+  const cards = readFinReports(burst).reports
+  assert.deepEqual(cards.map(card => card.report).sort(), [question, ...results].map(r => r.id).sort())
+  measure("28 actions and one question", burst)
+  const repeat = await send("Continue.")
+  const size = measure("Unchanged", repeat)
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  declareAgentMethods(methods, () => world.agents)
+  const server = new McpServer({ name: "mako", version: "1" })
+  registerAgentTools(server, { caller: () => apex.caller, filled: () => ({ cwd: root }), invoke: async (channel, args) => AgentAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))) })
+  const [host, agent] = InMemoryTransport.createLinkedPair()
+  await server.connect(host)
+  await client.connect(agent)
+  const call = async (name: string, args: Parameters<Client["callTool"]>[0]["arguments"]) => {
+    const result = await client.callTool({ name, arguments: args })
+    const [{ text }] = z.tuple([z.object({ type: z.literal("text"), text: z.string() })]).parse(result.content)
+    assert.ok(!result.isError, text)
+    return AgentAnswerSchema.parse(JSON.parse(text))
+  }
+  const recovered: ReportAction[] = []
+  let afterAction: string | undefined
+  do {
+    const read = await call("agents_read", { child, ...(afterAction && { afterAction }) })
+    const page = z.object({ items: z.array(ReportActionSchema), next: z.string().optional() }).parse(read.actions)
+    recovered.push(...page.items)
+    afterAction = page.next
+    assert.ok(recovered.length <= results.length)
+  } while (afterAction)
+  assert.deepEqual(recovered, results.map(result => result.followUp))
+  const { report: id, target, version } = recovered[11]!
+  await call("agents_settle", { to: child, report: id, version, target, disposition: { kind: "defer", reason: "Still waiting.", resume: "Review slot opens." }, clientKey: "defer" })
+  const changed = await send("Continue.")
+  measure("Deferred off-page action", changed)
+  const latest = await report(28)
+  await world.settle(100)
+  const wake = last()
+  measure("Next wake", wake)
+  assert.deepEqual(readFinReports(wake).reports.map(card => card.report), [latest.id])
+  const again = await send("Continue.")
+  measure("Unchanged after wake", again)
+  const read = await call("agents_read", { child, report: id })
+  assert.deepEqual(ReportActionSchema.parse(read.followUp).target, target)
+  const pending = z.object({ asks: z.array(z.object({ id: z.string() })) }).parse(read.pending)
+  assert.deepEqual(pending.asks, [{ id: question.id }])
+  assert.equal((await call("agents_answer", { to: child, ask: pending.asks[0]!.id, answer: "Park", clientKey: "park" })).ask, question.id)
+  assert.equal(world.store.reportActionInbox(world.store.journalPlacement(apex.conversation)!.thread).total, 29)
+  assert.ok(size.bytes < 600 && size.tokens < 150, "unchanged turns carry only a short reminder")
+  assert.match(repeat, /28 pending/)
+  assert.match(repeat, /fin:review.*you/)
+  assert.match(repeat, /agents_read/)
+  assert.ok(!repeat.includes(question.id) && !again.includes(latest.id))
+  assert.ok(changed.includes(id) && changed.includes(target.version) && changed.includes("v2") && changed.includes("Review slot opens."))
+  assert.ok(wake.includes(latest.followUp!.target.version) && !wake.includes(target.version))
+  assert.equal(wake.split(summary(28)).length, 2, "the structured wake carries the summary just once")
+} finally {
+  await client.close()
+  await world.close()
+  rmSync(root, { recursive: true, force: true })
+}
