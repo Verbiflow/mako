@@ -861,7 +861,7 @@ itself (`roleRule`), and one with no role, or a role with none, goes to
 separate routing switch). It keeps words an older build shows and its Apexes
 follow (`ROLE_RULE_WHEN`), its edge says `rule` as its source, and a placed
 lead carries the rules for roles for its own Fins there (`PlacedRules.roleRules`).
-`agents_status` sums spend by role too (`spend.byRole`). Beside
+`agents_status` with `detail: true` sums spend by role too (`spend.byRole`). Beside
 them the person keeps standing rules in their own words for every Fin and
 every Apex (`forFins`, `forApexes`, at most `ROLE_RULES_CHARS`; empty is
 none, and then briefs and notes are byte for byte as before). Each is saved
@@ -1435,9 +1435,8 @@ list it reads row by row: its Fins counted as every surface counts them
 (`rollup`), except that one waiting out its harness's usage limit is queued,
 and why each queued one waits (`StatusWait`: a slot, the limit, its device,
 Fins it starts after, or a start held for it to decide); the Fins that aren't
-idle or done named, at most `STATUS_LISTED`, each with its harness and model,
-where it runs, age, last report and open pull requests (`detail` names every
-one, with what each spent and its pull requests' links); its tree's running
+idle or done named, at most `STATUS_LISTED`, with location, age, quiet time,
+questions and failures. It includes its tree's running
 budget and this device's Fins at once; once Fins may start in the cloud, the
 account's machines running of how many its plan and spend ceiling allow, as
 the account's last reading says (`room.machines`, `CloudFinLimits.running`);
@@ -1446,9 +1445,18 @@ billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
 reset and how old the reading is; and its own context left.
 
+Both MCP servers leave account labels out of status. The default skips
+routine progress and completion reports, PRs, per-Fin models and spend by
+role. Pass `detail: true` for those fields, every Fin, each Fin's spend
+and PR links. For one report use `agents_read` with the Fin's name.
+The host result and `mako agents status --json` keep their original fields.
+
 Status makes no call to a Fin. It counts a cloud Fin as `unconfirmed`
 when its cached working flag conflicts with a reading of zero running
-machines or a check could not reach its owner. The row keeps its last report.
+machines or a check could not reach its owner. When several listed Fins
+share that same explanation and no listed unconfirmed Fin differs, compact
+MCP status gives it once in `unconfirmedWhy`. Otherwise each has its own
+`why`. Detailed status keeps each reason and last report on its row.
 A report can arrive before its turn ends, and a machine count identifies
 no particular turn. Neither releases a slot in `room.tree`. A passive
 `agents_list` can confirm work or its end once the owner is available.

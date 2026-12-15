@@ -534,7 +534,8 @@ export function digest(notices: readonly Notice[], counts: string): string {
   // Progress that answers its Apex's messages (`answers`): the reply it was owed.
   const answering = fins.filter((notice) => notice.report.status === "progress" && !notice.report.handoff && !notice.report.awaits && notice.report.answers?.length)
   const lines = [FROM_AGENTS]
-  // Every entry the digest writes has its twin here, from the same record, in the same order.
+  // Explicit results have their summary in the card. Keep full fallback words until the complete block fits.
+  const headings = new Map<number, string>()
   const cards: FinReportCard[] = []
   if (results.length) {
     lines.push(results.length === 1 ? "The result you waited for:" : `The ${results.length} results you waited for:`)
@@ -608,8 +609,15 @@ export function digest(notices: readonly Notice[], counts: string): string {
     lines.push(`${finished.length} finished:`)
     for (const notice of finished) {
       const { label, report } = notice
-      lines.push(`  • ${label} ${reportWord(report)}: ${finishedLine(report)}`)
-      cards.push(card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed.")))
+      const heading = `  • ${label} ${reportWord(report)}`
+      const result = card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed."))
+      // Host-inferred endings keep the explanation next to the status. An explicit report can have more paragraphs.
+      if (!report.implicit) {
+        const more = report.summary.trim().length > result.line.length
+        headings.set(lines.length, more ? `${heading} (more in agents_read)` : heading)
+      }
+      lines.push(`${heading}: ${finishedLine(report)}`)
+      cards.push(result)
       artifactLines(lines, report)
       auditLines(lines, report)
     }
@@ -698,7 +706,9 @@ export function digest(notices: readonly Notice[], counts: string): string {
   lines.push((results.length || replies.length) && !decisions.length && !persons.length && !finished.length && !handoffs.length && !awaiting.length && !answering.length && !unanswered.length && !quiets.length && !collisions.length && !drifts.length
     ? "Go on with it: reply to the person, start more work, or end your turn."
     : "agents_read gives a report in full. Reply to the person, start more work, or end your turn.")
-  return appendFinReports(lines.join("\n"), cards)
+  return appendFinReports(lines.join("\n"), cards, headings.size
+    ? () => lines.map((line, index) => headings.get(index) ?? line).join("\n")
+    : undefined)
 }
 
 /** A notice's report as the person's card of it reads, with the line its digest entry gave it. */

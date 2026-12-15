@@ -283,6 +283,22 @@ definitions before warming harnesses. If either host reports a refresh failure, 
 handoff stops before the running turn pauses. This check concerns the list of definitions.
 It cannot verify that each server is reachable or signed in.
 
+### Reading status and oversized agent results
+
+`agents_status` returns one JSON object. A refused status read keeps
+`isError`, `refused` and `why` in place of repeating the refusal code on a
+separate line. A failed host call returns `isError` with the message in
+`error`. The SDK handles invalid arguments before a tool runs.
+
+When a Thread's `agents_status`, `agents_list` or `agents_read` JSON exceeds
+32,000 characters, read the complete answer from `overflow.file`. The
+inline JSON gives the original character count in `overflow.chars` and
+keeps counts and action references when they fit. If saving fails,
+`overflow.unkept` says why. Missing rows in this summary say nothing about
+which Fins finished or which actions are still pending. The same limit
+applies over HTTP and in-process. The standalone `mako mcp` command
+has no Thread output limit.
+
 ### Reading long run output
 
 Checks share a limit of 400 lines and 24,000 characters across failed steps. Each

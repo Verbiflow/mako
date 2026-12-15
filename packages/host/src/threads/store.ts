@@ -470,6 +470,7 @@ const ThreadPlaceRowSchema = z.lazy(() => z.object({ place: z.number(), id: z.st
 const OperationRowSchema = z.lazy(() => z.object({ kind: z.string(), digest: z.string(), result: z.string() }))
 const PlacementSchema = z.lazy(() => z.object({ thread: ThreadIdSchema, session: SessionIdSchema }))
 const CountSchema = z.lazy(() => z.object({ count: z.number() }))
+const ReminderCounts = z.lazy(() => z.object({ total: z.number(), delegated: z.number(), deferred: z.number() }))
 const ReportPositionSchema = z.lazy(() => z.object({ position: z.number() }))
 const FirstJournalSchema = z.lazy(() => z.object({ count: z.number(), first: z.number().nullable() }))
 const VersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
@@ -2066,6 +2067,21 @@ export class ThreadStore {
   /** Source Apex retains custody decisions even when source/receiver native work stops or is archived. */
   reportActionInbox(thread: string): ReportActionsPage {
     return this.reportActionPage("parent_thread = ? OR json_extract(record, '$.owner') = ?", [thread, thread])
+  }
+
+  /** A prompt highlights recent changes. Only the public pages use insertion order and durable cursors. */
+  reportActionReminders(thread: string) {
+    this.syncVersion()
+    if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get())
+      return { total: 0, delegated: 0, deferred: 0, items: [] }
+    const scope = "(parent_thread = ? OR json_extract(record, '$.owner') = ?) AND pending = 1"
+    const counts = ReminderCounts.parse(this.sql(`SELECT count(*) AS total,
+      count(*) FILTER (WHERE parent_thread <> ?) AS delegated,
+      count(*) FILTER (WHERE json_extract(record, '$.disposition.kind') = 'defer') AS deferred
+      FROM agent_report_actions WHERE ${scope}`).get(thread, thread, thread))
+    const rows = counts.total ? this.sql(`SELECT record FROM agent_report_actions WHERE ${scope}
+      ORDER BY json_extract(record, '$.updatedAt') DESC, rowid DESC LIMIT 8`).all(thread, thread) : []
+    return { ...counts, items: rows.map(row => ReportActionSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))) }
   }
 
   /** A custodian can inspect only the explicit work assigned to itself, not sibling conversations. */

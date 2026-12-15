@@ -64,14 +64,18 @@ export type ToolAnswer = z.infer<typeof AnswerSchema>
 
 /**
  * Why a `mako` tool's answer failed, as a code, or undefined for one that went: a refusal's own code (`refused: <code>`,
- * the first line every door writes before its JSON), `invalid-input` for arguments the tool's schema refused before it
+ * or the first field in a JSON status error), `invalid-input` for arguments the tool's schema refused before it
  * ran, else `failed`. Reads only the answer's start; nothing of it is kept.
  */
-export function refusalCode(answer: ToolAnswer): string | undefined {
+export function refusalCode(answer: ToolAnswer, tool?: string): string | undefined {
   const head = answer.content.find((block) => block.text !== undefined)?.text?.slice(0, 200) ?? ""
   const refused = /^refused: ([\w-]{1,40})/.exec(head)?.[1]
   if (refused) return refused
   if (answer.isError !== true) return undefined
+  if (tool === "agents_status") {
+    const code = /^\{"refused":"([\w-]{1,40})"/.exec(head)?.[1]
+    if (code) return code
+  }
   if (/MCP error -32602|Input validation error|Invalid arguments/.test(head)) return "invalid-input"
   return "failed"
 }
@@ -90,7 +94,7 @@ export function heardToolCalls(server: McpServer, heard: (tool: string, code: st
       const result = await handler(request, extra)
       const call = ToolCallSchema.safeParse(request)
       const answer = AnswerSchema.safeParse(result)
-      if (call.success) heard(call.data.params.name, answer.success ? refusalCode(answer.data) : undefined)
+      if (call.success) heard(call.data.params.name, answer.success ? refusalCode(answer.data, call.data.params.name) : undefined)
       return result
     })
 }
