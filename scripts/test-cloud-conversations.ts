@@ -2348,6 +2348,8 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false }
   const history = new LiveHistoryReader()
   const ownerCalls: string[] = []
+  const checks: string[] = []
+  const missing = new Set<string>()
   const owner = await serveHostThroughGateway(await gateway.connectRuntime(), {
     runtimeId, build: "test",
     invoke: async (channel, args) => {
@@ -2355,7 +2357,11 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
       const listed = sessions.find((session) => session.conversation === args[0])
       assert.ok(listed)
       const summary = listedSummary(listed, "Studio", undefined)
-      if (channel === "mako:live-state") return encodeRuntimeValue(control.wrongId ? { id: unopened.conversation } : summary.session)
+      if (channel === "mako:live-state") {
+        checks.push(listed.conversation)
+        if (missing.has(listed.conversation)) return encodeRuntimeValue(null)
+        return encodeRuntimeValue(control.wrongId ? { id: unopened.conversation } : summary.session)
+      }
       const live: LiveSnapshot = { ...summary, epoch: "owner", revision: 1, base: null, blocks: [], requests: [], permissions: [] }
       if (channel === "mako:live-read") return encodeRuntimeValue(await history.read(listed.conversation, LiveHistoryReadSchema.parse(args[1]), async () => live))
       return encodeRuntimeValue(live)
@@ -2419,7 +2425,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   }
   const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
-  return { router, account, first, second, control, read, connect, listings, ownerCalls, gatewayCalls, direct, proof, refused,
+  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, gatewayCalls, direct, proof, refused,
     link: () => notify?.("linked"), remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
     unlist: () => notify?.({ seq: 2, event: { type: "sessions-unlisted", sessions: [first.session] } }), dispose: () => router.dispose() }
 }
@@ -2454,6 +2460,78 @@ test("a verified LAN route restores open Threads without an account copy, with o
   assert.deepEqual(peer.listings().map((list) => list.map((item) => item.session.id)), [[peer.first.conversation, peer.second.conversation]])
   assert.equal((await peer.read())?.epoch, "owner")
   assert.deepEqual(peer.ownerCalls, ["mako:live-state", "mako:live-read"])
+})
+
+for (const path of ["LAN", "gateway"] as const)
+  test(`a missing first Session cannot strand its sibling on the ${path}`, async (t) => {
+    const peer = await peerRoutes("lan")
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100_000 })
+    peer.missing.add(peer.first.conversation)
+    assert.equal(await peer.read(), null)
+    assert.equal(await peer.read(peer.second.conversation), null)
+    if (path === "LAN") await peer.connect()
+    else {
+      peer.control.online = true
+      t.mock.timers.tick(15_000)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    assert.deepEqual(peer.checks, [peer.first.conversation, peer.second.conversation])
+    assert.equal(peer.listings().length, 1)
+    assert.ok(peer.listings()[0]?.some((row) => row.session.id === peer.second.conversation))
+    assert.equal((await peer.read(peer.second.conversation))?.epoch, "owner")
+  })
+
+test("closing the reader under check leaves its sibling one fresh check", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.holdProof = true
+  assert.equal(await peer.read(), null)
+  assert.equal(await peer.read(peer.second.conversation), null)
+  await peer.connect()
+  await assert.rejects(peer.router.route("mako:live-close", [peer.first.conversation]), /off/)
+  assert.deepEqual(peer.checks, [peer.first.conversation], "only one check in flight")
+  assert.deepEqual(peer.listings(), [])
+  peer.proof.resolve()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(peer.checks, [peer.first.conversation, peer.second.conversation])
+  assert.deepEqual(peer.listings().map((list) => list.map((row) => row.session.id)), [[peer.second.conversation]])
+  assert.equal((await peer.read(peer.second.conversation))?.epoch, "owner")
+})
+
+test("a down runtime gets one check and missing siblings take turns within a fixed budget", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100_000 })
+  const ids = peer.router.summaries().map((row) => row.session.id)
+  for (const id of ids) assert.equal(await peer.read(id), null)
+  const tick = async () => {
+    t.mock.timers.tick(15_000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  await tick()
+  assert.deepEqual(peer.gatewayCalls, ["host.live-read", "host.live-state"], "a runtime refusal ends this round")
+  peer.control.online = true
+  peer.missing.add(ids[0]!)
+  peer.missing.add(ids[1]!)
+  await tick()
+  assert.deepEqual(peer.checks, ids.slice(0, 2), "at most two passive reads per round")
+  assert.deepEqual(peer.listings(), [], "null never proves recovery")
+  await tick()
+  assert.deepEqual(peer.checks, ids, "the next round starts at the untried reader")
+  assert.equal(peer.listings().length, 1)
+})
+
+test("a cancelled null answer cannot start a sibling check on another route", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.holdProof = true
+  peer.missing.add(peer.first.conversation)
+  assert.equal(await peer.read(), null)
+  assert.equal(await peer.read(peer.second.conversation), null)
+  await peer.connect()
+  peer.drop()
+  peer.proof.resolve()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(peer.checks, [peer.first.conversation])
+  assert.deepEqual(peer.gatewayCalls, ["host.live-read"])
+  assert.deepEqual(peer.listings(), [])
 })
 
 test("a peer route opens no checks or conversations for a closed reader", async () => {

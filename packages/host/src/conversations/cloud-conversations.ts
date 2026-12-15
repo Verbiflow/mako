@@ -909,19 +909,30 @@ export class CloudConversations {
     const connection = this.#session
     if (!off || !connection || (off.checking && !off.checking.signal.aborted)) return
     if (peer.direct === "removed") return
-    const entry = [...off.readers].find((each) => this.#entries.get(each.conversationId) === each && !each.capture && each.summary?.session.status !== "closed")
-    if (!entry) {
-      peer.off = undefined
-      return
-    }
     const check = new AbortController()
     off.checking = check
     off.checkedPath = peer.path
     try {
-      const id = entry.conversationId
-      const state = await this.#callThread(entry.threadId, "mako:live-state", [id], { runtime, conversationId: id, passive: true, signal: check.signal }, connection)
-      if (check.signal.aborted || this.#session !== connection || peer.off !== off || this.#entries.get(id) !== entry || !off.readers.has(entry)) return
-      if (LooseObjectSchema.safeParse(decodeRuntimeValue(state)).data?.id === id) this.#deviceBack(runtime, peer)
+      // A missing Session says nothing about its siblings. Try one other reader, in order, and leave
+      // missing readers at the back for the next round. A runtime refusal ends the whole round.
+      let first: Entry | undefined
+      for (const entry of off.readers) {
+        if (entry === first) break
+        const id = entry.conversationId
+        if (this.#entries.get(id) !== entry || entry.capture || entry.summary?.session.status === "closed") continue
+        const state = await this.#callThread(entry.threadId, "mako:live-state", [id], { runtime, conversationId: id, passive: true, signal: check.signal }, connection)
+        if (check.signal.aborted || this.#session !== connection || peer.off !== off) return
+        if (this.#entries.get(id) === entry && off.readers.has(entry)) {
+          const answer = decodeRuntimeValue(state)
+          if (LooseObjectSchema.safeParse(answer).data?.id === id) return this.#deviceBack(runtime, peer)
+          off.readers.delete(entry)
+          off.readers.add(entry)
+          if (answer !== null) return
+        }
+        if (first) return
+        first = entry
+      }
+      if (!first) peer.off = undefined
     } catch (error) {
       if (check.signal.aborted || peer.off !== off) return
       if (error instanceof OwnerUnavailableError && !error.unconfirmed) off.until = Date.now() + (this.#options.asleepMs ?? ASLEEP_MS)
