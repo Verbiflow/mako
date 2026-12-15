@@ -15,6 +15,7 @@ import type { AgentRefused, ChildState } from "@mako/host/contracts/agents"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState, TokenCounts } from "@mako/host/contracts/providers-acp"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { conversationBuckets, harnessRow, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFacts, type StatusFinFacts } from "@mako/host/conversations/agent-status"
 import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
@@ -52,7 +53,7 @@ function kept<T extends object>(value: T | AgentRefused): T {
 const unconfirmed = "Last known working. The last check could not confirm this Fin. List it again to check its owner without waking it."
 const report = "6d02cbbc-4934-4083-a1b5-53bc640bdd8a"
 const child = "59856b4b-3417-42c2-8779-1cda1c028999"
-const owner = "f0710776-4d38-4eb9-a290-1a5ce344076b"
+const owner = ThreadIdSchema.parse("f0710776-4d38-4eb9-a290-1a5ce344076b")
 const large: StatusFacts = {
   fins: Array.from({ length: 122 }, (_, i) => ({
     name: `verify-release-${i}`, harness: "codex", runsOn: "GPT · Extra high · Fast", startedAt: NOW - (i + 20) * MINUTE,
