@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readSync } from "node:fs"
+import { mkdirSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { dirname } from "node:path"
 import { z } from "zod"
@@ -17,7 +17,6 @@ import { StoppableWorker } from "./worker-stop.js"
  * processes each lock a file of their own.
  */
 const SQLITE_BUSY = 5
-const SQLITE_IOERR_READ = 266
 /** How long a caller waits for another holder by default. */
 const WAIT_MS = 30_000
 
@@ -42,48 +41,17 @@ function open(path: string, timeout: number): DatabaseSync {
   return new DatabaseSync(path, { timeout })
 }
 
-// A Windows whole-file lock also covers the SQLite header read, before BEGIN can report
-// SQLITE_BUSY. A byte read identifies that sharing violation without masking other I/O errors.
-function lockedHeader(path: string): boolean {
-  const fd = openSync(path, "r")
-  try {
-    readSync(fd, Buffer.alloc(1), 0, 1, 0)
-    return false
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "EBUSY") return true
-    throw error
-  } finally {
-    closeSync(fd)
-  }
-}
-
 /** Runs `work` holding the lock at `path`, waiting up to `waitMs` for another holder, polled so the event loop runs. */
-export async function withFileLock<T>(
-  path: string,
-  work: () => Promise<T>,
-  options: FileLockOptions & { wholeFileLock?: true } = {},
-): Promise<T> {
-  let db = options.wholeFileLock ? undefined : open(path, 0)
-  let retriedRead = false
+export async function withFileLock<T>(path: string, work: () => Promise<T>, options: FileLockOptions = {}): Promise<T> {
+  const db = open(path, 0)
   try {
     const deadline = Date.now() + (options.waitMs ?? WAIT_MS)
     for (let delay = 5; ; delay = Math.min(delay * 2, 50)) {
       try {
-        db ??= open(path, 0)
         db.exec("BEGIN EXCLUSIVE")
         break
       } catch (cause) {
-        if (db) {
-          if (!busy(cause)) throw cause
-        } else {
-          if (!(cause instanceof Error && "errcode" in cause && cause.errcode === SQLITE_IOERR_READ)) throw cause
-          if (!lockedHeader(path)) {
-            // The holder may have released between SQLite's read and ours.
-            if (retriedRead) throw cause
-            retriedRead = true
-            continue
-          }
-        }
+        if (!busy(cause)) throw cause
         if (Date.now() > deadline) throw new FileLockBusyError(path)
         await sleep(delay)
       }
@@ -94,7 +62,7 @@ export async function withFileLock<T>(
       db.exec("ROLLBACK")
     }
   } finally {
-    db?.close()
+    db.close()
   }
 }
 
