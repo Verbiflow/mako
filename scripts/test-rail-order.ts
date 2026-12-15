@@ -233,6 +233,7 @@ test("a project sorts the rows it shows before paging, whether a device lists th
     { title: "Alpha", created: 2, moved: 98, sent: 30, fin: 90 },
     { title: "Echo", created: 3, moved: 40 },
     { title: "Delta", created: 4, moved: 40 },
+    { title: "Foxtrot", created: 0, moved: 100, sent: 5 },
   ]
   const summaries = rows.map((row, i) => {
     const value = summary(uuid(300 + i), cwd, minute(row.created), {
@@ -258,13 +259,45 @@ test("a project sorts the rows it shows before paging, whether a device lists th
       const times = projectRowTimes(state, refs, live, {}, new Set())
       const [folder] = groupThreadFolders({ refs, live, times, pinnedThreads: [], pinnedFolders: [], sortBy })
       const page = folderPage(folder!.rows, 0)
-      assert.equal(page.more, 1)
+      assert.equal(page.more, 2)
       return page.visible.map((row) => row.title)
     }
-    for (const local of [0, 2, 5]) {
+    for (const local of [0, 2, rows.length]) {
       assert.deepEqual(titles(local, "recent"), ["Alpha", "Bravo", "Echo", "Delta"])
       assert.deepEqual(titles(local, "created"), ["Bravo", "Delta", "Echo", "Alpha"])
       assert.deepEqual(titles(local, "name"), ["Alpha", "Bravo", "Charlie", "Delta"])
+    }
+  } finally {
+    acpStore.set(previous)
+  }
+})
+
+test("a listed fork keeps its message time even when a reconnect retains an old owner's misleading activity", async () => {
+  const { projectRowTimes } = await import("../src/state/thread-sessions")
+  const at = (n: number) => new Date(minute(n)).toISOString()
+  const cwd = "/Users/someone/shop"
+  const fork = listedSummary({
+    ...account[0]!, folder: cwd, project: { folder: cwd }, conversation: uuid(701), session: uuid(702), thread: uuid(703), forkOf: uuid(704),
+    title: "Check receipts", createdAt: at(1), promptedAt: at(10), activityAt: at(99),
+  }, "Studio", undefined)
+  const recent = summary(uuid(705), cwd, minute(20), { promptedAt: minute(70) })
+  const created = summary(uuid(706), cwd, minute(30))
+  const previous = acpStore.get()
+  try {
+    acpStore.set({ activeKey: null, conversations: {} })
+    listLive([fork, recent, created])
+    for (const reconnect of [false, true]) {
+      if (reconnect) listLive([{ ...fork, revision: 1, movedAt: undefined }])
+      const state = acpStore.get()
+      const live = selectAcpPresence(state)
+      const listed = live.find((row) => row.key === fork.session.id)!
+      assert.equal(listed.forkOf, uuid(704))
+      assert.equal(listed.movedAt, minute(99), "the owner stamp survives the refresh")
+      const times = projectRowTimes(state, [], live, {}, new Set())
+      const [folder] = groupThreadFolders({ refs: [], live, times, pinnedThreads: [], pinnedFolders: [], sortBy: "recent" })
+      assert.deepEqual(folder!.rows.map((row) => "key" in row && [row.key, times.get(row.key)]), [
+        [recent.session.id, minute(70)], [created.session.id, minute(30)], [fork.session.id, minute(10)],
+      ])
     }
   } finally {
     acpStore.set(previous)
