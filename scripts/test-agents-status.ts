@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { Tiktoken } from "js-tiktoken/lite"
@@ -16,6 +17,7 @@ import type { LiveSessionState, TokenCounts } from "@mako/host/contracts/provide
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { conversationBuckets, harnessRow, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFacts, type StatusFinFacts } from "@mako/host/conversations/agent-status"
 import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mako/host/conversations/agent-tools"
+import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { HostMethods } from "@mako/host/transport/methods"
 import { z } from "zod"
 import { AgentsWorld, type WorldAccount } from "./lib/agents-world.ts"
@@ -84,18 +86,17 @@ const small: StatusFacts = {
   ],
   room: { tree: { running: 1, of: 32 } }, spend: { threads: 3, unread: 0, models: [] }, harnesses: [],
 }
+const StatusArgs = z.object({ detail: z.boolean().optional() })
 const ToolResult = z.object({ content: ToolText, isError: z.boolean().optional() })
 for (const role of AGENT_TOOL_ROLES) {
   const server = new McpServer({ name: "mako", version: "1" })
   const client = new Client({ name: role, version: "1" })
   const [a, b] = InMemoryTransport.createLinkedPair()
-  let facts = large
-  const status = (detail: boolean) => statusAnswer(facts, detail, NOW)
-  const snapshot = () => ({ compact: status(false), full: status(true) })
-  let answers = snapshot()
+  const snapshot = (facts: StatusFacts) => ({ compact: statusAnswer(facts, false, NOW), full: statusAnswer(facts, true, NOW) })
+  let answers = snapshot(large)
   registerAgentTools(server, {
     caller: () => ({ kind: "agent", session: "fixture" }), filled: () => ({}),
-    invoke: async (_, args) => AgentAnswerSchema.parse(z.object({ detail: z.boolean().optional() }).parse(args[1]).detail ? answers.full : answers.compact),
+    invoke: async (_, args) => AgentAnswerSchema.parse(StatusArgs.parse(args[1]).detail ? answers.full : answers.compact),
   }, role)
   await server.connect(a)
   await client.connect(b)
@@ -105,9 +106,9 @@ for (const role of AGENT_TOOL_ROLES) {
       assert.ok(!result.isError)
       return result.content[0]!.text
     }
-    if (role === AGENT_TOOL_ROLES[0]) {
-      for (facts of [small, large]) {
-        answers = snapshot()
+    if (role === "thread") {
+      for (const facts of [small, large]) {
+        answers = snapshot(facts)
         for (const detail of [false, true]) {
           const text = await call(detail)
           const samples = []
@@ -121,6 +122,7 @@ for (const role of AGENT_TOOL_ROLES) {
         }
       }
     }
+    answers = snapshot(large)
     const compact = await call(false)
     const full = await call(true)
     const answer = DoorStatus.parse(JSON.parse(compact))
@@ -136,23 +138,101 @@ for (const role of AGENT_TOOL_ROLES) {
     assert.deepEqual(answer.context, { ...large.context, left: 53 })
     assert.deepEqual(answer.harnesses, large.harnesses.map(({ account: _account, ...room }) => room))
     assert.deepEqual(answer.spend, { models: large.spend.models, threads: 118, unread: 5, usd: 29.5, basis: "API prices, excludes billed units" })
-    assert.deepEqual(JSON.parse(full), { ...status(true), harnesses: answer.harnesses })
+    assert.deepEqual(JSON.parse(full), { ...answers.full, harnesses: answer.harnesses })
     assert.ok(tokensOf(compact) < 750 && Buffer.byteLength(compact) < 2400)
-    assert.deepEqual(answers, snapshot(), "the model view never edits the host answer")
+    assert.deepEqual(answers, snapshot(large), "the model view never edits the host answer")
     answers.compact.list[0]!.why = "Owner unavailable"
     const mixed = DoorStatus.parse(JSON.parse(await call(false)))
     assert.equal(mixed.unconfirmedWhy, undefined)
     assert.equal(mixed.list[0]!.why, "Owner unavailable")
     assert.equal(mixed.list[1]!.why, unconfirmed)
-    facts = small
-    answers = snapshot()
+    answers = snapshot(small)
     const brief = await call(false)
     assert.ok(tokensOf(brief) < 150)
     assert.match(brief, /Which release/)
     assert.match(brief, /Outcome unknown. Do not retry/)
+    const delegated = { total: 1, oldest: { report, owner, version: 2, agents_read: { child: owner, view: "actions" as const } } }
+    answers = snapshot({ ...small, fins: [], actions: delegated })
+    const own = DoorStatus.parse(JSON.parse(await call(false)))
+    assert.equal(own.fins.total, 0)
+    assert.deepEqual(own.actions, delegated, "a custodian reads only its own assignments")
   } finally {
     await client.close()
     await server.close()
+  }
+}
+
+// The Thread's outer result budget also applies after registration, on HTTP and on SDK grants.
+{
+  const folder = mkdtempSync(join(tmpdir(), "mako-status-"))
+  const refusal = { refused: "access", why: "This Thread can't inspect another tree." }
+  const unknown = "The owner could not confirm the outcome. Do not retry."
+  const full = statusAnswer(large, true, NOW)
+  const children = full.list.map(row => ({ name: row.name, state: { kind: "working" }, note: "🧪".repeat(160) }))
+  const reading = { child, name: "check", unconfirmed, state: { kind: "working" }, text: "Cached report. ".repeat(2500) }
+  const codes: (string | undefined)[] = []
+  let mode: "ok" | "denied" | "failed" = "ok"
+  const endpoint = await startConversationMcp({ authorizeAgent() {} }, async () => null, [
+    (server, session) => registerAgentTools(server, {
+      caller: () => ({ kind: "agent", session: session() }), filled: () => ({}),
+      invoke: async channel => {
+        if (mode === "denied") return refusal
+        if (mode === "failed") throw new Error(unknown)
+        if (channel === "mako:agents-list") return { children }
+        if (channel === "mako:agents-read") return reading
+        return AgentAnswerSchema.parse(full)
+      },
+    }, "lead"),
+  ], undefined, undefined, conversation => conversation === "http" ? folder : undefined, undefined, {
+    heard: call => codes.push(call.code), harnessOf: () => "fixture",
+  })
+  const http = new Client({ name: "http", version: "1" })
+  const sdk = new Client({ name: "sdk", version: "1" })
+  try {
+    const grant = endpoint.mint("binding", "http")
+    await http.connect(new StreamableHTTPClientTransport(new URL(grant.makoUrl!), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await (await endpoint.mint("local", "sdk").makoServer!()).connect(a)
+    await sdk.connect(b)
+    const read = async (client: Client, name = "agents_status") => {
+      const result = ToolResult.parse(await client.callTool({ name, arguments: name === "agents_status" ? { detail: true } : name === "agents_read" ? { child } : {} }))
+      assert.equal(!!result.isError, mode !== "ok")
+      const text = result.content[0]!.text
+      assert.ok(text.length < 2000, `${name} overflow should be a short, complete JSON object (${text.length})`)
+      return AgentAnswerSchema.parse(JSON.parse(text))
+    }
+    const overflow = z.object({ overflow: z.object({ file: z.string(), chars: z.number() }) })
+    for (const name of ["agents_status", "agents_list", "agents_read"]) {
+      const result = await read(http, name)
+      const { file, chars } = overflow.parse(result).overflow
+      assert.ok(file.startsWith(join(folder, "tool-output", name)))
+      const saved = readFileSync(file, "utf8")
+      assert.equal(chars, saved.length)
+      if (name === "agents_status") {
+        assert.deepEqual(result.fins, full.fins)
+        assert.deepEqual(result.actions, full.actions)
+        assert.deepEqual(result.spend, { usd: 29.5, threads: 118, unread: 5, basis: STATUS_SPEND_BASIS })
+        assert.deepEqual(DoorStatus.parse(JSON.parse(saved)).list, full.list)
+        assert.ok(!saved.includes("@example.com"))
+      } else if (name === "agents_read") {
+        assert.equal(result.unconfirmed, unconfirmed)
+        assert.deepEqual(JSON.parse(saved), reading)
+      } else {
+        assert.deepEqual(JSON.parse(saved), { children })
+      }
+      const missing = await read(sdk, name)
+      assert.match(z.object({ unkept: z.string() }).parse(missing.overflow).unkept, /no scratch/)
+    }
+    mode = "denied"
+    assert.deepEqual(await read(http), refusal)
+    assert.equal(codes.at(-1), refusal.refused)
+    mode = "failed"
+    assert.deepEqual(await read(sdk), { error: unknown })
+    assert.equal(codes.at(-1), "failed")
+  } finally {
+    await Promise.all([http.close(), sdk.close()])
+    endpoint.close()
+    rmSync(folder, { recursive: true, force: true })
   }
 }
 

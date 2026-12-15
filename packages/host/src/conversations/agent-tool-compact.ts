@@ -148,7 +148,8 @@ const StatusSummary = z.lazy(() => z.looseObject({
 export function statusForModel(answer: AgentAnswer, detail: boolean): AgentAnswer {
   if (answer.refused !== undefined) return answer
   const harnesses = StatusHarnesses.safeParse(answer["harnesses"])
-  const result = harnesses.success ? { ...answer, harnesses: harnesses.data.map(({ account: _account, ...room }) => room) } : answer
+  for (const row of harnesses.data ?? []) delete row.account
+  const result = harnesses.success ? { ...answer, harnesses: harnesses.data } : answer
   if (detail) return result
   const summary = StatusSummary.safeParse(result)
   if (!summary.success) return result

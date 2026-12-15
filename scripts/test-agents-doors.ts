@@ -154,6 +154,18 @@ try {
   assert.equal(repeated.deduped, true)
   assert.deepEqual(await command("start", "claude", "--brief-file", briefFile, "--name", "sidebar", "--key", "same-key"), repeated, "and so does mako agents start, word for word")
 
+  const status = z.object({ fins: z.record(z.string(), z.number()), list: z.array(z.looseObject({ name: z.string() })) })
+  const hostStatus = status.parse(await command("status"))
+  assert.ok(hostStatus.list[0]?.on, "the raw CLI still has model details")
+  for (const client of Object.values(doors)) {
+    const compact = status.parse(await call(client, "agents_status", { detail: false }))
+    const full = status.parse(await call(client, "agents_status", { detail: true }))
+    assert.deepEqual(compact.fins, hostStatus.fins)
+    assert.equal(compact.list[0]?.name, "sidebar")
+    assert.equal(compact.list[0]?.on, undefined)
+    assert.equal(full.list[0]?.on, hostStatus.list[0]?.on)
+  }
+
   const refusal = await call(thread, "agents_start", { brief, place: "cloud", clientKey: "cloud" })
   assert.equal(refusal.refused, "place-unavailable")
   assert.deepEqual(await call(stdio, "agents_start", { brief, place: "cloud", clientKey: "cloud" }), refusal, "a refusal reads the same through every door")

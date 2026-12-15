@@ -205,10 +205,11 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
           const args = ToolArgumentsSchema.parse(input)
           if (tool.verb === "start" && args.requires !== undefined) args.place = REQUIRED_PLACE + (args.place ?? "here")
           const answer = await door.invoke(tool.channel, [door.caller(), { ...filled, ...args }])
-          const result = tool.verb === "status" ? statusForModel(answer, args["detail"] === true) : answer
-          return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text: agentToolText(result, tool.mcp.name) }] }
+          const text = tool.verb === "status" ? JSON.stringify(statusForModel(answer, args["detail"] === true)) : agentToolText(answer, tool.mcp.name)
+          return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text }] }
         } catch (error) {
-          return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] }
+          const message = error instanceof Error ? error.message : String(error)
+          return { isError: true, content: [{ type: "text" as const, text: tool.verb === "status" ? JSON.stringify({ error: message }) : message }] }
         }
       }
     )
