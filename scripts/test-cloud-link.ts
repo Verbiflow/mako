@@ -4,7 +4,7 @@ import { mock } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
-import { PING, PONG } from "@mako/protocol"
+import { PING, PONG, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS } from "@mako/protocol"
 import { CloudLink } from "../packages/host/src/usage/cloud-link.ts"
 
 // Long enough that a runner stalled for a second can't make a link look silent, or an answer late.
@@ -165,6 +165,48 @@ async function heartbeatDeadline(): Promise<void> {
       await advance(25_000)
       assert.equal(socket.readyState, Socket.CLOSED, "idle links retain their old 60-second silence policy")
     } finally { runtime.stop() }
+    const watched = new CloudLink({ ...options, name: "runtime", waiting: undefined })
+    const sent = () => watched.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve))
+    try {
+      watched.start()
+      await advance(0)
+      const socket = Socket.all.at(-1)!
+      const heard = () => socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
+      sent()
+      await advance(SILENT_WHILE_WORKING_MS)
+      assert.equal(socket.pings, 1)
+      // A busy host resumes with the answer already waiting for I/O and the deadline overdue.
+      await advance(PROBE_ANSWER_MS + 100)
+      heard()
+      await turn()
+      assert.equal(socket.readyState, Socket.OPEN, "a queued answer survives a delayed timer turn")
+      sent()
+      await advance(1_000)
+      heard()
+      sent()
+      sent()
+      await advance(SILENT_WHILE_WORKING_MS - 1)
+      assert.equal(socket.pings, 1, "an intervening answer cancels the first check")
+      await advance(1)
+      assert.equal(socket.pings, 2, "the last update after that answer still gets one probe")
+      await advance(1)
+      heard()
+      sent()
+      await advance(SILENT_WHILE_WORKING_MS)
+      assert.equal(socket.pings, 3, "a send just after a pong gets its own check")
+      await advance(PROBE_ANSWER_MS - 1)
+      await turn()
+      assert.equal(socket.readyState, Socket.OPEN, "the whole answer window is available")
+      await advance(1)
+      await turn()
+      assert.equal(socket.readyState, Socket.CLOSED, "a genuinely unanswered link drops after I/O")
+      await advance(1)
+      const replacement = Socket.all.at(-1)!
+      assert.notEqual(replacement, socket)
+      await advance(2 * SILENT_WHILE_WORKING_MS)
+      assert.equal(replacement.pings, 0, "a new link has no watched traffic until a new send")
+    } finally { watched.stop() }
   } finally {
     idle.stop()
     failing.stop()

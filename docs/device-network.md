@@ -376,6 +376,12 @@ Asleep and off are the account's word: a device's runtime link says why it goes 
 `quit` or `sign-out`), the account keeps it, and `device-quiet` and `/v1/devices` carry it. Quiet without a word (a
 crash, a pulled cable, a lost network) reads as off.
 
+When an owner sends an update another device watches, three seconds of silence on its runtime link trigger one
+ping. Any incoming frame settles that check immediately. A later send starts its own check, even if the previous
+deadline hasn't passed. At the 1.5 second answer deadline the host lets the socket deliver any reply already queued
+while the event loop was busy. If the same check is still unanswered, the host replaces the link. This check neither
+repeats an operation nor changes the account's rules for reporting a device quiet.
+
 A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from
 the app's version: an older device's answer has none, and it reads "needs Mako's update".
 
