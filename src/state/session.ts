@@ -10,7 +10,7 @@ import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-m
 import { handOff } from "@/state/handoff"
 import { conversationSettings } from "@/state/conversation-settings"
 import { keepAwake } from "@/state/keep-awake"
-import { revealWorkedProject } from "@/state/prefs"
+import { revealWorkedProject } from "@/state/rail-projects"
 import { revealFolder } from "@/state/rail-ranks"
 import { playFeedback } from "@/state/feedback"
 import { workspaceTransitionStore } from "@/state/workspace-transition"

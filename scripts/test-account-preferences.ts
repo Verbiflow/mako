@@ -626,3 +626,52 @@ test("an edit made during a move check cannot be mistaken for a confirmed MCP li
   await assert.rejects(checking, /definitions changed/)
   await preferences.syncForMove()
 })
+
+test("two desktops retain independent rail choices through offline edits and an account switch", async () => {
+  const shared = account()
+  const other = account(undefined, "other")
+  const mac = store(scratch(), shared)
+  const windows = store(scratch(), shared)
+  const thread = "20000000-0000-4000-8000-000000000001"
+  const project = thread + ".20000000-0000-4000-8000-000000000002"
+  const apexes = { sort: "manual" as const, folders: [{ id: "first", name: "Launch", apexes: [thread], folded: true }], loose: [] }
+  mac.change("rail.grouping", "project")
+  mac.change("rail.apexes", apexes)
+  mac.change("rail.projectSlots", [project, ":"])
+  mac.change("rail.pins", [thread])
+  await mac.sync()
+  await windows.sync()
+  assert.deepEqual(windows.values(), mac.values())
+  assert.equal(shared.writes.length, 1, "a second desktop offers no defaults")
+  shared.state.reachable = false
+  windows.change("rail.density", "compact")
+  assert.equal(windows.value("rail.density"), "compact", "the local view never waits for the account")
+  await windows.sync()
+  windows.bind(other.end)
+  await windows.sync()
+  assert.deepEqual(windows.values(), {})
+  assert.deepEqual(other.writes, [], "an offline edit stays with its owner")
+  await windows.set("rail.grouping", "recent")
+  windows.bind(shared.end)
+  assert.equal(windows.value("rail.density"), "compact")
+  assert.equal(windows.value("rail.grouping"), "project")
+  shared.state.reachable = true
+  await mac.set("rail.sortBy", "name")
+  await windows.sync()
+  await mac.sync()
+  assert.deepEqual(windows.values(), mac.values())
+  assert.deepEqual(windows.values(), {
+    "rail.density": "compact", "rail.sortBy": "name", "rail.grouping": "project",
+    "rail.pins": [thread], "rail.projectSlots": [project, ":"], "rail.apexes": apexes,
+  })
+  assert.deepEqual(Object.keys(shared.writes.at(-1)!), ["rail.density"])
+  assert.deepEqual(Object.keys(other.held()), ["rail.grouping"])
+})
+
+test("clearing portable placements never restores an old path order", async () => {
+  const root = scratch()
+  const host = store(root, undefined)
+  await host.set("rail.projectOrder", ["/project", ":"])
+  await host.set("rail.projectSlots", null)
+  assert.equal(store(root, undefined).values()["rail.projectOrder"], undefined)
+})

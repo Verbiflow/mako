@@ -4666,7 +4666,8 @@ const inputs = {
   "mako:plan-builds": () => z.tuple([]),
   "mako:plugins-dir": () => z.tuple([]),
   "mako:preference-offer": () => z.tuple([z.string(), z.json(), z.number()]),
-  "mako:preference-set": () => z.tuple([z.string(), z.json()]),
+  "mako:preference-set": () =>
+    z.tuple([z.string(), z.json(), z.string().optional()]),
   "mako:preferences": () => z.tuple([]),
   "mako:preferences-file": () => z.tuple([]),
   "mako:prepare-prompt-files": () =>

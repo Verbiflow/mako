@@ -58,7 +58,7 @@ import type { MoveOutcome, WorkspaceMoveAnswer, WorkspaceMoveHold, WorkspaceMove
 import type { PlanBuild, PlanBuildClaim, PlanBuildTarget, PlanBuilds } from "./plan-builds.js"
 import type { AccessChoices } from "./access-choices.js"
 import type { JsonValue } from "./json.js"
-import type { PreferenceName, PreferenceValues } from "./preferences.js"
+import type { PreferenceName, PreferenceSnapshot, PreferenceValues } from "./preferences.js"
 import type { ProjectSettingsChange, ProjectSettingsView } from "./project-settings.js"
 import type { FinChoicesReading, FinPolicy, RoleRules, RunOut } from "./fin-tuning.js"
 import type { CheckoutHeads } from "./checkout-heads.js"
@@ -336,11 +336,11 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** A window's own copy from before the host kept them, handed over once: taken only where no choice is made. */
     adoptAccessChoices: (modes: Record<string, string>) => invokeTrustedHost<AccessChoices>("mako:access-adopt", modes),
     /** The preferences that follow the person's account (`contracts/preferences.ts`), as they're in effect now. */
-    preferences: () => invokeTrustedHost<PreferenceValues>("mako:preferences"),
+    preferences: () => invokeTrustedHost<PreferenceSnapshot>("mako:preferences"),
     /** The file the preferences are kept in for this account, made when nothing is kept yet: Settings' Open settings file. */
     preferencesFile: () => invokeTrustedHost<string>("mako:preferences-file"),
     /** The person changed one here (null: back to Mako's default): in effect at once, and the account's once it takes it. */
-    setPreference: (name: PreferenceName, value: JsonValue | null) => invokeTrustedHost<PreferenceValues>("mako:preference-set", name, value),
+    setPreference: (name: PreferenceName, value: JsonValue | null, scope?: string) => invokeTrustedHost<PreferenceValues>("mako:preference-set", name, value, ...(scope === undefined ? [] : [scope])),
     /** Every deliberate Apex (`contracts/apexes.ts`), as the rail, the Overview and the addressee picker read them. */
     apexes: () => invokeTrustedHost<ApexEntry[]>("mako:apexes"),
     /** A new Apex, its Thread started in its folder on its harness: from the New Apex form or the palette. */

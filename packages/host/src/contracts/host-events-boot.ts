@@ -152,7 +152,7 @@ export type HostEventBody =
   | { type: "access-choices"; choices: import("./access-choices.js").AccessChoices }
   /** The preferences that follow the person's account, as they're in effect now (`contracts/preferences.ts`). */
   | { type: "fin-defaults"; reading: import("./fin-tuning.js").FinChoicesReading }
-  | { type: "preferences"; values: import("./preferences.js").PreferenceValues }
+  | { type: "preferences"; values: import("./preferences.js").PreferenceSnapshot }
   /**
    * A move's "Bring these" or "Put back" happened, from a window or by the Thread's agent with worktree_bring: the card
    * above `conversationId`'s composer shows the move as it is now. Older windows ignore it.

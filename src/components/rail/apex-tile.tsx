@@ -87,7 +87,7 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
     cwd: ref.cwd,
     archiveTargets: folded?.members.map(foldRowTarget),
     pinned: true,
-    onPin: () => togglePinned(ref.path),
+    onPin: () => togglePinned(ref.path, thread),
     onRename: () => setEditing(title),
   }
   return (

@@ -114,3 +114,26 @@ export function threadRowTip(tip: ThreadRowTip): string {
 export function finNeedsYou(ask: string): string {
   return `A Fin needs you: ${ask}`
 }
+
+/** A label only. The folder's existing tip still has its path. Never show a home, drive or network share here. */
+export function projectHints(folders: readonly { name: string; key: string }[]): Map<string, string> {
+  const groups = new Map<string, string[]>()
+  for (const { name, key } of folders) {
+    const group = groups.get(name)
+    if (group) group.push(key)
+    else groups.set(name, [key])
+  }
+  const hints = new Map<string, string>()
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    group.sort()
+    const parents = group.map((path) => {
+      const parent = path.slice(0, path.lastIndexOf("/"))
+      if (/^(?:\/\/|(?:[a-z]:)?\/(?:users|home)\/[^/]+$)/i.test(parent)) return ""
+      return parent.slice(parent.lastIndexOf("/") + 1)
+    })
+    const clear = parents.every((part) => /^[\p{L}\p{N}_-]{1,20}$/u.test(part)) && new Set(parents).size === group.length
+    group.forEach((key, i) => hints.set(key, clear ? parents[i]! : "#" + (i + 1)))
+  }
+  return hints
+}

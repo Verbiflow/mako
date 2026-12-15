@@ -1,3 +1,4 @@
+import { PROJECT_THREADS, projectListFits, RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS } from "./rail-choices.js"
 import type { Preferences, PreferencesAnswer } from "@mako/protocol/preferences"
 import { z } from "zod"
 import { CloudSpendCeilingSchema, FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
@@ -45,6 +46,13 @@ const RecipeApprovedSchema = z.lazy(() => z.record(z.string().min(1).max(160), z
   at: z.number().int().nonnegative(),
 })).refine((map) => Object.keys(map).length <= RECIPE_APPROVED_PROJECTS))
 export type RecipeApproved = z.infer<typeof RecipeApprovedSchema>
+
+const ProjectThreads = z.lazy(() => z.array(z.uuid()).min(2).max(PROJECT_THREADS))
+const ProjectEvidence = z.string().max(37 * PROJECT_THREADS - 1).refine((value) => {
+  const ids = value.split(".")
+  return ProjectThreads.safeParse(ids).success && new Set(ids).size === ids.length
+})
+const ProjectList = z.lazy(() => z.array(ProjectEvidence).refine(projectListFits))
 
 /** Mako's own MCP list as the account keeps it (`mcp.list`). */
 export type AccountMcpList = Record<string, { server: McpListServer | null; at: number }>
@@ -107,10 +115,7 @@ export const PREFERENCE_SCHEMAS = {
   harnessOrder: z.array(z.string().min(1).max(64)).max(32),
   /** Settings › Models' list with the rows the person pinned, in their order; none while nothing is pinned (`model-order.ts`). */
   "models.order": ModelOrderSchema,
-  /**
-   * The rail's projects in the order the person dragged them to, by folder, first first. Projects not in it follow,
-   * in the order they were last worked in (`rail-ranks`); a folder no longer listed is passed over.
-   */
+  /** Older builds placed projects by path. Read until the first portable placement, never write it back. */
   "rail.projectOrder": z.array(z.string().min(1).max(4096)).max(400),
   /**
    * The icon the person chose for a project in Settings › Projects & Git, by its name as every device knows it
@@ -123,6 +128,18 @@ export const PREFERENCE_SCHEMAS = {
    * level's placed by hand, by Thread, and the sort (Manual, Updated, Created). None: no folders, as last worked.
    */
   "rail.apexes": ApexPlacesSchema,
+  // Independent edits on two devices should only replace the choice the person touched.
+  "rail.pins": z.array(z.uuid()).max(400),
+  // Projects travel only where independent Threads agree on the folder.
+  "rail.projectPins": ProjectList,
+  "rail.hiddenProjects": ProjectList,
+  "rail.projectSlots": z.array(z.union([z.literal(":"), ProjectEvidence])).refine(projectListFits),
+  "rail.grouping": z.enum(RAIL_GROUPINGS),
+  "rail.density": z.enum(RAIL_DENSITIES),
+  "rail.scope": z.enum(RAIL_SCOPES),
+  "rail.sortBy": z.enum(RAIL_SORTS),
+  "rail.harnesses": z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)).max(64),
+  "rail.nav": z.strictObject({ search: z.boolean(), inbox: z.boolean(), pulls: z.boolean(), automations: z.boolean(), setup: z.boolean() }),
   /** Settings › Keyboard: each command's chord the person set, by command ID; a command not named keeps Mako's. */
   keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
   /** The MCP servers that carry no secret, from every harness's user scope (`tools/mcp-account.ts`). */
@@ -170,3 +187,6 @@ export function readPreference<Name extends PreferenceName>(name: Name, value: J
 
 /** The preferences in effect, by name: each the person's value, or absent for Mako's default. */
 export type PreferenceValues = { [Name in PreferenceName]?: PreferenceValue<Name> }
+
+/** Only the desktop uses the host's existing storage partition for its own path choices. Never an account edit. */
+export type PreferenceSnapshot = PreferenceValues & { localScope?: string }

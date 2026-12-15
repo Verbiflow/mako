@@ -502,6 +502,7 @@ export function groupThreadFolders({
   for (const presence of live) {
     const key = threadFolderKey(presence, folderMap)
     if (!byCwd.has(key)) byCwd.set(key, [])
+    if (held.has(presence.key)) continue
     const present = liveByCwd.get(key)
     if (present) present.push(presence)
     else liveByCwd.set(key, [presence])

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { z } from "zod"
 import { laterEdit, PreferencesSchema, type PreferenceEntry, type Preferences } from "@mako/protocol/preferences"
 import { publishFileSync } from "../base/published-files.js"
-import { isPreferenceName, PREFERENCE_NAMES, readPreference, type AccountPreferences, type PreferencesAccount, type PreferenceName, type PreferenceValue, type PreferenceValues } from "../contracts/preferences.js"
+import { isPreferenceName, PREFERENCE_NAMES, readPreference, type AccountPreferences, type PreferencesAccount, type PreferenceName, type PreferenceValue, type PreferenceSnapshot, type PreferenceValues } from "../contracts/preferences.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { MethodTable } from "../base/methods.js"
 
@@ -14,7 +14,7 @@ export interface PreferenceDeps {
   /** The signed-in account's end, or undefined while signed out, or on a host that acts for no person. */
   account?: PreferencesAccount
   /** What's in effect changed: every window, and every part of this host that mirrors one, hears it. */
-  announce(values: PreferenceValues): void
+  announce(values: PreferenceSnapshot): void
   /** The clock edits are stamped by; a test's own. */
   now?(): number
   log?(message: string, fields?: Record<string, string | number | boolean>): void
@@ -133,6 +133,8 @@ export class PreferenceStore {
       const value = readPreference(name, this.#entry(name, stored)?.value)
       if (value !== undefined) Object.assign(values, { [name]: value })
     }
+    // A clear still retires path placements. Its null is absent from the effective snapshot.
+    if (this.#entry("rail.projectSlots", stored)) delete values["rail.projectOrder"]
     return values
   }
 
@@ -156,7 +158,8 @@ export class PreferenceStore {
   }
 
   /** The person changed `name` here (null: back to the default): in effect at once, and the account's once it takes it. */
-  async set<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null): Promise<PreferenceValues> {
+  async set<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null, scope?: string): Promise<PreferenceValues> {
+    if (scope !== undefined && scope !== this.owner) throw new Error("The account changed.")
     const account = this.#account
     this.change(name, value)
     await this.#syncing
@@ -321,8 +324,12 @@ export class PreferenceStore {
     return this.#deps.now?.() ?? Date.now()
   }
 
+  snapshot(): PreferenceSnapshot {
+    return { ...this.values(), localScope: this.owner }
+  }
+
   #announce(): void {
-    const values = this.values()
+    const values = this.snapshot()
     const said = JSON.stringify(values)
     if (said === this.#last) return
     this.#last = said
@@ -362,12 +369,12 @@ export class PreferenceStore {
 
 /** The preferences for every window: read, and changed (null: back to the default). */
 export function declarePreferenceMethods(methods: MethodTable, store: PreferenceStore): void {
-  methods.handle("mako:preferences", () => store.values())
-  methods.handle("mako:preference-set", (name: string, value: JsonValue | null) => {
+  methods.handle("mako:preferences", () => store.snapshot())
+  methods.handle("mako:preference-set", (name: string, value: JsonValue | null, scope?: string) => {
     if (!isPreferenceName(name)) throw new Error(`No preference ${name}`)
     const parsed = value === null ? null : readPreference(name, value)
     if (parsed === undefined) throw new Error(`That isn't a value ${name} takes`)
-    return store.set(name, parsed)
+    return store.set(name, parsed, scope)
   })
   // Settings' Open settings file: where these are kept, made when nothing is yet.
   methods.handle("mako:preferences-file", (): string => store.file())

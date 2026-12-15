@@ -1,8 +1,9 @@
+import { RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy } from "@mako/host/contracts/rail-choices"
 import { z } from "zod"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { terminalGroupSchema, type TerminalGroup } from "@/lib/terminal-layout"
 import { SessionSettingsSchema, SettingsPreferenceSchema, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
 import { createHook, createStore } from "@/state/store"
-import { threadFolderKey } from "@/lib/thread-folders"
 import type { AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
 import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/usage-windows"
 import type { PreferenceName } from "@mako/host/contracts/preferences"
@@ -21,20 +22,7 @@ export type Theme = "dark" | "light" | "system"
 /** What the left rail is showing: your conversations, or the project. */
 export type RailMode = "threads" | "agents" | "files"
 
-/** How the session rail is scoped and grouped, mirroring ORCA's sidebar model. */
-export type RailScope = "workspace" | "all"
-export type RailSortBy = "recent" | "created" | "name"
-
-/**
- * How the rail organises Threads: Apexes on top and every other Thread below (the default); the same with each Apex's
- * Fins all shown; by project; every Thread newest first; or the archive.
- */
-export const RAIL_GROUPINGS = ["apexes", "apex-fins", "project", "recent", "archived"] as const
-export type RailGrouping = (typeof RAIL_GROUPINGS)[number]
-
-/** How much an Apex's row says: its name, its project and its Fins on two lines (the default), or its name alone. */
-export const RAIL_DENSITIES = ["detailed", "compact"] as const
-export type RailDensity = (typeof RAIL_DENSITIES)[number]
+export { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy }
 
 interface PreferenceStringMap {
   [key: string]: string
@@ -113,9 +101,15 @@ export interface Prefs {
   /** Archiving a Thread removes its worktree too, once its work is in its project's branch and nothing is left uncommitted. */
   removeLandedOnArchive: boolean
   selectedDiffs: PreferenceStringMap
-  /** Threads kept at the top of both rails, by session path. */
+  /** Project placement, hiding and pinning by independent Threads filed in that project. */
+  railProjectSlots: string[]
+  railHiddenProjects: string[]
+  railProjectPins: string[]
+  /** Thread IDs in pin order. A native row without a Thread can only be pinned locally. */
+  railPins: string[]
   pinnedThreads: string[]
   pinnedProjects: string[]
+  localProjectOrder: string[]
   /** Projects kept out of the rail's project list, by folder; working in one brings it back. */
   hiddenProjects: string[]
   /** Apexes whose every Fin in play shows under them, by Thread; the rest show only the Fins that need the person. */
@@ -253,8 +247,13 @@ const defaults: Prefs = {
   newThreadsInWorktree: false,
   scanGuardedFolders: false,
   selectedDiffs: {},
+  railProjectSlots: [],
+  railHiddenProjects: [],
+  railProjectPins: [],
+  railPins: [],
   pinnedThreads: [],
   pinnedProjects: [],
+  localProjectOrder: [],
   hiddenProjects: [],
   openApexes: [],
   railApexes: NO_APEX_PLACES,
@@ -292,6 +291,15 @@ const defaults: Prefs = {
   appshotThenMako: false,
 }
 
+const RAIL_VIEW = [
+  ["rail.grouping", "railGrouping"],
+  ["rail.density", "railDensity"],
+  ["rail.sortBy", "railSortBy"],
+  ["rail.scope", "railScope"],
+  ["rail.harnesses", "agentHarnessFilter"],
+  ["rail.nav", "railNav"],
+] as const
+
 /** Local storage has no account identity. Only the host can restore these fields on the desk. */
 export const FOLLOWED = [
   ["theme", "theme"],
@@ -300,6 +308,11 @@ export const FOLLOWED = [
   ["keybindings", "keybindings"],
   ["models.defaults", "providerSettings"],
   ["rail.apexes", "railApexes"],
+  ["rail.projectSlots", "railProjectSlots"],
+  ["rail.hiddenProjects", "railHiddenProjects"],
+  ["rail.projectPins", "railProjectPins"],
+  ["rail.pins", "railPins"],
+  ...RAIL_VIEW,
   ["agents.addTools", "agentsAddTools"],
   ["agents.addServers", "agentsAddServers"],
   ["agents.editRules", "agentsEditRules"],
@@ -307,8 +320,8 @@ export const FOLLOWED = [
   ["limits.autoReset", "autoResetCredits"],
 ] as const satisfies readonly (readonly [PreferenceName, keyof Prefs])[]
 
-export function followedDefault<Key extends typeof FOLLOWED[number][1]>(key: Key): Prefs[Key] {
-  return defaults[key]
+export function followedDefault<Key extends typeof FOLLOWED[number][1]>(key: Key, local: boolean): Prefs[Key] {
+  return local && RAIL_VIEW.some(([, field]) => field === key) ? initial[key] : defaults[key]
 }
 
 interface JsonObject {
@@ -467,6 +480,15 @@ function readAppshotShortcut(value: StoredValue): AppshotShortcut {
   return parsed.success ? parsed.data : defaults.appshotShortcut
 }
 
+function readLocalPaths(value: JsonObject) {
+  return {
+    pinnedThreads: readStringList(value.pinnedThreads, []),
+    pinnedProjects: readStringList(value.pinnedProjects, []),
+    hiddenProjects: readStringList(value.hiddenProjects, []),
+    localProjectOrder: readStringList(value.localProjectOrder, []),
+  }
+}
+
 function parsePrefs(value: JsonValue): Prefs | null {
   if (!isJsonObject(value)) return null
   const prefs: Prefs = {
@@ -497,12 +519,12 @@ function parsePrefs(value: JsonValue): Prefs | null {
     ),
     railScope: readChoice(
       value.railScope,
-      ["workspace", "all"],
+      RAIL_SCOPES,
       defaults.railScope
     ),
     railSortBy: readChoice(
       value.railSortBy,
-      ["recent", "created", "name"],
+      RAIL_SORTS,
       defaults.railSortBy
     ),
     collapsedGroups: readStringList(
@@ -527,12 +549,11 @@ function parsePrefs(value: JsonValue): Prefs | null {
     cloneInto: readOptionalString(value.cloneInto)?.slice(0, 1024),
     scanGuardedFolders: readBoolean(value.scanGuardedFolders, defaults.scanGuardedFolders),
     selectedDiffs: readStringRecord(value.selectedDiffs),
-    pinnedThreads: readStringList(value.pinnedThreads, defaults.pinnedThreads),
-    pinnedProjects: readStringList(
-      value.pinnedProjects,
-      defaults.pinnedProjects
-    ),
-    hiddenProjects: readStringList(value.hiddenProjects, defaults.hiddenProjects),
+    railProjectSlots: defaults.railProjectSlots,
+    railHiddenProjects: defaults.railHiddenProjects,
+    railProjectPins: defaults.railProjectPins,
+    railPins: defaults.railPins,
+    ...readLocalPaths(value),
     openApexes: ThreadIdListSchema.parse(value.openApexes),
     railApexes: readApexPlaces(value.railApexes),
     agentsAddTools: readBoolean(value.agentsAddTools, defaults.agentsAddTools),
@@ -619,9 +640,47 @@ function load(): Prefs {
   }
 }
 
-const accountDefaults = desktop ? Object.fromEntries(FOLLOWED.map(([, key]) => [key, defaults[key]])) : {}
-export const prefsStore = createStore<Prefs>({ ...load(), ...accountDefaults })
+const initial = load()
+const accountDefaults = desktop ? Object.fromEntries(FOLLOWED.map(([, key]) => [key, followedDefault(key, true)])) : {}
+export const prefsStore = createStore<Prefs>({ ...initial, ...accountDefaults })
 export const usePrefs = createHook(prefsStore)
+
+// Paths never go to the host. The original unowned lists only belong to the signed-out desktop.
+function localPaths(prefs: Prefs) {
+  const { pinnedThreads, pinnedProjects, hiddenProjects, localProjectOrder } = prefs
+  return { pinnedThreads, pinnedProjects, hiddenProjects, localProjectOrder }
+}
+
+let partition: string | undefined
+let paths = localPaths(initial)
+export function restoreLocalPaths(scope: string | undefined): void {
+  if (!desktop || scope === partition) return
+  partition = scope
+  paths = localPaths(scope === "local" ? initial : defaults)
+  try {
+    const raw = scope && localStorage.getItem("mako.rail.paths." + scope)
+    if (raw) {
+      const stored: JsonValue = JSON.parse(raw)
+      if (isJsonObject(stored)) paths = readLocalPaths(stored)
+    }
+  } catch {
+    // A damaged list has no authority over another partition.
+  }
+  prefsStore.set(paths)
+}
+
+prefsStore.subscribe(() => {
+  if (!partition) return
+  const next = localPaths(prefsStore.get())
+  if (next.pinnedThreads === paths.pinnedThreads && next.pinnedProjects === paths.pinnedProjects &&
+      next.hiddenProjects === paths.hiddenProjects && next.localProjectOrder === paths.localProjectOrder) return
+  paths = next
+  try {
+    localStorage.setItem("mako.rail.paths." + partition, JSON.stringify(paths))
+  } catch {
+    // Keep the window's choices even if storage is full.
+  }
+})
 
 let queued = false
 let receiving = false
@@ -648,6 +707,7 @@ prefsStore.subscribe(() => {
       const stored = {
         ...prefsStore.get(),
         ...accountDefaults,
+        ...(desktop && localPaths(initial)),
         railScopeMigrated: true,
         railOrganiseMigrated: true,
         openCodeProviderDefaultMigrated: true,
@@ -677,42 +737,16 @@ type BooleanPref = {
   [K in keyof Prefs]-?: Prefs[K] extends boolean ? K : never
 }[keyof Prefs]
 
-/** Pin or unpin a thread by its session path, newest pin first. */
-export function togglePinned(path: string) {
-  const current = prefsStore.get().pinnedThreads
-  setPref(
-    "pinnedThreads",
-    current.includes(path)
-      ? current.filter((entry) => entry !== path)
-      : [path, ...current]
-  )
-}
-
-export function togglePinnedProject(path: string) {
-  const current = prefsStore.get().pinnedProjects
-  setPref(
-    "pinnedProjects",
-    current.includes(path)
-      ? current.filter((entry) => entry !== path)
-      : [path, ...current]
-  )
-}
-
-export function setProjectHidden(path: string, hidden: boolean) {
-  const current = prefsStore.get().hiddenProjects
-  if (current.includes(path) === hidden) return
-  setPref("hiddenProjects", hidden ? [path, ...current] : current.filter((entry) => entry !== path))
-}
-
-/**
- * You worked in `cwd`: a prompt went out or a thread started there, which
- * brings a hidden project back. Where the project sits isn't this device's
- * to say: its Sessions' hosts keep when you last sent each a message
- * (`workedFolderRanks`).
- */
-export function revealWorkedProject(cwd: string | undefined) {
-  const key = threadFolderKey({ cwd })
-  if (key) setProjectHidden(key, false)
+/** Only a deliberate pin can add a Thread to the account. Never offer an existing file path. */
+export function togglePinned(path: string | undefined, thread: string | undefined) {
+  const { pinnedThreads, railPins } = prefsStore.get()
+  if (path && pinnedThreads.includes(path)) {
+    setPref("pinnedThreads", pinnedThreads.filter((entry) => entry !== path))
+    if (!thread || !railPins.includes(thread)) return
+  }
+  if (thread && ThreadIdSchema.safeParse(thread).success) {
+    setPref("railPins", railPins.includes(thread) ? railPins.filter((id) => id !== thread) : [thread, ...railPins].slice(0, 400))
+  } else if (path) setPref("pinnedThreads", [path, ...pinnedThreads])
 }
 
 export function togglePref(key: BooleanPref) {
