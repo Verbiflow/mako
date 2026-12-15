@@ -1,6 +1,6 @@
 import { mapLimit } from "@mako/protocol/map-limit"
 import { useCallback, useSyncExternalStore } from "react"
-import { acpConversations } from "./acp-state"
+import { acpConversations, acpStore } from "./acp-state"
 import { cloudAccountStore } from "./cloud-account"
 import { hostConnectionStore } from "./host-connection"
 
@@ -67,16 +67,31 @@ export function useTranscriptOwner(liveId?: string): TranscriptOwner {
 }
 
 // A page arriving while another is still resolving shares its budget, as do files and media.
-const pending: Array<() => Promise<void>> = []
+const pending: Array<{ liveId?: string; run: () => Promise<void> }> = []
 let available = 4
+let oldestFirst = false
+
+// A newly visible Thread can pass a backlog, but the oldest waiting batch gets the next turn.
+function takeBatch() {
+  const active = acpStore.get().activeKey
+  const index = !oldestFirst && active ? pending.findIndex(job => job.liveId === active) : 0
+  oldestFirst = index > 0
+  return pending.splice(Math.max(0, index), 1)[0]!
+}
 
 function flush(): void {
   const slots = Math.min(available, pending.length)
   if (!slots) return
   available -= slots
-  void mapLimit(pending.splice(0), slots, run => run()).finally(() => {
-    available += slots
-    flush()
+  const ready = Array.from({ length: slots }, takeBatch)
+  void mapLimit(ready, slots, async ({ run }) => {
+    try {
+      await run()
+    } finally {
+      // A slow owner holds only its own slot, even when the other calls started in the same paint.
+      available++
+      flush()
+    }
   })
 }
 
@@ -90,7 +105,10 @@ export function resolveBatches<T, Source extends TranscriptFileSource>(
     const all = [...items]
     for (let i = 0; i < all.length; i += limit) {
       const batch = all.slice(i, i + limit)
-      pending.push(() => send(source, batch, !source.owner || source.owner === transcriptOwner(source.liveId)))
+      pending.push({
+        liveId: source.liveId,
+        run: () => send(source, batch, !source.owner || source.owner === transcriptOwner(source.liveId)),
+      })
     }
   }
   flush()

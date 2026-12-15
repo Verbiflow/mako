@@ -89,7 +89,9 @@ File matches, previews and media checks are scoped to the conversation and
 owner, so a move, account change or return from a saved copy asks again.
 Activity time alone leaves the open file and its matches intact. Earlier pages
 share a limit of four simultaneous file and media checks with the visible
-answers. Each answer keeps its own lookup time.
+answers. Each call releases its own slot. When the visible Thread gets a
+turn ahead of an older page, the oldest waiting batch goes next. Each
+answer keeps its own lookup time.
 For remote media the window sends batches to `mako:live-turn-media` with the
 conversation ID. Only its owner checks them against its records. An older
 owner that cannot answer never sends the viewer to its own disk.
