@@ -1,7 +1,7 @@
 // mako-windows: what Mako's host on Windows needs of Win32 that Node doesn't expose, as one small static .exe run by its
 // whole path (packages/host/src/base/windows-helper.ts). A usage error exits 2.
 //
-//   mako-windows watch-network           prints "changed" for default routes and address changes until stdin closes.
+//   mako-windows watch-network           prints "ready", then "changed" for default routes and addresses until stdin closes.
 //
 //   mako-windows sid                     this process's user, as a SID string (S-1-5-21-...)
 //   mako-windows secure-pipe <pipe>...   narrows each listening pipe's DACL to D:P(D;;FA;;;NU)(A;;FA;;;SY)(A;;FA;;;<user>):
@@ -433,6 +433,8 @@ static int watch_network(void) {
     CancelMibChangeNotify2(routes);
     return 1;
   }
+  puts("ready");
+  fflush(stdout);
   while (getchar() != EOF) {}
   CancelMibChangeNotify2(addresses);
   CancelMibChangeNotify2(routes);
