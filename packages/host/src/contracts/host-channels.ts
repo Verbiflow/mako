@@ -140,7 +140,6 @@ export const HOST_CHANNELS = [
   "mako:checkout-refresh",
   "mako:checkout-refresh-log",
   "mako:checkout-refresh-run",
-  "mako:checkout-update",
   "mako:choose-file-reference",
   "mako:clear-crashes",
   "mako:clear-queue",

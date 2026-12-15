@@ -27,7 +27,7 @@ export function windowsTaskbar(root: string, executable: string, packaged: boole
   }
 }
 
-export function defaultProfile(env: NodeJS.ProcessEnv): boolean {
+function defaultProfile(env: NodeJS.ProcessEnv): boolean {
   return !env.MAKO_PROFILE && !env.MAKO_DATA_ROOT && !env.MAKO_CLIENT_ID
 }
 

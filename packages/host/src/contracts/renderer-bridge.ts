@@ -70,7 +70,6 @@ import type {
   LifecycleState,
   LifecycleCommand,
   UpdateBuildFrom,
-  CheckoutUpdate,
   UpdateInstallation,
 } from "./app-lifecycle.js"
 import type { QueuedPromptEdit } from "./live-queue.js"
@@ -1375,7 +1374,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** This window's link to its host, lost: try it again now rather than at its next backoff. Answered by the client. */
     reconnectHost: () => invokeTrustedHost<void>("mako:reconnect-host"),
     /** Quit this client, drafts saved, and open it again: it attaches to its host, or starts one. Answered by the client. */
-    checkoutUpdate: (action: "state" | "build" | "switch") => invokeTrustedHost<CheckoutUpdate>("mako:checkout-update", action),
     restartClient: () => invokeTrustedHost<void>("mako:restart-client"),
     acknowledgeShutdown: (requestId: string) =>
       invokeTrustedHost<void>("mako:shutdown-ack", requestId),

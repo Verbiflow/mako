@@ -210,7 +210,6 @@ export async function installWebBridge(): Promise<void> {
     "mako:quit-client": () => {},
     // A page's stream reconnects on its own backoff; the nearest it has to restarting is loading again.
     "mako:reconnect-host": () => {},
-    "mako:checkout-update": () => ({ kind: "idle" }),
     "mako:restart-client": () => { location.reload() },
     // A page can only ask; the browser decides whether its tab comes forward.
     "mako:surface-window": () => { window.focus() },

@@ -65,8 +65,6 @@ for (const refused of [
 ])
   assert.equal(openableLink(refused), null, `${JSON.stringify(refused)} is not opened`)
 
-assert.throws(() => hostCallSchema("mako:checkout-update").parse(["build", "/somewhere"]))
-assert.throws(() => hostCallSchema("mako:checkout-update").parse(["git pull"]))
 const seen: string[] = []
 const answers: ClientAnswers<string> = {
   "mako:open-url": (page, url) => { seen.push(`${page} open ${url}`) },
@@ -80,7 +78,6 @@ const answers: ClientAnswers<string> = {
   "mako:open-preview-window": (page) => { seen.push(`${page} preview`) },
   "mako:quit-client": (page) => { seen.push(`${page} quit`) },
   "mako:reconnect-host": (page) => { seen.push(`${page} reconnect`) },
-  "mako:checkout-update": () => ({ kind: "idle" }),
   "mako:restart-client": (page) => { seen.push(`${page} restart`) },
   "mako:surface-window": (page) => { seen.push(`${page} surface`) },
   "mako:appshot-shortcut": (page, shortcut) => {
