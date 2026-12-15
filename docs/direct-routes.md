@@ -233,6 +233,14 @@ session. The person never sees which way a call went.
    - A route that held for 30 s resets the backoff.
    - A route that comes back takes the runtime's streams again.
 
+When the gateway confirms a device call never reached its owner, a desktop
+can read the account's copy for 15 seconds. A newly authenticated route to
+that runtime triggers one passive `mako:live-state` check for the affected
+Threads. A matching answer on the current route tells their windows to read
+again, even if there was no copy. A late refusal cannot undo a newer owner
+answer. The check never sends a message or wakes a machine. If no route
+comes back, the desktop keeps checking every 15 seconds while needed.
+
 Each conversation's live stream numbers its updates on the direct listener
 from `DIRECT_SEQ_BASE` (2^52), far above any gateway number, which counts from
 the clock. A follower that moves between the two subscribes with a number the
