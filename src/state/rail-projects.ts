@@ -26,29 +26,18 @@ export function projectThreads(refs: readonly ProjectRow[], live: readonly Proje
   live.forEach(collect)
 
   // Only an edit needs candidates. Prefer recent Threads so an old row leaving the list costs less.
-  let candidates: Map<string, string[]> | undefined
   const evidence = (path: string) => {
-    if (!candidates) {
-      candidates = new Map()
-      const starts = new Map<string, number>()
-      const remember = (row: ProjectRow) => {
-        if (!row.threadId || !folders.get(row.threadId)) return
-        const at = "path" in row ? Date.parse(row.startedAt ?? "") : row.createdAt
-        starts.set(row.threadId, Math.max(starts.get(row.threadId) ?? 0, at || 0))
-      }
-      refs.forEach(remember)
-      live.forEach(remember)
-      for (const [id, folder] of folders) {
-        if (!folder || !ThreadIdSchema.safeParse(id).success) continue
-        const ids = candidates.get(folder) ?? []
-        ids.push(id)
-        ids.sort((a, b) => starts.get(b)! - starts.get(a)! || a.localeCompare(b))
-        if (ids.length > PROJECT_THREADS) ids.pop()
-        candidates.set(folder, ids)
-      }
+    const starts = new Map<string, number>()
+    const remember = (row: ProjectRow) => {
+      if (!row.threadId || folders.get(row.threadId) !== path) return
+      const at = "path" in row ? Date.parse(row.startedAt ?? "") : row.createdAt
+      starts.set(row.threadId, Math.max(starts.get(row.threadId) ?? 0, at || 0))
     }
-    const ids = candidates.get(path)
-    return ids && ids.length >= 2 ? ids.join(".") : undefined
+    refs.forEach(remember)
+    live.forEach(remember)
+    const ids = [...starts.keys()].filter((id) => ThreadIdSchema.safeParse(id).success)
+    ids.sort((a, b) => starts.get(b)! - starts.get(a)! || a.localeCompare(b))
+    return ids.length >= 2 ? ids.slice(0, PROJECT_THREADS).join(".") : undefined
   }
   const folder = (choice: string) => {
     let match: string | undefined
