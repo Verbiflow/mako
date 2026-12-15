@@ -283,21 +283,44 @@ definitions before warming harnesses. If either host reports a refresh failure, 
 handoff stops before the running turn pauses. This check concerns the list of definitions.
 It cannot verify that each server is reachable or signed in.
 
-### Reading status and oversized agent results
+### Reading Thread tool results
 
-`agents_status` returns one JSON object. A refused status read keeps
-`isError`, `refused` and `why` in place of repeating the refusal code on a
-separate line. A failed host call returns `isError` with the message in
-`error`. The SDK handles invalid arguments before a tool runs.
+The tools a Thread sees depend on its role, access and setup. The full
+`mako` listing has these reply formats.
 
-When a Thread's `agents_status`, `agents_list` or `agents_read` JSON exceeds
-32,000 characters, read the complete answer from `overflow.file`. The
-inline JSON gives the original character count in `overflow.chars` and
-keeps counts and action references when they fit. If saving fails,
-`overflow.unkept` says why. Missing rows in this summary say nothing about
-which Fins finished or which actions are still pending. The same limit
-applies over HTTP and in-process. The standalone `mako mcp` command
-has no Thread output limit.
+| Tools | Text in a successful reply |
+| --- | --- |
+| All `agents_*` and `simulator_*` tools | One JSON object |
+| `thread_move`, `thread`, `settings`, `appearance_get`, `appearance_set`, `harness`, `machine`, `automation`, `automation_run`, `wait`, `apex`, `memory_save`, `memory_recall`, `skill`, `hook`, `mcp` | One JSON object |
+| `worktree_status`, `worktree_bring`, `worktree_update`, `app_status`, `pull_request_status` | YAML reports or a short message |
+| Other `worktree_*`, `app_*` and `pull_request_*` tools, `recipe_*`, `port_holder`, `diff_comments`, `issue_link`, `thread_history`, `show`, `environment_variables` | Text for the reader, including logs, recipes or requested history |
+| `more_tools` and `call_tool` when other servers exceed the listing budget | Tool descriptions and schemas, or the other server's own content |
+
+Simulator replies put the JSON on one line so indentation in a console or
+accessibility tree doesn't push a complete reading out of the reply.
+Refusals set `isError`. For JSON tools the first line is `refused: <code>`
+and the rest is JSON. The exception is `agents_status`, which returns just
+the object with `refused` and `why`. A thrown host error is text, except
+that status puts the message in `error`. The SDK handles invalid arguments
+before a tool runs.
+
+Both HTTP and in-process Thread servers keep each text block through 32,000
+UTF-16 code units. Longer prose and YAML get an excerpt. Longer JSON gets
+a smaller object, with any refusal line still in front. `overflow.chars`
+counts the original text including that line. Read `overflow.file` for the
+complete text. If storage failed or the Thread has no scratch folder,
+`overflow.unkept` says why. No operation runs again to recover its answer.
+
+The object keeps outcomes and references first. Long explanations show
+their beginning and end. `overflow.counts` gives row counts, including
+pending stops, moves still in flight (`moving`) and unconfirmed children.
+`overflow.reportStatus` counts reports by status. A field ending in
+`Example` shows one row when the list doesn't fit. Without a file, look
+for `movingExample`, `unconfirmedExample` or `reportExample` to identify a Fin
+to inspect with `agents_read`. Missing rows say nothing about whether an
+action completed. Treat an unsettled result as unknown even if the
+file is unavailable. The standalone `mako mcp` command has no Thread
+output limit.
 
 ### Reading long run output
 

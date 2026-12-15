@@ -14,7 +14,8 @@ import { MAKO_SERVER_INSTRUCTIONS } from "../contracts/primer.js"
 import { FIELD_WORDS_PARAM, INSTRUCTIONS_PARAM } from "../contracts/mcp-reach.js"
 import { hostLog } from "../base/host-log.js"
 import { compactToolLists } from "./compact-schema.js"
-import { fitsReply, RETAINED_PREVIEW, retainText, saveOutput } from "../base/retained-output.js"
+import { fitsReply, retainText } from "../base/retained-output.js"
+import { retainMakoReply } from "./retained-json.js"
 import type { McpProxy } from "./mcp-proxy.js"
 import { OAUTH_CALLBACK_PATH } from "./mcp-oauth.js"
 import { fitTools, OverflowServers, registerOverflowTools, ToolListings, type HandedServer, type Launch } from "./tool-overflow.js"
@@ -381,39 +382,17 @@ export async function startConversationMcp(
 }
 
 /** A tools/call result's content as JSON, and one text in it. */
-const CallContent = z.object({ content: z.array(z.json()) })
+const CallContent = z.object({ isError: z.boolean().optional(), content: z.array(z.json()) })
 const CallAnswer = CallContent.catchall(z.json())
 const TextContent = z.lazy(() => z.object({ type: z.literal("text"), text: z.string() }).catchall(z.json()))
 const ToolCall = z.lazy(() => z.object({ method: z.literal("tools/call"), params: z.object({ name: z.string() }) }))
 
-const ReadSummary = z.lazy(() => z.object({
-  fins: z.unknown().optional(), waits: z.unknown().optional(), room: z.unknown().optional(),
-  actions: z.unknown().optional(), context: z.unknown().optional(), refused: z.unknown().optional(),
-  unconfirmed: z.unknown().optional(), tree: z.unknown().optional(), folded: z.unknown().optional(),
-  followUp: z.unknown().optional(), pending: z.unknown().optional(), state: z.unknown().optional(),
-  spend: z.object({ usd: z.number(), threads: z.number(), unread: z.number().optional(), basis: z.string() }).optional(),
-}))
-
-/** Keep the whole JSON read in scratch. A partial record would hide the outcome from a parser.
- * Plain text errors still use the usual excerpt, even if they start with a brace. */
-async function oversizedRead(text: string, folder: string | undefined, tool: string): Promise<string> {
-  let reply: unknown
-  try {
-    reply = JSON.parse(text)
-  } catch {
-    return retainText(text, folder, tool)
-  }
-  const overflow = { chars: text.length, ...await saveOutput(text, folder, tool) }
-  const summary = JSON.stringify({ overflow, ...ReadSummary.safeParse(reply).data })
-  return summary.length <= RETAINED_PREVIEW ? summary : JSON.stringify({ overflow })
-}
-
 /**
  * A tools/call result's content with each text past `RETAINED` (32,000 characters) kept whole in `folder` and replaced
- * by its excerpt and the file's path (`retainText`), so no answer of Mako's floods an agent's context or meets a
+ * by a JSON receipt or a text excerpt with the file's path, so no answer of Mako's floods an agent's context or meets a
  * harness's own cap on a tool result, which cuts blindly. Run logs are scrubbed before retention, even when they fit.
  */
-async function retainedContent(content: readonly JsonValue[], folder: string | undefined, tool: string): Promise<JsonValue[] | undefined> {
+async function retainedContent(content: readonly JsonValue[], folder: string | undefined, tool: string, mako?: { failed: boolean }): Promise<JsonValue[] | undefined> {
   const texts = content.map((block) => TextContent.safeParse(block).data)
   const run = ["app_logs", "app_check", "app_start", "app_restart", "recipe_publish"].includes(tool)
   if (!run && texts.every((text) => text === undefined || fitsReply(text.text))) return undefined
@@ -422,8 +401,7 @@ async function retainedContent(content: readonly JsonValue[], folder: string | u
     if (!text) return block
     if (run) return { ...text, text: await retainText(scrubRun(text.text), folder, tool, { excerpt: runExcerpt }) }
     if (fitsReply(text.text)) return block
-    const read = tool === "agents_status" || tool === "agents_list" || tool === "agents_read"
-    return { ...text, text: read && text.text.startsWith("{") ? await oversizedRead(text.text, folder, tool) : await retainText(text.text, folder, tool) }
+    return { ...text, text: mako ? await retainMakoReply(text.text, folder, tool, mako.failed) : await retainText(text.text, folder, tool) }
   }))
 }
 
@@ -446,7 +424,7 @@ function retainToolResults(server: McpServer, folder: () => string | undefined):
       const result = await handler(request, extra)
       const call = ToolCall.safeParse(request)
       const answer = call.success ? CallContent.safeParse(result) : undefined
-      const content = answer?.success && call.success ? await retainedContent(answer.data.content, folder(), call.data.params.name) : undefined
+      const content = answer?.success && call.success ? await retainedContent(answer.data.content, folder(), call.data.params.name, { failed: answer.data.isError === true }) : undefined
       return content ? Object.assign(result, { content }) : result
     })
 }
