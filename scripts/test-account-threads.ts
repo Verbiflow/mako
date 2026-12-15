@@ -15,6 +15,7 @@ import { test } from "node:test"
 import { z } from "zod"
 import { mkdirSync, mkdtempSync, statSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { journalOpened } from "@mako/host/conversations/journal-reclaim"
 import { listJournals } from "@mako/host/conversations/live-records"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -290,6 +291,7 @@ test("an idle fork keeps its recorded activity through a listing, checkpoint, re
   const old = NOW - SYNC_WINDOW_MS - 86_400_000
   const prompted = old - 1000
   snapshot.createdAt = prompted - 1000
+  snapshot.goal = { objective: "Check the fixture", status: "active", by: "mako", setAt: prompted, updatedAt: old }
   snapshot.session.status = "ready"
   snapshot.requests[0] = { ...snapshot.requests[0]!, status: "completed", createdAt: prompted, actor: { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) } }
   snapshot.control = {
@@ -297,12 +299,15 @@ test("an idle fork keeps its recorded activity through a listing, checkpoint, re
     activeBindingId: id, bindings: [{ id, provider: harness, coveredBlocks: 0, includesBase: false }], transfers: [], merges: [],
   }
   const open = (listed?: Awaited<ReturnType<typeof listJournals>>) => new LiveConversations({ root, appPath: root, listed, driver: () => undefined, history: async () => null, emit: () => {} })
+  const placement = host([]).placement("c-1")
   const rows = (owner: LiveConversations, busy = false) => ownedSessions({
     ...host(owner.summaries(), { work: busy ? [work(id, "running")] : [] }),
-    placement: () => host([]).placement("c-1"),
+    placement: () => placement,
     lastMoved: (key, revision) => owner.lastMoved(key, revision),
   })
   let owner: LiveConversations | undefined
+  let opens = 0
+  const unsubscribe = journalOpened.subscribe(() => { opens++ })
   try {
     const journal = new LiveJournal(root, id)
     journal.commit(snapshot)
@@ -319,6 +324,7 @@ test("an idle fork keeps its recorded activity through a listing, checkpoint, re
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
       assert.ok(statSync(file).mtimeMs > old, "the checkpoint rewrote the file")
       writeFileSync(join(root, "last-moved.json"), JSON.stringify({ version: 1, moved: { [id]: [4, NOW] } }))
+      opens = 0
       owner = open(listed)
     } finally {
       db.close()
@@ -328,7 +334,8 @@ test("an idle fork keeps its recorded activity through a listing, checkpoint, re
     assert.deepEqual(rows(owner), [], "outside the seven-day list")
     assert.deepEqual(rows(owner, true).map(row => [row.activityAt, row.promptedAt]), [[new Date(old).toISOString(), new Date(prompted).toISOString()]])
     assert.equal(owner.loaded(id), false, "listing never loads history")
-    assert.ok(owner.snapshot(id), "restore")
+    assert.equal(opens, 0, "the startup listing and reports did not open the journal again")
+    assert.equal(owner.snapshot(id)?.goal?.status, "paused", "recovery wrote a change to the log")
     assert.ok(owner.offerSuggestion(id, { by: "utility", after: snapshot.requests[0]!.id, text: "Try another case" }))
     assert.equal(owner.listedOne(id)?.revision, 5, "a suggestion advances only the revision")
     assert.equal(owner.lastMoved(id, 5), old)
@@ -336,7 +343,21 @@ test("an idle fork keeps its recorded activity through a listing, checkpoint, re
     owner = open()
     assert.equal(owner.lastMoved(id, 5), old, "reading it left it quiet at the next start too")
     assert.deepEqual(rows(owner), [])
+    await owner.stop()
+    const working = new LiveJournal(root, id)
+    const previous = working.read()!
+    const control = previous.control!
+    const checkpoint = { ...previous, revision: previous.revision + 1, control: { ...control, bindings: control.bindings.map(binding => ({ ...binding, coveredBlocks: 1 })) } }
+    working.commit(checkpoint, previous)
+    assert.equal(working.makoLog().at(-1)?.kind, "binding.changed")
+    assert.equal(working.lastMoved, old, "recording coverage is maintenance")
+    const active = { ...checkpoint, revision: checkpoint.revision + 1, activityAt: NOW, blocks: [...previous.blocks, { type: "text" as const, text: "New output" }] }
+    working.commit(active, checkpoint)
+    await working.close()
+    owner = open()
+    assert.deepEqual(rows(owner).map(row => [row.activityAt, row.promptedAt]), [[new Date(NOW).toISOString(), new Date(prompted).toISOString()]], "new output returns it to the list with the original prompt time")
   } finally {
+    unsubscribe()
     await owner?.stop()
     rmSync(root, { recursive: true, force: true })
   }
