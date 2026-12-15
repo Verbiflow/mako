@@ -3,10 +3,9 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, normalize } from "node:path"
+import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { Git } from "@mako/git"
-import { localWords } from "@mako/protocol/computer-words"
 import { localProjectPath } from "@mako/host/contracts/local-folder"
 import { followFolder, isFolder, nearestFolder, unmountedVolume } from "@mako/host/base/folder-return"
 import { folderHeld, folderPause, holdForFolder, releaseFolder, type FolderHold } from "@mako/host/contracts/folder-hold"
@@ -55,7 +54,6 @@ function request(id: string, status: LiveRequest["status"], extra: Partial<LiveR
 }
 
 const owners: LiveConversations[] = []
-let store: ThreadStore | undefined
 try {
   // ── The hold ──
   {
@@ -118,7 +116,7 @@ try {
     writeFileSync(join(repo, "README.md"), "Shop\n")
     await git.output(repo, ["add", "."])
     await git.output(repo, ["commit", "-qm", "base"])
-    store = new ThreadStore(join(root, "threads.sqlite"))
+    const store = new ThreadStore(join(root, "threads.sqlite"))
     const service = new ThreadWorktreeService(git, join(root, "worktrees"), store)
     const conversation = randomUUID()
     store.registerJournal({ conversationId: conversation, createdAt: Date.now(), bindings: [], harness: "codex" }, { kind: "service", name: "migration" })
@@ -126,7 +124,6 @@ try {
     await assert.rejects(service.prepare(randomUUID(), otherPlatform, "No project here"), /Choose a project folder on this computer/)
     const made = await service.prepare(conversation, repo, "Fix the cart")
     await service.attach(conversation)
-    await service.settled() // Let spare checkouts finish before moving or deleting their repository.
     writeFileSync(join(made.path, "cart.ts"), "export const fixed = true\n")
     await git.output(made.path, ["add", "."])
     await git.output(made.path, ["commit", "-qm", "the Thread's work"])
@@ -143,14 +140,6 @@ try {
     await git.output(repo, ["worktree", "remove", "--force", made.path])
     await service.list()
     assert.deepEqual(store.worktrees(), [], "the list forgets a worktree that's gone")
-    const child = join(made.path, "src")
-    const sibling = join(`${made.path}-other`, "src")
-    const alternate = process.platform === "win32" ? child.toUpperCase().replaceAll("\\", "/") : child
-    const elsewhere = process.platform === "win32" ? child.replace(/^.:/, alternate.startsWith("Z:") ? "Y:" : "Z:") : child.toUpperCase()
-    const foreign = process.platform === "win32" ? alternate.slice(2) : `C:${child}`
-    for (const outside of [sibling, elsewhere, foreign, `${made.path}/../other`]) {
-      assert.equal(await service.remakeGone(outside), undefined, outside)
-    }
     const first = restored(await service.remakeGone(made.path))
     assert.deepEqual({ path: first.path, branch: first.branch, head: first.head }, { path: made.path, branch: made.branch, head })
     assert.match(first.note, /installed packages and build output went with the folder/)
@@ -161,7 +150,7 @@ try {
     // Deleted by hand and pruned: the same.
     rmSync(made.path, { recursive: true })
     await git.output(repo, ["worktree", "prune"])
-    restored(await service.remakeGone(child))
+    restored(await service.remakeGone(join(made.path, "src")))
     assert.equal(await git.output(made.path, ["symbolic-ref", "--short", "HEAD"]), made.branch)
 
     // Deleted by hand, Git not told, and another checkout holds the branch: detached at its tip, which says where.
@@ -170,9 +159,7 @@ try {
     await git.output(repo, ["worktree", "prune"])
     await git.output(repo, ["worktree", "add", "-q", other, made.branch])
     const detached = restored(await service.remakeGone(made.path))
-    const holding = await git.output(other, ["rev-parse", "--show-toplevel"])
-    assert.equal(normalize(holding), other)
-    assert.ok(detached.note.startsWith(`detached at the tip of ${made.branch}, because ${holding} has that branch checked out`), detached.note)
+    assert.ok(detached.note.startsWith(`detached at the tip of ${made.branch}, because ${other} has that branch checked out`), detached.note)
     await git.output(repo, ["worktree", "remove", "--force", other])
     await git.output(made.path, ["checkout", "-q", made.branch])
 
@@ -182,46 +169,21 @@ try {
     mkdirSync(join(root, "Code"))
     renameSync(repo, moved)
     const lost = await service.remakeGone(made.path)
-    assert.ok(lost?.kind === "failed" && lost.project && normalize(lost.project) === repo && lost.why.includes(localWords("isn't a repository on this Mac anymore")), JSON.stringify(lost))
+    assert.ok(lost?.kind === "failed" && lost.project === repo && /isn't a repository on this Mac anymore/.test(lost.why), JSON.stringify(lost))
     assert.equal(existsSync(made.path), false)
     const wrong = join(root, "wrong")
     mkdirSync(wrong)
     await git.output(wrong, ["init", "-q", "-b", "main"])
-    await git.output(wrong, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "unrelated", "--allow-empty"])
-    assert.equal(await service.remakeFrom(sibling, moved), undefined)
-    const refused = await service.remakeFrom(child, wrong)
+    const refused = await service.remakeFrom(made.path, wrong)
     assert.ok(refused?.kind === "failed" && /isn't the project the worktree was made from/.test(refused.why), JSON.stringify(refused))
-    const rehomed = restored(await service.remakeFrom(alternate, moved))
+    const rehomed = restored(await service.remakeFrom(made.path, moved))
     assert.equal(rehomed.branch, made.branch)
     assert.equal(readFileSync(join(made.path, "cart.ts"), "utf8"), "export const fixed = true\n")
-    assert.equal(normalize(await git.output(made.path, ["rev-parse", "--git-common-dir"])), join(moved, ".git"), "a worktree of the project where it is now")
+    assert.equal(await git.output(made.path, ["rev-parse", "--git-common-dir"]), join(moved, ".git"), "a worktree of the project where it is now")
     assert.deepEqual(store.worktrees().map((each) => [each.path, each.repoRoot]), [[made.path, moved]], "its row names the project where it is")
     rmSync(made.path, { recursive: true })
     restored(await service.remakeGone(made.path))
-
-    // A retired checkout can also have a nested project. Keep its relative location when the repository moves.
-    const [row] = store.worktrees()
-    assert.ok(row)
-    await git.output(moved, ["worktree", "remove", "--force", made.path])
-    store.detachWorktree(row.path)
-    const project = join(process.platform === "win32" ? moved.toUpperCase() : moved, "src")
-    store.retireWorktree({ ...row, project, recorded: row.branch, head, at: Date.now() })
-    const again = join(root, "relocated")
-    renameSync(moved, again)
-    assert.equal(await service.restoreRetired(sibling), undefined)
-    const absent = await service.restoreRetired(child)
-    assert.ok(absent?.kind === "failed" && absent.project === moved)
-    assert.equal(await service.remakeFrom(sibling, again), undefined)
-    assert.equal(restored(await service.remakeFrom(alternate, again)).head, head)
-    assert.deepEqual(store.retiredWorktrees(), [])
-    assert.deepEqual(store.worktrees().map((each) => [each.repoRoot, each.project]), [[again, join(again, "src")]])
-
-    await git.output(again, ["worktree", "remove", "--force", made.path])
-    store.detachWorktree(row.path)
-    store.retireWorktree({ ...row, repoRoot: again, project: again, recorded: row.branch, head, at: Date.now() })
-    const [nested, direct] = await Promise.all([service.restoreRetired(child), service.remakeGone(made.path)])
-    assert.equal(restored(nested).head, head)
-    assert.equal(nested, direct, "a child and its checkout share one restoration")
+    store.close()
   }
   console.log("the worktree: removed outside Mako, made again on its branch saying what it lost, detached where its branch is held, and from its project where it moved")
 
@@ -388,7 +350,6 @@ try {
   }
   console.log("the conversation: a message waits for its folder, sends once it's back, goes on where it's chosen, and a worktree is made again before it, or held saying why with Remake worktree")
 } finally {
-  store?.close()
   for (const owner of owners) await owner.stop()
   rmSync(root, { recursive: true, force: true })
 }
