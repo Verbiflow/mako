@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.346"
+    "version": "2.1.347"
   },
   "about": "Read missing.md and tell me what it says. Don't look for it anywhere else. A read of a file that does not exist fails, and the answer says so.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/2ce397ac-6833-40eb-ab10-5eb553d638db.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/04e020e2-a210-4d40-9205-14048c0a5c6b.jsonl",
       "known": []
     }
   ]

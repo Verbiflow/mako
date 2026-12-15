@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.346"
+    "version": "2.1.347"
   },
   "about": "Read log.md with your file read tool, once and without an offset or limit, then tell me the last line you were shown. Don't run commands. One read of a file longer than a harness shows at once, then the answer.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/e6b62053-2daf-4410-a245-396e68cac02b.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/7338e643-dfbe-496c-bf6d-d8248dbd4e47.jsonl",
       "known": []
     }
   ]
