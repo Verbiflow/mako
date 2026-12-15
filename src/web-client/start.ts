@@ -280,7 +280,8 @@ function sessionFolder(source: ListedSession): string {
   const owner = source.runsOn
   if (list.phase !== "live" || (owner.kind === "device" && (!list.devices.has(owner.deviceId) || list.quiet.has(owner.deviceId))))
     throw new Error("Reconnect to the Thread’s computer before starting a new conversation.")
-  if (!row?.folder || row.move || row.thread !== source.thread || row.conversation !== source.conversation ||
+  if (!row?.folder || row.move || row.state === "moving" || list.archived.some((entry) => entry.thread === source.thread) ||
+      row.thread !== source.thread || row.conversation !== source.conversation ||
       row.generation !== source.generation || !sameRunsOn(row.runsOn, owner) || row.folder !== source.folder ||
       row.project?.folder !== source.project?.folder || row.worktree?.branch !== source.worktree?.branch)
     throw new Error("The Thread’s checkout changed. Reopen the Thread before starting a new conversation.")

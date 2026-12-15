@@ -839,7 +839,7 @@ export class ThreadWorktreeService {
   async checkSessionFolder(session: string, cwd: string): Promise<void> {
     const id = SessionIdSchema.parse(session)
     const placed = this.threads.sessionPlacement(id)
-    if (!placed || this.threads.execution(id)?.state !== "here")
+    if (placed?.session !== id || this.threads.execution(id)?.state !== "here")
       throw new Error("Open the Thread on its current device before starting another conversation.")
     if (!isFolder(cwd)) throw new Error("Restore the Thread’s folder before starting another conversation.")
     const place = this.threads.placeOf(placed.thread)
@@ -858,7 +858,9 @@ export class ThreadWorktreeService {
     // Read Git afresh. A folder recreated at a remembered path can now be
     // another clone, even with the same remote and branch.
     for (const member of members) {
-      if (worktreeCheckout(member) !== checkout || !pathInside(physical, await realpath(member.path))) throw new Error(wrong)
+      const expected = join(physical, relative(checkout, member.path))
+      if (worktreeCheckout(member) !== checkout || !pathInside(physical, expected) ||
+          worktreePathKey(await realpath(member.path)) !== worktreePathKey(expected)) throw new Error(wrong)
       const [root, common, dir] = (await this.git.readOutput(member.path,
         ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--git-dir"])).split("\n")
       const source = await this.git.readOutput(member.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])

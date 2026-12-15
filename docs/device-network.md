@@ -343,6 +343,13 @@ two worktrees of the same project can have different branches, local commits and
 A missing worktree cannot redirect a new tab into the main checkout. Native resume and restoration of
 retired worktrees have their own rules.
 
+Moving one sibling still needs care. The source finds the shared checkout through its owner, so a
+checkpoint can include another sibling’s changes. A device receiving that sibling looks for its own
+registration. It does not replace the shared checkout by matching a project name or Git remote.
+Returning the owner can still change the files its siblings see. Checkout checks protect against
+intervening edits but cannot attribute an existing edit to a sibling or transfer ownership of a
+shared place. See [A shared place](one-conversation.md#a-shared-place).
+
 Only a move hands over execution. A clone alone lacks unpushed commits, changes in the index and
 untracked files. A copy kept by a follow does not grant local execution or permission to copy secrets.
 Device moves and Cloud returns map each project member relative to its original root, preserving the primary

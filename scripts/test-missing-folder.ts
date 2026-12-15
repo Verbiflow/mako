@@ -112,21 +112,50 @@ try {
     mkdirSync(repo)
     await git.output(repo, ["init", "-q", "-b", "main"])
     await git.output(repo, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "base"])
-    const store = new ThreadStore(join(root, "places.sqlite"), { oneConversation: true })
-    const service = new ThreadWorktreeService(git, join(root, "places"), store)
-    const actor = store.person()
+    const database = join(root, "places.sqlite")
+    const places = join(root, "places")
+    const old = new ThreadStore(database, { oneConversation: false })
+    const actor = old.person()
+    const journal = () => ({ conversationId: randomUUID(), createdAt: Date.now(), bindings: [], harness: "codex" })
     const make = async (name: string) => {
-      const path = join(service.root, name)
+      const path = join(places, name)
       await git.output(repo, ["worktree", "add", "-qb", name, path])
-      const { thread } = store.registerJournal({ conversationId: randomUUID(), createdAt: Date.now(), bindings: [], harness: "codex" }, actor)
-      store.attachWorktree({ path, thread, repoRoot: repo, project: repo, branch: name, base: await git.output(path, ["rev-parse", "HEAD"]) })
-      const beside = store.createSession({ operationId: randomUUID(), thread, actor })
-      assert.equal(store.placeOf(beside.thread), thread)
-      return { path, session: beside.session }
+      const owner = old.registerJournal(journal(), actor)
+      old.attachWorktree({ path, thread: owner.thread, repoRoot: repo, project: repo, branch: name, base: await git.output(path, ["rev-parse", "HEAD"]) })
+      return { path, ...owner }
     }
     const first = await make("first")
     const second = await make("second")
+    const tabs = [1, 2].map(() => {
+      const { session } = old.createSession({ operationId: randomUUID(), thread: first.thread, actor })
+      const facts = { ...journal(), session }
+      assert.equal(old.registerJournal(facts, actor).thread, first.thread)
+      return facts
+    })
+    old.close()
+    const store = new ThreadStore(database, { oneConversation: true })
+    const service = new ThreadWorktreeService(git, places, store)
     writeFileSync(join(first.path, "note"), "local")
+    // Two migrated siblings have independent Sessions, yet both view and
+    // continue in the third Thread's checkout. A new tab inherits that place.
+    const owners = store.worktrees().map((row) => row.thread)
+    assert.equal(owners.length, 2)
+    const seen = new Set()
+    for (const facts of tabs) {
+      const split = store.journalPlacement(facts.conversationId)!
+      assert.equal(split.session, facts.session)
+      assert.equal(owners.includes(split.thread), false)
+      seen.add(split.thread)
+      assert.equal(store.placeOf(split.thread), first.thread)
+      assert.equal(service.ofConversation(facts.conversationId)?.path, first.path)
+      assert.deepEqual(store.registerJournal(facts, actor), split)
+      assert.equal(service.threadCheckout(facts.conversationId)?.path, first.path)
+      const beside = store.createSession({ operationId: randomUUID(), thread: split.thread, actor })
+      assert.equal(store.placeOf(beside.thread), first.thread)
+      await service.checkSessionFolder(beside.session, first.path)
+      await assert.rejects(service.checkSessionFolder(beside.session, second.path), /checkout changed/)
+    }
+    assert.equal(seen.size, 2)
     await service.checkSessionFolder(first.session, first.path)
     await service.checkSessionFolder(second.session, second.path)
     await assert.rejects(service.checkSessionFolder(first.session, second.path), /checkout changed/)

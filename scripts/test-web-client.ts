@@ -402,7 +402,8 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
   const runsOn = { kind: "device" as const, deviceId: STUDIO }
   const first = row(1, { runsOn, project, thread: uuid(41), folder: "/trees/a", worktree: { branch: "a" } })
   const second = row(2, { runsOn, project, thread: uuid(42), folder: "/trees/b", worktree: { branch: "b" } })
-  const rows = [second, first]
+  const sibling = row(3, { runsOn, project, thread: uuid(43), folder: first.folder, worktree: first.worktree })
+  const rows = [second, first, sibling]
   assert.deepEqual(new DeviceProjects().read(rows).map((each) => each.id), [project.folder])
   const before = accountListStore.get()
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
@@ -411,8 +412,11 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
   t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
     assert.equal(operation.target.kind === "runtime" && operation.target.runtimeId, `d-${STUDIO}`)
     const args = MacCallArgsSchema.parse(operation.input.decode()).args
-    assert.ok(operation.op === "host.thread-create-session" || operation.op === "host.live-start")
-    calls.push(args[1]?.value)
+    if (operation.op === "host.live-snapshot" || operation.op === "host.live-prompt") calls.push(args[0]?.value)
+    else {
+      assert.ok(operation.op === "host.thread-create-session" || operation.op === "host.live-start")
+      calls.push(args[1]?.value)
+    }
     if (change) accountListStore.set({ rows: [second, change] })
     return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue({ thread: uuid(44), session: uuid(45) })!) }
   })
@@ -427,11 +431,31 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
     accountListStore.set({ quiet: new Map(), rows: [second] })
     await assert.rejects(add(first), /checkout changed/)
     assert.equal(calls.length, 4, "an offline or removed source cannot place a tab elsewhere")
-    for (change of [{ ...first, folder: second.folder }, { ...first, generation: 2 }, { ...first, worktree: second.worktree }, { ...first, runsOn: { kind: "device" as const, deviceId: uuid(8) } }]) {
+    const changes: ListedSession[] = [
+      { ...first, folder: second.folder }, { ...first, generation: 2 }, { ...first, worktree: second.worktree },
+      { ...first, runsOn: { kind: "device", deviceId: uuid(8) } }, { ...first, state: "moving" },
+    ]
+    for (change of changes) {
       accountListStore.set({ rows })
       await assert.rejects(add(first), /checkout changed/)
     }
-    assert.deepEqual(calls.slice(4), Array(4).fill(first.thread), "no launch after the source changes")
+    assert.deepEqual(calls.slice(4), changes.map(() => first.thread), "no launch after the source changes")
+
+    change = undefined
+    calls.length = 0
+    accountListStore.set({ rows })
+    const { threads } = foldThreads(accountListStore.get())
+    const web = new WebConversations({ gateway, deviceId: uuid(7), row: (id) => rows.find((each) => each.conversation === id) })
+    for (const split of [first, sibling]) {
+      const opened = openingSession(threads.find((each) => each.id === split.thread)!)
+      assert.equal(opened.row.session, split.session)
+      const id = opened.row.conversation
+      await web.call(id, "mako:live-snapshot", [id])
+      await web.call(id, "mako:live-prompt", [id, crypto.randomUUID(), "Check"])
+      await add(opened.row)
+    }
+    assert.deepEqual(calls, [first, sibling].flatMap((each) => [each.conversation, each.conversation, each.thread, first.folder]),
+      "split Threads view and continue independently while a new tab from either uses the same checkout")
   } finally {
     accountListStore.set(before)
     gateway.close()

@@ -1181,8 +1181,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     // project in a chat folder of its own. A new tab belongs to its Thread’s
     // checkout, even if another worktree has the same Git origin.
     const fresh = !options.resume && !options.session
-    if (options.session && !options.resume && worktrees && !live.snapshot(options.conversationId))
-      await worktrees.checkSessionFolder(options.session, cwd)
     const landed = live.startFolder(harness, cwd, options)
     const chat = fresh && standsForNoProject(cwd) ? newChatFolder() : undefined
     if (options.worktree && !chat && !worktrees) throw new Error("Worktrees need the Thread store, which didn't open. Choose Project folder to work in the folder itself.")
@@ -1204,6 +1202,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
     const opened = Boolean(live.snapshot(options.conversationId))
     try {
+      if (!opened && options.session && !options.resume && worktrees)
+        await worktrees.checkSessionFolder(options.session, startCwd)
       // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
       if (!opened) await deps.ownCopyReady?.(harness)
       trace("copy")
