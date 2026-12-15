@@ -1,5 +1,6 @@
-import { mkdir, readdir, readFile, readlink, rename, stat, unlink } from "node:fs/promises"
-import { basename, dirname, join, resolve } from "node:path"
+import type { Stats } from "node:fs"
+import { lstat, mkdir, readdir, readlink, rename, symlink, unlink } from "node:fs/promises"
+import { join } from "node:path"
 import { z } from "zod"
 import { AGY_RUNS, isAgyRunOf } from "@mako/sessions"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
@@ -10,8 +11,6 @@ import { errorMessage } from "../../base/error-message.js"
 import { onWindows } from "../../base/platform.js"
 import { parseTable, parseWindowsTable, PS_ARGS, WINDOWS_TABLE_SCRIPT } from "../../base/process-table.js"
 import { windowsPowerShell } from "../../base/system-tools.js"
-import { publishFile } from "../../base/published-files.js"
-import { accountRuns, entryAt, versionOf, keepRefresh, linkDirectory, linkFile, preparing, privateDirectory, SIGN_IN_FILE } from "./links.js"
 import { AGY_SHARED_ENTRIES } from "./account-directory.js"
 
 /**
@@ -34,7 +33,6 @@ const CLAIM_MS = 10 * 60_000
 const claimsOf = new WeakMap<object, Map<string, { at: number }>>()
 const NO_HOST = Object.freeze({})
 const Interrupted = z.lazy(() => z.array(z.object({ conversation_id: z.string() })))
-const LinkedFiles = z.lazy(() => z.record(z.string(), z.string()))
 const Columns = z.lazy(() => z.array(z.object({ name: z.string() })))
 
 function hostClaims(): Map<string, { at: number }> {
@@ -75,8 +73,7 @@ export async function claimAgyRunDirectory(input: { gemini: string; account: str
   const slots = join(gemini, AGY_RUNS, account)
   const made = (await readdir(slots).catch((): string[] => [])).map((name) => `${AGY_RUNS}/${account}/${name}`)
     .filter((name) => isAgyRunOf(account, name) && !name.endsWith(`/${IDLE}`))
-  const processes = await (input.running ?? runningAgyDirectories)()
-  const running = onWindows() && processes ? new Set([...processes].map((name) => name.replaceAll("\\", "/").toLowerCase())) : processes
+  const running = await (input.running ?? runningAgyDirectories)()
   // From here to the claim nothing waits, so two launches never take one folder.
   const now = Date.now()
   for (const [name, claim] of claims) if (now - claim.at > CLAIM_MS && !running?.has(name)) claims.delete(name)
@@ -131,76 +128,44 @@ function interruptedIn(summaries: string): string[] {
 /**
  * Makes `directory` a folder of `account`'s launches: each of the account's entries but `OWN` linked, so its
  * conversations, sign-in, settings, hooks and plugins are the account's. A sign-in agy refreshed there replaced its
- * link with a file. On Windows remember which file was linked so replacing the account's file
- * won't bring an older sign-in back when the launch folder is reused.
+ * link with a file (it writes a new one over it); the newer of that and the account's own goes back to the account.
  */
 export async function prepareAgyRunDirectory(gemini: string, account: string, directory: string): Promise<void> {
-  if (!isAgyRunOf(account, directory)) throw new Error("Invalid Antigravity run directory.")
-  await preparing(gemini, account, async () => {
-    const own = join(gemini, account)
-    const run = join(await accountRuns(gemini, account), basename(directory))
-    await privateDirectory(own)
-    for (const entry of AGY_SHARED_ENTRIES) await mkdir(join(own, entry), { recursive: true })
-    await privateDirectory(run)
-    const record = join(dirname(run), `.${basename(run)}.links`)
-    const saved = onWindows() && await entryAt(record) ? await readFile(record, "utf8") : undefined
-    const previous = saved === undefined ? {} : LinkedFiles.parse(JSON.parse(saved))
-    const linked: Record<string, string> = {}
-    const names = new Set(await readdir(own))
-    for (const name of names) {
-      if (OWN.has(name)) continue
-      const target = join(own, name)
-      const at = join(run, name)
-      // Follow the account's own junctions when deciding which kind of link to create.
-      if (onWindows() && (await stat(target)).isDirectory()) {
-        const found = await entryAt(at)
-        if (!found || found.isSymbolicLink()) await linkDirectory(target, at)
-        continue
-      }
-      if (onWindows()) linked[name] = await linkWindowsFile(target, at, previous[name])
-      else await linkPosixFile(target, at)
+  const own = join(gemini, account)
+  const run = join(gemini, directory)
+  for (const entry of AGY_SHARED_ENTRIES) await mkdir(join(own, entry), { recursive: true })
+  await mkdir(run, { recursive: true })
+  for (const name of await readdir(own)) {
+    if (OWN.has(name)) continue
+    const target = join(own, name)
+    const at = join(run, name)
+    let found: Stats | null = null
+    try {
+      found = await lstat(at)
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
     }
-    if (onWindows()) {
-      // A hard link would otherwise keep a removed sign-in usable after sign-out.
-      for (const name of await readdir(run)) {
-        if (!names.has(name) && (name === SIGN_IN_FILE || Object.hasOwn(previous, name))) await unlink(join(run, name))
+    if (found?.isSymbolicLink()) {
+      if (await readlink(at) === target) continue
+      await unlink(at)
+    } else if (found?.isFile() && (await lstat(target)).isFile()) {
+      if (found.mtimeMs > (await lstat(target)).mtimeMs) {
+        try {
+          await rename(at, target)
+        } catch (error) {
+          hostWarn("antigravity", "a file agy rewrote in a launch's folder wasn't kept", { name, error: errorMessage({ error }) })
+        }
       }
-      const updated = JSON.stringify(linked)
-      if (saved !== updated) await publishFile(record, updated, { mode: 0o600, foreignFolder: true })
+      await unlink(at).catch(() => {})
+    } else if (found) {
+      // agy made it there before the account had one: it stays that folder's.
+      continue
     }
-  })
-}
-
-async function linkWindowsFile(target: string, at: string, previous: string | undefined): Promise<string> {
-  const source = await entryAt(target)
-  if (!source?.isFile()) throw new Error("Antigravity's account entry isn't a regular file.")
-  const found = await entryAt(at)
-  if (found?.isFile() && found.dev === source.dev && found.ino === source.ino) return versionOf(found)
-  if (found) {
-    // An old hard link may have outlived a new login. Never copy it over the account.
-    await keepRefresh(target, at, previous)
-    if (await entryAt(at)) await unlink(at)
-  }
-  await linkFile(target, at)
-  const linked = await entryAt(at)
-  if (!linked?.isFile()) throw new Error("Antigravity's linked file is missing.")
-  return versionOf(linked)
-}
-
-async function linkPosixFile(target: string, at: string): Promise<void> {
-  const found = await entryAt(at)
-  if (found?.isSymbolicLink()) {
-    if (await readlink(at) === resolve(target)) return
-    await unlink(at)
-  } else if (found?.isFile()) {
-    const source = await entryAt(target)
-    if (!source?.isFile()) return
-    if (found.mtimeNs > source.mtimeNs) await rename(at, target)
-    else await unlink(at)
-  } else if (found) return
-  try { await linkFile(target, at) }
-  catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "EEXIST" && await readlink(at) === resolve(target))) throw error
+    try {
+      await symlink(target, at)
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+    }
   }
 }
 
