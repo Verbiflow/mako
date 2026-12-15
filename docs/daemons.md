@@ -79,8 +79,6 @@ ms=… during=…`, `loop-watch.ts`) with the work under way by name (`copy`,
 bench:sync-pipeline` measures write-to-account latency on the real daemon
 (`--daemon <daemon-main.js>` for another build's).
 
-Sync protocol 36 binds the upload scope to both records destinations and names the native Sessions the account can receive. The daemon checks that selection again for background history, reconciliation and cold records. A replacement link cannot reuse another destination’s scope. A host sends no unrestricted history switch alongside this selection, so an older reader cannot mistake it for a request to upload everything.
-
 The hold is the loop's, not only the work the log names: a log names what is
 under way, and a page or a push waiting its turn is named beside what held
 it. Nothing the size of a Session runs on that loop in one stretch. A write to

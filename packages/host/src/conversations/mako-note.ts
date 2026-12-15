@@ -1,4 +1,3 @@
-import type { ToolDelivery } from "../harnesses/index.js"
 import { hostWarn } from "../base/host-log.js"
 import type { RoutedThread } from "../contracts/native-routing.js"
 import type { InstructionBlock, LayerCapabilities } from "../contracts/mako-layer.js"
@@ -10,17 +9,16 @@ import type { ControlInstructions } from "./control-cadence.js"
 /** Where Mako's note reads what it says for a conversation. */
 export interface MakoNoteSources {
   cloudMachine: boolean
-  delivery?(bindingId: string): ToolDelivery | undefined
   /** The values the conversation's process started with. */
   launchedWith(conversationId: string): ThreadEnvironment | undefined
   /** The Local Control line of the binding's control session. */
   controlLine(bindingId: string): string | undefined
-  /** The conversation chooses the driver. Its current binding says whether this launch took the blocks. */
-  ownSlot(conversationId: string, bindingId: string): boolean | undefined
+  /** Whether the conversation's harness takes Mako's blocks in a slot of its own (`makoInstructions`); undefined before it has one. */
+  ownSlot(conversationId: string): boolean | undefined
   /** How the conversation's harness takes the Mako layer (`ProviderLiveDriver.layer`): what of its reach Mako's words carry (`carriedBlocks`). */
   layer?(conversationId: string): LayerCapabilities | undefined
   /** The project's instruction files the conversation's harness doesn't load itself, as Mako's `project-files` block (`instructionReach`). */
-  projectFiles?(conversationId: string, bindingId: string): Promise<InstructionBlock | undefined>
+  projectFiles?(conversationId: string): Promise<InstructionBlock | undefined>
   /** The skills the conversation reaches that its harness doesn't load itself, as Mako's `skills` block (`skillsBlock`). */
   skills?(conversationId: string): Promise<InstructionBlock | undefined>
   notices(conversationId: string, signal: AbortSignal): string[] | Promise<string[]>
@@ -63,25 +61,16 @@ export function makoNote(sources: MakoNoteSources) {
     const notices = await promptNotices(sources, conversationId)
     const launched = sources.launchedWith(conversationId)
     const carried = sources.layer?.(conversationId)
-    const ownSlot = sources.ownSlot(conversationId, bindingId)
-    const [projectFiles, skills] = await Promise.all([ownSlot === false ? sources.projectFiles?.(conversationId, bindingId) : undefined, sources.skills?.(conversationId)])
-    const delivery = sources.delivery?.(bindingId)
-    const mako = !delivery || delivery.thread === "offered"
-    const computer = !delivery || delivery.computer === "offered"
-    const control = computer ? sources.controlLine(bindingId) : undefined
+    const ownSlot = sources.ownSlot(conversationId)
+    const [projectFiles, skills] = await Promise.all([ownSlot === false ? sources.projectFiles?.(conversationId) : undefined, sources.skills?.(conversationId)])
     const blocks = [
-      ...ownSlot === false && mako ? [
-        ...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none" && !launched.recipe.unapproved, computer }),
-        ...carried ? carriedBlocks(carried, computer) : [],
-      ] : [],
-      ...projectFiles ? [projectFiles] : [],
-      ...mako && skills ? [skills] : [],
+      ...ownSlot === false ? [...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none" && !launched.recipe.unapproved, computer: true }), ...carried ? carriedBlocks(carried) : [], ...projectFiles ? [projectFiles] : []] : [],
+      ...skills ? [skills] : [],
     ]
     return {
       standing: {
         machine: sources.cloudMachine ? CLOUD_MACHINE_INSTRUCTIONS : undefined,
-        delivery: delivery?.note(),
-        control: control ?? (!mako && computer ? "For browser and device work use the js tool on mako-computer." : undefined),
+        control: sources.controlLine(bindingId),
         environment: launched && threadEnvironmentInstructions(launched, sources.cloudMachine ? "cloud" : "local"),
         ...Object.fromEntries(blocks.map((block) => [block.id, block.text])),
       },

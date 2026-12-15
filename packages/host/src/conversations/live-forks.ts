@@ -216,8 +216,7 @@ export class LiveForks {
       throw error
     }
     this.access.add(residentOf(snapshot, journal))
-    const creator = dependencies.publicationOwner?.()
-    this.access.register(snapshot, this.access.actor(), creator && dependencies.threads?.publication(creator).conversations.has(id) ? creator : undefined)
+    this.access.register(snapshot, this.access.actor())
     const stamped = this.access.stamp(snapshot)
     if (named && stamped.sessionId !== named)
       throw new Error(`The fork was made, but this host's Thread store didn't file it into the Session it was given (${named}).`)

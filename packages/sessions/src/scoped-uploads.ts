@@ -36,8 +36,6 @@ export const SyncScopeSchema = z.object({
    * and gives a scope only while the account's plan has the cloud.
    */
   history: z.enum(["on", "paused"]).optional(),
-  /** Only these exact native sessions may go to these two destinations, including background captures. */
-  inventory: z.object({ copies: z.string(), originals: z.string(), keys: z.array(z.string()), history: z.enum(["on", "paused"]) }).optional(),
 })
 export type SyncScope = z.infer<typeof SyncScopeSchema>
 
@@ -378,21 +376,10 @@ export class ScopedUploads {
     return this.#remote.id
   }
 
-  #allowed?: Set<string>
-
   /** The Sessions to keep in step, most wanted first; said again as they change. */
   scope(scope: SyncScope): void {
-    const inventory = scope.inventory
-    if (inventory) {
-      const destination = this.#history ? inventory.originals : inventory.copies
-      const allowed = new Set(destination === this.#remote.id ? inventory.keys : [])
-      this.#allowed = allowed
-      this.#scope = { ...scope, history: inventory.history, sessions: scope.sessions.filter(session => allowed.has(keyOf(session))) }
-    } else {
-      this.#allowed = undefined
-      this.#scope = scope
-    }
-    this.#scopeKeys = new Set(this.#scope.sessions.map(keyOf))
+    this.#scope = scope
+    this.#scopeKeys = new Set(scope.sessions.map(keyOf))
     this.#historyOrder = null
     this.look()
   }
@@ -549,7 +536,6 @@ export class ScopedUploads {
     const { harness, nativeId } = session
     const key = keyOf(session)
     const verdict = (state: HeldState, why?: string): HeldVerdict => ({ harness, nativeId, state, ...why !== undefined && { why } })
-    if (this.#allowed && !this.#allowed.has(key)) return verdict("unknown", "this account has no verified claim to the Session")
     const head = this.#heads?.get(key)
     if (head === undefined) return verdict("behind", "the store holds no records of it")
     const mark = pushed.get(key)
@@ -642,7 +628,7 @@ export class ScopedUploads {
     let wholeBytes = 0
     for (const [key, head] of this.#heads ?? []) {
       // Pulled from another machine, never captured here: not this Mac's to send.
-      if (head === 0 || (this.#allowed && !this.#allowed.has(key))) continue
+      if (head === 0) continue
       const stored = this.#bytesOf.get(key) ?? 0
       sessions += 1
       bytes += stored
@@ -813,7 +799,7 @@ export class ScopedUploads {
   /** The whole history's Sessions: every one the store captured but the scope's, the newest capture first. */
   #historyKeys(): string[] {
     if (this.#historyOrder) return this.#historyOrder
-    const heads = [...(this.#heads ?? [])].filter(([key, head]) => head > 0 && !this.#scopeKeys.has(key) && (!this.#allowed || this.#allowed.has(key)))
+    const heads = [...(this.#heads ?? [])].filter(([key, head]) => head > 0 && !this.#scopeKeys.has(key))
     this.#historyOrder = heads.sort((left, right) => right[1] - left[1]).map(([key]) => key)
     return this.#historyOrder
   }

@@ -23,24 +23,12 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 
 ## How each layer reaches the model
 
-- **Scope.** The Thread identifies the caller. A tool can affect other Threads, the project or the account.
-  Look up deferred tools by name. The primer directs commit, push, diff and log to Git and names the worktree
-  tools for moving changes and updating the branch. A Fin has no appearance tools.
-- **Registration.** A grant authorizes calls. Each launch tracks the two servers separately, including on resume.
-  ACP prepares its instructions after choosing the servers. Devin registers them in its launch config. A launch
-  that only configures hooks still needs HTTP. OpenCode needs its instructions file before registration, so the
-  Thread note qualifies those routes. A lost add reply leaves registration unconfirmed, even if a server with the
-  same name appears. A failed add also makes submission wait for the write checkpoint. The launch never retries
-  that add. A reported failure corrects the next note and the guidance on calls. Refusals still stand.
 - **Slot.** routes and policy go into the harness's own slot. Claude gets an appended system prompt, Codex gets
   developer context (in entries of 4,000 bytes or less), OpenCode an instructions file, and Antigravity an
   appended system prompt when its `initialize` offers one. These slots never replace the vendor's prompt.
-  Codex can remember an entry after a compaction, rollback or refused turn has left it out of the transcript.
-  Mako sends it again under a fresh key on the next turn. On resume, the newest delivery of each entry counts.
 - **Note.** Cursor, Grok and Devin have no slot, so routes and policy reach them in Mako's note
   (`conversations/mako-note.ts`). The same note carries environment and role to every harness. It goes ahead of the
-  person's message, whole once per transcript, then only the lines that changed. After a handoff, Mako checks
-  which instructions the new binding took at launch and which project files it could read.
+  person's message: whole once per transcript, then only the lines that changed.
 - **Server.** The harness reads the server block from the `mako` server. The exceptions:
   - Codex gets it in developer context instead, since Codex repeats server instructions into every tool lookup.
   - Devin never shows server instructions (`unread`), so the note carries the block.
@@ -48,10 +36,11 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
     (`unread`), so its system prompt carries the block beside Mako's others (the note does where it offers no slot).
   - Grok shows only the first 2,047 characters (`cut`), so the note carries the rest, starting at the sentence the
     cut falls in (`serverTailBlock`).
-- **Calls.** Claude, Codex, Devin and Antigravity use pre-tool hooks. OpenCode uses its plugin, Grok its client
-  hooks and Cursor its shell guard. When an Antigravity launch has no hook, its system prompt carries the
-  `unchecked` rules with its routes. A computer-only grant supplies no `agents_start`, so the host keeps native
-  agents available and leaves the Thread server's instructions out of the ACP append.
+- **Calls.** Each harness's interception answers its calls: Claude's and Codex's pre-tool hooks, OpenCode's plugin,
+  Grok's and Devin's client hooks, and Cursor's shell guard, which says each note once. Antigravity's ACP offers no hook
+  before a call: its permission requests carry no message and never come at full access. So it gets the `unchecked`
+  block beside its routes, in its system prompt or the note, and that block states the refused routes as rules
+  (`UNCHECKED_CALLS`).
 - **Project files.** Each harness declares how it reads a project's instruction files (its vocabulary's
   `concepts.instructions`, proven by `npm run harness:instructions`). At each start, `LiveDrivers` looks around the
   working directory (`workspaces/instruction-files.ts`) and `instructionReach` decides what the harness won't load

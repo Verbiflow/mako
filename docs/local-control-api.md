@@ -1,61 +1,11 @@
 # Local Control API
 
-Mako agents use `js` on the `mako-computer` MCP server. It accepts `code` and
-an optional `title` and `timeout_ms` (default 30000, capped at 60000).
-`timeoutMs` is an alias and `timeout_ms` wins if both are supplied.
-The other tool, `js_reset`, clears program state. The CLI is named `mako-control`.
-Its `exec` command accepts an async function body through `--source-file FILE|-`.
-
-## Choosing a first call
-
-Use a direct API, CLI or file tool where the Thread runs. Use Mako's own tools for
-the project app (`app_status`, `app_logs`), worktree (`worktree_status`) and media
-already on disk (`show`). For a control task, start with one read and review the
-guide it prints before acting.
-
-| Task | First read in `js` |
-| --- | --- |
-| Check this session’s UI backends | `await control.status()` |
-| Find a device or check whether it is online | `await control.devices()` |
-| Work with a page or browser profile | `await control.browsers()` |
-| Work with a native window | `await control.apps()` or `await control.windows(pid)` for a known process |
-
-Use `const d=control.device(name)` with the exact name of another device. A row
-with `you:true` means this machine. Check the other device's UI configuration with
-`await d.status()`. Use `await d.run({cmd,reason,key})` for a command there and
-inspect `exitCode`. A missing or empty `cmd` fails before dispatch. Pull files with
-`await d.pull(path,local,{reason})` and send them with `await d.push(local,path,{reason,key})`.
-Use `timeout_ms:60000` for large transfers so the progress receipt can arrive,
-then call `await d.transfer(transfer)` for a running copy.
-
-Below full access, wait for the person's approval as instructed. After approval,
-submit only that call. Stop on denial. Give each distinct command or push a unique
-non-secret key. Recover a lost reply only with the identical keyed request on the
-same device. Never replay uncertain input. A failed cell reports earlier device
-actions by operation, without their arguments. A completed call can leave a job or
-transfer running. Verify its result separately.
-
-For a historical Thread, use its records to confirm the source device and scratch
-folder. Ask if either is unknown. Never infer a path or upload an entire scratch
-folder automatically. With authorization, use `d.scratchList` to select specific
-entries and pass the same revision and selection to `d.scratch` with `preview:true`
-before pulling with `preview:false`. Check the final receipt’s verified bytes,
-skipped paths and destination files. See the devices topic for full examples.
-Scratch listings, previews and `d.transfer(id)` status reads leave no effect label.
-A copy or `d.cancelTransfer(id)` does. Cancellation can leave published files in
-place. After interruption inspect progress and preview again before continuing.
-
-Read `await control.help({topic:"devices"})` for remote operations or
-`await control.help({topic:"command"})` for local command receipts. The offline
-fixture `node packages/control-runtime/test/discovery.mjs` runs after building
-the control packages. It checks discovery, examples and failure reports against
-an in-memory device and prints byte and token counts.
-
-## JavaScript cells
-
+Mako agents use the `mako-control` MCP `js` tool for browser and computer use.
 The initialized `control` SDK supports top-level await and persistent JavaScript
-bindings. You can redeclare `const` and `let` in later cells. A cell ending with
-`return` runs as a function whose declarations stay local. The last expression prints,
+bindings. Start with `await control.browsers()` or `await control.apps()`; read the
+documentation the first call prints, once per session, before acting. `const` and
+`let` bindings can be redeclared in later cells. A cell may end with `return`; it then
+runs as a function, and its declarations stay local. The last expression prints,
 and `console.log(value)` prints more: a string as itself, an SDK result in its
 compact printed form (see [Keep context small](#keep-context-small)), and any other
 value as compact JSON exactly as the program built it. `emitImage(...)` shows images.
@@ -67,12 +17,10 @@ documentation has left context. `js_reset` clears program bindings and shared
 documentation again. Ordinary errors, and callbacks that throw after their cell
 returned, preserve bindings; a late throw is reported at the start of the next cell.
 A timeout, cancellation or worker failure resets bindings and prints a one-line
-notice instead of the documentation. A failed cell names the failing step and
-lists earlier actions. Long errors and cells with output start with a short
-notice so a clipped preview still shows completed and uncertain action counts.
-A refused step says nothing about earlier actions. Stop on a pause or stop
-request. Otherwise observe the exact target before further input. Never replay
-the cell, even when saving an output artifact failed.
+notice instead of the documentation. A failed cell prints one line,
+`Error code (outcome): message`, then `Before failing, this cell ran: setValue e4, navigate`
+when earlier calls in it may have changed something. Those effects stand: observe
+the exact target before deciding what to do next, never replay a program.
 Calling a method this SDK lacks under its Playwright name (`fill`, `goto`,
 `waitForSelector`, `textContent`, …) names the method to use instead.
 
@@ -93,11 +41,6 @@ input never reconnects automatically or switches profiles. Existing handles keep
 their exact browser. Any call may be a host's first: one naming a browser the
 host hasn't listed yet lists the browsers itself, so an ID known from before
 connects without `control.browsers()` running first.
-
-A `desk` opens only its own Mako origin. For a website, use
-`await control.browsers()` and follow the requested web profile’s `next` step.
-If no web profile can open or connect, stop and check setup guidance.
-A suggested browser never changes the selected target.
 
 For Mako development, match the `desk` browser’s `origin` and `sourceRoot` to the
 requested checkout, connect its ID, then open a task tab there. This creates a
@@ -398,15 +341,14 @@ after an uncertain dispatch until fresh evidence is obtained.
 the browser service. Event delivery itself does not verify a postcondition.
 
 `tab.navigate`, `screenshot`, `upload`, `release`, `close`, and `cdp` expose
-browser operations. `control.help({domain, method})` provides pinned CDP schemas.
+browser operations. `help({domain, method})` provides pinned CDP schemas.
 `window.raw(name,args)`, `tab.raw(name,args)`, and `control.native(name,args)`
-are explicit backend calls; `control.help({tool})` loads a native action's schema on
+are explicit backend calls; `help({tool})` loads a native action's schema on
 demand. Raw calls invalidate unified refs. Existing ownership, session,
 foreground and backend validation still apply. Native launch with
 `page_route: true` registers an Electron/Chromium page route.
 
 `control.command({language,source,cwd?})` supports shell, AppleScript and JXA.
-`control.shell({cmd,cwd?})` is shorthand for a shell command with `source:cmd`.
 Inspect its result's `exit_code`, `timed_out` and output. Dispatch does not mean
 the command succeeded. Control programs remain trusted local code, not an OS
 sandbox.

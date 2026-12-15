@@ -2,15 +2,6 @@ import type { HistoryProgress, SyncFailureKind } from "@mako/sessions/scoped-upl
 import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 
-/** A local preview. Only the exact choices shown by this host can be confirmed. */
-export interface SessionReview {
-  account: string
-  device: string
-  email: string
-  cloud: string
-  sessions: { choice: string; session: string; title: string; folder: string; harness: string; createdAt: number }[]
-}
-
 /**
  * How this device's Sessions stand in the account (`mako:sync-status`), for Settings › Devices & sync. With Mako Cloud,
  * every Thread worked in within the last 7 days goes up whole, in turn: the Sessions at work now, then the last day,

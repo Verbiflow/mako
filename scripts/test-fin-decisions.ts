@@ -154,19 +154,6 @@ console.log("rollup: a done Fin whose decision is the person's needs them; one i
   const waited = digest([{ ...notice("done", "lead"), settledOnly: true }], "0 working, 1 ended.")
   assert.match(waited, /The result you waited for:[\s\S]*\n {4}done; decide: Merge #371\?/, "a result waited for carries its decision beneath it")
 
-  const sha256 = "de".repeat(32)
-  const evidence = notice("done", undefined, {
-    summary: "Proof. ".repeat(2_000), question: undefined, options: undefined, recommended: undefined,
-    artifacts: [{ kind: "screenshot", ref: "D:\\proof.png", sha256 }],
-  })
-  for (const item of [evidence, { ...evidence, settledOnly: true as const }]) {
-    const wake = digest([item], "1 ended.")
-    const visible = readFinReports(wake).text
-    assert.ok(visible.includes(`screenshot: D:\\proof.png · reported SHA-256 ${sha256}`))
-    assert.ok(visible.includes("reporting host"))
-    assert.equal(cardOf(wake)?.artifacts?.[0]?.sha256, sha256)
-  }
-
   const state = childState(edge(), { source: "live" }, { latest: report("done") })
   const note = frontDoorNote([
     { name: "docs", harness: "Claude", state: { kind: "ended", outcome: "done" }, topic: "Docs", report: { status: "done", line: "Docs updated.", at: AT } },

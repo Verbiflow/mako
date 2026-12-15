@@ -93,11 +93,6 @@ try {
   assert.ok(!JSON.stringify(leased).includes(HEADER_VALUE) && !JSON.stringify(leased).includes(STDIO_VALUE), "a lease never holds a value")
   console.log("ok  each value reaches the Thread under a lease of the device's grant, recorded by name")
 
-  list.bind("next")
-  await list.change({ action: "put", server: { name: "remote", enabled: true, secrets: ["X-Api-Key"], transport: "http", url: "https://example.com/mcp" } })
-  const previous = await fetch(`${base}/servers/remote`, { method: "POST", headers: { Authorization: `Bearer ${grant.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })
-  assert.equal(previous.status, 404, "a grant from before the switch cannot reach the new account's server of the same name")
-  list.bind(undefined)
   endpoint.revoke("binding", conversation)
   const revoked = await fetch(grant.servers![0]!.url, { method: "POST", headers: { Authorization: `Bearer ${grant.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })
   assert.equal(revoked.status, 401, "a revoked grant reaches nothing")

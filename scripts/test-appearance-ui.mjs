@@ -111,14 +111,6 @@ async function checkWindows() {
   await until(first, "document.documentElement.classList.contains('light') && [...document.querySelectorAll('[role=dialog] button[aria-pressed=true]')].some((button) => button.textContent === 'Light')", "the light mode")
   await capture(first, "appearance-light.png")
 
-  // The next account has neither a palette nor a mode. Reset the window without publishing either default.
-  await evaluate(first, "import('/src/state/account-preferences.ts').then(({ applyPreferences }) => applyPreferences({}))")
-  await until(first, "!document.documentElement.classList.contains('light') && document.querySelector('[data-theme-option=Mako]')?.getAttribute('aria-selected') === 'true'", "an empty account uses the default look")
-  assert.equal(await shell(first), mako)
-  await capture(first, "appearance-empty-account.png")
-  await evaluate(first, "import('/src/state/account-preferences.ts').then(async ({ applyPreferences }) => applyPreferences(await window.mako.preferences()))")
-  await until(first, "document.documentElement.classList.contains('light') && document.querySelector('[data-theme-option=Abyss]')?.getAttribute('aria-selected') === 'true'", "returning to the original account restores its look")
-
   // Back to Mako's own: the palette's tokens go from both, its glass chrome stays.
   await press(first.webContents, '[data-theme-option="Mako"]')
   await until(second, "!(document.getElementById('mako-theme')?.textContent ?? '').includes('--shell')", "Mako's own again in the second window")

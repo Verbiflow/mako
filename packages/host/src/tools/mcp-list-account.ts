@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import { hostLog } from "../base/host-log.js"
@@ -54,26 +53,9 @@ export function followedServers(list: AccountMcpList | undefined): McpListServer
 type Changes = { here: string[]; account: string[] }
 type Look = { changes: Changes; complete: boolean }
 
-function incomplete(): Look {
-  return { changes: { here: [], account: [] }, complete: false }
-}
-
 export class McpListAccount {
   readonly #deps: McpListAccountDeps
   #following: Promise<Look> | undefined
-
-  /** A list and its agreement change owners together. A returning owner gets a new enrollment. */
-  static bind(list: McpList, account?: Pick<McpListAccountDeps, "read" | "write"> & { owner: string }): McpListAccount | undefined {
-    list.bind(account?.owner)
-    if (!account) return undefined
-    const enrollment = list.enrollment
-    return new McpListAccount({
-      list,
-      read: () => enrollment === list.enrollment ? account.read() : undefined,
-      write: account.write,
-      file: join(dirname(enrollment.file), "mcp-list-account.json"),
-    })
-  }
 
   constructor(deps: McpListAccountDeps) {
     this.#deps = deps
@@ -84,12 +66,10 @@ export class McpListAccount {
     return (await this.#follow()).changes
   }
 
-  /** Both ends must compare against the fresh answer. A joined repair must also have succeeded. */
-  async followForMove(refresh: () => Promise<void>): Promise<void> {
+  /** A move may join a background look. Check its outcome and the current definitions before allowing warmup. */
+  async followForMove(): Promise<void> {
     try {
-      const joined = this.#following
-      await refresh()
-      const { complete } = await (joined ?? this.#follow())
+      const { complete } = await this.#follow()
       if (complete) {
         const local = (await this.#deps.list.servers()).filter(follows)
         const account = this.#deps.read()
@@ -109,26 +89,16 @@ export class McpListAccount {
 
   async #look(): Promise<Look> {
     const account = this.#deps.read()
-    if (!account) return incomplete()
+    if (!account) return { changes: { here: [], account: [] }, complete: false }
     let complete = true
-    const servers = await this.#deps.list.servers()
-    const local = new Map(servers.filter(follows).map((server) => [server.name, server]))
-    const privateNames = new Set(servers.filter((server) => !follows(server)).map((server) => server.name))
+    const local = new Map((await this.#deps.list.servers()).filter(follows).map((server) => [server.name, server]))
     const agreed = await this.#agreed()
-    const current = () => isDeepStrictEqual(account, this.#deps.read())
-    if (!current()) return incomplete()
     const next: AccountMcpList = { ...account }
     const now = Math.max(this.#deps.now?.() ?? Date.now(), ...Object.values(account).map((entry) => entry.at + 1))
     let changedHere: string[] = []
     const changedThere: string[] = []
     const settled: Record<string, string | null> = {}
     for (const name of new Set([...local.keys(), ...Object.keys(account), ...Object.keys(agreed)])) {
-      // A folder-only entry with the same name never becomes an account edit or a replacement target.
-      if (privateNames.has(name)) {
-        settled[name] = agreed[name] ?? null
-        if (account[name]?.server) complete = false
-        continue
-      }
       const mine = local.get(name)
       const theirs = account[name]?.server ?? undefined
       const mineAt = serverFingerprint(mine) ?? null
@@ -146,15 +116,9 @@ export class McpListAccount {
         continue
       }
       // Changed in the account (or on both sides, where the account's stands): this list takes it.
-      if (!current()) return incomplete()
-      // The person's queued edit may have run since the look began.
-      const guard = (latest: readonly McpListServer[]) => {
-        if (!current() || (serverFingerprint(latest.find((entry) => entry.name === name)) ?? null) !== mineAt)
-          throw new Error("The MCP list changed during sync.")
-      }
       try {
-        if (theirs) await this.#deps.list.change({ action: "put", server: theirs }, guard)
-        else if (mine) await this.#deps.list.change({ action: "remove", name }, guard)
+        if (theirs) await this.#deps.list.change({ action: "put", server: theirs })
+        else if (mine) await this.#deps.list.change({ action: "remove", name })
         changedHere.push(name)
         settled[name] = theirsAt
       } catch {
@@ -183,14 +147,13 @@ export class McpListAccount {
       removals.sort(([, left], [, right]) => right.at - left.at)
       const trimmed: AccountMcpList = Object.fromEntries([...required, ...removals].slice(0, KEPT))
       const fits = required.length <= KEPT && Buffer.byteLength(JSON.stringify(trimmed)) <= PREFERENCE_VALUE_BYTES
-      if (!fits || !current() || await this.#deps.write(trimmed) === false) {
+      if (!fits || !isDeepStrictEqual(account, this.#deps.read()) || await this.#deps.write(trimmed) === false) {
         complete = false
         hostLog("tools", "Mako couldn’t confirm the MCP list update. Local edits remain pending.")
         for (const name of changedThere) settled[name] = agreed[name] ?? null
         changedThere.length = 0
       }
     }
-    if (!this.#deps.read()) return incomplete()
     if (!isDeepStrictEqual(agreed, settled)) await publishFile(this.#deps.file, JSON.stringify({ version: 1, servers: settled }), { mode: 0o600, dirMode: 0o700 })
     if (changedHere.length || changedThere.length) hostLog("tools", "Mako's MCP list follows the account", { here: changedHere.length, account: changedThere.length })
     return { changes: { here: changedHere, account: changedThere }, complete }

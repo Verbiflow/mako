@@ -1,6 +1,6 @@
 import { MACHINE_PREFERENCES, PreferencesAnswerSchema, type Preferences } from "@mako/protocol/preferences"
 import { hostStopping, untilStopped } from "../base/host-stopping.js"
-import type { AccountPreferences, PreferencesAccount } from "../contracts/preferences.js"
+import type { AccountPreferences, PreferencesAccount } from "./preferences.js"
 
 /** The gateway a machine works through: where, as which machine, with which credential (`MachineLink`). */
 type MachineLink = { gatewayUrl: string; machine: string; credential: string }
@@ -40,7 +40,7 @@ export function machinePreferences(link: () => MachineLink | null): PreferencesA
   if (!linked) return undefined
   const answer = async (writes?: Preferences): Promise<AccountPreferences | undefined> => {
     const now = link()
-    if (now !== linked) return undefined
+    if (!now) return undefined
     const path = machinePreferencesPath(now.machine)
     let { status, text } = await ask(now, path, writes)
     // A gateway from before machine writes has no PATCH here: the look stays the machine's, as every edit did.
@@ -50,7 +50,6 @@ export function machinePreferences(link: () => MachineLink | null): PreferencesA
     return { account: `machine:${now.machine}`, ...PreferencesAnswerSchema.parse(JSON.parse(text)) }
   }
   return {
-    account: `machine:${linked.machine}`, origin: new URL(linked.gatewayUrl).origin,
     read: () => answer(),
     write: (edits) => {
       const look = Object.fromEntries(Object.entries(edits).filter(([name]) => MACHINE_PREFERENCES.includes(name)))

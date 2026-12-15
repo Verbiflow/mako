@@ -222,11 +222,6 @@ try {
     const [theirs] = await new ConversationMedia(media, async (id) => histories.get(id) ?? null).confirm("c2", [{ callId: "show2", path: other }])
     withheld(await phone("c1", theirs?.kind === "kept" ? theirs.media.file : ""), "nor this one theirs")
     withheld(await phone("c1", join(scratch, "media", "media.db")), "and nothing else in the store is read")
-    await writeFile(copy, Buffer.alloc(33, 9))
-    withheld(await phone("c1", copy), "a replaced copy no longer satisfies the conversation's grant")
-    await rm(copy)
-    await symlink(home, copy)
-    withheld(await phone("c1", copy), "a link cannot turn a grant for the copy into a grant for its source")
     media.close()
   }
 

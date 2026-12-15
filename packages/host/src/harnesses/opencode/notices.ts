@@ -1,4 +1,3 @@
-import type { ToolDelivery } from "../tool-delivery.js"
 import type { McpServer, OpenCodeEvent } from "@opencode/client"
 import { event, mcpServerFailedEvent, type TranscriptEvent } from "@mako/sessions/events"
 
@@ -91,24 +90,9 @@ type McpStatus = McpServer["status"]["status"]
  */
 export class OpenCodeMcpHealth {
   private readonly reported = new Map<string, McpStatus>()
-  private readonly uncertain = new Set<string>()
-  private readonly delivery?: ToolDelivery
-
-  constructor(delivery?: ToolDelivery) {
-    this.delivery = delivery
-  }
-
-  /** A failed add can lose its reply. Even a connected server with the same name needn't be this grant. */
-  addFailed(name: string): void {
-    this.uncertain.add(name)
-    this.delivery?.record(name, "unconfirmed")
-  }
 
   observe(servers: readonly McpServer[]): TranscriptEvent[] {
     return servers.flatMap(({ name, status: state }) => {
-      const connected = state.status === "connected" && !this.uncertain.has(name)
-      const unavailable = state.status === "failed" || state.status === "needs_auth" || state.status === "disabled"
-      this.delivery?.record(name, unavailable ? "unavailable" : connected ? "offered" : "unconfirmed")
       if (state.status === "failed") return this.report(name, state.status, state.error)
       if (state.status === "needs_auth") return this.report(name, state.status, "sign-in required")
       if (state.status === "connected" || state.status === "disabled") this.reported.delete(name)

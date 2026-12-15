@@ -105,8 +105,6 @@ export class LiveLaunches {
     hibernated = false
   ): Promise<LiveSessionState> {
     const { dependencies } = this.access
-    // Capture the account before any asynchronous preparation. A native resume already has a history.
-    const creator = !options.resume && !options.threadPath ? dependencies.publicationOwner?.() : undefined
     const driver = startableDriver(dependencies, provider)
     if (!driver)
       throw new Error(`${provider} has no available interactive transport`)
@@ -185,7 +183,6 @@ export class LiveLaunches {
             LiveRequestSchema.parse({
               createdAt: Date.now(),
               ...options.initialRequest,
-              nativeDelivery: undefined,
               actor: this.access.actor(actor),
               targetBindingId: options.resume ? id : undefined,
               displayText: options.displayPrompt,
@@ -236,11 +233,7 @@ export class LiveLaunches {
     if (options.initialRequest && liveStages.heard) liveStages.publish({ stage: "admitted", conversation: id, request: options.initialRequest.id })
     this.access.add(resident)
     this.access.bindingOwners.set(id, id)
-    const parent = options.parent?.parent
-    const owner = creator && creator === dependencies.publicationOwner?.() &&
-      (!parent || dependencies.threads?.publication(creator).threads.has(parent)) &&
-      (!session || dependencies.threads?.publication(creator).sessions.has(session)) ? creator : undefined
-    this.access.register(snapshot, this.access.actor(actor), owner)
+    this.access.register(snapshot, this.access.actor(actor))
     if (options.parent && !options.resume) this.access.markParent(id, options.parent)
     if (options.apex && !options.resume && !options.parent) this.access.markApex(id, options.apex)
     if (options.apiRun && !options.resume && options.session === undefined) this.access.markApiRun(id, options.apiRun)

@@ -180,8 +180,8 @@ test("the host calls read and save a project's settings", async () => {
 })
 
 test("Open settings file names preferences.json, made when nothing is kept yet", async () => {
-  const file = join(root, "user", "preferences", "local", "preferences.json")
-  const store = new PreferenceStore({ file: join(root, "user", "preferences.json"), announce: () => {} })
+  const file = join(root, "user", "preferences.json")
+  const store = new PreferenceStore({ file, account: async () => undefined, announce: () => {} })
   assert.ok(declared((methods) => declarePreferenceMethods(methods, store)).includes("mako:preferences-file"))
   assert.deepEqual(hostCallSchema("mako:preferences-file").parse([]), [])
   assert.equal(existsSync(file), false)

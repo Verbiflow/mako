@@ -6,7 +6,7 @@ import { parseArgs } from "node:util"
 
 /**
  * Proves, on Mako's own pinned builds of Codex and Grok in a scratch home, that a server in the person's own
- * `config.toml` is user scope, one in a project's is workspace scope, and that every
+ * `config.toml` is user scope (and so follows the account), one in a project's is workspace scope, and that every
  * probe of those harnesses' MCP servers and skills runs Mako's copy, never an install of the person's: the copies are
  * downloaded as Settings installs them (`PinnedBuilds`, held to the manifest's sha256) into the scratch home's
  * `.mako/harness-builds`, named by `MAKO_HARNESS_BUILDS`, and `PATH` holds only Node and the system's folders.
@@ -29,6 +29,7 @@ const { HARNESS_BUILDS } = await import("@mako/host/harnesses/harness-builds")
 const { createHarnessHost, detachedHarnessContext } = await import("@mako/host/harnesses/harness-host")
 const { toolHarnesses } = await import("@mako/host/harnesses/tool-harnesses")
 const { mcpRegistry } = await import("@mako/host/tools/mcp-registry")
+const { portableUserServers } = await import("@mako/host/tools/mcp-account")
 const { NativeStores } = await import("@mako/sessions/read-only-sqlite")
 
 const HARNESSES = ["codex", "grok"] as const
@@ -66,7 +67,10 @@ try {
   assert.equal(scopes["grok project-tool"], "workspace")
   // Codex reads a project's config only once the person trusts the folder, which this scratch home never did.
   assert.equal(scopes["codex project-tool"], undefined)
-  console.log("PASS: on Mako's pinned Codex and Grok, the person's servers are user scope; a project's are workspace; no probe ran an install of the person's")
+  const follows = portableUserServers(snapshot).map((server) => server.name)
+  console.log("follows the account:", follows)
+  assert.deepEqual(follows, ["person-docs"])
+  console.log("PASS: on Mako's pinned Codex and Grok, the person's servers are user scope and follow the account; a project's are workspace; no probe ran an install of the person's")
 } finally {
   if (!values.keep) await rm(root, { recursive: true, force: true })
 }

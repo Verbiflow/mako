@@ -619,31 +619,24 @@ export async function runControlCli(
       controller.signal
     )
     if (!reply.ok) {
-      let partial
+      let shown = false
       if (command === "exec" && reply.output?.length) {
+        // Completed steps' output, in the success shape; the fault still decides the exit code.
         try {
-          partial = execBlocks(reply.output)
+          await output(execBlocks(reply.output))
+          shown = true
         } catch {
           // An unreadable result must not replace the program's own fault.
         }
       }
-      const ran = reply.ran?.length ? ` Ran: ${reply.ran.join(", ")}.` : ""
-      const failure = new ControlFault(
+      const ran = reply.ran?.length
+        ? ` Before failing, the program ran: ${reply.ran.join(", ")}. Observe before acting again; do not rerun the program.`
+        : ""
+      throw new ControlFault(
         reply.fault.code,
-        `${reply.fault.message}${ran}${partial ? " Output emitted before the failure is on stdout." : ""}`,
+        `${reply.fault.message}${shown ? " Output emitted before the failure is on stdout." : ""}${ran}`,
         reply.fault.outcome
       )
-      if (partial) {
-        // A merged shell preview can end inside stdout. Print the decision first, once.
-        if (main) reportFailure(failure)
-        try {
-          await output(partial)
-        } catch {
-          // A closed output pipe does not change what the program did.
-        }
-        if (main) return
-      }
-      throw failure
     }
     // The engine has already completed this command. Failure to consume or
     // publish its result must never be presented as a pre-dispatch input error.
@@ -695,37 +688,37 @@ export async function runControlCli(
     process.stdout.removeListener("error", brokenPipe)
   }
 }
-const main = isMainModule(import.meta.url)
-if (main) void runControlCli().catch(reportFailure)
-
-function reportFailure(error: Error) {
-  const detail = controlFaultData(error)
-  const code = detail?.code ?? "invalid-request"
-  const outcome = detail?.outcome ?? "not-dispatched"
-  const message =
-    error instanceof z.ZodError
-      ? controlInputMessage(
-          error,
-          "CLI arguments",
-          "See mako-control --help for command examples."
-        )
-      : error.message
-  process.stderr.write(
-    JSON.stringify({
-      code,
-      outcome,
-      recovery: controlRecovery({ code, outcome }),
-      message,
-    }) + "\n"
-  )
-  process.exitCode =
-    code === "cancelled"
-      ? 130
-      : outcome === "unknown"
-        ? 4
-        : outcome === "rejected" || code === "assertion-failed"
-          ? 5
-          : /session|unavailable|target|connect|observation|stale-/.test(code)
-            ? 3
-            : 2
-}
+if (isMainModule(import.meta.url))
+  void runControlCli().catch((error) => {
+    const detail = controlFaultData(error)
+    const code = detail?.code ?? "invalid-request"
+    const outcome = detail?.outcome ?? "not-dispatched"
+    const message =
+      error instanceof z.ZodError
+        ? controlInputMessage(
+            error,
+            "CLI arguments",
+            "See mako-control --help for command examples."
+          )
+        : error instanceof Error
+          ? error.message
+          : "Command failed"
+    process.stderr.write(
+      JSON.stringify({
+        code,
+        outcome,
+        recovery: controlRecovery({ code, outcome }),
+        message,
+      }) + "\n"
+    )
+    process.exitCode =
+      code === "cancelled"
+        ? 130
+        : outcome === "unknown"
+          ? 4
+          : outcome === "rejected" || code === "assertion-failed"
+            ? 5
+            : /session|unavailable|target|connect|observation|stale-/.test(code)
+              ? 3
+              : 2
+  })

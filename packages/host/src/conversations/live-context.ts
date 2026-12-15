@@ -2,9 +2,8 @@ import { dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { buildTranscript, ChildSidecars, toolIdsOf, transcriptNote, transcriptTurns, translatorBuilds, withTranscriptNote, writeTranscript } from "@mako/sessions"
 import type { BundledChildren, ChildParent, ChildSource, Thread, ThreadRef } from "@mako/sessions"
-import type { TranscriptSource } from "@mako/sessions/transcript-builder"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
-import type { ContextManifest, ConversationControl } from "../contracts/conversation-control.js"
+import type { ContextManifest } from "../contracts/conversation-control.js"
 import type { Entry } from "@mako/sessions/entries"
 
 /** Use the captured live history, never a native file that may trail the stream. */
@@ -78,7 +77,7 @@ async function withCurrentBase(snapshot: LiveSnapshot, bundles: ContextBundles):
   const native = bundles.native
   if (!base || !native || base.translator === bundles.translator(base.ref.harness)) return snapshot
   const fresh = await native.open(base.ref.path).catch(() => null)
-  if (!fresh || fresh.ref.nativeId !== base.ref.nativeId || fresh.ref.harness !== base.ref.harness || fresh.ref.identity !== base.ref.identity) return snapshot
+  if (!fresh || fresh.ref.nativeId !== base.ref.nativeId || fresh.ref.harness !== base.ref.harness) return snapshot
   const byId = new Map<string, Entry | null>()
   for (const entry of fresh.entries) if (entry.id) byId.set(entry.id, byId.has(entry.id) ? null : entry)
   let changed = false
@@ -165,12 +164,13 @@ function writers(snapshot: LiveSnapshot, entries: readonly Entry[], includesBase
   const from = new Set<string>()
   if (includesBase && snapshot.base?.entries.length) from.add(snapshot.base.ref.harness)
   for (const entry of entries) if (entry.type === "user" && entry.provider) from.add(entry.provider)
+  if (!from.size) from.add(snapshot.session.harness)
   return [...from]
 }
 
 /** Harnesses as people read them, for a transcript's header and note. */
 function harnessNames(from: readonly string[], label: (harness: string) => string): string {
-  return from.map(label).join(", ") || "harness unknown"
+  return from.map(label).join(", ")
 }
 
 /**
@@ -188,12 +188,14 @@ export async function prepareLiveContext(
   const carried = await carriedChildren(snapshot, thread, input)
   const from = writers(snapshot, entries, includesBase)
   const title = snapshot.session.title ?? thread.ref.title
+  const cwd = snapshot.session.cwd ?? thread.ref.cwd
   const built = await buildTranscript({
     entries,
     harness: harnessNames(from, input.bundles.label),
     label: input.bundles.label,
     firstTurn: transcriptTurns(earlier) + 1,
     ...title !== undefined && { title },
+    ...cwd !== undefined && { cwd },
     ...carried && { children: carried.children },
   })
   const file = await writeTranscript(root, built)
@@ -220,20 +222,8 @@ export async function prepareLiveContext(
   }
 }
 
-/**
- * A merge from a fork carries that fork's history. A queued switch uses its
- * own operation ID for both fields and keeps this conversation. After a
- * journal reload, identical files cannot prove which fork supplied a copy.
- */
-export function contextConversation(id: string, manifest: ContextManifest, merges: ConversationControl["merges"]): string | undefined {
-  const merge = merges.find((entry) => entry.manifest === manifest)
-  if (merge) return merge.id === merge.sourceId ? id : merge.sourceId
-  if (merges.some((entry) => entry.id !== entry.sourceId && entry.manifest.digest === manifest.digest)) return undefined
-  return id
-}
-
 /** The request as the destination's first turn sends it: the transcript's note, then what the person asked. */
-export function contextPrompt(manifest: ContextManifest, text: string, label: (harness: string) => string = (harness) => harness, source?: TranscriptSource): string {
-  const note = transcriptNote(manifest.file, { turns: manifest.turns ?? 0, losses: manifest.losses }, harnessNames(manifest.from ?? [], label), source)
+export function contextPrompt(manifest: ContextManifest, text: string, label: (harness: string) => string = (harness) => harness): string {
+  const note = transcriptNote(manifest.file, { turns: manifest.turns ?? 0, losses: manifest.losses }, harnessNames(manifest.from ?? [], label) || "another harness")
   return withTranscriptNote(note, text)
 }

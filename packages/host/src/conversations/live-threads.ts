@@ -54,14 +54,14 @@ export class LiveThreads {
   }
 
   /** Register a journal when it is created or its bindings name something new. */
-  register(snapshot: LiveSnapshot, actor: Actor | undefined, creator?: string): void {
+  register(snapshot: LiveSnapshot, actor: Actor | undefined): void {
     const threads = this.dependencies.threads
     if (!threads?.writable) return
     const facts = snapshotFacts(snapshot)
     const key = registrationKey(facts)
     if (this.registered.get(facts.conversationId) === key) return
     try {
-      const placed = threads.registerJournal(facts, actor ?? { kind: "service", name: "catalog" }, creator)
+      const placed = threads.registerJournal(facts, actor ?? { kind: "service", name: "catalog" })
       const first = !this.registered.has(facts.conversationId)
       this.registered.set(facts.conversationId, key)
       if (first && facts.session) this.announceGroup(placed.thread)

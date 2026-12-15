@@ -1,14 +1,4 @@
 import { z } from "zod"
-import { SessionIdSchema } from "./thread-identity.js"
-
-/** Where this attempt passed the host's send gate. No authority over the device or any file. */
-export const DispatchOriginSchema = z.lazy(() => z.object({
-  session: SessionIdSchema,
-  kind: z.enum(["device", "cloud", "slot"]),
-  system: z.enum(["macOS", "Windows", "Linux", "other"]),
-  deviceRef: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-}))
-export type DispatchOrigin = z.infer<typeof DispatchOriginSchema>
 
 /** Delivery evidence is independent of whether the native execution succeeded. */
 export const PromptDeliveryEvidenceSchema = z.lazy(() => z.discriminatedUnion("kind", [
@@ -48,7 +38,6 @@ export const PromptDeliverySchema = z.lazy(() => z.object({
    * it never reached the harness. Absent in older journals, where `prepared` proves nothing.
    */
   gated: z.literal(true).optional(),
-  origin: DispatchOriginSchema.optional().catch(undefined),
   evidence: PromptDeliveryEvidenceSchema,
 }))
 export type PromptDelivery = z.infer<typeof PromptDeliverySchema>

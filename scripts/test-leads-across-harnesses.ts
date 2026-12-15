@@ -26,11 +26,7 @@ try {
   assert.equal(world.agents.isMadeApex(threadId), false)
   assert.equal(world.agents.leadsFins(thread.conversation), false)
   assert.equal(world.agents.toolRole(thread.conversation), "thread")
-  const computer = { computerUrl: "http://127.0.0.1:1/computer", token: "t" }
-  const computerOnly = launchRouting({ agents: () => world.agents }, thread.conversation, computer)
-  assert.equal(computerOnly, undefined, "a computer grant alone offers no agents_start to replace native agents")
-  assert.deepEqual(codexRoutingConfig(thread.conversation, computerOnly), {})
-  const routing = launchRouting({ agents: () => world.agents }, thread.conversation, { ...computer, makoUrl: "http://127.0.0.1:1/mako" })
+  const routing = launchRouting({ agents: () => world.agents }, thread.conversation, { computerUrl: "http://127.0.0.1:1/mcp", token: "t" })
   assert.equal(routing?.().role, "thread")
   assert.equal(spawnsRemoved(layerOf({ nativeRouting: routing }), "claude", "a switch", thread.conversation), true, "an ordinary Thread's own subagent tools are refused")
   assert.deepEqual(codexRoutingConfig(thread.conversation, routing), { "agents.enabled": false, "features.multi_agent_v2": false })

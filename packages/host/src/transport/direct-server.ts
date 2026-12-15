@@ -29,7 +29,7 @@ import {
   type Reply,
 } from "@mako/protocol"
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
-import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
+import { DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
 import { LINGER_MS } from "@mako/protocol/live-tail"
 import { hostLog, hostWarn } from "../base/host-log.js"
 
@@ -47,7 +47,8 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 
 /** At most this many direct connections at once: a person's own devices, a few windows each. */
 export const DIRECT_CONNECTIONS_MOST = 64
-export { DIRECT_FRAME_BYTES }
+/** The most one client frame carries: an operation's input, a message with its words. */
+export const DIRECT_FRAME_BYTES = 4 * 1024 * 1024
 /** A socket whose buffered sends pass this is a client too slow to follow; it's closed, and follows again. */
 const BUFFERED_MOST = 8 * 1024 * 1024
 

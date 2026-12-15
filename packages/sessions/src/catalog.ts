@@ -453,7 +453,6 @@ export class SessionCatalog {
   private readonly coldPulls = new Map<string, Promise<boolean>>()
   /** The device's sync scope, most wanted first: what both its copies and its originals go up in (`scopeSync`). */
   private syncScope: SyncScope | null = null
-  private inventoryKeys?: Set<string>
   /** The scope's Sessions by `<harness>\n<native id>`, which a capture names. */
   private syncKeys: ReadonlySet<string> = new Set()
   /** Sessions whose last capture failed every retry, by `<harness>\n<native id>`, until one is taken. */
@@ -1991,7 +1990,6 @@ export class SessionCatalog {
     const store = this.recordWriter
     const capture = this.records
     const uploads = this.originals?.uploads
-    if (!this.inInventory(harness, nativeId)) return kept("This Session has no confirmed backup owner here.")
     if (!store || !capture || this.readOnly || this.stopped) return kept("Mako keeps no records here.")
     // Without their index (`RecordStore.indexCaptures`, a backfill pass's), finding a session's captures reads every
     // capture of every session: 1.4 million on one Mac, 40 ms or more a session asked. The next pass asks again.
@@ -2016,7 +2014,6 @@ export class SessionCatalog {
     const [verdict] = await uploads.verify([{ harness, nativeId }])
     if (verdict?.state !== "held") return kept(`The account doesn't hold it whole${verdict?.why ? ` (${verdict.why})` : ""}.`, head.bytes)
     if (refs.some((ref) => capture.busy(ref.path)) || (first ? await capture.stamp(first, twins) : null) !== stamp) return kept("It changed while the account was asked.", head.bytes)
-    if (uploads !== this.originals?.uploads || !this.inInventory(harness, nativeId)) return kept("The backup owner changed.")
     if (!(await store.evictCold({ harness, nativeId, capture: head.capture, fingerprint: stamp, at: Date.now() }))) return kept("It changed while the account was asked.", head.bytes)
     // What was drawn or read back from its records goes too: both come again, from the account or from its records.
     await this.readingCopies?.drop(harness, nativeId).catch((error: Error) => console.warn("Session records: a cold session's reading copy couldn't go", harness, nativeId, error.message))
@@ -2068,7 +2065,6 @@ export class SessionCatalog {
     const link = this.originals?.link
     if (!store || !link || this.stopped || this.readOnly) return false
     const { harness, nativeId } = mark
-    if (!this.inInventory(harness, nativeId)) return false
     const started = performance.now()
     try {
       const sync = new RecordSync(store, recordsOverHttp({ id: link.current.id, base: link.current.base, authorization: () => link.authorization(), renew: () => link.renew() }), { describesStore: (each, key) => this.describesStore(each, key) })
@@ -2102,14 +2098,9 @@ export class SessionCatalog {
     return uploads.verify(sessions)
   }
 
-  private inInventory(harness: string, nativeId: string): boolean {
-    return !this.inventoryKeys || (this.originals?.uploads.remote === this.syncScope?.inventory?.originals && this.inventoryKeys.has(`${harness}\n${nativeId}`))
-  }
-
   /** Which Sessions this device keeps in the account, the most wanted first: its copies and its originals alike. */
   scopeSync(scope: SyncScope): void {
     this.syncScope = scope
-    this.inventoryKeys = scope.inventory && new Set(scope.inventory.keys)
     this.syncKeys = new Set(scope.sessions.map((session) => `${session.harness}\n${session.nativeId}`))
     this.copies()?.scope(scope)
     this.originals?.uploads.scope(scope)

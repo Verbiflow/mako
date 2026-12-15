@@ -3,7 +3,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { Tool } from "@modelcontextprotocol/sdk/types.js"
 import type { AgentToolRole } from "@mako/host/contracts/agent-tools"
-import { SimulatorTools } from "@mako/host/control/simulators/mcp"
 import { registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { registerThreadHistoryTools } from "@mako/host/conversations/thread-history"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
@@ -16,10 +15,8 @@ import { registerEnvironmentTools } from "@mako/host/workspaces/environment-tool
 import { registerVariableTools } from "@mako/host/workspaces/project-variables"
 import { registerWorkspaceTools } from "@mako/host/workspaces/tools"
 
-interface ListingOptions { fullAccess?: boolean; inRun?: boolean; simulators?: boolean; beforeTurn?: boolean }
-
 /** Every registrar the host hands the `mako` server, each over a stub that throws if a tool is called, for a Thread of `role`. */
-export function makoRegistrars(role: AgentToolRole | undefined, options: ListingOptions = {}): MakoTools[] {
+export function makoRegistrars(role: AgentToolRole, options: { fullAccess?: boolean } = {}): MakoTools[] {
   const never = (): never => { throw new Error("A listing calls no tool") }
   // SAFETY: a listing only registers tools; nothing reads a service until a tool is called, and this stub throws if one is.
   const stub: never = new Proxy(never, { get: (_target, key) => (key === "then" ? undefined : stub), apply: never }) as never
@@ -33,27 +30,22 @@ export function makoRegistrars(role: AgentToolRole | undefined, options: Listing
     (server, conversationId) => registerShowTool(server, stub, conversationId),
     (server, conversationId) => registerVariableTools(server, stub, conversationId),
     (server) => registerAgentTools(server, stub, role),
-    (server) => registerThreadTools(server, stub, role, options.inRun),
-    // Before a turn the simulator registrar lists its tools and defers the consent check to the call.
-    ...(options.simulators ? [(server) => new SimulatorTools(never, true).register(server, stub)] satisfies MakoTools[] : []),
+    (server) => registerThreadTools(server, stub, role),
   ]
 }
 
 /**
  * What an agent's `mako` server lists, built in memory as the host builds it (`startConversationMcp`'s in-process
  * server, every registrar the host hands it): tools/list and the server instructions, for a Thread of each role. The
- * registrars' services are never called by a listing, so each is a stub that answers nothing (`makoRegistrars`).
- * By default this is a regular Thread below full access, outside an automation and without simulators.
+ * registrars' services are never called by a listing, so each is a stub that answers nothing (`makoRegistrars`). Simulator tools are left
+ * out: they're offered only on a Mac whose iOS simulators are set up. `fullAccess`: the Thread runs on full access, which
+ * some descriptions say; below it otherwise.
  */
-export async function makoToolList(role: AgentToolRole | undefined, options: ListingOptions = {}): Promise<{ instructions: string; tools: Tool[] }> {
+export async function makoToolList(role: AgentToolRole, options: { fullAccess?: boolean } = {}): Promise<{ instructions: string; tools: Tool[] }> {
   const registrars = makoRegistrars(role, options)
-  const servers = await startConversationMcp({
-    authorizeAgent() {
-      if (options.beforeTurn) throw new Error("No turn is active yet")
-    },
-  }, async () => null, registrars)
+  const servers = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, registrars)
   try {
-    const grant = servers.mint("binding", "conversation")
+    const grant = servers.mint("binding", role)
     const server: McpServer | undefined = await grant.makoServer?.()
     if (!server) throw new Error("No in-process mako server")
     const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()

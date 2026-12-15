@@ -369,22 +369,3 @@ test("a gateway that answers busy past a call's own retries hands its Retry-Afte
   assert.equal((await refusal("86400")).retryAfterMs, 60 * 60_000)
   assert.equal((await refusal("")).retryAfterMs, undefined)
 })
-
-test("a replacement account cannot inherit the old upload scope or backfill unowned captures", async () => {
-  const at = await scratch(["first", "offline", "second"])
-  try {
-    const remote = new Remote("second/originals")
-    const uploads = new ScopedUploads(at.store, remote, () => {}, { history: FAST })
-    const inventory = name => ({ copies: name + "/copies", originals: name + "/originals", history: "on", keys: ["synthetic\n" + name] })
-    uploads.scope({ sessions: [window("first")], paused: false, inventory: inventory("first") })
-    await uploads.settled()
-    assert.deepEqual(remote.order(), [])
-    uploads.scope({ sessions: [], paused: false, inventory: inventory("second") })
-    await uploads.settled()
-    assert.deepEqual(remote.order(), ["second"])
-    assert.equal(uploads.status().history.sessions, 1)
-    uploads.stop()
-  } finally {
-    await at.close()
-  }
-})

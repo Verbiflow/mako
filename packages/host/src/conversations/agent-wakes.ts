@@ -5,7 +5,6 @@ import { appendFinReports, FIN_REPORTS_MAX, type FinReportCard } from "../contra
 import { FROM_AGENTS } from "../contracts/children.js"
 import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, scopeDriftLine, WAKE_COALESCE_MS } from "../contracts/children.js"
 import { SessionIdSchema, type Actor } from "../contracts/thread-identity.js"
-import { reportedArtifacts } from "./report-artifacts.js"
 import { namedUuid } from "./cloud-moves.js"
 import { digestLine } from "@mako/protocol/run-events"
 
@@ -544,7 +543,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
       const text = summary.length > RESULT_CHARS ? `${summary.slice(0, RESULT_CHARS)}… (agents_read gives the rest)` : summary
       lines.push(`  • ${label} ${reportWord(report)}:`, ...text.split("\n").map((line) => `    ${line}`))
       cards.push(card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed.")))
-      artifactLines(lines, report)
+      for (const artifact of report.artifacts ?? []) lines.push(`    ${artifact.kind}: ${artifact.ref}${artifact.label ? ` (${artifact.label})` : ""}`)
       auditLines(lines, report)
       if (decision && report.question) lines.push(`    ${decisionWords({ question: report.question, on: decision, ask: reportAsk(report) })}`)
     }
@@ -577,7 +576,6 @@ export function digest(notices: readonly Notice[], counts: string): string {
       // What it said beside the question: why it asks, as a cut turn's what cut it and what it had in flight.
       const said = report.summary.replace(/\s+/g, " ").trim()
       if (report.question && said && said !== report.question.trim()) lines.push(`    ${said.length > DECISION_CHARS ? `${said.slice(0, DECISION_CHARS - 1)}…` : said}`)
-      if (report.artifacts?.some(item => item.sha256)) artifactLines(lines, report)
       if (report.options?.length)
         lines.push(`    options: ${report.options.map((option, index) => `${option.label}${index === report.recommended ? " (recommended)" : ""}`).join(" · ")}`)
     }
@@ -592,7 +590,6 @@ export function digest(notices: readonly Notice[], counts: string): string {
         const asked = report.question ?? reportPhase(report) ?? "it waits on the person."
         lines.push(`  • ${label}: ${asked}`)
         cards.push(card(notice, asked))
-        if (report.artifacts?.some(item => item.sha256)) artifactLines(lines, report)
         continue
       }
       // An escalated decision is still the Apex's to answer; one the Fin left to the person, or its spawn hears only as a result, is theirs.
@@ -633,7 +630,6 @@ export function digest(notices: readonly Notice[], counts: string): string {
       const text = said.length > RESULT_CHARS ? `${said.slice(0, RESULT_CHARS)}… (agents_read gives the rest)` : said
       lines.push(`  • ${label} → ${handoff.to}${handoff.text ? " (a message it couldn't send)" : ""}:`, ...text.split("\n").map((line) => `    ${line}`))
       cards.push(card(notice, opening(report.summary)))
-      if (report.artifacts?.some(item => item.sha256)) artifactLines(lines, report)
     }
     lines.push(`  agents_send to each passes it on.`)
   }
@@ -733,7 +729,7 @@ function opening(summary: string): string {
 }
 
 function artifactLines(lines: string[], report: Report): void {
-  for (const line of reportedArtifacts(report.artifacts ?? [])) lines.push(`    ${line}`)
+  for (const artifact of report.artifacts ?? []) lines.push(`    ${artifact.kind}: ${artifact.ref}${artifact.label ? ` (${artifact.label})` : ""}`)
 }
 
 function auditLines(lines: string[], report: Report): void {

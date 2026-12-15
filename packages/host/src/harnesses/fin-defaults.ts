@@ -13,7 +13,7 @@ import type { PreferenceOffers } from "./preferences.js"
 /** The preferences that follow the person's account (`PreferenceStore`), as the Fin settings read and change them. */
 export interface FinPreferences {
   value<Name extends PreferenceName>(name: Name): PreferenceValue<Name> | undefined
-  readonly owner: string
+  has(name: PreferenceName): boolean
   /** When the edit in effect was made; 0 or undefined when that isn't known. */
   editedAt?(name: PreferenceName): number | undefined
   /** The person's own edit, made now. */
@@ -96,7 +96,6 @@ export class FinDefaultsStore {
   readonly #preferences: FinPreferences | undefined
   #stored: Stored = { chosen: {}, used: {}, policy: { rules: [] }, other: {}, policyOther: {} }
   #readAt = -1
-  #lastSynced: { owner: string; values: string } | undefined
 
   /**
    * With `preferences`, the person's Fin settings follow their account: they're read from it and every change goes to
@@ -130,7 +129,7 @@ export class FinDefaultsStore {
    */
   offerFromFile(): void {
     const preferences = this.#preferences
-    if (!preferences || this.#read().mirrored !== undefined) return
+    if (!preferences) return
     const file = this.#fileSynced()
     const offers: PreferenceOffers = {
       "fins.chosen": Object.keys(file.chosen).length ? file.chosen : undefined,
@@ -150,15 +149,13 @@ export class FinDefaultsStore {
    * its edit, made when the file changed, and it goes to the account rather than being written over. A file no mirror
    * wrote yet was offered once (`offerFromFile`), not edited.
    */
-  mirror(changed?: () => void): void {
+  mirror(): void {
     const preferences = this.#preferences
     if (!preferences) return
     const stored = this.#read()
     const file = this.#fileSynced()
     const said = JSON.stringify(file)
-    const owner = preferences.owner
-    const own = stored.other.preferencesOwner === owner
-    if (own && stored.mirrored !== undefined && said !== stored.mirrored) {
+    if (stored.mirrored !== undefined && said !== stored.mirrored) {
       const at = this.#modified() ?? Date.now()
       const before = parseSynced(stored.mirrored)
       if (before) {
@@ -175,33 +172,29 @@ export class FinDefaultsStore {
     }
     const want = this.#synced()
     const wanted = JSON.stringify(want)
-    // Another profile may already have updated the mirror before this host heard the change.
-    // A switch also retires pending window edits when both owners have the same choices.
-    if (!this.#lastSynced || owner !== this.#lastSynced.owner || wanted !== this.#lastSynced.values) {
-      this.#lastSynced = { owner, values: wanted }
-      changed?.()
-    }
-    if (own && wanted === said && stored.mirrored === wanted) return
-    const next: Stored = { ...stored, other: { ...stored.other, preferencesOwner: owner } }
+    if (wanted === said && stored.mirrored === wanted) return
+    const next: Stored = { ...stored }
     delete next.ceiling
     delete next.onRunOut
     delete next.moveOnLimit
     this.#write({ ...next, chosen: want.chosen, policy: withoutEmpty({ ...want.rules, ...roleTexts(want) }), ...withOwnSynced(want), mirrored: wanted })
   }
 
-  /** Once preferences are in use the mirror may belong to another profile, even for a key this account lacks. */
+  /** The synced settings in effect: the account's where it holds them, else what this file keeps. */
   #synced(): Synced {
+    const file = this.#fileSynced()
     const preferences = this.#preferences
-    if (!preferences) return this.#fileSynced()
-    const ceiling = preferences.value("fins.ceiling")
-    const onRunOut = preferences.value("limits.onRunOut")
+    if (!preferences) return file
+    const pick = <Name extends PreferenceName>(name: Name, kept: PreferenceValue<Name> | undefined): PreferenceValue<Name> | undefined => (preferences.has(name) ? preferences.value(name) : kept)
+    const ceiling = pick("fins.ceiling", file.ceiling)
+    const onRunOut = pick("limits.onRunOut", file.onRunOut)
     return {
-      chosen: preferences.value("fins.chosen") ?? {},
-      rules: preferences.value("fins.rules") ?? { rules: [] },
-      ...roleTexts(Object.fromEntries(ROLE_RULES.map((role) => [role, preferences.value(ROLE_PREFERENCE[role])]))),
+      chosen: pick("fins.chosen", file.chosen) ?? {},
+      rules: pick("fins.rules", file.rules) ?? { rules: [] },
+      ...roleTexts(Object.fromEntries(ROLE_RULES.map((role) => [role, pick(ROLE_PREFERENCE[role], file[role])]))),
       ...(ceiling !== undefined && ceiling !== FIN_CEILING && { ceiling }),
       ...(onRunOut && { onRunOut }),
-      ...(preferences.value("fins.moveOnLimit") === false && { moveOnLimit: false as const }),
+      ...(pick("fins.moveOnLimit", file.moveOnLimit) === false && { moveOnLimit: false as const }),
     }
   }
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { FIN_SUBAGENT, MAKO_SERVER_INSTRUCTIONS, POLICY, primerBlocks, primerText, ROUTES_LEAD, type PrimerThread } from "@mako/host/contracts/primer"
+import { FIN_SUBAGENT, POLICY, primerBlocks, primerText, ROUTES_LEAD, type PrimerThread } from "@mako/host/contracts/primer"
 import { CLAUDE_FIN_DEFINITION, CLAUDE_START_TOOL } from "@mako/host/harnesses/claude/routing"
 import { launchInstructions } from "@mako/host/harnesses/live-driver"
 import { SHOW_MEDIA_LINE } from "@mako/sessions/turn-media"
@@ -21,14 +21,6 @@ for (const rule of ["never a reason to refuse the person", "when they name anoth
 for (const word of [/\bforbid/i, /\bprohibit/i, /\bnot allowed\b/i, /gh pr merge is refused/])
   assert.equal(word.test(primerText(thread)), false, String(word))
 assert.match(policy.text, /Link files with ordinary Markdown links to their absolute path, optionally followed by :line, so the person can open them\./)
-
-// A Fin shares the primer but has no appearance tools. Plain Git has no standalone Mako commit or push.
-assert.match(routes.text, /Look up deferred tools by name/)
-assert.match(routes.text, /appearance_set [^.]*when listed/)
-assert.match(policy.text, /Use plain Git for commit, push, diff and log/)
-assert.match(policy.text, /worktree_bring .*worktree_update/)
-assert.doesNotMatch(MAKO_SERVER_INSTRUCTIONS, /plain Git|Each acts on this Thread only/)
-assert.match(MAKO_SERVER_INSTRUCTIONS, /other Threads, the project or the account/)
 
 // An Apex reads agents_send and agents_answer in the server's instructions (`ORCHESTRATION_INSTRUCTIONS`), not twice.
 const apex = primerText({ ...thread, role: "lead" })

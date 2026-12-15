@@ -66,7 +66,7 @@ export function createControlMcpServer(
     "js_reset",
     {
       description:
-        "Clear idle JS bindings and shared CLI state. Apps, tabs, leases and recordings survive. The next js call includes the guide. For lost docs alone use await control.rewriteDocumentation().",
+        "Clear persistent JavaScript bindings and shared CLI program state. Does not close apps, browser tabs, leases or recordings. Wait for any running call to finish first. The next js call returns documentation again. Use control.rewriteDocumentation() when only documentation was lost.",
       inputSchema: z.object({}).strict(),
       annotations: {
         readOnlyHint: false,

@@ -64,12 +64,18 @@ function paint(): void {
   if (css === painted) return
   painted = css
   const sheet = document.getElementById(SHEET_ID)
+  // The page's head may already wear it (`index.html` puts the last look on before the first paint).
   if (sheet?.textContent === css) return
   const written = sheet ?? document.head.appendChild(Object.assign(document.createElement("style"), { id: SHEET_ID }))
   withoutTransitions(() => {
     written.textContent = css
   })
   themePainted()
+}
+
+/** The stylesheet's text in effect, for the look kept to paint before a window's first frame. */
+export function paintedCss(): string {
+  return painted
 }
 
 /**

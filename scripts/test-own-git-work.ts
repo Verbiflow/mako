@@ -90,7 +90,6 @@ assert.match(describe("below", "pull_request_merge"), /^Call only when the user 
 assert.match(describe("full", "pull_request_merge"), /next step of the work/, "on full access a Thread merges as the next step of its work")
 assert.match(describe("below", "worktree_bring"), /stayed: true/, "worktree_bring says it brings what a move left")
 assert.match(describe("below", "worktree_bring"), /putBack/)
-assert.match(describe("below", "worktree_bring"), /one per call/i, "stayed and entries cannot be combined")
 assert.match(describe("below", "worktree_move"), /It goes without asking, as your own work, except on a read-only access, where it's refused\./)
 
 // 3. No agent-facing words leave the agent's own Git work to the person.

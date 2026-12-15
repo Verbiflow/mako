@@ -204,45 +204,9 @@ type Connection = {
   heartbeat: ReturnType<typeof setInterval> | undefined
   /** Looks every `quietCheckMs` for a connection gone quiet, and probes it (`quietProbeMs`). */
   quiet: ReturnType<typeof setInterval> | undefined
-  /** Every follower on this socket waits for the same sign of life. */
-  check?: { deadline: number; timer: ReturnType<typeof setTimeout> }
-  stopping: boolean
+  /** The quiet probe under way: one at a time. */
+  probing: ReturnType<typeof setTimeout> | undefined
   renewal: Renewal | undefined
-}
-
-function clearCheck(connection: Connection): void {
-  if (!connection.check) return
-  clearTimeout(connection.check.timer)
-  connection.check = undefined
-}
-
-function stopChecks(connection: Connection): void {
-  connection.stopping = true
-  clearCheck(connection)
-  clearInterval(connection.heartbeat)
-  clearInterval(connection.quiet)
-  connection.renewal?.stop()
-}
-
-/** A shorter wait tightens the deadline without sending another ping or moving a previous deadline later. */
-function checkConnection(connection: Connection, answerMs: number): void {
-  if (connection.stopping) return
-  const deadline = Date.now() + answerMs
-  const pending = connection.check
-  if (pending && pending.deadline <= deadline) return
-  const timer = setTimeout(connection.drop, answerMs)
-  timer.unref?.()
-  if (pending) {
-    clearTimeout(pending.timer)
-    pending.deadline = deadline
-    pending.timer = timer
-    return
-  }
-  const check = { deadline, timer }
-  connection.check = check
-  void connection.socket.then((socket) => {
-    if (connection.check === check && socket.readyState === OPEN) socket.send(PING)
-  }, () => undefined)
 }
 
 export type ClientSessionOverSockets = ClientSession & SshClient & {
@@ -326,14 +290,17 @@ export function clientSessionOverSockets(
       sshes: new Map(),
       heartbeat: undefined,
       quiet: undefined,
-      stopping: false,
+      probing: undefined,
       renewal: undefined,
     }
     connections.set(key, connection)
     const lost = () => {
       if (connections.get(key) !== connection) return
       connections.delete(key)
-      stopChecks(connection)
+      clearInterval(connection.heartbeat)
+      clearInterval(connection.quiet)
+      clearTimeout(connection.probing)
+      connection.renewal?.stop()
       for (const [id, waiting] of connection.calls) {
         const reply: Reply = {
           v: PROTOCOL_VERSION,
@@ -369,7 +336,6 @@ export function clientSessionOverSockets(
         socket.addEventListener("error", lost)
         socket.addEventListener("message", (event) => {
           connection.heard = Date.now()
-          clearCheck(connection)
           const text = TextMessageSchema.safeParse(event.data)
           if (!text.success) {
             const bytes = BinaryMessageSchema.safeParse(event.data)
@@ -426,8 +392,6 @@ export function clientSessionOverSockets(
             options.onClosing?.(endpoint, frame.problem)
           }
         })
-        // Closing while the socket opened already stopped its timers.
-        if (connection.stopping) return
         if (options.credential)
           connection.renewal = renewal(options.credential, (token) => {
             if (socket.readyState === OPEN)
@@ -437,13 +401,18 @@ export function clientSessionOverSockets(
           connection.heartbeat = setInterval(() => {
             // Timers stop while the machine sleeps and the wall clock doesn't: the first beat after a wake finds it.
             if (silentMs !== undefined && Date.now() - connection.heard > silentMs) return connection.drop()
-            if (!connection.check && socket.readyState === OPEN) socket.send(PING)
+            if (socket.readyState === OPEN) socket.send(PING)
           }, heartbeatMs)
         // `silentMs` is the backstop; a connection quiet past a heartbeat is asked at once whether it's alive.
         if (quietMs !== undefined)
           connection.quiet = setInterval(() => {
-            if (Date.now() - connection.heard > quietMs && socket.readyState === OPEN)
-              checkConnection(connection, quietProbeMs)
+            if (connection.probing || Date.now() - connection.heard <= quietMs || socket.readyState !== OPEN) return
+            const asked = Date.now()
+            socket.send(PING)
+            connection.probing = setTimeout(() => {
+              connection.probing = undefined
+              if (connection.heard < asked) connection.drop()
+            }, quietProbeMs)
           }, quietCheckMs)
       },
       () => lost()
@@ -609,25 +578,32 @@ export function clientSessionOverSockets(
     },
     close() {
       for (const connection of connections.values()) {
-        if (connection.stopping) continue
-        stopChecks(connection)
+        clearInterval(connection.heartbeat)
+        clearInterval(connection.quiet)
+        clearTimeout(connection.probing)
+        connection.renewal?.stop()
         void connection.socket.then((socket) => socket.close(1000, "done"), () => undefined)
       }
     },
     probe(stream, answerMs = 1_500) {
       const connection = connections.get(endpointKey(endpointOfStream(stream)))
-      if (connection) checkConnection(connection, answerMs)
+      if (!connection) return
+      const asked = Date.now()
+      void connection.socket.then((socket) => socket.readyState === OPEN && socket.send(PING), () => undefined)
+      const probe = setTimeout(() => connection.heard < asked && connection.drop(), answerMs)
+      probe.unref?.()
     },
     wake() {
       const asked = Date.now()
       const quietMs = (heartbeatMs ?? 25_000) + 5_000
       for (const connection of connections.values()) {
-        if (connection.stopping) continue
         if (asked - connection.heard > quietMs) {
           connection.drop()
           continue
         }
-        checkConnection(connection, options.wakeProbeMs ?? 3_000)
+        void connection.socket.then((socket) => socket.readyState === OPEN && socket.send(PING), () => undefined)
+        const probe = setTimeout(() => connection.heard < asked && connection.drop(), options.wakeProbeMs ?? 3_000)
+        probe.unref?.()
       }
     },
   }

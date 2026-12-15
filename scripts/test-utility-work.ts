@@ -175,9 +175,6 @@ try {
   assert.deepEqual(await store.harnessOrder(), ["claude"], "and doesn't hide the order beside it")
   await store.saveHarnessOrder(["codex"])
   assert.deepEqual(JSON.parse(await readFile(join(root, "utility-work.json"), "utf8")), { ...newer, order: ["codex"] }, "this build changes the order and nothing else")
-  await store.mirrorHarnessOrder(["codex"], "first")
-  await store.saveHarnessOrder(["claude"])
-  assert.deepEqual(await store.harnessOrderMirror(), { order: ["claude"], mirrored: '["codex"]', owner: "first" }, "an older writer keeps the mirror's owner")
 } finally {
   await rm(root, { recursive: true, force: true })
 }

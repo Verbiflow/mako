@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { z } from "zod"
-import { basename, extname, join, normalize } from "node:path"
+import { basename, join } from "node:path"
 import type { Entry } from "@mako/sessions/entries"
 import type { AttachmentContent } from "@mako/sessions/content"
 import { mediaKind, turnMedia, type MediaCandidate } from "@mako/sessions/turn-media"
@@ -15,8 +15,6 @@ import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { MediaCheck } from "../contracts/turn-media.js"
 import { folderFiles, measure, previewOf, turnWrites, type Measured } from "./artifact-files.js"
 import { recordCheck } from "./conversation-media.js"
-import { evidenceStat, localEvidencePath, snapshot } from "./evidence-file.js"
-import { onMac, onWindows } from "../base/platform.js"
 import { fileType } from "./file-type.js"
 import type { TurnMedia } from "./turn-media.js"
 
@@ -62,7 +60,7 @@ export type ArtifactFile = { sha256: string; bytes: number; mime: string; path: 
 export type EndedTurn = { thread: string; conversation: string; turn: string; harness: string; entries: readonly Entry[]; startedAt: number; cwd?: string }
 
 /** A file or folder a Fin's report names (`Report.artifacts`), when its `ref` is a path. */
-export type ReportedFile = { path: string; sha256?: string; label?: string; kind: "file" | "screenshot" | "test-run" }
+export type ReportedFile = { path: string; label?: string; kind: "file" | "screenshot" | "test-run" }
 
 export interface RunArtifactSources {
   /** The account, while this host can reach it; undefined signed out, or with no cloud. */
@@ -113,13 +111,7 @@ const EMBEDDED = /!\[([^\]\n]{0,200})\]\((\/[^)\s]+)\)/g
 export type TurnWindow = { after?: string; endedAt: number; fromStart?: boolean; beforeLast?: boolean }
 
 /** A file or folder the turn made, by what named it. */
-type Found = { path: string; label: string; digest?: string; reported?: true }
-
-function evidenceKey(path: string): string {
-  const key = normalize(path)
-  if (onWindows()) return key.toLowerCase()
-  return onMac() ? key.replace(/^\/private(?=\/(?:tmp|var)\/)/, "") : key
-}
+type Found = { path: string; label: string; digest?: string }
 
 /** The most files a host remembers having listed for a tree of Threads (`#claims`), the newest kept. */
 const CLAIMS_KEPT = 5_000
@@ -350,7 +342,7 @@ export class RunArtifacts {
     const found: Found[] = []
     const checks: Array<{ check: MediaCheck; label: string }> = []
     const written = async (name: string, bytes: Buffer, label: string) => {
-      await mkdir(scratch, { recursive: true, mode: 0o700 })
+      await mkdir(scratch, { recursive: true })
       const path = join(scratch, `${found.length}-${basename(name).replace(/[^\w.-]/g, "_").slice(-80) || "file"}`)
       await writeFile(path, bytes)
       found.push({ path, label })
@@ -377,32 +369,22 @@ export class RunArtifacts {
         checks.push({ check, label: alt?.trim() || basename(path) })
       }
     }
-    // An unverified mention of the same path cannot replace a file whose bytes the records identify.
-    const reports = this.#sources.reported(turn.thread, turn.startedAt).filter(({ path }) => localEvidencePath(path))
-    const shows = this.#media.shownBy(turn.conversation, turn.startedAt - 2_000)
-    const pinned = new Set<string>()
-    for (const report of reports) if (report.sha256) pinned.add(evidenceKey(report.path))
-    for (const { check } of checks) if (check.digest) pinned.add(evidenceKey(check.path))
-    for (const { media } of shows) if (media.digest) pinned.add(evidenceKey(media.path))
-    const needed = checks.filter(({ check }) => check.digest || !pinned.has(evidenceKey(check.path)))
     // Confirmed as the transcript confirms them: made by the turn, kept as it left them.
-    const answers = await this.#media.confirm(needed.map((each) => each.check))
+    const answers = await this.#media.confirm(checks.map((each) => each.check))
     answers.forEach((answer, at) => {
-      const { label, check } = needed[at]!
-      if (answer.kind === "kept") {
-        if (answer.media.digest) pinned.add(evidenceKey(check.path))
-        found.push({ path: answer.media.file, label, ...(answer.media.digest && { digest: answer.media.digest }) })
-      } else if (answer.kind === "dropped" && check.evidence !== "named") hostLog("artifacts", "a file the turn named isn't its to keep", { path: check.path, why: answer.reason })
+      const { label, check } = checks[at]!
+      if (answer.kind === "kept") found.push({ path: answer.media.file, label, ...(answer.media.digest && { digest: answer.media.digest }) })
+      else if (answer.kind === "dropped" && check.evidence !== "named") hostLog("artifacts", "a file the turn named isn't its to keep", { path: check.path, why: answer.reason })
     })
     // What the turn showed, as the host's `show` kept it: found whatever the harness wrapped the call in.
     const showed = new Set(found.flatMap((each) => (each.digest ? [each.digest] : [])))
+    const shows = this.#media.shownBy(turn.conversation, turn.startedAt - 2_000)
     for (const { media, caption } of shows) {
       if (media.digest && showed.has(media.digest)) continue
       if (media.digest) showed.add(media.digest)
       found.push({ path: media.file, label: caption?.trim() || basename(media.path), ...(media.digest && { digest: media.digest }) })
     }
-    for (const { path, label, sha256 } of reports)
-      found.push({ path, label: label?.trim() || basename(path), reported: true, ...(sha256 && { digest: sha256 }) })
+    for (const reported of this.#sources.reported(turn.thread, turn.startedAt)) found.push({ path: reported.path, label: reported.label?.trim() || basename(reported.path) })
     // What the turn wrote that its Thread's save won't carry, which would go with its machine.
     const named = new Set(found.map((each) => each.path))
     if (this.#sources.unsaved) {
@@ -455,7 +437,7 @@ export class RunArtifacts {
       })
       if (diff) await written("changes.diff", diffText(diff.text), diff.label)
     }
-    return found.filter((each) => each.digest || !pinned.has(evidenceKey(each.path)))
+    return found
   }
 
   /**
@@ -485,14 +467,8 @@ export class RunArtifacts {
     }
     for (const each of found) {
       const label = each.label.slice(0, 200) || "file"
-      const protect = each.reported || each.digest !== undefined
-      const info = protect ? await evidenceStat(each.path) : await stat(each.path).catch(() => undefined)
+      const info = await stat(each.path).catch(() => undefined)
       if (info?.isDirectory()) {
-        // A pinned file cannot become a folder. Accepting drive paths adds no new folder walks.
-        if (each.digest || (each.reported && onWindows())) {
-          skip(label, "refused")
-          continue
-        }
         const folder = await this.#folder(each.path, label, skip)
         if (!folder || seen.has(folder.entry.sha256) || listedByAnother(folder.entry.sha256)) continue
         seen.add(folder.entry.sha256)
@@ -507,30 +483,19 @@ export class RunArtifacts {
         skip(label, "file-cap", info.size)
         continue
       }
-      const path = protect ? join(scratch, crypto.randomUUID() + extname(each.path)) : each.path
-      let accepted = false
-      try {
-        const reading = protect ? snapshot(each.path, info, path).then(() => measure(path)) : measure(path)
-        const measured = await reading.catch(() => undefined)
-        if (!measured || measured.bytes !== info.size) {
-          skip(label, "unreadable", info.size)
-          continue
-        }
-        if (each.digest && each.digest !== measured.sha256) {
-          skip(label, "refused", info.size)
-          continue
-        }
-        if (seen.has(measured.sha256) || listedByAnother(measured.sha256)) continue
-        seen.add(measured.sha256)
-        if (!fits(label, measured.bytes, 1)) continue
-        const { mime, kind } = await fileType(path)
-        const file = fileOf(path, mime, measured)
-        const preview = await this.#preview(path, mime, scratch)
-        ready.push({ entry: { sha256: measured.sha256, bytes: measured.bytes, mime, kind, label, ...(preview && { preview: preview.entry }) }, files: [file, ...(preview ? [preview.file] : [])] })
-        accepted = true
-      } finally {
-        if (protect && !accepted) await rm(path, { force: true })
+      const measured = await measure(each.path).catch(() => undefined)
+      if (!measured) {
+        skip(label, "unreadable", info.size)
+        continue
       }
+      if (each.digest && each.digest !== measured.sha256) hostLog("artifacts", "a file changed since the turn's records named it; kept as it is now", { path: each.path })
+      if (seen.has(measured.sha256) || listedByAnother(measured.sha256)) continue
+      seen.add(measured.sha256)
+      const { mime, kind } = await fileType(each.path)
+      if (!fits(label, measured.bytes, 1)) continue
+      const file = fileOf(each.path, mime, measured)
+      const preview = await this.#preview(each.path, mime, scratch)
+      ready.push({ entry: { sha256: measured.sha256, bytes: measured.bytes, mime, kind, label, ...(preview && { preview: preview.entry }) }, files: [file, ...(preview ? [preview.file] : [])] })
     }
     return { ready, skipped }
   }

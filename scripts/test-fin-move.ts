@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
-import { transcriptNote, type ThreadRef } from "@mako/sessions"
+import type { ThreadRef } from "@mako/sessions"
 import { readMessage, writeMessage } from "@mako/sessions/context-wire"
 import { threadReferenceId, threadToken, writeReference } from "@mako/sessions/thread-references"
 import type { AgentCaller } from "@mako/host/contracts/agents"
@@ -1201,8 +1201,7 @@ async function callersShareIt(): Promise<void> {
 async function attaching(): Promise<void> {
   const path = join(root, "native-other")
   const row: ThreadRef = { harness: "codex", nativeId: "other-session", path, title: "Fix the login redirect", cwd: root, updatedAt: new Date().toISOString() }
-  const file = "/tmp/t/transcript.md"
-  const artifact = { kind: "file" as const, file, note: transcriptNote(file, { turns: 1 }, "Codex"), title: row.title, harness: row.harness, turns: 1, digest: "d", losses: [] }
+  const artifact = { kind: "file" as const, file: "/tmp/t/transcript.md", note: "Local transcript bundle: /tmp/t/transcript.md", title: "Fix the login redirect", harness: "codex", turns: 1, digest: "d", losses: [] }
   const f = await fixture("claude", { references: { list: () => [row], transcriptArtifact: async () => artifact } })
   await f.world.settle(40, 20_000)
   const raw = threadToken("codex", threadReferenceId(row))
@@ -1216,11 +1215,6 @@ async function attaching(): Promise<void> {
   const person = chip.slice(chip.indexOf("<mako_context"))
   assert.equal(request.text.slice(request.text.indexOf("<mako_context")), person, "the block is byte for byte what a chip writes")
   assert.equal(read.items[0]?.attrs.ref, raw.slice(1))
-  assert.deepEqual(request.grants, [raw.slice(1)])
-  const visible = f.prompts().find((prompt) => prompt.text.includes("Read it"))!.text
-  assert.match(visible, /thread_history.*ref as thread/)
-  assert.match(visible, /Turn origin is unknown/)
-  assert.ok(!visible.includes(file))
   const unknown = await f.world.agents.send(f.apex.caller, { to: "labels", text: "No", clientKey: "bad", context: [{ thread: "not-a-thread" }] })
   assert.ok("refused" in unknown && unknown.refused === "unknown-thread", JSON.stringify(unknown))
   const started = await f.world.agents.start(f.apex.caller, { brief: { objective: "Follow up" }, name: "second", harness: "codex", cwd: f.world.root, clientKey: "second", context: [{ thread: "labels" }] })

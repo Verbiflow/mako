@@ -209,7 +209,6 @@ import { holdOf, keepsLine, nextInLine } from "../contracts/request-hold.js"
 import { foldList, foldShiver } from "./agent-list-fold.js"
 import { FinChanges, type ChangeFacts } from "./fin-changes.js"
 import type { ThreadHistoryTools } from "./thread-history.js"
-import { readWithArtifacts, reportedArtifacts } from "./report-artifacts.js"
 import { AgentWakes, DIGEST_WAITS, firstParagraph, FROM_AGENTS, fromAgent, type Notice, type ParentReady, type ResultNeed } from "./agent-wakes.js"
 import { ThreadViewers } from "./thread-viewers.js"
 import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
@@ -4224,8 +4223,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     // Its outcome: the latest result it reported, without the progress after it or a transcript.
     const outcome = input.view === "outcome" && !selected ? [...reports].reverse().find((report) => report.status !== "progress") : undefined
-    const { text: local, artifacts } = input.view === "transcript" && !away ? { text: await this.transcript(edge) }
-      : input.view === "outcome" && !selected && !outcome ? { text: unconfirmed ? "No result has reached this device." : `No result yet. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.` }
+    const local = input.view === "transcript" && !away ? await this.transcript(edge)
+      : unconfirmed && input.view === "outcome" && !selected && !outcome ? "No result has reached this device."
+      : input.view === "outcome" && !selected && !outcome ? `No result yet. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.`
       : this.reportText(edge, state, selected ?? outcome)
     const text = saved ? [
       evidence ?? "The account could not verify the saved Session.",
@@ -4236,7 +4236,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...reports.slice(-8).map(item => item.id),
       ...(selected ? [] : [reports.length ? local : "No report has reached this device."]),
     ].join("\n") : unconfirmed && !reports.length ? "No report has reached this device." : away ? `${away}\n${local}` : local
-    const bounded = readWithArtifacts(text, unconfirmed && !reports.length ? [] : artifacts ?? [], limit, saved)
+    const truncated = text.length > limit
     const atWork = state.kind === "working" || state.kind === "starting" || state.kind === "queued"
     let next: string | undefined
     if (!unconfirmed && atWork && !asks.length && !actions.items.length && input.report === undefined && input.view !== "pulls") {
@@ -4257,8 +4257,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...((actions.items.length || input.afterAction !== undefined) && { actions }),
       ...(selected?.followUp && { followUp: this.store()!.reportAction(selected.id) }),
       ...(asks.length && { pending: { asks, ...(pending.length > asks.length && { more: pending.length - asks.length, next: asks.at(-1)!.id }) } }),
-      text: bounded.text,
-      ...(bounded.truncated && { truncated: true as const }),
+      text: truncated ? saved ? text.slice(0, limit) : text.slice(text.length - limit) : text,
+      ...(truncated && { truncated: true as const }),
       ...(next && { next }),
       ...(input.view === "transcript" && !unconfirmed && { whole: `That's the last ${READ_ENTRIES} entries of its newest session at most. thread_history with thread: "${edge.child}" reads every turn of every harness it ran on (turns, read, search, payload), and action export writes it to a file.` }),
     }
@@ -9691,25 +9691,23 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
   }
 
-  private reportText(edge: ThreadParent, state: ChildState, selected?: Report) {
+  private reportText(edge: ThreadParent, state: ChildState, selected?: Report): string {
     const latest = selected ?? this.latestOf(edge.child)
-    if (!latest) return { text: `${this.latest.has(edge.child) ? "No current report" : "No report yet"}. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.` }
+    if (!latest) return `${this.latest.has(edge.child) ? "No current report" : "No report yet"}. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.`
     const implicit = latest.status === "progress" ? " (its turn armed a wait)" : " (its turn ended without a report; this is its last reply)"
     const lines = [`${latest.status}${latest.implicit ? implicit : ""}:`, latest.summary]
     if (latest.question) lines.push(`Question: ${latest.question}`)
     if (latest.options?.length) lines.push(`Options: ${latest.options.map((option) => `${option.label}${option.detail ? ` (${option.detail})` : ""}`).join(" · ")}`)
     const waiting = waitingWords(latest.waitingOn)
     if (waiting) lines.push(waiting)
-    // Reserve the hashes until we know how much of the report the caller can see.
-    const artifacts = latest.artifacts?.some(item => item.sha256) ? latest.artifacts : undefined
-    if (!artifacts) lines.push(...reportedArtifacts(latest.artifacts ?? []))
+    for (const artifact of latest.artifacts ?? []) lines.push(`${artifact.kind}: ${artifact.ref}${artifact.label ? ` (${artifact.label})` : ""}`)
     const pending = this.pendingReports(edge)
     if (pending.length) {
       lines.push("Pending report questions (reading does not resolve them):")
       for (const report of pending.slice(0, 8)) lines.push(`ask ${report.id} · ${decisionOn(edge.asked, report) === "lead" ? "you" : "person"}: ${report.question!.replace(/\s+/g, " ").slice(0, 400)}`)
       if (pending.length > 8) lines.push(`${pending.length - 8} more; agents_read afterAsk: ${pending[7]!.id} pages their exact IDs.`)
     }
-    return { text: lines.join("\n"), artifacts }
+    return lines.join("\n")
   }
 
   private async transcript(edge: ThreadParent): Promise<string> {

@@ -1,4 +1,4 @@
-import { absolutePath } from "../base/path-style.js"
+import { realpath } from "node:fs/promises"
 import type { Entry } from "@mako/sessions/entries"
 import { turnMedia, type MediaCandidate } from "@mako/sessions/turn-media"
 import type { MediaCheck, MediaConfirmation } from "../contracts/turn-media.js"
@@ -37,7 +37,13 @@ export class ConversationMedia {
 
   /** Whether `real`, a resolved path, is the copy Mako kept of a file this conversation's records name. */
   async kept(conversation: string, real: string): Promise<boolean> {
-    return this.#media.hasCopy((await this.#named(conversation)).values(), real)
+    const named = [...(await this.#named(conversation)).values()]
+    const answers = await this.#media.answered(named)
+    for (const answer of answers) {
+      if (answer?.kind !== "kept" || !answer.media.digest) continue
+      if ((await realpath(answer.media.file).catch(() => undefined)) === real) return true
+    }
+    return false
   }
 
   /** The checks the conversation's records state, by call and path. */
@@ -55,7 +61,7 @@ export class ConversationMedia {
 
 /** A record's candidate as the check the host keeps it by; none for bytes the call returned itself. */
 export function recordCheck(candidate: MediaCandidate): MediaCheck | undefined {
-  if (!candidate.path || !absolutePath(candidate.path) || candidate.evidence === "attached") return undefined
+  if (!candidate.path?.startsWith("/") || candidate.evidence === "attached") return undefined
   const check: MediaCheck = { callId: candidate.callId, path: candidate.path, evidence: candidate.evidence }
   if (candidate.startedAt !== undefined) check.startedAt = Math.round(candidate.startedAt)
   if (candidate.endedAt !== undefined) check.endedAt = Math.round(candidate.endedAt)

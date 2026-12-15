@@ -350,7 +350,7 @@ export class LiveConversations {
       snapshot: (id) => this.snapshot(id),
       summaries: () => this.summaries(),
       actor: (explicit) => this.threads.actor(explicit),
-      register: (snapshot, actor, creator) => this.threads.register(snapshot, actor, creator),
+      register: (snapshot, actor) => this.threads.register(snapshot, actor),
       markPurpose: (conversationId, purpose, options) => this.threads.markPurpose(conversationId, purpose, options),
       markTitle: (conversationId, title) => this.threads.markTitle(conversationId, title),
       markParent: (conversationId, parent) => this.threads.markParent(conversationId, parent),
@@ -1308,7 +1308,6 @@ export class LiveConversations {
       displayText,
       status: "queued",
       ...marks,
-      nativeDelivery: undefined,
     })
     const inputDigest = promptFingerprint(
       request.text,

@@ -98,13 +98,15 @@ export function findThreadReference(
 ): ThreadRef | undefined {
   const own = threads.filter((entry) => entry.harness === harness)
   const byIdentity = own.filter((entry) => threadReferenceId(entry) === id)
-  const exact = byIdentity.length ? byIdentity : own.filter((entry) => entry.nativeId === id)
-  const found = primary(exact.length ? exact : own.filter((entry) =>
-    threadReferenceId(entry).startsWith(id) || entry.nativeId.startsWith(id)
-  ))
-  // A transcript request names only a path. It cannot tell two rows there apart.
-  if (!found || threads.some((entry) => entry !== found && entry.path === found.path)) return undefined
-  return found
+  if (byIdentity.length > 0) return primary(byIdentity)
+  const byNativeId = own.filter((entry) => entry.nativeId === id)
+  if (byNativeId.length > 0) return primary(byNativeId)
+  return primary(
+    own.filter(
+      (entry) =>
+        threadReferenceId(entry).startsWith(id) || entry.nativeId.startsWith(id)
+    )
+  )
 }
 
 /** A conversation token as it was typed: `raw` with its `@`, `harness` and `id` as it reads. */
@@ -143,7 +145,7 @@ export function locateTokens(tokens: readonly ThreadTokenUse[], resolve: Resolve
   const byKey = new Map<string, LocatedReference>()
   const uses = tokens.map((token) => {
     const thread = resolve(token.harness, token.id)
-    const key = headingToken({ thread, raw: token.raw })
+    const key = thread ? `path\0${thread.path}` : `token\0${token.harness}\0${token.id}`
     let reference = byKey.get(key)
     if (!reference) {
       reference = { key, raw: token.raw, ...(thread && { thread }) }
@@ -160,7 +162,7 @@ export function locateTokens(tokens: readonly ThreadTokenUse[], resolve: Resolve
  * resolved (a shortened id from an old draft comes back whole), else the one
  * typed, so even an unavailable reference reads back as the chip it was.
  */
-export function headingToken(reference: Pick<LocatedReference, "thread" | "raw">): string {
+export function headingToken(reference: LocatedReference): string {
   return reference.thread
     ? threadToken(reference.thread.harness, threadReferenceId(reference.thread))
     : reference.raw
@@ -177,24 +179,13 @@ export async function prepareThreadTokens(
   contexts: (threads: ThreadRef[]) => Promise<readonly (ConversationContext | null)[]>
 ): Promise<Map<string, PreparedThreadReference>> {
   const { uses, references } = locateTokens(tokens, resolve)
-  // A Fin resolves each harness against its own list. Only the batch sees
-  // when two harnesses claim the same path.
-  const paths = new Set<string>()
-  const ambiguous = new Set<string>()
-  for (const { thread } of references) {
-    if (!thread) continue
-    if (paths.has(thread.path)) ambiguous.add(thread.path)
-    paths.add(thread.path)
-  }
-  const available = references.filter(({ thread }) => thread && !ambiguous.has(thread.path))
+  const available = references.filter((reference) => reference.thread)
   const prepared = await contexts(available.map((reference) => reference.thread!))
   const bundles = new Map(available.map((reference, index) => [reference.key, prepared[index] ?? null]))
   const result = new Map<string, PreparedThreadReference>()
   for (const { token, reference } of uses) {
     if (result.has(token.raw)) continue
-    const bundle = bundles.get(reference.key)
-    const context = bundle?.harness === token.harness ? bundle : null
-    const entry: PreparedThreadReference = { ref: reference.key.slice(1), context }
+    const entry: PreparedThreadReference = { ref: headingToken(reference).slice(1), context: bundles.get(reference.key) ?? null }
     if (reference.thread) entry.thread = reference.thread
     result.set(token.raw, entry)
   }
@@ -207,11 +198,7 @@ export function writeConversation(item: ConversationItem, context: ConversationC
   const harness = context?.harness ?? item.harness
   if (harness) attrs.harness = harness
   attrs.title = context?.title ?? item.title
-  // A chip can travel to a Fin or another runtime. The file names the preparing
-  // host's copy. Only a continuation on that host can use its absolute name.
-  const body = context
-    ? context.note.replaceAll(context.file, "a bundle on the preparing host")
-    : "The transcript bundle is unavailable. Turn origin unknown. Do not infer missing content."
+  const body = context ? context.note : "This conversation is unavailable or no longer exists. Do not infer its contents."
   return { kind: "conversation", noun: "Conversation", label: attrs.title, attrs, body }
 }
 

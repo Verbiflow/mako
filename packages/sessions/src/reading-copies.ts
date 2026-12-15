@@ -398,7 +398,6 @@ export class ReadingCopies {
     const served = await this.#views.view(session.path)
     if (!served || this.#stopped) return
     const { view, ref } = served
-    if (ref.harness !== session.harness || ref.nativeId !== session.nativeId) return
     const header: CopyHeader = { copy: COPY_FORMAT, harness: session.harness, nativeId: session.nativeId, translator: view.translator, total: view.total, stamp, at: this.#now() }
     if (ref.title) header.title = ref.title
     if (ref.cwd) header.cwd = ref.cwd

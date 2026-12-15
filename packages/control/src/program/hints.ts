@@ -39,7 +39,7 @@ const HINTS = new Map(Object.entries({
   waitForURL: WAIT,
   waitForNavigation: WAIT,
   waitForLoadState: "Use tab.waitFor({networkIdle:true}) or navigate(url, {waitUntil}).",
-  waitForTimeout: WAIT,
+  waitForTimeout: "Use await new Promise((resolve) => setTimeout(resolve, ms)).",
   waitForFunction: WAIT,
   $: FIND,
   $$: FIND,
@@ -58,8 +58,6 @@ const HINTS = new Map(Object.entries({
 
 /** A failed call to a method this SDK lacks, explained with what it has. */
 export function withMethodHint(message: string): string {
-  if (message === "control.exec is not a function")
-    return message + '. Use the local CLI here. For another device see await control.help({topic:"devices"}).'
   const missing = /\.([\w$]+) is not a function/.exec(message)?.[1]
   const hint = missing === undefined ? undefined : HINTS.get(missing)
   return hint ? `${message}. ${hint}` : message

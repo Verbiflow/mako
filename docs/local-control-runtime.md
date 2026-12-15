@@ -158,7 +158,7 @@ arrives; it never activates or moves an existing tab to make recording work.
 Regular-profile extension behavior needs separate installed acceptance.
 
 The shell interface is implemented through the [shared session and CLI](local-control-cli.md).
-In Mako, `js` on the `mako-computer` MCP server and the `mako-control` CLI share the task session.
+`mako-control` provides the shell verbs and is the sole public agent entrypoint.
 Desktop and isolated Linux workers reuse this session engine and capture implementation.
 
 ## Reference comparison

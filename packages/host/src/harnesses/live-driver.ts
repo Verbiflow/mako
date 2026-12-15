@@ -31,7 +31,6 @@ import type { NativeRoutingCapability, RoutedThread } from "../contracts/native-
 import type { CallThread } from "../contracts/native-calls.js"
 import type { ModelRouteAdapter } from "./model-routes.js"
 import type { AccountContinuation } from "../contracts/several-accounts.js"
-import type { ToolDelivery } from "./tool-delivery.js"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
 import { LaunchEnvironmentCapabilitySchema, NativeIdentityCapabilitySchema, NativeExclusionCapabilitySchema, type LaunchEnvironmentCapability, type NativeIdentityCapability, type NativeExclusionCapability } from "../contracts/execution-context.js"
 import { NativePromptIdentityCapabilitySchema, type NativePromptIdentityCapability } from "../contracts/native-prompt-identity.js"
@@ -450,15 +449,15 @@ type LaunchWording = Pick<ProviderStartOptions, "conversationTools" | "primer" |
  * The layer's instruction blocks for one launch. The `routes` and `policy`
  * blocks when the primer is on. Only how media is shown when it's off.
  */
-export function launchBlocks(options: LaunchWording, delivery?: ToolDelivery): InstructionBlock[] {
-  if (!options.conversationTools?.makoUrl || (delivery && delivery.thread !== "offered")) return []
+export function launchBlocks(options: LaunchWording): InstructionBlock[] {
+  if (!options.conversationTools?.makoUrl) return []
   if (options.primer === false) return [{ id: "show-media", text: SHOW_MEDIA_LINE }]
   const recipe = options.threadEnvironment?.recipe ?? options.nativeCalls?.().recipe
   return primerBlocks({
     role: options.nativeRouting?.().role ?? "thread",
     // A committed recipe waiting for approval isn't "no recipe": the guide would only set up another in its place.
     noRecipe: recipe?.kind === "none" && !("unapproved" in recipe && recipe.unapproved),
-    computer: !delivery || delivery.computer === "offered",
+    computer: true,
   })
 }
 

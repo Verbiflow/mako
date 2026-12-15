@@ -68,13 +68,6 @@ function shortenedPreview(text: string, field: "input" | "output", name: string)
   return `${text.slice(0, PREVIEW_LIMIT)}\n\n[Preview shortened. The complete ${field} is attached as ${name}.]`
 }
 
-/** The text a history reader can show without trusting a marker as permission to read a file. */
-export function fieldPreview(text: string): string | undefined {
-  if (!text.endsWith(".]")) return undefined
-  const marker = SHORTENED.exec(text)
-  return marker ? text.slice(0, marker.index).replace(/[\uD800-\uDBFF]$/, "") : undefined
-}
-
 /** A call's field as Mako holds it, and the attachment it was read back from, when it was shortened. */
 export interface WholeField {
   text: string

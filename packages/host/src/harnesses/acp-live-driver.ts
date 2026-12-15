@@ -38,9 +38,8 @@ export const ACP_NATIVE_IDENTITY = {
  */
 export function createAcpLiveDriver(
   source: ProviderAcpSource,
-  host: Pick<ProviderHost, "discovery" | "mcpSources"> & Partial<Pick<ProviderHost, "liveDrivers">>,
-  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups" | "projectTrust">,
-  serversVia: "session" | "launch" = "session"
+  host: Pick<ProviderHost, "discovery" | "mcpSources">,
+  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups" | "projectTrust">
 ): ProviderLiveDriver {
   let loading: Promise<AcpEngine> | undefined
   /** The conversations whose session took Mako's blocks into the agent's system prompt (`ProviderAcpSource.systemPrompt`). */
@@ -51,8 +50,6 @@ export function createAcpLiveDriver(
   const renewals = new Map<string, number>()
   const engine = () => (loading ??= import("./acp.js").then(({ createAcpEngine }) => createAcpEngine(source, {
     processes: host.discovery,
-    toolDelivery: host.liveDrivers?.toolDelivery,
-    serversVia,
     servesMcp: () => host.mcpSources.get(source.provider) !== undefined,
     appRoot: context.appRoot,
     approvalRoot: approvalRoot(context),
@@ -181,7 +178,6 @@ export function createAcpLiveDriver(
     // Grok's observer has no `stopOne`: its `_x.ai/task/kill` queues a turn that re-runs the stopped command.
     ...(stopsOneBackground && { stopNativeAgent: async (id: string, nativeId: string) => (await engine()).stopBackground(id, nativeId) }),
     close: async (id) => {
-      held.delete(id)
       trustedLate.delete(id)
       return (await engine()).close(id)
     },

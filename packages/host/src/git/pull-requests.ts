@@ -418,58 +418,36 @@ function pullView(pull: PullRequest, threads: ReviewThread[] | null, checks: "al
   return view
 }
 
-type LogTarget = { job: number } | { run: number }
-
-interface NamedStatus {
+/** Another pull request of the same repository, read by its number as `pull_request_status` reads the branch's own: read only. */
+export interface PullByNumberReport {
+  /** Why GitHub can't be used here. */
   github?: string
+  /** Its head branch, and the commit at its head as GitHub has it. */
   pullRequest?: PullView & { head: string; headCommit?: string }
-  log?: LogTarget & ({ log: string } | { state: "running"; next: string })
 }
 
-/** A number and a log can be requested together. Check the repository and login once for both. */
-export async function namedStatus(cwd: string, options: { number?: number; logs?: boolean; checks?: "all"; log?: LogTarget }): Promise<NamedStatus> {
+export async function pullRequestByNumber(cwd: string, number: number, options: { logs?: boolean; checks?: "all" } = {}): Promise<PullByNumberReport> {
   const status = await githubStatus(cwd)
   const reason = pullSetupReason(status)
-  if (reason) {
-    if (options.log) throw new Error(reason)
-    return { github: reason }
-  }
-  const { number, log } = options
-  const snapshot = number === undefined ? null : await pullSnapshot(cwd, number)
-  if (number !== undefined && !snapshot) throw new Error(`${status.repo ?? "This repository"} has no pull request #${number} that gh could read. A pull request of another repository is read from a checkout of that repository.`)
-  const report: NamedStatus = {}
-  if (log) report.log = await namedLog(cwd, log, snapshot?.pull)
-  if (!snapshot) return report
+  if (reason) return { github: reason }
+  const snapshot = await pullSnapshot(cwd, number)
+  if (!snapshot) throw new Error(`${status.repo ?? "This repository"} has no pull request #${number} that gh could read. A pull request of another repository is read from a checkout of that repository.`)
   const { pull, headRefOid } = snapshot
   const threads = pull.state === "open" && status.repo ? await openReviewThreads(cwd, status.repo, pull.number) : null
-  const view: NonNullable<NamedStatus["pullRequest"]> = { ...pullView(pull, threads, options.checks), head: pull.head }
+  const view: NonNullable<PullByNumberReport["pullRequest"]> = { ...pullView(pull, threads, options.checks), head: pull.head }
   if (headRefOid) view.headCommit = headRefOid
-  if (options.logs && !log) view.failedLogs = headRefOid ? await failedLogs(cwd, pull.head, headRefOid) : "GitHub didn't say which commit is its head, so its runs can't be matched."
-  report.pullRequest = view
-  return report
+  if (options.logs) view.failedLogs = headRefOid ? await failedLogs(cwd, pull.head, headRefOid) : "GitHub didn't say which commit is its head, so its runs can't be matched."
+  return { pullRequest: view }
 }
 
-/** Only skip a log read when the running check links to this exact job or run. Other checks can finish earlier. */
-async function namedLog(cwd: string, target: LogTarget, pull?: PullRequest): Promise<NonNullable<NamedStatus["log"]>> {
-  const waiting = {
-    ...target,
-    state: "running" as const,
-    next: (pull ? "" : "If this belongs to a pull request, call wait on that pull request until checks and end your turn. ") +
-      "Once it finishes, read the log with pull_request_status using the same repository and ID.",
-  }
-  if (pull?.checks.some(check => {
-    if (check.state !== "running" || !check.url) return false
-    const link = /\/actions\/runs\/(\d+)(?:\/job\/(\d+))?(?:[?#]|$)/.exec(check.url)
-    return link && ("job" in target ? Number(link[2]) === target.job : Number(link[1]) === target.run)
-  })) return waiting
-  try {
-    if ("job" in target) return { ...target, log: await jobLog(cwd, target.job, LOG_LINES) }
-    const log = await failedRunLog(cwd, target.run, LOG_LINES)
-    return { ...target, log: log || "No job of this run failed, so it has no failed log." }
-  } catch (error) {
-    if (!(error instanceof Error && /^(?:job|run) \d+ is still in progress\b/i.test(error.message))) throw error
-    return waiting
-  }
+/** One GitHub Actions job's or run's log in the repository, by the id its check's link ends with: read only. */
+export async function namedLog(cwd: string, named: { job: number } | { run: number }): Promise<{ job?: number; run?: number; log: string }> {
+  const status = await githubStatus(cwd)
+  const reason = pullSetupReason(status)
+  if (reason) throw new Error(reason)
+  if ("job" in named) return { job: named.job, log: await jobLog(cwd, named.job, LOG_LINES) }
+  const log = await failedRunLog(cwd, named.run, LOG_LINES)
+  return { run: named.run, log: log || "No job of this run failed, so it has no failed log." }
 }
 
 async function failedLogs(cwd: string, branch: string, commit: string): Promise<PullView["failedLogs"]> {

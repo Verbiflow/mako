@@ -142,15 +142,13 @@ async function check(harness: string) {
     assert.match(transcript, /Keep the parser recursive/)
     assert.ok(prompts[0]?.includes(transfer.state.manifest.file), `${harness}: the message carries Mako's transcript`)
     assert.match(prompts[0] ?? "", /Write the parser/)
-    assert.match(prompts[0] ?? "", /Turn origin is unknown.*Scratch may be gone/)
-    assert.ok(!transcript.includes(folder), "the destination folder cannot place the imported turns")
     // The line above the reply says it went on from Mako's record, and which build wrote the session.
     assert.deepEqual(transfer.state.manifest.outdated, { harness, wrote: { version: "1.1.0", source: "record" }, installed: "1.0.0", offer: { kind: "owner", owner: "Mako" } })
     const second = randomUUID()
     live.submit(id, second, "Then explain its grammar")
     await until(() => live.snapshot(id)?.requests.find((request) => request.id === second)?.status === "completed", `${harness}: the next message stalled`)
     assert.deepEqual(starts, [undefined], `${harness}: the next message runs in the same new session`)
-    assert.doesNotMatch(prompts[1] ?? "", /Remember KESTREL|<mako_transcript>/)
+    assert.doesNotMatch(prompts[1] ?? "", /Remember KESTREL/)
   } finally {
     await live.stop()
     rmSync(root, { recursive: true, force: true })

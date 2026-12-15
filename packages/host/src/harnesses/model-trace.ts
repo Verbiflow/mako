@@ -1,6 +1,6 @@
 import { withoutMakoFraming } from "@mako/sessions"
 import { scrubSecrets } from "@mako/sessions/process-log"
-import { MAKO_SERVER_INSTRUCTIONS, POLICY, primerBlocks, uncheckedCalls } from "../contracts/primer.js"
+import { MAKO_SERVER_INSTRUCTIONS, POLICY, primerBlocks, UNCHECKED_CALLS } from "../contracts/primer.js"
 import { SHOW_MEDIA_LINE } from "@mako/sessions/turn-media"
 import {
   MODEL_TRACE_LIMITS,
@@ -77,7 +77,7 @@ function makoBlocks(): Array<{ id: string; text: string }> {
       for (const computer of [true, false])
         for (const block of primerBlocks({ role, noRecipe, computer })) blocks.set(block.text, block.id)
   blocks.set(MAKO_SERVER_INSTRUCTIONS, "server")
-  for (const computer of [true, false]) blocks.set(uncheckedCalls(computer), "unchecked")
+  blocks.set(UNCHECKED_CALLS, "unchecked")
   blocks.set(SHOW_MEDIA_LINE, "show-media")
   blocks.set(POLICY, "policy")
   return [...blocks].map(([text, id]) => ({ id, text })).sort((left, right) => right.text.length - left.text.length)

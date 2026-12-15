@@ -14,7 +14,6 @@ import { hostLog } from "../../base/host-log.js"
 import { adapters } from "../heavy.js"
 import { AskedCallSchema, asksNobody } from "../../contracts/apexes.js"
 import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
-import type { LaunchCalls } from "../tool-delivery.js"
 import { mcpToolName } from "../../contracts/native-calls.js"
 
 const QuestionsSchema = z.lazy(() => z.object({
@@ -102,11 +101,9 @@ export class ClaudePermissions {
    * access the session had before planning.
    */
   planReturn: PermissionMode | undefined
-  private readonly calls?: () => LaunchCalls
   /** The session's permission mode now: Full access is `bypassPermissions`. */
   private readonly mode: () => PermissionMode | undefined
-  constructor(id: string, emit: (event: LiveDriverEvent) => void, approvals?: ClaudeApprovalObserver, toolApprovals?: ClaudePermissionObserver, mode: () => PermissionMode | undefined = () => undefined, calls?: () => LaunchCalls) {
-    this.calls = calls
+  constructor(id: string, emit: (event: LiveDriverEvent) => void, approvals?: ClaudeApprovalObserver, toolApprovals?: ClaudePermissionObserver, mode: () => PermissionMode | undefined = () => undefined) {
     this.approvals = approvals
     this.toolApprovals = toolApprovals
     this.id = id
@@ -166,7 +163,7 @@ export class ClaudePermissions {
     // plan mode asks for every tool that isn't read-only past that allow, and an automation's run at chat access, which
     // nobody watches, waited on its memory_save until its timeout.
     const mako = mcpToolName(name)
-    if (mako?.server === MAKO_THREAD_SERVER && !this.calls?.().limit && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(input)))
+    if (mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(input)))
       return { behavior: "allow", updatedInput: input }
     if (name === "AskUserQuestion") {
       const parsed = QuestionsSchema.parse(input)

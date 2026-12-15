@@ -442,7 +442,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
         // Codex hands an application entry to the model as developer context; never the person's words. It goes only
         // when the thread's transcript lacks it (`CodexPrimer`), not once per process.
         const primer = live.primer
-        const entries = primer?.forTurn()
+        const withPrimer = primer?.forTurn() ?? false
         try {
           return await rpcRequest(live, "turn/start", {
             threadId,
@@ -451,10 +451,10 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
             ...codexWireSettings(tuning),
             ...codexCollaborationMode(tuning, live.state.settings?.model),
             ...codexTurnAccess(live.access),
-            ...entries && { additionalContext: Object.fromEntries(Object.entries(entries).map(([key, value]) => [key, { kind: "application" as const, value }])) },
+            ...withPrimer && primer && { additionalContext: Object.fromEntries(Object.entries(primer.entries).map(([key, value]) => [key, { kind: "application" as const, value }])) },
           })
         } catch (error) {
-          if (entries) primer?.forgot()
+          primer?.failed(withPrimer)
           throw error
         }
       },
@@ -657,6 +657,8 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     })
     if (result.turnId !== input.expectedRunId)
       throw new Error("Codex acknowledged steering for a different turn")
+    // A steer carries no context, which empties what Codex compares the next turn's against.
+    live.primer?.steered()
     live.stream?.steered(input.text, input.shown)
     return { kind: "accepted" }
   }

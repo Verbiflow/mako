@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { ContextBundles, contextConversation, contextPrompt, liveEntries, prepareLiveContext } from "@mako/host/conversations/live-context"
+import { ContextBundles, liveEntries, prepareLiveContext } from "@mako/host/conversations/live-context"
 import { translatorBuild, type ChildSource, type ChildTranscripts, type Thread } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -110,30 +110,6 @@ try {
   // A bundle of only the turns after the base carries no child its calls didn't start.
   const later = await prepareLiveContext({ snapshot: snapshot(translatorBuild("claude"), [{ type: "user", text: "Thanks" }]), root: join(root, "context"), fromBlock: 0, includesBase: false, bundles })
   assert.doesNotMatch(await readFile(later.file, "utf8"), /## Child agents/)
-  assert.match(contextPrompt(later, "Review"), /harness unknown/, "a destination cannot supply a missing historical provider")
-
-  // A fork or switch can put the Session in a different folder. That folder
-  // says nothing about where a call in its inherited turns ran.
-  const moved = snapshot("older", [{ type: "user", text: "Continue", provider: "other" }])
-  moved.session.cwd = "C:\\fixture\\new-worktree"
-  const otherStore = new ContextBundles({
-    children: async () => null,
-    open: async () => ({ ref: { ...ref, identity: "different" }, entries: [{ id: "u-1", type: "user", text: "Unrelated content" }] }),
-  })
-  const fork = await prepareLiveContext({ snapshot: moved, root: join(root, "context"), fromBlock: 0, includesBase: true, bundles: otherStore })
-  const history = await readFile(fork.file, "utf8")
-  assert.doesNotMatch(history, /new-worktree|Unrelated content/)
-  assert.deepEqual(fork.from, ["claude", "other"])
-  const merge = { id: "merge", sourceId: "fork", sourceRevision: 1, manifest: fork, status: "pending" as const }
-  assert.equal(contextConversation("parent", fork, [merge]), "fork")
-  assert.equal(contextConversation("parent", fork, [{ ...merge, sourceId: "merge" }]), "parent")
-  assert.equal(contextConversation("parent", { ...fork }, [merge]), undefined, "a resumed manifest alone cannot identify a fork")
-  assert.equal(contextConversation("parent", later, [merge]), "parent")
-  const prompt = contextPrompt(fork, "Proceed")
-  assert.match(prompt, /claude, other, 3 turns/)
-  assert.match(prompt, /Turn origin is unknown.*Scratch may be gone/)
-  assert.doesNotMatch(prompt, /recorded owner|handoffs .*→/)
-  assert.ok(prompt.endsWith("</mako_transcript>\n\nProceed"))
 
   // Without the catalog, a bundle carries no children and still renders.
   const bare = await prepareLiveContext({ snapshot: stale, root: join(root, "context"), fromBlock: 0, includesBase: true, bundles: new ContextBundles() })

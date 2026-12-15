@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { z } from "zod"
+import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import type { Secrets } from "../base/secrets.js"
@@ -11,7 +12,7 @@ import type { McpListChange, McpListServer } from "../contracts/mcp-skills-integ
 import { parseMcpDefinition, type McpDiscoveredDefinition } from "./mcp-registry.js"
 
 /**
- * The MCP servers the person added to Mako itself (`mcp-servers.json`, docs/agent-abilities.md §3): each one
+ * The MCP servers the person added to Mako itself (`<userRoot>/mcp-servers.json`, docs/agent-abilities.md §3): each one
  * reaches every harness Mako launches, as origin provider `mako`. One with no secret goes through the same projection
  * as a server another harness's file holds (`projectedMcpServers`); one that names secrets is served through Mako's
  * own endpoint (`McpProxy`), which fills their values, so no harness's config, command line or environment holds one.
@@ -39,10 +40,11 @@ export function mcpListPath(userRoot: string): string {
 export type McpProjectOf = (folder: string) => Promise<string | undefined>
 
 export class McpList {
-  readonly #local: string
-  #scope: { file: string; prefix: string }
+  readonly #file: string
   readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">
   readonly #projectOf: McpProjectOf | undefined
+  /** What its values' names start with: none for Mako's list, `thread/<thread>/` for a Thread's own (`ThreadServers`). */
+  readonly #prefix: string
   /** Each folder's project as last read, for what a launch's grant is handed without waiting: read once a folder. */
   readonly #projects = new Map<string, Promise<string | undefined>>()
   readonly #projectsNow = new Map<string, string | undefined>()
@@ -61,38 +63,17 @@ export class McpList {
 
   /** Each server on the list that signs in with OAuth, and whether the person has. */
   async signIns(): Promise<Map<string, "needed" | "signed-in">> {
-    const scope = this.#scope
     const servers = (await this.listed().catch(() => [])).filter((server) => server.transport !== "stdio" && server.auth === "oauth")
-    this.checkEnrollment(scope)
     return new Map(await Promise.all(servers.map(async (server) => [server.name, (await this.signedIn?.(this.signInKey(server.name))) ? "signed-in" as const : "needed" as const] as const)))
   }
-  /** A stalled edit waits only on its own file. Another account can use its list immediately. */
-  readonly #writing = new Map<string, Promise<void>>()
+  /** Writes queue behind each other, each on the list the last one left. */
+  #writing: Promise<unknown> = Promise.resolve()
 
   constructor(file: string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">, projectOf?: McpProjectOf, prefix = "") {
-    this.#local = file
+    this.#file = file
     this.#secrets = secrets
     this.#projectOf = projectOf
-    this.#scope = { file, prefix }
-  }
-
-  /** The older list has no owner. Keep it and its values local, even on first sign-in. */
-  bind(owner: string | undefined): void {
-    this.#scope = owner
-      ? { file: mcpListPath(join(dirname(this.#local), "preferences", owner)), prefix: `account/${owner}/` }
-      : { file: this.#local, prefix: "" }
-    this.#servers = undefined
-    this.#current = []
-    this.accountServers = undefined
-  }
-
-  /** A new enrollment of the same person also retires earlier reads and queued changes. */
-  get enrollment(): { readonly file: string } {
-    return this.#scope
-  }
-
-  checkEnrollment(enrollment: { readonly file: string }): void {
-    if (this.#scope !== enrollment) throw new Error("The MCP account changed.")
+    this.#prefix = prefix
   }
 
   /** `folder`'s project, read once and kept: a project's servers reach only the Threads there. */
@@ -115,7 +96,7 @@ export class McpList {
 
   /** Where a server's sign-in is kept (`McpOAuth`): its name, under this list's own prefix. */
   signInKey(name: string): string {
-    return `${this.#scope.prefix}${name}`
+    return `${this.#prefix}${name}`
   }
 
   /**
@@ -124,8 +105,6 @@ export class McpList {
    * is written here, and their values never come: one that needs a value waits for it.
    */
   followed?: () => readonly McpListServer[]
-  /** Earlier harness definitions, available to eligible launches only while their owner is signed in. */
-  accountServers?: readonly McpDiscoveredDefinition[]
 
   /** Every server this list serves: its file's, then the account's it follows by names the file doesn't hold. */
   #with(own: readonly McpListServer[]): McpListServer[] {
@@ -137,10 +116,7 @@ export class McpList {
 
   /** Every server this list serves, as `servers` reads its file, with those it follows (`followed`). */
   async listed(): Promise<McpListServer[]> {
-    const scope = this.#scope
-    const servers = await this.servers()
-    this.checkEnrollment(scope)
-    return this.#with(servers)
+    return this.#with(await this.servers())
   }
 
   /** The server named `name`, as last read. */
@@ -153,13 +129,8 @@ export class McpList {
    * A file that isn't JSON refuses, and is read again next time, so a write never replaces what it couldn't read.
    */
   servers(): Promise<McpListServer[]> {
-    const scope = this.#scope
-    this.#servers ??= readList(scope.file).then((servers) => {
-      this.checkEnrollment(scope)
-      this.#current = servers
-      return servers
-    }, (error: Error) => {
-      if (scope === this.#scope) this.#servers = undefined
+    this.#servers ??= readList(this.#file).then((servers) => (this.#current = servers), (error: Error) => {
+      this.#servers = undefined
       throw error
     })
     return this.#servers
@@ -168,7 +139,7 @@ export class McpList {
   /** The servers as last read, the file read now if it hasn't been: a Thread's own list at its launch, a small file. */
   now(): McpListServer[] {
     if (!this.#servers) {
-      const servers = readListNow(this.#scope.file)
+      const servers = readListNow(this.#file)
       this.#current = servers
       this.#servers = Promise.resolve(servers)
     }
@@ -191,12 +162,10 @@ export class McpList {
    * A value the grant no longer lends (replaced or deleted since) reads as missing.
    */
   async values(server: McpListServer, lease?: { thread: string; correlationId: string }): Promise<{ values: Record<string, string> } | { missing: string[] }> {
-    const scope = this.#scope
     const values: Record<string, string> = {}
     const missing: string[] = []
     for (const secret of server.secrets) {
-      this.checkEnrollment(scope)
-      const name = secretName(server.name, secret, scope.prefix)
+      const name = secretName(server.name, secret, this.#prefix)
       const lent = lease && this.#secrets.lend
         ? await this.#secrets.lend("mcp-secret", name, { thread: lease.thread }, `${server.name}'s ${secret} on Mako's MCP list`, `${lease.correlationId}:${secret}`)
         : undefined
@@ -205,23 +174,20 @@ export class McpList {
       if (record) values[secret] = record.value
       else missing.push(secret)
     }
-    this.checkEnrollment(scope)
     return missing.length ? { missing } : { values }
   }
 
   /** Each server on the list that names secrets, with those whose values aren't saved. */
   async missing(): Promise<Map<string, string[]>> {
-    const scope = this.#scope
     const servers = (await this.listed().catch(() => [])).filter((server) => server.secrets.length > 0)
     if (!servers.length) return new Map()
     const saved = await this.#savedNames()
-    this.checkEnrollment(scope)
-    return new Map(servers.map((server) => [server.name, server.secrets.filter((secret) => !saved.has(secretName(server.name, secret, this.#scope.prefix)))]))
+    return new Map(servers.map((server) => [server.name, server.secrets.filter((secret) => !saved.has(secretName(server.name, secret, this.#prefix)))]))
   }
 
   #missingNow(server: McpListServer): string[] {
     const saved = this.#savedNow
-    return saved ? server.secrets.filter((secret) => !saved.has(secretName(server.name, secret, this.#scope.prefix))) : []
+    return saved ? server.secrets.filter((secret) => !saved.has(secretName(server.name, secret, this.#prefix))) : []
   }
 
   #savedNames(): Promise<Set<string>> {
@@ -234,13 +200,11 @@ export class McpList {
 
   /** Each server a Thread in `cwd` reaches, as the registry reads a harness's own, with this file as its origin. */
   async definitions(cwd?: string): Promise<McpDiscoveredDefinition[]> {
-    const scope = this.#scope
-    const servers = await this.listed().catch(() => {
-      hostWarn("tools", "Mako's MCP server list wasn't read")
+    const servers = await this.listed().catch((error: Error) => {
+      hostWarn("tools", "Mako's MCP server list wasn't read", { problem: errorMessage({ error }).slice(0, 200) })
       return this.#with([])
     })
     const project = cwd !== undefined && servers.some((server) => server.project !== undefined) ? await this.project(cwd) : undefined
-    this.checkEnrollment(scope)
     return servers.filter((server) => cwd === undefined || this.#reaches(server, project)).map((server) => ({
       definition: {
         name: server.name,
@@ -249,7 +213,7 @@ export class McpList {
         ...(server.transport === "stdio" ? { command: server.command, args: server.args, envNames: [...server.secrets], headerNames: [] } : { url: server.url, envNames: [], headerNames: server.auth === "oauth" ? [...new Set([...server.secrets, "Authorization"])] : [...server.secrets] }),
         portable: true,
       },
-      origin: { provider: MAKO_LIST_PROVIDER, account: MAKO_LIST_PROVIDER, scope: "user", provenance: this.#scope.file, enabled: server.enabled },
+      origin: { provider: MAKO_LIST_PROVIDER, account: MAKO_LIST_PROVIDER, scope: "user", provenance: this.#file, enabled: server.enabled },
     }))
   }
 
@@ -257,14 +221,9 @@ export class McpList {
    * Applies one change; a server that carries a secret in its arguments or URL is refused with why. A value no server
    * names any more is forgotten with the change that stopped naming it.
    */
-  change(change: McpListChange, guard?: (servers: readonly McpListServer[]) => void): Promise<void> {
-    const scope = this.#scope
-    const previous = this.#writing.get(scope.file) ?? Promise.resolve()
-    const next = previous.catch(() => undefined).then(async () => {
-      this.checkEnrollment(scope)
+  change(change: McpListChange): Promise<void> {
+    const next = this.#writing.then(async () => {
       const servers = await this.servers()
-      this.checkEnrollment(scope)
-      guard?.(servers)
       if (change.action === "secret") return this.#secret(servers, change)
       const updated = applyChange(servers, change)
       // Its sign-in goes with it, forgotten here before anything else is written.
@@ -272,36 +231,24 @@ export class McpList {
         const removed = servers.find((server) => server.name === change.name)
         if (removed && removed.transport !== "stdio" && removed.auth === "oauth") await this.signOut?.(this.signInKey(removed.name))
       }
-      this.checkEnrollment(scope)
-      await publishFile(scope.file, `${JSON.stringify({ version: 1, servers: updated }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
-      this.checkEnrollment(scope)
+      await publishFile(this.#file, `${JSON.stringify({ version: 1, servers: updated }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
       this.#servers = Promise.resolve(updated)
       this.#current = updated
       // A value no server on the list names any more is forgotten: a removed server's, or a secret it no longer needs.
-      const named = new Set(updated.flatMap((server) => server.secrets.map((secret) => secretName(server.name, secret, this.#scope.prefix))))
-      for (const server of servers) {
-        for (const secret of server.secrets) {
-          const name = secretName(server.name, secret, scope.prefix)
-          if (!named.has(name)) {
-            this.checkEnrollment(scope)
-            await this.#forget(name)
-          }
-        }
-      }
-      this.checkEnrollment(scope)
+      const named = new Set(updated.flatMap((server) => server.secrets.map((secret) => secretName(server.name, secret, this.#prefix))))
+      for (const server of servers)
+        for (const secret of server.secrets) if (!named.has(secretName(server.name, secret, this.#prefix))) await this.#forget(secretName(server.name, secret, this.#prefix))
       this.changed?.()
     })
-    this.#writing.set(scope.file, next)
-    return next.finally(() => {
-      if (this.#writing.get(scope.file) === next) this.#writing.delete(scope.file)
-    })
+    this.#writing = next.catch(() => undefined)
+    return next
   }
 
   async #secret(servers: McpListServer[], change: Extract<McpListChange, { action: "secret" }>): Promise<void> {
     const server = servers.find((each) => each.name === change.name)
     const secret = server?.secrets.find((each) => each.toLowerCase() === change.secret.toLowerCase())
     if (!server || !secret) throw new Error(`${change.name} on Mako's list names no secret ${change.secret}.`)
-    const name = secretName(server.name, secret, this.#scope.prefix)
+    const name = secretName(server.name, secret, this.#prefix)
     if (change.value === null) return this.#forget(name)
     if (!change.value) throw new Error(`${secret} needs a value.`)
     await this.#secrets.write("mcp-secret", name, change.value)

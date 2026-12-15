@@ -80,7 +80,6 @@ try {
     ahead: async () => 0,
     shares: async () => undefined,
     wantBranch: async (conversationId: string, cwd: string, wanted: { branch?: string; base?: string }) => {
-      if (projectCheckout && projectCheckout.worktrees.length > 1 && wanted.base) throw new Error("With several repositories leave base out.")
       if (wanted.branch === "taken") throw new Error("taken already exists in the project. worktree_move makes a new branch")
       wanted_.push({ conversationId, cwd, ...wanted })
     },
@@ -524,12 +523,6 @@ try {
   sources.set("g", { ...sources.get("g")!, cwd: checkoutPath })
   const ofProject = parseYaml(text(await agent.callTool({ name: "worktree_status", arguments: {} })))
   assert.equal(ofProject.editsIn, "this Thread's worktree", "the folder mirroring the project is the Thread's worktree")
-  const priorRequests = wanted_.length
-  const redundant = await agent.callTool({ name: "worktree_move", arguments: { branch: "new", base: "main" } })
-  assert.equal(redundant.isError, true)
-  assert.match(text(redundant), /continue here/i)
-  assert.ok(text(redundant).includes(checkoutPath) && text(redundant).includes("mako/thread"))
-  assert.equal(wanted_.length, priorRequests, "an existing placement needs no new branch request")
   assert.deepEqual(ofProject.threadWorktree, {
     folder: checkoutPath, branch: "mako/thread", mainCheckout: root,
     repositories: members.map((member) => ({

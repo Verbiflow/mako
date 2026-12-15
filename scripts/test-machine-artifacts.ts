@@ -1,15 +1,12 @@
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { lutimes, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises"
+import { lutimes, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, test } from "node:test"
 import { controlArtifactsDirectory, controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { ARTIFACTS_JOB, MachineArtifacts, machineArtifactPlaces, type ArtifactPlace } from "@mako/host/media/machine-artifacts"
-import { recordCheck } from "@mako/host/media/conversation-media"
-import { localEvidencePath } from "@mako/host/media/evidence-file"
 import { TurnMedia } from "@mako/host/media/turn-media"
 
 /**
@@ -170,61 +167,6 @@ test("a media copy the cap removed is decided again from its original: kept agai
   } finally {
     media.close()
   }
-})
-
-test("a reopened call can recover only its own bytes after cleanup, including when shown", async () => {
-  const root = join(scratch, "reopen")
-  const store = join(root, "media")
-  const path = join(root, "same.png")
-  const original = Buffer.from("first")
-  const later = Buffer.from("later")
-  const digest = createHash("sha256").update(original).digest("hex")
-  const call = { callId: "original", path, evidence: "shown" as const, endedAt: Date.now() + 1000 }
-  const media = new TurnMedia(store)
-  await writeFile(path, original)
-  const shown = await media.show(path)
-  assert.equal(shown.digest, digest)
-  const [first] = await media.confirm([call])
-  assert.equal(first?.kind, "kept")
-  media.close()
-  const reopened = new TurnMedia(store)
-  try {
-    const copy = await realpath(shown.file)
-    await writeFile(path, later)
-    assert.deepEqual(await reopened.confirm([call]), [first])
-    assert.equal(await reopened.hasCopy([call], copy), true)
-    const conflict = { ...call, digest: "0".repeat(64) }
-    assert.equal((await reopened.confirm([conflict]))[0]?.kind, "dropped")
-    assert.equal(await reopened.hasCopy([conflict], copy), false)
-    await writeFile(copy, later)
-    assert.equal(await reopened.hasCopy([call], copy), false)
-    assert.equal((await reopened.confirm([call]))[0]?.kind, "dropped")
-    await rm(copy)
-    const checks = [call, { ...call, callId: "time" }, { ...call, callId: "record", digest }]
-    assert.deepEqual((await reopened.confirm(checks)).map((answer) => answer.kind), ["dropped", "dropped", "dropped"])
-    await writeFile(path, original)
-    await symlink(path, copy)
-    assert.equal(await reopened.hasCopy([call], await realpath(path)), false)
-    await rm(copy)
-    assert.deepEqual(await reopened.confirm([call]), [first])
-    assert.deepEqual(await readFile(copy), original)
-    await rm(path)
-    assert.deepEqual(await reopened.confirm([call]), [first])
-  } finally {
-    reopened.close()
-  }
-})
-
-test("Windows records keep their drive paths and digest without reading a share or a foreign path", () => {
-  const digest = "a".repeat(64)
-  for (const path of ["C:\\shots\\screen.png", "d:/shots/screen.png"]) {
-    const check = recordCheck({ key: path, path, kind: "image", evidence: "shown", callId: "show", digest })
-    assert.deepEqual(check, { path, evidence: "shown", callId: "show", digest })
-    assert.ok(localEvidencePath(path, true))
-    assert.ok(!localEvidencePath(path, false))
-  }
-  for (const path of ["/tmp/a.png", "C:a.png", "\\\\server\\share\\a.png", "C:\\x:stream.png", "\\\\?\\C:\\a.png"])
-    assert.ok(!localEvidencePath(path, true))
 })
 
 test("the places are the ones control writes to, and the sweep is one of the host's jobs", async () => {

@@ -18,7 +18,6 @@ import { opencodeLayer } from "./layer.js"
 import { OPENCODE_DEFAULT_MODE, openCodeLaunchAccess, openCodeModes } from "./access.js"
 import { openCodeCheckpoint, openCodeForkDeclined, inspectOpenCodeSession, openCodeTurnReader } from "./resume.js"
 import { loadedAtFirstUse, SessionCode, type DeclaredLiveDriver } from "../session-code.js"
-import type { ToolDelivery } from "../tool-delivery.js"
 import type { ProviderLiveDriver } from "../live-driver.js"
 
 export const OPENCODE_NATIVE_IDENTITY = {
@@ -39,7 +38,6 @@ export function prefetchEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv 
 }
 
 export interface OpenCodeDriverDependencies {
-  toolDelivery?: ReadonlyMap<string, ToolDelivery>
   approvalRoot(): Promise<string>
   /** How this host opens OpenCode's stores. */
   stores: NativeStores

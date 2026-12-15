@@ -68,8 +68,7 @@ export function standingLines(
   for (const key of heard.keys()) {
     if (now.has(key)) continue
     if (key !== "skills") return { lines: [REPLACED_LINE, ...now.values()], said: next }
-    const cleared = "Mako's earlier list of additional skills no longer applies."
-    changed.push(now.has("delivery") ? cleared : cleared + " Use skill list for the current skills.")
+    changed.push("Mako's earlier list of additional skills no longer applies. Use skill list for the current skills.")
   }
   return { lines: changed.length ? [CHANGED_LINE, ...changed] : [], said: next }
 }
