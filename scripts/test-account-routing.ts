@@ -202,3 +202,5 @@ try {
   syncBuiltinESMExports()
   await rm(sandbox, { recursive: true, force: true })
 }
+
+await import("./test-windows-codex-stores.js")
