@@ -8,14 +8,15 @@ import { declareSessionReview } from "@mako/host/conversations/session-review"
 import { ThreadStore } from "@mako/host/threads/store"
 import { QuietSessions, historyProject } from "@mako/host/conversations/quiet-sessions"
 import { HistoryHeadsSchema, HistoryWriteSchema, type HistoryHeads, type HistoryWrite } from "@mako/protocol/session-history"
-import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { PrincipalIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, statSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
-import { LAST_MOVED_FILE, LastMovedStamps, SETTLE_MS } from "@mako/host/conversations/last-moved"
+import { journalOpened } from "@mako/host/conversations/journal-reclaim"
+import { listJournals } from "@mako/host/conversations/live-records"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -141,7 +142,7 @@ test("a fork's row says the Session it was forked from, read for every row in on
   assert.deepEqual(asked, [3])
 })
 
-test("a Thread worked in within the week is listed whole, its older Sessions too; an older one only while a Session of it works or waits; when it moved is its journal's last write", () => {
+test("a Thread worked in within the week is listed whole, its older Sessions too; an older one only while a Session of it works or waits", () => {
   const old = NOW - SYNC_WINDOW_MS - 1
   const threads = { "c-1": 101, "c-2": 102, "c-3": 103, "c-4": 103 }
   const rows = ownedSessions(host([summary("c-1", old), summary("c-2", old), summary("c-3", old), summary("c-4", old)], { work: [work("c-2", "running")], moved: { "c-3": NOW - 60_000 }, threads }))
@@ -282,86 +283,82 @@ test("an interrupted report resumes at the acknowledged boundary and never cross
   assert.equal(writes.length, 4, "a sign-in change stops the remaining withdrawal pages")
 })
 
-test("when a conversation moved is its journal's last write at a new revision: an empty write-ahead log isn't one, nor a read of it after a restart", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-last-moved-"))
-  try {
-    const written = NOW - 10 * 86_400_000
-    writeFileSync(join(root, "c-1.sqlite"), "journal")
-    utimesSync(join(root, "c-1.sqlite"), new Date(written), new Date(written))
-    // A starting host's job opened it read-only just now: SQLite left an empty log beside it.
-    writeFileSync(join(root, "c-1.sqlite-wal"), "")
-    // A host, as far as `lastMoved` reads one: the journals' folder, and the stamps it keeps (`moved`).
-    const clock = { now: NOW }
-    const host = () => ({ dependencies: { root }, moved: new LastMovedStamps(root, () => clock.now) })
-    // SAFETY: `lastMoved` reads only the stamps it keeps (`moved`) and the journals' folder (`dependencies.root`).
-    const lastMoved = (on: ReturnType<typeof host>, id: string, revision: number) => LiveConversations.prototype.lastMoved.call(on as never, id, revision)
-    const first = host()
-    assert.equal(lastMoved(first, "c-1", 1), written, "the journal's own write, ten days ago: out of the window")
-    clock.now += SETTLE_MS
-    first.moved.save()
-    // The host starts again, and a job of its reads the journal in: rows written ahead, a checkpoint at its close.
-    utimesSync(join(root, "c-1.sqlite"), new Date(NOW), new Date(NOW))
-    writeFileSync(join(root, "c-1.sqlite-wal"), "rows written ahead of a turn")
-    utimesSync(join(root, "c-1.sqlite-wal"), new Date(NOW), new Date(NOW))
-    const restarted = host()
-    assert.equal(lastMoved(restarted, "c-1", 1), written, "at the revision it was read at, a load isn't a move, after a restart too")
-    assert.equal(lastMoved(restarted, "c-1", 2), NOW, "the conversation moved: its journal's last write")
-    // The host stops within the moments a burst of reports waits to write the stamps: they're written as it stops, or
-    // the next start reads the journal its own jobs just opened as worked in then.
-    // SAFETY: `stop` reads only what it stops; the stand-ins have nothing to stop.
-    await LiveConversations.prototype.stop.call({ ...restarted, accounts: { stop() {} }, folderHolds: { stop() {} }, closing: { stop: async () => {} } } as never)
-    for (const name of ["c-1.sqlite", "c-1.sqlite-wal"]) utimesSync(join(root, name), new Date(NOW + 3_600_000), new Date(NOW + 3_600_000))
-    assert.equal(lastMoved(host(), "c-1", 2), NOW, "a stamp kept moments before the host stopped is there at its next start")
-  } finally {
-    rmSync(root, { recursive: true, force: true })
+test("an idle fork keeps its recorded activity through a listing, checkpoint, restore and revision changes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-journal-activity-"))
+  const snapshot = auditSnapshot(1, "codex")
+  const { id, harness } = snapshot.session
+  const file = join(root, id + ".sqlite")
+  const old = NOW - SYNC_WINDOW_MS - 86_400_000
+  const prompted = old - 1000
+  snapshot.createdAt = prompted - 1000
+  snapshot.goal = { objective: "Check the fixture", status: "active", by: "mako", setAt: prompted, updatedAt: old }
+  snapshot.session.status = "ready"
+  snapshot.requests[0] = { ...snapshot.requests[0]!, status: "completed", createdAt: prompted, actor: { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) } }
+  snapshot.control = {
+    ancestry: { kind: "fork", parentId: randomUUID(), sourceRevision: 2, point: JSON.stringify({ kind: "run", requestId: randomUUID() }) },
+    activeBindingId: id, bindings: [{ id, provider: harness, coveredBlocks: 0, includesBase: false }], transfers: [], merges: [],
   }
-})
-
-/** `last-moved.json` as a test reads it back: each conversation's revision, stamp and, unsettled, when it was kept. */
-const KeptStampsSchema = z.object({ moved: z.record(z.string(), z.array(z.number().nullable())) })
-
-test("a stamp read before its turn's write landed is read again for a moment, and once after a restart; a conversation forgotten leaves the stamps", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-last-moved-settle-"))
+  const open = (listed?: Awaited<ReturnType<typeof listJournals>>) => new LiveConversations({ root, appPath: root, listed, driver: () => undefined, history: async () => null, emit: () => {} })
+  const placement = host([]).placement("c-1")
+  const rows = (owner: LiveConversations, busy = false) => ownedSessions({
+    ...host(owner.summaries(), { work: busy ? [work(id, "running")] : [] }),
+    placement: () => placement,
+    lastMoved: (key) => owner.lastMoved(key),
+  })
+  let owner: LiveConversations | undefined
+  let opens = 0
+  const unsubscribe = journalOpened.subscribe(() => { opens++ })
   try {
-    const journal = (id: string, at: number) => {
-      writeFileSync(join(root, `${id}.sqlite`), "journal")
-      utimesSync(join(root, `${id}.sqlite`), new Date(at), new Date(at))
+    const journal = new LiveJournal(root, id)
+    journal.commit(snapshot)
+    await journal.close()
+    const db = new DatabaseSync(file)
+    try {
+      // An older journal, with a progress-only flush after the last event. The listing must rebuild the prompt cache.
+      db.exec("DROP TABLE IF EXISTS activity; DELETE FROM prompted; UPDATE progress SET revision=4 WHERE id=1")
+      db.prepare("UPDATE log SET at=?").run(old)
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+      utimesSync(file, new Date(old), new Date(old))
+      const listed = await listJournals(root)
+      assert.ok(statSync(file + "-wal").size > 0, "listing filled the missing cache")
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+      assert.ok(statSync(file).mtimeMs > old, "the checkpoint rewrote the file")
+      writeFileSync(join(root, "last-moved.json"), JSON.stringify({ version: 1, moved: { [id]: [4, NOW] } }))
+      opens = 0
+      owner = open(listed)
+    } finally {
+      db.close()
     }
-    const before = NOW - 10 * 86_400_000
-    journal("c-1", before)
-    journal("c-2", before)
-    const clock = { now: NOW }
-    const host = () => ({ dependencies: { root }, moved: new LastMovedStamps(root, () => clock.now) })
-    // SAFETY: `lastMoved` reads only the stamps it keeps (`moved`) and the journals' folder (`dependencies.root`).
-    const lastMoved = (on: ReturnType<typeof host>, id: string, revision: number) => LiveConversations.prototype.lastMoved.call(on as never, id, revision)
-    const first = host()
-    // A turn moves the revision; the list is worked out before the journal's writer has written it.
-    assert.equal(lastMoved(first, "c-1", 2), before, "the write before, for now")
-    journal("c-1", NOW + 200)
-    clock.now += 1_000
-    assert.equal(lastMoved(first, "c-1", 2), NOW + 200, "the turn's write, read again within the moment")
-    clock.now += SETTLE_MS
-    assert.equal(lastMoved(first, "c-1", 2), NOW + 200)
-    journal("c-1", clock.now)
-    assert.equal(lastMoved(first, "c-1", 2), NOW + 200, "past it, a read of the journal at that revision isn't a move")
-
-    // The host stops moments after a turn's revision was read, its write landing between.
-    assert.equal(lastMoved(first, "c-2", 5), before)
-    const landed = clock.now + 100
-    journal("c-2", landed)
-    clock.now += 200
-    first.moved.save()
-    // The second conversation's write is read once at the next start; what the starting host reads after isn't a move.
-    rmSync(join(root, "c-1.sqlite"))
-    clock.now += 3_600_000
-    const restarted = host()
-    assert.equal(lastMoved(restarted, "c-2", 5), landed, "the write that landed after the stamp, read at the start")
-    journal("c-2", clock.now)
-    assert.equal(lastMoved(restarted, "c-2", 5), landed, "and then it holds")
-    restarted.moved.save()
-    const kept = KeptStampsSchema.parse(JSON.parse(readFileSync(join(root, LAST_MOVED_FILE), "utf8")))
-    assert.deepEqual(Object.keys(kept.moved), ["c-2"], "the forgotten conversation's stamp went with its journal")
+    assert.equal(owner.listedOne(id)?.revision, 4)
+    assert.equal(owner.lastMoved(id), old, "a settled file stamp at this revision cannot promote the fork")
+    assert.deepEqual(rows(owner), [], "outside the seven-day list")
+    assert.deepEqual(rows(owner, true).map(row => [row.activityAt, row.promptedAt]), [[new Date(old).toISOString(), new Date(prompted).toISOString()]])
+    assert.equal(owner.loaded(id), false, "listing never loads history")
+    assert.equal(opens, 0, "the startup listing and reports did not open the journal again")
+    assert.equal(owner.snapshot(id)?.goal?.status, "paused", "recovery wrote a change to the log")
+    assert.ok(owner.offerSuggestion(id, { by: "utility", after: snapshot.requests[0]!.id, text: "Try another case" }))
+    assert.equal(owner.listedOne(id)?.revision, 5, "a suggestion advances only the revision")
+    assert.equal(owner.lastMoved(id), old)
+    await owner.stop()
+    owner = open()
+    assert.equal(owner.lastMoved(id), old, "reading it left it quiet at the next start too")
+    assert.deepEqual(rows(owner), [])
+    await owner.stop()
+    const working = new LiveJournal(root, id)
+    const previous = working.read()!
+    const control = previous.control!
+    const checkpoint = { ...previous, revision: previous.revision + 1, control: { ...control, bindings: control.bindings.map(binding => ({ ...binding, coveredBlocks: 1 })) } }
+    working.commit(checkpoint, previous)
+    assert.equal(working.makoLog().at(-1)?.kind, "binding.changed")
+    assert.equal(working.lastMoved, old, "recording coverage is maintenance")
+    const active = { ...checkpoint, revision: checkpoint.revision + 1, activityAt: NOW, blocks: [...previous.blocks, { type: "text" as const, text: "New output" }] }
+    working.commit(active, checkpoint)
+    await working.close()
+    owner = open()
+    assert.deepEqual(rows(owner).map(row => [row.activityAt, row.promptedAt]), [[new Date(NOW).toISOString(), new Date(prompted).toISOString()]], "new output returns it to the list with the original prompt time")
   } finally {
+    unsubscribe()
+    await owner?.stop()
     rmSync(root, { recursive: true, force: true })
   }
 })

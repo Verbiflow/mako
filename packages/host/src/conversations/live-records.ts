@@ -162,6 +162,8 @@ export class LiveRecords {
   private readonly recovered = new Map<string, LiveSummary>()
   /** Kept with the cold line but never sent with it. A missing binding (null) differs from an unpinned one. */
   private readonly pins = new WeakMap<LiveSummary, string | null>()
+  /** Activity stays on the host, separate from the time the person last sent a message. */
+  private readonly activity = new WeakMap<LiveSummary, number>()
   /** Conversations the host before this one left with a message waiting, paused or running, as `open` found them. */
   private readonly unsettled = new Set<string>()
   /**
@@ -233,7 +235,7 @@ export class LiveRecords {
         {
           const { found } = read
           if (found) {
-            const { ancestry, threadSession, unsettled, cut, nativeBindings, pin, ...summary } = found
+            const { ancestry, threadSession, unsettled, cut, nativeBindings, pin, lastMoved, ...summary } = found
             if (unsettled) this.unsettled.add(id)
             if (cut) this.cutAtRest.add(id)
             if (ancestry) this.forks.set(id, { parentId: ancestry.parentId, point: ancestry.point, createdAt: summary.createdAt, ...ancestry.firstRequest && { firstRequest: ancestry.firstRequest } })
@@ -248,7 +250,7 @@ export class LiveRecords {
               ancestry,
               session: threadSession ? SessionIdSchema.parse(threadSession) : undefined,
             })
-            this.recover(id, pin, {
+            this.recover(id, pin, lastMoved, {
               ...summary,
               session: {
                 ...summary.session,
@@ -303,9 +305,17 @@ export class LiveRecords {
     if (ancestry) this.forks.set(resident.snapshot.session.id, { parentId: ancestry.parentId, point: ancestry.point, createdAt: resident.snapshot.createdAt, ...ancestry.firstRequest && { firstRequest: ancestry.firstRequest } })
   }
 
-  private recover(id: string, pin: string | null | undefined, summary: LiveSummary): void {
+  private recover(id: string, pin: string | null | undefined, lastMoved: number, summary: LiveSummary): void {
     this.recovered.set(id, summary)
+    this.activity.set(summary, lastMoved)
     if (pin !== undefined) this.pins.set(summary, pin)
+  }
+
+  lastMoved(id: string): number | undefined {
+    const resident = this.residents.get(id)
+    const summary = resident ? this.summaryOf(resident) : this.recovered.get(id)
+    if (!summary) return undefined
+    return Math.max(summary.createdAt, summary.promptedAt ?? 0, resident?.journal.lastMoved ?? this.activity.get(summary) ?? 0)
   }
 
   pinnedAccount(id: string, harness: string): string | null | undefined {
@@ -507,7 +517,7 @@ export class LiveRecords {
     }
     const snapshot = afterRestart(previous, this.dependencies.root, (provider) => this.dependencies.driver(provider)?.backgroundStop.kind === "ends-with-turn")
     this.hooks.recovered?.(previous, snapshot)
-    journal.commit(snapshot, previous)
+    journal.commit(snapshot, previous, undefined, "restore")
     const resident = residentOf(snapshot, journal, { usedAt: this.dependencies.now?.() ?? Date.now(), loadedBy: by })
     this.add(resident)
     this.recovered.delete(id)
@@ -860,7 +870,7 @@ export class LiveRecords {
     if (this.pinned(resident)) return false
     const { snapshot } = resident
     const id = snapshot.session.id
-    this.recover(id, bindingMetadata(snapshot).pin, this.summaryOf(resident))
+    this.recover(id, bindingMetadata(snapshot).pin, resident.journal.lastMoved, this.summaryOf(resident))
     if (cutLast(snapshot.requests)) this.cutAtRest.add(id)
     else this.cutAtRest.delete(id)
     this.unloaded.set(id, {

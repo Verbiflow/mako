@@ -503,12 +503,11 @@ export function AgentThreads() {
     return list
   }, [byProject, shownRefs, pinned])
 
-  // Keep the parent's visible clock and its position together, even when
-  // only a Fin's report or a background journal write changed on its host.
+  // Order and age read the same clock. Only the order holds under the pointer.
   const projectTimes = useRailAcp(useCallback((state: AcpState) => {
-    if (!byProject || sortBy !== "recent") return NO_TIMES
-    return projectRowTimes(state, shownRefs, shownLive, threadOf, apexThreads)
-  }, [byProject, sortBy, threadOf, apexThreads, shownRefs, shownLive]), (a, b) => {
+    if (!byProject) return NO_TIMES
+    return projectRowTimes(state, shownRefs, shownLive, threadOf, apexThreads, fold)
+  }, [byProject, threadOf, apexThreads, shownRefs, shownLive, fold]), (a, b) => {
     if (a === b) return true
     if (a.size !== b.size) return false
     for (const [key, time] of a) if (time !== b.get(key)) return false
@@ -679,6 +678,7 @@ export function AgentThreads() {
       folder={folder}
       now={now}
       fold={fold}
+      times={projectTimes}
       collapsed={collapsed.includes(`ws:${folder.key}`)}
       unsent={unsentIn === folder.key}
       revealed={revealedOpen === folder.key}
@@ -807,7 +807,7 @@ export function AgentThreads() {
                     Pinned
                   </p>
                   {shownPinned.map((ref) => (
-                    <ThreadRow key={ref.path} threadRef={ref} folded={fold.byLead.get(ref.path)} showFolder />
+                    <ThreadRow key={ref.path} threadRef={ref} folded={fold.byLead.get(ref.path)} projectAt={projectTimes.get(ref.path)} now={now} showFolder />
                   ))}
                   {hiddenPinned > 0 || showAllPinned ? (
                     <button
@@ -1277,6 +1277,7 @@ interface FolderSectionProps {
   folder: ThreadFolder
   now: number
   fold: ThreadFold
+  times: ReadonlyMap<string, number>
   collapsed: boolean
   /** The Thread the person just started here and hasn't sent yet: drawn first, lit (`revealFolder`). */
   unsent?: boolean
@@ -1317,7 +1318,10 @@ function sameFolderSection(before: FolderSectionProps, after: FolderSectionProps
     was.unread === is.unread &&
     was.active === is.active &&
     was.rows.length === is.rows.length &&
-    was.rows.every((row, index) => row === is.rows[index] && before.fold.byLead.get(projectRowKey(row)) === after.fold.byLead.get(projectRowKey(row)))
+    was.rows.every((row, index) => {
+      const key = projectRowKey(row)
+      return row === is.rows[index] && before.fold.byLead.get(key) === after.fold.byLead.get(key) && before.times.get(key) === after.times.get(key)
+    })
   )
 }
 
@@ -1325,6 +1329,7 @@ const FolderSection = memo(function FolderSection({
   folder,
   now,
   fold,
+  times,
   collapsed,
   unsent = false,
   revealed = false,
@@ -1359,8 +1364,8 @@ const FolderSection = memo(function FolderSection({
   const doneRefs = folded && showDone ? folder.rows.filter((row) => folded.has(projectRowKey(row))) : []
   const { visible, more } = folderPage(refs, pages)
   const renderRow = (row: ProjectRow) => "path" in row
-    ? <ThreadRow key={row.path} threadRef={row} folded={fold.byLead.get(row.path)} indent />
-    : <LiveAgentRow key={row.key} presence={row} folded={fold.byLead.get(row.key)} indent now={now} />
+    ? <ThreadRow key={row.path} threadRef={row} folded={fold.byLead.get(row.path)} projectAt={times.get(row.path)} now={now} indent />
+    : <LiveAgentRow key={row.key} presence={row} folded={fold.byLead.get(row.key)} projectAt={times.get(row.key)} indent now={now} />
   const project = folder.cwd === null ? null : { ...folder, cwd: folder.cwd }
   // A project with a folder moves by hand, when the list is in the order worked in; a hidden one stays under Hidden.
   const sortBy = usePrefs((prefs) => prefs.railSortBy)

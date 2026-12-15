@@ -9,9 +9,8 @@ import type { FolderRecovery, PromptVersions, PromptVersionsByRequest } from "..
 import { randomBytes, randomUUID } from "node:crypto"
 import type { UnopenedConversation } from "../contracts/unopened-conversations.js"
 import type { FileHandle } from "node:fs/promises"
-import { existsSync, statSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { LastMovedStamps } from "./last-moved.js"
 import { Admission } from "../base/admission.js"
 import { NativeVerificationPendingError } from "../contracts/native-verification.js"
 import { goesOnWithHistory } from "../contracts/provider-failure.js"
@@ -198,8 +197,6 @@ export class LiveConversations {
   private readonly stops = new Map<string, { requestId: string; result: Promise<boolean> }>()
   /** The steers whose words `steerByRestart` is sending as a message of their own, under their receipt's ID. */
   private readonly restarting = new Set<string>()
-  /** Each conversation's last write as `lastMoved` read it, at the revision it read it, kept across restarts. */
-  private moved?: LastMovedStamps
   /** By conversation: when the last message that arrived for it is admitted or refused (`admitInOrder`). */
   private readonly arrivals = new Map<string, Promise<void>>()
   private settleTimer?: ReturnType<typeof setTimeout>
@@ -921,27 +918,9 @@ export class LiveConversations {
     return question && open.length ? { request: question.id, kind: "question", options: [], questions: open } : this.asks.pending(id)
   }
 
-  /**
-   * When a conversation last moved: the last write to its journal, read from the disk's times without opening it, and
-   * read again only once its revision moved (and for a moment after, `LastMovedStamps`), so a list of hundreds costs a
-   * stat for each that changed. An empty write-ahead log holds no write: a reader makes one as it opens the journal (a
-   * read-only open of a WAL journal creates it, as `journalStamp` says), and stamped by its time, every journal a
-   * starting host read moved then, and Threads quiet for weeks came back into every device's list as worked in that
-   * minute.
-   */
-  lastMoved(id: string, revision: number): number | undefined {
-    this.moved ??= new LastMovedStamps(this.dependencies.root)
-    return this.moved.at(id, revision, () => {
-      const times = [`${id}.sqlite`, `${id}.sqlite-wal`].flatMap((name) => {
-        try {
-          const info = statSync(join(this.dependencies.root, name))
-          return info.size ? [info.mtimeMs] : []
-        } catch {
-          return []
-        }
-      })
-      return times.length ? Math.max(...times) : undefined
-    })
+  /** Only recorded work moves a conversation. A revision can change for a suggestion or a restored roster. */
+  lastMoved(id: string): number | undefined {
+    return this.records.lastMoved(id)
   }
 
   snapshot(id: string): LiveSnapshot | null {
@@ -3003,9 +2982,6 @@ export class LiveConversations {
     this.wakesStopped = true
     clearTimeout(this.wakeTimer?.timer)
     this.wakeTimer = undefined
-    // The stamps kept since the last write of them go now: lost, the next start reads those journals, which its own jobs
-    // open, as worked in then.
-    this.moved?.save()
     return this.closing.stop()
   }
 
