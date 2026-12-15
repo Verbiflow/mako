@@ -953,7 +953,7 @@ async function bulkLoadsAreNamed() {
       work: () => [],
       waitingOn: (id: string) => owner.waitingOn(id),
       hidden: () => new Set(archives.snapshot().keys),
-      lastMoved: (id: string, revision: number) => owner.lastMoved(id, revision),
+      lastMoved: (id: string) => owner.lastMoved(id),
       // SAFETY: test IDs in the Thread store's shapes, which brand plain UUIDs.
       placement: (id: string) => ({ thread: id, session: id }) as never,
       executions: () => new Map(),

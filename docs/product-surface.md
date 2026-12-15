@@ -574,8 +574,11 @@ row. A pinned Apex without a catalog entry takes a full row above the folders. O
 without a Thread ID stay local. Project Settings lists Windows drive roots as well as Unix roots.
 
 Inside each project the desk sorts local and remote Threads together before showing the first four.
-Latest activity uses the time shown on the row. For a parent with quiet Fins that means the later of the
-person’s last message and the latest Fin start. A Fin report alone cannot bring an old parent to the top.
+Latest activity and the row’s age use the person’s last message or steer when known, even if an older
+device reports a later journal write. A Session without a known message keeps its file or listed activity
+time, or its start if that’s all it has. A folded Thread uses the latest of its Sessions’ times. For a parent
+with quiet Fins, only the person’s latest message or steer across those Sessions and the latest Fin start
+count. A Fin report alone cannot bring an old parent to the top.
 A busy row can hold its place until it settles, and the order holds under the pointer. Newest first uses
 the Thread’s first Session. By name uses the displayed title. Opening a row selects it without pinning it.
 

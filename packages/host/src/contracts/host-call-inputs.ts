@@ -3391,6 +3391,7 @@ const inputs = {
       z.union([
         z.object({
           kind: z.literal("snapshot"),
+          wide: z.literal(true).optional(),
           from: z.object({ blocks: z.number(), base: z.number() }).optional(),
           epoch: z.string().optional(),
           ifCurrent: z

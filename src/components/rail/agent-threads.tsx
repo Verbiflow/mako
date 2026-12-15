@@ -509,12 +509,11 @@ export function AgentThreads() {
     return rows.sort((a, b) => at.get(projectRowKey(a))! - at.get(projectRowKey(b))!)
   }, [byProject, shownRefs, shownLive, pinned])
 
-  // Keep the parent's visible clock and its position together, even when
-  // only a Fin's report or a background journal write changed on its host.
+  // The same Thread keeps its age through pinning and grouping. Only the order holds under the pointer.
   const projectTimes = useRailAcp(useCallback((state: AcpState) => {
-    if (!byProject || sortBy !== "recent") return NO_TIMES
-    return projectRowTimes(state, shownRefs, shownLive, threadOf, apexThreads)
-  }, [byProject, sortBy, threadOf, apexThreads, shownRefs, shownLive]), (a, b) => {
+    if (!byProject && !organised) return NO_TIMES
+    return projectRowTimes(state, shownRefs, shownLive, threadOf, apexThreads, fold)
+  }, [byProject, organised, threadOf, apexThreads, shownRefs, shownLive, fold]), (a, b) => {
     if (a === b) return true
     if (a.size !== b.size) return false
     for (const [key, time] of a) if (time !== b.get(key)) return false
@@ -688,6 +687,7 @@ export function AgentThreads() {
       hint={hints.get(folder.key)}
       now={now}
       fold={fold}
+      times={projectTimes}
       collapsed={collapsed.includes(`ws:${folder.key}`)}
       unsent={unsentIn === folder.key}
       revealed={revealedOpen === folder.key}
@@ -787,6 +787,7 @@ export function AgentThreads() {
           ) : organised && sections ? (
             <OrganisedList
               sections={sections}
+              times={projectTimes}
               fold={fold}
               now={now}
               finsShown={grouping === "apex-fins"}
@@ -815,9 +816,7 @@ export function AgentThreads() {
                     <PinIcon className="size-3 fill-current opacity-60" />
                     Pinned
                   </p>
-                  {shownPinned.map((ref) => "path" in ref
-                    ? <ThreadRow key={ref.path} threadRef={ref} folded={fold.byLead.get(ref.path)} showFolder />
-                    : <LiveAgentRow key={ref.key} presence={ref} folded={fold.byLead.get(ref.key)} now={now} />)}
+                  {shownPinned.map((row) => railRow(row, fold, projectTimes, now, "top"))}
                   {hiddenPinned > 0 || showAllPinned ? (
                     <button
                       type="button"
@@ -1287,6 +1286,7 @@ interface FolderSectionProps {
   hint?: string
   now: number
   fold: ThreadFold
+  times: ReadonlyMap<string, number>
   collapsed: boolean
   /** The Thread the person just started here and hasn't sent yet: drawn first, lit (`revealFolder`). */
   unsent?: boolean
@@ -1328,7 +1328,10 @@ function sameFolderSection(before: FolderSectionProps, after: FolderSectionProps
     was.unread === is.unread &&
     was.active === is.active &&
     was.rows.length === is.rows.length &&
-    was.rows.every((row, index) => row === is.rows[index] && before.fold.byLead.get(projectRowKey(row)) === after.fold.byLead.get(projectRowKey(row)))
+    was.rows.every((row, index) => {
+      const key = projectRowKey(row)
+      return row === is.rows[index] && before.fold.byLead.get(key) === after.fold.byLead.get(key) && before.times.get(key) === after.times.get(key)
+    })
   )
 }
 
@@ -1337,6 +1340,7 @@ const FolderSection = memo(function FolderSection({
   hint,
   now,
   fold,
+  times,
   collapsed,
   unsent = false,
   revealed = false,
@@ -1370,9 +1374,7 @@ const FolderSection = memo(function FolderSection({
   const refs = folded ? folder.rows.filter((row) => !folded.has(projectRowKey(row))) : folder.rows
   const doneRefs = folded && showDone ? folder.rows.filter((row) => folded.has(projectRowKey(row))) : []
   const { visible, more } = folderPage(refs, pages)
-  const renderRow = (row: ProjectRow) => "path" in row
-    ? <ThreadRow key={row.path} threadRef={row} folded={fold.byLead.get(row.path)} indent />
-    : <LiveAgentRow key={row.key} presence={row} folded={fold.byLead.get(row.key)} indent now={now} />
+  const renderRow = (row: ProjectRow) => railRow(row, fold, times, now, "folder")
   const project = folder.cwd === null ? null : { ...folder, cwd: folder.cwd }
   // A project with a folder moves by hand, when the list is in the order worked in; a hidden one stays under Hidden.
   const sortBy = usePrefs((prefs) => prefs.railSortBy)
@@ -1540,12 +1542,13 @@ function SectionAction({ label, onClick, children }: { label: string; onClick: (
   )
 }
 
-function organisedRow(row: OrganisedRow, fold: ThreadFold, now: number, detailed: boolean): ReactNode {
-  return row.kind === "native" ? (
-    <ThreadRow key={row.key} threadRef={row.ref} folded={fold.byLead.get(row.key)} showFolder={!detailed} detailed={detailed} />
-  ) : (
-    <LiveAgentRow key={row.key} presence={row.presence} folded={fold.byLead.get(row.key)} now={now} detailed={detailed} />
-  )
+/** A pin changes a row's surroundings. Its folded Sessions and clock stay with the row. */
+function railRow(row: ProjectRow, fold: ThreadFold, times: ReadonlyMap<string, number>, now: number, place: "folder" | "top" | "apex") {
+  const key = projectRowKey(row)
+  const props = { folded: fold.byLead.get(key), projectAt: times.get(key), now, indent: place === "folder", detailed: place === "apex" }
+  return "path" in row
+    ? <ThreadRow key={key} threadRef={row} {...props} showFolder={place === "top"} />
+    : <LiveAgentRow key={key} presence={row} {...props} />
 }
 
 /**
@@ -1554,9 +1557,10 @@ function organisedRow(row: OrganisedRow, fold: ThreadFold, now: number, detailed
  * pinned ones first, a page at a time, a Thread that leads Fins two lines with them hung under it, and those at rest
  * (Done for three days, or quiet for a week) under one "N settled" line. With `finsShown` every row shows its open Fins.
  */
-function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, onShowSettled, pages, onMore }: {
+function OrganisedList({ sections, fold, times, now, finsShown, settled, showSettled, onShowSettled, pages, onMore }: {
   sections: { apexes: readonly OrganisedRow[]; made: ReadonlySet<string>; others: readonly OrganisedRow[]; pinned: readonly string[] }
   fold: ThreadFold
+  times: ReadonlyMap<string, number>
   now: number
   finsShown: boolean
   /** The rows Done long enough to rest at the foot, one key a line. */
@@ -1568,6 +1572,7 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
 }) {
   // New Apex wherever its form is: the desk's, and the laptop browser's, which mounts the same dialog.
   const apexNew = useCommandOffered("apex.new")
+  const render = (row: OrganisedRow, place: "top" | "apex") => railRow(row.kind === "native" ? row.ref : row.presence, fold, times, now, place)
   const settledSet = useMemo(() => new Set(settled.split("\n").filter(Boolean)), [settled])
   const open = settledSet.size ? sections.others.filter((row) => !settledSet.has(row.key)) : sections.others
   const rested = settledSet.size ? sections.others.filter((row) => settledSet.has(row.key)) : []
@@ -1592,7 +1597,7 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
         </>}
       />
       {apexRows.length ? (
-        <ApexSection pinned={sections.pinned} rows={apexRows} fold={fold} row={(row) => organisedRow(row, fold, now, true)} />
+        <ApexSection pinned={sections.pinned} rows={apexRows} fold={fold} row={(row) => render(row, "apex")} />
       ) : !apexNew ? (
         <p className="px-2 pb-1 text-label text-faint">No Apexes yet</p>
       ) : (
@@ -1612,7 +1617,7 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
         className="mt-3"
         action={<SectionAction label="New thread" onClick={() => runCommand("session.new")}><PlusIcon className="size-3.5" /></SectionAction>}
       />
-      {shown.map((row) => organisedRow(row, fold, now, false))}
+      {shown.map((row) => render(row, "top"))}
       {more > 0 ? (
         <button type="button" data-threads-more={more} onClick={onMore} className="pressable flex h-7 w-full items-center px-2.5 text-left text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-muted-foreground">
           Show {Math.min(more, THREAD_PAGE)} more
@@ -1632,7 +1637,7 @@ function OrganisedList({ sections, fold, now, finsShown, settled, showSettled, o
             {rested.length} settled
             <ChevronRightIcon className={cn("size-3 transition-transform duration-200 ease-out", showSettled && "rotate-90")} />
           </button>
-          {showSettled ? rested.map((row) => organisedRow(row, fold, now, false)) : null}
+          {showSettled ? rested.map((row) => render(row, "top")) : null}
         </>
       ) : null}
     </div>

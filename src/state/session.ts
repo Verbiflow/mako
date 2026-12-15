@@ -53,7 +53,7 @@ import { cloudAccountStore, heardAccountEvent } from "@/state/cloud-account"
 import { offerCloudProjects } from "@/state/cloud-projects"
 import { cloudTurnOn } from "@/state/cloud-turn-on"
 import { simulatorSetup } from "@/state/simulator-setup"
-import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
+import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, refreshReconnectedOwner, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
 import { recoverPendingPrompts, restorePendingMessages } from "@/state/acp-queue"
 import { watchPendingMessages } from "@/state/message-outbox"
 import { createHook, createStore, shallowEqual } from "@/state/store"
@@ -278,7 +278,7 @@ function noteTabTurn(id: string, before: SessionMeta | undefined, cache: TabCach
 function apply(event: HostEvent) {
   if (event.type === "live-owner-connection") {
     if (event.connected) {
-      void Promise.all(event.ids.map(async (id) => await hydrateLive(id) ? id : null)).then((ids) => {
+      void Promise.all(event.ids.map(async (id) => await refreshReconnectedOwner(id) ? id : null)).then((ids) => {
         const restored = ids.filter((id): id is string => id !== null)
         return recoverPendingPrompts(restored, new Set(restored))
       })

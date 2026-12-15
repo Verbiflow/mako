@@ -8,14 +8,15 @@ import { declareSessionReview } from "@mako/host/conversations/session-review"
 import { ThreadStore } from "@mako/host/threads/store"
 import { QuietSessions, historyProject } from "@mako/host/conversations/quiet-sessions"
 import { HistoryHeadsSchema, HistoryWriteSchema, type HistoryHeads, type HistoryWrite } from "@mako/protocol/session-history"
-import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { PrincipalIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, statSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
-import { LAST_MOVED_FILE, LastMovedStamps, SETTLE_MS } from "@mako/host/conversations/last-moved"
+import { journalOpened } from "@mako/host/conversations/journal-reclaim"
+import { listJournals } from "@mako/host/conversations/live-records"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -29,7 +30,7 @@ import { AccountSessions } from "@mako/protocol/account-sessions"
 import { MovesUnderWay } from "@mako/host/conversations/moves-under-way"
 import { SENT_EVERY_MS, SentProgress } from "@mako/host/conversations/cloud-moves"
 import type { MoveSent } from "@mako/host/contracts/cloud-threads"
-import { ACTIVITY_REPORT_MS, RESEND_MS, conversationShown, FINS_COALESCE_MS, finAsking, nativeConversation, ownedSessions, REPORT_WORK, SessionPublisher, SessionReporter, SWEEP_MS, type ConversationShown, type NativeRow, type ReportSources, type SessionLink } from "@mako/host/conversations/session-report"
+import { ACTIVITY_REPORT_MS, RESEND_MS, conversationShown, FINS_COALESCE_MS, finAsking, nativeConversation, ownedSessions, ReportWindow, REPORT_WORK, SessionPublisher, SessionReporter, SWEEP_MS, type ConversationShown, type NativeRow, type ReportSources, type SessionLink } from "@mako/host/conversations/session-report"
 import { namedWork } from "@mako/host/base/event-loop"
 import type { ExternalThreadActivity } from "@mako/host/contracts/host-events-boot"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
@@ -141,7 +142,7 @@ test("a fork's row says the Session it was forked from, read for every row in on
   assert.deepEqual(asked, [3])
 })
 
-test("a Thread worked in within the week is listed whole, its older Sessions too; an older one only while a Session of it works or waits; when it moved is its journal's last write", () => {
+test("a Thread worked in within the week is listed whole, its older Sessions too; an older one only while a Session of it works or waits", () => {
   const old = NOW - SYNC_WINDOW_MS - 1
   const threads = { "c-1": 101, "c-2": 102, "c-3": 103, "c-4": 103 }
   const rows = ownedSessions(host([summary("c-1", old), summary("c-2", old), summary("c-3", old), summary("c-4", old)], { work: [work("c-2", "running")], moved: { "c-3": NOW - 60_000 }, threads }))
@@ -282,86 +283,82 @@ test("an interrupted report resumes at the acknowledged boundary and never cross
   assert.equal(writes.length, 4, "a sign-in change stops the remaining withdrawal pages")
 })
 
-test("when a conversation moved is its journal's last write at a new revision: an empty write-ahead log isn't one, nor a read of it after a restart", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-last-moved-"))
-  try {
-    const written = NOW - 10 * 86_400_000
-    writeFileSync(join(root, "c-1.sqlite"), "journal")
-    utimesSync(join(root, "c-1.sqlite"), new Date(written), new Date(written))
-    // A starting host's job opened it read-only just now: SQLite left an empty log beside it.
-    writeFileSync(join(root, "c-1.sqlite-wal"), "")
-    // A host, as far as `lastMoved` reads one: the journals' folder, and the stamps it keeps (`moved`).
-    const clock = { now: NOW }
-    const host = () => ({ dependencies: { root }, moved: new LastMovedStamps(root, () => clock.now) })
-    // SAFETY: `lastMoved` reads only the stamps it keeps (`moved`) and the journals' folder (`dependencies.root`).
-    const lastMoved = (on: ReturnType<typeof host>, id: string, revision: number) => LiveConversations.prototype.lastMoved.call(on as never, id, revision)
-    const first = host()
-    assert.equal(lastMoved(first, "c-1", 1), written, "the journal's own write, ten days ago: out of the window")
-    clock.now += SETTLE_MS
-    first.moved.save()
-    // The host starts again, and a job of its reads the journal in: rows written ahead, a checkpoint at its close.
-    utimesSync(join(root, "c-1.sqlite"), new Date(NOW), new Date(NOW))
-    writeFileSync(join(root, "c-1.sqlite-wal"), "rows written ahead of a turn")
-    utimesSync(join(root, "c-1.sqlite-wal"), new Date(NOW), new Date(NOW))
-    const restarted = host()
-    assert.equal(lastMoved(restarted, "c-1", 1), written, "at the revision it was read at, a load isn't a move, after a restart too")
-    assert.equal(lastMoved(restarted, "c-1", 2), NOW, "the conversation moved: its journal's last write")
-    // The host stops within the moments a burst of reports waits to write the stamps: they're written as it stops, or
-    // the next start reads the journal its own jobs just opened as worked in then.
-    // SAFETY: `stop` reads only what it stops; the stand-ins have nothing to stop.
-    await LiveConversations.prototype.stop.call({ ...restarted, accounts: { stop() {} }, folderHolds: { stop() {} }, closing: { stop: async () => {} } } as never)
-    for (const name of ["c-1.sqlite", "c-1.sqlite-wal"]) utimesSync(join(root, name), new Date(NOW + 3_600_000), new Date(NOW + 3_600_000))
-    assert.equal(lastMoved(host(), "c-1", 2), NOW, "a stamp kept moments before the host stopped is there at its next start")
-  } finally {
-    rmSync(root, { recursive: true, force: true })
+test("an idle fork keeps its recorded activity through a listing, checkpoint, restore and revision changes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-journal-activity-"))
+  const snapshot = auditSnapshot(1, "codex")
+  const { id, harness } = snapshot.session
+  const file = join(root, id + ".sqlite")
+  const old = NOW - SYNC_WINDOW_MS - 86_400_000
+  const prompted = old - 1000
+  snapshot.createdAt = prompted - 1000
+  snapshot.goal = { objective: "Check the fixture", status: "active", by: "mako", setAt: prompted, updatedAt: old }
+  snapshot.session.status = "ready"
+  snapshot.requests[0] = { ...snapshot.requests[0]!, status: "completed", createdAt: prompted, actor: { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) } }
+  snapshot.control = {
+    ancestry: { kind: "fork", parentId: randomUUID(), sourceRevision: 2, point: JSON.stringify({ kind: "run", requestId: randomUUID() }) },
+    activeBindingId: id, bindings: [{ id, provider: harness, coveredBlocks: 0, includesBase: false }], transfers: [], merges: [],
   }
-})
-
-/** `last-moved.json` as a test reads it back: each conversation's revision, stamp and, unsettled, when it was kept. */
-const KeptStampsSchema = z.object({ moved: z.record(z.string(), z.array(z.number().nullable())) })
-
-test("a stamp read before its turn's write landed is read again for a moment, and once after a restart; a conversation forgotten leaves the stamps", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-last-moved-settle-"))
+  const open = (listed?: Awaited<ReturnType<typeof listJournals>>) => new LiveConversations({ root, appPath: root, listed, driver: () => undefined, history: async () => null, emit: () => {} })
+  const placement = host([]).placement("c-1")
+  const rows = (owner: LiveConversations, busy = false) => ownedSessions({
+    ...host(owner.summaries(), { work: busy ? [work(id, "running")] : [] }),
+    placement: () => placement,
+    lastMoved: (key) => owner.lastMoved(key),
+  })
+  let owner: LiveConversations | undefined
+  let opens = 0
+  const unsubscribe = journalOpened.subscribe(() => { opens++ })
   try {
-    const journal = (id: string, at: number) => {
-      writeFileSync(join(root, `${id}.sqlite`), "journal")
-      utimesSync(join(root, `${id}.sqlite`), new Date(at), new Date(at))
+    const journal = new LiveJournal(root, id)
+    journal.commit(snapshot)
+    await journal.close()
+    const db = new DatabaseSync(file)
+    try {
+      // An older journal, with a progress-only flush after the last event. The listing must rebuild the prompt cache.
+      db.exec("DROP TABLE IF EXISTS activity; DELETE FROM prompted; UPDATE progress SET revision=4 WHERE id=1")
+      db.prepare("UPDATE log SET at=?").run(old)
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+      utimesSync(file, new Date(old), new Date(old))
+      const listed = await listJournals(root)
+      assert.ok(statSync(file + "-wal").size > 0, "listing filled the missing cache")
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+      assert.ok(statSync(file).mtimeMs > old, "the checkpoint rewrote the file")
+      writeFileSync(join(root, "last-moved.json"), JSON.stringify({ version: 1, moved: { [id]: [4, NOW] } }))
+      opens = 0
+      owner = open(listed)
+    } finally {
+      db.close()
     }
-    const before = NOW - 10 * 86_400_000
-    journal("c-1", before)
-    journal("c-2", before)
-    const clock = { now: NOW }
-    const host = () => ({ dependencies: { root }, moved: new LastMovedStamps(root, () => clock.now) })
-    // SAFETY: `lastMoved` reads only the stamps it keeps (`moved`) and the journals' folder (`dependencies.root`).
-    const lastMoved = (on: ReturnType<typeof host>, id: string, revision: number) => LiveConversations.prototype.lastMoved.call(on as never, id, revision)
-    const first = host()
-    // A turn moves the revision; the list is worked out before the journal's writer has written it.
-    assert.equal(lastMoved(first, "c-1", 2), before, "the write before, for now")
-    journal("c-1", NOW + 200)
-    clock.now += 1_000
-    assert.equal(lastMoved(first, "c-1", 2), NOW + 200, "the turn's write, read again within the moment")
-    clock.now += SETTLE_MS
-    assert.equal(lastMoved(first, "c-1", 2), NOW + 200)
-    journal("c-1", clock.now)
-    assert.equal(lastMoved(first, "c-1", 2), NOW + 200, "past it, a read of the journal at that revision isn't a move")
-
-    // The host stops moments after a turn's revision was read, its write landing between.
-    assert.equal(lastMoved(first, "c-2", 5), before)
-    const landed = clock.now + 100
-    journal("c-2", landed)
-    clock.now += 200
-    first.moved.save()
-    // The second conversation's write is read once at the next start; what the starting host reads after isn't a move.
-    rmSync(join(root, "c-1.sqlite"))
-    clock.now += 3_600_000
-    const restarted = host()
-    assert.equal(lastMoved(restarted, "c-2", 5), landed, "the write that landed after the stamp, read at the start")
-    journal("c-2", clock.now)
-    assert.equal(lastMoved(restarted, "c-2", 5), landed, "and then it holds")
-    restarted.moved.save()
-    const kept = KeptStampsSchema.parse(JSON.parse(readFileSync(join(root, LAST_MOVED_FILE), "utf8")))
-    assert.deepEqual(Object.keys(kept.moved), ["c-2"], "the forgotten conversation's stamp went with its journal")
+    assert.equal(owner.listedOne(id)?.revision, 4)
+    assert.equal(owner.lastMoved(id), old, "a settled file stamp at this revision cannot promote the fork")
+    assert.deepEqual(rows(owner), [], "outside the seven-day list")
+    assert.deepEqual(rows(owner, true).map(row => [row.activityAt, row.promptedAt]), [[new Date(old).toISOString(), new Date(prompted).toISOString()]])
+    assert.equal(owner.loaded(id), false, "listing never loads history")
+    assert.equal(opens, 0, "the startup listing and reports did not open the journal again")
+    assert.equal(owner.snapshot(id)?.goal?.status, "paused", "recovery wrote a change to the log")
+    assert.ok(owner.offerSuggestion(id, { by: "utility", after: snapshot.requests[0]!.id, text: "Try another case" }))
+    assert.equal(owner.listedOne(id)?.revision, 5, "a suggestion advances only the revision")
+    assert.equal(owner.lastMoved(id), old)
+    await owner.stop()
+    owner = open()
+    assert.equal(owner.lastMoved(id), old, "reading it left it quiet at the next start too")
+    assert.deepEqual(rows(owner), [])
+    await owner.stop()
+    const working = new LiveJournal(root, id)
+    const previous = working.read()!
+    const control = previous.control!
+    const checkpoint = { ...previous, revision: previous.revision + 1, control: { ...control, bindings: control.bindings.map(binding => ({ ...binding, coveredBlocks: 1 })) } }
+    working.commit(checkpoint, previous)
+    assert.equal(working.makoLog().at(-1)?.kind, "binding.changed")
+    assert.equal(working.lastMoved, old, "recording coverage is maintenance")
+    const active = { ...checkpoint, revision: checkpoint.revision + 1, activityAt: NOW, blocks: [...previous.blocks, { type: "text" as const, text: "New output" }] }
+    working.commit(active, checkpoint)
+    await working.close()
+    owner = open()
+    assert.deepEqual(rows(owner).map(row => [row.activityAt, row.promptedAt]), [[new Date(NOW).toISOString(), new Date(prompted).toISOString()]], "new output returns it to the list with the original prompt time")
   } finally {
+    unsubscribe()
+    await owner?.stop()
     rmSync(root, { recursive: true, force: true })
   }
 })
@@ -518,7 +515,7 @@ test("the owner limit can split a Thread without losing its overflow from histor
   const report = () => ownedSessions(host(sessions), rows => overflow.push(rows.map(item => item.session)))
   const publisher = new SessionPublisher({
     rows: report,
-    rowsOf: () => ownedSessions(host([sessions[last - 1]!])),
+    rowsOf: () => ({ rows: ownedSessions(host(sessions)), threads: new Set([uuid(100)]) }),
     now: () => now, schedule: () => {},
   })
   const link = { link: await newLink(), served: { version: 6, sessions: () => true, ephemeral: () => false, live: () => true } }
@@ -1147,7 +1144,10 @@ test("a batch reworks its own conversation's row, never the whole list; the whol
   const rowOf = (n: number) => ({ ...row(n, "working"), activityAt: new Date(activity).toISOString() })
   const publisher = new SessionPublisher({
     rows: () => (whole++, [row(1), row(2), row(3)]),
-    rowsOf: (conversations) => (asked.push([...conversations]), [...conversations].map((conversation) => rowOf(Number(conversation.slice(2))))),
+    rowsOf: (conversations) => {
+      asked.push([...conversations])
+      return { rows: [...conversations].map((conversation) => rowOf(Number(conversation.slice(2)))), threads: new Set<string>() }
+    },
     now: () => now,
     schedule: () => {},
   })
@@ -1194,7 +1194,10 @@ test("a conversation's work moving with no batch (a checkpoint released, a start
   let serving: SessionLink | undefined
   const publisher = new SessionPublisher({
     rows: () => (whole++, [row(1), row(2, state)]),
-    rowsOf: (conversations) => (asked.push([...conversations]), [...conversations].map((conversation) => row(Number(conversation.slice(2)), state))),
+    rowsOf: (conversations) => {
+      asked.push([...conversations])
+      return { rows: [...conversations].map((conversation) => row(Number(conversation.slice(2)), state)), threads: new Set<string>() }
+    },
     now: () => now,
     reportNow: () => publisher.report(serving),
     schedule: (run) => { soon.push(run) },
@@ -1209,6 +1212,54 @@ test("a conversation's work moving with no batch (a checkpoint released, a start
   assert.equal(whole, 1, "the whole list isn't worked out")
   assert.deepEqual(asked, [["c-2"]], "its own row is")
   assert.deepEqual(sent.at(-1)!.listed.map((each) => `${each.conversation} ${each.state}`), ["c-2 idle"], "and goes now, not at the reconcile")
+})
+
+test("a Fin qualifies by its own work or start when its parent is expired or has no path", async () => {
+  const cutoff = NOW - SYNC_WINDOW_MS
+  const old = cutoff - 1
+  const power = { onBattery: true, lowPower: true, percent: 10 }
+  const fin = (id: number, state: ListedFin["state"], at = old): ListedFin => ({
+    thread: ThreadIdSchema.parse(uuid(200 + id)), name: `Fin ${id}`, harness: "claude", state, startedAt: new Date(at).toISOString(),
+  })
+  const fins = [
+    fin(2, { kind: "working" }), fin(3, { kind: "ended", outcome: "done" }, cutoff), fin(4, { kind: "ended", outcome: "done" }),
+    fin(5, { kind: "blocked", question: "Continue?", on: "person" }), fin(6, { kind: "working" }), fin(7, { kind: "working" }),
+    fin(8, { kind: "working" }), fin(9, { kind: "working" }), fin(10, { kind: "working" }), fin(11, { kind: "working" }), fin(12, { kind: "working" }),
+  ]
+  const rows = ownedSessions({ ...host([summary("c-1", old, { nativeId: "parent" })]), fins: () => fins })
+  assert.equal(rows.length, 1)
+  const parent = rows[0]!
+  const refs = [2, 3, 4, 5, 6, 7, 8, 9, 11, 12].map(id => nativeRow(id, NOW, { archived: id === 6, nativeArchived: id === 7 }))
+  const window = new ReportWindow(refs)
+  const hidden = new Set([threadArchiveKey({ kind: "file", path: nativeRow(8, NOW).path }), threadArchiveKey({ kind: "native", provider: "claude", nativeId: "native-9" })])
+  // Both still have local paths. One moved away and the other now belongs to a different parent.
+  const lookup = window.fins(hidden, child => child === uuid(211) ? undefined : child === uuid(212) ? uuid(101) : parent.thread)
+  const agents = new Map([[parent.thread, [...refs, nativeRow(10, NOW), refs[0]!]]])
+  const select = (row: ReportedSession, path?: string, now = NOW) => uploadScope([row], power, () => path, now, agents, lookup)
+  const ids = (scope: SyncScope) => scope.sessions.map(item => item.nativeId)
+  const expected = ["native-2", "native-5", "native-3"]
+  assert.deepEqual(ids(select(parent, "/parent")), expected)
+  assert.deepEqual(ids(select({ ...parent, activityAt: new Date(NOW).toISOString() })), expected)
+  assert.deepEqual(ids(select({ ...parent, nativeId: undefined })), expected)
+  assert.deepEqual(ids(select(parent, "/parent", NOW + 1)), expected.slice(0, 2))
+  assert.deepEqual(ids(select({ ...parent, state: "working" }, "/parent")), ["parent", "native-2", "native-3", "native-4", "native-5"])
+  assert.deepEqual(ids(select({ ...parent, fins: undefined }, "/parent")), [])
+  assert.deepEqual(select(parent).sessions.map(item => [item.thread, item.busy, item.tier]), [
+    [parent.thread, true, "now"], [parent.thread, true, "now"], [parent.thread, false, "week"],
+  ])
+  const scopes: SyncScope[] = []
+  const link = { id: "fixture", base: "https://example.com", authorization: randomUUID() }
+  const uploads = new SessionUploads({
+    rows: () => rows, agents: () => agents, fins: () => lookup, path: () => undefined,
+    natives: () => new Map([["claude\nnative-2", uuid(2)]]),
+    links: async () => ({ state: "on", copies: link, originals: link }), power: async () => power,
+    scope: async scope => { scopes.push(scope) }, copies: async () => {}, originals: async () => {},
+    status: async () => null, backfill: async () => undefined, now: () => NOW,
+  })
+  await uploads.tick()
+  assert.deepEqual(ids(scopes[0]!), ["native-2"], "only native IDs attributed to this account can upload")
+  assert.equal(scopes[0]?.paused, true)
+  assert.equal(scopes[0]?.inventory?.history, "paused")
 })
 
 test("a look at the uploads that left something undone says so, and one that didn't, doesn't", async () => {
@@ -1240,6 +1291,81 @@ test("a look at the uploads that left something undone says so, and one that did
   assert.equal(uploads.needsRetry(), true, "a look that threw is tried again")
 })
 
+test("journal and native edits replace just their Thread, including siblings that aged out together", async () => {
+  let now = NOW
+  const cutoff = NOW - SYNC_WINDOW_MS
+  const old = cutoff - 1
+  const journals = [summary("c-1", old), summary("c-2", old), summary("c-3", old), summary("c-4", NOW)]
+  const moved = { "c-1": cutoff }
+  const thread = uuid(100)
+  const native = (at: number) => nativeRow(5, at, { threadId: thread })
+  const window = new ReportWindow([native(old), nativeRow(6, NOW, { threadId: thread, archived: true }), nativeRow(7, NOW, { threadId: thread }), nativeRow(8, NOW)])
+  const sources = {
+    ...host(journals, { moved, threads: { "c-4": 104 }, archived: ["c-3"], native: window.rows }),
+    now: () => now,
+    publication: {
+      conversations: new Set(journals.map(item => item.session.id)), sessions: new Set([1, 2, 3, 4, 5, 6, 8].map(uuid)),
+      threads: new Set([thread, uuid(104), uuid(208)]), review: false,
+      natives: new Map([5, 6, 8].map(n => [`claude\nnative-${n}`, uuid(n)])),
+    },
+  }
+  const store = {
+    journalPlacement: sources.placement,
+    threadConversations: (threads: Iterable<string>) => {
+      assert.deepEqual([...threads], [thread])
+      return new Map([[thread, [["c-1"], ["c-2"], ["c-3"]]]])
+    },
+  }
+  const sent: SessionsReport[] = []
+  let whole = 0
+  const reads: number[][] = []
+  const publisher = new SessionPublisher({
+    rows: () => (whole++, ownedSessions(sources)),
+    rowsOf: (ids, paths) => {
+      const affected = window.affected(ids, paths, store)
+      assert.ok(affected)
+      const { only, natives, threads } = affected
+      reads.push([only.size, natives.length])
+      return { rows: ownedSessions({ ...sources, summaries: () => journals.filter(item => only.has(item.session.id)), native: () => natives }), threads }
+    },
+    now: () => now, schedule: () => {},
+  })
+  const link = { link: await newLink(), served: { version: 19, sessions: (report: SessionsReport) => (sent.push(report), true), ephemeral: () => false, live: () => true } }
+  const check = (count: number) => {
+    publisher.report(link)
+    const listed = publisher.listed()!
+    assert.equal(listed.length, count)
+    const sorted = (rows: readonly ReportedSession[]) => [...rows].sort((a, b) => a.session.localeCompare(b.session))
+    assert.deepEqual(sorted(listed), sorted(ownedSessions(sources)))
+    now += 2_000
+  }
+  check(5)
+  const unrelated = publisher.listed()!.find(item => item.session === uuid(8))
+  publisher.conversationMoved("c-2")
+  check(2)
+  moved["c-1"] = now
+  publisher.conversationMoved("c-1")
+  check(5)
+  const frames = sent.length
+  publisher.conversationMoved("c-2")
+  publisher.nativeChanged(native(old).path)
+  check(5)
+  assert.equal(sent.length, frames, "unchanged siblings send no edits or removals")
+  moved["c-1"] = old
+  publisher.conversationMoved("c-1")
+  check(2)
+  assert.ok(window.update(native(now)))
+  publisher.nativeChanged(native(now).path)
+  check(5)
+  publisher.conversationMoved("c-2")
+  check(5)
+  assert.equal(publisher.listed()!.find(item => item.session === uuid(8)), unrelated)
+  assert.equal(whole, 1)
+  assert.deepEqual(reads, Array.from({ length: 6 }, () => [3, 3]))
+  assert.equal(window.affected(new Set(), new Set(["/gone"]), store), undefined)
+  publisher.close()
+})
+
 test("a native session's write or catalog row reworks its own rows, never the whole list; one gone from the window reworks it whole", async () => {
   let now = NOW
   let whole = 0
@@ -1248,14 +1374,14 @@ test("a native session's write or catalog row reworks its own rows, never the wh
   let gone = false
   // Three native sessions at /n/1, /n/2 and /n/3, their rows s-1 to s-3; /n/2's goes working.
   let second: ReportedSession["state"] = "idle"
-  const nativeRow = (n: number, state: ReportedSession["state"] = "idle") => ({ ...row(n, state), conversation: `native:${n}`, session: `s-${n}` })
+  const nativeRow = (n: number, state: ReportedSession["state"] = "idle") => ({ ...row(n, state), thread: uuid(200 + n), conversation: `native:${n}`, session: `s-${n}` })
   const publisher = new SessionPublisher({
     rows: () => (whole++, [nativeRow(1), nativeRow(2, second), nativeRow(3)]),
-    rowsOfNative: (paths) => {
+    rowsOf: (_, paths) => {
       native.push([...paths])
       if (gone) return undefined
       const rows = [...paths].map((path) => nativeRow(Number(path.slice(3)), path === "/n/2" ? second : "idle"))
-      return { rows, sessions: new Set(rows.map((each) => each.session)) }
+      return { rows, threads: new Set(rows.map((each) => each.thread)) }
     },
     now: () => now,
     schedule: () => {},

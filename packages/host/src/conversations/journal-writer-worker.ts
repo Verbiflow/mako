@@ -1,12 +1,13 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
+import { STREAM_ACTIVITY } from "./last-moved.js"
 import { errorMessage } from "../base/error-message.js"
 
 /**
  * The writer of running turns' streamed rows (`JournalWriter`): each journal it is given has a connection here, and
  * each message is one transaction on it, in the order the host sent them. It writes only what a flush of a running
- * turn appends (a block whole, a block's growth, the revision); everything else of a journal is still its host's own
+ * turn appends (a block whole, a block's growth, activity, the revision); everything else of a journal is still its host's own
  * connection's to write, which waits for this one to be idle first.
  *
  * A journal's cell says how far it got: `[0]` the last message done, `[1]` the last that failed. The host reads it
@@ -14,6 +15,7 @@ import { errorMessage } from "../base/error-message.js"
  */
 const OpSchema = z.lazy(() => z.union([
   z.tuple([z.literal("block"), z.number().int().nonnegative(), z.string(), z.tuple([z.string(), z.number(), z.string().nullable(), z.string().nullable()]).nullable()]),
+  z.tuple([z.literal("activity"), z.number().nonnegative()]),
   z.tuple([z.literal("append"), z.number().int().nonnegative(), z.number().int().nonnegative(), z.string()]),
 ]))
 const AskSchema = z.lazy(() => z.discriminatedUnion("kind", [
@@ -25,6 +27,7 @@ const AskSchema = z.lazy(() => z.discriminatedUnion("kind", [
 interface Connection {
   db: DatabaseSync
   progress: StatementSync
+  activity: StatementSync
   block: StatementSync
   clear: StatementSync
   append: StatementSync
@@ -55,6 +58,7 @@ parentPort?.on("message", (message) => {
         cell, failed: false,
         connection: {
           db,
+          activity: db.prepare(STREAM_ACTIVITY),
           progress: db.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)"),
           block: db.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?)"),
           clear: db.prepare("DELETE FROM block_appends WHERE block_id=?"),
@@ -89,7 +93,8 @@ parentPort?.on("message", (message) => {
       connection.progress.run(ask.revision)
       if (ask.indexed) connection.through.run(ask.revision)
       for (const op of ask.ops) {
-        if (op[0] === "block") {
+        if (op[0] === "activity") connection.activity.run(op[1])
+        else if (op[0] === "block") {
           connection.block.run(op[1], op[2])
           connection.clear.run(op[1])
           if (op[3]) connection.turn.run(op[1], ...op[3])

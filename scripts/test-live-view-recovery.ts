@@ -20,7 +20,7 @@ const { acpStore } = await import("../src/state/acp-state")
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
-const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLive, refreshAfterGap, retryLiveRead } = await import("../src/state/live-recovery")
+const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLive, hydrateLiveSummaries, refreshReconnectedOwner, unlistLive, refreshAfterGap, retryLiveRead } = await import("../src/state/live-recovery")
 const { loadLiveHistoryDetail } = await import("../src/state/live-history")
 installMockBridge()
 mock.method(toast, "error", () => "fixture")
@@ -37,6 +37,99 @@ const window = (id: string) => {
   const held = acpStore.get().conversations[id]
   assert.ok(held?.kind === "live" && held.history)
   return held
+}
+
+{
+  // A listed conversation can be ahead of the owner's read even without a waiting batch. Cap this
+  // fixture's stale replies so a regression cannot starve the event loop.
+  const owner = conversation(7, 1)
+  const id = owner.session.id
+  listLive([{ ...owner, revision: 5 }])
+  acpStore.set({ activeKey: id })
+  let reads = 0
+  let stale = true
+  mock.method(getMako(), "liveRead", async () => {
+    if (++reads > 10) throw new Error("The window kept reading stale history")
+    const data = JSON.stringify({ ...owner, revision: stale ? 3 : 6 })
+    return { record: crypto.randomUUID(), offset: 0, total: data.length, data, next: null }
+  })
+  mock.timers.enable({ apis: ["setTimeout"] })
+  try {
+    await hydrateLive(id)
+    await tick()
+    assert.equal(reads, 2, "the same stale answer backs off even without a pending batch")
+    acpStore.set({ activeKey: null })
+    mock.timers.tick(8_000)
+    await tick()
+    assert.equal(reads, 2, "leaving cancels the delayed read")
+    acpStore.set({ activeKey: id })
+    await hydrateLive(id)
+    await tick()
+    for (let n = 0; n < 8; n++) {
+      mock.timers.tick(8_000)
+      await tick()
+    }
+    assert.equal(reads, 8, "a fresh open stops after five retries")
+    assert.equal(acpStore.get().conversations[id]?.revision, 5)
+    stale = false
+    retryLiveRead(id)
+    await tick()
+    assert.equal(reads, 9)
+    assert.equal(acpStore.get().conversations[id]?.revision, 6)
+  } finally {
+    mock.timers.reset()
+    acpStore.set({ activeKey: null })
+  }
+}
+
+{
+  // A conditional reply belongs to the view the host checked before reconnect. It cannot certify the
+  // replacement host's summary, even when the old host had nothing new for this window.
+  const owner = conversation(6, 2)
+  const id = owner.session.id
+  const reader = new LiveHistoryReader()
+  const calls: LiveHistoryRead[] = []
+  const release = Promise.withResolvers<void>()
+  const checked = Promise.withResolvers<void>()
+  mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
+    calls.push(input)
+    const reply = await reader.read(asked, input, async () => owner)
+    if (calls.length === 2) {
+      checked.resolve()
+      await release.promise
+    }
+    return reply
+  })
+  assert.ok(await hydrateLive(id))
+  acpStore.set({ activeKey: id })
+  const opening = hydrateLive(id)
+  await checked.promise
+  owner.revision++
+  hydrateLiveSummaries([owner], true)
+  release.resolve()
+  assert.ok(await opening)
+  await tick()
+  assert.equal(calls.length, 3, "reconnect gets one read after the obsolete conditional reply")
+  assert.ok(calls[2]?.kind === "snapshot" && !calls[2].ifCurrent)
+  assert.equal(window(id).hydrated, true)
+  assert.equal(window(id).revision, owner.revision)
+
+  for (const removed of [false, true]) {
+    const before = Promise.withResolvers<void>()
+    let attempts = 0
+    mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
+      if (++attempts === 1) await before.promise
+      return reader.read(asked, input, async () => owner)
+    })
+    const old = hydrateLive(id)
+    const renewed = [refreshReconnectedOwner(id), refreshReconnectedOwner(id)]
+    if (removed) unlistLive([id])
+    before.reject(new Error("An old connection failed"))
+    assert.deepEqual(await Promise.all([old, ...renewed]), Array(3).fill(!removed))
+    assert.equal(attempts, removed ? 1 : 2, "one fresh read unless the conversation was removed")
+    if (removed) assert.equal(acpStore.get().conversations[id], undefined)
+  }
+  acpStore.set({ activeKey: null })
 }
 
 {
