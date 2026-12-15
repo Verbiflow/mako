@@ -20,7 +20,7 @@ const { acpStore } = await import("../src/state/acp-state")
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
-const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLive, refreshAfterGap, retryLiveRead } = await import("../src/state/live-recovery")
+const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLive, hydrateLiveSummaries, refreshReconnectedOwner, unlistLive, refreshAfterGap, retryLiveRead } = await import("../src/state/live-recovery")
 const { loadLiveHistoryDetail } = await import("../src/state/live-history")
 installMockBridge()
 mock.method(toast, "error", () => "fixture")
@@ -37,6 +37,56 @@ const window = (id: string) => {
   const held = acpStore.get().conversations[id]
   assert.ok(held?.kind === "live" && held.history)
   return held
+}
+
+{
+  // A conditional reply belongs to the view the host checked before reconnect. It cannot certify the
+  // replacement host's summary, even when the old host had nothing new for this window.
+  const owner = conversation(6, 2)
+  const id = owner.session.id
+  const reader = new LiveHistoryReader()
+  const calls: LiveHistoryRead[] = []
+  const release = Promise.withResolvers<void>()
+  const checked = Promise.withResolvers<void>()
+  mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
+    calls.push(input)
+    const reply = await reader.read(asked, input, async () => owner)
+    if (calls.length === 2) {
+      checked.resolve()
+      await release.promise
+    }
+    return reply
+  })
+  assert.ok(await hydrateLive(id))
+  acpStore.set({ activeKey: id })
+  const opening = hydrateLive(id)
+  await checked.promise
+  owner.revision++
+  hydrateLiveSummaries([owner], true)
+  release.resolve()
+  assert.ok(await opening)
+  await tick()
+  assert.equal(calls.length, 3, "reconnect gets one read after the obsolete conditional reply")
+  assert.ok(calls[2]?.kind === "snapshot" && !calls[2].ifCurrent)
+  assert.equal(window(id).hydrated, true)
+  assert.equal(window(id).revision, owner.revision)
+
+  for (const removed of [false, true]) {
+    const before = Promise.withResolvers<void>()
+    let attempts = 0
+    mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
+      if (++attempts === 1) await before.promise
+      return reader.read(asked, input, async () => owner)
+    })
+    const old = hydrateLive(id)
+    const renewed = [refreshReconnectedOwner(id), refreshReconnectedOwner(id)]
+    if (removed) unlistLive([id])
+    before.reject(new Error("An old connection failed"))
+    assert.deepEqual(await Promise.all([old, ...renewed]), Array(3).fill(!removed))
+    assert.equal(attempts, removed ? 1 : 2, "one fresh read unless the conversation was removed")
+    if (removed) assert.equal(acpStore.get().conversations[id], undefined)
+  }
+  acpStore.set({ activeKey: null })
 }
 
 {

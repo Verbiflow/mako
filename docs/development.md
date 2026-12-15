@@ -230,6 +230,10 @@ an action's answer) and a history page. What its host says unasked goes on the
 record of every read of it out (`moved`, `heard`), so no answer of a read
 speaks for what came after it was asked. A reconnect's summary carries no
 permission, so a Session of this host keeps the one it had and is read again.
+A reconnect or a new listing supersedes a snapshot still in flight. Its
+callers share one fresh read after it settles, even if the old connection
+answered that the cached view was unchanged. Removing the conversation
+cancels that follow-up.
 `test-ask-notices.ts` generates host restarts, late and stray replies, and
 batches and listings while reads are out (300 runs, in `test:notifications`);
 `test-live-door.ts` drives each way in under a watch of the store that fails on

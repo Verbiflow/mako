@@ -24,7 +24,7 @@ import { isHistoryExpired, type LiveHistoryCursor, type LiveHistoryPage } from "
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
-type Hydration = { answer: Promise<boolean>; reopened?: boolean }
+type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
 const fetching = new Map<string, Hydration>()
 const pending = new Map<string, HeardLiveBatch[]>()
 
@@ -513,6 +513,17 @@ export function refreshOnOpen(id: string): void {
   else void hydrateLive(id)
 }
 
+/** A read sent before the owner came back cannot confirm the state of the new connection. */
+function supersedeHydration(id: string): void {
+  const existing = fetching.get(id)
+  if (existing) existing.superseded = true
+}
+
+export function refreshReconnectedOwner(id: string): Promise<boolean> {
+  supersedeHydration(id)
+  return hydrateLive(id)
+}
+
 export async function hydrateLive(id: string, quiet = false, checkHold = false): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
   const existing = fetching.get(id)
@@ -526,6 +537,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
   const read = readGoesOut(id)
   const answer = (checkHold ? readLiveSnapshot(id, "check") : readLiveSnapshot(id, true))
     .then((snapshot) => {
+      if (hydration.superseded) return false
       restored = true
       // Its canonical answer may name another conversation. Weigh that conversation's retirement before settling
       // the requested read: settling the last read clears the record of what was unlisted while it was out.
@@ -551,7 +563,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
     })
     .catch((error) => {
       const description = error instanceof Error ? error.message : String(error)
-      if (read.unlisted) return false
+      if (read.unlisted || hydration.superseded) return false
       if (cloudHold(id)) {
         restoredLive(id)
         return false
@@ -575,7 +587,13 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
     .finally(() => {
       readAnswered(id, read, null)
       fetching.delete(id)
-      const waiting = restored ? pending.get(id)?.[0] : undefined
+      if (hydration.superseded && !read.unlisted) {
+        // The replacement also covers any gap or earlier page that arrived during the old read.
+        rereads.delete(id)
+        return
+      }
+      // Unlisting cleared the old queue. Any batches waiting now belong to a subsequent listing.
+      const waiting = (restored || read.unlisted) ? pending.get(id)?.[0] : undefined
       if (!rereads.delete(id) && !waiting) {
         stuck.delete(id)
         // Its last read settled: one read only to catch up goes back to being listed, unless it's on screen now.
@@ -598,6 +616,11 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
         if (tries === 0) queueMicrotask(again)
         else setTimeout(again, Math.min(8_000, 125 * 2 ** tries))
       }
+    })
+    .then((result) => {
+      if (!hydration.superseded) return result
+      if (read.unlisted || !acpStore.get().conversations[id]) return false
+      return hydrateLive(id, quiet && !hydration.reopened)
     })
   const hydration: Hydration = { answer }
   fetching.set(id, hydration)
@@ -1056,6 +1079,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
     return
   }
   if (reconnect && previous?.kind === "live") {
+    supersedeHydration(summary.session.id)
     replaceAcpConversation(summary.session.id, {
       ...previous,
       session: summary.session,
