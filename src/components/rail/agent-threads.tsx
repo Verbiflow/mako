@@ -6,7 +6,7 @@ import { projectRowTimes } from "@/state/thread-sessions"
 import { folderPage } from "@/lib/folder-page"
 import { nudgeProject, startProjectDrag, useProjectDrag } from "@/components/rail/project-drag"
 import { ProjectDragLayer } from "@/components/rail/project-drag-layer"
-import { orderByHand, placedByHand, useProjectOrder } from "@/state/project-order"
+import { combinedOrder, orderByHand, placedByHand, useProjectOrder } from "@/state/project-order"
 import { WorkGlyph } from "@/components/rail/work-status"
 import { foldedAsDone, useThreadMarks } from "@/state/thread-marks"
 import { rowStarted, rowThread } from "@/state/thread-groups"
@@ -642,7 +642,7 @@ export function AgentThreads() {
     return keys
   })
   const localOrder = useProjectOrder((state) => state.order)
-  const handOrder = localOrder.length ? localOrder : slots
+  const handOrder = useMemo(() => combinedOrder(localOrder, slots), [localOrder, slots])
   const revealed = reveal?.key
   // The projects as listed: a cold one, or one with no row to draw, waits behind "N more folders" unless the person
   // placed it there themselves or just added it; a search or a filter lists whatever it found. Then the places the

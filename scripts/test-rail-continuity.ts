@@ -2,7 +2,12 @@ import assert from "node:assert/strict"
 import type { PreferenceName, PreferenceValue, PreferenceValues } from "@mako/host/contracts/preferences"
 
 const writes: Array<[PreferenceName, PreferenceValue<PreferenceName>]> = []
-const saved = new Map<string, string>()
+const legacy = {
+  railGrouping: "recent", railScope: "workspace", railScopeMigrated: true, railOrganiseMigrated: true,
+  railDensity: "compact", railSortBy: "name", agentHarnessFilter: ["claude"], railNav: { inbox: false },
+  hiddenProjects: ["/old"], pinnedProjects: ["/old"], pinnedThreads: ["/old/session"],
+}
+const saved = new Map([["mako.prefs.v2", JSON.stringify(legacy)]])
 Object.assign(globalThis, {
   localStorage: {
     getItem: (key: string) => saved.get(key) ?? null,
@@ -22,6 +27,7 @@ Object.assign(globalThis, {
 const { applyPreferences, loadPreferences } = await import("@/state/account-preferences")
 const { prefsStore, setPref, setRailNav, togglePinned } = await import("@/state/prefs")
 const { readPreference } = await import("@mako/host/contracts/preferences")
+assert.equal(prefsStore.get().railGrouping, "recent", "a local upgrade can paint before the host replies")
 await loadPreferences()
 setPref("railGrouping", "project")
 setPref("railDensity", "compact")
@@ -43,7 +49,7 @@ assert.deepEqual(Object.fromEntries(writes), choices, "only intentional rail edi
 assert.equal(readPreference("rail.grouping", "future"), undefined)
 assert.equal(readPreference("rail.harnesses", ["/private/path"]), undefined)
 await Promise.resolve()
-assert.equal(JSON.parse(saved.get("mako.prefs.v2")!).railGrouping, "apexes", "the next account cannot inherit an unowned grouping")
+assert.equal(JSON.parse(saved.get("mako.prefs.v2")!).railGrouping, "recent", "signing in cannot erase the old local grouping")
 writes.length = 0
 const stale = Promise.withResolvers<PreferenceValues>()
 Object.assign(window.mako!, { preferences: () => stale.promise })
@@ -82,7 +88,7 @@ assert.deepEqual(prefsStore.get().railPins, [])
 assert.equal(writes.length, 2)
 
 const { threadsStore } = await import("@/state/thread-store")
-const { placeProject, orderByHand, projectOrderStore } = await import("@/state/project-order")
+const { placeProject, orderByHand, projectOrderStore, combinedOrder } = await import("@/state/project-order")
 applyPreferences({ "rail.projectOrder": [mac[1]!.cwd, ":"] })
 assert.deepEqual(projectOrderStore.get().order, [mac[1]!.cwd, ":"], "older placements are still read")
 applyPreferences({})
@@ -153,3 +159,74 @@ assert.equal(writes.length, 2, "resolving the list makes no preference writes")
 applyPreferences({ "rail.projectSlots": [], "rail.projectOrder": [paths[1]!, ":"] })
 assert.deepEqual(projectOrderStore.get().order, [], "an empty portable order supersedes the old path list")
 console.log("Two desktops with distinct roots, same-named projects and partial lists verified")
+
+const { mkdtempSync, rmSync } = await import("node:fs")
+const { tmpdir } = await import("node:os")
+const { join } = await import("node:path")
+const { PreferenceStore } = await import("@mako/host/harnesses/preferences")
+const home = mkdtempSync(join(tmpdir(), "rail-upgrade-"))
+try {
+  const offline = (account: string) => ({
+    account, origin: "https://example.com", read: async () => undefined,
+    write: async () => undefined,
+  })
+  const a = offline("a")
+  const b = offline("b")
+  const options = { file: join(home, "preferences.json"), announce: applyPreferences }
+  let host = new PreferenceStore(options)
+  writes.length = 0
+  Object.assign(window.mako!, {
+    preferences: async () => host.snapshot(),
+    setPreference: (name: PreferenceName, value: PreferenceValue<PreferenceName>, scope?: string) => {
+      assert.equal(scope, host.owner)
+      writes.push([name, value])
+      return host.set(name, value, scope)
+    },
+  })
+  await loadPreferences()
+  assert.deepEqual(view(), ["recent", "compact", "name", "workspace", ["claude"], false, 319])
+  assert.deepEqual(prefsStore.get().hiddenProjects, ["/old"])
+  assert.deepEqual(writes, [])
+  setPref("railGrouping", "project")
+  host.bind(a)
+  assert.deepEqual(view(), ["apexes", "detailed", "recent", "all", [], true, 319])
+  assert.deepEqual(prefsStore.get().hiddenProjects, [])
+  assert.deepEqual(prefsStore.get().pinnedThreads, [])
+  threadsStore.set({ threads: mac })
+  togglePinnedProject(paths[0]!)
+  setProjectHidden(paths[2]!, true)
+  placeProject(paths[1]!, paths[0]!, paths)
+  setPref("railGrouping", "archived")
+  assert.deepEqual(projectOrderStore.get().order, [paths[1], ":"])
+  assert.deepEqual(writes, [["rail.grouping", "project"], ["rail.grouping", "archived"]])
+  const previous = host.snapshot()
+  host.bind(b)
+  await assert.rejects(host.set("rail.grouping", "recent", previous.localScope), /account changed/)
+  assert.deepEqual(prefsStore.get().pinnedProjects, [])
+  assert.deepEqual(prefsStore.get().hiddenProjects, [])
+  assert.deepEqual(projectOrderStore.get().order, [])
+  assert.deepEqual(host.values(), {})
+  host.bind(undefined)
+  assert.deepEqual(view(), ["project", "compact", "name", "workspace", ["claude"], false, 319])
+  assert.deepEqual(prefsStore.get().pinnedProjects, ["/old"])
+  await host.sync()
+  host = new PreferenceStore({ ...options, account: a })
+  await loadPreferences()
+  assert.equal(prefsStore.get().railGrouping, "archived")
+  assert.deepEqual(prefsStore.get().pinnedProjects, [paths[0]])
+  assert.deepEqual(prefsStore.get().hiddenProjects, [paths[2]])
+  assert.deepEqual(projectOrderStore.get().order, [paths[1], ":"])
+  assert.deepEqual(host.values(), { "rail.grouping": "archived" })
+  assert.equal(writes.length, 2, "reloads and switches emit no offers, echoes or paths")
+  threadsStore.set({ threads: siblings(mac) })
+  placeProject(paths[2]!, paths[1]!, [paths[1]!, paths[0]!, paths[2]!])
+  assert.deepEqual(host.values()["rail.projectSlots"], [evidence(2), ":"], "a drag cannot promote earlier local placements")
+  assert.deepEqual(combinedOrder(projectOrderStore.get().order, [paths[2]!, ":"]), [paths[2], paths[1], ":"])
+  host.bind(b)
+  host.bind(a)
+  assert.deepEqual(combinedOrder(projectOrderStore.get().order, [paths[2]!, ":"]), [paths[2], paths[1], ":"])
+  await host.sync()
+  console.log("Signed-out upgrade, real host snapshots, local placements and offline account switching verified")
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}

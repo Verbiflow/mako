@@ -557,7 +557,12 @@ Filter, `+` and `⋯` show under the pointer.
 The chosen view, density, sort, folder scope, harness filter and Customize sidebar choices follow the account
 independently. “This folder only” uses each window’s current folder. Focus, search, scroll and panel sizes stay local.
 A desktop takes these choices from its host, including cached offline edits. It never offers an old window’s
-unowned choices to an account. A missing choice uses the default without writing it back.
+unowned choices to an account. An upgrade keeps the old local view for signed-out use. A missing account
+choice uses the default without writing it back. The host includes its existing opaque preference storage
+partition on desktop reads and announcements. This keeps path-only pins, hidden folders and local placements
+separate on account switches. It also lets the host reject an edit still in flight from the previous sign-in.
+The partition and paths stay off the account. Older clients omit the optional check and older hosts supply no
+partition, so both ends need the update for those protections.
 
 For a Thread running on another computer, the owner lists its project separately from its working directory.
 The rail uses that project for grouping, search and the focused folder, including when the Thread opens from an

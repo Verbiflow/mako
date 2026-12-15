@@ -187,3 +187,6 @@ export function readPreference<Name extends PreferenceName>(name: Name, value: J
 
 /** The preferences in effect, by name: each the person's value, or absent for Mako's default. */
 export type PreferenceValues = { [Name in PreferenceName]?: PreferenceValue<Name> }
+
+/** Only the desktop uses the host's existing storage partition for its own path choices. Never an account edit. */
+export type PreferenceSnapshot = PreferenceValues & { localScope?: string }

@@ -109,6 +109,7 @@ export interface Prefs {
   railPins: string[]
   pinnedThreads: string[]
   pinnedProjects: string[]
+  localProjectOrder: string[]
   /** Projects kept out of the rail's project list, by folder; working in one brings it back. */
   hiddenProjects: string[]
   /** Apexes whose every Fin in play shows under them, by Thread; the rest show only the Fins that need the person. */
@@ -252,6 +253,7 @@ const defaults: Prefs = {
   railPins: [],
   pinnedThreads: [],
   pinnedProjects: [],
+  localProjectOrder: [],
   hiddenProjects: [],
   openApexes: [],
   railApexes: NO_APEX_PLACES,
@@ -289,6 +291,15 @@ const defaults: Prefs = {
   appshotThenMako: false,
 }
 
+const RAIL_VIEW = [
+  ["rail.grouping", "railGrouping"],
+  ["rail.density", "railDensity"],
+  ["rail.sortBy", "railSortBy"],
+  ["rail.scope", "railScope"],
+  ["rail.harnesses", "agentHarnessFilter"],
+  ["rail.nav", "railNav"],
+] as const
+
 /** Local storage has no account identity. Only the host can restore these fields on the desk. */
 export const FOLLOWED = [
   ["theme", "theme"],
@@ -301,12 +312,7 @@ export const FOLLOWED = [
   ["rail.hiddenProjects", "railHiddenProjects"],
   ["rail.projectPins", "railProjectPins"],
   ["rail.pins", "railPins"],
-  ["rail.grouping", "railGrouping"],
-  ["rail.density", "railDensity"],
-  ["rail.sortBy", "railSortBy"],
-  ["rail.scope", "railScope"],
-  ["rail.harnesses", "agentHarnessFilter"],
-  ["rail.nav", "railNav"],
+  ...RAIL_VIEW,
   ["agents.addTools", "agentsAddTools"],
   ["agents.addServers", "agentsAddServers"],
   ["agents.editRules", "agentsEditRules"],
@@ -314,8 +320,8 @@ export const FOLLOWED = [
   ["limits.autoReset", "autoResetCredits"],
 ] as const satisfies readonly (readonly [PreferenceName, keyof Prefs])[]
 
-export function followedDefault<Key extends typeof FOLLOWED[number][1]>(key: Key): Prefs[Key] {
-  return defaults[key]
+export function followedDefault<Key extends typeof FOLLOWED[number][1]>(key: Key, local: boolean): Prefs[Key] {
+  return local && RAIL_VIEW.some(([, field]) => field === key) ? initial[key] : defaults[key]
 }
 
 interface JsonObject {
@@ -474,6 +480,15 @@ function readAppshotShortcut(value: StoredValue): AppshotShortcut {
   return parsed.success ? parsed.data : defaults.appshotShortcut
 }
 
+function readLocalPaths(value: JsonObject) {
+  return {
+    pinnedThreads: readStringList(value.pinnedThreads, []),
+    pinnedProjects: readStringList(value.pinnedProjects, []),
+    hiddenProjects: readStringList(value.hiddenProjects, []),
+    localProjectOrder: readStringList(value.localProjectOrder, []),
+  }
+}
+
 function parsePrefs(value: JsonValue): Prefs | null {
   if (!isJsonObject(value)) return null
   const prefs: Prefs = {
@@ -538,12 +553,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     railHiddenProjects: defaults.railHiddenProjects,
     railProjectPins: defaults.railProjectPins,
     railPins: defaults.railPins,
-    pinnedThreads: readStringList(value.pinnedThreads, defaults.pinnedThreads),
-    pinnedProjects: readStringList(
-      value.pinnedProjects,
-      defaults.pinnedProjects
-    ),
-    hiddenProjects: readStringList(value.hiddenProjects, defaults.hiddenProjects),
+    ...readLocalPaths(value),
     openApexes: ThreadIdListSchema.parse(value.openApexes),
     railApexes: readApexPlaces(value.railApexes),
     agentsAddTools: readBoolean(value.agentsAddTools, defaults.agentsAddTools),
@@ -630,9 +640,47 @@ function load(): Prefs {
   }
 }
 
-const accountDefaults = desktop ? Object.fromEntries(FOLLOWED.map(([, key]) => [key, defaults[key]])) : {}
-export const prefsStore = createStore<Prefs>({ ...load(), ...accountDefaults })
+const initial = load()
+const accountDefaults = desktop ? Object.fromEntries(FOLLOWED.map(([, key]) => [key, followedDefault(key, true)])) : {}
+export const prefsStore = createStore<Prefs>({ ...initial, ...accountDefaults })
 export const usePrefs = createHook(prefsStore)
+
+// Paths never go to the host. The original unowned lists only belong to the signed-out desktop.
+function localPaths(prefs: Prefs) {
+  const { pinnedThreads, pinnedProjects, hiddenProjects, localProjectOrder } = prefs
+  return { pinnedThreads, pinnedProjects, hiddenProjects, localProjectOrder }
+}
+
+let partition: string | undefined
+let paths = localPaths(initial)
+export function restoreLocalPaths(scope: string | undefined): void {
+  if (!desktop || scope === partition) return
+  partition = scope
+  paths = localPaths(scope === "local" ? initial : defaults)
+  try {
+    const raw = scope && localStorage.getItem("mako.rail.paths." + scope)
+    if (raw) {
+      const stored: JsonValue = JSON.parse(raw)
+      if (isJsonObject(stored)) paths = readLocalPaths(stored)
+    }
+  } catch {
+    // A damaged list has no authority over another partition.
+  }
+  prefsStore.set(paths)
+}
+
+prefsStore.subscribe(() => {
+  if (!partition) return
+  const next = localPaths(prefsStore.get())
+  if (next.pinnedThreads === paths.pinnedThreads && next.pinnedProjects === paths.pinnedProjects &&
+      next.hiddenProjects === paths.hiddenProjects && next.localProjectOrder === paths.localProjectOrder) return
+  paths = next
+  try {
+    localStorage.setItem("mako.rail.paths." + partition, JSON.stringify(paths))
+  } catch {
+    // Keep the window's choices even if storage is full.
+  }
+})
 
 let queued = false
 let receiving = false
@@ -659,6 +707,7 @@ prefsStore.subscribe(() => {
       const stored = {
         ...prefsStore.get(),
         ...accountDefaults,
+        ...(desktop && localPaths(initial)),
         railScopeMigrated: true,
         railOrganiseMigrated: true,
         openCodeProviderDefaultMigrated: true,
