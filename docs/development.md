@@ -250,7 +250,9 @@ doesn't hold is refused, and host.log says why under `history`. The window then
 takes a current view and reads once more (`withLiveView` in
 `live-recovery.ts`); a snapshot its stream overtook still gives its view when
 every batch since merged in order (`takeView`), and rereads that bring nothing
-newer back off to 8 s. A client making the same call about the same thing 40
+newer back off, then stop after five retries. This also covers reopening a
+listed Thread whose owner keeps answering behind the listing, even when
+there is no buffered batch. Leaving it cancels that listing’s next retry. A client making the same call about the same thing 40
 times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
 window's console warnings and errors land in desktop.log under `renderer`.
 `test-live-view-recovery.ts`, `test-live-history-paging.ts` and

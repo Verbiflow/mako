@@ -40,6 +40,49 @@ const window = (id: string) => {
 }
 
 {
+  // A listed conversation can be ahead of the owner's read even without a waiting batch. Cap this
+  // fixture's stale replies so a regression cannot starve the event loop.
+  const owner = conversation(7, 1)
+  const id = owner.session.id
+  listLive([{ ...owner, revision: 5 }])
+  acpStore.set({ activeKey: id })
+  let reads = 0
+  let stale = true
+  mock.method(getMako(), "liveRead", async () => {
+    if (++reads > 10) throw new Error("The window kept reading stale history")
+    const data = JSON.stringify({ ...owner, revision: stale ? 3 : 6 })
+    return { record: crypto.randomUUID(), offset: 0, total: data.length, data, next: null }
+  })
+  mock.timers.enable({ apis: ["setTimeout"] })
+  try {
+    await hydrateLive(id)
+    await tick()
+    assert.equal(reads, 2, "the same stale answer backs off even without a pending batch")
+    acpStore.set({ activeKey: null })
+    mock.timers.tick(8_000)
+    await tick()
+    assert.equal(reads, 2, "leaving cancels the delayed read")
+    acpStore.set({ activeKey: id })
+    await hydrateLive(id)
+    await tick()
+    for (let n = 0; n < 8; n++) {
+      mock.timers.tick(8_000)
+      await tick()
+    }
+    assert.equal(reads, 8, "a fresh open stops after five retries")
+    assert.equal(acpStore.get().conversations[id]?.revision, 5)
+    stale = false
+    retryLiveRead(id)
+    await tick()
+    assert.equal(reads, 9)
+    assert.equal(acpStore.get().conversations[id]?.revision, 6)
+  } finally {
+    mock.timers.reset()
+    acpStore.set({ activeKey: null })
+  }
+}
+
+{
   // A conditional reply belongs to the view the host checked before reconnect. It cannot certify the
   // replacement host's summary, even when the old host had nothing new for this window.
   const owner = conversation(6, 2)

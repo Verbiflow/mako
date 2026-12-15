@@ -192,10 +192,10 @@ export function retryLiveRead(id: string): void {
  */
 const mergedSince = new Map<string, number>()
 /**
- * The batch a reread left waiting, and how many rereads in a row left that same batch waiting: the host answered
- * without it, so each next ask waits longer and nothing a host never answers can spin. New batches read at once.
+ * A batch or the visible listing can be ahead of every snapshot the owner returns. Repeated reads
+ * waiting for the same history back off. A different batch can still ask at once.
  */
-const stuck = new Map<string, { batch: HeardLiveBatch; tries: number }>()
+const stuck = new Map<string, { waiting: HeardLiveBatch | "listing"; tries: number }>()
 
 function restoredLive(id: string): void {
   if (!failures.get().byId.has(id)) return
@@ -530,6 +530,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
   if (existing) return existing.answer
   if (failures.get().byId.get(id)?.transient) restoredLive(id)
   let restored = false
+  let missing: "listing" | undefined
   const covers = windowStart(acpStore.get().conversations[id])
   // The current host's word, asked for because a reply couldn't be placed: taken, whatever its start.
   const fresh = freshReads.delete(id)
@@ -546,7 +547,8 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
       if (readAnswered(id, read, snapshot && !("kind" in snapshot) ? snapshot : null, fresh) || unlisted) {
         if (!acpStore.get().conversations[id]) pending.delete(id)
         restoredLive(id)
-        if (acpStore.get().activeKey === id && !acpStore.get().conversations[id]?.hydrated) rereadLive(id)
+        const state = acpStore.get()
+        if (state.activeKey === id && state.conversations[id]?.hydrated === false) missing = "listing"
         return false
       }
       if (snapshot && "kind" in snapshot) {
@@ -593,15 +595,16 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
         return
       }
       // Unlisting cleared the old queue. Any batches waiting now belong to a subsequent listing.
-      const waiting = (restored || read.unlisted) ? pending.get(id)?.[0] : undefined
+      const waiting = (restored || read.unlisted) ? pending.get(id)?.[0] ?? missing : undefined
       if (!rereads.delete(id) && !waiting) {
         stuck.delete(id)
         // Its last read settled: one read only to catch up goes back to being listed, unless it's on screen now.
         if (releaseWhenRead.delete(id) && acpStore.get().activeKey !== id) unloadLive(id)
       } else {
         const held = stuck.get(id)
-        const tries = waiting && held?.batch === waiting ? held.tries + 1 : 0
-        if (waiting) stuck.set(id, { batch: waiting, tries })
+        const tries = waiting && held?.waiting === waiting ? held.tries + 1 : 0
+        const retry = waiting && { waiting, tries }
+        if (retry) stuck.set(id, retry)
         if (tries >= 5) {
           // A stale owner may answer indefinitely behind the very same batch. A new event, explicit retry or a
           // reconnect can advance it. Polling the same snapshot forever cannot.
@@ -610,7 +613,11 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
           return
         }
         const again = () => {
-          if (waiting && stuck.get(id)?.batch !== waiting) return
+          if (retry && stuck.get(id) !== retry) return
+          if (waiting === "listing" && (acpStore.get().activeKey !== id || acpStore.get().conversations[id]?.hydrated)) {
+            stuck.delete(id)
+            return
+          }
           if (acpStore.get().conversations[id]) void hydrateLive(id)
         }
         if (tries === 0) queueMicrotask(again)
