@@ -199,6 +199,13 @@ host streamed on, because the host, its event loop held past its five-second
 keep-alive, closed a pooled connection a read had just been written to, and
 the reset read as the host leaving. `test-host-liveness.ts` covers these.
 
+Switching back to a Thread while a snapshot is in flight shares the read.
+If it times out or disconnects and the Thread is still on screen, the new
+open gets one read of its own. A second failure leaves Try again with the
+transcript. An in-order batch that brings the transcript current also retires
+the retry. Batches waiting on a gap still need the snapshot. These are reads
+only (`test-live-refresh.ts`).
+
 Every `live-batch` and `LiveSummary` carries the host's `epoch`, minted per
 `LiveConversations` instance: its start on its data root (`g<generation>.<root>.…`,
 `takeHostStart`, one past the last, kept on disk before it's used), or, from a

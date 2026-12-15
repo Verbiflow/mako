@@ -24,7 +24,8 @@ import { isHistoryExpired, type LiveHistoryCursor, type LiveHistoryPage } from "
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
-const fetching = new Map<string, Promise<boolean>>()
+type Hydration = { answer: Promise<boolean>; reopened?: boolean }
+const fetching = new Map<string, Hydration>()
 const pending = new Map<string, HeardLiveBatch[]>()
 
 function readGoesOut(id: string): ReadOut {
@@ -480,7 +481,7 @@ function rereadLive(id: string): void {
  * after the hydration wait, before admitting a new read, and before that read may publish.
  */
 export async function recaptureLive(id: string, isCurrent: () => boolean = () => true): Promise<void> {
-  await fetching.get(id)
+  await fetching.get(id)?.answer
   if (!isCurrent()) return
   const covers = windowStart(acpStore.get().conversations[id])
   await readLiveFrom(id, () => readLiveSnapshot(id), (snapshot) => isCurrent() ? snapshot : null,
@@ -490,7 +491,7 @@ export async function recaptureLive(id: string, isCurrent: () => boolean = () =>
 /** A read already in flight may predate the Stop. A status check must see a fresh answer. */
 export async function refreshAfterStop(id: string): Promise<boolean> {
   const previous = fetching.get(id)
-  if (previous) await previous
+  if (previous) await previous.answer
   return hydrateLive(id)
 }
 
@@ -500,15 +501,22 @@ export async function checkCloudStatus(id: string): Promise<void> {
   if (!held) return
   // An earlier read could have left before the hold. A newer refusal always wins over this check.
   const previous = fetching.get(id)
-  if (previous) await previous
+  if (previous) await previous.answer
   if (cloudRecovery(id) === held && await hydrateLive(id, true, true) && cloudRecovery(id) === held)
     releaseCloud(id)
+}
+
+/** A return to a Thread can share a successful read. If that read fails, the new open still needs its own. */
+export function refreshOnOpen(id: string): void {
+  const existing = fetching.get(id)
+  if (existing) existing.reopened = true
+  else void hydrateLive(id)
 }
 
 export async function hydrateLive(id: string, quiet = false, checkHold = false): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
   const existing = fetching.get(id)
-  if (existing) return existing
+  if (existing) return existing.answer
   if (failures.get().byId.get(id)?.transient) restoredLive(id)
   let restored = false
   const covers = windowStart(acpStore.get().conversations[id])
@@ -516,7 +524,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
   const fresh = freshReads.delete(id)
   const since = readsSince()
   const read = readGoesOut(id)
-  const fetch = (checkHold ? readLiveSnapshot(id, "check") : readLiveSnapshot(id, true))
+  const answer = (checkHold ? readLiveSnapshot(id, "check") : readLiveSnapshot(id, true))
     .then((snapshot) => {
       restored = true
       // Its canonical answer may name another conversation. Weigh that conversation's retirement before settling
@@ -553,10 +561,15 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
       // batch, a wake or the reader ask again. A failure in another pane never takes over this one.
       const transient = error instanceof Error && (isHostReadTimeout(error) || isHostReconnectingError(error))
       if (transient && read.moved && acpStore.get().conversations[id]?.hydrated && !pending.has(id)) return false
-      if (!quiet && !transient && previous?.description !== description)
+      if (transient && hydration.reopened && acpStore.get().activeKey === id) {
+        rereadLive(id)
+        return false
+      }
+      const visible = !quiet || hydration.reopened
+      if (visible && !transient && previous?.description !== description)
         toast.error("Conversation could not refresh", { id: `live-restore:${id}`, description })
       // A quiet probe must not consume the user's first visible error.
-      failures.set({ byId: new Map(failures.get().byId).set(id, { description: quiet && !transient ? previous?.description ?? "" : description, transient }) })
+      failures.set({ byId: new Map(failures.get().byId).set(id, { description: !visible && !transient ? previous?.description ?? "" : description, transient }) })
       return false
     })
     .finally(() => {
@@ -586,8 +599,9 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
         else setTimeout(again, Math.min(8_000, 125 * 2 ** tries))
       }
     })
-  fetching.set(id, fetch)
-  return fetch
+  const hydration: Hydration = { answer }
+  fetching.set(id, hydration)
+  return answer
 }
 
 /** Listed Sessions read again whole (`refreshListed`), to be let go again once their last read settles. */
@@ -922,6 +936,8 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
     updatedAt: Date.now(),
     failureSeen: carriedFailureSeen(current, session),
   })
+  // A contiguous update caught the transcript up, even if it landed just after the failed read.
+  if (!pending.has(batch.id) && failures.get().byId.get(batch.id)?.transient) restoredLive(batch.id)
   notifyCompletion(current.requests, changedRequests)
   const next = acpStore.get().conversations[batch.id]
   if (next && (batch.session ?? batch.sessionChanges)?.settings) acknowledgeComposerSettings(next)
@@ -1154,7 +1170,7 @@ export async function renewLiveView(id: string, dead: string): Promise<string | 
     const held = acpStore.get().conversations[id]
     return held?.kind === "live" ? held.history?.token : undefined
   }
-  await fetching.get(id)
+  await fetching.get(id)?.answer
   if (named() === dead) {
     const covers = windowStart(acpStore.get().conversations[id])
     await readLive(id, () => readLiveSnapshot(id), (snapshot) => applyLiveSnapshot(snapshot, undefined, covers))
