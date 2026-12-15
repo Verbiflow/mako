@@ -11,6 +11,7 @@ import { PROJECTLESS_READER } from "@mako/protocol/borrow"
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { monitorNetwork } from "@mako/host/base/network-watch"
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
@@ -128,6 +129,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   const following = new Set<ServerSocket>()
   /** Each subscription to the account's stream: `<stream> after <n>`. */
   const subscribes: string[] = []
+  const pings = { account: 0, runtime: 0 }
   const eventFrame = (event: { seq: number; at: string; text: string }) =>
     encodeGatewayClientFrame({ type: "event", event: { v: PROTOCOL_VERSION, stream: `account:${account.id}`, seq: event.seq, at: event.at, event: Payload.encoded(event.text) } })
   /** The credential each refresh came with, in order. */
@@ -376,7 +378,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
       ws.on("message", (data) => {
         const text = String(data)
         // Answered by the cloud's edge without waking anything.
-        if (text === PING) return ws.send(PONG)
+        if (text === PING) { pings.account += 1; return ws.send(PONG) }
         const frame = decodeClientFrame(text)
         if (frame.type === "subscribe") {
           subscribes.push(`${frame.stream} after ${frame.after}`)
@@ -397,7 +399,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     void gateway.connectRuntime().then((link) => {
       ws.on("message", (data) => {
         const text = String(data)
-        if (text === PING) return ws.send(PONG)
+        if (text === PING) { pings.runtime += 1; return ws.send(PONG) }
         const frame = decodeRuntimeFrame(text)
         if (frame.type === "enroll") enrolments.push(frame)
         if (frame.type === "going-quiet") quiets.push(frame.reason)
@@ -461,6 +463,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     options,
     refreshedWith,
     subscribes,
+    pings,
     /** Records an event on the account's stream, as the account's object does, and sends it to every follower. */
     announce(event: AccountEvent | { type: string }, at = new Date().toISOString()) {
       const entry = { seq: accountEvents.length + 1, at, text: JSON.stringify(event) }
@@ -568,7 +571,13 @@ async function signedIn(cloud: Awaited<ReturnType<typeof fakeCloud>>, options: P
  */
 async function sleepyProxy(port: number) {
   const pairs = new Set<{ near: Socket; far: Socket; asleep: boolean }>()
+  let offline = false, refused = 0
   const proxy = createTcpServer((near) => {
+    if (offline) {
+      refused += 1
+      near.destroy()
+      return
+    }
     const pair = { near, far: connect(port, "127.0.0.1"), asleep: false }
     pairs.add(pair)
     near.on("data", (chunk) => pair.asleep || pair.far.write(chunk))
@@ -593,8 +602,123 @@ async function sleepyProxy(port: number) {
     proxy.close()
   })
   // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
-  return { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, sleep: () => pairs.forEach((pair) => (pair.asleep = true)) }
+  return {
+    url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`,
+    sleep: () => pairs.forEach((pair) => (pair.asleep = true)),
+    offline: (value: boolean) => { offline = value },
+    refused: () => refused,
+  }
 }
+
+test("an awake gateway-only owner checks a burst of network changes once and recovers silent sockets", async () => {
+  const cloud = await fakeCloud()
+  cloud.account.entitlements = ["devices"]
+  const network = await sleepyProxy(Number(new URL(cloud.url).port))
+  // Supply native and ip monitor lines on demand without changing this machine's network.
+  const helper = spawn(process.execPath, ["-e", "process.stdin.pipe(process.stdout)"])
+  after(() => { helper.kill() })
+  const stopped = once(helper, "close")
+  let starts = 0, linked = 0, notices = 0
+  const ran: string[] = []
+  const mac = await signedIn(cloud, {
+    url: network.url, direct: false,
+    runtime: {
+      serve: (link, { runtimeId, credential, threads }) =>
+        serveRuntime(link, { runtimeId, build: "test", credential, threads, handle: async ({ id }) => {
+          ran.push(id)
+          return { v: PROTOCOL_VERSION, id, ok: true }
+        } }),
+    },
+    onRuntimeLinked: () => { linked += 1 },
+    watchNetwork: (changed, signal) => {
+      starts += 1
+      return monitorNetwork(helper, () => { notices += 1; changed() }, signal)
+    },
+  })
+  try {
+    await waitFor(() => linked === 1 && cloud.subscribes.length === 1, "the idle owner enrolled and subscribed")
+    const runtimeId = cloud.enrolments[0]!.runtimeId
+    const actor = { kind: "client", client: "phone", deviceId: "phone-1" } as const
+    const phone = await cloud.gateway.connectClient(actor)
+    const read = (id: string) => phone.call({ v: PROTOCOL_VERSION, id, op: "files.read", target: { kind: "runtime", runtimeId }, input: Payload.of({}), correlationId: randomUUID(), actor, attempt: 1 })
+    const before = randomUUID(), after = randomUUID()
+    assert.ok((await read(before)).ok)
+    assert.deepEqual(cloud.pings, { account: 0, runtime: 0 })
+    helper.stdin.write("ready\nlocal unrelated dev lo\n" + "changed\n".repeat(32) + "Deleted default via router\n2: eth0    inet6 address\n")
+    await waitFor(() => cloud.pings.account > 0 && cloud.pings.runtime > 0, "one ping on each healthy link")
+    assert.equal(notices, 34)
+    assert.equal(linked, 1)
+    assert.equal(cloud.subscribes.length, 1)
+    // Round-trip a real request on the original link after the burst.
+    const during = randomUUID()
+    assert.ok((await read(during)).ok)
+    // A new route needn't change the machine's addresses. Lose both sockets without a close or a sleep.
+    network.sleep()
+    const began = performance.now()
+    helper.stdin.write("changed\n".repeat(32))
+    await waitFor(() => linked === 2 && cloud.subscribes.length === 2, "both links recovered through the passive listener")
+    console.log(`  network signal to both links recovered in ${(performance.now() - began).toFixed(0)} ms`)
+    assert.deepEqual(cloud.pings, { account: 1, runtime: 1 })
+    assert.equal(starts, 1)
+    assert.ok((await read(after)).ok)
+    assert.deepEqual(ran, [before, during, after])
+  } finally { await mac.accounts.close() }
+  assert.ok(helper.killed)
+  await stopped
+})
+
+test("passive network recovery survives a temporary outage even with a stranded HTTP connection", async () => {
+  const cloud = await fakeCloud()
+  const network = await sleepyProxy(Number(new URL(cloud.url).port))
+  let notify = () => {}
+  const mac = await signedIn(cloud, {
+    url: network.url, direct: false, runtime: laptop,
+    watchNetwork: async (changed, signal) => {
+      notify = changed
+      await once(signal, "abort")
+    },
+  })
+  try {
+    await waitFor(() => cloud.enrolments.length === 1 && cloud.subscribes.length === 1, "both links started")
+    network.sleep()
+    network.offline(true)
+    notify()
+    await waitFor(() => network.refused() >= 2, "both replacements found the network still down")
+    network.offline(false)
+    const began = performance.now()
+    notify()
+    await waitFor(() => cloud.enrolments.length === 2 && cloud.subscribes.length === 2, "the new route brought both links back")
+    console.log(`  both links after a temporary outage in ${(performance.now() - began).toFixed(0)} ms`)
+    assert.equal(cloud.refreshedWith.length, 1, "both dials share the new token")
+  } finally { await mac.accounts.close() }
+})
+
+test("passive network listeners stop at sign-out and a failed helper leaves the direct fallback available", async () => {
+  const cloud = await fakeCloud()
+  let starts = 0, stopped = 0
+  let stale = () => {}
+  const mac = await signedIn(cloud, {
+    watchNetwork: async (changed, signal) => {
+      starts += 1
+      if (starts === 2) throw new Error("listener unavailable")
+      stale = changed
+      await once(signal, "abort")
+      stopped += 1
+    },
+  })
+  try {
+    stale()
+    await mac.accounts.signOut()
+    assert.equal(stopped, 1)
+    await mac.accounts.signIn()
+    await cloud.approve(mac.opened.at(-1) ?? "")
+    await mac.until(connected, "connected again")
+    stale()
+    mac.accounts.addressesChanged()
+    await waitFor(() => cloud.pings.account === 1, "the existing address check reaches the new account")
+    assert.equal(starts, 2)
+  } finally { await mac.accounts.close() }
+})
 
 test("waking an idle owner replaces recently heard account and runtime sockets that silently lost traffic", async () => {
   const cloud = await fakeCloud()

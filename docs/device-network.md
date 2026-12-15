@@ -381,6 +381,17 @@ change can strand both sockets without closing either. Each open link gets one p
 answer as a machine wake. Repeated wakes and watched sends share that check without extending the deadline.
 Only an unanswered link reconnects. An ordinary request to reach the account still trusts a recent frame.
 
+While signed in, a device host listens for address and default route changes even with direct routes off. On
+macOS the bundled helper watches System Configuration. On Windows the host helper listens to IP Helper. Linux
+uses `ip monitor` where installed. A burst shares a single 200 ms window starting at the first notification.
+The host checks only the account and runtime links as above. It leaves active requests and client sessions alone.
+If the links need a new token after the switch, the next refresh uses a fresh HTTP connection. A route going away
+during sleep does not reopen a runtime that deliberately went quiet.
+
+A missing or failed listener falls back to address changes seen by the direct listener's existing check, where
+enabled. Without a signal, an otherwise idle link still checks for over 60 seconds of silence at each 25-second
+heartbeat. A switch that keeps the same addresses can still be heard through a default route change.
+
 When an owner sends an update to a gateway watcher, three seconds of silence on its runtime link trigger one
 ping. Any incoming frame settles that check immediately. A later send starts its own check, even if the previous
 deadline hasn't passed.
