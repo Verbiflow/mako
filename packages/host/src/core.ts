@@ -49,7 +49,7 @@ import { readPower, type PowerReading } from "./base/power.js"
 import { readNetworkCost, type NetworkCost } from "./base/network-cost.js"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "./contracts/thread-identity.js"
 import { threadArchiveKey, type ArchiveAnswer, type ArchiveCommand, type CloudArchiveOutcome } from "./contracts/thread-lifecycle.js"
-import type { ArchivedThread, ListedSession, ReportedSession } from "@mako/protocol/thread-listing"
+import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
@@ -107,7 +107,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, QuietSessions, historyProject, conversationShown, finAsking, ownedSessions, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, QuietSessions, historyProject, conversationShown, finAsking, ownedSessions, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, accountMcpServers, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, accountRulesRoot, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
@@ -1027,9 +1027,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // The rows the sync window may take, read again only once the catalog says its list changed: a sweep finds nothing new
   // otherwise, and a session being written (a terminal's at work) changes its own row in place rather than every row
   // being read again.
-  let windowRows: ThreadRef[] | undefined
-  /** The rows by native session, read again with them: where the uploads read each Session. */
-  let windowPaths: Map<string, string> | undefined
+  let windowRows: ReportWindow | undefined
+  const reportWindow = () => (windowRows ??= new ReportWindow(catalog.recent(windowStart(Date.now()))))
   /** Moves with everything the catalog says, so what reads its paths knows they may have. */
   let catalogMoves = 0
   // The Threads moving to the cloud from here, said on their rows from the move's first step.
@@ -1072,24 +1071,22 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   const quietSessions = new QuietSessions(() => late.cloud, (folder) => historyProject(checkoutRepositories, folder))
   // Incremental reports select the same account as the whole inventory.
-  const reportedRows = (only?: ReadonlySet<string>, nativeAt?: ReadonlySet<string>): { rows: ReportedSession[]; sessions: Set<string> } | undefined => {
+  const reportedRows = (conversations?: ReadonlySet<string>, paths?: ReadonlySet<string>) => {
     const live = late.conversations?.live
     const store = threads.store
     // Until the catalog's first discovery is in, its rows would say this Mac has no sessions but Mako's own.
     if (!live || !store || !catalog.ready()) return undefined
     const activity = catalog.activity()
     const made = store.worktrees()
-    const window = () => (windowRows ??= catalog.recent(windowStart(Date.now())))
-    // A few native sessions, by path: their rows, as the native row or the conversation here that opens one, and nothing
-    // else. One gone from the sync window can't be told from one this host never listed: the whole list is worked out.
-    const natives = nativeAt && window().filter((ref) => nativeAt.has(ref.path))
-    if (nativeAt && natives!.length < nativeAt.size) return undefined
-    const opening = (summary: LiveSummary) => Boolean(nativeAt && ((summary.threadPath && nativeAt.has(summary.threadPath)) || summary.nativePaths?.some((path) => nativeAt.has(path))))
+    const window = reportWindow()
+    const affected = conversations && paths ? window.affected(conversations, paths, store) : undefined
+    if (conversations && !affected) return undefined
+    const only = affected?.only
     const allowed = deviceInventory ? publication() : undefined
     const make = () => ownedSessions({
       publication: allowed,
-      summaries: () => nativeAt ? live.summaries().filter(opening) : live.summaries(only),
-      native: () => natives ?? (only ? [] : window()),
+      summaries: () => live.summaries(only),
+      native: () => affected?.natives ?? window.rows,
       activity: (path) => activity[path],
       // A few rows' making asks of its own conversations alone (`workOf`, as the lifecycle lists each): the lifecycle's
       // other work is named with a prefix (`native:`, `request:`, `capture:`), never as a conversation, and its whole
@@ -1122,15 +1119,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       fins: (id) => listedFins(late.conversations?.agents?.roster(id)),
       apex: (thread, id) => late.conversations?.apexes?.listed(thread, id),
       now: Date.now,
-    }, only || nativeAt || config.machineAgentFd !== undefined ? undefined : (quiet) => {
+    }, only || config.machineAgentFd !== undefined ? undefined : (quiet) => {
       void quietSessions.update(quiet, allowed?.review).catch(() => hostWarn("history", "Older Session metadata will be checked again on the next full report."))
     })
     // The folders a whole making asks for are the ones read again (`listing`); a few rows' making leaves them as they are.
-    const rows = only || nativeAt ? make() : repositories.listing(make)
-    if (!rows) return undefined
-    const sessions = new Set(rows.map((row) => row.session))
-    for (const ref of natives ?? []) if (ref.sessionId) sessions.add(ref.sessionId)
-    return { rows, sessions }
+    const rows = only ? make() : repositories.listing(make)
+    return rows && { rows, threads: affected?.threads ?? new Set<string>() }
   }
   const sessions = new SessionPublisher({
     ...deviceInventory && { publication, enrollment },
@@ -1138,9 +1132,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     appPosition: () => viewHints.position("apps"),
     ...shell.machinePassing && { threadPassing: shell.machinePassing },
     rows: () => reportedRows()?.rows,
-    rowsOf: (conversations) => reportedRows(conversations)?.rows,
-    // A native session's write or catalog row reworks its own rows, never the whole list.
-    rowsOfNative: (paths) => reportedRows(undefined, paths),
+    rowsOf: reportedRows,
     // What a list shows of one conversation, read as each of its batches comes, by the rule its row is made with: a
     // batch that moved it is reported at once. It reads only what memory holds.
     shown: (id) => {
@@ -1174,19 +1166,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   catalog.subscribe((event) => {
     catalogMoves += 1
     if (event.type === "thread-ref") {
-      const at = windowRows?.findIndex((row) => row.path === event.ref.path) ?? -1
-      if (windowRows && at >= 0) windowRows[at] = event.ref
-      else {
-        windowRows = undefined
-        windowPaths = undefined
-      }
+      if (!windowRows?.update(event.ref)) windowRows = undefined
       // Whether this Mac keeps that session may have changed: the account's rows for it are looked at again, those alone.
       late.cloudConversations?.nativeChanged([event.ref])
       // Its row in the account's list too.
       sessions.nativeChanged(event.ref.path)
     } else if (event.type === "threads" || event.type === "thread-removed") {
       windowRows = undefined
-      windowPaths = undefined
       late.cloudConversations?.nativeChanged()
       // A catalog row of an archived cloud Thread's Session (one this Mac had before it moved) shows archived too.
       late.archivedKeys?.()
@@ -1243,7 +1229,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       rows: () => sessions.listed(),
       enrollment,
       natives: () => publication().natives,
-      path: (harness, nativeId) => (windowPaths ??= new Map((windowRows ??= catalog.recent(windowStart(Date.now()))).map((ref) => [`${ref.harness}\n${ref.nativeId}`, ref.path]))).get(`${harness}\n${nativeId}`),
+      path: (harness, nativeId) => reportWindow().native(harness, nativeId)?.path,
       agents: () => threads.store?.childSessions() ?? new Map(),
       scopeVersion: () => (threads.store ? `${threads.store.version()}:${catalogMoves}` : undefined),
       links: async () => {
@@ -1780,7 +1766,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           if (execution && execution.state !== "here") return "not-mine"
           // A session a terminal ran, which Mako here hasn't opened: opened as the conversation the list named.
           const opened = live.listedOne(message.conversation) !== undefined
-          const ref = opened ? undefined : (windowRows ??= catalog.recent(windowStart(Date.now()))).find((row) => row.sessionId === message.session)
+          const ref = opened ? undefined : reportWindow().rows.find((row) => row.sessionId === message.session)
           if (!opened && !ref) return "not-mine"
           if (!(await claim())) return "refused"
           if (ref) await methods.invoke("mako:live-capture", [message.conversation, ref.path])

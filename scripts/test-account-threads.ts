@@ -29,7 +29,7 @@ import { AccountSessions } from "@mako/protocol/account-sessions"
 import { MovesUnderWay } from "@mako/host/conversations/moves-under-way"
 import { SENT_EVERY_MS, SentProgress } from "@mako/host/conversations/cloud-moves"
 import type { MoveSent } from "@mako/host/contracts/cloud-threads"
-import { ACTIVITY_REPORT_MS, RESEND_MS, conversationShown, FINS_COALESCE_MS, finAsking, nativeConversation, ownedSessions, REPORT_WORK, SessionPublisher, SessionReporter, SWEEP_MS, type ConversationShown, type NativeRow, type ReportSources, type SessionLink } from "@mako/host/conversations/session-report"
+import { ACTIVITY_REPORT_MS, RESEND_MS, conversationShown, FINS_COALESCE_MS, finAsking, nativeConversation, ownedSessions, ReportWindow, REPORT_WORK, SessionPublisher, SessionReporter, SWEEP_MS, type ConversationShown, type NativeRow, type ReportSources, type SessionLink } from "@mako/host/conversations/session-report"
 import { namedWork } from "@mako/host/base/event-loop"
 import type { ExternalThreadActivity } from "@mako/host/contracts/host-events-boot"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
@@ -518,7 +518,7 @@ test("the owner limit can split a Thread without losing its overflow from histor
   const report = () => ownedSessions(host(sessions), rows => overflow.push(rows.map(item => item.session)))
   const publisher = new SessionPublisher({
     rows: report,
-    rowsOf: () => ownedSessions(host([sessions[last - 1]!])),
+    rowsOf: () => ({ rows: ownedSessions(host(sessions)), threads: new Set([uuid(100)]) }),
     now: () => now, schedule: () => {},
   })
   const link = { link: await newLink(), served: { version: 6, sessions: () => true, ephemeral: () => false, live: () => true } }
@@ -1147,7 +1147,10 @@ test("a batch reworks its own conversation's row, never the whole list; the whol
   const rowOf = (n: number) => ({ ...row(n, "working"), activityAt: new Date(activity).toISOString() })
   const publisher = new SessionPublisher({
     rows: () => (whole++, [row(1), row(2), row(3)]),
-    rowsOf: (conversations) => (asked.push([...conversations]), [...conversations].map((conversation) => rowOf(Number(conversation.slice(2))))),
+    rowsOf: (conversations) => {
+      asked.push([...conversations])
+      return { rows: [...conversations].map((conversation) => rowOf(Number(conversation.slice(2)))), threads: new Set<string>() }
+    },
     now: () => now,
     schedule: () => {},
   })
@@ -1194,7 +1197,10 @@ test("a conversation's work moving with no batch (a checkpoint released, a start
   let serving: SessionLink | undefined
   const publisher = new SessionPublisher({
     rows: () => (whole++, [row(1), row(2, state)]),
-    rowsOf: (conversations) => (asked.push([...conversations]), [...conversations].map((conversation) => row(Number(conversation.slice(2)), state))),
+    rowsOf: (conversations) => {
+      asked.push([...conversations])
+      return { rows: [...conversations].map((conversation) => row(Number(conversation.slice(2)), state)), threads: new Set<string>() }
+    },
     now: () => now,
     reportNow: () => publisher.report(serving),
     schedule: (run) => { soon.push(run) },
@@ -1240,6 +1246,81 @@ test("a look at the uploads that left something undone says so, and one that did
   assert.equal(uploads.needsRetry(), true, "a look that threw is tried again")
 })
 
+test("journal and native edits replace just their Thread, including siblings that aged out together", async () => {
+  let now = NOW
+  const cutoff = NOW - SYNC_WINDOW_MS
+  const old = cutoff - 1
+  const journals = [summary("c-1", old), summary("c-2", old), summary("c-3", old), summary("c-4", NOW)]
+  const moved = { "c-1": cutoff }
+  const thread = uuid(100)
+  const native = (at: number) => nativeRow(5, at, { threadId: thread })
+  const window = new ReportWindow([native(old), nativeRow(6, NOW, { threadId: thread, archived: true }), nativeRow(7, NOW, { threadId: thread }), nativeRow(8, NOW)])
+  const sources = {
+    ...host(journals, { moved, threads: { "c-4": 104 }, archived: ["c-3"], native: window.rows }),
+    now: () => now,
+    publication: {
+      conversations: new Set(journals.map(item => item.session.id)), sessions: new Set([1, 2, 3, 4, 5, 6, 8].map(uuid)),
+      threads: new Set([thread, uuid(104), uuid(208)]), review: false,
+      natives: new Map([5, 6, 8].map(n => [`claude\nnative-${n}`, uuid(n)])),
+    },
+  }
+  const store = {
+    journalPlacement: sources.placement,
+    threadConversations: (threads: Iterable<string>) => {
+      assert.deepEqual([...threads], [thread])
+      return new Map([[thread, [["c-1"], ["c-2"], ["c-3"]]]])
+    },
+  }
+  const sent: SessionsReport[] = []
+  let whole = 0
+  const reads: number[][] = []
+  const publisher = new SessionPublisher({
+    rows: () => (whole++, ownedSessions(sources)),
+    rowsOf: (ids, paths) => {
+      const affected = window.affected(ids, paths, store)
+      assert.ok(affected)
+      const { only, natives, threads } = affected
+      reads.push([only.size, natives.length])
+      return { rows: ownedSessions({ ...sources, summaries: () => journals.filter(item => only.has(item.session.id)), native: () => natives }), threads }
+    },
+    now: () => now, schedule: () => {},
+  })
+  const link = { link: await newLink(), served: { version: 19, sessions: (report: SessionsReport) => (sent.push(report), true), ephemeral: () => false, live: () => true } }
+  const check = (count: number) => {
+    publisher.report(link)
+    const listed = publisher.listed()!
+    assert.equal(listed.length, count)
+    const sorted = (rows: readonly ReportedSession[]) => [...rows].sort((a, b) => a.session.localeCompare(b.session))
+    assert.deepEqual(sorted(listed), sorted(ownedSessions(sources)))
+    now += 2_000
+  }
+  check(5)
+  const unrelated = publisher.listed()!.find(item => item.session === uuid(8))
+  publisher.conversationMoved("c-2")
+  check(2)
+  moved["c-1"] = now
+  publisher.conversationMoved("c-1")
+  check(5)
+  const frames = sent.length
+  publisher.conversationMoved("c-2")
+  publisher.nativeChanged(native(old).path)
+  check(5)
+  assert.equal(sent.length, frames, "unchanged siblings send no edits or removals")
+  moved["c-1"] = old
+  publisher.conversationMoved("c-1")
+  check(2)
+  assert.ok(window.update(native(now)))
+  publisher.nativeChanged(native(now).path)
+  check(5)
+  publisher.conversationMoved("c-2")
+  check(5)
+  assert.equal(publisher.listed()!.find(item => item.session === uuid(8)), unrelated)
+  assert.equal(whole, 1)
+  assert.deepEqual(reads, Array.from({ length: 6 }, () => [3, 3]))
+  assert.equal(window.affected(new Set(), new Set(["/gone"]), store), undefined)
+  publisher.close()
+})
+
 test("a native session's write or catalog row reworks its own rows, never the whole list; one gone from the window reworks it whole", async () => {
   let now = NOW
   let whole = 0
@@ -1248,14 +1329,14 @@ test("a native session's write or catalog row reworks its own rows, never the wh
   let gone = false
   // Three native sessions at /n/1, /n/2 and /n/3, their rows s-1 to s-3; /n/2's goes working.
   let second: ReportedSession["state"] = "idle"
-  const nativeRow = (n: number, state: ReportedSession["state"] = "idle") => ({ ...row(n, state), conversation: `native:${n}`, session: `s-${n}` })
+  const nativeRow = (n: number, state: ReportedSession["state"] = "idle") => ({ ...row(n, state), thread: uuid(200 + n), conversation: `native:${n}`, session: `s-${n}` })
   const publisher = new SessionPublisher({
     rows: () => (whole++, [nativeRow(1), nativeRow(2, second), nativeRow(3)]),
-    rowsOfNative: (paths) => {
+    rowsOf: (_, paths) => {
       native.push([...paths])
       if (gone) return undefined
       const rows = [...paths].map((path) => nativeRow(Number(path.slice(3)), path === "/n/2" ? second : "idle"))
-      return { rows, sessions: new Set(rows.map((each) => each.session)) }
+      return { rows, threads: new Set(rows.map((each) => each.thread)) }
     },
     now: () => now,
     schedule: () => {},

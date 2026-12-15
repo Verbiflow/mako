@@ -32,7 +32,7 @@ function fixture(size = 1, foreground?: Foreground, extra: Extra = {}) {
   const publisher = new SessionPublisher({
     foreground,
     rows: () => { reads++; if (fault === "read") throw new Error("fixture rows failed"); return rows },
-    rowsOf: (keys) => { partial++; extra.reading?.(); return rows?.filter((each) => keys.has(each.conversation)) },
+    rowsOf: (keys) => { partial++; extra.reading?.(); return rows && { rows: rows.filter((each) => keys.has(each.conversation)), threads: new Set<string>() } },
     reportNow: () => { calls++; publisher.report(serving) },
     ...extra.now && { now: extra.now },
     ...extra.shown && { shown: extra.shown },
