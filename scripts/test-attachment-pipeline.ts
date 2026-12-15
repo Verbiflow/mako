@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { performance } from "node:perf_hooks"
 import { setImmediate as nextTurn } from "node:timers/promises"
+import { pathToFileURL } from "node:url"
 import { ensurePrivateDirectory } from "@mako/host/base/private-directory"
 import { windowsPowerShell } from "@mako/host/base/system-tools"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
@@ -289,7 +290,7 @@ try {
     writeFileSync(notes, "%PDF-1.4 fixture")
     const drivers = new LiveAssets(join(root, "driver-assets"))
     const handedTo = async (attachments: PromptAttachment[]) => {
-      const named = (path: string | undefined) => path?.replace(/\/(?:[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/g, "/<kept>-")
+      const named = (path: string) => path.replace(/([\\/])(?:[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/g, "$1<kept>-")
       const text = JSON.stringify({
         acp: acpPromptBlocks("look", attachments, { image: true }),
         acpTextOnly: acpPromptBlocks("look", attachments, { image: false }),
@@ -337,7 +338,7 @@ try {
     const folder = join(root, "files")
     mkdirSync(folder)
     const files = [["notes.txt", "text/plain", "Packing list for the café trip.\n"], ["prices.csv", "text/csv", "item,price\nwidget,4.20\n"], ["report.pdf", "application/pdf", "%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n"], ["greet.ts", "text/plain", "export const greet = (name: string) => `Hello, ${name}`\n"]] as const
-    const attached: PromptAttachment[] = files.map(([name, mimeType, body]) => {
+    const attached = files.map(([name, mimeType, body]) => {
       const path = join(folder, `0123-${name}`)
       writeFileSync(path, body, "latin1")
       return { name, mimeType, size: statSync(path).size, path }
@@ -359,10 +360,10 @@ try {
     assert.equal(readPromptAttachments(cursor).text, "look", "and its history reads the person's words alone")
     noBytes(cursor)
     // OpenCode: a file URL for each, which OpenCode reads into the prompt.
-    assert.deepEqual(promptFiles(attached), attached.map(({ name, path }) => ({ name, uri: `file://${path}` })), "OpenCode: a file URL for each")
+    assert.deepEqual(promptFiles(attached), attached.map(({ name, path }) => ({ name, uri: pathToFileURL(path).href })), "OpenCode: a file URL for each")
     // Devin and Antigravity over ACP: a link to each, with its type and size; the words stay the person's.
     const links = acpPromptBlocks("look", attached, { image: true })
-    assert.deepEqual(links, [{ type: "text", text: "look" }, ...attached.map(({ name, mimeType, size, path }) => ({ type: "resource_link", name, uri: `file://${path}`, mimeType, size }))], "ACP: a link to each file")
+    assert.deepEqual(links, [{ type: "text", text: "look" }, ...attached.map(({ name, mimeType, size, path }) => ({ type: "resource_link", name, uri: pathToFileURL(path).href, mimeType, size }))], "ACP: a link to each file")
     // Grok reads only a text file through a link: the PDF is named in the words, and the rest stay links.
     const grok = acpPromptBlocks("look", attached, { image: true }, "text")
     assert.deepEqual(grok.slice(1).map((block) => block.type === "resource_link" ? block.name : block.type), ["notes.txt", "prices.csv", "greet.ts"], "a text reader: the text files as links")
