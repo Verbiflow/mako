@@ -616,6 +616,27 @@ export function rosterConversation(state: AcpState, thread: string): AcpConversa
   return key ? state.conversations[key] : undefined
 }
 
+/** A copy or a disconnected owner can still show work. Only a live owner can act on it. */
+export function agentAccess(live: AcpConversation | undefined): "local" | "remote" | "read-only" {
+  if (live?.kind !== "live" || live.session.status === "closed" || live.copy || live.quietSince !== undefined || live.session.connection === "disconnected") return "read-only"
+  if (live.elsewhere === undefined) return "local"
+  return live.hydrated ? "remote" : "read-only"
+}
+
+/** Only the Session supplying the roster can act on its Fins. A compact listing has no authority. */
+export function finActionOwner(state: AcpState, thread?: string, conversation?: string): string | undefined {
+  const owner = thread ? rosterConversation(state, thread) : conversation ? state.conversations[conversation] : undefined
+  if (agentAccess(owner) === "read-only" || !rosterChildren(owner?.nativeAgents).length) return undefined
+  return owner?.key
+}
+
+/** Check again when an action fires. A row may still be leaving after its owner changed. */
+export function actionableFins(state: AcpState, key: string): readonly NativeAgent[] | undefined {
+  const owner = state.conversations[key]
+  if (!owner || finActionOwner(state, owner.threadId, key) !== key) return undefined
+  return owner.threadId ? threadChildren(state, owner.threadId) : rosterChildren(owner.nativeAgents)
+}
+
 /** The conversation that supplied this Fin's roster, when that conversation runs on another host. */
 export function remoteFinParent(state: AcpState, thread: string): string | undefined {
   return rosters(state).owners.get(thread)

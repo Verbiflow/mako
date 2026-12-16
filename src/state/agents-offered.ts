@@ -2,7 +2,7 @@ import { LISTED_FINS } from "@mako/protocol/thread-listing"
 import { groupWords, rollup, rollupChip, rollupLabel, rosterChildren } from "@mako/host/contracts/children"
 import { isActiveNativeAgent } from "@mako/host/contracts/native-agents"
 import { activeLiveAcp } from "@/state/acp"
-import { conversationWork, rosterConversation, threadChildren, useRailAcp, type AcpState, type AcpConversation } from "@/state/acp-state"
+import { agentAccess, finActionOwner, conversationWork, rosterConversation, threadChildren, useRailAcp, type AcpState } from "@/state/acp-state"
 import { apexViewStore, threadRollup } from "@/state/apex-fins"
 import { isMadeApex } from "@/state/apexes"
 
@@ -20,13 +20,6 @@ export function rosterOnScreen(state: AcpState, conversation?: string) {
   return { live, counts, thread }
 }
 
-/** A copy or a disconnected owner can still show work. Only a live owner can act on it. */
-export function agentAccess(live: AcpConversation | undefined): "local" | "remote" | "read-only" {
-  if (live?.kind !== "live" || live.copy || live.quietSince !== undefined || live.session.connection === "disconnected") return "read-only"
-  if (live.elsewhere === undefined) return "local"
-  return live.hydrated ? "remote" : "read-only"
-}
-
 /** Fin actions belong to the Session supplying the roster. A compact list has neither permissions nor answer IDs. */
 export function overviewSource(state: AcpState, thread?: string, conversation?: string) {
   const current = conversation ? state.conversations[conversation] : undefined
@@ -35,7 +28,7 @@ export function overviewSource(state: AcpState, thread?: string, conversation?: 
   const listed = access !== "local" && !rosterChildren(source?.nativeAgents).length
   return {
     remote: source?.elsewhere !== undefined,
-    action: listed || access === "read-only" ? undefined : source?.key,
+    action: finActionOwner(state, thread, conversation),
     rows: thread ? threadChildren(state, thread).length : rosterChildren(source?.nativeAgents).length,
     capped: listed && source?.fins?.length === LISTED_FINS,
   }

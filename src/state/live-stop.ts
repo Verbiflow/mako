@@ -4,7 +4,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { updateLive } from "./acp-live"
-import { acpStore, conversationWork, stopRequest, type LiveStop } from "./acp-state"
+import { acpStore, actionableFins, conversationWork, stopRequest, type LiveStop } from "./acp-state"
 import { refreshAfterStop } from "./live-recovery"
 
 /** Capture the dispatch before notifying subscribers. A second press on the same turn joins the first.
@@ -62,6 +62,13 @@ export function retryStop(key: string, stop: LiveStop): void {
   const live = acpStore.get().conversations[key]
   if (stop?.phase === "refused" && live?.kind === "live" && live.stop === stop &&
       stop.expected !== undefined && stopRequest(live, stop.background) === stop.expected) void stopLive(key, stop.background)
+}
+
+/** Stop only the Fins still owned by the Session that offered the action. */
+export function stopFins(key: string): void {
+  const children = actionableFins(acpStore.get(), key)
+  if (!children) return
+  for (const agent of children) if (agent.stoppable) void stopTask(key, agent.nativeId)
 }
 
 // The Agents panel and an Apex's Stop all can ask for the same provider task at once.

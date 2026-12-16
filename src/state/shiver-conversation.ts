@@ -7,7 +7,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { reviewedTarget } from "@mako/host/contracts/agents"
 import { storageKey } from "@/lib/draft-persistence"
 import { getMako } from "@/lib/bridge"
-import { acpStore, threadChildren } from "./acp-state"
+import { acpStore, actionableFins } from "./acp-state"
 import { personAsks } from "./fin-asks"
 
 export interface ShiverScope {
@@ -227,7 +227,8 @@ export function currentAudience(scope: ShiverScope) {
   const state = acpStore.get()
   const parent = state.conversations[scope.conversation]
   if (parent?.kind !== "live" || parent.threadId !== scope.thread) return
-  return audience(threadChildren(state, scope.thread))
+  const children = actionableFins(state, scope.conversation)
+  return children && audience(children)
 }
 
 export function issue(question: Draft, current: Audience | undefined) {

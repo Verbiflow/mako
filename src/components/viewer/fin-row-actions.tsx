@@ -1,8 +1,7 @@
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { childStateOf, endedUnfinished } from "@mako/host/contracts/children"
 import { RowActions } from "@/components/ui/row-actions"
-import { agentAccess } from "@/state/agents-offered"
-import { useRailAcp } from "@/state/acp-state"
+import { acpStore, actionableFins, agentAccess, useRailAcp } from "@/state/acp-state"
 import { acp } from "@/state/acp"
 import { address, addresseeOf } from "@/state/apex-fins"
 import { doThisFirst } from "@/state/pause-all"
@@ -22,6 +21,7 @@ export function FinRowActions({ agent, conversation, always = false }: {
 }) {
   const access = useRailAcp((state) => agentAccess(conversation ? state.conversations[conversation] : undefined))
   if (access === "read-only") return null
+  const current = () => conversation && actionableFins(acpStore.get(), conversation)?.includes(agent)
   const addressee = addresseeOf(agent)
   const state = childStateOf(agent)
   const message = endedUnfinished(state) ? "Continue" : state.kind === "ended" && state.outcome === "failed" ? "Retry" : state.kind === "ended" && state.outcome === "stopped" ? "Resume" : "Message"
@@ -39,7 +39,7 @@ export function FinRowActions({ agent, conversation, always = false }: {
           data-fin-action={message.toLowerCase()}
           title={hint}
           onClick={() => {
-            if (!conversation || !addressee) return
+            if (!conversation || !addressee || !current()) return
             address(conversation, addressee)
             window.dispatchEvent(new CustomEvent("mako:focus-composer"))
           }}
@@ -54,7 +54,7 @@ export function FinRowActions({ agent, conversation, always = false }: {
           data-fin-action="first"
           title={`Do ${agent.title} first: ahead of everything waiting, for room, a build slot or a land, until its work ends`}
           onClick={() => {
-            if (conversation) void doThisFirst(conversation, agent.nativeId)
+            if (conversation && current()) void doThisFirst(conversation, agent.nativeId)
           }}
           className="pressable h-7 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
         >
@@ -67,7 +67,7 @@ export function FinRowActions({ agent, conversation, always = false }: {
           data-fin-action="stop"
           title={`Stop ${agent.title}; a message resumes it`}
           onClick={() => {
-            if (conversation) void acp.stopAgent(conversation, agent.nativeId)
+            if (conversation && current()) void acp.stopAgent(conversation, agent.nativeId)
           }}
           className="pressable h-7 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
         >

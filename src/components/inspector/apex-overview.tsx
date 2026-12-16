@@ -24,10 +24,10 @@ import { FinContextMenu } from "@/components/apexes/fin-menu"
 import { waitsOutside } from "@/lib/shiver-rows"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
-import { acp } from "@/state/acp"
+import { stopFins } from "@/state/live-stop"
 import { overviewSource } from "@/state/agents-offered"
 import { threadRollup } from "@/state/fin-rollup"
-import { railAcpStore, useRailAcp } from "@/state/acp-state"
+import { finActionOwner, useRailAcp } from "@/state/acp-state"
 import {
   checksWords,
   foldKey,
@@ -97,8 +97,7 @@ export function ApexOverview({
   const planNeedsCount = usePlanNeedsCount(keeper)
   const news = useApexNews(deliberate)
   const stopAll = () => {
-    if (!source.action) return
-    for (const agent of overviewChildren(railAcpStore.get(), thread, conversation)) if (agent.stoppable) void acp.stopAgent(source.action, agent.nativeId)
+    if (source.action) stopFins(source.action)
   }
   return (
     <section data-apex-fins={counts.total} data-fin-counts={rollupLabel(counts)} data-deliberate-apex={deliberate ? "" : undefined} aria-label={`${apexTitle}'s ${FIN_WORD}s`} className="mb-1">
@@ -362,7 +361,7 @@ const FinRow = memo(function FinRow({
       {questions.map((question) => (
         <FinQuestion key={question.ask?.id ?? question.question} agent={agent} question={question} conversation={conversation} apexTitle={apexTitle} />
       ))}
-      {agent.role === LEAD_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} /> : null}
+      {agent.role === LEAD_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} apexTitle={apexTitle} onOpen={onOpen} /> : null}
     </div>
   )
 })
@@ -380,8 +379,9 @@ function FinQuestion({ agent, question, conversation, apexTitle }: { agent: Nati
 }
 
 /** A Fin that leads Fins of its own: they fold under it, closed until asked, counted as its badge counts them. */
-function FinsOfFin({ thread, conversation, apexTitle, onOpen }: { thread: string; conversation: string | undefined; apexTitle: string; onOpen?: (agent: NativeAgent) => void }) {
+function FinsOfFin({ thread, apexTitle, onOpen }: { thread: string; apexTitle: string; onOpen?: (agent: NativeAgent) => void }) {
   const children = useOverviewChildren(thread)
+  const conversation = useRailAcp(state => finActionOwner(state, thread))
   const [open, setOpen] = useState(false)
   if (!children.length) return null
   return (
