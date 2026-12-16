@@ -55,7 +55,6 @@ export { OpenCodeEditInput, openCodeFailedExit, openCodeFileName, openCodeToolDe
 export { DEVIN_PLAN_APPROVE, DevinExitPlanMetaSchema, DevinPlanCallSchema, DevinPlanTracker, DevinPlanUpdates, type DevinPlanCall, type DevinProposedPlan } from "./providers/devin-plans.js"
 export { SessionCatalog, type CatalogEvent } from "./catalog.js"
 export { translatorBuild, translatorBuilds, translatorOf, translatorScope } from "./translator.js"
-export { savedNativeRows } from "./catalog-cache.js"
 export { onDemandCatalogPaths } from "./catalog-identity.js"
 export { SessionArchive, archiveMigrationStatus, archiveStanding, type ArchiveMigrationCounts, type ArchiveReclaim } from "./archive.js"
 export { ArchiveMigration, type ArchiveMigrationReport, type ArchiveMigrationSource } from "./archive-migration.js"

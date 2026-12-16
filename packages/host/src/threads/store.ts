@@ -3585,16 +3585,11 @@ export class ThreadStore {
     return placed
   }
 
-  /** A startup preview may show known rows but must never create a Session or merge two on stale evidence. */
-  savedPlacements(refs: readonly SourceRef[]): Map<string, ThreadPlacement> {
-    this.syncVersion()
-    return this.recordedPlacements(refs.map((ref) => ({ ref, path: this.realPath(ref.path) })))
-  }
-
   /** The Thread a catalog row's session is in, read without placing it: undefined for a row never placed. */
   placedThread(ref: SourceRef): ThreadId | undefined {
+    this.syncVersion()
     try {
-      return this.savedPlacements([ref]).get(ref.path)?.thread
+      return this.recordedPlacements([{ ref, path: this.realPath(ref.path) }]).get(ref.path)?.thread
     } catch {
       return undefined
     }

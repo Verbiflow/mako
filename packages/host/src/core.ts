@@ -1615,10 +1615,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
             return sync
           },
   })
-  // Reading this Mac's sessions needs neither the saved account nor the conversation journals.
-  // Start once the catalog listeners are in place so both reads overlap the reader's startup.
-  catalog.start()
-  trace("catalog starting")
   // What this Mac chose while it wasn't heard goes to the account, and the account's choices come back.
   void accessChoices.sync()
   // The saved credential selects the local cache before any compatibility mirror runs. No network answer is needed.
@@ -1892,6 +1888,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     journal: (conversationId) => join(logsRoot(environment.dataRoot), "local-control", `${conversationId}.jsonl`),
     notice: (message) => hostWarn("control", "a control session's notice", { message }),
   })
+  // Before the conversations open, not after: its reader's discovery takes as long as the stores are large, and
+  // resuming every Thread's work takes as long as their journals. One after the other, the rail waited for both.
+  catalog.start()
+  trace("catalog starting")
   const opened = await openConversations({
     ...deviceInventory && { publicationOwner },
     // Rebuild the selected row after profile and attachment reads. A project can outlive the Session that named it.

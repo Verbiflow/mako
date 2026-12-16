@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises"
-import { onDemandCatalogPaths } from "./catalog-identity.js"
 import type { ThreadRef } from "./format.js"
 import { ThreadRefSchema } from "./thread-schema.js"
 
@@ -20,16 +18,6 @@ type JsonValue = JsonScalar | JsonRecord | JsonValue[]
 
 interface JsonRecord {
   [key: string]: JsonValue | undefined
-}
-
-/** The on-demand reader's last native rows, for display while it starts. Only the reader can add kept history. */
-export async function savedNativeRows(identity: string): Promise<ThreadRef[]> {
-  const raw = await readFile(onDemandCatalogPaths(identity).cache, "utf8").catch(() => undefined)
-  const entries = raw && parseCache(raw)
-  if (!entries) return []
-  const rows: ThreadRef[] = []
-  for (const [path, entry] of entries) if (entry.ref?.path === path) rows.push(entry.ref)
-  return rows
 }
 
 export function parseCache(raw: string): Map<string, CacheEntry> | null {

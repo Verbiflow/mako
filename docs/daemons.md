@@ -22,13 +22,6 @@ SIGTERM if it stays (`retireForeignDaemon`); `scripts/test-daemon-vintage.ts`
 starts a daemon of another protocol, one that leaves and one that doesn't, and
 shows this build's daemon then takes the links the other refused.
 
-The host starts its session reader while it loads the saved account and opens
-conversation journals. When it starts a shared on-demand reader, the rail can
-show recent native rows from that reader’s existing cache while it connects.
-The cache belongs to the same reader build, runtime and store roots. The preview
-does not place new Sessions or supply rows for execution or sync. The reader’s
-saved list replaces it, and only discovery marks the catalog ready.
-
 A detached sync reader can answer before discovery finishes. If discovery
 fails, the reader retires every connection, including clients that never
 requested a list. Closing just the listener let the failed reader keep
