@@ -41,6 +41,7 @@ async function desk(t: TestContext, independent = false) {
     thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), harness: "codex", state: "idle",
     createdAt: at, activityAt: at, listedAt: at, generation: 1, runsOn: { kind: "device", deviceId: mac }, fins: listedFins(agents),
   }
+  const rows = [row]
   const first = agents[0]!.child
   const childRow = ({ thread, session, conversation, nativeId }: typeof first): ListedSession =>
     ({ ...row, thread, session, conversation, nativeId, harness: "claude", fins: undefined })
@@ -91,7 +92,7 @@ async function desk(t: TestContext, independent = false) {
       watch: (request) => client.watch(request), ssh: (request) => client.ssh(request), close() {}, wake() {}, probe() {},
     }),
     devices: async () => ({ devices: [{ id: mac, name: "Studio" }], current: windows }),
-    sessionListings: async () => ({ sessions: independent ? [row, own] : [row], seq }),
+    sessionListings: async () => ({ sessions: independent ? [...rows, own] : rows, seq }),
     onThreadListings: (listen) => { hear = listen; return () => {} },
     createThread: unexpected, askBases: unexpected, sendCheckpoint: unexpected, handOverMove: unexpected,
     refuseMove: unexpected, moveAnswer: unexpected, threadRecords: unexpected, deviceRecords: unexpected, deviceOriginals: unexpected,
@@ -129,7 +130,7 @@ async function desk(t: TestContext, independent = false) {
   })
   const key = { account: "account", device: mac, generation: 1, thread: row.thread, session: row.session, conversation: parent, harness: row.harness }
   const locations = agents.flatMap(({ child }) => finLocation(row, agents, child.thread) ?? [])
-  return { key, locations, operations, updates, removed, state, row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
+  return { rows, key, locations, operations, updates, removed, state, row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
     change(event: AccountListHeard["event"]) { hear({ seq: ++seq, event }) },
     restart: async () => { await router.dispose(); router = await launch() },
     off: () => owner.close(),
@@ -269,4 +270,90 @@ test("an in-flight offline read cannot survive a new generation", async (t) => {
   await assert.rejects(read, /Session has changed/)
   assert.equal(d.router.finAuthorized(d.updates[0]!), false)
   assert.equal(d.router.has(d.first.conversation), false)
+})
+
+test("switching among retained Fins in a mixed roster reuses verified copies without owner calls", async (t) => {
+  const d = await desk(t)
+  const { acpStore } = await import("../src/state/acp-state")
+  const { openFinInApex, apexViewStore, threadChildren } = await import("../src/state/apex-fins")
+  const { listLive } = await import("../src/state/live-recovery")
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    acpStore.set({ activeKey: null, conversations: {} })
+    apexViewStore.set({ open: null })
+  })
+  d.router.finRoster(d.key, d.locations, { revision: 1 })
+  d.off()
+  d.change({ type: "device-quiet", deviceId: d.mac, since: d.row.activityAt })
+  listLive(d.router.summaries())
+  const offered = threadChildren(acpStore.get(), d.row.thread)
+  const choices = d.locations.slice(0, 16).map(({ agent }) => ({
+    agent: offered.find((item) => item.child?.thread === agent.child!.thread)!,
+    id: agent.child!.conversation!,
+  }))
+  const times: number[] = []
+  for (let i = 0; i < choices.length + 128; i++) {
+    const { agent, id } = choices[i % choices.length]!
+    const start = performance.now()
+    openFinInApex(d.row.thread, "Parent", agent)
+    await new Promise<void>((done) => setImmediate(done))
+    const state = acpStore.get()
+    assert.equal(state.activeKey, id)
+    assert.equal(state.conversations[id]?.copy?.at, 1234)
+    if (i >= choices.length) times.push(performance.now() - start)
+  }
+  times.sort((a, b) => a - b)
+  t.diagnostic(`128 retained selections, p50 ${times[63]!.toFixed(2)} ms, p95 ${times[121]!.toFixed(2)} ms, ${d.operations.length} owner calls, ${d.copies.length - choices.length} repeat copy reads`)
+  assert.deepEqual(d.operations, [])
+  assert.equal(d.copies.length, choices.length)
+})
+
+test("Session order survives a cold restart, stream updates and order-only relisting", async (t) => {
+  const d = await desk(t)
+  const other = { ...d.row, order: 1, session: randomUUID(), conversation: randomUUID() }
+  d.row.order = 0
+  d.rows.push(other)
+  await d.restart()
+  const parent = () => d.router.summaries().find((summary) => summary.session.id === d.parent)!
+  assert.deepEqual(d.router.summaries().map((summary) => summary.order).sort(), [0, 1])
+  await d.bridge.liveSnapshot(d.parent)
+  await t.waitFor(() => assert.ok(d.watched.has(d.parent)))
+  d.batch(1)
+  await t.waitFor(() => assert.equal(parent().revision, 1))
+  assert.equal(parent().order, 0)
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, order: 2 }] })
+  assert.equal(parent().order, 2)
+  assert.equal(parent().epoch, "live-owner")
+  assert.equal(parent().revision, 1)
+  d.change({ type: "sessions-listed", sessions: [d.row] })
+  assert.equal(parent().order, 0)
+  d.batch(2)
+  await t.waitFor(() => assert.equal(parent().revision, 2))
+  assert.equal(parent().order, 0)
+})
+
+test("equal parent revisions follow read order through overflow changes and withdrawal", async (t) => {
+  const d = await desk(t)
+  const stamp = { revision: 3, epoch: "one" }
+  const record = (read?: number) => d.router.finRoster(d.key, d.locations, { ...stamp, read })
+  record(1)
+  const count = d.updates.length
+  const last = d.locations.at(-1)!.agent
+  last.observedAt = last.startedAt! + 10
+  record(3)
+  assert.equal(d.updates.length, count + 1)
+  assert.equal(d.updates.at(-1)?.activity, last.observedAt)
+  d.router.finRoster(d.key, [], { ...stamp, read: 2 })
+  assert.equal(d.removed.length, 0)
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, listedAt: new Date(Date.now() + 1000).toISOString() }] })
+  const lost = d.removed.length
+  assert.ok(lost > 0 && lost < count)
+  record(4)
+  assert.equal(d.updates.length, count + 1 + lost)
+  d.router.finRoster(d.key, [], { ...stamp, read: 6 })
+  record(5)
+  record()
+  assert.equal(d.updates.length, count + 1 + lost)
+  assert.equal(d.removed.length, count + lost)
 })

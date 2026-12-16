@@ -18,7 +18,7 @@ const saved = owner.extend({
   overflowAt: z.string().max(64).optional(),
 })
 type Route = z.infer<typeof saved>
-const SavedFinRoutes = z.object({ version: z.literal(1), routes: z.array(saved).max(MAX_ROUTES) })
+export const SavedFinRoutes = z.lazy(() => z.object({ version: z.literal(1), routes: z.array(saved).max(MAX_ROUTES) }))
 
 export interface FinWindow {
   update(row: ReadingKey & { activity: number; revision: string; online: boolean }): void
@@ -62,8 +62,7 @@ export class PeerFinIndex {
     this.#window = window
   }
 
-  restore(data: unknown): void {
-    const stored = SavedFinRoutes.safeParse(data).data
+  restore(stored: z.infer<typeof SavedFinRoutes> | undefined): void {
     for (const route of stored?.routes ?? []) this.#routes.set(route.thread, route)
   }
 

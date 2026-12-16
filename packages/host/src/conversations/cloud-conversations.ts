@@ -47,7 +47,7 @@ import { conversationCallId } from "../contracts/conversation-calls.js"
 import type { ConversationRoutingResult } from "./shared-conversations.js"
 import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
-import { PeerFinIndex, readingOwner, sameReading, type FinWindow, type ReadingKey } from "./peer-fin-index.js"
+import { PeerFinIndex, SavedFinRoutes, readingOwner, sameReading, type FinWindow, type ReadingKey } from "./peer-fin-index.js"
 import { finLocation, FinLocationSchema, LegacyFinPage } from "./fin-location.js"
 import { COPY_PAGE, CopyHistory, copyRefusals, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
@@ -183,6 +183,7 @@ const EntrySchema = z.lazy(() => z.object({
 
 // A Fin resolved from its parent's roster lives only as long as that owner. Never persist it as a cloud Thread.
 type Entry = z.infer<typeof EntrySchema> & { finOf?: Entry; readerClosed?: true }
+type RosterStamp = { epoch?: string; revision: number; read?: number }
 
 /** What a look's answer says of the app, read leniently: a view of any kind names its project. */
 const LookedAppSchema = z.lazy(() => z.object({
@@ -238,7 +239,7 @@ type Prepared = {
  */
 type StartedAhead = { conversationId: string; key: string; starting: Promise<boolean> }
 
-const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema), finRoutes: z.unknown().optional() }))
+const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema), finRoutes: SavedFinRoutes.optional().catch(undefined) }))
 
 
 const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema }))
@@ -526,7 +527,7 @@ export class CloudConversations {
   /** A listed session's capture on its device, in flight or done, by conversation (`#captureListed`). */
   readonly #capturing = new Map<string, Promise<void>>()
   readonly #finIndex: PeerFinIndex
-  readonly #rosters = new WeakMap<Entry, { generation: number; epoch?: string; revision: number }>()
+  readonly #rosters = new WeakMap<Entry, RosterStamp & { generation: number }>()
   readonly #opening = new WeakMap<Entry, Map<string, symbol>>()
   #independent = new Set<string>()
   readonly #peers = new Map<string, Peer>()
@@ -754,7 +755,7 @@ export class CloudConversations {
   }
 
   /** An authenticated, complete parent snapshot. Register no conversations and follow no streams here. */
-  finRoster(key: ReadingKey, locations: readonly z.infer<typeof FinLocationSchema>[], stamp: { epoch?: string; revision: number }): void {
+  finRoster(key: ReadingKey, locations: readonly z.infer<typeof FinLocationSchema>[], stamp: RosterStamp): void {
     if (this.#closed || key.parent || key.account !== this.#accountId) return
     const row = this.#finParent(key.conversation)
     const scope = row && readingOwner(key.account, row)
@@ -763,7 +764,13 @@ export class CloudConversations {
     const held = entry.summary
     const previous = this.#rosters.get(entry)
     if (held?.epoch && (stamp.epoch !== held.epoch || stamp.revision < held.revision)) return
-    if (previous?.generation === key.generation && previous.epoch === stamp.epoch && previous.revision >= stamp.revision) return
+    if (previous?.generation === key.generation) {
+      const later = stamp.read !== undefined && previous.read !== undefined && stamp.read > previous.read
+      // Child work can change while the parent's transcript stands still. Compare when the reads began.
+      if (stamp.epoch === previous.epoch) {
+        if (stamp.revision < previous.revision || (stamp.revision === previous.revision && !later)) return
+      } else if (!held?.epoch && !later) return
+    }
     this.#rosters.set(entry, { generation: key.generation, ...stamp })
     this.#finIndex.record(key.account, row, locations.filter(({ agent }) =>
       agent.child && !this.#independent.has(agent.child.thread)), !this.#list.quietSince(key.device))
@@ -2849,8 +2856,10 @@ export class CloudConversations {
         // A new window may have only the compact roster. It follows the account even when a different
         // window follows the live stream. A roster change must keep that stream's status and revision.
         if (held.threadTitle === summary.threadTitle && sameListedFolder(held.rail, summary.rail) &&
+            (summary.order === undefined || summary.order === held.order) &&
             (held.fins === summary.fins || JSON.stringify(held.fins) === JSON.stringify(summary.fins))) continue
         const named: LiveSummary = { ...held, rail: summary.rail, children: summary.children, fins: summary.fins }
+        if (summary.order !== undefined) named.order = summary.order
         if (summary.threadTitle === undefined) delete named.threadTitle
         else named.threadTitle = summary.threadTitle
         known.summary = named
@@ -3097,6 +3106,7 @@ const nativeKey = (harness: string, nativeId: string) => `${harness}\n${nativeId
 function summaryOf(snapshot: LiveSummary): LiveSummary {
   const summary: LiveSummary = { session: snapshot.session, revision: snapshot.revision, createdAt: snapshot.createdAt, elsewhere: snapshot.elsewhere ?? CLOUD_FOLDER_WHERE }
   if (snapshot.accountListed) summary.accountListed = true
+  if (snapshot.order !== undefined) summary.order = snapshot.order
   if (snapshot.elsewhereKind) summary.elsewhereKind = snapshot.elsewhereKind
   // A Thread moved from this Mac has the same IDs in both stores: a window places its tabs by them.
   if (snapshot.parent) summary.parent = snapshot.parent

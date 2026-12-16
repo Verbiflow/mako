@@ -1,5 +1,6 @@
 import { windowRoutesStore } from "@/state/window-routes"
 import { childGroup, childStateOf } from "@mako/host/contracts/children"
+import { FIN_SESSION_UNAVAILABLE } from "@mako/host/contracts/host-connection"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { FIN_WORD, type AgentsDirected, type AgentsRedirected, type AgentsRedirectInput } from "@mako/host/contracts/agents"
 import type { ThreadRef } from "@/lib/types"
@@ -32,15 +33,16 @@ export function finOpening(state: AcpState, child: NativeAgent): FinOpening | un
   if (!target) return undefined
   const thread = target.thread
   // The owner's current Session wins over a conversation held from a previous visit to the same Fin.
+  const parent = remoteFinParent(state, thread)
   const named = target.conversation ? state.conversations[target.conversation] : undefined
   const matches = (held: AcpConversation) => held.threadId === thread &&
     (!target.conversation || target.conversation === held.key) && (!target.session || target.session === held.sessionId)
-  if (named && matches(named)) return { kind: "conversation", key: named.key }
+  if (named && matches(named) && (!parent || named.accountListed))
+    return { kind: "conversation", key: named.key }
   const source = finSources(state).get(thread)
-  const parent = remoteFinParent(state, thread)
   const conversation = source?.kind === "device" ? source.listed : childConversation(state, thread)
   if (conversation) {
-    const independent = source?.kind === "device" || conversation.elsewhere === undefined
+    const independent = source?.kind === "device" || (target.place && conversation.elsewhere === undefined)
     if (!parent || (independent && matches(conversation))) return { kind: "conversation", key: conversation.key }
   }
   // A path from another host is never a path on this computer.
@@ -140,9 +142,11 @@ export const apexViewStore = createStore<ApexViewState>({ open: null })
 export const useApexView = createHook(apexViewStore)
 
 let pick = 0
+let cancelPending: (() => void) | undefined
 
 /** Open `child` in place, inside the Apex's Thread: its live conversation, else its saved transcript. */
 export function openFinInApex(apex: string, apexTitle: string, child: NativeAgent): void {
+  cancelPending?.()
   const choice = ++pick
   const { routes } = windowRoutesStore.get()
   if (routes?.fin) {
@@ -171,23 +175,49 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
       return latest && !latest.place && latest.state?.kind !== "queued" && latest.session === target.session && latest.conversation === target.conversation
     }
     if (!current()) return
-    void getMako().remoteFin(parent, thread).then((summary) => {
+    const resolve = () => getMako().remoteFin(parent, thread).then((summary) => {
       if (!current()) return
-      if (!summary || summary.threadId !== thread || summary.parent?.thread !== apex ||
+      if (!summary || !summary.sessionId || summary.threadId !== thread || summary.parent?.thread !== apex ||
+          summary.parent.session !== owner.sessionId ||
           (target.conversation && target.conversation !== summary.session.id) || (target.session && target.session !== summary.sessionId))
         throw new Error("The owner hasn’t listed a conversation for this Fin yet.")
       const held = acpStore.get().conversations[summary.session.id]
-      if (held && held.threadId !== thread) throw new Error("The conversation changed. Open the Thread again.")
+      if (held && (held.threadId !== thread || held.sessionId !== summary.sessionId || !held.elsewhere ||
+          held.harness !== summary.session.harness)) throw new Error("The conversation changed. Open the Thread again.")
       if (!held) listLive([summary])
       apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false } })
-      acp.open(summary.session.id)
-    }).catch((error) => {
-      if (current()) toast.error("Couldn’t open this Fin", {
-        description: error instanceof Error ? error.message : String(error),
+      // The host just rechecked the exact Session. A retained copy stays on screen until its owner returns.
+      const retained = owner.quietSince !== undefined && held?.hydrated && held.copy
+      acp.open(summary.session.id, !retained)
+    })
+    const failed = (error: Error) => {
+      if (!current()) return
+      const description = error instanceof Error ? error.message : String(error)
+      const offline = description.includes(FIN_SESSION_UNAVAILABLE)
+      const notice = toast.error("Couldn’t open this Fin", {
+        description,
         duration: ACTION_TOAST_MS,
         action: { label: "Try again", onClick: () => { if (current()) openFinInApex(apex, apexTitle, child) } },
       })
-    })
+      if (!offline) return
+      // Only the last selection may follow its parent's return. A refusal or uncertain answer never retries.
+      const stop = getMako().onEvent((event) => {
+        if (event.type !== "live-listed" || !event.summaries.some((item) => item.session.id === parent && item.quietSince === undefined)) return
+        cancelPending?.()
+        if (current()) void resolve().catch(failed)
+      })
+      const leave = () => { if (!current()) cancelPending?.() }
+      const active = acpStore.subscribe(leave)
+      const viewingChanged = threadsStore.subscribe(leave)
+      cancelPending = () => {
+        cancelPending = undefined
+        active()
+        viewingChanged()
+        stop()
+        toast.dismiss(notice)
+      }
+    }
+    void resolve().catch(failed)
     return
   }
   apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false } })
@@ -197,6 +227,7 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
 
 /** Back to the Apex: the Session last shown in it. */
 export function backToApex(): void {
+  cancelPending?.()
   ++pick
   const open = apexViewStore.get().open
   apexViewStore.set({ open: null })

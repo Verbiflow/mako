@@ -18,7 +18,8 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { durationText } from "@mako/sessions/events"
 import { useHostConnection } from "@/state/host-connection"
 import { MendLine } from "@/components/ui/kit"
-import { loadEarlierLive, retryLiveRead, useLiveFailures } from "@/state/live-recovery"
+import { copyRefusals } from "@mako/host/contracts/copy-history"
+import { hydrateLive, loadEarlierLive, retryLiveRead, useLiveFailures } from "@/state/live-recovery"
 import { continueTurn, turnUnderWay } from "@/state/acp-queue"
 import { checkStart, skipWorktree } from "@/state/acp-start"
 import { WorktreeOpening } from "@/components/viewer/worktree-opening"
@@ -131,10 +132,21 @@ export function AcpPanel({ asks = true, compact = false }: { asks?: boolean; com
 }
 
 function RefreshConversation({ id }: { id: string }) {
-  const failed = useLiveFailures((state) => state.byId.get(id)?.transient)
+  const failed = useLiveFailures((state) => state.byId.get(id))
+  const device = useAcp((state) => {
+    const conversation = state.conversations[id]
+    return conversation?.parent && conversation.elsewhere
+  })
   const connected = useHostConnection((state) => state.kind === "connected")
   const held = useCloudHold(id)
   if (held || !failed || !connected) return null
+  if (device && failed.description.includes(copyRefusals.none(device)))
+    return <MendLine className="justify-center py-2" mend={{
+      line: `${device} is off. This Fin will load when it reconnects.`,
+      label: "Try again",
+      run: () => { void hydrateLive(id) },
+    }} />
+  if (!failed.transient) return null
   return <MendLine className="justify-center py-2" mend={{
     line: "Couldn’t refresh this conversation.",
     label: "Try again",
