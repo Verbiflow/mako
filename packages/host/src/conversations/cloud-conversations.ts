@@ -1254,7 +1254,8 @@ export class CloudConversations {
       (!row || this.#reading?.authorized(row) && this.#reading.current(entry.conversationId) === row)
     if (!valid()) throw new Error("This Session has changed. Open it again from its Thread.")
     if (channel === "mako:read-live-file" && row && !hostClient().startsWith(GATEWAY_CLIENT)) {
-      const file = this.#reading?.output(row, this.#inputs.of(channel).parse(args)[1])
+      const [, path, purpose] = this.#inputs.of(channel).parse(args)
+      const file = this.#reading?.output(row, path, undefined, !!purpose)
       if (file) return encodeRuntimeValue(file)
       throw new Error("This file isn’t saved here. Open it again when the other computer is online.")
     }
@@ -2576,8 +2577,9 @@ export class CloudConversations {
       const row = reading?.current(conversationId)
       if (row && !reading?.authorized(row)) throw new Error("This Session has changed. Open it again from its Thread.")
       const observe = reading?.foreground(conversationId, channel, args)
+      const accepts = channel === "mako:read-live-file" && row && reading?.beginOutput(row)
       const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, correlationId, ...passive && { passive } }, connection)
-      if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row)))
+      if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row) || accepts && !accepts(value)))
         throw new Error("This Session has changed. Open it again from its Thread.")
       // A batch can retire the joined reads even when the listing still has the same revision.
       // Never let an older reply restore a file refused or replaced in the meantime.

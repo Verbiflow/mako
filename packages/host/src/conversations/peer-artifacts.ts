@@ -6,6 +6,8 @@ import { sensitivePath } from "@mako/git"
 import { heavy } from "../base/heavy-packages.js"
 import { hostClient } from "../base/host-client.js"
 import { INLINE_OUTPUT_BYTES, type FileContents, type FileReadPurpose } from "../contracts/git-workspace-search.js"
+import { PAGE_OUTPUT_BYTES, PageOutputMime, type PageOutput } from "../contracts/live-history.js"
+import { SYNC_WINDOW_MS } from "./sync-window.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { fileMimeTypeForPath } from "../contracts/file-mime.js"
 import type { KeptMedia } from "../contracts/turn-media.js"
@@ -86,6 +88,32 @@ async function verified(path: string, digest: string, hide: Sources["hide"], med
   }
 }
 
+/** A partial or conflicting effect rules out the whole path. */
+function wholeWrite(pages: (LiveSnapshot["blocks"] | undefined)[], path: string) {
+  let text: string | undefined
+  for (const entries of pages) for (const entry of entries ?? []) {
+    if (entry.type !== "tool" || entry.status === "refused") continue
+    for (const effect of entry.effects ?? []) {
+      if (effect.kind === "rename") {
+        if (effect.from === path || effect.to === path) return null
+        continue
+      }
+      if (effect.kind === "command" || effect.kind === "read" || effect.path !== path) continue
+      if (entry.status !== "completed" || entry.unfinished || entry.contentOmitted || entry.historyRest ||
+          effect.kind === "modify" || effect.kind === "delete" || effect.kind === "create" && effect.seen) return null
+      if (effect.content === undefined || text !== undefined && text !== effect.content) return null
+      text = effect.content
+    }
+  }
+  return text
+}
+
+function eligible(path: string): boolean {
+  return path.length <= 4096 && localEvidencePath(path) && path === resolve(path) &&
+    !sensitivePath(path.toLowerCase().replaceAll("\\", "/")) &&
+    !path.split(sep).some(part => part.startsWith(".") && part !== ".mako" || part.toLowerCase() === "keychains")
+}
+
 /** A link never grants a read of its target. Recover a conversation's own output from its records instead. */
 export class PeerArtifacts {
   readonly #sources: Sources
@@ -95,11 +123,78 @@ export class PeerArtifacts {
 
   constructor(sources: Sources) { this.#sources = sources }
 
+  /** Offer only completed facts from the newest bounded page. A write already carries its bytes.
+   * A show needs the owner's retained copy. No lookup of a name in prose or a command. */
+  async offer(id: string, view: LiveSnapshot, known: readonly string[]): Promise<PageOutput[] | undefined> {
+    if (!hostClient().startsWith("gateway:desktop:") || this.#running ||
+        view.session.id !== id || !view.history) return
+    const now = Date.now()
+    const offers: PageOutput[] = []
+    let room = PAGE_OUTPUT_BYTES
+    const pages = [view.base?.entries, view.blocks]
+    // A preview can hide a later edit to any name. Only whole pages can prove a write.
+    const complete = !view.history.before && !view.history.blockStart && !view.base?.start && !view.base?.hasEarlier &&
+      !view.baseCoveredBlocks && !pages.some(page => page?.some(entry => entry.type === "tool" && (entry.historyRest || entry.contentOmitted)))
+    const candidates = new Map<string, { digest?: string; write?: true }>()
+    for (const page of pages) for (const entry of page ?? []) {
+      if (entry.type !== "tool" || entry.status !== "completed" || entry.unfinished) continue
+      const at = entry.endedAt ?? entry.at
+      if (!at || at < now - SYNC_WINDOW_MS || at > now) continue
+      for (const detail of entry.details ?? []) if (detail.type === "media" && detail.via === "show") {
+        for (const file of detail.files) if (file.digest) candidates.set(file.path, { ...candidates.get(file.path), digest: file.digest })
+      }
+      if (!complete) continue
+      for (const effect of entry.effects ?? []) {
+        if ((effect.kind === "write" || effect.kind === "create" && !effect.seen) && effect.content &&
+            effect.content.length <= room && /\.(?:md|markdown|txt|html?)$/i.test(effect.path))
+          candidates.set(effect.path, { ...candidates.get(effect.path), write: true })
+      }
+    }
+    if (!candidates.size) return
+    if (!this.#sources.access?.()?.enrollment) return
+    for (const [path, { digest, write }] of [...candidates].slice(-2).reverse()) {
+      if (!eligible(path)) continue
+      const kept = digest || /\.html?$/i.test(path) ? this.#sources.shown?.(id, path) : undefined
+      if (kept === null || kept?.digest !== digest) continue
+      // A report can be both written and shown. The page already paid for the complete write.
+      if (write) {
+        const contents = wholeWrite(pages, path)
+        const doc = contents && document(path, contents, this.#sources.hide)
+        if (doc && doc.generatedSha256 && doc.size <= room && (!digest || digest === doc.generatedSha256)) {
+          offers.push({ kind: "write", path, size: doc.size, sha256: doc.generatedSha256 })
+          room -= doc.size
+          continue
+        }
+      }
+      if (!kept || !digest || !kept.bytes || kept.bytes > room || this.#running) continue
+      const mime = PageOutputMime.safeParse(kept.mimeType).data
+      if (!mime && kept.kind !== "html") continue
+      const item: PageOutput = { kind: "show", path, size: kept.bytes, sha256: digest, mime }
+      if (!known.includes(digest) && !offers.some(item => item.sha256 === digest)) {
+        // Take only an idle slot. A foreground open still has a second one.
+        this.#running++
+        let file
+        try { file = await verified(path, digest, this.#sources.hide, kept) }
+        finally { this.#release() }
+        if (!file) continue
+        item.data = file.binary ? file.previewUrl?.split(",")[1] : Buffer.from(file.contents).toString("base64")
+        if (!item.data) continue
+      }
+      offers.push(item)
+      room -= item.size
+    }
+    return offers
+  }
+
+  #release() {
+    const next = this.#opens.shift() ?? this.#previews.shift()
+    if (next) next()
+    else this.#running--
+  }
+
   lookup(id: string, path: string, purpose?: FileReadPurpose) {
     const { access } = this.#sources
-    if (!access || !hostClient().startsWith("gateway:desktop:") || !localEvidencePath(path) || path.length > 4096 ||
-        path !== resolve(path) || sensitivePath(path.toLowerCase().replaceAll("\\", "/")) ||
-        path.split(sep).some(part => part.startsWith(".") && part !== ".mako" || part.toLowerCase() === "keychains")) return
+    if (!access || !hostClient().startsWith("gateway:desktop:") || !eligible(path)) return
     // The reader joins duplicates only until its next batch. A later open needs a fresh owner decision.
     return () => readPeerHistory(access, id, async () => {
       const queued = this.#running >= 2
@@ -112,9 +207,7 @@ export class PeerArtifacts {
         const read = () => this.#read(id, path, purpose)
         return await (queued ? readPeerHistory(access, id, read) : read())
       } finally {
-        const next = this.#opens.shift() ?? this.#previews.shift()
-        if (next) next()
-        else this.#running--
+        this.#release()
       }
     })
   }
@@ -133,21 +226,8 @@ export class PeerArtifacts {
     const snapshot = await this.#sources.snapshot(id)
     if (!snapshot) return
     if (!textFile) return this.#reported(id, path, snapshot)
-    let text: string | undefined
-    for (const entries of [snapshot.base?.entries, snapshot.blocks]) for (const entry of entries ?? []) {
-      if (entry.type !== "tool" || entry.status === "refused") continue
-      for (const effect of entry.effects ?? []) {
-        if (effect.kind === "rename") {
-          if (effect.from === path || effect.to === path) return
-          continue
-        }
-        if (effect.kind === "command" || effect.kind === "read" || effect.path !== path) continue
-        if (entry.status !== "completed" || entry.unfinished || entry.contentOmitted || entry.historyRest ||
-            effect.kind === "modify" || effect.kind === "delete" || effect.kind === "create" && effect.seen) return
-        if (effect.content === undefined || text !== undefined && text !== effect.content) return
-        text = effect.content
-      }
-    }
+    const text = wholeWrite([snapshot.base?.entries, snapshot.blocks], path)
+    if (text === null) return
     if (text !== undefined) return document(path, text, this.#sources.hide)
     return this.#reported(id, path, snapshot)
   }

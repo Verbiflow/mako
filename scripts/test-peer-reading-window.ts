@@ -933,6 +933,307 @@ test("restore fences pending observations and a delayed owner answer even after 
   assert.equal(await capture(cache, other), null)
 })
 
+test("a page needs current matching show evidence and verified bytes even on a deduplicated hit", t => {
+  const owner = new LiveHistoryReader()
+  const store = new PeerReadingStore(folder(t))
+  t.after(() => store.close())
+  const path = "/tmp/chart.html"
+  const html = "<h1>chart</h1>"
+  const sha256 = createHash("sha256").update(html).digest("hex")
+  const data = Buffer.from(html).toString("base64")
+  const proof = { kind: "show" as const, path, size: html.length, sha256 }
+  const routes = { current: () => undefined, producer: () => undefined }
+  const read = (row: PeerReadingRow, enrollment = "reader") => store.output(row, enrollment, path, routes)?.contents
+  function save(row: PeerReadingRow, file: typeof proof & { data?: string }, evidence = true) {
+    const source = snapshot(row)
+    source.blocks.push(evidence
+      ? { type: "tool", status: "completed", id: "show", at: Date.now(), details: [{ type: "media", via: "show", files: [{ path, digest: sha256 }] }] }
+      : { type: "text", text: path + sha256 })
+    const page = peerSnapshot(row, owner.capture(source), undefined, [file])!
+    assert.ok(store.save(readingId(row), row, page, Date.now(), undefined, "reader"))
+    return read(row)
+  }
+  assert.equal(save(listed(), proof), undefined)
+  const first = listed()
+  assert.equal(save(first, { ...proof, data }), html)
+  assert.equal(read(first, "other"), undefined)
+  assert.equal(save(listed(), proof), html)
+  assert.equal(save(listed(), { ...proof, data }, false), undefined)
+  assert.equal(save(listed(), { ...proof, data: Buffer.alloc(html.length).toString("base64") }), undefined)
+  assert.equal(save(listed(), { ...proof, size: html.length - 1 }), undefined)
+  assert.equal(save(listed(), { ...proof, sha256: "0".repeat(64), data }), undefined)
+  assert.equal(save({ ...listed(), account: "other" }, proof), undefined)
+  assert.equal(save({ ...listed(), device: "elsewhere" }, proof), undefined)
+  store.revoke(first.device)
+  assert.equal(read(first), undefined)
+  assert.equal(save(listed(), proof), undefined)
+})
+
+test("a settled recheck adds missing proofs without replacing the page or renewing an explicit open", async t => {
+  const advance = clock(t)
+  const root = folder(t)
+  const row = listed()
+  const owner = new LiveHistoryReader()
+  const source = snapshot(row)
+  const write = (name: string) => ({ kind: "write" as const, path: "/tmp/" + name + ".md", content: name })
+  const first = write("first"), last = write("last")
+  source.blocks.push({ type: "tool", id: "write", status: "completed", at: Date.now(), effects: [first, last] })
+  const hash = (content: string) => createHash("sha256").update(content).digest("hex")
+  const calls: boolean[] = []
+  const cache = open(t, root, {
+    authorized: () => true, enrollment: () => "reader",
+    read: async (_, input) => {
+      calls.push(input.kind === "snapshot" && !!input.outputs)
+      return owner.read(row.conversation, input, async () => source, undefined, async () => [first, last].map(file =>
+        ({ kind: "write", path: file.path, size: file.content.length, sha256: hash(file.content) })))
+    },
+  })
+  cache.update({ ...row, busy: true })
+  await advance()
+  const disk = new DatabaseSync(join(root, "peer-reading.db"), { readOnly: true })
+  t.after(() => disk.close())
+  const head = () => disk.prepare("SELECT stamp,at,total FROM copies").get()
+  const original = head()
+  assert.ok(original)
+  cache.output(row, "reader", first.path, () => undefined, JSON.stringify({ path: first.path, contents: "opened",
+    size: 6, generatedSha256: hash("opened"), binary: false, truncated: false }))
+  const grants = () => disk.prepare("SELECT at FROM outputs ORDER BY at").all().map(file => file.at)
+  const before = grants()
+  assert.equal(before.length, 1)
+  const settled = { ...row, revision: "settled" }
+  cache.update(settled)
+  await advance(11_000)
+  assert.deepEqual(calls, [false, true])
+  assert.deepEqual(head(), original)
+  const read = (path: string) => cache.output(settled, "reader", path, () => undefined, undefined, true)?.contents
+  assert.equal(read(first.path), "opened")
+  assert.equal(read(last.path), last.content)
+  const times = grants()
+  assert.equal(times.length, 2)
+  assert.equal(times[0], before[0])
+  cache.update({ ...settled, revision: "rechecked" })
+  await advance(11_000)
+  assert.deepEqual(calls, [false, true, true])
+  assert.deepEqual(grants(), times)
+  assert.deepEqual(head(), original)
+})
+
+test("expiry, replacement or passive eviction stops acknowledging the old body", t => {
+  const store = new PeerReadingStore(folder(t))
+  t.after(() => store.close())
+  const owner = new LiveHistoryReader()
+  const now = Date.now()
+  const source = { ...listed(), activity: now - 1 }
+  const data = Buffer.from("<h1>shown</h1>")
+  const sha256 = createHash("sha256").update(data).digest("hex")
+  const write = (row: PeerReadingRow, revision: number, show = false) => {
+    const view = snapshot(row)
+    view.revision = revision
+    const path = show ? "/tmp/file.html" : "/tmp/file.md"
+    const content = "body"
+    const digest = show ? sha256 : createHash("sha256").update(content).digest("hex")
+    view.blocks.push({ type: "tool", id: "tool", at: now, status: "completed", ...show
+      ? { details: [{ type: "media", via: "show", files: [{ path, digest }] }] }
+      : { effects: [{ kind: "write", path, content }] } })
+    const offer = show ? { kind: "show" as const, data: data.toString("base64"), size: data.length }
+      : { kind: "write" as const, size: content.length }
+    const page = peerSnapshot(row, owner.capture(view), undefined, [{ path, sha256: digest, ...offer }])!
+    assert.ok(store.save(readingId(row), row, page, now, undefined, "reader"))
+  }
+  const hint = () => store.requestOutputs({ ...source, activity: Date.now() + 1 }, "reader")
+  write(source, 1, true)
+  assert.deepEqual(hint(), [sha256])
+  // The page can expire before a recently added body.
+  assert.equal(store.prune(now, new Set(), new Set()), 0)
+  assert.equal(hint(), true)
+  write(source, 1, true)
+  assert.deepEqual(hint(), [sha256])
+  write(source, 2)
+  assert.equal(hint(), true)
+  write(source, 3, true)
+  for (let i = 0; i < 511; i++) write(listed(), 1)
+  assert.deepEqual(hint(), [sha256])
+  write(listed(), 1)
+  assert.equal(hint(), true)
+})
+
+test("a backlog stops requesting files at the passive limit and unchanged listings stay local", async t => {
+  const advance = clock(t)
+  const reader = new LiveHistoryReader()
+  const rows = Array.from({ length: 520 }, listed)
+  const path = "/tmp/report.md"
+  const content = "# Report"
+  const sha256 = createHash("sha256").update(content).digest("hex")
+  let requests = 0, offers = 0
+  const root = folder(t)
+  const cache = open(t, root, {
+    authorized: () => true, enrollment: () => "reader",
+    read: async (row, input) => {
+      requests++
+      const view = snapshot(rows.find(r => r.thread === row.thread)!)
+      view.blocks.push({ type: "tool", status: "completed", id: "write", at: Date.now(),
+        effects: [{ kind: "write", path, content }] })
+      return reader.read(row.conversation, input, async () => view, undefined, async () => {
+        offers++
+        return [{ kind: "write", path, size: content.length, sha256 }]
+      })
+    },
+  })
+  for (const row of rows) cache.update(row)
+  for (const _ of rows) await advance(500)
+  assert.equal(requests, rows.length)
+  assert.equal(offers, 512)
+  assert.equal(cache.output(rows[0]!, "reader", path, () => undefined)?.contents, content)
+  assert.equal(cache.output(rows[519]!, "reader", path, () => undefined), undefined)
+  for (const row of rows) cache.update(row)
+  await advance(10_000)
+  assert.equal(requests, rows.length)
+  const newer = listed()
+  rows.push(newer)
+  cache.update(newer)
+  await advance(500)
+  assert.equal(offers, 513)
+  assert.equal(cache.output(newer, "reader", path, () => undefined, undefined, true)?.contents, content)
+  assert.equal(cache.output(rows[0]!, "reader", path, () => undefined)?.contents, content)
+  const last = listed()
+  rows.push(last)
+  cache.update(last)
+  await advance(500)
+  assert.equal(offers, 514)
+  assert.equal(cache.output(rows[1]!, "reader", path, () => undefined), undefined)
+  assert.equal(cache.output(last, "reader", path, () => undefined)?.contents, content)
+  cache.close()
+  const store = new PeerReadingStore(root)
+  const db = new DatabaseSync(join(root, "peer-reading.db"), { readOnly: true })
+  t.after(() => { db.close(); store.close() })
+  const counts = () => ({ ...db.prepare(`SELECT count(*) AS refs, (SELECT count(*) FROM passive) AS unpinned,
+    (SELECT count(*) FROM output_bytes) AS bodies FROM outputs`).get() })
+  assert.deepEqual(counts(), { refs: 513, unpinned: 511, bodies: 1 })
+  const cutoff = Date.now() + 1
+  const held = new Set<string>()
+  for (let i = 0; i < 1100; i++) {
+    if (store.prune(cutoff, held, held) !== 0) break
+  }
+  assert.deepEqual(counts(), { refs: 0, unpinned: 0, bodies: 0 })
+})
+
+test("a single overflow lookup cannot request files without the complete parent proof", async t => {
+  const advance = clock(t)
+  const parent = listed()
+  const route = { parent: { conversation: parent.conversation, session: parent.session, thread: parent.thread },
+    overflowAt: new Date().toISOString() }
+  const unproven = { ...listed(), ...route }
+  const proven = { ...listed(), ...route, proof: { compact: "a".repeat(64), total: 102 } }
+  const requested: string[] = []
+  const owner = new LiveHistoryReader()
+  const cache = open(t, folder(t), {
+    authorized: () => true, enrollment: () => "reader",
+    read: async (row, input) => {
+      if (input.kind === "snapshot" && input.outputs) requested.push(row.thread)
+      const current = row.thread === proven.thread ? proven : unproven
+      return owner.read(row.conversation, input, async () => snapshot(current))
+    },
+  })
+  cache.update(unproven)
+  cache.update(proven)
+  await advance(500)
+  await advance(500)
+  assert.deepEqual(requested, [proven.thread])
+  assert.ok(await capture(cache, unproven))
+  cache.reconnect(parent.device)
+  await advance(10_000)
+  assert.deepEqual(requested, [proven.thread])
+})
+
+test("an aborted passive reply cannot give files to a reinstated row with identical IDs", async t => {
+  const advance = clock(t)
+  const row = listed()
+  const path = "/tmp/first.md"
+  const content = "first"
+  const sha256 = createHash("sha256").update(content).digest("hex")
+  const hold = Promise.withResolvers<void>()
+  const owner = new LiveHistoryReader()
+  let calls = 0
+  let pending: AbortSignal | undefined
+  const cache = open(t, folder(t), {
+    enrollment: () => "reader", authorized: () => true,
+    read: async (_, input, signal) => {
+      const view = snapshot(row)
+      view.blocks.push({ type: "tool", id: "write", status: "completed", at: Date.now(),
+        effects: [{ kind: "write", path, content }] })
+      if (++calls > 1) return owner.read(row.conversation, input, async () => view)
+      pending = signal
+      const reply = await owner.read(row.conversation, input, async () => view, undefined, async () =>
+        [{ kind: "write", path, size: content.length, sha256 }])
+      await hold.promise
+      return reply
+    },
+  })
+  cache.update(row)
+  await advance()
+  assert.equal(calls, 1)
+  cache.remove(row)
+  assert.ok(pending?.aborted)
+  cache.update({ ...row })
+  hold.resolve()
+  await advance()
+  await advance(500)
+  assert.equal(calls, 2)
+  assert.ok(await capture(cache, row))
+  assert.equal(cache.output(row, "reader", path, () => undefined), undefined)
+})
+
+test("the byte ceiling counts distinct bodies once and preserves all 64 explicit grants under churn", t => {
+  const root = folder(t)
+  const store = new PeerReadingStore(root)
+  const db = new DatabaseSync(join(root, "peer-reading.db"), { readOnly: true })
+  t.after(() => { db.close(); store.close() })
+  const routes = { current: () => undefined, producer: () => undefined }
+  const owner = new LiveHistoryReader()
+  const row = listed()
+  store.save(readingId(row), row, peerSnapshot(row, owner.capture(snapshot(row)))!, Date.now())
+  function open(i: number) {
+    const path = "/tmp/read-" + i + ".md"
+    const contents = String(i).padEnd(256 * 1024)
+    store.output(row, "reader", path, routes, JSON.stringify({ path, contents, size: contents.length,
+      generatedSha256: createHash("sha256").update(contents).digest("hex"), truncated: false, binary: false }))
+  }
+  for (let i = 0; i < 63; i++) open(i)
+  const tally = () => ({ ...db.prepare(`SELECT sum(length(content)) AS bytes, count(*) AS bodies,
+    (SELECT count(*) FROM passive) AS queued FROM output_bytes`).get() })
+  const path = "/tmp/page.html"
+  const content = "<h1>Offered</h1>".padEnd(16 * 1024)
+  const sha256 = createHash("sha256").update(content).digest("hex")
+  const offer = { kind: "show" as const, path, sha256, size: content.length, data: Buffer.from(content).toString("base64") }
+  const accept = (item: typeof offer) => {
+    const target = listed()
+    const view = snapshot(target)
+    view.blocks.push({ type: "tool", id: "show", status: "completed", at: Date.now(),
+      details: [{ type: "media", via: "show", files: [{ path, digest: sha256 }] }] })
+    store.save(readingId(target), target, peerSnapshot(target, owner.capture(view), undefined, [item])!, Date.now(), undefined, "reader")
+    return target
+  }
+  assert.equal(store.requestOutputs(row, "reader"), true)
+  accept({ ...offer, data: "bad" })
+  assert.equal(store.requestOutputs(row, "reader"), true)
+  const first = accept(offer)
+  for (let i = 0; i < 30; i++) accept(offer)
+  assert.deepEqual(store.requestOutputs(row, "reader"), [sha256])
+  assert.equal(store.requestOutputs(row, "other"), true)
+  assert.equal(store.requestOutputs({ ...row, device: "elsewhere" }, "reader"), true)
+  assert.deepEqual(tally(), { bytes: 63 * 256 * 1024 + content.length, bodies: 64, queued: 31 })
+  open(63)
+  assert.deepEqual(tally(), { bytes: 16 * 1024 * 1024, bodies: 64, queued: 0 })
+  assert.equal(store.requestOutputs(row, "reader"), true)
+  assert.equal(store.output(first, "reader", path, routes), undefined)
+  accept(offer)
+  assert.equal(store.requestOutputs(row, "reader"), true)
+  assert.deepEqual(tally(), { bytes: 16 * 1024 * 1024, bodies: 64, queued: 0 })
+  for (let i = 0; i < 64; i++) assert.equal(store.output(row, "reader", "/tmp/read-" + i + ".md", routes)?.contents.trim(), String(i))
+  const restart = new PeerReadingStore(root)
+  try { assert.equal(restart.requestOutputs(row, "reader"), true) } finally { restart.close() }
+})
+
 test("output bytes deduplicate within an account while names, placement and expiry authorize each reference", t => {
   const home = folder(t)
   const store = new PeerReadingStore(home)

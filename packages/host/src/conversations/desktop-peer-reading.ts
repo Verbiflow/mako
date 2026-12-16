@@ -9,6 +9,7 @@ import type { CopyConversation } from "../contracts/copy-history.js"
 import { busyRow, newerSession, threadActivity } from "./session-report.js"
 import { syncTier } from "./sync-window.js"
 import { readingOwner, sameReading } from "./peer-fin-index.js"
+import { readingId, ReportedOutput } from "./peer-reading-store.js"
 import { PeerReadingWindow, type PeerReadingOptions, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-window.js"
 
 interface DesktopOptions {
@@ -46,6 +47,7 @@ export class DesktopPeerReading {
     this.#options = options
     this.#window = new PeerReadingWindow({
       folder: options.folder,
+      enrollment: () => this.#enrollment,
       authorized: key => this.authorized(key),
       roster: options.roster,
       read: async (key, input, signal) => {
@@ -54,7 +56,8 @@ export class DesktopPeerReading {
         if (deviceId !== this.#local || !this.authorized(key)) return
         // Address the owner directly, bypassing route(), captures, retries, follows and copy fallback.
         const runtime = "d-" + key.device
-        const send = gatewayHostCalls(session, { runtimeId: runtime, history: true, passive: true,
+        // live-read already returns a page. It needs no second request to page a whole result.
+        const send = gatewayHostCalls(session, { runtimeId: runtime, passive: true,
           actor: { kind: "client", client: "desktop", deviceId } }).call("mako:live-read", [key.conversation, input])
         const value = await sendWithRepeats("mako:live-read", (attempt, deadline) =>
           send(attempt, deadline ? AbortSignal.any([deadline, signal]) : signal), { runtime, passive: true })
@@ -298,9 +301,24 @@ export class DesktopPeerReading {
     this.#readers.clear()
   }
 
-  output(row: PeerReadingRow, path: string, value?: string) {
+  /** Recheck the actual producer before giving a response to either the window or the cache.
+   * The owner only names it in the reply. Use the same admission clock as pending history. */
+  beginOutput(row: PeerReadingRow) {
+    const read = this.#window.beginRead()
+    return (value: EncodedValue) => {
+      if (this.current(row.conversation) !== row) return false
+      if (!value) return true
+      const { reportedBy } = ReportedOutput.parse(decodeRuntimeValue(value))
+      if (!reportedBy) return true
+      const child = this.current(reportedBy.conversation)
+      return !!child && child.thread === reportedBy.thread && child.session === reportedBy.session &&
+        !!this.#window.producer(row, readingId(child), read)
+    }
+  }
+
+  output(row: PeerReadingRow, path: string, value?: string, preview = false) {
     if (!this.#enrollment || this.#rows.get(row.conversation) !== row || !this.authorized(row)) return
-    return this.#window.output(this.#effective(row), this.#enrollment, path, id => this.#rows.get(id), value)
+    return this.#window.output(this.#effective(row), this.#enrollment, path, id => this.#rows.get(id), value, preview)
   }
 
   /** Called inside the shared request, once per actual newest read, before any network work. */
