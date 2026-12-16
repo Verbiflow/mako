@@ -192,7 +192,7 @@ export class ThreadEnvironments {
    * Thread that has no title yet.
    */
   async forLaunch(conversationId: string, title?: string, cwd?: string): Promise<ThreadEnvironment | undefined> {
-    const environment = await this.resolve(conversationId, title, cwd, true)
+    const environment = await this.forConversation(conversationId, title, cwd)
     if (environment?.thread && this.dependencies.threadData) {
       environment.threadDataDir = this.dependencies.threadData.path(environment.thread)
       try { await this.dependencies.threadData.ensure(environment.thread) }
@@ -214,12 +214,8 @@ export class ThreadEnvironments {
     return environment
   }
 
-  /** Other Threads may share this app. Its commands never inherit the caller's variable grant. */
-  forConversation(conversationId: string, title?: string, cwd?: string): Promise<ThreadEnvironment | undefined> {
-    return this.resolve(conversationId, title, cwd, false)
-  }
-
-  private async resolve(conversationId: string, title: string | undefined, cwd: string | undefined, agent: boolean): Promise<ThreadEnvironment | undefined> {
+  /** App-command values, resolved now. Agent-only data is added by forLaunch, never here. */
+  async forConversation(conversationId: string, title?: string, cwd?: string): Promise<ThreadEnvironment | undefined> {
     const { store } = this.dependencies
     const placed = store.journalPlacement(conversationId)
     if (!placed) return undefined
@@ -238,10 +234,8 @@ export class ThreadEnvironments {
     if (launched?.thread === placed.thread && launched.scratchDir) environment.scratchDir = launched.scratchDir
     await mkdir(environment.dataDir, { recursive: true, mode: 0o700 })
     if (!checkout) return environment
-    if (agent) {
-      const variables = await this.dependencies.variables?.(checkout, placed.thread)
-      if (variables && Object.keys(variables).length) environment.variables = variables
-    }
+    const variables = await this.dependencies.variables?.(checkout, placed.thread)
+    if (variables && Object.keys(variables).length) environment.variables = variables
     let read: Awaited<ReturnType<typeof readRecipe>>
     try {
       read = await readRecipe(this.git, checkout, environment, this.dependencies.recipesRoot, this.dependencies.where, this.dependencies.recipes, this.dependencies.approvals)

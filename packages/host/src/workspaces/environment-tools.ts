@@ -7,14 +7,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { probeApp, probeText, type ProbeInput, type TraceRefresh } from "./app-probe.js"
 import { z } from "zod"
 import { childProcessEnv } from "../base/child-environment.js"
-import { onWindows } from "../base/platform.js"
 import { applyControlEnvironment } from "../base/control-launch.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironment } from "../contracts/thread-environments.js"
 import { THREAD_PORT_COUNT, THREAD_PORT_FIRST } from "../contracts/thread-environments.js"
 import type { AppActionOutcome, AppCheckStepView, AppCheckView, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppProcessView, RoomApp, RoomFit, RoomView, SetupProgress, SetupStep, ThreadAppView } from "../contracts/thread-app.js"
 import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProofSummary, RecipeVersionView, RecipeView } from "../contracts/project-app.js"
 import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
-import type { ProjectVariables } from "./project-variables.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { GUIDE_CHOICES, guideText, type GuideSection } from "./environment-guide.js"
 import { carryReport, holdsCredentials, isSpareCheckout, linkedCarry, linkedEntries, linkReach, ownPackages, reachRoots, throughLinks, type LinkReach } from "./worktree-carry.js"
@@ -157,7 +155,6 @@ interface Deps {
   conversation?(conversationId: string): { title: string; harness: string; working: boolean; checkWaitMs?: number } | undefined
   /** The app in a folder, for a person at the desk; `claim` gives it ports if it has none. */
   folder?(cwd: string, claim: boolean): Promise<FolderApp>
-  variables?: Pick<ProjectVariables, "prepareApp">
   processes: ThreadProcesses
   /** The host's build slots: each check run holds one while it runs, and the rest wait their turn. Without it, checks run at once. */
   buildSlots?: BuildSlots
@@ -398,8 +395,8 @@ export function commandEnvironment(environment?: ThreadEnvironment): NodeJS.Proc
   delete base.ELECTRON_RUN_AS_NODE
   delete base.MAKO_CONVERSATIONS_TOKEN
   applyControlEnvironment(base)
-  // Even an accidental agent binding gives an app neither the agent's artifact root nor its private grant.
-  applyThreadEnvironment(base, environment && { ...environment, threadDataDir: undefined, variables: undefined })
+  // App state must never follow an agent's retirable artifact root, even if its launch binding reaches this caller.
+  applyThreadEnvironment(base, environment && { ...environment, threadDataDir: undefined })
   // An app isn't the agent: it may name the Session that started it, never prove it.
   delete base.MAKO_SESSION_PROOF
   return base
@@ -535,32 +532,15 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   }
   const env = (context: Context, recipe: Recipe, own: Record<string, string> = {}) =>
     ({ ...commandEnvironment({ ...context.environment, values: recipeValues(recipe, context.environment) }), ...own })
-  const processSpecs = async (context: Ready, names: string[]): Promise<RunSpec[]> =>
+  const processSpecs = async (context: Context, recipe: Recipe, names: string[]): Promise<RunSpec[]> =>
     Promise.all(names.map(async (name) => {
-      const { recipe, checkout, environment } = context
       const spec = recipe.processes[name]!
-      const cwd = await processCwd(checkout, name, spec)
-      const own = processValues(recipe, spec, environment)
       const run: RunSpec = {
         kind: "process",
         name,
         command: spec.command,
-        cwd,
-        env: env(context, recipe, own),
-      }
-      // Only the actual app command gets a grant. Its readiness probe and every setup or check keep the base env.
-      const { variables } = deps
-      if (variables && deps.approvals && deps.where?.place === "local") {
-        run.variables = async () => {
-          const granted = await variables.prepareApp(checkout, cwd, async () => {
-            const next = await readFor(checkout, environment)
-            return next.kind === "ready" && next.from === context.read.from && recipeFingerprint(next.recipe) === recipeFingerprint(recipe)
-              && await processCwd(checkout, name, spec) === cwd
-          })
-          const key = (name: string) => onWindows() ? name.toUpperCase() : name
-          const reserved = new Set(Object.keys(own).map(key))
-          return Object.fromEntries(Object.entries(granted).filter(([name]) => !reserved.has(key(name))))
-        }
+        cwd: await processCwd(context.checkout, name, spec),
+        env: env(context, recipe, processValues(recipe, spec, context.environment)),
       }
       const port = processPort(spec, context.environment)
       if (port !== undefined) run.port = port
@@ -829,7 +809,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     if (idle.length) await deps.processes.ofProject(app, await projectRoot(git, current.checkout))
     const fresh = !before.some((entry) => entry.kind === "process" && (entry.state.kind === "running" || entry.state.kind === "starting"))
     if (fresh) await markLinks(current)
-    const result = await deps.processes.start(app, await processSpecs(current, picked))
+    const result = await deps.processes.start(app, await processSpecs(current, current.recipe, picked))
     if (fresh && result.started.length && current.read.saved && current.read.version !== undefined)
       await pinRunning(current.read.saved, app, current.read.version)
     const statuses = await deps.processes.settle(app, picked.map((name) => runKey("process", name)), settleMs)
