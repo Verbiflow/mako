@@ -116,7 +116,7 @@ import { noteComposing } from "@/state/prewarm"
 import { openSessionDraft, sessionDraftKey, threadGroupsStore, useThreadGroups } from "@/state/thread-groups"
 import { asksBeforeSend, forgetAsking, receiveCarried, switchToNewest } from "@/state/stale-send"
 import { currentOnScreen, startInThread, useThreadIsApex } from "@/state/thread-sessions"
-import { composerDraftKey, runPlaceStore, useProjectVisible, useRunPlace } from "@/state/run-place"
+import { composerDraftKey, projectDestination, runPlaceStore, useProjectVisible, useRunPlace } from "@/state/run-place"
 import { startNewThread } from "@/state/new-thread-start"
 import { useTabDrag } from "@/state/tab-drag"
 import { readGoalLine } from "@/state/goals"
@@ -129,6 +129,7 @@ import { readSideLine, sendSideLine } from "@/state/side-questions"
 import { isReviewLine, openReviewPicker, REVIEW_COMMAND } from "@/state/reviews"
 import {
   draftText,
+  markProjectFiles,
   rememberDraft,
   clearCapturedDraft,
   restoreEmptyDraft,
@@ -326,6 +327,8 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     state.drafts.find((entry) => entry.key === draftKey)
   )
   const attachments = useAttachments(draftKey)
+  const files = attachments.items.length > 0
+  useEffect(() => markProjectFiles(draftKey, files), [draftKey, files])
   const restoredMessages = useRef(new Set<string>())
   const { reattach, paste: pasteAttachments } = attachments
   const storedDraft = savedDraft?.text ?? ""
@@ -818,7 +821,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       }
       const submittedDraftKey = draftKey
       const place = runPlaceStore.get()
-      const projectStart = place.project?.tab === submittedDraftKey
+      const projectStart = place.project?.key === submittedDraftKey
       const text = draft.trim()
       if (!text && attachments.items.length === 0) return
       const opening = openingHoldsSend(threadsStore.get())
@@ -962,6 +965,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       }
       const recoveryId = preserveSendingDraft({
         key: submittedDraftKey,
+        project: projectStart ? projectDestination(place) : undefined,
         text: draft,
         plans: draftPlans,
         attachments: staged,
@@ -1050,7 +1054,9 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         const restored = restoreEmptyDraft(
           submittedDraftKey,
           restorableDraft.text,
-          restorableDraft.plans
+          restorableDraft.plans,
+          projectStart ? projectDestination(place) : undefined,
+          restorableDraft.attachments.length > 0
         )
         if (restored) {
           attachments.reattach(restorableDraft.attachments)
@@ -1059,7 +1065,8 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             submittedDraftKey,
             restorableDraft.text,
             restorableDraft.attachments,
-            restorableDraft.plans
+            restorableDraft.plans,
+            projectStart ? projectDestination(place) : undefined
           )
         }
         if (currentDraftKey === submittedDraftKey && restored) {

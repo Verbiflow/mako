@@ -24,7 +24,7 @@ import { NewThreadPicker } from "./new-thread-picker"
  * The place picker for a new Thread in `folder` (`NewThreadPicker`), and beside Cloud once it's chosen what its start
  * starts from and leaves here (`CloudStartLine`). A folder no machine can clone (no remote, or one not on GitHub) can't
  * choose the cloud, its row saying why. `cloud`: the account has the cloud; without it there's nothing of it to read.
- * With another device chosen, what keeps the composer's harness from starting there (`DeviceHarnessLine`).
+ * With another device chosen, what keeps the composer's harness from starting there.
  */
 export function NewThreadRunPlace({ folder, cloud }: { folder: string | undefined; cloud: boolean }) {
   return cloud && folder ? <CloudNewThreadRunPlace folder={folder} /> : <NewThreadPicker folder={folder} cloud={false} />

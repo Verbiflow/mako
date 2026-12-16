@@ -13,8 +13,9 @@ const plural = (count: number) => (count === 1 ? "1 message" : `${count} message
  * draft; the rest, each with its own Restore and Dismiss, are in its detail.
  * They are recovery copies, never an outbox: nothing here sends.
  */
-export function useInterruptedSendsNotice(): ComposerNotice | null {
-  const drafts = useSendRecovery((state) => state.interrupted)
+export function useInterruptedSendsNotice({ draftKey }: ComposerNoticeProps): ComposerNotice | null {
+  const all = useSendRecovery((state) => state.interrupted)
+  const drafts = all.filter(draft => !draft.project || draft.key === draftKey)
   if (!drafts.length) return null
   const newest = drafts.at(-1)!
   return {

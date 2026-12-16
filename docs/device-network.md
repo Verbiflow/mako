@@ -30,6 +30,12 @@ The destination under the message starts on this computer for a local project. F
 another device, the composer selects that device. Several possible owners leave the choice open until the
 person picks one. A disconnected owner keeps its place. Selecting a different device is explicit.
 
+The **Drafts** list can reopen several unsent messages in one project, even after their tabs close or
+the desk restarts. Each has its own key and remembers the account, project and chosen destination.
+Reopening checks the account. Sending checks the selected owner again. A draft saved by the previous
+device picker has no verified owner generation, so the person must choose the device again. A pending
+start stays with its receipt. Only a definite refusal returns its contents to the original draft.
+
 While the desk is idle it indexes the rail and local catalog already in memory. It prepares projects at
 work first, then those active in the last seven days, newest first. A newer prompt or snapshot counts
 even when the last listing is older. Once work stops, the entry expires just after seven days of inactivity. Expiry

@@ -4,7 +4,7 @@ import { localWords } from "@mako/protocol/computer-words"
 import { deviceEvidence, placeCounts } from "@/lib/device-places"
 import { useRailAcp } from "@/state/acp-state"
 import { availableProject } from "@/state/synced-project"
-import { DeviceHarnessLineOn } from "./device-harness-picker"
+import { DeviceHarnessLine } from "./device-harness-picker"
 import { ProjectCheckout } from "./project-checkout"
 import { useAcp } from "@/state/acp"
 import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
@@ -90,15 +90,16 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
   }
   const picked = places.find((place) => place.key === chosen)
   const pickedRow = rows.find((row) => row.key === chosen)
-  // A device chosen that can't take a Thread now (it went to sleep, the folder has no remote) leaves the choice here.
-  const fallsBack = folder && !selected && devices !== undefined && chosen !== HERE_PLACE && chosen !== CLOUD_PLACE && (!pickedRow || pickedRow.disabled === true)
+  // A saved project draft cannot silently switch to a different computer.
+  const missing = project && chosen && chosen !== HERE_PLACE && chosen !== CLOUD_PLACE && !pickedRow
+  const fallsBack = !project && folder && !selected && devices !== undefined && chosen !== HERE_PLACE && chosen !== CLOUD_PLACE && (!pickedRow || pickedRow.disabled === true)
   useEffect(() => {
     if (fallsBack) chooseRunPlace(HERE_PLACE)
   }, [fallsBack])
-  const shown = picked && !fallsBack ? picked : folder && !selected ? places.find((place) => place.kind === "here") : undefined
+  const shown = picked && !fallsBack ? picked : folder && !selected && !missing ? places.find((place) => place.kind === "here") : undefined
   const inCloud = shown?.kind === "cloud"
   const onDevice = shown?.kind === "device" ? shown : undefined
-  const title = selected ? selected.disabled ? "Reconnect the device or choose another place" : `Runs on ${selected.name} in ${choice?.folder}`
+  const title = missing ? "Choose an available device" : selected ? selected.disabled ? "Reconnect the device or choose another place" : `Runs on ${selected.name} in ${choice?.folder}`
     : !chosen ? "Choose a device before sending" : inCloud
     ? blocked ?? "Runs in the cloud, in a clone of this project's GitHub repository"
     : onDevice
@@ -116,7 +117,7 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
           if (folder) void cloudAccount.loadDevices()
         }}
         chip={{
-          name: selected ? selected.name + (selected.disabled ? " · Unavailable" : "") : chosen ? shown?.name ?? localWords("This Mac") : "Choose device",
+          name: missing ? "Device unavailable" : selected ? selected.name + (selected.disabled ? " · Unavailable" : "") : chosen ? shown?.name ?? localWords("This Mac") : "Choose device",
           mark: shown?.mark ?? "device",
           title,
           label: `${title}. Choose where it runs`,
@@ -134,8 +135,8 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
           if (key !== chosen) chooseRunPlace(key)
         }}
       />
-      {selected ? !selected.disabled && <DeviceHarnessLineOn device={selected.key} projectOnly />
-        : onDevice && <DeviceHarnessLineOn device={onDevice.deviceId} />}
+      {selected ? !selected.disabled && <DeviceHarnessLine device={selected.key} projectOnly />
+        : onDevice && <DeviceHarnessLine device={onDevice.deviceId} />}
     </>
   )
 }

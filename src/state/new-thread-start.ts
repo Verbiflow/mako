@@ -11,7 +11,7 @@ import { currentHarnessOrder } from "@/state/harness-order"
 import { acpStore } from "./acp-state"
 import { cloudAccountStore } from "./cloud-account"
 import { availableProject } from "./synced-project"
-import { runPlaceStore } from "@/state/run-place"
+import { accountId, projectVisible, runPlaceStore } from "@/state/run-place"
 import { setComposerHarness } from "@/state/thread-tuning"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import { threads, threadsStore } from "@/state/threads"
@@ -55,7 +55,8 @@ export async function startNewThread(harness: string, cwd: string, prompt: strin
   const place = runPlaceStore.get()
   const { device, cloud, project } = place
   const choice = project?.devices.find(owner => owner.source.device === device)
-  if (project && (project.workspace !== cwd || (!project.local && (!choice || cloud)) ||
+  const missing = device && !choice && !cloudAccountStore.get().devices?.list.some(item => item.id === device)
+  if (project && (missing || !projectVisible(project, accountId(cloudAccountStore.get())) || project.workspace !== cwd || (!project.local && (!choice || cloud)) ||
       (choice && !availableProject(choice, acpStore.get(), cloudAccountStore.get().account?.state)))) {
     toast.error("Choose a connected device or open a local folder before sending. Your draft is saved.")
     return false

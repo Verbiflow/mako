@@ -79,7 +79,7 @@ import { chosenAccessModes } from "@/state/access-choices"
 import { sendingCloudDraft } from "@/state/prewarm"
 import { availableProject } from "./synced-project"
 import { cloudAccountStore } from "./cloud-account"
-import { runPlaceStore } from "@/state/run-place"
+import { accountId, projectDestination, projectVisible, runPlaceStore } from "@/state/run-place"
 import { chooseWorktreeStart, refreshWorktrees, worktreeStartChoices } from "@/state/worktrees"
 import {
   markThreadReviewed,
@@ -509,6 +509,7 @@ export const acp = {
     const place = runPlaceStore.get()
     const loadout = device ? await (await import("@/components/composer/start-elsewhere-code")).deviceStartLoadout(device, harness) : undefined
     if (device && (!loadout || runPlaceStore.get() !== place || place.device !== device)) return false
+    if (!placement && !threadPath && !projectVisible(place.project, accountId(cloudAccountStore.get()))) return false
     if (listedProject) {
       const selected = place.project?.devices.find(choice => choice.source === listedProject)
       if (!selected || selected.folder !== cwd || !availableProject(selected, acpStore.get(), cloudAccountStore.get().account?.state)) return false
@@ -524,7 +525,7 @@ export const acp = {
       threadPath,
       placement,
       deviceTuning: loadout?.tuning,
-      ...(!placement && !threadPath && place.project && (listedProject || place.project.local === cwd) && { projectTab: place.project.tab }),
+      ...(!placement && !threadPath && place.project && (listedProject || place.project.local === cwd) && { projectDraft: projectDestination(place) }),
       ...listedProject && { settingsTarget: { kind: "new" as const, harness, cwd } },
       blocks: displayPrompt ? [{ type: "user", text: displayPrompt }] : [],
       hiddenUserPrompt: displayPrompt === prompt ? null : prompt,

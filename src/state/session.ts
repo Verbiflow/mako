@@ -1,7 +1,7 @@
 import { HERE_PLACE } from "@mako/host/contracts/run-places"
 import type { ProjectPreview } from "@mako/host/contracts/synced-project"
 import { chooseRunPlace } from "./place-choice"
-import { availableProject, listedProject, prepareRecentProjects, type ProjectDevice, type SyncedProject } from "./synced-project"
+import { availableProject, listedProject, prepareRecentProjects, type ProjectDevice } from "./synced-project"
 import { windowRoutesStore } from "@/state/window-routes"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { deviceTrust } from "@/state/device-trust"
@@ -48,7 +48,8 @@ import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
 import { bootMachine } from "@mako/host/contracts/desktop-boot"
 import { localProjectPath } from "@mako/host/contracts/local-folder"
-import { showTabPlace, forgetTabPlace, runPlaceStore } from "./run-place"
+import type { ProjectDraft } from "./project-draft"
+import { accountId, projectVisible, showTabPlace, forgetTabPlace, runPlaceStore, type ProjectTab } from "./run-place"
 import type { ProcessPlatform } from "@mako/host/contracts/platform"
 import { hostSaidPlatform } from "@mako/protocol/computer-words"
 import { admitProfile, admitRuntimeUpdates, providers } from "@/state/providers"
@@ -998,7 +999,7 @@ export function draftStillOpen(folder: string) {
     store.get().meta?.cwd === folder && !activeAcp(acpStore.get()) && !threadsStore.get().viewing
 }
 
-async function openThreadTab(folder: string, project?: SyncedProject): Promise<boolean> {
+async function openThreadTab(folder: string, project?: ProjectTab): Promise<boolean> {
   const opened = await actions.openTab({ cwd: folder }, project)
   if (!opened) return false
   const cwd = store.get().meta?.cwd
@@ -1173,7 +1174,7 @@ export const actions = {
   },
 
   /** Open another conversation beside this one. */
-  async openTab(options: { cwd?: string; sessionPath?: string } = {}, project?: SyncedProject) {
+  async openTab(options: { cwd?: string; sessionPath?: string } = {}, project?: ProjectTab) {
     const currentOpen = inboxView.beginOpen()
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
@@ -1307,6 +1308,19 @@ export const actions = {
     return guard(() => getMako().clearQueue())
   },
 
+  /** Reopen the saved composer. Refresh alternatives, but never substitute a newer owner for the saved one. */
+  async resumeProjectDraft(resume: ProjectDraft) {
+    if (!projectVisible(resume, accountId(cloudAccountStore.get())) || windowRoutesStore.get().routes) return false
+    const { folder, local, owner } = resume
+    if (local && store.get().platform !== "unknown" && !localProjectPath(local, store.get().platform === "win32")) return false
+    const devices = listedProject(folder)?.devices.filter(item => item.source.device !== resume.device) ?? []
+    const choices = owner ? [owner, ...devices] : devices
+    if (!local && !chatFoldersStore.get().root) await guard(() => refreshChatFolders())
+    const workspace = local ?? chatFoldersStore.get().root
+    if (!workspace || !projectVisible(resume, accountId(cloudAccountStore.get()))) return false
+    return openThreadTab(workspace, { resume, local, folder, devices: choices })
+  },
+
   /**
    * Start a fresh thread in `folder`. The current view stays put until the
    * host has actually opened a tab there: tearing it down first would leave
@@ -1314,7 +1328,7 @@ export const actions = {
    * looks exactly like a new thread — in the wrong project.
    */
   async newConversationIn(folder: string, from?: "rail" | "remote"): Promise<boolean> {
-    // A routed window opens a destination sheet. It hasn't confirmed a local composer for scoped callers.
+    // A routed window owns its composer and cannot confirm a local destination for scoped callers.
     const { routes } = windowRoutesStore.get()
     if (routes) {
       routes.newThreadIn(folder)

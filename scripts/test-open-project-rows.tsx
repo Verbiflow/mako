@@ -19,7 +19,7 @@ import {
   type RecentProject,
 } from "../src/state/open-project"
 import { chooseRunPlace } from "../src/state/place-choice"
-import { composerDraftKey, runPlaceStore, showTabPlace } from "../src/state/run-place"
+import { composerDraftKey, forgetTabPlace, projectTab, runPlaceStore, showTabPlace } from "../src/state/run-place"
 import { startNewThread } from "../src/state/new-thread-start"
 import { availableProject, listedProject, prepareRecentProjects } from "../src/state/synced-project"
 import { cloudAccountStore } from "../src/state/cloud-account"
@@ -33,7 +33,8 @@ import { threadsStore } from "../src/state/thread-store"
 import { acp } from "../src/state/acp"
 import { openConversation, routeWindow } from "../src/state/window-routes"
 import { actions, store } from "../src/state/session"
-import { draftText, projectDraftKey, rememberDraft } from "../src/state/drafts"
+import { legacyProjectDraft } from "../src/state/project-draft"
+import { draftsStore, draftText, projectDraftKey, rememberDraft } from "../src/state/drafts"
 import { FirstProject } from "../src/components/rail/first-project"
 
 /**
@@ -355,6 +356,23 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(await startNewThread("fixture", chat, "offline", []), false)
   acpStore.set({ conversations: { remote: { ...first, rail: { ...first.rail, source: { ...source, generation: 2 } } } } })
   assert.equal(await startNewThread("fixture", chat, "changed", []), false)
+  const closed = projectTab(remoteKey)!
+  assert.notEqual(closed, remoteKey)
+  forgetTabPlace(closed)
+  assert.equal(projectTab(remoteKey), undefined)
+  const reopen = draftsStore.get().drafts.find(draft => draft.key === remoteKey)!.project!
+  assert.equal(await actions.resumeProjectDraft({ ...reopen, account: "different" }), false)
+  assert.ok(await actions.resumeProjectDraft(reopen))
+  assert.equal(composerDraftKey(chat), remoteKey)
+  assert.equal(draftText(remoteKey), "An earlier message")
+  assert.equal(await startNewThread("fixture", chat, "changed after close", []), false)
+  const legacy = legacyProjectDraft("listed:" + JSON.stringify([source.account, source.device, foreign]))!
+  rememberDraft(legacy.key, "From the older picker")
+  assert.ok(await actions.resumeProjectDraft(legacy))
+  assert.equal(composerDraftKey(chat), legacy.key)
+  assert.equal(runPlaceStore.get().device, undefined, "an old path alone cannot choose a newer owner")
+  assert.equal(await startNewThread("fixture", chat, "legacy", []), false)
+  rememberDraft(legacy.key, "")
   const other = { ...second, rail: { ...second.rail, source: { ...second.rail.source, device: "other" } } }
   acpStore.set({ conversations: { remote: first, second: other } })
   await actions.newConversationIn(foreign, "remote")
@@ -399,6 +417,16 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(runPlaceStore.get().project?.local, cwd, "a local catalog entry opens directly")
   assert.equal(tabs.at(-1), cwd)
   assert.equal(runPlaceStore.get().device, undefined)
+  const localKey = composerDraftKey(cwd)
+  rememberDraft(localKey, "One draft")
+  await actions.newConversationIn(cwd, "rail")
+  const another = composerDraftKey(cwd)
+  rememberDraft(another, "Second draft")
+  forgetTabPlace(projectTab(localKey)!)
+  assert.ok(await actions.resumeProjectDraft(draftsStore.get().drafts.find(item => item.key === localKey)!.project!))
+  assert.equal(composerDraftKey(cwd), localKey)
+  assert.equal(draftText(localKey), "One draft")
+  assert.equal(draftText(another), "Second draft")
   assert.equal(draftText(remoteKey), "An earlier message")
   rememberDraft(remoteKey, "")
   threadsStore.set({ threads: [] })
@@ -422,7 +450,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   paint()
   stop()
   assert.deepEqual(routed, [foreign, foreign, foreign])
-  assert.deepEqual(context, [], "a destination sheet is not confirmation of a local composer")
+  assert.deepEqual(context, [], "a routed window never confirms a local composer")
   await recipe(project)
   paint()
   await issue(project)

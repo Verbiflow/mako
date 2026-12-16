@@ -209,7 +209,7 @@ const actClass = "shrink-0 px-1.5 text-muted-foreground hover:text-foreground"
  * <device> (its sign-in's card over the line until it ends), Use <the nearest harness ready there>, or Run on this
  * Mac. Nothing while it can start there.
  */
-export function DeviceHarnessLineOn({ device, projectOnly }: { device: string; projectOnly?: boolean }) {
+export function DeviceHarnessLine({ device, projectOnly }: { device: string; projectOnly?: boolean }) {
   const harness = useThreads((state) => state.composerHarness)
   const catalog = useDeviceHarnesses((state) => state.byDevice[device])
   const installing = useDeviceHarnesses((state) => state.installing[chosenKey(device, harness)] === true)

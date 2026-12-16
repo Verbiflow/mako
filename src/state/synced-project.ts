@@ -19,11 +19,6 @@ export interface SyncedProject {
   local?: string
 }
 
-/** A refused message belongs to this account's original device, even when a local folder has the same path. */
-export function listedDraftKey(source: ListedProjectSource, folder: string): string {
-  return "listed:" + JSON.stringify([source.account, source.device, worktreePathKey(folder)])
-}
-
 type Account = CloudAccount["state"]
 
 /** A rail path is an address on its owner. Only the owner's project, never an individual worktree, accepts a new Thread. */

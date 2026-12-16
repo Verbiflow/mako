@@ -30,10 +30,14 @@ import { threadsStore } from "@/state/thread-store"
 import { parseThreadReferenceAppendix } from "@/lib/thread-references"
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
-import { listedDraftKey } from "@/state/synced-project"
-import { draftText, projectDraftKey, rememberDraft } from "@/state/drafts"
+import { accountId } from "./run-place"
+import { cloudAccountStore } from "./cloud-account"
+import { sendRecoveryStore, takeInterruptedSend } from "./send-recovery"
+import { savedAttachment } from "@/lib/draft-persistence"
+import { newDraftKey, type ProjectDraft } from "./project-draft"
+import { projectDraftKey, restoreEmptyDraft, retainRejectedDraft } from "@/state/drafts"
 import { restorePendingPlan, takePendingPlan, withNativePlan } from "@/state/plan-choice"
-import { beginDelivery, commandId, deliveryState, durableAttachments, pendingMessages, refusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
+import { beginDelivery, commandId, deliveryState, durableAttachments, pendingMessages, refusedDelivery, saveMessage, settleMessage, startRecovery, type OutboxCommand } from "@/state/message-outbox"
 
 export type AcpStartOptions = Omit<
   NonNullable<Parameters<ReturnType<typeof getMako>["liveStart"]>[2]>,
@@ -74,7 +78,7 @@ export function titleFromPrompt(
 }
 
 interface BeginStartInput {
-  projectTab?: string
+  projectDraft?: ProjectDraft
   settingsTarget?: ComposerTarget
   deviceTuning?: LiveStartOptions["tuning"]
   harness: string
@@ -97,7 +101,7 @@ export function beginStart(input: BeginStartInput): StartingAcpConversation {
   const key = crypto.randomUUID()
   const conversation: StartingAcpConversation = {
     kind: "starting",
-    projectTab: input.projectTab,
+    projectDraft: input.projectDraft,
     deviceTuning: input.deviceTuning,
     settingsTarget:
       input.settingsTarget ?? currentSettingsTarget(input.harness),
@@ -245,12 +249,10 @@ export async function launch(
           ? undefined
           : { id: requestId, text: prompt, attachments },
     }
-    saveMessage({ kind: "start", args: [starting.harness, starting.cwd, input], draftKey: starting.draftKey })
-    // The durable command now owns these words. Only a definite refusal returns them to a sendable draft.
-    if (input.listedProject && !starting.projectTab) {
-      const draft = listedDraftKey(input.listedProject, starting.cwd)
-      if (draftText(draft) === prompt) rememberDraft(draft, "")
-    }
+    const projectDraft = starting.projectDraft
+    const original = projectDraft && [...sendRecoveryStore.get().pending.values()].find(draft => draft.key === projectDraft.key)
+    saveMessage({ kind: "start", args: [starting.harness, starting.cwd, input], draftKey: starting.draftKey, projectDraft,
+      recovery: original && { ...original, attachments: original.attachments.map(savedAttachment) } })
     return deliverStart(starting, input)
   } catch (error) {
     failStart(starting.key)
@@ -270,9 +272,36 @@ function startAccepted(snapshot: LiveSnapshot | null, input: LiveStartOptions): 
     snapshot.control?.transfers.some((transfer) => transfer.input.id === input.initialRequest?.id)))
 }
 
-export async function restorePendingStart(command: Extract<OutboxCommand, { kind: "start" }>): Promise<void> {
+type KeptStart = Extract<OutboxCommand, { kind: "start" }>
+
+function startOwner(command: KeptStart) {
+  return command.projectDraft ? command.projectDraft.account : command.args[2].listedProject?.account
+}
+
+// Boot can read the outbox before the account arrives. Keep only the missing account ID and
+// reread its outstanding commands, since another window may have settled them in the meantime.
+const waitingForAccount = new Set<string | null>()
+function waitingForOwner(owner: string | null | undefined): boolean {
+  if (owner === undefined || owner === (accountId(cloudAccountStore.get()) ?? null)) return false
+  if (waitingForAccount.has(owner)) return true
+  waitingForAccount.add(owner)
+  const stop = cloudAccountStore.subscribe(() => {
+    if ((accountId(cloudAccountStore.get()) ?? null) !== owner) return
+    stop()
+    waitingForAccount.delete(owner)
+    for (const command of pendingMessages()) {
+      if (command.kind === "start" && startOwner(command) === owner) void restorePendingStart(command)
+    }
+  })
+  return true
+}
+
+export async function restorePendingStart(command: KeptStart): Promise<void> {
+  if (waitingForOwner(startOwner(command))) return
+  // The outbox now owns the copy. Do not offer the same pending start as a second editable message.
+  if (command.recovery) takeInterruptedSend(command.recovery.id)
   const [harness, cwd, input] = command.args
-  const starting: StartingAcpConversation = { kind: "starting", key: input.conversationId, draftKey: command.draftKey,
+  const starting: StartingAcpConversation = { kind: "starting", key: input.conversationId, draftKey: command.draftKey, projectDraft: command.projectDraft,
     deviceTuning: input.device ? input.tuning ?? {} : undefined,
     settingsTarget: currentSettingsTarget(harness), harness, cwd, threadPath: input.threadPath, sessionId: input.session, title: input.title,
     blocks: [], queued: [], hiddenUserPrompt: null, createdAt: Date.now(), updatedAt: Date.now(), unconfirmedStart: input }
@@ -340,10 +369,17 @@ async function attemptStart(starting: StartingAcpConversation, input: LiveStartO
   clearTimeout(startRetries.get(starting.key))
   startRetries.delete(starting.key)
   const id = input.initialRequest?.id ?? input.conversationId
-  if (!deliveryState(id) || (!check && cloudHold(starting.key))) return true
+  const state = deliveryState(id)
+  const owner = starting.projectDraft ? starting.projectDraft.account : input.listedProject?.account
+  if (!state || (!check && cloudHold(starting.key)) || waitingForOwner(owner)) return true
+  if (state === "refused" && owner !== undefined) return restoreStartDraft(starting, input)
   let failure: Error | undefined
   try {
     if (!check && await beginDelivery(id)) {
+      if (waitingForOwner(owner)) {
+        refusedDelivery(id, "start", true)
+        return true
+      }
       await readLive(input.conversationId, () => getMako().liveStart(starting.harness, starting.cwd, input), (snapshot) => adoptStart(starting, snapshot, input))
       settleMessage(id)
       retryDelays.delete(starting.key)
@@ -402,15 +438,22 @@ async function attemptStart(starting: StartingAcpConversation, input: LiveStartO
 }
 
 function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOptions): false {
-  settleMessage(input.initialRequest?.id ?? input.conversationId)
+  const id = input.initialRequest?.id ?? input.conversationId
+  const original = startRecovery(id)
   failStart(starting.key)
   restorePendingPlan(starting.settingsTarget, starting.key)
-  // The full composer restores its original text, attachments and plans on immediate refusal.
-  // Only after it has handed off an uncertain start must the receipt restore the draft.
-  if (starting.projectTab && !starting.unconfirmedStart) return false
-  const text = input.initialRequest?.text
-  const draft = starting.projectTab ?? (input.listedProject ? listedDraftKey(input.listedProject, starting.cwd) : projectDraftKey(starting.cwd))
-  if (text?.trim() && !draftText(draft).trim()) rememberDraft(draft, text)
+  // The active composer restores an immediate refusal. A late refusal must find its own durable draft.
+  if (!starting.projectDraft || starting.unconfirmedStart) {
+    const project = starting.projectDraft ?? (input.listedProject && {
+      key: newDraftKey(), folder: starting.cwd, account: input.listedProject.account, cloud: false,
+    })
+    const key = project?.key ?? projectDraftKey(starting.cwd)
+    const text = original?.text ?? input.initialRequest?.text ?? ""
+    if (original?.attachments.length || !restoreEmptyDraft(key, text, original?.plans, project)) {
+      if (project) retainRejectedDraft(key, text, original?.attachments ?? [], original?.plans, project)
+    }
+  }
+  settleMessage(id)
   return false
 }
 
