@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from "node:fs/promises"
 import { basename, dirname, join, normalize } from "node:path"
 import type { CloudAccount } from "../usage/index.js"
 import { mapLimit } from "@mako/protocol/map-limit"
@@ -28,6 +28,7 @@ type Member = { path: string; remote: string }
 export interface PlacedCheckoutsDeps {
   desktop?(): Pick<CloudAccount, "desktopGitRead" | "deviceId" | "accountId"> | undefined
   git: Git
+  knownCheckout?(folder: string): boolean
   /** Where this device clones a project it has no checkout of. */
   projects: string
   /** Folders this device already works in (its Threads' project folders), each maybe a checkout of the remote asked for. */
@@ -105,6 +106,21 @@ async function hasMembers(folder: string, members: readonly Member[]): Promise<b
     if (!await stat(join(folder, path, ".git")).then(entry => entry.isDirectory(), () => false)) return false
   }
   return true
+}
+
+/** Git walks physical parents, including above a symlink target. Only a definite absence can skip Git. */
+async function mayHaveCheckout(folder: string): Promise<boolean> {
+  const path = await realpath(folder).catch(() => undefined)
+  if (!path) return true
+  for (let dir = path; ; dir = dirname(dir)) {
+    try {
+      await lstat(join(dir, ".git"))
+      return true
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) return true
+    }
+    if (dirname(dir) === dir) return false
+  }
 }
 
 /**
@@ -248,7 +264,9 @@ export class PlacedCheckouts {
     const seen = new Set<string>()
     for (let i = 0; i < candidates.length && found.size < wanted.size; i += LOOKUP_LIMIT) {
       const batch = candidates.slice(i, i + LOOKUP_LIMIT)
-      const roots = await mapLimit(batch, LOOKUP_LIMIT, folder => this.mainCheckout(folder))
+      const roots = await mapLimit(batch, LOOKUP_LIMIT, async folder => {
+        if (this.deps.knownCheckout?.(folder) || await mayHaveCheckout(folder)) return this.mainCheckout(folder)
+      })
       const matches = await mapLimit(roots, LOOKUP_LIMIT, async root => {
         if (!root || seen.has(root)) return
         seen.add(root)

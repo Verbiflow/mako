@@ -43,6 +43,11 @@ export class CheckoutRepositories {
     this.#options = options
   }
 
+  /** A past marker can send a placement straight to Git. A miss says nothing about the folder today. */
+  hasCheckout(folder: string): boolean {
+    return !!this.#known.get(folder)?.files.length
+  }
+
   async read(folder: string): Promise<ContinueRepository | null> {
     const known = this.#known.get(folder)
     if (known?.files.length && (await stamped(known.files)) === known.stamp) return known.found

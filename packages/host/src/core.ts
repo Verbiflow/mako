@@ -1902,6 +1902,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     notice: (message) => hostWarn("control", "a control session's notice", { message }),
   })
   const opened = await openConversations({
+    knownCheckout: folder => checkoutRepositories.hasCheckout(folder),
     ...deviceInventory && { publicationOwner },
     // Rebuild the selected row after profile and attachment reads. A project can outlive the Session that named it.
     checkWebStart: async (source, cwd, beside) => {

@@ -283,6 +283,7 @@ export interface ConversationsDeps {
   /** Remote routing owns continued conversations, even after the local journal closes. */
   elsewhere?(conversation: string): boolean
   git: Git
+  knownCheckout?(folder: string): boolean
   publicationOwner?: () => string | undefined
   checkWebStart?: LiveDependencies["checkWebStart"]
   threads: Threads
@@ -683,6 +684,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
   const checkouts = new PlacedCheckouts({
+    knownCheckout: deps.knownCheckout,
     desktop: deps.machineNotices ? undefined : deps.account,
     git: deps.git,
     projects: join(environment.userRoot, "projects"),

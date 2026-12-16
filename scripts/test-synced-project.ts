@@ -1,12 +1,13 @@
 import { dirtyCheckout, init, localGit, LocalGit, source } from "./lib/synced-project.js"
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import type { ProjectPreview } from "@mako/host/contracts/synced-project"
+import { CheckoutRepositories } from "@mako/host/conversations/listed-repositories"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { projectHere, projectOrigins, readProjectSource } from "@mako/host/conversations/synced-project"
 
@@ -14,6 +15,54 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), "project-here-")))
 const git = new LocalGit()
 const request = { source, folder: join(scratch, "source") }
 const destination = join(scratch, "different-name")
+
+async function checkoutCandidates(empty: string[]) {
+  const projects = join(scratch, "managed")
+  const first = init(scratch, "original", "app")
+  const second = init(scratch, "duplicate", "app")
+  localGit(second, "-c", "user.name=Example", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "different")
+  const remote = "https://github.com/example/app"
+  const listed = new CheckoutRepositories({ ask: async () => null })
+  let order = [...empty, first, second]
+  const placed = new PlacedCheckouts({ git, projects, known: () => order, knownCheckout: folder => listed.hasCheckout(folder) })
+  const picks = async (folder: string) => {
+    git.calls = 0
+    assert.deepEqual(await placed.find(remote), { folder })
+    assert.ok(git.calls <= 9, "empty folders must not start Git")
+    assert.deepEqual(git.blocked, [], "no clone or fetch")
+  }
+  await picks(first)
+  await listed.read(second)
+  assert.ok(listed.hasCheckout(second))
+  await picks(first)
+  order = [second, first]
+  await picks(second)
+  localGit(second, "remote", "set-url", "origin", "https://github.com/another/app")
+  await picks(first)
+
+  // Git looks above the physical target of the link, then follows the worktree's common directory.
+  const linked = join(scratch, "linked")
+  localGit(first, "worktree", "add", "--quiet", "--detach", linked)
+  const nested = join(linked, "src")
+  mkdirSync(nested)
+  const alias = join(scratch, "alias")
+  symlinkSync(nested, alias, "junction")
+  localGit(first, "config", "url.https://github.com/example/.insteadOf", "example:")
+  localGit(first, "remote", "set-url", "origin", "example:app")
+  order = [alias]
+  await picks(first)
+
+  // A folder listed before it was a repository becomes eligible on its first commit.
+  const managed = join(projects, "app")
+  mkdirSync(managed, { recursive: true })
+  await listed.read(managed)
+  await picks(first)
+  localGit(managed, "init", "-q")
+  localGit(managed, "remote", "add", "origin", remote)
+  await picks(first)
+  localGit(managed, "-c", "user.name=Example", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "published")
+  await picks(managed)
+}
 
 try {
   // Even a matching remote cannot give a generic caller permission to use desktop Git.
@@ -23,6 +72,8 @@ try {
     mkdirSync(path)
     return path
   })
+  await checkoutCandidates(candidates)
+  git.calls = 0
   const held = new PlacedCheckouts({ git, projects: join(scratch, "projects"), known: () => [...candidates, ...candidates, destination] })
   const device = async () => "here"
   const read = () => projectOrigins(git, request.folder)
