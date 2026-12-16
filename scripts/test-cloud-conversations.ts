@@ -3822,6 +3822,70 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   assert.ok(!ran.includes(previous.id), "a former account's grant cannot run here")
 })
 
+for (const change of ["unchanged", "withdrawn", "moved", "account-changed"]) test(`a burst beyond intake capacity drains once as slots open without polling the account (${change})`, async () => {
+  const machine = await cloudMachine()
+  const deviceId = (await machine.account.deviceId())!
+  const at = new Date().toISOString()
+  const sessions: ListedSession[] = Array.from({ length: 7 }, () => ({
+    session: randomUUID(), thread: randomUUID(), conversation: randomUUID(), harness: "claude", title: "Waiting", state: "idle",
+    createdAt: at, activityAt: at, generation: 1, runsOn: { kind: "device", deviceId }, listedAt: at,
+  }))
+  const waiting: WaitingMessage[] = sessions.flatMap(({ session, conversation }) => Array.from({ length: 20 }, () => ({
+    session, conversation, id: randomUUID(), text: "Queue this", from: randomUUID(), at,
+  })))
+  let reads = 0
+  let tell: ((heard: AccountListHeard | "account-changed") => void) | undefined
+  machine.account.onThreadListings = listener => ((tell = listener), () => {})
+  machine.account.sessionListings = async () => ({ sessions, seq: ++reads, waiting })
+  machine.account.devices = async () => ({ devices: [], current: deviceId })
+  const first = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const claims: string[] = []
+  machine.account.claimWaiting = async (_session, id) => {
+    claims.push(id)
+    await (claims.length === 1 ? first : gate).promise
+    return { granted: true }
+  }
+  const ran: string[] = []
+  let checks = 0
+  const router = new CloudConversations({
+    account: () => machine.account, file: join(scratch, "taking-burst-" + change, "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY,
+    takeWaiting: async (message, claim) => {
+      checks++
+      if (!(await claim())) return "refused"
+      ran.push(message.id)
+      return "taken"
+    },
+  })
+  after(() => router.dispose())
+  await router.start()
+  await until("full", () => checks >= 140)
+  assert.equal(claims.length, 128)
+  const turn = () => new Promise<void>(done => setImmediate(done))
+  const last = sessions[6]
+  let seq = 1
+  for (let i = 0; i < 20; i++) tell?.({ seq: ++seq, event: { type: "messages-waiting", session: last.session, messages: waiting.slice(120) } })
+  first.resolve()
+  await turn()
+  await turn()
+  assert.equal(claims.length, 129)
+  assert.equal(checks, 141, "one released slot wakes just one local refusal")
+  if (change === "withdrawn") tell?.({ seq: ++seq, event: { type: "messages-waiting", session: last.session, messages: waiting.slice(120, 129) } })
+  if (change === "moved") tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [{ ...last, generation: 2 }] } })
+  if (change === "account-changed") {
+    machine.account.id = async () => "another"
+    machine.account.sessionListings = async () => ({ sessions: [], seq: ++reads, waiting: [] })
+    tell?.("account-changed")
+  }
+  gate.resolve()
+  await turn()
+  await turn()
+  assert.equal(ran.length, change === "unchanged" ? 140 : change === "moved" ? 120 : change === "withdrawn" ? 129 : 1)
+  assert.deepEqual(claims, waiting.slice(0, change === "unchanged" ? 140 : 129).map(message => message.id))
+  assert.equal(reads, change === "account-changed" ? 2 : 1)
+  assert.equal(checks, change === "unchanged" ? 152 : 141)
+})
+
 /** This Mac's store takes back a Thread that ran on the cloud runtime `runtime`, as a return's claim does (`CloudReturns`). */
 function claimBack(store: ThreadStore, thread: ThreadId, runtime: RuntimeId, releasedAt: number): void {
   const here = store.threadHandoff(thread)

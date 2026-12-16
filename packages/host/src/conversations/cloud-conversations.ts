@@ -28,7 +28,7 @@ import { AdmissionRefusedError, FIN_SESSION_UNAVAILABLE, OwnerUnavailableError }
 import { ForkInputSchema } from "../contracts/conversation-control.js"
 import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
-import { WaitingIntake, type PendingIntake } from "./waiting-intake.js"
+import { IntakeFull, WaitingIntake, type PendingIntake } from "./waiting-intake.js"
 import type { ListedContinue } from "@mako/protocol/continues"
 import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLine, type EncodedValue, type RuntimeEvent } from "../contracts/runtime-value.js"
 import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
@@ -559,7 +559,11 @@ export class CloudConversations {
   /** Waiting messages being taken here now, by ID: a list heard twice meanwhile takes each once. */
   readonly #taking = new Map<string, { relisted: boolean }>()
   readonly #intake: WaitingIntake
-  readonly #unsettled = new Map<string, PendingIntake>()
+  readonly #unsettled = new Map<string, string>()
+  #reloadIntake = false
+  readonly #deferred = new Map<string, { session: string; thread: string; generation: number }>()
+  #available = 0
+  #resume?: ReturnType<typeof setImmediate>
   #takeAgain: ReturnType<typeof setTimeout> | undefined
   /**
    * Conversations this Mac started on another device (`#startOn`), by when, until the account's list names them: a
@@ -575,7 +579,11 @@ export class CloudConversations {
 
   constructor(options: CloudConversationsOptions) {
     this.#options = options
-    this.#intake = new WaitingIntake(join(dirname(options.file), "waiting-intake.sqlite"))
+    this.#intake = new WaitingIntake(join(dirname(options.file), "waiting-intake.sqlite"), count => {
+      this.#unsettled.clear()
+      this.#reloadIntake = true
+      this.#room(count)
+    })
     if (options.peerFolder) this.#reading = DesktopPeerReading.open({
       folder: options.peerFolder,
       account: options.account,
@@ -1342,16 +1350,54 @@ export class CloudConversations {
   #takeWaiting(changed?: ReadonlySet<string>): void {
     if (!this.#options.takeWaiting || !this.#options.account()?.claimWaiting || !this.#device || !this.#accountId || this.#closed) return
     const here = (session: string) => (!changed || changed.has(session)) && this.#takesHere(session)
-    if (!changed) {
+    // Keep only IDs and Sessions in memory. A long-lived desk must not keep expired input alive.
+    if (!changed || this.#reloadIntake || [...this.#unsettled].some(([id, session]) => changed.has(session) && !this.#taking.has(id))) {
       const pending = this.#intake.pending({ account: this.#accountId, device: this.#device })
+      this.#reloadIntake = false
       this.#unsettled.clear()
-      for (const record of pending) this.#unsettled.set(record.message.id, record)
+      for (const record of pending) {
+        this.#unsettled.set(record.message.id, record.message.session)
+        if (here(record.message.session)) this.#claimAndTake(record.message, record)
+      }
     }
-    for (const record of this.#unsettled.values())
-      if (here(record.message.session)) this.#claimAndTake(record.message, record)
+    for (const [id, item] of this.#deferred) {
+      if ((!changed || changed.has(item.session)) && !this.#list.waiting(item.session).some(message => message.id === id)) this.#deferred.delete(id)
+    }
     for (const [session, messages] of this.#list.allWaiting()) {
-      if (here(session)) for (const message of messages) if (!this.#unsettled.has(message.id)) this.#claimAndTake(message)
+      if (here(session)) for (const message of messages) {
+        if (!this.#unsettled.has(message.id) && !this.#deferred.has(message.id)) this.#claimAndTake(message)
+      }
     }
+  }
+
+  #resetDeferred(): void {
+    clearImmediate(this.#resume)
+    this.#resume = undefined
+    this.#available = 0
+    this.#deferred.clear()
+  }
+
+  /** Coalesce settlements in one turn. Only requests refused locally before a claim can use a released slot. */
+  #room(count: number): void {
+    if (this.#closed || !this.#deferred.size) return
+    this.#available += count
+    this.#resume ??= setImmediate(() => {
+      this.#resume = undefined
+      let slots = this.#available
+      this.#available = 0
+      // A large message may still exceed the byte limit and put itself at the back of the queue.
+      let remaining = this.#deferred.size
+      for (const [id, item] of this.#deferred) {
+        if (!remaining--) break
+        this.#deferred.delete(id)
+        const row = this.#list.sessions().get(item.session)
+        if (!this.#list.known || !this.#takesHere(item.session) || row?.thread !== item.thread || row.generation !== item.generation) continue
+        const message = this.#list.waiting(item.session).find(queued => queued.id === id)
+        if (!message || this.#unsettled.has(id)) continue
+        this.#claimAndTake(message)
+        if (--slots === 0) break
+      }
+    })
   }
 
   #takesHere(session: string): boolean {
@@ -1382,7 +1428,7 @@ export class CloudConversations {
     let held = recovery
     const settle = () => {
       if (!held) return
-      this.#intake.settle(source, held)
+      if (this.#intake.settle(source, held)) this.#room(1)
       this.#unsettled.delete(message.id)
       held = undefined
     }
@@ -1390,8 +1436,14 @@ export class CloudConversations {
       if (held || !owns()) return false
       const queued = this.#list.waiting(message.session).find(item => item.id === message.id)
       if (!queued || queued.from !== message.from || queued.at !== message.at || !sameWaiting(queued, message)) return false
-      held = this.#intake.begin(source, listed.thread, listed.generation, message)
-      this.#unsettled.set(message.id, held)
+      try {
+        held = this.#intake.begin(source, listed.thread, listed.generation, message)
+      } catch (error) {
+        if (!(error instanceof IntakeFull)) throw error
+        this.#deferred.set(message.id, { session: message.session, thread: listed.thread, generation: listed.generation })
+        return false
+      }
+      this.#unsettled.set(message.id, message.session)
       const claimed = await account.claimWaiting!(message.session, message.id)
       if (!current()) return false
       if (!claimed.granted) {
@@ -1666,6 +1718,8 @@ export class CloudConversations {
    */
   dispose(): Promise<void> {
     this.#closed = true
+    this.#intake.dispose()
+    this.#resetDeferred()
     for (const { timer } of this.#expanded.values()) clearTimeout(timer)
     this.#expanded.clear()
     this.#reading?.close()
@@ -2863,6 +2917,7 @@ export class CloudConversations {
         this.#deviceNames.clear()
         this.#deviceKinds.clear()
         this.#taking.clear()
+        this.#resetDeferred()
         this.#unsettled.clear()
         clearTimeout(this.#takeAgain)
         this.#takeAgain = undefined
@@ -2902,9 +2957,9 @@ export class CloudConversations {
           this.#takeWaiting(new Set([event.session]))
           this.#retoldWaiting(event.session)
         } else if (returning?.size) {
-          for (const [id, { message }] of this.#unsettled) {
+          for (const [id, session] of this.#unsettled) {
             const taking = this.#taking.get(id)
-            if (taking && returning.has(message.session) && this.#takesHere(message.session)) taking.relisted = true
+            if (taking && returning.has(session) && this.#takesHere(session)) taking.relisted = true
           }
           this.#takeWaiting(returning)
         }
@@ -2960,6 +3015,7 @@ export class CloudConversations {
           // A sign-in can change while the old account's response is in flight. Never restore its routes.
           if (this.#ownerCheck.behind(generation)) continue
           if (this.#closed) return
+          if (this.#device !== deviceId || this.#accountId !== accountId) this.#resetDeferred()
           // A stale full snapshot cannot account for missing per-key events. Keep the affected
           // views paused until a later link supplies the missing range.
           if (listings.seq < this.#repairThrough) return
