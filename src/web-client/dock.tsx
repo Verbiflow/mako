@@ -345,6 +345,7 @@ function useEditingQueued(draftKey: string, send: (text: string, attachments: Pr
         // The words the person changed, before what Mako appended to them, which goes as it was.
         const words = text + edit.expectedText.slice(body.length)
         const now = editStanding(edit)
+        if (now.kind === "missing") return false
         if (now.kind === "sent" || now.kind === "removed") {
           const files = heldMessage(edit)?.attachments ?? []
           const id = crypto.randomUUID()

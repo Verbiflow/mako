@@ -25,7 +25,7 @@ import {
 import { PromptQueue } from "./prompt-queue"
 import { QueuedEditBar } from "./queued-edit-bar"
 import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedEditKey, queuedEditOf, saveQueuedEdit, useEditStanding, useQueuedEdit, type QueuedEdit } from "@/state/queued-edit"
-import { useReadingCopy, WAITING_PLACEHOLDER } from "./copy-notice"
+import { draftOnlyCopy, useReadingCopy, WAITING_PLACEHOLDER } from "./copy-notice"
 import { promptDelivery } from "@/state/prompt-delivery"
 import { savedMessageDraft, type RestoreSavedMessageEvent, type RestoreUnsentEvent } from "@/lib/saved-message-draft"
 import type { ProposedPlan } from "@mako/sessions/content"
@@ -784,6 +784,7 @@ export function Composer() {
       const awayLive = activeLiveAcp(acpStore.get())
       const awayViewed = threadsStore.get().viewing?.ref
       if (awayLive && (!awayViewed || awayViewed.path === awayLive.threadPath) && cloudHold(awayLive.key)) return
+      if (!deliver && awayLive && draftOnlyCopy(awayLive) && (!awayViewed || awayViewed.path === awayLive.threadPath)) return
       const waitsInOutbox = !deliver && !addressee && awayLive?.harness === threadsStore.get().composerHarness &&
         (!awayViewed || awayViewed.path === awayLive.threadPath)
       if (hostConnectionStore.get().kind === "disconnected" && !waitsInOutbox) {
@@ -924,6 +925,12 @@ export function Composer() {
       const full = written.text
       if (!full.trim()) return
       const acpAttachments = written.files.map(promptAttachment)
+      // Preparing references can outlive the selection. Keep the original draft if the destination changed.
+      if (!deliver && awayLive?.elsewhere) {
+        const selected = activeLiveAcp(acpStore.get())
+        if (selected?.key !== awayLive.key || selected.sessionId !== awayLive.sessionId || selected.elsewhere !== awayLive.elsewhere ||
+            selected.replyBindingId !== awayLive.replyBindingId || draftOnlyCopy(selected)) return
+      }
       const recoveryId = preserveSendingDraft({
         key: submittedDraftKey,
         text: draft,
@@ -1069,6 +1076,7 @@ export function Composer() {
     const edit = queuedEditOf(ownDraftKey)
     if (!edit) return
     const standing = editStanding(edit)
+    if (standing.kind === "missing") return
     let done = false
     if (standing.kind === "sent" || standing.kind === "removed") {
       await submitDraft(mode, async (message, files) => {
@@ -1373,6 +1381,10 @@ export function Composer() {
   const apexStop = useApexStop({ conversationKey: liveKey, onStopApex: () => void stopCurrentTurn() })
   // Another device's conversation read from its copy while that device is off: a message waits for it, words alone.
   const copyOn = useReadingCopy()
+  const draftOnlyHere = useAcp(state => {
+    const live = activeLiveAcp(state)
+    return live && draftOnlyCopy(live)
+  })
   const steeringKind = useThreads((state) => {
     const steering = descriptorFor(state, liveHarness)?.capabilities.steering
     return steering?.state === "implemented" ? steering.lands : null
@@ -1542,7 +1554,7 @@ export function Composer() {
         : `Draft a reply — moves this conversation to ${harnessTitle(newHarness)} once it loads`
     : liveOwnsComposer && liveHarness
       ? copyOn
-        ? WAITING_PLACEHOLDER
+        ? draftOnlyHere ? `Draft a message until ${copyOn} reconnects` : WAITING_PLACEHOLDER
         : liveStarting
         ? `Queue for ${harnessTitle(liveHarness)}`
         : liveRunning
@@ -1856,7 +1868,7 @@ export function Composer() {
                 action={primaryAction}
                 resumeLabel={resume?.resume.label}
                 onResume={() => void resume?.run()}
-                ready={hasContent && !held && hostConnected && !recovery}
+                ready={hasContent && !held && hostConnected && !recovery && !(liveOwnsComposer && draftOnlyHere) && editStand?.kind !== "missing"}
                 waiting={sendWaitingWords(held, confirmingRoute)}
                 stopping={recovery ? "This Thread needs recovery" : liveOwnsComposer ? stopping : undefined}
                 steerTitle={steerTitle}

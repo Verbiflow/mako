@@ -688,6 +688,8 @@ console.log("PASS: Up next names Mako's notes and agents' messages by who wrote 
   assert.deepEqual(editStanding(record, heard("canceled")), { kind: "removed" })
   assert.deepEqual(editStanding(record, heard("canceled", { joinedInto: ahead.id })), { kind: "sent" }, "gone with another message's turn, it was sent")
   assert.deepEqual(editStanding(record, heard("queued", { text: "Their words" })), { kind: "changed", text: "Their words" })
+  assert.deepEqual(editStanding({ ...record, waiting: true }, { live: [{ ...edited, id: "replacement" }], native: [] }),
+    { kind: "missing" }, "an identical replacement cannot inherit a waiting edit")
   assert.deepEqual(editStanding(record, { live: [], native: [] }), { kind: "editing" }, "not read yet: nothing to say")
   draftsStore.set({ queueEdits: [] })
   const appended = "Fix it [Attachment 1]\n---\n[Attachment 1] trace.png — image/png, 68 B. Saved at /fixture/trace.png; read it from there."

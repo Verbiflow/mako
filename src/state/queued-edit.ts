@@ -107,11 +107,11 @@ export function heldMessage(
  * pause landed), so a save can only send the words as a new message. `changed`: another device saved its own edit
  * first, so a save puts these words over that one.
  */
-export type EditStanding = { kind: "editing" } | { kind: "sent" } | { kind: "removed" } | { kind: "changed"; text: string }
+export type EditStanding = { kind: "missing" } | { kind: "editing" } | { kind: "sent" } | { kind: "removed" } | { kind: "changed"; text: string }
 
 export function editStanding(edit: QueuedEdit, heard = heardQueue(edit.target)): EditStanding {
   const held = heldMessage(edit, heard)
-  if (!held) return { kind: "editing" }
+  if (!held) return { kind: edit.waiting && heard.live ? "missing" : "editing" }
   if (held.gone) return { kind: held.gone }
   return held.text === edit.expectedText ? { kind: "editing" } : { kind: "changed", text: held.text }
 }
@@ -134,8 +134,9 @@ export async function beginQueuedEdit(input: {
 }): Promise<void> {
   const { key, target, request, caret } = input
   if (queuedEditOf(key)) return
+  const waiting = target.kind === "live" && acpStore.get().conversations[target.id]?.copy
   await editQueuedPrompt(target, request, { kind: "pause" })
-  putEdit({ key, target, requestId: request.id, expectedText: request.text, ...(caret !== undefined && { caret }) })
+  putEdit({ key, target, ...(waiting && { waiting: true }), requestId: request.id, expectedText: request.text, ...(caret !== undefined && { caret }) })
 }
 
 /** The composer put the message's words, files and chips in the edit's draft: a reload keeps what was changed since. */
