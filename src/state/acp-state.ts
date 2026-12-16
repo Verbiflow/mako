@@ -162,7 +162,7 @@ export function stopLabel(live?: LiveAcpConversation | null): string | undefined
 
 export interface LiveAcpConversation extends AcpConversationBase {
   /** An explicit owner refusal closes the transcript until a fresh authorized read. */
-  readRefusal?: "sharing" | "placement"
+  readRefusal?: import("@mako/host/contracts/host-connection").PeerRefusal
   kind: "live"
   session: LiveSessionState
   permission: LivePermissionRequest | null

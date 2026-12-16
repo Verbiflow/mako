@@ -147,10 +147,19 @@ cannot send or edit a queued message, and other Threads on the same device remai
 link asks windows holding interrupted Sessions to refresh. It does not start a foreground read
 for every row.
 
-A sharing refusal or conflicting placement closes the affected history and its handles. The
-viewer keeps the draft. The reading database remembers only the hashed placement and the reason
-for refusal, so restarting offline cannot turn the same stale listing into a queue. A verified
-new head clears that refusal. Withdrawal, device removal and sign-out also remove it.
+A sharing refusal or conflicting placement closes that Session's transcript, handles and
+workspace in every window. The viewer keeps its draft. A passive read or another window can
+learn this first, so the local host sends a `live-listed` access change for an opened Session.
+It carries no transcript and asks for no read. Old replies and stream gaps cannot bring the
+page back. A verified new head, even at the same revision, clears the refusal. A window still
+showing the refusal reads the selected Session once. Unopened rows stay quiet. After the
+seven-day cutoff a verified foreground head still clears the refusal without storing its body.
+
+The reading database keeps one reason per hashed placement inside its existing size limit.
+Repeated refusals replace the same record. Restarting offline cannot turn a stale listing into
+a queue. A withdrawal, device removal, sign-out or authoritative restore that omits the
+placement removes the record. An incomplete list cannot establish withdrawal.
+
 Open the Thread on its current device to check access. Older eligible
 Sessions can be reviewed in Settings › Devices & sync › Local Sessions there. Once sharing is
 confirmed, Refresh asks for a fresh page. The normal seven-day window applies to that page.

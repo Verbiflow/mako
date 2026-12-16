@@ -61,6 +61,59 @@ test("a refusal follows the exact placement through scope changes until a fresh 
   assert.equal(cache.refusal(row), undefined)
 })
 
+test("a late passive refusal cannot retire a newer foreground head awaiting validation", async t => {
+  const advance = clock(t)
+  const row = listed()
+  const blocked = Promise.withResolvers<void>()
+  const changes: unknown[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    accessChanged: (_, reason) => changes.push(reason),
+    read: async () => {
+      await blocked.promise
+      throw new Error("This conversation is no longer shared by this device.")
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.observe(row, new LiveHistoryReader().capture(snapshot(row)), cache.beginRead())
+  blocked.resolve()
+  await turn()
+  await advance()
+  assert.ok(await capture(cache, row))
+  assert.equal(cache.refusal(row), undefined)
+  assert.deepEqual(changes, [])
+})
+
+test("refusals deduplicate across restart and leave with the exact placement or authority", t => {
+  const path = folder(t)
+  const rows = Array.from({ length: 16 }, listed)
+  const first = new PeerReadingStore(path)
+  for (const row of rows) {
+    assert.equal(first.refuse(row, "sharing"), true)
+    assert.equal(first.refuse(row, "sharing"), false)
+  }
+  first.close()
+  const again = new PeerReadingStore(path)
+  t.after(() => again.close())
+  const disk = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
+  t.after(() => disk.close())
+  const count = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
+  assert.equal(count(), rows.length)
+  const [one, two] = rows
+  assert.equal(again.refuse(one!, "placement"), true)
+  assert.equal(count(), rows.length)
+  again.retain([readingId(one!), readingId(two!)])
+  assert.equal(count(), 2)
+  again.remove(readingId(one!))
+  assert.equal(count(), 1)
+  again.revoke(two!.device)
+  assert.equal(count(), 0)
+  again.refuse(one!, "sharing")
+  again.account(undefined)
+  assert.equal(count(), 0)
+})
+
 test("a passive reader keeps only the display page, and the disk cursor survives backfill and restart", async (t) => {
   const row = listed()
   const source = snapshot(row, 81)

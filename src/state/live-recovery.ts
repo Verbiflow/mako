@@ -20,7 +20,8 @@ import { reloadSelection } from "@/lib/reload-selection"
 import { toast } from "sonner"
 import { settleMessage } from "@/state/message-outbox"
 import { createHook, createStore } from "@/state/store"
-import { isHostReconnectingError, peerReadRefusal } from "@mako/host/contracts/host-connection"
+import type { LiveListing } from "@mako/host/contracts/host-events-boot"
+import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails } from "@/state/live-history"
 import { isHistoryExpired, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
@@ -465,7 +466,7 @@ export function refreshAfterGap(id: string): void {
   receiveLive(id, { from: "said" }, () => {
     const state = acpStore.get()
     const held = state.conversations[id]
-    if (held?.kind !== "live" || held.elsewhere === undefined) return
+    if (held?.kind !== "live" || held.elsewhere === undefined || held.readRefusal) return
     if (held.hydrated || state.activeKey === id || fetching.has(id)) rereadLive(id)
   })
 }
@@ -542,7 +543,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
   const read = readGoesOut(id)
   const answer = (checkHold ? readLiveSnapshot(id, "check") : readLiveSnapshot(id, true))
     .then((snapshot) => {
-      if (hydration.superseded) return false
+      if (hydration.superseded || read.unlisted) return false
       restored = true
       // Its canonical answer may name another conversation. Weigh that conversation's retirement before settling
       // the requested read: settling the last read clears the record of what was unlisted while it was out.
@@ -578,14 +579,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
       const current = acpStore.get().conversations[id]
       if (refusal && current?.kind === "live" && current.elsewhere) {
         // Another window's approval or a subsequent placement can overtake this refusal.
-        if (!read.moved) receiveLive(id, { from: "answer" }, () => {
-          restoredLive(id)
-          releaseTranscript(id, {
-            ...current, readRefusal: refusal, copy: undefined, quietSince: undefined, quietWhy: undefined,
-            permission: null, control: undefined, requests: undefined, queued: [], nativeAgents: undefined,
-            session: { ...current.session, connection: "disconnected" }, revision: undefined, epoch: undefined,
-          })
-        })
+        if (!read.moved) refuseTranscript(id, current, refusal)
         return false
       }
       const previous = failures.get().byId.get(id)
@@ -678,6 +672,21 @@ export function unloadLive(id: string): boolean {
   if (current?.kind !== "live" || !current.hydrated || fetching.has(id)) return false
   releaseTranscript(id, current)
   return true
+}
+
+/** Retire in-flight reads through the same door as a withdrawal, but keep the rail row and draft. */
+function refuseTranscript(id: string, current: LiveAcpConversation, reason: PeerRefusal): void {
+  receiveLive(id, { from: "said", unlisted: true }, () => {
+    const read = fetching.get(id)
+    if (read) read.reopened = false
+    rereads.delete(id)
+    restoredLive(id)
+    releaseTranscript(id, {
+      ...current, readRefusal: reason, copy: undefined, quietSince: undefined, quietWhy: undefined,
+      permission: null, control: undefined, requests: undefined, queued: [], nativeAgents: undefined,
+      ahead: undefined, session: { ...current.session, connection: "disconnected" }, revision: undefined, epoch: undefined,
+    })
+  })
 }
 
 function releaseTranscript(id: string, current: LiveAcpConversation): void {
@@ -804,6 +813,8 @@ export function drawUndrawn(): void {
 }
 
 function takeBatch(heard: HeardLiveBatch): void {
+  const listed = acpStore.get().conversations[heard.id]
+  if (listed?.kind === "live" && listed.readRefusal) return
   if (!isCompactBatch(heard)) applyBatch(heard, heard, false)
   else {
     const current = acpStore.get().conversations[heard.id]
@@ -1058,10 +1069,23 @@ export function unlistLive(ids: readonly string[]): void {
  * Conversations the account lists that this window hadn't (another device's in the cloud), or listed again as they
  * changed: in the rail, unopened. Never selected: one arriving while the person reads something else stays a row.
  */
-export function listLive(summaries: LiveSummary[], ownerBack = false): void {
+export function listLive(summaries: LiveListing[], ownerBack = false): void {
   admitLiveSummaries(summaries, ownerBack ? "reconnect" : "listing")
   const { activeKey, conversations } = acpStore.get()
-  if (activeKey && !conversations[activeKey]?.hydrated && summaries.some((summary) => summary.session.id === activeKey)) void hydrateLive(activeKey)
+  const active = activeKey && conversations[activeKey]
+  if (active && !active.hydrated && (ownerBack || active.kind !== "live" || !active.readRefusal) &&
+      summaries.some(summary => summary.session.id === activeKey && summary.readRefusal === undefined))
+    void hydrateLive(active.key)
+}
+
+function accessChanged(summary: LiveSummary, refusal: PeerRefusal | null): void {
+  const id = summary.session.id
+  const { activeKey, conversations } = acpStore.get()
+  const held = conversations[id]
+  if (held?.kind !== "live" || !held.elsewhere || held.elsewhere !== summary.elsewhere ||
+      held.threadId !== summary.threadId || held.sessionId !== summary.sessionId || held.harness !== summary.session.harness) return
+  if (refusal) refuseTranscript(id, held, refusal)
+  else if (held.readRefusal && activeKey === id) refreshOnOpen(id)
 }
 
 export function hydrateLiveSummaries(
@@ -1101,10 +1125,14 @@ export function hydrateLiveSummaries(
  * The host's summaries, each listed as a conversation this window holds: new ones unopened, ones it held updated, a
  * reconnect's read again. Boot and a reconnect select and open after; a listing selects nothing.
  */
-function admitLiveSummaries(summaries: LiveSummary[], mode: "boot" | "reconnect" | "listing"): void {
+function admitLiveSummaries(summaries: LiveListing[], mode: "boot" | "reconnect" | "listing"): void {
   // One change to the store for the whole list (`admitAcpConversations`), said while the door is open for each of them.
   receiveLiveList(summaries.map((summary) => summary.session.id), () => admitAcpConversations(() => {
     for (const summary of summaries) {
+      if (summary.readRefusal !== undefined) {
+        accessChanged(summary, summary.readRefusal)
+        continue
+      }
       const said: Received = { from: "said", revision: summary.revision, ...(summary.epoch && { epoch: summary.epoch }) }
       receiveLive(summary.session.id, said, () => admitSummary(summary, mode === "reconnect" || (mode === "listing" && !rosterOnly(summary))))
     }

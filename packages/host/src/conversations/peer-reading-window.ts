@@ -38,7 +38,7 @@ export interface PeerReadingOptions {
   read(key: PeerReadingKey, input: LiveHistoryRead, signal: AbortSignal): Promise<LiveHistoryChunk | Json | undefined>
   /** Consult the current account, trust, opt-outs, placement and (for Fins) parent proof on every read. */
   authorized(key: PeerReadingKey): boolean
-  refused?(key: PeerReadingKey): void
+  accessChanged?(key: PeerReadingKey, refusal: PeerRefusal | null): void
   /** Only a complete, current owner answer can replace the index's same-device Fin routes. */
   roster?(key: PeerReadingKey, locations: readonly PeerLocation[], stamp: Stamp): void
 }
@@ -174,8 +174,17 @@ export class PeerReadingWindow {
 
   /** A decoded newest page already obtained by a foreground read. Keep at most two pending references. */
   observe(row: PeerReadingRow, snapshot: PeerSnapshot, read?: number): void {
-    const job = this.#jobs.get(readingId(row))
-    if (!job || !job.row.online || job.row.rosterOnly !== row.rosterOnly || job.row.busy !== row.busy || readingRevision(row) !== readingRevision(job.row)) return
+    const id = readingId(row)
+    const job = this.#jobs.get(id)
+    if (!job) {
+      // An expired or over-budget Session can still be read live. A new foreground head
+      // proves access independently of whether we can keep the body.
+      if (read && row.online && !this.#closed && this.#account === row.account && this.#options.authorized(row) &&
+          this.#store.refusal(row) && peerSnapshot(row, snapshot)?.identity && this.#store.confirmed(id))
+        this.#options.accessChanged?.(row, null)
+      return
+    }
+    if (!job.row.online || job.row.rosterOnly !== row.rosterOnly || job.row.busy !== row.busy || readingRevision(row) !== readingRevision(job.row)) return
     if (read !== undefined && (!Number.isSafeInteger(read) || read <= job.since || read > this.#issued)) return
     if (read !== undefined && job.latest?.read !== undefined && read <= job.latest.read) return
     const pending = this.#foreground.get(job)
@@ -219,7 +228,7 @@ export class PeerReadingWindow {
    * grant for the same listing repopulate it on a later read or reconnect. */
   refused(key: PeerReadingKey, reason: PeerRefusal): void {
     if (this.#closed || key.account !== this.#account || !this.#options.authorized(key)) return
-    this.#store.refuse(key, reason)
+    if (this.#store.refuse(key, reason)) this.#options.accessChanged?.(key, reason)
     const job = this.#jobs.get(readingId(key))
     if (!job) return
     job.running?.abort()
@@ -454,8 +463,10 @@ export class PeerReadingWindow {
         job.failed = true
         const refusal = error instanceof Error && peerReadRefusal(error.message)
         if (refusal) {
-          this.refused(row, refusal)
-          this.#options.refused?.(row)
+          // A newer foreground answer may already be waiting for its scheduler turn.
+          // Validate it before accepting a late refusal from this older read.
+          if (this.#foreground.has(job)) this.#consume(job)
+          if (current()) this.refused(row, refusal)
         } else if (error instanceof RuntimeDisconnectedError) this.#paused.add(row.device)
         // A backlog can outlive the owner's view. Reacquire once, without restarting an operation.
         else if (earlier && !job.reopened && error instanceof Error && isHistoryExpired(error)) {
@@ -497,7 +508,7 @@ export class PeerReadingWindow {
       // equal answer cannot replace a withdrawal, even when it arrives last.
       if (job.latest && job.latest.epoch === epoch && job.latest.revision === revision &&
           (read === undefined || job.latest.read === undefined || read <= job.latest.read)) return
-      this.#store.confirmed(id)
+      if (this.#store.confirmed(id)) this.#options.accessChanged?.(row, null)
       job.latest = { epoch, revision, read }
       if (foreground) {
         job.recheck = false

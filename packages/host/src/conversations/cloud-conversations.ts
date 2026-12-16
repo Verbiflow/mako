@@ -580,6 +580,8 @@ export class CloudConversations {
   readonly #copyHistory = new CopyHistory()
   // A sibling's live traffic cannot supersede this Session's interrupted read.
   readonly #historyAnswers = new WeakMap<ReadingKey, number>()
+  /** Never broadcast passive access changes for rows no window has opened. */
+  readonly #openedHistory = new WeakSet<Entry>()
   /** Whether this Mac heard its account since it was last away; it was, until it reads the list at its start. */
   readonly #ownerCheck: OwnerCheck
   /** The account has the cloud, as the last read found: only then can it continue a Session of this Mac's. */
@@ -603,6 +605,11 @@ export class CloudConversations {
         return !this.#closed && !!owner && sameReading(owner, key)
       },
       roster: (key, locations, stamp) => this.finRoster(key, locations, stamp),
+      accessChanged: (id, readRefusal) => {
+        const entry = this.#entries.get(id)
+        if (entry?.summary && this.#openedHistory.has(entry))
+          options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [{ ...entry.summary, readRefusal }] }))
+      },
       released: id => {
         this.#copyHistory.released(id)
         const entry = this.#entries.get(id)
@@ -816,6 +823,7 @@ export class CloudConversations {
     const viewer = !hostClient().startsWith(GATEWAY_CLIENT)
     const row = viewer && peer && reading ? this.#reading?.current(id) : undefined
     const newest = row && snapshotRead(channel, args)
+    if (newest) this.#openedHistory.add(entry)
     const previous = row && this.#historyAnswers.get(row)
     if (writing && this.#reading?.recovering(id, hostClient()))
       throw new AdmissionRefusedError("Refresh this Thread before sending or changing messages.")
@@ -874,6 +882,8 @@ export class CloudConversations {
     } catch (error) {
       // A transport failure says nothing about sleep or delivery. Read a permitted local head
       // only for this window. A refusal or a changed placement must never reveal a prior copy.
+      if (row && this.#historyAnswers.get(row) !== previous && error instanceof Error && peerReadRefusal(error.message))
+        throw new RuntimeDisconnectedError(false, id)
       if (row && runtime && peer && this.#historyAnswers.get(row) === previous && this.#entries.get(id) === entry && this.#peers.get(runtime) === peer &&
           peer.path === path && peer.direct !== "removed" && this.#reading?.current(id) === row && this.#reading.authorized(row)) {
         const refusal = error instanceof Error && peerReadRefusal(error.message)

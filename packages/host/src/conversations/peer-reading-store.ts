@@ -236,12 +236,14 @@ export class PeerReadingStore {
   }
 
   /** A stale listing can outlive a refusal and still offer a queue even without a single page. */
-  refuse(key: PeerReadingKey, reason: PeerRefusal): void {
+  refuse(key: PeerReadingKey, reason: PeerRefusal): boolean {
+    if (this.refusal(key) === reason) return false
     const id = readingId(key)
     this.#write(() => {
       this.retire(id)
       this.#db.prepare("INSERT OR REPLACE INTO refusals VALUES (?,?,?,?)").run(id, digest(key.account), digest(key.device), reason)
     })
+    return true
   }
 
   refusal(key: PeerReadingKey): PeerRefusal | undefined {
@@ -249,8 +251,8 @@ export class PeerReadingStore {
     if (row) return row.reason === "sharing" ? "sharing" : "placement"
   }
 
-  confirmed(id: string): void {
-    this.#db.prepare("DELETE FROM refusals WHERE id=?").run(id)
+  confirmed(id: string): boolean {
+    return this.#db.prepare("DELETE FROM refusals WHERE id=?").run(id).changes !== 0
   }
 
   remove(id: string): void {
