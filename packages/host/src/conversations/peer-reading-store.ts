@@ -94,7 +94,7 @@ export class PeerReadingStore {
     const first = this.#db.prepare("SELECT id,activity FROM copies WHERE retired=0 ORDER BY activity LIMIT ?")
       .all(held.size + 1).find(({ id }) => !held.has(String(id)))
     if (!first) return
-    if (Number(first.activity) > cutoff) return Number(first.activity)
+    if (Number(first.activity) >= cutoff) return Number(first.activity)
     this.#db.prepare("DELETE FROM copies WHERE id=?").run(first.id)
     return 0
   }

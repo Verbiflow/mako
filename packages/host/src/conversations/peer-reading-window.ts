@@ -4,10 +4,15 @@ import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyCon
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { isHistoryExpired, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
 import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
-import { SYNC_WINDOW_MS as WEEK } from "./sync-window.js"
+import { SYNC_WINDOW_MS } from "./sync-window.js"
 import { PeerReadingStore, readingId, readingRevision } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
+
+// The owner includes the last millisecond of the week (syncTier).
+function expiresAt(activity: number): number {
+  return activity + SYNC_WINDOW_MS + 1
+}
 
 const ROWS = 8192
 const REFRESH_MS = 10_000
@@ -78,7 +83,7 @@ export class PeerReadingWindow {
     const id = readingId(row)
     const now = Date.now()
     const existing = this.#jobs.get(id)
-    if (row.activity <= now - WEEK && !this.#held.has(id)) {
+    if (expiresAt(row.activity) <= now && !this.#held.has(id)) {
       if (existing) this.#forget(existing)
       this.#prune = 0
       if (this.#activity.size < ROWS) this.#activity.set(id, row.activity)
@@ -91,7 +96,7 @@ export class PeerReadingWindow {
         readingRevision(existing.row) === readingRevision(row)) return
     const job = existing ?? { id, row }
     if ((!existing || existing.row.activity !== row.activity) && this.#activity.size < ROWS) this.#activity.set(id, row.activity)
-    this.#expiry = Math.min(this.#expiry, row.activity + WEEK)
+    this.#expiry = Math.min(this.#expiry, expiresAt(row.activity))
     job.reopened = false
     job.row = row
     job.earlier = undefined
@@ -201,7 +206,7 @@ export class PeerReadingWindow {
   }
 
   #allowed(job: Job): boolean {
-    return this.#jobs.get(job.id) === job && (job.row.activity > Date.now() - WEEK || this.#held.has(job.id)) &&
+    return this.#jobs.get(job.id) === job && (expiresAt(job.row.activity) > Date.now() || this.#held.has(job.id)) &&
       this.#options.authorized(job.row)
   }
 
@@ -217,7 +222,7 @@ export class PeerReadingWindow {
         hostWarn("peer-reading", "Disabled the local reading cache after a maintenance failure.")
         this.close()
       }
-    }, Math.max(0, Math.min(WEEK, at - Date.now())))
+    }, Math.max(0, Math.min(SYNC_WINDOW_MS + 1, at - Date.now())))
     this.#timer.unref()
   }
 
@@ -236,7 +241,7 @@ export class PeerReadingWindow {
     if (now >= this.#expiry) {
       this.#expiry = Infinity
       for (const job of this.#jobs.values()) {
-        const expires = job.row.activity + WEEK
+        const expires = expiresAt(job.row.activity)
         if (expires > now) this.#expiry = Math.min(this.#expiry, expires)
         else if (!this.#held.has(job.id)) this.#forget(job)
         else this.#heads.delete(job)
@@ -244,8 +249,8 @@ export class PeerReadingWindow {
       this.#prune = 0
     }
     if (now >= this.#prune && !this.#activity.size) {
-      const first = this.#store.prune(now - WEEK, this.#held)
-      this.#prune = first === undefined ? Infinity : first === 0 ? 0 : first + WEEK
+      const first = this.#store.prune(now - SYNC_WINDOW_MS, this.#held)
+      this.#prune = first === undefined ? Infinity : first === 0 ? 0 : expiresAt(first)
     }
     this.#schedule(Math.min(this.#expiry, this.#prune))
     const observed = this.#foreground.entries().next().value
@@ -282,7 +287,7 @@ export class PeerReadingWindow {
         }
         if (++examined > 32) return this.#schedule()
         queue.delete(job)
-        if (!this.#allowed(job) || job.row.activity <= now - WEEK) continue
+        if (!this.#allowed(job) || expiresAt(job.row.activity) <= now) continue
         const held = this.#store.head(job.id)
         if (!job.earlier && held?.complete && held.revision === readingRevision(job.row)) continue
         if (!this.#store.room(!!job.earlier)) continue

@@ -165,7 +165,10 @@ test("12 unopened device conversations including a Fin page back through CopyHis
     offline.update(row)
   }
   await advance()
-  assert.equal(calls.length, 36, "no unchanged copies requested again after restart")
+  offline.reconnect()
+  offline.reconnect(parent.device)
+  await advance(30_000)
+  assert.equal(calls.length, 36, "no unchanged copies requested again after restart or reconnect")
 })
 
 test("a burst coalesces, a slow owner cannot stall another, and disconnect waits for a new link", async (t) => {
@@ -214,6 +217,8 @@ test("the rolling cutoff ignores reads, protects the active view, then prunes on
   await advance(1998)
   const held = await capture(cache, row)
   assert.ok(held)
+  await advance(1)
+  assert.ok(await held.source.page(undefined, 80))
   await advance(1)
   assert.ok(await held.source.page(undefined, 80))
   cache.release(row)
@@ -422,4 +427,30 @@ test("a fresh listing extends the same copy, but revocation wins against a late 
   cache.update({ ...second, online: false })
   assert.equal(await capture(cache, second), null)
   assert.equal(reads, 2)
+})
+
+test("activity remains eligible at 168 hours across restart and expires on disk one millisecond later", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = { ...listed(), activity: Date.now() - 7 * 86_400_000 + 2 }
+  const options = { authorized: () => true, read: async () => assert.fail("no network needed") }
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.observe(row, new LiveHistoryReader().capture(snapshot(row)))
+  await advance()
+  assert.ok(await capture(cache, row), "168 h minus 1 ms")
+  cache.release(row)
+  await advance()
+  cache.close()
+  const restart = open(t, path, options)
+  restart.update({ ...row, online: false })
+  assert.ok(await capture(restart, row), "exactly 168 h")
+  restart.release(row)
+  await advance(0)
+  const disk = new PeerReadingStore(path)
+  assert.ok(disk.head(readingId(row)), "disk remains readable at exactly 168 h")
+  await advance()
+  assert.equal(await capture(restart, row), null, "168 h plus 1 ms")
+  assert.equal(disk.head(readingId(row)), undefined)
+  disk.close()
 })
