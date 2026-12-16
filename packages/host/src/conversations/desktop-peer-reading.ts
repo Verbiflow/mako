@@ -1,3 +1,5 @@
+import { retainedTarget } from "@mako/protocol/retained-history"
+import { retainedCapture } from "./retained-pages.js"
 import type { ClientSession } from "@mako/protocol"
 import { LISTED_FINS, LISTED_PER_OWNER, type ListedSession } from "@mako/protocol/thread-listing"
 import type { CloudAccount } from "../usage/index.js"
@@ -196,7 +198,7 @@ export class DesktopPeerReading {
       const revision = JSON.stringify([row.activityAt, row.changedAt, row.state, row.fins,
         row.fins?.length === LISTED_FINS ? row.listedAt : undefined])
       owners.add(row.conversation)
-      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision,
+      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision, retained: retainedTarget(row),
         ...busy && { busy }, ...rosterOnly && { rosterOnly } })
     }
     for (const row of this.#rows.values()) {
@@ -209,7 +211,7 @@ export class DesktopPeerReading {
     const old = this.#rows.get(input.conversation)
     if (old && sameReading(old, input)) {
       if (old.revision === input.revision && old.activity === input.activity && old.online === input.online &&
-          old.busy === input.busy && old.rosterOnly === input.rosterOnly) return
+          old.busy === input.busy && old.rosterOnly === input.rosterOnly && old.retained?.listedAt === input.retained?.listedAt) return
       if (input.rosterOnly && !old.rosterOnly) this.#release(input.conversation)
       this.#publish({ ...input, live: old.live })
     } else {
@@ -320,8 +322,12 @@ export class DesktopPeerReading {
   }
 
   async capture(row: PeerReadingRow, conversation: CopyConversation, client: string, recovering = false) {
-    const copy = await this.#window.capture(row, conversation)
-    if (copy && this.current(row.conversation) === row && this.authorized(row)) {
+    // Only fresh owner evidence can clear a refusal. A saved page may predate it.
+    const current = () => this.current(row.conversation) === row && this.authorized(row) && !this.#window.refusal(row)
+    if (!current()) return null
+    const local = await this.#window.capture(row, conversation)
+    const copy = await retainedCapture(this.#options.account(), row, conversation, local, current)
+    if (copy && current()) {
       this.#remember(row.conversation, client, recovering ? "recovering" : "offline")
       if (recovering && copy.snapshot.copy) copy.snapshot.copy.recovering = true
       return copy

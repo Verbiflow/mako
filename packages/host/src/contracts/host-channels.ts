@@ -518,6 +518,7 @@ export const HOST_CHANNELS = [
   "mako:quit-client",
   "mako:read-file",
   "mako:read-live-file",
+  "mako:reading-settings",
   "mako:recipe-approve",
   "mako:reconnect-host",
   "mako:relaunch",

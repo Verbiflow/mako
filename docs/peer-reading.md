@@ -237,3 +237,33 @@ wire size counts against the same background rate. A busy owner, missed delivery
 expired copy can still require an explicit online open. Larger retained binaries use the existing
 signed media route on demand. No signed URL is saved in the reading database. Older owners can
 answer ordinary file reads without an output identity. Those reads cannot seed an offline copy.
+
+## When the two desktops never overlap
+
+In Settings → Devices & sync, **Read while this computer sleeps** is off by default.
+Turn it on separately on each publishing desktop. It works without a compute plan.
+The account service can read the message text and encrypts it at rest. It saves up to
+four contiguous pages of 80 entries each, at most 96 KiB per settled, individually
+listed Session. Only masked user and assistant text travels. A placeholder preserves
+the position of a tool call, attachment or other entry. A Session available only
+through a parent, one in transit or an external terminal session still needs its owner.
+
+Check the saved count before putting the owner to sleep. Only acknowledged copies count.
+The desktop reconciles a lost reply against the service's receipts. A cutoff at exactly
+168 hours since the Session's activity still permits a read. One millisecond later it
+doesn't. Reading a copy never renews it. The account holds up to 128 Sessions and 8 MiB
+of encrypted bodies. A full account keeps its existing copies until they expire or the
+owner deletes them. Turning the setting off deletes this desktop's retained copies.
+
+Opening a quiet owner's Session can request a saved tail from a trusted desktop on
+the same account. Each answer belongs to one current listing and placement generation.
+The window reads a single version, marks a truncated tail partial and keeps it only
+in the open view. A retained answer grants no action, file access or Fin route. The
+existing direct reading cache has its own lifecycle. Without an upload, a current
+grant or a compatible service, the window can still show that earlier local copy
+or the waiting queue. A sleeping computer cannot supply an unseen edit.
+
+The optional HTTP resource at `/v1/sessions/retained` uses the schemas in
+`@mako/protocol/retained-history`. Older desktops send no requests to it and a
+404 leaves the existing path intact. No existing link frame or daemon wire changed.
+Run `npx tsx scripts/test-retained-history.ts` for disjoint desktop schedules.

@@ -158,6 +158,7 @@ export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrder
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
+export { ReadingPublisher, declareReadingSettings } from "./retained-history.js"
 export { declareSessionReview } from "./session-review.js"
 export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"

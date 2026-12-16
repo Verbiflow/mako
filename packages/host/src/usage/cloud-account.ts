@@ -1,3 +1,4 @@
+import { RETAINED_HISTORY_PATH, RetainedAnswerSchema, type RetainedRequest } from "@mako/protocol/retained-history"
 import { DESKTOP_GIT_READ, DesktopGitReadSchema } from "@mako/protocol/desktop-git"
 import { desktopGitRead, type DesktopGitInput, type DesktopGitSigner } from "./desktop-git.js"
 import { SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
@@ -816,6 +817,11 @@ export class CloudAccounts {
    */
   async sessionListings(): Promise<SessionListings> {
     return SessionListingsSchema.parse(await (await this.#call("sessions.list", "GET", "/v1/sessions")).json())
+  }
+
+  async retainedHistory(request: RetainedRequest) {
+    const response = await this.#call("sessions.retained", "POST", RETAINED_HISTORY_PATH, request, false, [404])
+    return response.status === 404 ? undefined : RetainedAnswerSchema.parse(await response.json())
   }
 
   async historyHeads(check: HistoryHeads): Promise<HistoryReceipt | undefined> {
@@ -2766,7 +2772,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
+    const checkReply = route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
     const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()

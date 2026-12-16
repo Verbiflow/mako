@@ -73,7 +73,7 @@ export function callerWords(caller: Caller, channel: string): string {
 /**
  * Session context and decisions about the account that owns local work stay on this computer's desk.
  */
-export const LOCAL_ONLY: ReadonlySet<string> = new Set(["mako:project-here", "mako:model-trace", "mako:review-sessions", "mako:confirm-sessions"])
+export const LOCAL_ONLY: ReadonlySet<string> = new Set(["mako:project-here", "mako:model-trace", "mako:review-sessions", "mako:confirm-sessions", "mako:reading-settings"])
 
 /** Why `caller` may not make this call, or undefined to let it run. */
 export function callerRefusal(channel: string, caller: Caller, client: string): string | undefined {

@@ -1,3 +1,4 @@
+import type { RetainedTarget } from "@mako/protocol/retained-history"
 import type { Json } from "@mako/protocol"
 import { z } from "zod"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
@@ -27,6 +28,7 @@ export interface PeerReadingRow extends PeerReadingKey {
   activity: number
   revision: string
   online: boolean
+  retained?: RetainedTarget
   /** The owner still reports work or a wait. The original activity time stands. */
   busy?: true
   /** Only the parent's roster is needed to locate its recent Fins. */

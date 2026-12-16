@@ -16,7 +16,7 @@ export interface PeerHistoryAccess {
 
 /** The compact list may omit an opted-out child alongside eligible overflow Fins. Check the
  * journal itself on its owner, even for details and subsequent parts of an already open view. */
-function grant(id: string, access: PeerHistoryAccess | undefined) {
+export function peerGrant(id: string, access: PeerHistoryAccess | undefined) {
   if (access) {
     const { store, published, enrollment, hidden } = access
     const placed = store.journalPlacement(id)
@@ -39,10 +39,10 @@ export function peerLocation(
 ) {
   if (!location || !access || !hostClient().startsWith("gateway:desktop:")) return location
   const current = access()
-  const parent = grant(id, current)
+  const parent = peerGrant(id, current)
   const child = location.agent.child
   if (!parent || parent.thread !== location.parent.thread || parent.session !== location.parent.session || !child?.conversation) return null
-  const target = grant(child.conversation, current)
+  const target = peerGrant(child.conversation, current)
   if (!target || target.thread !== child.thread || target.session !== child.session || target.harness !== location.agent.provider ||
       child.nativeId && target.nativeId !== child.nativeId) return null
   return location
@@ -50,10 +50,10 @@ export function peerLocation(
 
 export async function readPeerHistory<T>(access: (() => PeerHistoryAccess | undefined) | undefined, id: string, read: () => Promise<T>): Promise<T> {
   if (!access || !hostClient().startsWith("gateway:desktop:")) return read()
-  const before = grant(id, access())
+  const before = peerGrant(id, access())
   if (!before) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
   const answer = await read()
-  const after = grant(id, access())
+  const after = peerGrant(id, access())
   if (!after) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new AdmissionRefusedError("This conversation moved. Open it again from its Thread.")
   return answer

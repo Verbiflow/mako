@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 41
     },
-    "sha256": "c6cdf2a833d5dea25f40305217e14af71fffcb7f2b13635387cfcbb29bf18c72",
+    "sha256": "d80dbec74321cf63dcd39212acf453bca48481189ab4babccf767fd239098490",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -724,6 +724,14 @@
       "records:RecordSessionSchema": "751b386c2eb995f3",
       "records:RecordUnitSchema": "b301f10e7b15e6fa",
       "records:RecordVersionSchema": "f0dc2fec537b7d62",
+      "retained-history:RETAINED_BYTES": "76ee97339bf07f24",
+      "retained-history:RETAINED_HISTORY_PATH": "6958ed7d74114b0e",
+      "retained-history:RETAINED_MS": "e4ee343ddea0000d",
+      "retained-history:RETAINED_PAGES": "4b227777d4dd1fc6",
+      "retained-history:RETAINED_SESSIONS": "2747b7c718564ba5",
+      "retained-history:RetainedAnswerSchema": "aa5fe9f686b8f7fd",
+      "retained-history:RetainedBodySchema": "ba5671695e59f569",
+      "retained-history:RetainedRequestSchema": "620f22530e448b2e",
       "run-artifacts:ARTIFACT_ACCOUNT_MAX_BYTES": "bf928bb8fcbdb73b",
       "run-artifacts:ARTIFACT_DIFF_MAX_BYTES": "50b4b069390c1d79",
       "run-artifacts:ARTIFACT_FILE_MAX_BYTES": "6c1ca4002509bc24",
