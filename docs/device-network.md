@@ -565,9 +565,14 @@ on the list nor an unanswered claim permits another claim or another turn. A ref
 journal result clears the intake immediately.
 
 The local intake holds at most 128 reservations and 8 MiB of input. At capacity new messages stay
-with the account. On the next account read after seven days, an unresolved reservation loses its
-words and identities. Only the request ID hash remains to block a late replay. The intake stays on
-the receiving desktop and never travels with the Session.
+with the account. Released slots wake only messages held back before a claim. The owner checks
+the current listing and placement again without polling the account.
+
+After seven days, or at the next intake access if the desktop was off, unresolved reservations
+release their slots and lose their words and identities. A fixed Bloom filter keeps six bits per
+expired ID in a shared pool of 8,388,608 bits. Its bits never clear. A collision can leave a fresh
+message waiting at the account, but an expired claim cannot run again. The intake stays on the
+receiving desktop and never travels with the Session.
 
 Sending to a Thread on another device and moving it are separate actions. The owner can accept a message or
 steer while a move is blocked. An offline copy hides the picker. When the account reports that a quiet

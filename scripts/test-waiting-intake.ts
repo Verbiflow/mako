@@ -4,9 +4,10 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
-import { WaitingIntake } from "@mako/host/conversations/waiting-intake"
+import { IntakeFull, WaitingIntake } from "@mako/host/conversations/waiting-intake"
 
 if (process.argv[2] === "claim-child") {
   const root = process.argv[3]
@@ -59,4 +60,57 @@ test("a waiting claim survives process exit without crossing accounts or clearin
   assert.deepEqual(intake.pending(source), [])
   assert.ok(!readFileSync(file).includes(large.text))
   assert.throws(() => intake.begin(source, thread, 1, first.message), "expiration cannot authorize another claim")
+})
+
+test("expired claims free every slot across accounts without reviving their IDs", t => {
+  const folder = mkdtempSync(join(tmpdir(), "intake-"))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const file = join(folder, "owner.sqlite")
+  const intake = new WaitingIntake(file)
+  const source = { account: randomUUID(), device: randomUUID() }
+  const other = { ...source, account: randomUUID() }
+  const thread = randomUUID()
+  const message = { session: randomUUID(), conversation: randomUUID(), from: randomUUID(), at: new Date().toISOString(), text: "Retire this input" }
+  const held = Array.from({ length: 128 }, (_, i) => intake.begin(i % 2 ? source : other, thread, 1, { ...message, id: randomUUID() }))
+  const fresh = { ...message, id: randomUUID(), text: "New work" }
+  assert.throws(() => intake.begin(source, thread, 1, fresh), IntakeFull)
+  // Some IDs were already scrubbed by the first intake format. These must leave the live budget too.
+  const db = new DatabaseSync(file)
+  db.exec("UPDATE intake SET saved = 0, owner = '', value = '' WHERE rowid % 2 = 0")
+  db.close()
+  t.mock.method(Date, "now", () => Date.parse(message.at) + 8 * 24 * 60 * 60 * 1000)
+  const current = intake.begin(source, thread, 1, fresh)
+  assert.ok(!readFileSync(file).includes(message.text))
+  intake.dispose()
+  const reopened = new WaitingIntake(file)
+  t.after(() => reopened.dispose())
+  for (const old of held) assert.throws(() => reopened.begin(source, thread, 1, { ...fresh, id: old.message.id }), /already has a reservation/)
+  for (let i = 1; i < 128; i++) reopened.begin(source, thread, 1, { ...fresh, id: randomUUID() })
+  assert.equal(reopened.pending(source).length, 128)
+  assert.deepEqual(reopened.pending(other), [])
+  reopened.settle(source, current)
+  assert.equal(reopened.pending(source).length, 127)
+})
+
+test("one deadline erases unresolved words on an idle desktop and keeps retired IDs fenced", t => {
+  const folder = mkdtempSync(join(tmpdir(), "intake-"))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const file = join(folder, "owner.sqlite")
+  const expired: number[] = []
+  const intake = new WaitingIntake(file, count => expired.push(count))
+  t.after(() => intake.dispose())
+  const source = { account: randomUUID(), device: randomUUID() }
+  const thread = randomUUID()
+  const message = { session: randomUUID(), conversation: randomUUID(), id: randomUUID(), from: randomUUID(), at: new Date().toISOString(), text: "Unresolved words" }
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
+  intake.begin(source, thread, 1, message)
+  intake.begin(source, thread, 1, { ...message, id: randomUUID() })
+  const week = 7 * 24 * 60 * 60 * 1000
+  t.mock.timers.tick(week - 1)
+  assert.ok(readFileSync(file).includes(message.text))
+  t.mock.timers.tick(1)
+  assert.ok(!readFileSync(file).includes(message.text))
+  t.mock.timers.tick(week)
+  assert.deepEqual(expired, [2])
+  assert.throws(() => intake.begin(source, thread, 1, message), /already has a reservation/)
 })
