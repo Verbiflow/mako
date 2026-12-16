@@ -25,6 +25,23 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
+On the desktop, opening a listed Thread uses its conversation ID. The project’s **+** opens a choice at the
+button. A new Thread on the original device starts in the project the account lists there, even if it has no Git
+remote. The desktop checks the account, device, Thread, Session, generation and project again at send. An offline
+device leaves the local folder choice available. Only **Choose a local folder** opens the system picker.
+A definite refusal keeps the first message editable for that account, device and project. If the reply was
+lost, the desktop checks the original receipt, including after restart, before offering another send.
+
+**Start here** asks that device for the relative paths and GitHub origins of the published project’s repositories.
+The person reviews them before **Open here** can use a matching checkout or clone the pushed version. The desk
+checks the project again before placement and checks every local origin before opening a blank composer. This
+keeps local edits and leaves work in progress on the original device. Use Move to bring an existing Thread and
+its worktree. Opening a row or listing projects never asks Git to prepare a checkout.
+
+The desk-only `mako:project-here` and peer read `mako:project-source` use the existing host-call envelope.
+An older owner can still take the ordinary start. An unsupported preview leaves the folder choice available.
+The optional listed source stays on the requesting desktop and is removed from the ordinary start sent over the link.
+
 Opening the rail menu for a Thread on another device reads its controls from the owner. The account
 list keeps supplying status and attention for an unopened Session. Opening the conversation starts
 its live stream. Switching away releases the focus lease used for Fin results while the stream keeps

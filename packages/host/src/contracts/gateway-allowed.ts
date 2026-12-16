@@ -137,6 +137,8 @@ const ALLOWED: readonly string[] = [
   // this device's checkout of the project's remote, found or cloned, whose folder the `mako:live-start` that follows
   // names.
   "mako:place-checkout",
+  // Only the published project of a Session still owned here. The local checkout action stays off the gateway.
+  "mako:project-source",
   // What another device's composer offers for a Thread it starts here: this device's harnesses, models and accounts.
   "mako:place-harnesses",
   // Another of the person's devices' place picker updating this one (its Update <device>): this device looks for its

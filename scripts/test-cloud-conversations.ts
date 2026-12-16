@@ -618,7 +618,14 @@ test("a new Thread started here on another device starts in that device's checko
     watch: (conversations) => watched.push([...conversations]),
   })
   after(() => runtime.close())
-  machine.account.sessionListings = async () => ({ sessions: [], seq: 1 })
+  const listed: ListedSession = {
+    thread: randomUUID(), conversation: randomUUID(), session: randomUUID(), harness: "codex", state: "idle",
+    createdAt: "2026-12-01T00:00:00Z", activityAt: "2026-12-01T00:00:00Z", listedAt: "2026-12-01T00:00:00Z",
+    generation: 2, runsOn: { kind: "device", deviceId: box }, folder: "/home/ana/worktrees/first",
+    project: { folder: "/home/ana/notes" }, worktree: { branch: "first" },
+  }
+  machine.account.cloudBlocked = async () => "no-cloud"
+  machine.account.sessionListings = async () => ({ sessions: [listed], seq: 1 })
   machine.account.devices = async () => ({ devices: [{ id: box, name: "build-box", kind: "runtime" }], current: (await machine.account.deviceId())! })
   machine.account.onThreadListings = () => () => {}
   const remotes = new Map<string, string>([["/Users/ana/app", "git@github.com:ana/app.git"]])
@@ -655,7 +662,23 @@ test("a new Thread started here on another device starts in that device's checko
   // A folder with no remote can't start elsewhere: said before the device is asked anything.
   calls.length = 0
   await assert.rejects(start(randomUUID(), "/Users/ana/notes"), /^Error: This project has no remote build-box can clone\.$/)
-  assert.deepEqual(calls, [])
+  assert.equal(calls.length, 0)
+
+  // A remote-only project starts directly on its owner, with no local folder, clone or compute plan.
+  const source = router.summaries().find(each => each.session.id === listed.conversation)?.rail?.source
+  assert.ok(source)
+  const there = (folder: string, changes: Partial<typeof source> = {}) => router.route("mako:live-start", [
+    "codex", folder, { conversationId: randomUUID(), device: box, listedProject: { ...source, ...changes } },
+  ])
+  const root = listed.project!.folder
+  await assert.rejects(there(listed.folder!), /project or its device changed/)
+  for (const changed of [{ generation: 1 }, { session: randomUUID() }, { thread: randomUUID() }, { device: randomUUID() }, { account: "previous" }])
+    await assert.rejects(there(root, changed), /project or its device changed/)
+  assert.equal(calls.length, 0)
+  assert.ok((await there(root)).handled)
+  assert.deepEqual(calls.map(call => call.channel), ["mako:live-start"])
+  assert.equal(calls[0]!.args[1], root)
+  assert.equal("listedProject" in SentStartSchema.parse(calls[0]!.args)[2], false)
 })
 
 for (const matches of [true, false])

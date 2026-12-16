@@ -215,7 +215,7 @@ export function DeviceHarnessLine() {
   return device ? <DeviceHarnessLineOn device={device} /> : null
 }
 
-function DeviceHarnessLineOn({ device }: { device: string }) {
+export function DeviceHarnessLineOn({ device, projectOnly }: { device: string; projectOnly?: boolean }) {
   const harness = useThreads((state) => state.composerHarness)
   const catalog = useDeviceHarnesses((state) => state.byDevice[device])
   const installing = useDeviceHarnesses((state) => state.installing[chosenKey(device, harness)] === true)
@@ -225,7 +225,7 @@ function DeviceHarnessLineOn({ device }: { device: string }) {
   useEffect(() => void readDeviceHarnesses(device), [device])
   const chosen = useDeviceHarnesses((state) => state.chosen[chosenKey(device, harness)])
   const block = catalog && placeHarnessBlock(catalog, harness, order, harnessLabel, name, chosen)
-  if (!block) return null
+  if (!block || (projectOnly && block.kind === "here")) return null
   const words = placeHarnessWords(block, harnessLabel, name)
   const why = catalog.harnesses.find((each) => each.harness === harness)?.why
   return (

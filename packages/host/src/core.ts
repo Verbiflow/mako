@@ -4281,6 +4281,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   void late.runArtifacts.restore().catch((error: Error) => hostWarn("artifacts", "the turns left to copy weren't read back", { error: errorMessage({ error }) }))
   declareConversationMethods(methods, {
     toolRefusals,
+    ...deviceInventory && cloudConversations && {
+      syncedProject: {
+        git,
+        destination: request => cloudConversations.projectDevice(request),
+        read: request => devicesLink.call({ kind: "device", device: request.source.device, name: request.source.device }, "mako:project-source", deviceCallArgs([request])),
+        current: async ({ source, folder }) => await late.cloud?.deviceId() === source.device && late.cloud?.accountId?.() === source.account && sessions.listed()?.some(row =>
+          row.project?.folder === folder &&
+          row.session === source.session && row.thread === source.thread && row.conversation === source.conversation && row.generation === source.generation && !row.move && row.state !== "moving") === true,
+      },
+    },
     ...deviceInventory && {
       peerHistory: () => {
         const store = threads.store
