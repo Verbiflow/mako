@@ -4490,6 +4490,12 @@ const inputs = {
                 account: z.string(),
                 sender: z.string(),
                 receiver: z.string(),
+                history: z.array(
+                  z.object({
+                    commits: z.array(z.string()),
+                    published: z.string().optional(),
+                  })
+                ),
                 project: z.string(),
                 source: z.union([
                   z.object({ kind: z.literal("device"), device: z.string() }),
@@ -4505,6 +4511,7 @@ const inputs = {
                     conversationId: z.string(),
                   })
                 ),
+                desktopRead: z.literal(true).optional(),
               })
               .optional(),
             proof: z

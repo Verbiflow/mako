@@ -3,12 +3,49 @@ import { join } from "node:path"
 import { copyFile, mkdir, rm, statfs, stat, readdir } from "node:fs/promises"
 import { z } from "zod"
 import { MOVE_LIMIT_MESSAGE, MOVE_TEMP_BYTES, MOVE_RECORD_BASE, moveFolder, type RecordsLink } from "@mako/sessions/record-sync"
+import type { Git } from "@mako/git"
+import type { DesktopGitAccess } from "./placed-checkouts.js"
 import type { JsonValue } from "../contracts/json.js"
 import { ExecutionOwnerSchema } from "../contracts/thread-execution.js"
 import { SessionIdSchema } from "../contracts/thread-identity.js"
 
+const Commit = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+export const MoveBases = z.lazy(() => z.array(Commit.nullable()).min(1).max(32))
+const History = z.lazy(() => z.object({
+  commits: z.array(Commit).min(1).max(64),
+  published: Commit.optional(),
+}).strict())
+type History = z.infer<typeof History>
+
+/** Offer only ancestors of this checkout. Never ask the peer to enumerate its refs. */
+export async function moveHistory(git: Git, cwd: string): Promise<History> {
+  const commits = (await git.output(cwd, ["rev-list", "--first-parent", "--max-count=64", "HEAD"])).trim().split("\n")
+  const ahead = await git.output(cwd, ["rev-list", "--first-parent", "--max-count=64", "--count", "HEAD", "--not", "--remotes=origin"])
+  return History.parse({ commits, published: commits[Number(ahead)] })
+}
+
+/** A move can exclude only commits its receiver actually holds. Fetching a published base must
+ * change neither the destination's branch nor its remote tracking refs. */
+export async function moveBase(git: Git, folder: string, remote: string, history: History, access?: DesktopGitAccess) {
+  const held = async () => {
+    const result = await git.run({ cwd: folder, args: ["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+      input: history.commits.join("\n") + "\n", env: { GIT_NO_LAZY_FETCH: "1" }, timeoutMs: 20_000 })
+    const lines = result.stdout.toString("utf8").split("\n")
+    return history.commits.find((id, i) => lines[i] === id + " commit")
+  }
+  const local = await held()
+  const commit = history.published
+  if (!commit || !history.commits.includes(commit) || local && history.commits.indexOf(local) <= history.commits.indexOf(commit)) return local ?? null
+  const fetched = await git.run({ cwd: folder, args: ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "--", "origin", commit],
+    env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: 20_000 }).then(() => true, () => false)
+  if (!fetched) await access?.read({ operation: "fetch", folder, remote, commit })
+  return await held() ?? null
+}
+
 export const TransferScope = z.lazy(() => z.object({
   account: z.string().regex(/^[0-9a-f]{64}$/), sender: z.uuid(), receiver: z.uuid(),
+  history: z.array(History).min(1).max(32),
+  desktopRead: z.literal(true).optional(),
   project: z.string().regex(/^[0-9a-f]{64}$/),
   source: ExecutionOwnerSchema,
   generations: z.array(z.object({ id: SessionIdSchema, generation: z.number().int().nonnegative() }).strict()).min(1).max(256),

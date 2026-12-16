@@ -712,12 +712,12 @@ export async function checkoutWork(git: Git, checkout: string): Promise<{ change
  * file whose text looks like a secret (`scan`), all named in `left`. A cloud checkpoint and a cloud start that brings a
  * folder's changes both take a checkout this way.
  */
-export async function captureLeaving(git: Git, checkout: string, scratch: string, work: Awaited<ReturnType<typeof checkoutWork>>, scan: SecretScan, maxBytes: number, previous?: CapturedBefore): Promise<Awaited<ReturnType<typeof captureMoveCheckpoint>> & { left: MoveLeft[] }> {
+export async function captureLeaving(git: Git, checkout: string, scratch: string, work: Awaited<ReturnType<typeof checkoutWork>>, scan: SecretScan, maxBytes: number, previous?: CapturedBefore, base?: string | null): Promise<Awaited<ReturnType<typeof captureMoveCheckpoint>> & { left: MoveLeft[] }> {
   const screen: NonNullable<CaptureScreen["screen"]> = async (blobs, read) => {
     const secrets = await scan.secrets(blobs.map((each) => each.blob), read)
     return blobs.filter((each) => namedLikeSecret(each.path) || secrets.has(each.blob)).map((each) => each.path)
   }
-  const captured = await captureMoveCheckpoint(git, checkout, scratch, maxBytes, undefined, previous, [], work.left.map((each) => each.relative), { skip: work.skip, screen })
+  const captured = await captureMoveCheckpoint(git, checkout, scratch, maxBytes, undefined, previous, [], work.left.map((each) => each.relative), { skip: work.skip, screen, base })
   const left: MoveLeft[] = [...work.left.map(({ path, why }) => ({ path, why })), ...captured.screened.map((path) => ({ path: join(checkout, path), why: "secret" as const }))]
   return { ...captured, left }
 }
@@ -727,8 +727,10 @@ export async function captureLeaving(git: Git, checkout: string, scratch: string
  * one (`scan`, once per blob), relative to the checkout; undefined when none does. One Git call lists them, a second reads
  * the blobs never checked.
  */
-export async function unpushedSecret(git: Git, checkout: string, scan: SecretScan): Promise<string | undefined> {
-  const listed = await git.run({ cwd: checkout, args: ["log", "-z", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "--format=", "HEAD", "--not", "--remotes"], timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024, codes: [0, 128], read: true, idle: true, background: true })
+export async function unpushedSecret(git: Git, checkout: string, scan: SecretScan, peer?: { head: string; base: string | null }): Promise<string | undefined> {
+  if (peer && peer.head === peer.base) return
+  const range = peer ? ["-m", peer.head, ...peer.base ? ["^" + peer.base] : []] : ["HEAD", "--not", "--remotes"]
+  const listed = await git.run({ cwd: checkout, args: ["log", "-z", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "--format=", ...range], timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024, codes: [0, 128], read: true, idle: true, background: true })
   if (listed.truncated || listed.code !== 0) throw new Error("Git could not check the unpushed commits")
   const fields = listed.stdout.toString("utf8").split("\0").filter(Boolean)
   const added: ScreenedBlob[] = []

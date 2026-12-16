@@ -83,7 +83,7 @@ export { ApiRunStarts, boundTreeOf, declareApiRunMethods, turnKey } from "./api-
 export { RunLogs, RunLogStore, RUN_LOG_IDLE_MS, type RunLogPorts } from "./run-logs.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
-import { PlacedCheckouts } from "./placed-checkouts.js"
+import { PlacedCheckouts, type DesktopGitAccount } from "./placed-checkouts.js"
 import { cloneableRemote, PlaceCheckoutInputSchema, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 import { PlaceReachInputSchema, type DeviceMoveCheck, type PlaceReach, type PlaceReachInput } from "../contracts/device-move-check.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
@@ -386,6 +386,7 @@ export interface ConversationsDeps {
   machineNotices?(): NoticeLink | null
   treeConsent?: Parameters<typeof deviceTree>[1]
   /** What signs this device's calls on its Fins elsewhere, under the grant that device gave (`placeLink`). */
+  desktopGit?(): DesktopGitAccount | undefined
   deviceSigner?: DeviceCallSigner
   /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
   relayedTrust?: AgentsDeps["relayedTrust"]
@@ -675,6 +676,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
   const checkouts = new PlacedCheckouts({
+    desktop: deps.desktopGit,
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
     known: () => [...(threads.store?.worktrees().map((worktree) => worktree.repoRoot) ?? []), ...live.summaries().flatMap((summary) => summary.session.cwd ?? [])],

@@ -1,7 +1,7 @@
 import type { ThreadStore } from "../threads/index.js"
 import { callDigest, type CarriedAuth } from "@mako/protocol/device-trust"
 import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
-import { moveAccount, moveProject, temporaryMove, TransferScope } from "./move-bytes.js"
+import { MoveBases, moveHistory, moveAccount, moveProject, temporaryMove, TransferScope } from "./move-bytes.js"
 import { isDeepStrictEqual } from "node:util"
 import { cloudFinThread, CloudFinMoveSchema, CloudFinStartSchema, finMoveDigest, finMoveOp, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { selectionOf } from "../contracts/accounts.js"
@@ -121,7 +121,7 @@ const DeviceHandOverStateSchema = z.lazy(() => z.object({ phase: z.string() }).l
 
 /** `owner`: a device's answer, the owner its Thread store is, which the release names as its target. */
 const CarriedFinSchema = z.json()
-const ReadyAnswerSchema = z.lazy(() => z.object({ folder: z.string(), carry: z.boolean().optional(), tree: z.boolean().optional(), following: z.boolean().optional(), nativeGroup: z.record(z.string(), z.string()).optional(), promptActor: z.boolean().optional(), promptHold: z.boolean().optional(), account: z.boolean().optional(), missingSignIns: z.array(z.string()).optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose())
+const ReadyAnswerSchema = z.lazy(() => z.object({ bases: MoveBases.optional(), folder: z.string(), carry: z.boolean().optional(), tree: z.boolean().optional(), following: z.boolean().optional(), nativeGroup: z.record(z.string(), z.string()).optional(), promptActor: z.boolean().optional(), promptHold: z.boolean().optional(), account: z.boolean().optional(), missingSignIns: z.array(z.string()).optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose())
 
 /**
  * How long a move waits on the file system's history before Git reads the checkout instead, as a turn's checkpoint
@@ -277,6 +277,8 @@ export const MovePlanSchema = z.lazy(() => z.object({
    * Thread store is (the release's target, which its claim answers for) and the Thread's folder there.
    */
   transfer: TransferScope.optional(),
+  bases: MoveBases.optional(),
+  desktopRead: z.literal(true).optional(),
   to: z.object({ device: z.uuid(), name: z.string().optional(), owner: ExecutionOwnerSchema.optional(), folder: z.string().optional() }).optional(),
   /** Whether the machine takes a carry, as its `mako:move-ready` answered: one before carries is sent the checkout alone. */
   takesCarry: z.boolean().optional(),
@@ -725,11 +727,11 @@ export class CloudMoves {
    * running turns are paused and go along, continuing in the cloud (`ThreadHandOff`); without it, a Thread at work
    * stays here.
    */
-  move(conversationId: string, move: string, handOff?: ThreadHandOff, options: { answer?: Milestone; to?: ThreadMoveTarget } = {}): Promise<ThreadMoveOutcome> {
+  move(conversationId: string, move: string, handOff?: ThreadHandOff, options: { answer?: Milestone; to?: ThreadMoveTarget; desktopRead?: boolean } = {}): Promise<ThreadMoveOutcome> {
     let work = this.#running.get(move)
     if (!work) {
       this.#milestones.set(move, { released: deferred(), handed: deferred() })
-      work = this.#move(conversationId, MoveIdSchema.parse(move), handOff, options.to).finally(() => this.#ended(move))
+      work = this.#move(conversationId, MoveIdSchema.parse(move), handOff, options.to, options.desktopRead).finally(() => this.#ended(move))
       this.#running.set(move, work)
     }
     // Answered short of the whole move: what's left goes on in this host, which outlives a window, and the cloud,
@@ -885,10 +887,9 @@ export class CloudMoves {
     }
     const device: MovedDevice = { id: to.device, ...to.name && { name: to.name } }
     const ask = (channel: string, args: readonly unknown[]) => devices.call(device, channel, args)
-    const [said, catalog, ...reached] = await Promise.allSettled([
+    const [said, catalog] = await Promise.allSettled([
       ask("mako:agents-capabilities", []),
       ask("mako:place-harnesses", []),
-      ...remotes.map((remote) => ask("mako:place-reach", [{ remote }])),
     ])
     if (said.status === "rejected") return { kind: "unreachable", reason: `${name} didn't answer: ${errorMessage({ error: said.reason })}` }
     const moves = MovesSpokenSchema.safeParse(said.value).data?.moves
@@ -907,6 +908,8 @@ export class CloudMoves {
           return { kind: "kept", reason: defaultSignIn(label(harness), name) }
       }
     }
+    if ((moves ?? 0) >= DEVICE_MOVES_TRANSFER) return { kind: "ready" }
+    const reached = await Promise.allSettled(remotes.map(remote => ask("mako:place-reach", [{ remote }])))
     for (const [at, answer] of reached.entries()) {
       const reach = answer.status === "fulfilled" ? PlaceReachSchema.safeParse(answer.value).data : undefined
       // A device that answers none (an older Mako) is weighed by its capabilities alone: its ready clones or refuses.
@@ -1149,7 +1152,7 @@ export class CloudMoves {
     }
   }
 
-  async #move(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, target?: ThreadMoveTarget): Promise<ThreadMoveOutcome> {
+  async #move(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, target?: ThreadMoveTarget, desktopRead = false): Promise<ThreadMoveOutcome> {
     const to = target && "device" in target ? target : undefined
     const known = await this.#read(move).catch(() => undefined)
     if (known) this.#leaving.set(move, known.thread)
@@ -1203,6 +1206,7 @@ export class CloudMoves {
       if (to) {
         // Another of the account's devices: it clones the Thread's repositories, as a placed Fin's start does, a
         // project of several into a folder of its own that holds each at its place inside.
+        if (desktopRead && !target?.withFins && (!handOff || handOff.why === "asked")) plan.desktopRead = true
         plan.to = { device: to.device, ...to.name && { name: to.name } }
         plan.cloudThread = ""
       }
@@ -1323,6 +1327,8 @@ export class CloudMoves {
     // Weighed before a Thread in the main checkout goes onto its own branch too: its repository must be one the cloud
     // clones. A project folder of several is weighed repository by repository once its worktree is made.
     const inRepository = await this.#options.git.succeeds(folder, ["rev-parse", "--show-toplevel"])
+    if (to && !inRepository && (own || !await this.#options.planned?.(conversationId)))
+      throw new Error("This folder is not a Git checkout. Keep the Thread here or choose a Git worktree before moving.")
     const repository = own || inRepository ? await this.#options.repositoryOf(folder) : undefined
     const others = []
     for (const worktree of project ? worktrees.slice(1) : []) {
@@ -1778,7 +1784,9 @@ export class CloudMoves {
           if (!here || (here.state !== "here" && !(here.state === "leaving" && here.move === plan.move))) throw new Error("This device no longer owns the Thread.")
           return { id: session, generation: here.generation, owner: here.owner }
         })
+        const history = plan.transfer?.history ?? await mapLimit([plan.folder, ...plan.others.map(member => member.path)], 2, path => moveHistory(this.#options.git, path))
         const transfer = TransferScope.parse({
+          history, ...plan.desktopRead && { desktopRead: true },
           account: moveAccount(account), sender: destination.from.device, receiver: plan.to.device,
           project: moveProject(plan.folder, plan.repository.url, plan.others.length ? plan.project : undefined, plan.others),
           source: generations[0]?.owner, generations: generations.map(({ id, generation }) => ({ id, generation })),
@@ -1839,6 +1847,12 @@ export class CloudMoves {
         if (plan.to) {
           if (plan.transfer && (!plan.takesCarry || ready?.owner?.kind !== "device")) throw new Error("Update the destination to receive the complete checkout.")
           if (!ready?.owner) throw new Error(`${whereTo(plan)} runs a Mako that takes no Thread from another device yet. Update Mako there, then move it again.`)
+          if (plan.transfer) {
+            const history = plan.transfer.history
+            if (ready.bases?.length !== history.length || ready.bases.some((base, i) => base && !history[i]?.commits.includes(base)))
+              throw new Error("The device could not verify this project's history. Update Mako on both devices.")
+            plan.bases = ready.bases
+          }
           plan.to.owner = ready.owner
           plan.to.folder = ready.folder
         }
@@ -2236,10 +2250,18 @@ export class CloudMoves {
           const folder = await mkdtemp(join(scratch, "checkout-"))
           const git = this.#options.git
           if (!plan.transfer) return captureMoveCheckpoint(git, path, folder, undefined, undefined, before || undefined)
+          const root = await git.output(path, ["rev-parse", "--show-toplevel"])
+          const origin = await this.#options.repositoryOf(path)
+          if (!sameFolder(path, root) || origin.url !== (other?.url ?? plan.repository.url))
+            throw new Error("A project repository changed. Check the Thread's worktrees before moving again.")
           const work = await checkoutWork(git, path)
-          if (await unpushedSecret(git, path, this.#scan))
+          const base = plan.bases?.[at]
+          if (base === undefined) throw new Error("The receiver did not confirm every repository.")
+          const head = await git.output(path, ["rev-parse", "--verify", "HEAD"])
+          if (await unpushedSecret(git, path, this.#scan, { head, base }))
             throw new Error("An unpushed commit may contain a secret. Remove it from the commit before moving.")
-          const captured = await captureLeaving(git, path, folder, work, this.#scan, MOVE_CHECKPOINT_MAX_BYTES, before || undefined)
+          const captured = await captureLeaving(git, path, folder, work, this.#scan, MOVE_CHECKPOINT_MAX_BYTES, before || undefined, base)
+          if (captured.checkpoint.head !== head) throw new Error("The branch changed while checking its history. Move the Thread again.")
           skipped.push(...captured.left)
           return captured
         }

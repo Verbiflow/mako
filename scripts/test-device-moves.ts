@@ -253,8 +253,8 @@ const device = (name: string, oneConversation = false): Device => {
       scratch: join(root, name, "scratch"),
     }),
     // The account's repositories are this test's remotes, cloned from their folders.
-    checkout: (url) => made.checkouts.find(localRemote(url)),
-    projectCheckout: (project, members) => made.checkouts.findProject(project, members.map((member) => ({ path: member.path, remote: localRemote(member.remote) }))),
+    checkout: (url, access, peer) => made.checkouts.find(localRemote(url), access, peer),
+    projectCheckout: (project, members, access, peer) => made.checkouts.findProject(project, members.map((member) => ({ path: member.path, remote: localRemote(member.remote) })), access, peer),
     arrivalFolder: (_repoRoot, folder) => {
       const path = join(root, name, "worktrees", folder)
       return existsSync(path) ? path + "-" + randomUUID() : path
@@ -767,7 +767,7 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "larg
   console.log(`Fin worktrees ${scenario}: ${went.length} native Sessions arrived and continued once (${elapsed} ms)`)
 }
 
-const destinationChanges = ["worktree", "index", "branch", "commit", "second", "ignored", "second-ignored"] as const
+const destinationChanges = ["worktree", "index", "branch", "commit", "second", "ignored", "second-ignored", "instructions"] as const
 
 function ignoredMemo(folder: string) {
   appendFileSync(sh(folder, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"), "\nmemo.txt\n")
@@ -810,16 +810,19 @@ async function freeMove(change?: typeof destinationChanges[number]) {
       const secondary = join(target, "web")
       const ignored = change === "ignored" || change === "second-ignored"
       const member = change === "second-ignored" ? secondary : primary
+      if (change === "instructions") writeFileSync(join(cwd, "AGENTS.md"), "incoming rules")
       if (ignored) writeFileSync(join(member === primary ? api : web, "memo.txt"), "incoming")
       const snapshot = () => [primary, secondary].map(folder => ({
         status: sh(folder, "status", "--porcelain=v2", "--branch"),
         index: sh(folder, "ls-files", "--stage"),
         contents: readFileSync(folder === primary ? arrived : join(secondary, "page.html"), "utf8"),
+        instructions: existsSync(join(target, "AGENTS.md")) ? readFileSync(join(target, "AGENTS.md"), "utf8") : null,
         memo: existsSync(join(folder, "memo.txt")) ? readFileSync(join(folder, "memo.txt"), "utf8") : null,
       }))
       let before: ReturnType<typeof snapshot> | undefined
       receiver.afterStage = () => {
-        if (ignored) ignoredMemo(member)
+        if (change === "instructions") writeFileSync(join(target, "AGENTS.md"), "my rules")
+        else if (ignored) ignoredMemo(member)
         else if (change === "second") writeFileSync(join(secondary, "page.html"), "receiver edit")
         else if (change === "branch") sh(primary, "switch", "-q", "-c", "local-branch")
         else {
@@ -834,7 +837,7 @@ async function freeMove(change?: typeof destinationChanges[number]) {
         receiver.arrivals = receiver.restart()
       }
       const result = await run(move())
-      assert.ok(before, "the receiver staged both repositories")
+      assert.ok(before, "the receiver staged both repositories " + JSON.stringify(result))
       assert.deepEqual(snapshot(), before, "preserve both checkouts after a " + change + " change")
       assert.equal(result.kind, "kept-here", JSON.stringify(result))
       assert.equal(sender.store.execution(placed.session)?.state, "here")
@@ -842,6 +845,7 @@ async function freeMove(change?: typeof destinationChanges[number]) {
       assert.equal(receiver.opened.length, 0)
       assert.deepEqual(temporary(sender), { stores: 0, bytes: 0 })
       assert.deepEqual(temporary(receiver), { stores: 0, bytes: 0 })
+      console.log("Preserved both repositories", change)
       return
     }
     receiver.account = "another"
@@ -890,6 +894,132 @@ async function freeMove(change?: typeof destinationChanges[number]) {
       device.store.close()
     }
   }
+}
+
+/** The origin disappears after the source clone. A peer without a checkout needs the initial
+ * commit too. An existing checkout already has its large blob and must keep its own edits. */
+async function offlineMove(reuse: boolean) {
+  const sender = device("offline-from-" + reuse)
+  const receiver = device("offline-to-" + reuse)
+  const { writer, home } = nativeStores(sender, receiver)
+  const nativePath = join(home, "session.jsonl")
+  const nativeId = "native"
+  const harness = "codex"
+  const folder = join(root, sender.name, "offline")
+  const held = join(root, receiver.name, "projects", "held")
+  const missing = remote + ".offline"
+  const conversationId = randomUUID()
+  try {
+    writeFileSync(nativePath, '{"message":"continue offline"}\n')
+    await writer.capture({ harness, nativeId, home, records: { roots: [{ name: "test", path: home }], files: [nativePath], databases: [] } })
+    sh(root, "clone", "-q", remote, folder)
+    writeFileSync(join(folder, "base.txt"), randomBytes(65536).toString("hex"))
+    sh(folder, "add", "base.txt")
+    sh(folder, "commit", "-qm", "Existing history")
+    const base = sh(folder, "rev-parse", "HEAD")
+    sh(folder, "update-ref", "refs/remotes/origin/main", base)
+    if (reuse) {
+      sh(root, "clone", "-q", "--no-local", folder, held)
+      sh(held, "remote", "set-url", "origin", remote)
+      writeFileSync(join(held, "a.txt"), "other work")
+    }
+    sh(folder, "switch", "-qc", "test/offline")
+    writeFileSync(join(folder, "a.txt"), "private commit")
+    sh(folder, "commit", "-qam", "Unpublished history")
+    const head = sh(folder, "rev-parse", "HEAD")
+    writeFileSync(join(folder, "a.txt"), "staged")
+    sh(folder, "add", "a.txt")
+    writeFileSync(join(folder, "a.txt"), "working")
+    writeFileSync(join(folder, "memo.txt"), "new file")
+    const placed = sender.store.registerJournal({ conversationId, createdAt: now(), harness, bindings: [{ provider: harness, nativeId, path: nativePath }] }, sender.store.person())
+    sender.store.attachWorktree({ path: folder, thread: placed.thread, repoRoot: folder, project: folder, branch: "test/offline", base })
+    sender.sessions.set(conversationId, { harness, nativeId, nativePath, cwd: folder, currentMode: null })
+    const moves = mover(sender, () => ({ path: folder, project: folder, worktrees: [] }))
+    renameSync(remote, missing)
+    const to = { device: receiver.id }
+    const check = await moves.check(conversationId, to)
+    assert.equal(check.kind, "ready", JSON.stringify(check))
+    assert.ok(!receiver.took.includes("mako:place-reach"))
+    const began = performance.now()
+    const result = await moves.move(conversationId, move(), undefined, { to })
+    assert.equal(result.kind, "moved", JSON.stringify(result))
+    const row = receiver.store.worktrees().find(entry => entry.thread === placed.thread)!
+    assert.equal(sh(row.path, "rev-parse", "HEAD"), head)
+    assert.equal(sh(row.path, "show", "HEAD:a.txt"), "private commit")
+    assert.equal(sh(row.path, "show", ":a.txt"), "staged")
+    assert.equal(readFileSync(join(row.path, "a.txt"), "utf8"), "working")
+    assert.equal(readFileSync(join(row.path, "memo.txt"), "utf8"), "new file")
+    assert.deepEqual(readFileSync(join(row.path, "base.txt")), readFileSync(join(folder, "base.txt")))
+    assert.deepEqual(temporary(sender), { stores: 0, bytes: 0 })
+    assert.deepEqual(temporary(receiver), { stores: 0, bytes: 0 })
+    if (reuse) {
+      assert.equal(row.repoRoot, held)
+      assert.equal(readFileSync(join(held, "a.txt"), "utf8"), "other work")
+      assert.equal(sh(held, "rev-parse", "HEAD"), base)
+    }
+    const sent = receiver.transferred ?? 0
+    console.log("Offline device move", { reuse, sent, ms: Math.round(performance.now() - began) })
+    return sent
+  } finally {
+    if (existsSync(missing)) renameSync(missing, remote)
+    await receiver.arrivals.resume()
+    await writer.close()
+    await receiver.free?.close()
+    for (const device of [sender, receiver]) {
+      devices.delete(device.id)
+      device.store.close()
+    }
+  }
+}
+
+/** The ordinary clone is deliberately unavailable. No test command reaches the example remote. */
+async function desktopReads() {
+  const projects = join(root, "explicit")
+  const remote = repository.url
+  const reads: string[] = []
+  const device = randomUUID()
+  let active = true
+  const cloud = {
+    accountId: () => active ? "current" : "changed",
+    deviceId: async () => device,
+    desktopGitRead: async (input: { account: string; device: string; remote: string; folder: string; operation: "clone" | "fetch" }) => {
+      assert.equal(input.account, "current")
+      assert.equal(input.device, device)
+      assert.equal(input.operation, "clone")
+      assert.ok(!existsSync(input.folder) && existsSync(join(input.folder, "..")))
+      reads.push(input.remote)
+      sh(root, "clone", "-q", localRemote(input.remote), input.folder)
+      sh(input.folder, "remote", "set-url", "origin", input.remote)
+      return true
+    },
+  }
+  const checkouts = new PlacedCheckouts({
+    projects, known: () => [], desktop: () => cloud,
+    git: new class extends Git {
+      override async run(options: Parameters<Git["run"]>[0]) {
+        if (options.args.includes("clone") || options.args.includes("ls-remote")) throw new Error("offline")
+        return super.run(options)
+      }
+    }(),
+  })
+  const access = checkouts.explicit([remote])
+  assert.ok(access)
+  assert.ok("refused" in await checkouts.reach(remote))
+  const approved = checkouts.find(remote, access)
+  const ordinary = checkouts.find(remote)
+  assert.notEqual(approved, ordinary)
+  assert.equal(approved, checkouts.find(remote, access))
+  assert.ok("refused" in await ordinary)
+  assert.ok("folder" in await approved)
+  assert.deepEqual(reads, [remote])
+  assert.ok("refused" in await checkouts.find(repositoryWeb.url, access))
+  const all = checkouts.explicit([remote, repositoryWeb.url])
+  const members = [{ path: "api", remote }, { path: "web", remote: repositoryWeb.url }]
+  assert.ok("folder" in await checkouts.findProject("full", members, all))
+  assert.deepEqual(reads, [remote, remote, repositoryWeb.url])
+  active = false
+  assert.ok("refused" in await checkouts.findProject("changed", [{ path: "other", remote }], all))
+  assert.equal(reads.length, 3)
 }
 
 async function moveFileLimits() {
@@ -968,7 +1098,7 @@ try {
   const windows = "D:\\repos\\shop"
   const slots = [{ path: windows + "\\services\\api", url: repository.url }, { path: "d:/repos/shop/web", url: repositoryWeb.url }]
   assert.deepEqual(projectMembers(windows, slots).map(({ path, remote }) => [path, remote]), [[join("services", "api"), repository.url], ["web", repositoryWeb.url]])
-  for (const path of ["C:\\other", windows + "\\..\\outside", windows + "\\services", windows + "\\SERVICES\\api"])
+  for (const path of ["C:\\other", windows + "\\..\\outside", windows + "\\services", windows + "\\SERVICES\\api", windows + "\\CON.txt", windows + "\\folder."])
     assert.throws(() => projectMembers(windows, [slots[0]!, { path, url: repositoryWeb.url }]))
 
   // A partial clone cannot stand for the project, nor keep an independent checkout from being used.
@@ -1109,7 +1239,11 @@ try {
     target.store.close()
   }
 
+  await desktopReads()
   await moveFileLimits()
+  const cold = await offlineMove(false)
+  const warm = await offlineMove(true)
+  assert.ok(warm > 0 && warm < cold / 4, "only missing history goes over the device link")
   await freeMove()
   for (const change of destinationChanges) await freeMove(change)
   for (const scenario of ["large", "all", "partial", "lost", "subset"] as const) await groupMove(scenario)
@@ -1526,8 +1660,8 @@ try {
       const separator = folder.includes("/") ? "/" : "\\"
       const repositories = manifest.repositories.map((member, at) => ({ ...member, path: folder + separator + (at ? "web" : "api") }))
       const encoded = JSON.stringify({ ...manifest, folder, repositories })
-      const rejected = MoveCarrySchema.safeParse(JSON.parse(encoded))
-      assert.deepEqual(rejected.error?.issues.map((issue) => issue.path), [["folder"], ["repositories", 0, "path"], ["repositories", 1, "path"]])
+      const decoded = MoveCarrySchema.parse(JSON.parse(encoded))
+      assert.deepEqual(decoded.repositories.map(repo => mapFolder({ asked: decoded.folder, here }, repo.path)), [join(here, "api"), join(here, "web")])
     }
 
     linux.dropSecond = true

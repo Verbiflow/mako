@@ -3000,7 +3000,7 @@ export class ThreadStore {
     const rows = this.worktrees()
     const own = rows.filter(row => row.thread === owner)
     const changed = own.length > 0 && (own.length !== paths.length || own.some(row => !paths.some(path => sameFolder(path, row.path))))
-    if (changed || rows.some(row => row.thread !== owner && paths.includes(row.path)))
+    if (changed || rows.some(row => row.thread !== owner && paths.some(path => sameFolder(path, row.path))))
       throw new Error("The Thread’s worktree changed. Continue on its current device and check its project before moving it.")
   }
 

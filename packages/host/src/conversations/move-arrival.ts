@@ -15,7 +15,7 @@ import type { Git } from "@mako/git"
 import { CORRELATION_HEADER, describeGatewayFailure } from "@mako/protocol/gateway-http"
 import type { ThreadFileHistory } from "@mako/protocol"
 import { QUIET_OTHERS_MAX, QuietRepositorySchema } from "@mako/protocol/handoff"
-import { MoveCarryRefSchema, MoveCheckpointSchema, type MoveCarry, type MoveCarryRepository, type MoveCheckpoint, type MoveTree } from "@mako/protocol/moves"
+import { MoveCarryRefSchema, MoveCheckpointSchema, type MoveCarryRepository, type MoveCheckpoint, type MoveTree } from "@mako/protocol/moves"
 import { RecordSessionSchema } from "@mako/protocol/records"
 import type { InstalledReading } from "@mako/sessions/record-writers"
 import { compareVersions } from "../contracts/runtime-version.js"
@@ -26,7 +26,7 @@ import { HandoffSchema, type Handoff } from "../contracts/thread-execution.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { CloudRepositorySchema } from "../contracts/cloud-threads.js"
-import { type BeforeReplacement, applyMoveCheckpoint, checkMoveBundle, prepareMoveCheckpoint, captureMoveCheckpoint, type OpenedCarry, openCarry, placeOutside, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
+import { type BeforeReplacement, applyMoveCheckpoint, checkMoveBundle, prepareMoveCheckpoint, captureMoveCheckpoint, type OpenedCarry, openCarry, placeOutside, checkProjectFiles, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
 import { checkoutSpaceFailure } from "./placed-checkouts.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -462,8 +462,9 @@ export async function stageMove(deps: MoveArrivalDeps, input: MoveStageInput): P
       await part("Its checkout couldn't be staged", async () => {
         if (deps.bundle) {
           if (!input.carry) throw new Error("A device move requires the whole project.")
-          const { carry } = await openCarry(deps.git, deps.bundle(input.carry.sha256), input.carry, scratch)
-          checkCarry(deps, carry)
+          const opened = await openCarry(deps.git, deps.bundle(input.carry.sha256), input.carry, scratch)
+          await checkCarry(deps, opened)
+          const { carry } = opened
           if (carry.repositories[0]?.checkpoint.sha256 !== input.checkpoint.sha256) throw new Error("The project changed before staging.")
           for (const { path, checkpoint } of carry.repositories)
             await checkMoveBundle(deps.git, deps.here?.(path) ?? input.folder, deps.bundle(checkpoint.sha256), checkpoint)
@@ -665,7 +666,7 @@ export async function applyArrivalCheckout(
       const opened = carry && await timed("carryRead", () => part("Its carry couldn't be read", async () => {
         const bundle = await readCheckpoint(deps, link, carry, file)
         const contents = await openCarry(deps.git, bundle, carry, scratch)
-        checkCarry(deps, contents.carry)
+        await checkCarry(deps, contents)
         const first = contents.carry.repositories[0]!
         if (!input.restoring && first.checkpoint.sha256 !== checkpoint.sha256) throw new Error("The carry names another checkout than the move's.")
         if (deps.deviceCheckouts && (deps.here?.(first.path) !== input.folder || deps.here?.(contents.carry.folder) !== deps.deviceCheckouts.root))
@@ -710,10 +711,11 @@ export async function applyArrivalCheckout(
   return { checkout, ...carried && { carried }, ...tree && { tree } }
 }
 
-function checkCarry(deps: ArrivalCheckoutDeps, carry: MoveCarry) {
-  if (!deps.bundle) return
+async function checkCarry(deps: ArrivalCheckoutDeps, { carry, project, home }: OpenedCarry) {
   const device = deps.deviceCheckouts
-  if (!device || carry.outside.length || carry.gone.length || deps.here?.(carry.folder) !== device.root ||
+  if (device && project) await checkProjectFiles(device.root, project, device.paths)
+  if (!deps.bundle) return
+  if (!device || home || carry.outside.length || carry.gone.length || deps.here?.(carry.folder) !== device.root ||
       carry.repositories.length !== device.paths.length || carry.repositories.some((repo, i) => deps.here?.(repo.path) !== device.paths[i]))
     throw new Error("The move doesn't contain exactly the prepared project.")
 }
@@ -765,7 +767,8 @@ async function placeCarry(deps: ArrivalCheckoutDeps, input: Pick<MoveArrivalInpu
   if (placed.failed.length) hostWarn("moves", "files outside the Thread's folder couldn't be placed here", { move: input.move, paths: placed.failed.map((each) => `${each.path}: ${each.error}`).join("; ") })
   // A project folder's own instruction files, beside its repositories, where the folder is.
   if (opened.project) {
-    const project = await placeProjectFiles(deps.here?.(carry.folder) ?? carry.folder, opened.project)
+    const project = await placeProjectFiles(deps.here?.(carry.folder) ?? carry.folder, opened.project, deps.deviceCheckouts?.paths)
+    if (deps.deviceCheckouts && project.failed.length) throw new Error("Project instructions changed during the move. Check the destination folder before retrying.")
     hostLog("moves", "a project folder's instruction files came with it", { move: input.move, placed: project.placed.length, ...project.failed.length && { failed: project.failed.join(", ") } })
   }
   // The person's own instruction files, which they said go to cloud machines: under this machine's home.

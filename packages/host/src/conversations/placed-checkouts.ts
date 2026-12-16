@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import type { Git } from "@mako/git"
+import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
+import { checkName, nameKey } from "../base/portable-names.js"
 import { absolutePath, insideOf, kept, separatorOf, within } from "../base/path-style.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -10,7 +12,22 @@ const CLONE_MS = 15 * 60_000
 /** How long a look at whether this device reaches a remote may take: a move's weighing waits on it. */
 const REACH_MS = 20_000
 
+type DesktopRead = { operation: "clone" | "fetch"; remote: string; folder: string; commit?: string }
+export interface DesktopGitAccess {
+  read(input: DesktopRead): Promise<boolean>
+}
+
+export interface DesktopGitAccount {
+  accountId?(): string | undefined
+  deviceId(): Promise<string | undefined>
+  desktopGitRead?(input: DesktopRead & { account: string; device: string }): Promise<boolean>
+}
+
+type Found = { folder: string } | { refused: string }
+type Member = { path: string; remote: string }
+
 export interface PlacedCheckoutsDeps {
+  desktop?(): DesktopGitAccount | undefined
   git: Git
   /** Where this device clones a project it has no checkout of. */
   projects: string
@@ -64,15 +81,24 @@ export function memberPath(project: string, path: string): string {
 
 /** Device arrivals and cloud returns preserve the primary slot and reject overlapping checkouts before cloning. */
 export function projectMembers(project: string, repositories: readonly { path: string; url?: string }[]) {
-  const paths: string[] = []
-  return repositories.map(({ path: from, url }) => {
+  const members = repositories.map(({ path: from, url }) => {
     const path = memberPath(project, from)
     if (!url) throw new Error(`The move didn't say which repository ${path} is, so the project can't be cloned here.`)
-    const key = path.toLowerCase().replaceAll("\\", "/")
-    if (paths.some((other) => within(other, key) || within(key, other))) throw new Error("Choose separate folders for each repository.")
-    paths.push(key)
     return { path, remote: url, from }
   })
+  checkSlots(members)
+  return members
+}
+
+function checkSlots(members: readonly Member[]) {
+  const slots: string[] = []
+  for (const member of members) {
+    const parts = member.path.split(/[\\/]/)
+    for (const part of parts) checkName(part)
+    const slot = nameKey(parts.join("/"))
+    if (slots.some(other => within(other, slot) || within(slot, other))) throw new Error("Choose separate folders for each repository.")
+    slots.push(slot)
+  }
 }
 
 /**
@@ -82,15 +108,41 @@ export function projectMembers(project: string, repositories: readonly { path: s
  */
 export class PlacedCheckouts {
   private readonly deps: PlacedCheckoutsDeps
-  /**
-   * Finds under way, by remote, from the look for a checkout to the clone's end: whoever asks for the same project
-   * meanwhile (a second Fin, a Thread started here, a Thread moved here) waits for that one, so it's cloned once. Keyed
-   * before anything is awaited, so no ask can look, find nothing and clone beside a clone that just finished.
-   */
-  private readonly finding = new Map<string, Promise<{ folder: string } | { refused: string }>>()
+  private readonly ordinary = new Map<string, Promise<Found>>()
+  private readonly authorized = new WeakMap<DesktopGitAccess, Map<string, Promise<Found>>>()
 
   constructor(deps: PlacedCheckoutsDeps) {
     this.deps = deps
+  }
+
+  /** Called only after local human admission, or with the live grant of a signed explicit move.
+   * The account and device are captured now. No credential leaves the account implementation. */
+  explicit(remotes: readonly string[], allowed?: () => Promise<boolean>): DesktopGitAccess | undefined {
+    const cloud = this.deps.desktop?.()
+    const account = cloud?.accountId?.()
+    if (!account || !cloud?.desktopGitRead) return
+    const device = cloud.deviceId().catch(() => undefined)
+    const approved = new Set(remotes.filter(remote => githubRepositoryUrl(remote)))
+    return {
+      read: async input => {
+        const id = await device
+        const current = async () => !!id && this.deps.desktop?.() === cloud && cloud.accountId?.() === account &&
+          await cloud.deviceId() === id && (!allowed || await allowed())
+        if (!id || !approved.has(input.remote) || !await current()) return false
+        const read = await cloud.desktopGitRead?.({ ...input, account, device: id })
+        return !!read && await current()
+      },
+    }
+  }
+
+  private once(key: string, access: DesktopGitAccess | undefined, start: () => Promise<Found>) {
+    const finding = access ? this.authorized.get(access) ?? new Map<string, Promise<Found>>() : this.ordinary
+    if (access) this.authorized.set(access, finding)
+    const under = finding.get(key)
+    if (under) return under
+    const work = start().finally(() => finding.delete(key))
+    finding.set(key, work)
+    return work
   }
 
   /**
@@ -118,16 +170,13 @@ export class PlacedCheckouts {
    * its final name and renamed there once every repository is in. Named for the project (`name`). Asked for the same
    * repositories meanwhile, the first find answers both.
    */
-  findProject(name: string, members: ReadonlyArray<{ path: string; remote: string }>): Promise<{ folder: string } | { refused: string }> {
-    const key = `project\0${members.map((member) => `${member.path}\0${remoteKey(member.remote)}`).sort().join("\0")}`
-    const under = this.finding.get(key)
-    if (under) return under
-    const finding = this.findProjectNow(name, members).finally(() => this.finding.delete(key))
-    this.finding.set(key, finding)
-    return finding
+  findProject(name: string, members: readonly Member[], access?: DesktopGitAccess, peer = false): Promise<Found> {
+    checkSlots(members)
+    const key = JSON.stringify([peer, members.map(member => [member.path, remoteKey(member.remote)]).sort()])
+    return this.once(key, access, () => this.findProjectNow(name, members, access, peer))
   }
 
-  private async findProjectNow(name: string, members: ReadonlyArray<{ path: string; remote: string }>): Promise<{ folder: string } | { refused: string }> {
+  private async findProjectNow(name: string, members: readonly Member[], access: DesktopGitAccess | undefined, peer: boolean): Promise<Found> {
     for (const folder of await this.candidates()) {
       // Git resolves a symlink above the project. A retry should reuse that clone, but never a linked
       // worktree or a repository outside the project in place of a member.
@@ -141,21 +190,15 @@ export class PlacedCheckouts {
       }))
       if (holds.every(Boolean)) return { folder }
     }
-    return this.clone(name, members)
+    return this.clone(name, members, access, peer)
   }
 
-  find(remote: string): Promise<{ folder: string } | { refused: string }> {
+  find(remote: string, access?: DesktopGitAccess, peer = false): Promise<Found> {
     const key = remoteKey(remote)
-    const under = this.finding.get(key)
-    if (under) return under
-    const finding = this.findNow(remote, key).finally(() => this.finding.delete(key))
-    this.finding.set(key, finding)
-    return finding
-  }
-
-  private async findNow(remote: string, key: string): Promise<{ folder: string } | { refused: string }> {
-    const held = await this.held(key)
-    return held ? { folder: held } : this.clone(key.split("/").at(-1) ?? "project", [{ remote, path: "" }])
+    return this.once(JSON.stringify([peer, key]), access, async () => {
+      const held = await this.held(key)
+      return held ? { folder: held } : this.clone(key.split("/").at(-1) ?? "project", [{ remote, path: "" }], access, peer)
+    })
   }
 
   private async candidates(): Promise<string[]> {
@@ -182,30 +225,49 @@ export class PlacedCheckouts {
   private async mainCheckout(folder: string): Promise<string | undefined> {
     const common = await this.deps.git.output(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).then((text) => text.trim(), () => "")
     if (!common) return undefined
+    // An empty object store made for a peer move is not a populated project.
+    if (!await this.deps.git.output(dirname(common), ["rev-parse", "--verify", "HEAD"]).catch(() => "")) return undefined
     return basename(common) === ".git" ? dirname(common) : undefined
   }
 
   /** Independent requests may share a display name. Each builds privately until every member is complete. */
-  private async clone(name: string, members: ReadonlyArray<{ path: string; remote: string }>): Promise<{ folder: string } | { refused: string }> {
+  private async clone(name: string, members: readonly Member[], access: DesktopGitAccess | undefined, peer: boolean): Promise<Found> {
     const began = performance.now()
     const base = name.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^\.+$/, "") || "project"
     try {
       await mkdir(this.deps.projects, { recursive: true })
-      const making = await mkdtemp(join(this.deps.projects, ".cloning-"))
+      const privateDir = await mkdtemp(join(this.deps.projects, ".cloning-"))
+      const making = join(privateDir, "project")
       try {
-        for (const member of members) {
-          const path = join(making, member.path)
-          if (member.path) await mkdir(dirname(path), { recursive: true })
-          await this.deps.git.run({ cwd: this.deps.projects, args: ["clone", "--quiet", "--", member.remote, path], timeoutMs: CLONE_MS })
+        for (const { path: relative, remote } of members) {
+          const path = join(making, relative)
+          await mkdir(dirname(path), { recursive: true })
+          const held = members.length > 1 && peer ? await this.held(remoteKey(remote)) : undefined
+          if (held) {
+            await this.deps.git.run({ cwd: privateDir, args: ["clone", "--quiet", "--no-hardlinks", "--", held, path], timeoutMs: CLONE_MS })
+            await this.deps.git.output(path, ["remote", "set-url", "origin", remote])
+            continue
+          }
+          try {
+            await this.deps.git.run({ cwd: privateDir, args: ["clone", "--quiet", "--", remote, path], timeoutMs: CLONE_MS, env: { GIT_TERMINAL_PROMPT: "0" } })
+          } catch (error) {
+            if (checkoutSpaceFailure(errorMessage({ error }))) throw error
+            await rm(path, { recursive: true, force: true })
+            if (await access?.read({ operation: "clone", remote, folder: path })) continue
+            if (!peer) throw error
+            // Only a move has a verified peer bundle to populate an initially unborn repository.
+            await rm(path, { recursive: true, force: true })
+            await this.deps.git.output(privateDir, ["init", "--quiet", "--", path])
+            await this.deps.git.output(path, ["remote", "add", "origin", remote])
+          }
         }
         let folder = join(this.deps.projects, base)
         for (let n = 2; await stat(folder).then(() => true, () => false); n += 1) folder = join(this.deps.projects, `${base}-${n}`)
         await rename(making, folder)
         hostLog("agents", "cloned a project", { repositories: members.length, folder, ms: Math.round(performance.now() - began) })
         return { folder }
-      } catch (error) {
-        await rm(making, { recursive: true, force: true }).catch(() => undefined)
-        throw error
+      } finally {
+        await rm(privateDir, { recursive: true, force: true })
       }
     } catch (error) {
       const message = errorMessage({ error })

@@ -70,7 +70,7 @@ import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
 import { LiveHistory } from "./workspaces/index.js"
-import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
+import { accountCall, GATEWAY_CLIENT, hostClient, hostSocketCall, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
@@ -1953,6 +1953,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // This device's own calls on its Fins elsewhere, signed under the grant that device gave.
     ...(deviceTrust && {
       treeConsent: { load: async () => { await deviceTrust.access.setting() }, allowed: () => deviceTrust.access.elsewhere() },
+      desktopGit: () => late.cloud,
       deviceSigner: (device: string, call: { thread: string; apex?: string; action: string; digest: string }) => deviceTrust.trust.callerAuth(device, call),
     }),
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.
@@ -4122,6 +4123,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     files: {
       recordsRoot: records,
       account: () => late.cloud,
+      explicit: (remotes, allowed) => late.conversations?.checkouts.explicit(remotes, allowed),
       authorize: async (from, thread, digest, proof) => {
         if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) throw new Error("This device isn't accepting moves.")
         for (const signed of [proof?.auth, proof?.hybrid]) {
@@ -4131,7 +4133,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           via: "desktop:" + from, thread, action: "mako:move-bytes", label: "Move this Thread", needs: "files", carried: proof, digest: async () => digest,
         })
         if (!result.run || result.refusal === "grant-revoked") throw new Error("This device refused the move. Check device access.")
-        return result.grant
+        return result.trust === "granted" || result.trust === "issued" ? result.grant : undefined
       },
       allowed: async grant => {
         if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) return false
@@ -4180,20 +4182,20 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     // The one checkout finder this device has (`Conversations.checkouts`): a Thread started here and a Fin placed here
     // ask it too, so a project asked for by two at once is cloned once.
-    checkout: (remote) => {
+    checkout: (remote, access, peer) => {
       const checkouts = late.conversations?.checkouts
       if (!checkouts) throw new Error("This device's conversations haven't opened yet.")
-      return checkouts.find(remote)
+      return checkouts.find(remote, access, peer)
     },
     arrivalFolder: (repoRoot, name) => {
       const worktrees = workspaces.worktrees
       if (!worktrees) throw new Error("Worktrees need the Thread store, which didn't open.")
       return worktrees.arrivalFolder(repoRoot, name)
     },
-    projectCheckout: (name, members) => {
+    projectCheckout: (name, members, access, peer) => {
       const checkouts = late.conversations?.checkouts
       if (!checkouts) throw new Error("This device's conversations haven't opened yet.")
-      return checkouts.findProject(name, members)
+      return checkouts.findProject(name, members, access, peer)
     },
     // By the rule `mako:place-harnesses` says it to the device that weighs the move, so a harness it was told is ready
     // here is taken, and one it was told isn't refuses before that device releases anything.
@@ -4692,7 +4694,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move`'s schema before routing it.
         const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, ThreadMoveTarget | undefined]
         if (!to?.withFins) late.agentAsks?.retire(conversationId, "move")
-        return { handled: true, value: encodeRuntimeValue(await cloudMoves.move(conversationId, move, handOff, to ? { to } : {})) }
+        const desktopRead = !hostClient().startsWith(GATEWAY_CLIENT) && !hostSocketCall()?.sessionProof
+        return { handled: true, value: encodeRuntimeValue(await cloudMoves.move(conversationId, move, handOff, to ? { to, desktopRead } : {})) }
       }
       if (cloudHandOffs) {
         if (channel === "mako:handoff-candidates") return { handled: true, value: encodeRuntimeValue(await cloudHandOffs.candidates()) }

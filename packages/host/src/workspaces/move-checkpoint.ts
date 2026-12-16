@@ -7,6 +7,7 @@ import { z } from "zod"
 import type { Git, RunOptions } from "@mako/git"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { MOVE_CHECKPOINT_MAX_BYTES, MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
+import { checkName, nameKey } from "../base/portable-names.js"
 import { copyGitIndex } from "./index-copy.js"
 
 /**
@@ -91,12 +92,12 @@ export function commitIn(git: Git, store: PrivateStore, tree: string, head: stri
  * Bundles a checkpoint's three commits into `<folder>/checkpoint.bundle`, less what the checkout's remotes have, which
  * the other end clones from there. A bundle past `maxBytes` is refused.
  */
-export async function writeCheckpoint(git: Git, checkout: string, store: PrivateStore, folder: string, commits: { head: string; index: string; work: string; branch?: string }, maxBytes: number, background = false): Promise<{ checkpoint: MoveCheckpoint; file: string }> {
+export async function writeCheckpoint(git: Git, checkout: string, store: PrivateStore, folder: string, commits: { head: string; index: string; work: string; branch?: string }, maxBytes: number, background = false, base?: string | null): Promise<{ checkpoint: MoveCheckpoint; file: string }> {
   const { carry, env } = store
   const parts = ["head", "index", "work"] as const
   const input = parts.map((key) => "update " + REFS[key] + " " + commits[key] + "\n").join("")
   await run(git, { cwd: carry, args: ["update-ref", "--stdin"], input, env, background })
-  const remote = (await run(git, { cwd: checkout, args: ["for-each-ref", "--format=%(objectname)", "refs/remotes"], background })).split("\n").filter(Boolean)
+  const remote = base !== undefined ? (base ? [base] : []) : (await run(git, { cwd: checkout, args: ["for-each-ref", "--format=%(objectname)", "refs/remotes"], background })).split("\n").filter(Boolean)
   const file = join(folder, "checkpoint.bundle")
   const revisions = [...Object.values(REFS), ...[...new Set(remote)].map((tip) => `^${tip}`)].join("\n") + "\n"
   await run(git, { cwd: carry, args: ["bundle", "create", "--quiet", file, "--stdin"], input: revisions, env, background })
@@ -141,6 +142,8 @@ export type ScreenedBlob = { path: string; blob: string }
  * tree adds or changes over HEAD and a reader of their contents up to a size, answers the paths that stay out after all.
  */
 export type CaptureScreen = {
+  /** A peer confirmed this commit, or null when it has none of this history. */
+  base?: string | null
   skip?: readonly string[]
   screen?: (blobs: readonly ScreenedBlob[], read: (blobs: readonly string[], maxBytes: number) => AsyncIterable<[string, Buffer]>) => Promise<readonly string[]>
 }
@@ -178,6 +181,23 @@ export async function* readBlobs(git: Git, cwd: string, env: Record<string, stri
       }
       first = end
     }
+  }
+}
+
+/** Check directories as well as leaves so two differently spelled parents cannot collapse on Windows. */
+async function portableTree(git: Git, cwd: string, tree: string, env?: Record<string, string>) {
+  const entries = await run(git, { cwd, args: ["ls-tree", "-rtz", tree], env })
+  const names = new Set<string>()
+  for (const row of entries.split("\0")) {
+    if (!row) continue
+    const path = row.slice(row.indexOf("\t") + 1)
+    const name = path.slice(path.lastIndexOf("/") + 1)
+    checkName(name)
+    const key = nameKey(path)
+    if (names.has(key) || nameKey(name) === ".GIT" || path.includes("\uFFFD"))
+      throw new Error("The checkout includes names that another device cannot distinguish. Rename them before moving.")
+    if (row.startsWith("160000 ")) throw new Error("A submodule needs its own checkout. Keep this Thread here or use a project with separate repositories.")
+    names.add(key)
   }
 }
 
@@ -242,9 +262,10 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
       return { checkpoint: previous.checkpoint, file: "", trees, reused: true, screened }
     // A returning device needs a comparison only. Never bundle local changes just to refuse a replacement.
     if (previous?.verifyOnly) throw new MoveCheckpointError("mismatch", "The worktree changed while the Thread was away.")
+    if (screening.base !== undefined) for (const tree of new Set([trees.index, trees.work])) await portableTree(git, checkout, tree, store.env)
     const indexCommit = await commitIn(git, store, trees.index, head, "index")
     const workCommit = await commitIn(git, store, trees.work, head, "work")
-    return { ...await writeCheckpoint(git, checkout, store, folder, { head, index: indexCommit, work: workCommit, ...branch && { branch } }, maxBytes), trees, screened }
+    return { ...await writeCheckpoint(git, checkout, store, folder, { head, index: indexCommit, work: workCommit, ...branch && { branch } }, maxBytes, false, screening.base), trees, screened }
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
@@ -266,10 +287,17 @@ async function directoryIdentity(gitDir: string): Promise<string> {
 
 /** Reserve a new path and name the exact commit before Git writes any files.
  * Never adopt a folder that appeared after the destination chose its name. */
-export async function createMoveWorktree(git: Git, repoRoot: string, path: string): Promise<CreatedCheckout> {
+export async function createMoveWorktree(git: Git, repoRoot: string, path: string, peer = false): Promise<CreatedCheckout> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   await mkdir(path, { mode: 0o700 })
-  const head = await git.output(repoRoot, ["rev-parse", "--verify", "HEAD"])
+  let head = await run(git, { cwd: repoRoot, args: ["rev-parse", "--verify", "--quiet", "HEAD"], codes: [0, 1] })
+  if (!head && peer) {
+    // An offline move starts with an unborn repository. Anchor only this detached worktree,
+    // leaving the main checkout and every named ref alone.
+    const tree = await run(git, { cwd: repoRoot, args: ["mktree"], input: Buffer.alloc(0) })
+    head = await run(git, { cwd: repoRoot, args: ["commit-tree", tree, "-m", "Empty device checkout"], env: FIXED })
+  }
+  if (!head) throw new MoveCheckpointError("no-commits", "Choose a checkout with a commit before moving.")
   await git.output(repoRoot, ["worktree", "add", "--quiet", "--detach", path, head])
   const gitDir = await git.output(path, ["rev-parse", "--absolute-git-dir"])
   return { gitDir, head, identity: await directoryIdentity(gitDir) }
@@ -336,6 +364,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
     throw new MoveCheckpointError("mismatch", "The bundle's index and files aren't based on the expected HEAD.")
   if (checkpoint.branch && await run(git, { cwd: checkout, args: ["check-ref-format", "--branch", checkpoint.branch] }) !== checkpoint.branch)
     throw new MoveCheckpointError("mismatch", "The checkpoint must name its branch directly.")
+  if (options.fetchMissing === false) for (const tree of [checkpoint.index, checkpoint.work]) await portableTree(git, checkout, tree)
   const before = options.before
   const trees = before && (before.trees ?? await checkpointTrees(git, checkout, before.checkpoint))
   const like = before?.like ?? (before?.trees ? undefined : before?.checkpoint)

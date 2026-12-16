@@ -191,8 +191,8 @@ Each step is the cloud's, in order:
    owner's originals. A Windows sender requires version 3 so drive and UNC paths can be mapped
    under the destination checkout. The destination is asked to get ready
    (`mako:move-ready`, with `from`, this device's ID): it finds its checkout of the Thread's remote, or clones it
-   (`PlacedCheckouts`, as a placed Fin's start does), makes the Thread's worktree on its branch at the checkpoint's
-   head, and answers the folder there. When it retries a project it compares the resolved project folder with
+   (`PlacedCheckouts`). It reserves an exclusive detached worktree for each repository and records its identity,
+   HEAD and original checkout state. A return uses the last departure's recorded state. When it retries a project it compares the resolved project folder with
    Git's checkout paths so a symlink above the folder doesn't cause another clone. The sender binds the
    temporary files to the account, both devices, project, Thread, Session generations and move. The receiver
    checks the calling device, access switch and grant before taking files and again before claiming the move.
@@ -242,6 +242,21 @@ reserve. Restoring Git and native records may need additional space. A failed re
 Move calls carry up to 2 MiB at once so base64 and metadata fit the direct route's 4 MiB frame. After
 a disconnect the sender can recheck and resume the files. After dispatch it asks for the ownership
 receipt by move ID. A claim or refusal retires the temporary files.
+
+A move offers up to 64 first-parent commits per repository. The receiver selects the newest one it
+can prove it holds. If it lacks a published base it tries ordinary Git without updating any branch,
+tag or tracking ref. A signed, explicit desktop move with a current device grant may also ask for a
+read-only GitHub operation scoped to that account, destination and repository. A confirmed project
+start can supply its own scoped access. Checking the offer, listing projects and placing agents never
+activate that access. An older device keeps its original checkout path.
+
+If Git cannot reach the remote, a device can start with an empty repository. The move sends the
+screened history the recipient lacks, the staged tree and the working tree including untracked files.
+No branch is pushed. Non-Git folders, conflicting names and submodules require a different checkout.
+The destination checks every repository, ignored-file collision and project instruction before writing
+the first checkout. It verifies the resulting trees, ownership and access again before claiming the
+Thread. Another Thread sharing the checkout prevents a move. If the host stops during a write, only
+a matching recorded result can complete that step.
 
 Version 3 leaves files outside the project on their original device and lists them in the move result.
 Optional scratch stays separate. Use `scratchList` to page through a folder, then preview and copy just
@@ -393,8 +408,8 @@ starts on any device the same way, cloning a GitHub repository typed for a devic
 connected or behind on Mako isn't offered; a project with no remote says so on each device's row.
 
 PR 4: a device has one checkout finder (`Conversations.checkouts`), which a start there, a Thread moved there and a Fin
-placed there all ask, and it keys a find by remote from its first look, so a start and a move of the same project at
-once clone it once. With a device chosen, the desk's harness and model chip lists that device's harnesses, each one's
+placed there all ask. Only requests for the same repositories under the same authorization and with
+the same fallback can share a clone in progress. With a device chosen, the desk's harness and model chip lists that device's harnesses, each one's
 models and accounts there, read from it (`mako:device-harnesses`, relayed to the device's `mako:place-harnesses`), and
 the start carries the model and account chosen there, nothing of this Mac's. The web app and the phone already list a
 Mac's harnesses from that Mac (`macCatalog`). A harness is signed in there when its profile doesn't refuse for want of
