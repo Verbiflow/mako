@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
@@ -31,7 +32,13 @@ const SHOWN_MOST = 4
  * A capture a window reads from. `cold`: its blocks are read where the journal lies, a page at a time, under a read
  * transaction the view holds until it's let go (`ColdJournal`); `snapshot.blocks` is then empty.
  */
-interface View { id: string; snapshot: LiveSnapshot; used: number; cold?: ColdJournal }
+interface View { id: string; snapshot: LiveSnapshot; used: number; cold?: ColdJournal; prior?: string[] }
+
+/** A parent can gain or lose Fins without another journal write, including while it stays cold. */
+function sameRoster(left: LiveSnapshot, right: LiveSnapshot): boolean {
+  return isDeepStrictEqual(left.nativeAgents, right.nativeAgents) &&
+    isDeepStrictEqual(left.fins, right.fins) && isDeepStrictEqual(left.children, right.children)
+}
 /** Conversation `id` read where its journal lies, when nothing holds it in memory (`LiveConversations.coldView`). */
 export type ColdOpener = () => Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined>
 
@@ -168,13 +175,21 @@ export class LiveHistoryReader {
   capture(snapshot: LiveSnapshot, from?: LiveHistoryCursor, cold?: ColdJournal): LiveSnapshot {
     const held = [...this.views].find(([, view]) => view.id === snapshot.session.id &&
       view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision)
-    const token = held?.[0] ?? randomUUID()
+    let token = held?.[0] ?? randomUUID()
     let view: View
     if (held) {
       // A view of the same revision is read on; the journal opened for this one isn't needed.
       cold?.close()
-      this.touchView(held[0], held[1])
       view = held[1]
+      if (!sameRoster(view.snapshot, snapshot)) {
+        // A second reader can still ask with the previous token. Keep its cursors valid, but only
+        // the new token can confirm this roster. All readers share one pinned history and journal.
+        view.prior = [token, ...view.prior ?? []].slice(0, VIEWS_PER_CONVERSATION - 1)
+        this.views.delete(token)
+        token = randomUUID()
+        view.snapshot = { ...view.snapshot, nativeAgents: snapshot.nativeAgents, fins: snapshot.fins, children: snapshot.children }
+      }
+      this.touchView(token, view)
     } else {
       view = { id: snapshot.session.id, snapshot, used: Date.now(), ...cold && { cold } }
       this.views.set(token, view)
@@ -216,16 +231,19 @@ export class LiveHistoryReader {
       else {
         const held = input.ifCurrent && this.views.get(input.ifCurrent.token)
         if (held?.id === id && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.epoch === input.epoch &&
-            captured.revision === input.ifCurrent?.revision) {
+            held.snapshot.revision === captured.revision && captured.revision === input.ifCurrent?.revision &&
+            sameRoster(held.snapshot, captured)) {
           cold?.journal.close()
           this.touchView(input.ifCurrent.token, held)
           value = { kind: "unchanged", token: input.ifCurrent.token, revision: captured.revision, epoch: captured.epoch }
         } else value = this.capture(captured, input.epoch !== undefined && input.epoch === captured.epoch ? input.from : undefined, cold?.journal)
       }
     } else {
-      const view = this.views.get(input.token)
+      const current = this.views.get(input.token)
+      const prior = current ? undefined : [...this.views].find(([, view]) => view.id === id && view.prior?.includes(input.token))
+      const view = current ?? prior?.[1]
       if (!view || view.id !== id) throw this.expired(id, input.token, view)
-      this.touchView(input.token, view)
+      this.touchView(prior?.[0] ?? input.token, view)
       if (input.kind === "earlier" || input.kind === "range") {
         const before = input.kind === "earlier" ? input.before : input.to
         const base = view.snapshot.base
