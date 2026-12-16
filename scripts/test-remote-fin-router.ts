@@ -24,7 +24,6 @@ const unexpected = async () => assert.fail("A passive read tried to change somet
 
 async function desk(t: TestContext, independent = false) {
   const root = await mkdtemp(join(tmpdir(), "remote-fin-"))
-  t.after(() => rm(root, { recursive: true, force: true }))
   const mac = randomUUID()
   const windows = randomUUID()
   const at = new Date().toISOString()
@@ -103,7 +102,7 @@ async function desk(t: TestContext, independent = false) {
     return router
   }
   let router = await launch()
-  t.after(() => router.dispose())
+  t.after(async () => { await router.dispose(); await rm(root, { recursive: true, force: true }) })
   const bridge = createMakoBridge({
     async invoke<Result>(channel: string, ...args: unknown[]) {
       const result = await router.route(channel, args)
@@ -154,4 +153,40 @@ test("only a matching independent owner can answer the same Fin lookup", async (
   assert.equal((await d.bridge.remoteFin(d.parent, d.first.thread))?.session.id, d.first.conversation)
   d.change({ type: "sessions-listed", sessions: [{ ...d.own, runsOn: { kind: "device", deviceId: randomUUID() } }] })
   assert.equal(await d.bridge.remoteFin(d.parent, d.first.thread), null)
+})
+
+test("a cold first click after restart can read the owner's verified roster without live lookup", async (t) => {
+  const d = await desk(t)
+  const key = { account: "account", device: d.mac, generation: 1, thread: d.row.thread, session: d.row.session, conversation: d.parent, harness: d.row.harness }
+  const locations = d.agents.flatMap(({ child }) => finLocation(d.row, d.agents, child.thread) ?? [])
+  d.router.finRoster(key, locations)
+  assert.deepEqual(d.calls, [])
+  assert.deepEqual(d.copies, [])
+  assert.equal(d.router.summaries().length, 1)
+  await d.restart()
+  d.off()
+  d.change({ type: "device-quiet", deviceId: d.mac, since: d.row.activityAt })
+  for (const { child } of [d.agents[0]!, d.agents[124]!]) {
+    const opened = await d.bridge.remoteFin(d.parent, child.thread)
+    assert.equal(opened?.session.id, child.conversation)
+    assert.equal(opened?.sessionId, child.session)
+    assert.equal((await d.bridge.liveSnapshot(child.conversation))?.copy?.at, 1234)
+  }
+  assert.deepEqual(d.copies, ["native-0", "native-124"])
+  const saved = d.router.finKey(d.first.conversation)!
+  assert.ok(d.router.finAuthorized(saved))
+  assert.equal(d.router.finAuthorized({ ...saved, nativeId: "another" }), false)
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, fins: d.row.fins!.slice(1) }] })
+  assert.equal(d.router.finAuthorized(saved), false)
+  assert.equal(d.router.has(d.first.conversation), false)
+  assert.equal(d.router.has(d.agents[124]!.child.conversation), false)
+})
+
+test("a confirmed live lookup persists independently of whether its native copy has arrived", async (t) => {
+  const d = await desk(t)
+  assert.equal((await d.bridge.remoteFin(d.parent, d.first.thread))?.session.id, d.first.conversation)
+  await d.restart()
+  d.off()
+  assert.equal((await d.bridge.remoteFin(d.parent, d.first.thread))?.session.id, d.first.conversation)
+  assert.equal((await d.bridge.liveSnapshot(d.first.conversation))?.copy?.at, 1234)
 })
