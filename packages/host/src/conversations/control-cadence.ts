@@ -23,6 +23,14 @@ export interface ControlSaid {
   /** The native session it went into, when the binding had named one. */
   nativeId?: string
   lines: ReadonlyMap<string, string>
+  /** Only this process remembers recent reminders. A resumed transcript gets fresh detail even when it retains the rules. */
+  reminders?: ReadonlySet<string>
+}
+
+/** The last prompt's reminder marks and the ones being prepared. Neither set enters the journal. */
+export interface ReminderCadence {
+  heard?: ReadonlySet<string>
+  next: Set<string>
 }
 
 /** The standing lines a prompt carries, and what its process will have heard once it does. */
@@ -68,7 +76,8 @@ export function standingLines(
   for (const key of heard.keys()) {
     if (now.has(key)) continue
     if (key !== "skills") return { lines: [REPLACED_LINE, ...now.values()], said: next }
-    changed.push("Mako's earlier list of additional skills no longer applies. Use skill list for the current skills.")
+    const cleared = "Mako's earlier list of additional skills no longer applies."
+    changed.push(now.has("delivery") ? cleared : cleared + " Use skill list for the current skills.")
   }
   return { lines: changed.length ? [CHANGED_LINE, ...changed] : [], said: next }
 }

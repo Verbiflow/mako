@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs"
-import { lstat, mkdir, readdir, readFile, rename, rm, stat, symlink } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, join } from "node:path"
 import { z } from "zod"
-import { AGY_RUNS, agyDataDirectory, agySignInDirectory } from "@mako/sessions"
+import { AGY_CLI_DATA, AGY_RUNS, agyDataDirectory, agySignInDirectory } from "@mako/sessions"
 import { cloudKeyPayload, isApiKeyAccount, withApiKeyAccounts } from "../api-key-accounts.js"
 import { cleanAccountName, credentialFingerprint, KeyTokens, loginPending, markLoginPending, type AccountRoot } from "../accounts-common.js"
 import type { AccountLoginLaunch, AccountLoginTarget } from "../account-capability.js"
@@ -14,7 +14,7 @@ import { HostFailureError } from "../../contracts/provider-failure.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { childProcessEnv } from "../../base/child-environment.js"
 import { hostWarn } from "../../base/host-log.js"
-import { errorMessage } from "../../base/error-message.js"
+import { entryAt, SIGN_IN_FILE, withAgyUsageHome } from "./links.js"
 import { agyExecutable } from "./executable.js"
 import { ensureAgyAccountDirectory } from "./account-directory.js"
 import { readAgyUsage, runAgyUsage } from "./usage.js"
@@ -60,7 +60,6 @@ const geminiFolder = (env: NodeJS.ProcessEnv) => env.GEMINI_HOME || join(env.HOM
  * it, and `agy usage` reads `antigravity-cli`'s. So each Google sign-in Mako keeps beside the default one is an app
  * data dir of its own (`agySignInDirectory`), whose conversations are the shared store's.
  */
-const SIGN_IN_FILE = "antigravity-oauth-token"
 const signInFile = (env: NodeJS.ProcessEnv, name: string) => join(geminiFolder(env), agySignInDirectory(name), SIGN_IN_FILE)
 
 /** The folder a cloud machine keeps its given key's state in (`withApiKeyAccounts`): never a Google sign-in. */
@@ -74,36 +73,6 @@ async function signInEnv(name: string, base: NodeJS.ProcessEnv): Promise<NodeJS.
   if (agyDataDirectory(env) !== agySignInDirectory(name)) throw new Error("This Antigravity account's name can't be used. Remove it and sign in again under another name.")
   await ensureAgyAccountDirectory(geminiFolder(env), agySignInDirectory(name))
   return env
-}
-
-/**
- * `agy usage` reads only `antigravity-cli`'s sign-in, so another sign-in's quota is read in a home of its own whose
- * `antigravity-cli` links that sign-in's file. A refresh agy makes there replaces the link with the new file, which then
- * goes back where the account keeps it.
- */
-async function signInUsage(root: AccountRoot, name: string, env: NodeJS.ProcessEnv, kind: AgyAccountKind | undefined): Promise<{ env: NodeJS.ProcessEnv; done(): Promise<void> }> {
-  const home = join(root.dir("antigravity", name), "usage-home")
-  const own = signInFile(env, name)
-  const placed = join(home, ".gemini", "antigravity-cli", SIGN_IN_FILE)
-  await mkdir(dirname(placed), { recursive: true, mode: 0o700 })
-  // An Enterprise sign-in is read the way it signs in.
-  if (kind) await writeAgySettings(dirname(placed), kind)
-  const there = await lstat(placed).catch(() => null)
-  if (there && !there.isSymbolicLink()) await rm(placed, { force: true })
-  if (!there?.isSymbolicLink()) await symlink(own, placed)
-  return {
-    // agy on Windows finds its home from USERPROFILE, not HOME.
-    env: { ...env, HOME: home, USERPROFILE: home, GEMINI_HOME: join(home, ".gemini"), AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" },
-    async done() {
-      const after = await lstat(placed).catch(() => null)
-      if (!after || after.isSymbolicLink()) return
-      try {
-        await rename(placed, own)
-      } catch (error) {
-        hostWarn("antigravity", "a sign-in agy refreshed while reading usage wasn't kept", { error: errorMessage({ error }) })
-      }
-    },
-  }
 }
 
 /**
@@ -247,13 +216,13 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       if (kind?.kind === "agent-platform") return { status: "unavailable", detail: "Agent Platform bills its use to your Google Cloud project." }
       if (!existsSync(signInFile(base, name))) return { status: "missing-credentials" }
       const own = withoutOtherSignIns(base)
-      const usage = await signInUsage(root, name, own, kind)
-      try {
-        // agy is found as the person's environment finds it; the read runs in the account's own home.
-        return await readAgyUsage(own, unread, (executable) => runAgyUsage(executable, usage.env))
-      } finally {
-        await usage.done()
-      }
+      return withAgyUsageHome(geminiFolder(own), agySignInDirectory(name), async (home) => {
+        const gemini = join(home, ".gemini")
+        if (kind) await writeAgySettings(join(gemini, AGY_CLI_DATA), kind)
+        // Find agy in the person's environment, but give it only this account's sign-in.
+        const env = { ...own, HOME: home, USERPROFILE: home, GEMINI_HOME: gemini, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" }
+        return readAgyUsage(own, unread, (executable) => runAgyUsage(executable, env))
+      })
     },
     nativeLogin: true,
     loginKinds: ANTIGRAVITY_KINDS,
@@ -273,8 +242,11 @@ export function antigravityAccounts(root: AccountRoot, secrets: Secrets) {
       // (`claimAgyRunDirectory`). Its conversations are links into the shared store, which a removal never follows, so
       // every conversation stays.
       const gemini = geminiFolder(childProcessEnv(process.env))
+      const runs = join(gemini, AGY_RUNS)
+      const parent = await entryAt(runs)
+      if (parent && !parent.isDirectory()) throw new Error("Antigravity's launch folder points elsewhere.")
+      await rm(join(runs, agySignInDirectory(name)), { recursive: true, force: true })
       await rm(join(gemini, agySignInDirectory(name)), { recursive: true, force: true })
-      await rm(join(gemini, AGY_RUNS, agySignInDirectory(name)), { recursive: true, force: true })
       await rm(root.dir("antigravity", name), { recursive: true, force: true })
       return {}
     },

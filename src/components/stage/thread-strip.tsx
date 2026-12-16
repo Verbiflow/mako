@@ -1,3 +1,4 @@
+import { useThreadTitle } from "@/state/thread-titles"
 import { memo } from "react"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { harnessLabel } from "@/lib/harness-label"
@@ -49,8 +50,9 @@ const ThreadTab = memo(function ThreadTab({
     (state) => (ref ? threadStatus(ref, state) : { kind: "idle" as const }),
     sameThreadStatus
   )
+  const named = useThreadTitle(ref?.threadId, path)
   if (!ref) return null
-  const title = threadName(undefined, ref, harnessLabel)
+  const title = named ?? threadName(undefined, ref, harnessLabel)
   const close = () => {
     closeThreadTab(path)
     if (active) threads.closeViewer()

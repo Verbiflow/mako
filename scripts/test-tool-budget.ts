@@ -3,6 +3,7 @@ import { z } from "zod"
 import { Tiktoken } from "js-tiktoken/lite"
 import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { AGENT_TOOL_ROLES, AGENT_TOOLS, ROLE_HIDES, type AgentToolRole } from "@mako/host/contracts/agent-tools"
+import { SIMULATOR_TOOLS } from "@mako/host/contracts/simulators"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { compactSchema } from "@mako/host/tools/compact-schema"
 import { COMPUTER_MANIFEST } from "@mako/host/tools/computer-manifest"
@@ -42,7 +43,7 @@ async function measure(role: AgentToolRole): Promise<RoleCost> {
   return { total: { tokens: sum("tokens") + told.tokens, bytes: sum("bytes") + told.bytes }, instructions: told, tools: each }
 }
 
-const measured = Object.fromEntries(await Promise.all(AGENT_TOOL_ROLES.map(async (role) => [role, await measure(role)] as const)))
+const measured = Object.fromEntries(await Array.fromAsync(AGENT_TOOL_ROLES, async (role) => [role, await measure(role)] as const))
 
 // Each role is offered every agents_* tool but those it hides, and every other tool alike.
 const everyAgentTool = AGENT_TOOLS.map((tool) => tool.mcp.name)
@@ -88,13 +89,36 @@ for (const role of AGENT_TOOL_ROLES) console.log(`${role}: ${Object.keys(measure
 const budget = antigravityAcp.layer.toolBudget!.bytes
 const LEAN_SHARE = 0.87
 const Json = z.json()
-for (const role of AGENT_TOOL_ROLES) {
-  const { tools } = await makoToolList(role)
-  const lean = tools.reduce((sum, tool) => sum + JSON.stringify({ name: tool.name, description: tool.description, parameters: compactSchema(Json.parse(tool.inputSchema), true, false) }).length, 0)
-  assert.ok(lean <= budget * LEAN_SHARE, `${role}'s lean listing is ${lean} bytes, over ${Math.round(LEAN_SHARE * 100)}% of agy's ${budget}: shorten the largest descriptions`)
-  // Mako's own are handed first (`fitTools`), with room kept for more_tools and call_tool, which reach the person's
-  // servers that don't fit: all of it fits, whatever the person adds.
-  const own = lean + listedBytes(COMPUTER_MANIFEST.tools) + OVERFLOW_RESERVE
-  assert.ok(own <= budget, `${role}'s lean listing, mako-computer and more_tools come to ${own} bytes, past agy's ${budget}`)
-  console.log(`${role} for agy: ${lean} bytes without field words, ${own} with mako-computer and more_tools (budget ${budget})`)
+const Input = z.looseObject({ type: z.literal("object") })
+const optional = ["automation_run", ...SIMULATOR_TOOLS.map((tool) => tool.mcp.name)]
+// Before a turn, the registrars can lack a role. They then list the union of all roles, including agents_report and issue_link.
+for (const role of [...AGENT_TOOL_ROLES, undefined]) {
+  const label = role ?? "unclassified"
+  const { tools } = await makoToolList(role, { fullAccess: true, inRun: true, simulators: true, beforeTurn: role === undefined })
+  const compact = tools.map((tool) => ({ ...tool, inputSchema: Input.parse(compactSchema(Json.parse(tool.inputSchema), true, false)) }))
+  const names = new Set((role === undefined ? AGENT_TOOL_ROLES : [role]).flatMap((known) => Object.keys(measured[known].tools)))
+  assert.deepEqual(compact.map((tool) => tool.name).sort(), [...names, ...optional].sort(), `${label}'s tools with optional groups`)
+  const regular = compact.filter((tool) => names.has(tool.name))
+  for (const name of ["pull_request_open", "pull_request_merge"]) {
+    const tool = regular.find((each) => each.name === name)
+    assert.match(JSON.stringify(tool?.inputSchema), /only when the person has chosen it/, `${name} keeps the condition for using the app`)
+  }
+  const description = (name: string) => regular.find((tool) => tool.name === name)?.description ?? ""
+  if (role === undefined) {
+    assert.match(description("pull_request_merge"), /^Call only when the user asks/, "before the turn, full access cannot yet be confirmed")
+  }
+  assert.match(description("thread_history"), /search requires query/i)
+  assert.match(description("thread_history"), /thread to project.*list.*batch.*next/i)
+  assert.match(description("worktree_move"), /several repositories.*omit base/i)
+  assert.match(description("agents_start"), /workspace\.base.*workspace\.branch/)
+  assert.match(description("agents_read"), /omit view.*actions.*exact Thread ID/)
+  assert.match(description("wait"), /clientKey.*list.*finished Fin.*agents_read/)
+  assert.match(description("pull_request_status"), /finished jobs.*pass repository/)
+  assert.match(description("pull_request_merge"), /queued.*nothing was queued.*uncertain/)
+  const lean = listedBytes(regular)
+  assert.ok(lean <= budget * LEAN_SHARE, `${label}'s lean listing is ${lean} bytes, over ${Math.round(LEAN_SHARE * 100)}% of agy's ${budget}: shorten the largest descriptions`)
+  // Count UTF-8 bytes exactly as fitTools does. Optional tools also compete with the two overflow tools.
+  const own = listedBytes(compact) + listedBytes(COMPUTER_MANIFEST.tools) + OVERFLOW_RESERVE
+  assert.ok(own <= budget, `${label}'s lean listing with optional tools, mako-computer and more_tools comes to ${own} bytes, past agy's ${budget}`)
+  console.log(`${label} for agy: ${lean} bytes without field words, ${own} with optional tools, mako-computer and more_tools (budget ${budget})`)
 }

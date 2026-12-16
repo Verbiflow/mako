@@ -1,7 +1,8 @@
 import "./lib/scratch-git.mjs"
 import { Git } from "@mako/git"
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { ChildProcess, execFileSync } from "node:child_process"
+import { subscribe, unsubscribe, type ChannelListener } from "node:diagnostics_channel"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -12,7 +13,8 @@ import { portListening, threadEnvironmentInstructions } from "@mako/host/workspa
 import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
 import { perThreadValues, publishDraft, recipePath, RecipeSchema, saveDraft, withLinkDefault } from "@mako/host/workspaces/thread-recipe"
 import { childHistory, type FileHistory } from "@mako/host/workspaces/watch-backend"
-import { carryOutputs, carryReport, LINKED_MARK, linkedEntries, missingEntries, ownPackages } from "@mako/host/workspaces/worktree-carry"
+import { carryFiles, carryOutputs, carryReport, ignoredEntries, LINKED_MARK, linkedEntries, matchedEntries, missingEntries, ownPackages } from "@mako/host/workspaces/worktree-carry"
+import { z } from "zod"
 import { parse as parseYaml } from "yaml"
 import { TraceRefresh } from "@mako/host/workspaces/app-probe"
 import { reapApps } from "./lib/reap-apps.ts"
@@ -47,6 +49,8 @@ write(join(main, "node_modules", "@scope", "tiny", "index.js"), "module.exports 
 write(join(main, "node_modules", ".vite", "deps.json"), "{}\n")
 write(join(main, "node_modules", ".package-lock.json"), "{}\n")
 symlinkSync("../../packages/ui", join(main, "node_modules", "@scope", "ui"))
+symlinkSync(join(main, "packages", "ui"), join(main, "node_modules", "absolute-ui"))
+write(join(main, "node_modules", ".cache", "tool"), "local")
 mkdirSync(join(main, "node_modules", ".bin"))
 symlinkSync("../left-pad/cli.js", join(main, "node_modules", ".bin", "left-pad"))
 git(main, "add", "-A")
@@ -148,6 +152,7 @@ try {
   assert.equal(readlinkSync(join(modules, "left-pad")), join(main, "node_modules", "left-pad"))
   assert.equal(readlinkSync(join(modules, "@scope", "tiny")), join(main, "node_modules", "@scope", "tiny"))
   assert.equal(readFileSync(join(modules, "@scope", "ui", "index.js"), "utf8"), "module.exports = 'fix ui'\n", "a workspace package is this checkout's own code")
+  assert.equal(readlinkSync(join(modules, "absolute-ui")), "../packages/ui", "the workspace link still works after a spare moves")
   assert.equal(realpathSync(join(modules, ".bin", "left-pad")), realpathSync(join(main, "node_modules", "left-pad", "cli.js")))
   assert.equal(readlinkSync(join(modules, ".bin", "left-pad")), "../left-pad/cli.js")
   assert.equal(existsSync(join(modules, ".vite")), false, "caches stay each checkout's")
@@ -190,6 +195,8 @@ try {
     writeFileSync(join(modules, "left-pad", "index.js"), "module.exports = 'changed here'\n")
     assert.equal(readFileSync(join(main, "node_modules", "left-pad", "index.js"), "utf8"), "module.exports = 'left-pad'\n", "a change in the copy stays out of the main checkout")
     assert.equal(readFileSync(join(modules, "@scope", "ui", "index.js"), "utf8"), "module.exports = 'fix ui'\n")
+    assert.equal(realpathSync(join(modules, "absolute-ui")), join(fix, "packages", "ui"))
+    assert.equal(existsSync(join(modules, ".cache")), false, "taking ownership leaves the main checkout's tool state behind")
   } else {
     assert.match(answer, /^node_modules no longer links to the main checkout's, and is gone here: this volume can't copy them cheaply, so run the install \(.*\) to make it in full before using it\.$/, "never told it has a copy it doesn't")
     assert.equal(existsSync(modules), false)
@@ -211,6 +218,81 @@ try {
   // The main checkout is never linked, and owning there changes nothing.
   assert.deepEqual(await ownPackages(gitRunner, main, linking), [])
   assert.equal(existsSync(join(main, "node_modules", LINKED_MARK)), false)
+
+  // A different lockfile prunes only the private clone. An install might have finished here first.
+  const lock = (version: string) => JSON.stringify({ packages: {
+    "node_modules/left-pad": { version },
+    "node_modules/absolute-ui/node_modules/tiny": { version },
+  } })
+  const installed = worktree("installed", "installed ui")
+  const fresh = worktree("fresh", "fresh ui")
+  const nested = join(main, "packages", "ui", "node_modules", "tiny", "file")
+  write(nested, "original")
+  write(join(main, "package-lock.json"), lock("1"))
+  const local = join(installed, "node_modules", "left-pad", "file")
+  const record = join(installed, "node_modules", ".package-lock.json")
+  write(local, "mine")
+  write(record, "{}")
+  for (const checkout of [installed, fresh]) {
+    write(join(checkout, "package-lock.json"), lock("2"))
+    await carryOutputs(gitRunner, main, checkout, [install])
+  }
+  assert.equal(readFileSync(local, "utf8"), "mine")
+  assert.equal(readFileSync(record, "utf8"), "{}")
+  assert.equal(readFileSync(nested, "utf8"), "original", "cleanup never follows a workspace link into the main checkout")
+  assert.equal(existsSync(join(fresh, "node_modules", "left-pad")), false)
+  if (owned.cloned) {
+    assert.equal(realpathSync(join(fresh, "node_modules", "absolute-ui")), join(fresh, "packages", "ui"))
+    const child = worktree("child", "child ui")
+    write(join(child, "package-lock.json"), lock("2"))
+    await carryOutputs(gitRunner, fresh, child, [{ ...install, link: false }])
+    assert.equal(realpathSync(join(child, "node_modules", "absolute-ui")), join(child, "packages", "ui"), "a linked Git checkout can supply a clone too")
+  }
+  rmSync(join(main, "packages", "ui", "node_modules"), { recursive: true })
+  write(join(main, "package-lock.json"), "{\"v\":1}\n")
+
+  // A folder above a nested repository isn't itself an ignored folder, even with Windows separators.
+  const project = join(root, "nested")
+  const app = join(project, "group", "app")
+  write(join(project, "group", "AGENTS.md"), "instructions")
+  write(join(app, ".gitignore"), "local/data\nnode_modules/\n")
+  write(join(app, "local", "tracked"), "tracked")
+  write(join(app, "local", "data"), "copy")
+  write(join(app, "local", "node_modules", "pkg", "index.js"), "pkg")
+  git(app, "init", "-q", "-b", "main")
+  git(app, "add", "local/tracked")
+  assert.deepEqual(await ignoredEntries(gitRunner, project), ["group/AGENTS.md", "group/app/local/data", "group/app/local/node_modules"])
+  assert.deepEqual(await matchedEntries(gitRunner, project, ["group/app/local/tracked"]), [])
+
+  if (process.platform === "darwin") {
+    // Finish a local install during clonefile, after carry has already seen that the path was free.
+    const file = join(installed, "local", "data")
+    const started = z.object({ process: z.instanceof(ChildProcess) })
+    const installDuringClone: ChannelListener = (message) => {
+      const child = started.parse(message).process
+      queueMicrotask(() => {
+        if (child.spawnfile === "/usr/bin/osascript") write(file, "installed")
+      })
+    }
+    subscribe("child_process", installDuringClone)
+    try {
+      const result = await carryOutputs(gitRunner, app, installed, [{ ...install, inputs: [], outputs: ["local/data"], link: false }])
+      assert.equal(readFileSync(file, "utf8"), "installed")
+      assert.deepEqual(result.carried, [])
+    } finally {
+      unsubscribe("child_process", installDuringClone)
+      rmSync(join(installed, "local"), { recursive: true, force: true })
+    }
+  }
+
+  // The destination branch can have a link where the source had a real directory.
+  const outside = join(root, "outside")
+  mkdirSync(outside)
+  symlinkSync(outside, join(installed, "local"), "junction")
+  await assert.rejects(carryFiles(gitRunner, app, installed, [{ path: "local/data", link: false }]), /outside this worktree/)
+  await assert.rejects(carryOutputs(gitRunner, app, installed, [{ ...install, inputs: [] }]), /outside this worktree/)
+  assert.equal(existsSync(join(outside, "data")), false)
+  assert.equal(existsSync(join(outside, "node_modules")), false)
 
   // Proving a draft reads the file system's history under what the links reach in the main checkout:
   // an app that only runs its linked packages passes, one that writes through a link fails, naming the file.

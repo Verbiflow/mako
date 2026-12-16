@@ -4,7 +4,7 @@ import type { AgentsRespondInput } from "@mako/host/contracts/agents"
 import { askWords, childGroup, childLine, childStateOf, finAskWaiting, finLine, personQuestions, questionWords, rosterChildren } from "@mako/host/contracts/children"
 import type { FinAsk, NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native-agents"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { conversationRoster, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
+import { acpStore, actionableFins, conversationRoster, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
 
 /** One of an Apex's Fins asking the person, as the Apex's roster carries it: theirs to answer from the Apex's Thread. */
 export interface PersonAsk {
@@ -90,6 +90,9 @@ export type FinAnswer = Pick<AgentsRespondInput, "option" | "answer" | "allow">
  */
 export async function answerFin(apexConversation: string, ask: PersonAsk, answer: FinAnswer): Promise<boolean> {
   if (!hasBridge()) return false
+  const agent = actionableFins(acpStore.get(), apexConversation)?.find(entry => entry.child?.thread === ask.fin)
+  if (!agent || !(personQuestions(agent).some(open => open.ask?.id === ask.ask.id) ||
+      agent.child?.asides?.some(aside => aside.ask.id === ask.ask.id))) return false
   try {
     const answered = await getMako().agentsRespond(apexConversation, { fin: ask.fin, ask: ask.ask.id, request: crypto.randomUUID(), ...answer })
     if ("refused" in answered) {

@@ -2,10 +2,11 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { localWords } from "@mako/protocol/computer-words"
+import { ColdBatch } from "../base/cold-batch.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
-import { worktreeCheckout, type ThreadWorktree } from "../contracts/thread-worktrees.js"
+import { worktreeCheckout, type ThreadWorktree, type WorktreeRetentionSettings } from "../contracts/thread-worktrees.js"
 
 /** How many checkouts one of Mako's own passes takes to the account: each is a capture and an upload. */
 const PASS_CHECKOUTS = 4
@@ -19,12 +20,14 @@ export interface ColdAccount {
   heldBytes(sha256: string): Promise<number | null>
 }
 
+type Retention = Pick<WorktreeRetentionSettings, "days" | "kept" | "finishedFins">
+
 interface Deps {
   /** Where Thread worktrees live; nothing outside it is ever taken. */
   root: string
   worktrees(): ThreadWorktree[]
-  /** The hot days: a Thread worked in within them stays whole here (Settings › Maintenance). */
-  hotDays(): Promise<number>
+  settings(): Promise<Retention>
+  closedFinished(thread: ThreadId): boolean
   /** When the Thread was last worked in, settled; undefined while it's at work or its state is unknown. */
   quietAt(thread: ThreadId): number | undefined
   /** Whether the Thread is an Apex with a Fin still open: it stays hot while its Fins work. */
@@ -59,6 +62,7 @@ export class ColdWorktrees {
   readonly store = "cold"
   readonly #deps: Deps
   #pass: Promise<number> | undefined
+  readonly #batch = new ColdBatch()
 
   constructor(deps: Deps) { this.#deps = deps }
 
@@ -69,12 +73,15 @@ export class ColdWorktrees {
     const account = this.#deps.account()
     // Without the cloud plan there's no cold tier at all, rather than a row of things it can't do.
     if (!account || (await account.unavailable())) return []
-    const days = await this.#deps.hotDays()
+    const settings = await this.#deps.settings()
+    // A preview needs one process snapshot. Retirement checks again before capture and after upload.
+    let files: Promise<string[]> | undefined
+    const openFiles = () => files ??= this.#deps.openFiles()
     const items: ReclaimItem[] = []
     for (const [path, members] of this.#checkouts()) {
       const [first] = members
       if (!first) continue
-      const verdict = await this.#verdict(path, members, days).catch((error) => (error instanceof Kept ? error.message : "Its state couldn't be read; it stays."))
+      const verdict = await this.#verdict(path, members, settings, openFiles).catch((error) => (error instanceof Kept ? error.message : "Its state couldn't be read; it stays."))
       const quietAt = this.#deps.quietAt(first.thread)
       // Hot ones aren't the cold tier's to list: their worktrees are what Settings › Maintenance counts as kept.
       if (verdict === HOT) continue
@@ -82,7 +89,7 @@ export class ColdWorktrees {
         id: `cold:${path}`, store: "cold", path, thread: first.thread, label: this.#deps.title(first.thread) ?? `Thread ${first.thread.slice(0, 8)}`,
         project: first.project.slice(first.project.lastIndexOf(sep) + 1), bytes: null, ...(quietAt !== undefined && { usedAt: quietAt }),
         class: verdict ? "keep" : "now",
-        reason: verdict || `Quiet for ${days} days: its worktree goes to your Mako cloud as it stands and comes back with the next message.`,
+        reason: verdict || `Quiet for ${settings.days} days. Its worktree goes to your Mako cloud and comes back with the next message.`,
       })
     }
     return items
@@ -112,8 +119,8 @@ export class ColdWorktrees {
   }
 
   async #run(): Promise<number> {
-    const ready = (await this.items()).filter((item) => item.class === "now").sort((a, b) => (a.usedAt ?? 0) - (b.usedAt ?? 0)).slice(0, PASS_CHECKOUTS)
-    const outcome = await this.reclaim(ready)
+    const batch = this.#batch.take(await this.items(), PASS_CHECKOUTS)
+    const outcome = await this.reclaim(batch)
     let went = 0
     for (const [id, result] of outcome) {
       if (result === true) went += 1
@@ -132,14 +139,15 @@ export class ColdWorktrees {
   }
 
   /** Why it stays (`HOT` for a hot Thread), or "" when it may go. */
-  async #verdict(path: string, members: readonly ThreadWorktree[], days: number): Promise<string> {
+  async #verdict(path: string, members: readonly ThreadWorktree[], settings: Retention, openFiles = () => this.#deps.openFiles()): Promise<string> {
     const [first] = members
     if (!first) throw new Kept("It has no repository.")
     const quietAt = this.#deps.quietAt(first.thread)
-    if (quietAt === undefined || this.#now() - quietAt < days * 86_400_000 || this.#deps.leadsOpenFins(first.thread)) return HOT
+    if (quietAt === undefined || this.#now() - quietAt < settings.days * 86_400_000 || this.#deps.leadsOpenFins(first.thread)) return HOT
+    if (settings.kept.some(kept => kept === path || inside(kept, path)) || (settings.finishedFins === false && this.#deps.closedFinished(first.thread))) throw new Kept("Explicitly kept.")
     if (!inside(this.#deps.root, path) || (await realpath(path).catch(() => "")) !== path) throw new Kept("The checkout is outside Mako's worktrees or uses a link.")
     if (this.#deps.worktrees().some((row) => row.thread !== first.thread && (worktreeCheckout(row) === path || inside(path, row.path)))) throw new Kept("Shared with another Thread.")
-    const open = await this.#deps.openFiles().catch(() => null)
+    const open = await openFiles().catch(() => null)
     if (!open) throw new Kept("Open-file state is unavailable.")
     if (open.some((file) => file === path || inside(path, file)) || (await this.#deps.using(path)).length) throw new Kept("A process, provider, terminal or app has the checkout open.")
     return ""
@@ -151,7 +159,7 @@ export class ColdWorktrees {
     if (!account || unavailable) throw new Kept(unavailable ?? "The account is unavailable.")
     const members = this.#checkouts().get(path)
     if (!members?.length) throw new Kept("The checkout is no longer registered.")
-    const verdict = await this.#verdict(path, members, await this.#deps.hotDays())
+    const verdict = await this.#verdict(path, members, await this.#deps.settings())
     if (verdict === HOT) throw new Kept("Its Thread was worked in since; it stays.")
     if (verdict) throw new Kept(verdict)
     await mkdir(this.#deps.scratch, { recursive: true, mode: 0o700 })
@@ -171,7 +179,7 @@ export class ColdWorktrees {
         bytes += checkpoint.bytes
       }
       // Looked at again after the uploads: a Thread worked in meanwhile keeps its checkout.
-      const again = await this.#verdict(path, members, await this.#deps.hotDays())
+      const again = await this.#verdict(path, members, await this.#deps.settings())
       if (again) throw new Kept(again === HOT ? "Its Thread was worked in since; it stays." : again)
       await this.#deps.retire(path, checkpoints)
       hostLog("storage", "a cold Thread's worktree went to the account", { path, repositories: members.length, bytes, ms: Math.round(performance.now() - started) })

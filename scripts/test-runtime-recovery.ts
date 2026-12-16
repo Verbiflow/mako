@@ -24,7 +24,7 @@ async function rejection<T>(promise: Promise<T>): Promise<Error> {
 // repeated blindly.
 for (const channel of readOnlyHostCalls) assert.ok(isHostChannel(channel), `${channel} is not a host channel`)
 for (const channel of replayableHostCalls) assert.ok(isHostChannel(channel), `${channel} is not a host channel`)
-for (const mutation of ["mako:git-stage", "mako:git-commit", "mako:git-push", "mako:prompt", "mako:set-cwd", "mako:lifecycle-command", "mako:install-update", "mako:thread-run", "mako:terminal-write", "mako:live-cancel", "mako:live-cancel-request", "mako:live-stop-agent"]) {
+for (const mutation of ["mako:preference-set", "mako:preference-offer", "mako:harness-order", "mako:fin-default-choose", "mako:fin-policy-save", "mako:fin-role-rules-save", "mako:fin-ceiling-set", "mako:fin-on-run-out", "mako:git-stage", "mako:git-commit", "mako:git-push", "mako:prompt", "mako:set-cwd", "mako:lifecycle-command", "mako:install-update", "mako:thread-run", "mako:terminal-write", "mako:live-cancel", "mako:live-cancel-request", "mako:live-stop-agent"]) {
   assert.ok(!readOnlyHostCalls.has(mutation), `${mutation} must never be repeated blindly`)
   assert.equal(hostCallReplay(mutation), "never")
 }
@@ -39,7 +39,7 @@ assert.ok(!readOnlyHostCalls.has("mako:live-prompt"))
 {
   const { value, calls } = link(10)
   const attempts: number[] = []
-  const result = await invokeWithRecovery("mako:live-transfer", async (attempt) => {
+  const result = await invokeWithRecovery("mako:live-fork", async (attempt) => {
     attempts.push(attempt)
     if (attempt === 1) throw new RuntimeDisconnectedError(true)
     return { accepted: true }
@@ -80,8 +80,8 @@ function link(reconnectAfterMs: number | null) {
   assert.deepEqual(calls, ["dropped:500"])
 }
 
-// A lost reply leaves a person's decision or note uncertain, even if the host recorded delivery.
-for (const channel of ["mako:git-commit", "mako:agents-respond", "mako:agents-direct"]) {
+// A lost reply leaves these writes uncertain. Repeating one could reach a different account or owner.
+for (const channel of ["mako:preference-set", "mako:preference-offer", "mako:live-transfer", "mako:live-edit-queued", "mako:git-commit", "mako:agents-respond", "mako:agents-direct"]) {
   const { value, calls } = link(10)
   let attempts = 0
   const failure = await rejection(invokeWithRecovery(channel, async () => {

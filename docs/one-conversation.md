@@ -256,6 +256,23 @@ Several Threads now work in one place: a split Thread's siblings, a fork, a `+` 
 - **Moves** are per Thread, as now. The place chip offers them; no control moves a Session.
 - **Fins** are Threads with a parent edge, as now. Opening one opens a tab with its crumb ("Apex › Fin").
 
+## Thread names on another computer
+
+The owner publishes the Thread name in `threadTitle` on each Session in the account list. It can be a person's
+rename, a name given at creation, an automatically generated title or the first Session's fallback. The Session's
+own `title` stays separate. A rename changes the listing even if no Session revision changes. Clearing a name
+publishes the fallback again.
+
+The receiving desk indexes those names by Thread ID alongside the live list. Opening a reading copy keeps the
+listed name. Reconnecting refreshes it, and removing the listing drops it. There is no second copy in the local
+Thread store and no name request per row. The rail, its filter, a lone tab, the palette and notifications read
+the same name. A local window's older path rename can stand in for a generated name until imported. A stored
+explicit name takes precedence over that override.
+
+A harness switch keeps the Thread ID. Tabs for several Sessions of one Apex keep their individual labels.
+A Fin keeps its own name and a fork has its own ID. The palette opens a listed conversation by its identity,
+so equal titles on unrelated Threads stay distinct.
+
 ## The tab model
 
 A tab is something open in this window, across Threads:

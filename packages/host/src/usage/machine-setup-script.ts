@@ -82,17 +82,18 @@ if [ "$step" = install ]; then
     rm -rf "$old"
   done
   mkdir -p "$M/bin" "$HOME/.local/bin"
-  cat >"$M/bin/mako-host" <<WRAPPER
+  cat >"$M/bin/mako-host" <<'WRAPPER'
 #!/bin/sh
 # Mako's host, as Mako set it up from a Mac: an installed host, its harnesses in ~/.local as Settings installs them.
 # Set up by Mako: it runs cloud Threads in its slots unless its person turns that off (Settings › Devices).
 # With no command it runs the host through its launcher, which starts it again on a new build once no turn runs.
-export MAKO_PROD=1 MAKO_DEVICE_SLOTS=1 NPM_CONFIG_PREFIX="\$HOME/.local" MAKO_HOST_ROOT="$M"
-node="$M/node/v\$(cat "$M/current/.mako-node" 2>/dev/null)/bin/node"
-[ -x "\$node" ] || node=\$(ls -d "$M"/node/v*/bin/node 2>/dev/null | tail -n 1)
-export PATH="\$HOME/.local/bin:\$(dirname "\$node"):\$PATH"
-[ \$# -eq 0 ] && set -- launch
-exec "\$node" "$M/current/packages/host/dist/mako-host.js" "\$@"
+M="$HOME/.mako-host"
+export MAKO_PROD=1 MAKO_DEVICE_SLOTS=1 NPM_CONFIG_PREFIX="$HOME/.local" MAKO_HOST_ROOT="$M"
+node="$M/node/v$(cat "$M/current/.mako-node" 2>/dev/null)/bin/node"
+[ -x "$node" ] || node=$(ls -d "$M"/node/v*/bin/node 2>/dev/null | tail -n 1)
+export PATH="$HOME/.local/bin:$(dirname "$node"):$PATH"
+[ $# -eq 0 ] && set -- launch
+exec "$node" "$M/current/packages/host/dist/mako-host.js" "$@"
 WRAPPER
   chmod 755 "$M/bin/mako-host"
   ln -sfn "$M/bin/mako-host" "$HOME/.local/bin/mako-host"
@@ -139,8 +140,7 @@ fi
 # The host's own service, stopped: a join needs the data root to itself.
 stop_host() {
   if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then systemctl --user stop mako-host.service >/dev/null 2>&1 || true; fi
-  if [ -f "$M/host.pid" ]; then kill "$(cat "$M/host.pid")" 2>/dev/null || true; rm -f "$M/host.pid"; fi
-  "$M/bin/mako-host" stop >/dev/null 2>&1 || true
+  "$M/bin/mako-host" stop >/dev/null 2>&1 || fail start "the host did not confirm it stopped"
 }
 
 # Joins the account with a code the person confirms, unless it's joined already.
@@ -167,7 +167,8 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=$M/bin/mako-host
+ExecStart="%h/.mako-host/bin/mako-host"
+KillMode=mixed
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
@@ -184,47 +185,54 @@ UNIT
     if loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]; then linger=true; fi
   elif command -v crontab >/dev/null 2>&1; then
     # With no user systemd, cron starts it again when the machine restarts, where the machine has cron.
-    { crontab -l 2>/dev/null | grep -v '# mako-host$' || true; echo "@reboot $M/bin/mako-host >>$M/host.log 2>&1 # mako-host"; } | crontab - 2>/dev/null && linger=true
+    { crontab -l 2>/dev/null | grep -v '# mako-host$' || true; echo '@reboot "$HOME/.mako-host/bin/mako-host" launch --recover >>"$HOME/.mako-host/host.log" 2>&1 # mako-host'; } | crontab - 2>/dev/null && linger=true
   fi
   # The newest build's own command line asks the running host, whichever build that host is.
   newest="$M/current"; [ -d "$M/staged" ] && newest="$M/staged"
   cli_node="$M/node/v$(cat "$newest/.mako-node" 2>/dev/null)/bin/node"
   [ -x "$cli_node" ] || cli_node=$(ls -d "$M"/node/v*/bin/node 2>/dev/null | tail -n 1)
-  cli() { MAKO_PROD=1 MAKO_DEVICE_SLOTS=1 MAKO_HOST_ROOT="$M" "$cli_node" "$newest/packages/host/dist/mako-host.js" "$@"; }
-  start_host() {
-    if [ "$systemd" = true ]; then systemctl --user restart mako-host.service
-    else
-      stop_host
-      nohup "$M/bin/mako-host" >>"$M/host.log" 2>&1 </dev/null &
-      echo $! >"$M/host.pid"
-    fi
-  }
-  asked=0; answer=$(cli update --json 2>/dev/null) || asked=$?
+  export MAKO_PROD=1 MAKO_DEVICE_SLOTS=1 MAKO_HOST_ROOT="$M"
+  asked=0; answer=$("$cli_node" "$newest/packages/host/dist/mako-host.js" update --json 2>/dev/null) || asked=$?
   if [ "$asked" = 2 ]; then
-    # No host runs here: it starts on the newest build at once.
+    # Only an absent socket permits a fresh start. A service still starting needs no restart.
     if [ -d "$M/staged" ]; then ln -sfn "$(cd "$M/staged" && pwd -P)" "$M/current"; rm -f "$M/staged"; fi
-    start_host
+    if [ "$systemd" = true ]; then systemctl --user start mako-host.service
+    else nohup "$M/bin/mako-host" launch --recover >>"$M/host.log" 2>&1 </dev/null & fi
     update=restarted
+  elif [ "$asked" != 0 ]; then
+    fail start "the running host could not confirm the update"
   elif [ -L "$M/staged" ]; then
     case "$answer" in
       *'"kind":"installing"'*|*'"kind":"downloading"'*|*'"kind":"checking"'*) update=once-idle ;;
-      *)
-        # A host from before Mako's launcher can't move itself: it quits once its turns end, through its own stop, and
-        # starts again on the new build, from a process of its own that outlives this connection.
-        ln -sfn "$(cd "$M/staged" && pwd -P)" "$M/current"; rm -f "$M/staged"
-        if [ "$systemd" = true ]; then again='systemctl --user start mako-host.service'
-        else again='nohup "$1/bin/mako-host" >>"$1/host.log" 2>&1 </dev/null & echo $! >"$1/host.pid"'; fi
+      *'"kind":"unsupported"'*)
+        # Only a host without its own updater needs a handoff. Wait for its turns and a confirmed stop before
+        # changing current. A newer setup may have replaced this build while we waited.
+        staged=$(cd "$M/staged" && pwd -P)
         detach=""; command -v setsid >/dev/null 2>&1 && detach=setsid
-        nohup $detach sh -c "\"\$1/bin/mako-host\" stop --timeout 86400 >>\"\$1/install.log\" 2>&1; $again" mako-update "$M" >/dev/null 2>&1 </dev/null &
+        nohup $detach sh -ec '
+          "$1" "$2/packages/host/dist/mako-host.js" stop --timeout 86400
+          cd "$MAKO_HOST_ROOT"
+          [ "$(cd staged && pwd -P)" = "$2" ] || exit 0
+          ln -sfn "$2" current
+          rm -f staged
+          if [ "$3" = true ]; then exec systemctl --user start mako-host.service; fi
+          exec bin/mako-host launch --recover >>host.log 2>&1
+        ' mako-update "$cli_node" "$staged" "$systemd" >>"$M/install.log" 2>&1 </dev/null &
         update=once-idle
         ;;
+      *) fail start "the running host did not accept the staged build" ;;
     esac
   fi
   tries=0
-  until "$M/bin/mako-host" status 2>/dev/null | grep -q 'account connected'; do
+  until "$M/bin/mako-host" status 2>/dev/null | grep -q '^Links: *account connected'; do
     tries=$((tries + 1))
-    [ "$tries" -gt 90 ] && fail start "the host didn't connect to the account within 3 minutes: $(tail -n 2 "$M/host.log" 2>/dev/null | tr '\n' ' ')"
-    sleep 2
+    [ "$tries" -gt 92 ] && fail start "the host didn't connect to the account within 3 minutes"
+    case "$tries" in
+      1) sleep 0.25 ;;
+      2) sleep 0.5 ;;
+      3) sleep 1 ;;
+      *) sleep 2 ;;
+    esac
   done
   printf 'MAKO-STARTED {"service":"%s","linger":%s,"update":"%s"}\n' "$service" "$linger" "$update"
   exit 0

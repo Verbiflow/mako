@@ -7,7 +7,7 @@ import type { BorrowAnswer, BorrowPush, Borrower, Grant, Kind, Mode, Need, Refus
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "../base/local-borrowing.js"
 import { bringFiles, carryFiles, withInstructionFiles, ignoredEntries, matchedEntries, type BringEntry, type BringReport, type Staged } from "./worktree-carry.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
-import type { CarryEntry } from "./thread-recipe.js"
+import { readProjectRecipe, recipeFingerprint, type CarryEntry, type RecipeApprovalCheck } from "./thread-recipe.js"
 
 /**
  * A worktree's files from its project's main checkout, as borrowing: the recipe's `carry` and `worktree_bring` are
@@ -190,6 +190,18 @@ export class CheckoutBorrowing {
       for (const grant of checkoutGrants(this.borrowing.device, this.borrowing.account, Date.now())) await this.borrowing.grant(grant)
     })()
     return this.#seeded
+  }
+
+  /** Only the destination decides which recipe it trusts. Keep the fingerprint, never its contents, in the move. */
+  async forArrival(project: string, recipes: string | undefined, approvals: RecipeApprovalCheck) {
+    const read = await readProjectRecipe(this.#git, project, recipes, approvals)
+    if (read.kind === "unreadable") throw new Error("Check this device's project recipe before continuing.")
+    const recipe = read.kind === "recipe" ? read.recipe : undefined
+    return {
+      version: recipe ? recipeFingerprint(recipe) : "none",
+      keep: (checkout: string) => this.keep(checkout),
+      place: (thread: string, checkout: string) => this.arrive(thread, project, checkout, recipe?.carry ?? []),
+    }
   }
 
   /** A returning project can already hold links, including ones from another device's checkpoint. */

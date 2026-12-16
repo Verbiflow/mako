@@ -10,7 +10,7 @@ import { answerFin, type FinAnswer } from "@/state/fin-asks"
  * went on without an answer", out of Needs you and every count. Pressed, it opens onto the question's answers; one
  * given here still reaches the Fin, as a message, and the line goes once the roster says it was answered.
  */
-export const AsideAsks = memo(function AsideAsks({ agent, apex, apexTitle }: { agent: NativeAgent; apex: string; apexTitle: string }) {
+export const AsideAsks = memo(function AsideAsks({ agent, apex, apexTitle }: { agent: NativeAgent; apex?: string; apexTitle: string }) {
   const asides = agent.child?.asides
   if (!asides?.length) return null
   return (
@@ -22,11 +22,11 @@ export const AsideAsks = memo(function AsideAsks({ agent, apex, apexTitle }: { a
   )
 })
 
-function AsideLine({ agent, aside, apex, apexTitle }: { agent: NativeAgent; aside: SetAsideAsk; apex: string; apexTitle: string }) {
+function AsideLine({ agent, aside, apex, apexTitle }: { agent: NativeAgent; aside: SetAsideAsk; apex?: string; apexTitle: string }) {
   const [open, setOpen] = useState(false)
   const [sent, setSent] = useState<FinAnswer | undefined>(undefined)
   const send = (answer: FinAnswer) => {
-    if (sent || !agent.child) return
+    if (sent || !apex || !agent.child) return
     setSent(answer)
     void answerFin(apex, { fin: agent.child.thread, title: agent.title, harness: agent.provider, question: aside.question, ask: aside.ask }, answer).then((answered) => {
       if (!answered) setSent(undefined)
@@ -36,7 +36,8 @@ function AsideLine({ agent, aside, apex, apexTitle }: { agent: NativeAgent; asid
     <div data-aside-ask={aside.ask.id} className="flex flex-col">
       <button
         type="button"
-        aria-expanded={open}
+        disabled={!apex}
+        aria-expanded={open && !!apex}
         onClick={() => setOpen((value) => !value)}
         title={aside.question}
         className="pressable flex h-6 min-w-0 items-center gap-1.5 px-1.5 text-left text-label text-faint hover:bg-fill-hover hover:text-muted-foreground"
@@ -47,7 +48,7 @@ function AsideLine({ agent, aside, apex, apexTitle }: { agent: NativeAgent; asid
         <span aria-hidden className="shrink-0">·</span>
         <span className="shrink-0">{aside.words}</span>
       </button>
-      {open ? (
+      {open && apex ? (
         <div data-aside-answer className="flex flex-col gap-1.5 px-1.5 pt-1 pb-2">
           <p className="text-label text-muted-foreground">An answer here reaches {agent.title} as a message.</p>
           <FinAnswerButtons agent={agent} ask={aside.ask} apexTitle={apexTitle} sent={sent} send={send} />

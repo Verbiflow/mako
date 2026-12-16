@@ -25,6 +25,7 @@ import { APEX_MAIL_CAPABILITY } from "@mako/protocol/apex-mail"
 import { linkAdvertisement } from "@mako/host/base/advertiser"
 import { isJsonObject } from "@mako/host/base/json-values"
 import { unwatchedWork } from "@mako/host/base/event-loop"
+import { HostJobs } from "@mako/host/base/host-jobs"
 import { ORCHESTRATION_VERSION, ReportSchema, type AgentsNoticeCall, type AgentsNoticeFrom, type AgentsNoticeInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
 import type { AgentsStarted, AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import { GATEWAY_RUNTIME_ALLOWED, MACHINE_ALLOWED, runtimeAllows } from "@mako/host/contracts/gateway-allowed"
@@ -32,7 +33,7 @@ import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-
 import { OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
-import { OUTBOX_JOB, OUTBOX_RETRY_MAX_MS, type PlaceLink } from "@mako/host/conversations/agent-places"
+import { AgentPlaces, OUTBOX_JOB, OUTBOX_RETRY_MAX_MS, type PlaceLink } from "@mako/host/conversations/agent-places"
 import { declareAgentMethods } from "@mako/host/conversations/agent-tools"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import type { CloudFins } from "@mako/host/conversations/agents"
@@ -342,8 +343,8 @@ async function placed(how: { online?: boolean; linked?: boolean; objective?: str
   const conversation = cloud.world.store.conversationsOf(cloud.world.store.thread(there.child)!.sessions[0]!).at(-1)!
   if (how.linked !== false) cloud.link("credential-1")
   /** A report the Fin makes itself, kept on its machine and queued for its Apex. */
-  const report = async (key: string, summary: string): Promise<Report> => {
-    const told = await cloud.world.agents.report(cloud.world.caller(conversation), { status: "done", summary, question: `Decide ${key}?`, clientKey: key })
+  const report = async (key: string, summary: string, artifacts?: Report["artifacts"]): Promise<Report> => {
+    const told = await cloud.world.agents.report(cloud.world.caller(conversation), { status: "done", summary, ...(artifacts && { artifacts }), question: `Decide ${key}?`, clientKey: key })
     assert.ok(!("refused" in told), JSON.stringify(told))
     return cloud.world.store.reportsOf(there.child).find((each) => each.id === `report:${there.child}:${key}`)!
   }
@@ -408,7 +409,7 @@ async function replaced(large = false, legacy = false): Promise<void> {
   })
   try {
     if (legacy) {
-      await world.report("prior", "Result retained by the parent.")
+      await world.report("prior", "Result retained by the parent.", [{ kind: "file", ref: "/tmp/result.txt", sha256: "b".repeat(64) }])
       await until("the parent to keep the result", () => summaries(mac, world.child).length === 1)
     }
     const bound = { key: "run-id", name: "limited", places: ["cloud"] }
@@ -475,6 +476,10 @@ async function replaced(large = false, legacy = false): Promise<void> {
       const before = await savedRead()
       assert.ok("text" in before && before.text.includes("Fix the parser.") && before.text.includes(prior.summary))
       assert.ok(before.unconfirmed && before.pending?.asks[0]?.id === prior.id)
+      assert.ok(before.text.includes(`file: /tmp/result.txt · reported SHA-256 ${"b".repeat(64)}`))
+      const small = await mac.world.agents.read(apex.caller, { child: there.child, view: "saved", report: prior.id, maxChars: 200 })
+      assert.ok("text" in small && small.truncated && small.text.length <= 200 && small.text.includes("b".repeat(64)))
+      assert.ok(small.unconfirmed && before.text.startsWith(small.text.slice(0, 40)), "the saved check keeps its provenance")
       mac.world.store.keepPlaced(there.child, { recorded: true })
       const original = HandoffSchema.parse(saved).sessions[0]!
       assert.deepEqual(original.journals, [conversation])
@@ -587,6 +592,43 @@ async function apexOffThenOn(): Promise<void> {
     assert.equal(account.posts.length, 2, "and the machine posted nothing again")
     console.log("Apex off: two notices were admitted and held, not sent to a link that didn't advertise, and drained in order, once each, when the device's link said it takes them")
   } finally { await world.close() }
+}
+
+/** Both transports can return a receipt after disposal, when the host has closed the store. */
+async function lateReceipt(): Promise<void> {
+  const world = await placed({ linked: false })
+  const jobs = new HostJobs()
+  try {
+    const report = await world.report("late", "Kept during shutdown.")
+    for (const route of ["account", "device"]) {
+      const calls: string[] = []
+      const reply = Promise.withResolvers<void>()
+      const sender = new AgentPlaces({
+        jobs,
+        waiting: () => { calls.push("read"); return [{ edge: world.there, report }] },
+        taken: () => { calls.push("write") },
+        standing: () => ({ heard: 1, working: true, owner: 1, seq: 1 }),
+        link: { self: async () => undefined, devices: async () => [], call: async () => {
+          calls.push("device")
+          await reply.promise
+          return { heard: true }
+        } },
+        ...(route === "account" && { post: { post: async () => {
+          calls.push("account")
+          await reply.promise
+          return { kind: "answered", answer: { admitted: true, seq: 1 } } as const
+        } } }),
+      })
+      sender.queued(world.there.remote!.device)
+      sender.dispose()
+      reply.resolve()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.deepEqual(calls, ["read", route], "a late receipt cannot read or write the closed store")
+    }
+  } finally {
+    jobs.stop()
+    await world.close()
+  }
 }
 
 /** The Fin's host restarts with a report kept and not posted, and again with one posted whose answer it never heard: each reaches the Apex once. */
@@ -1199,6 +1241,7 @@ const cases: Array<[string, () => Promise<void> | void]> = [
   ["order", reachesInOrder],
   ["apex-off", apexOffThenOn],
   ["restart", finHostRestarts],
+  ["late-receipt", lateReceipt],
   ["replacement", replaced],
   ["legacy", () => replaced(false, true)],
   ["replacement-large", () => replaced(true)],

@@ -22,10 +22,12 @@ import { commandItems } from "@/components/palette/palette-sources"
 import { flatRows, searchPalette } from "@/components/palette/palette-search"
 import { commands } from "@/extend/commands"
 import { installProjectCommands } from "@/desk/project-commands"
-import { prefsStore, setProjectHidden } from "@/state/prefs"
+import { setProjectHidden } from "@/state/rail-projects"
+import { prefsStore } from "@/state/prefs"
 import { projectGroups, projectSettingsStore, saveProjectBase } from "@/state/project-settings"
 import { changeWithAgent } from "@/state/recipe-change"
-import { actions } from "@/state/session"
+import { actions, store } from "@/state/session"
+import { META } from "@/dev/mock-fixtures"
 import { threadsStore } from "@/state/thread-store"
 import { parseMarkup, query, queryAll, textOf } from "./lib/static-markup"
 
@@ -199,7 +201,12 @@ assert.deepEqual(sent.at(-1), { call: "saveProjectSettings", args: [API, { baseB
 // Change with an agent: Settings closes, a new Thread in the project, the recipe attached, the words the person's.
 {
   const opened: string[] = []
-  Object.assign(actions, { newConversationIn: async (folder: string) => { opened.push(folder); return true } })
+  Object.assign(actions, { newConversationIn: async (folder: string) => {
+    opened.push(folder)
+    // Attachment checks the draft still belongs to the requested folder after opening the tab.
+    store.set({ meta: { ...META, cwd: folder } })
+    return true
+  } })
   events.length = 0
   await changeWithAgent(apiApp)
   assert.deepEqual(opened, [API], "a new Thread in the project")
@@ -212,7 +219,7 @@ assert.deepEqual(sent.at(-1), { call: "saveProjectSettings", args: [API, { baseB
 
 // The project's right-click: one row for its settings, which hold its app, leading the folder's own group.
 {
-  const folder = { key: API, name: "api", cwd: API, refs: [], current: false, pinned: false, pinRank: -1, latest: "", order: "", priority: 0, running: 0, needsInput: 0, failed: 0, unread: 0, active: 0 }
+  const folder = { key: API, name: "api", cwd: API, rows: [], current: false, pinned: false, pinRank: -1, latest: "", order: "", priority: 0, running: 0, needsInput: 0, failed: 0, unread: 0, active: 0 }
   const menu = draw(
     <DropdownMenu.Root open modal={false}>
       <DropdownMenu.Trigger />

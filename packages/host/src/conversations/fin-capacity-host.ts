@@ -8,7 +8,7 @@ import { DISK_FREE_LEAST, SWAP_FREE_LEAST, type MacReading } from "./mac-capacit
 import type { WarmReading } from "./warm-limit.js"
 
 /** How long a reading of what Fins took stands when none comes after it: a few of the engine's looks. It says nothing of now past that. */
-const FIN_CORES_FRESH_MS = 30_000
+const SAMPLE_FRESH_MS = 30_000
 
 export interface FinCapacityDeps {
   /** This machine's load and pressure (`MacCapacity`). */
@@ -26,19 +26,22 @@ export interface FinCapacityDeps {
 
 /**
  * This device's Fins at once (`fin-capacity.ts`): its hardware and what a Fin costs here set the number, the governor
- * lowers it under sustained pressure, and the person's own number replaces both. `observe` reads the machine; the
- * engine calls it as it looks at what waits, with the Fins at work and their harnesses.
+ * lowers it under sustained pressure, and the person's own number replaces both. A shortage caps either number.
+ * The engine calls `observe` as it looks at what waits, with the Fins at work and their harnesses.
  */
 export class FinCapacity {
   readonly #deps: FinCapacityDeps
   readonly #governor = new CapacityGovernor()
   #mix: Record<string, number> = {}
-  /** The cores the Fins at work took at the last reading of their processes (`sampler`), and when it was read. */
-  #finCores = { cores: 0, at: 0 }
+  /** The last process sample also covers builds outside the managed app slots. */
+  #sample = { cores: 0, at: 0, extraBytes: 0 }
   #pressure: string | undefined
   #allowed: number | undefined
   #busyCores: number | undefined
   #pressedNow = false
+  // An average can outlast the remaining swap or disk. Let one Fin make progress and open one more
+  // place per healthy interval, even when several starts share the same machine reading.
+  #shortage: { limit: number; at: number; why: string } | undefined
   /** The Fins at work at the last look, and when memory was last read short: what the warm providers' number reads (`warm`). */
   #working = 0
   #memoryPressedAt: number | undefined
@@ -56,16 +59,41 @@ export class FinCapacity {
     // The whole process table is read only while there's a Fin in it to measure.
     if (fins?.length && this.#deps.sampler) {
       const readings = await this.#deps.sampler.sample(fins).catch(() => undefined)
-      for (const reading of readings ?? []) this.#deps.costs.add(reading)
-      if (readings) this.#finCores = { cores: readings.reduce((sum, reading) => sum + reading.cores, 0), at: this.#now() }
+      if (readings) {
+        let cores = 0
+        let extraBytes = 0
+        for (const reading of readings) {
+          cores += reading.cores
+          // Each Fin already has an ordinary memory allowance. Count only the excess against
+          // the shared build reserve, including tools we cannot recognize by executable name.
+          extraBytes += Math.max(0, reading.memoryBytes - this.#deps.costs.of(reading.harness).memoryBytes)
+          this.#deps.costs.add(reading)
+        }
+        this.#sample = { cores, extraBytes, at: this.#now() }
+      }
     }
     const reading = await this.#deps.read().catch(() => undefined)
-    const finCores = working && this.#now() - this.#finCores.at < FIN_CORES_FRESH_MS ? this.#finCores.cores : 0
+    if (!working) this.#sample = { cores: 0, at: 0, extraBytes: 0 }
+    const fresh = working > 0 && this.#now() - this.#sample.at < SAMPLE_FRESH_MS
+    const finCores = fresh ? this.#sample.cores : 0
     let memoryShort = false
     if (reading) {
       const pressure = pressureOf(reading, finCores, this.#hardware())
       memoryShort = pressure.memory === true
-      this.#governor.read(this.#now(), pressure)
+      const now = this.#now()
+      // Build slots cover app checks. A compiler started by a harness shell can consume their entire
+      // memory reserve before the OS reports pressure. Count its process tree in that case too.
+      const base = this.#base()
+      const building = fresh && this.#sample.extraBytes > base.builds * base.cost.buildMemoryBytes
+      if (pressure.memory || pressure.disk || building) {
+        this.#shortage = { limit: 1, at: now, why: pressure.memory ? "memory pressure" : pressure.disk ? "low disk space" : "builds using the memory reserve" }
+      } else if (this.#shortage && now - this.#shortage.at >= 10_000) {
+        this.#shortage.at = now
+        this.#shortage.why = "recovering from pressure"
+        this.#shortage.limit += 1
+        if (this.#shortage.limit >= Math.max(base.atOnce, this.#deps.own() ?? 0)) this.#shortage = undefined
+      }
+      this.#governor.read(now, pressure)
       this.#busyCores = reading.busyCores
       this.#pressedNow = Object.values(pressure).some(Boolean)
     }
@@ -118,6 +146,7 @@ export class FinCapacity {
    * machine and its idle cores leave a build's room, so an idle machine isn't held to one.
    */
   builds(): number {
+    if (this.#shortage) return 1
     const base = this.#base()
     const hardware = this.#hardware()
     const idle = !this.#pressedNow && this.#busyCores !== undefined && this.#busyCores + base.cost.buildCores <= hardware.cores - reserveOf(hardware).cores
@@ -138,7 +167,8 @@ export class FinCapacity {
   /** The number in force now. */
   atOnce(): number {
     if (this.#deps.fixed !== undefined) return this.#deps.fixed
-    return this.#deps.own() ?? this.#allowed ?? this.#allow()
+    const limit = this.#deps.own() ?? this.#allowed ?? this.#allow()
+    return this.#shortage ? Math.min(limit, this.#shortage.limit) : limit
   }
 
   reading(): FinCapacityReading {
@@ -146,9 +176,9 @@ export class FinCapacity {
     const allowed = this.#allowed ?? this.#allow()
     return {
       atOnce: this.atOnce(),
-      auto: allowed,
+      auto: this.#shortage ? Math.min(allowed, this.#shortage.limit) : allowed,
       why: base.why,
-      ...(this.#pressure && allowed < base.atOnce && { pressure: this.#pressure }),
+      ...(this.#shortage ? { pressure: this.#shortage.why } : this.#pressure && allowed < base.atOnce && { pressure: this.#pressure }),
       measured: this.#deps.costs.measured(),
     }
   }

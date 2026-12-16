@@ -473,6 +473,7 @@ export class AgentPlaces {
     this.restating += 1
     void this.posted(post, input).then(
       (sent) => {
+        if (this.stopped) return
         // No record of the Fin there, so nothing of its is held there: its Apex's device is told itself.
         if (sent.kind === "unrecorded") return notice.edge.remote?.source ? undefined : direct()
         hostLog("agents", sent.kind === "taken" ? "standing sent" : "standing not sent", { notice: input.id, working: input.standing?.working ?? false, ...(sent.kind === "taken" ? sent.fields : { why: sent.kind === "refused" ? sent.reason : sent.why }) })
@@ -590,11 +591,14 @@ export class AgentPlaces {
       const began = this.now()
       const post = this.way(edge)
       const posted = post ? await this.posted(post, input) : undefined
+      // Disposal closes the store. The next host can settle the same notice by its stable ID.
+      if (this.stopped) return
       // A moved parent has no permanent fallback address. Its Session may already have moved again.
       if (edge.remote.source && (!posted || posted.kind === "unrecorded"))
         return this.wait(device, id, "waiting for the original account to take the Fin’s reports")
       if (posted?.kind === "unrecorded") this.unrecorded(edge.child, id, device, posted.why)
       const sent = !posted || posted.kind === "unrecorded" ? await this.called(device, input) : posted
+      if (this.stopped) return
       if (sent.kind === "waits" && !sent.fin) return this.wait(device, id, sent.why, sent.waitMs)
       if (sent.kind === "waits") {
         held.add(edge.child)

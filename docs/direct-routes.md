@@ -34,25 +34,25 @@ The client offers its connection token as the subprotocols
 
 ## What goes direct
 
-Only a device's runtime endpoint goes direct: its host calls and the live
-streams of the conversations it runs (`session:<runtime>:<conversation>`).
-These stay on the gateway:
-
-- the account stream, its list and presence;
-- REST;
-- previews and ports;
-- files and media watches;
-- SSH;
-- cloud Threads.
+Only a device's runtime endpoint can go direct. It carries host calls and
+the live streams of the conversations it runs (`session:<runtime>:<conversation>`).
+The gateway still handles the account stream, device list and presence,
+REST, previews and ports, file and media watches, SSH and cloud Threads.
 
 The gateway is the only place that knows the account as a whole, and the only
 way in to a cloud machine.
+
+Before sending a runtime call, the client checks the size of the full UTF-8
+message, including the envelope and any base64 data. A request over 4 MiB
+(`DIRECT_FRAME_BYTES`) goes through the gateway from the start. This keeps
+large uploads within the limits of installed listeners. A small request can
+still receive a large reply directly. Other calls and streams keep their routes.
 
 ## Learning a device's routes
 
 A client asks the device itself, through the gateway, with the passive host
 call `mako:direct-routes` (`contracts/direct-routes.ts`). The answer
-(`DirectRoutesSchema`, `@mako/protocol/direct-routes`) lists up to two routes:
+(`DirectRoutesSchema`, `@mako/protocol/direct-routes`) lists routes of two kinds:
 
 - **`lan`**: `wss://<private IPv4>:<port>`, with the device's own self-signed
   certificate.
@@ -103,8 +103,9 @@ is open on it:
   interface (`localNetworkAddresses`). It's checked every 30 s, and rebound
   when the addresses change. The tailnet route is reachable only from the
   person's tailnet, and only where its ACLs allow.
-- **Bounded.** At most 64 connections at once and 4 MiB a frame. A client too
-  slow to follow is closed and follows again.
+- **Bounded.** The listener accepts up to 64 connections at once and up to
+  4 MiB per incoming message. A client too slow to follow is closed and follows
+  again.
 - **Revocation.** When a device is removed from the account or signs out,
   the account says so on its stream (`device-removed`), and every direct
   connection to or from it ends at once, as its gateway connections do:
@@ -132,8 +133,8 @@ is open on it:
 | Client | `lan` | `tailnet` |
 | --- | --- | --- |
 | Another Mac or Linux machine (host client) | yes | yes |
-| Desktop Chrome, Safari or Firefox (web client) | no | yes |
-| iOS Safari (web client) | no | yes, with the Tailscale app on |
+| Desktop Chrome, Safari or Firefox (web client) | no | if the page and browser allow it |
+| iOS Safari (web client) | no | if allowed and the Tailscale app is on |
 
 A browser can't take the LAN route, for three reasons:
 
@@ -153,11 +154,12 @@ A browser can't take the LAN route, for three reasons:
   person before a public page reaches a private address. That would be a
   prompt for every device, on a route that can't open anyway.
 
-So the web client lists only `tailnet` routes (`usable` in
-`src/web-client/gateway.ts`). A tailnet name has a public certificate, so
-there's no mixed content. Desktop Chrome may ask once for local-network access
-to a tailnet address. If the person says no, the probe fails and the client
-stays on the gateway without saying anything.
+The web client considers only `tailnet` routes (`usable` in
+`src/web-client/gateway.ts`). The page's Content Security Policy must allow
+the WebSocket destination. A `connect-src 'self'` rule blocks a cross-origin
+tailnet socket even when the browser trusts its certificate.
+The browser may also require local network access. If either policy blocks the
+connection, the client stays on the gateway.
 
 ## The tailnet route
 
@@ -196,20 +198,33 @@ answers.
 session. The person never sees which way a call went.
 
 1. **First contact.** The first call to a runtime goes through the gateway
-   while the routes are asked for. The client tries `lan` first, then
-   `tailnet`. It opens each, pings it, and waits up to `DIRECT_PROBE_MS`
-   (2.5 s). The first route that answers carries the runtime's calls and live
-   streams. Streams that were on the gateway end, and their followers follow
-   again on the direct route.
-2. **Falling back.** The direct connection may close, go silent past the
-   heartbeat, or be told `closing`. Then its streams end, and their followers
-   follow again at once through the gateway. A call in flight is answered
-   unknown, as on any dropped socket, and the caller repeats it under the same
-   operation ID. The repeat goes through the gateway. The device runs one
-   operation once, whichever way it came (`CarriedOperations` is shared by the
-   gateway link and the direct listener), so the repeat joins the run already
-   under way. A call that went first through the gateway stays there for its
-   repeats.
+   while the client asks for routes. A LAN address gets a 100 ms head start.
+   If it stays silent, the client tries the tailnet before any additional LAN
+   addresses. A failed probe frees its place immediately. The client probes
+   at most two addresses at once per runtime, each for up to 2.5 seconds
+   (`DIRECT_PROBE_MS`), including opening the authenticated socket.
+   Only probes race. The first authenticated socket to answer a ping takes
+   new calls immediately. Followers of that runtime's gateway streams
+   subscribe again on the direct socket.
+
+   If the tailnet answers first, a LAN socket already opening can finish
+   within its original deadline. If its first ping was still outstanding,
+   the client measures one more ping to separate setup time from latency.
+   A faster LAN takes new calls and subscriptions. Existing calls and streams
+   finish on the tailnet socket. It closes when the last one ends.
+
+   Removal or shutdown cancels discovery and all probes. A probe that
+   expires or loses while waiting for a shared credential refresh or module
+   load skips socket creation. Other callers can still use the result.
+2. **Falling back.** If a direct socket drops, its followers subscribe again
+   on the surviving direct route or through the gateway. A credential refusal
+   sends the client back through the gateway. A call lost before its reply
+   has an unknown outcome. The router never resends it.
+
+   If the caller repeats an operation ID, the client uses the original
+   socket while available and the gateway once that socket is gone. A call
+   first sent through the gateway stays there. The gateway link and direct
+   listener share `CarriedOperations`, so a repeat joins an existing run.
 3. **Coming back.**
    - Routes are tried again after 2 s, 10 s, 30 s, 1 min, then every 5 min
      (`DIRECT_RETRY_MS`).
@@ -217,6 +232,29 @@ session. The person never sees which way a call went.
      resume) retries at once.
    - A route that held for 30 s resets the backoff.
    - A route that comes back takes the runtime's streams again.
+
+When the gateway confirms a device call never reached its owner, a desktop
+can read the account's copy for 15 seconds. If the viewer stays connected
+and the owner rejoins, the first new batch advancing an affected open
+conversation can prompt one passive check of that Session per outage.
+The desktop skips stream replays and known stale updates. The batch itself
+never proves the owner is back. A silent owner or clock skew can leave
+recovery to the regular check.
+
+A newly authenticated route to that runtime triggers a passive
+`mako:live-state` check. If the Session is missing or its reader closed
+during the check, the desktop tries one other open reader. Missing Sessions
+move to the back for the next round. A runtime refusal ends the round.
+A matching answer tells the affected windows to read
+again, even if there was no copy. A late refusal cannot undo a newer owner
+answer. The check never sends a message or wakes a machine. If no route
+comes back, the desktop keeps checking every 15 seconds while needed.
+
+After a wake or gateway reconnect, a fresh account list can show no change
+even though the owner is reachable again. On that link, the desktop checks
+each previously unreachable owner with open readers once, skipping devices
+the account still marks quiet. A reply from a superseded check cannot
+replace the current one. The regular check still covers a failed reconnect.
 
 Each conversation's live stream numbers its updates on the direct listener
 from `DIRECT_SEQ_BASE` (2^52), far above any gateway number, which counts from
@@ -236,6 +274,9 @@ loopback (`npm run bench:sync-latency -- --direct`).
 
 ## Tests and proof
 
+- `packages/protocol/test/run.mjs` uses paired sockets and a fake clock to
+  cover a silent or slow-opening LAN, stream continuity, cancellation,
+  destination checks, the UTF-8 message limit and no replay on disconnect.
 - `scripts/test-direct-routes.ts` (in `test:cloud-conversations`) runs a real
   listener on loopback with tokens signed as the gateway signs them. It covers:
   - token refusals: none, another account, another key, expired, another

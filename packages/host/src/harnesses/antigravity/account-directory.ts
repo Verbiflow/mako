@@ -1,7 +1,7 @@
-import type { Stats } from "node:fs"
-import { lstat, mkdir, readdir, readlink, rename, rmdir, symlink, unlink } from "node:fs/promises"
+import { mkdir, readdir, rename, rmdir } from "node:fs/promises"
 import { join } from "node:path"
 import { AGY_CLI_DATA } from "@mako/sessions"
+import { entryAt, linkDirectory, preparing, privateDirectory } from "./links.js"
 import { hostLog, hostWarn } from "../../base/host-log.js"
 import { errorMessage } from "../../base/error-message.js"
 
@@ -28,23 +28,19 @@ export const AGY_SHARED_ENTRIES = ["conversations", "brain", "annotations", "imp
  */
 export async function ensureAgyAccountDirectory(gemini: string, directory: string): Promise<void> {
   if (directory === AGY_CLI_DATA) return
+  return preparing(gemini, directory, () => shareConversations(gemini, directory))
+}
+
+async function shareConversations(gemini: string, directory: string): Promise<void> {
   const shared = join(gemini, AGY_CLI_DATA)
   const own = join(gemini, directory)
-  await mkdir(own, { recursive: true })
+  await privateDirectory(own)
   for (const entry of AGY_SHARED_ENTRIES) {
     const target = join(shared, entry)
     const at = join(own, entry)
     await mkdir(target, { recursive: true })
-    let found: Stats | null = null
-    try {
-      found = await lstat(at)
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
-    }
-    if (found?.isSymbolicLink()) {
-      if (await readlink(at) === target) continue
-      await unlink(at)
-    } else if (found?.isDirectory()) {
+    const found = await entryAt(at)
+    if (found?.isDirectory()) {
       const kept = await moveInto(at, target)
       if (kept.length) {
         hostWarn("antigravity", "an account's conversations weren't all moved into the shared store; they stay where they were", { directory, entry, kept: kept.length })
@@ -52,16 +48,11 @@ export async function ensureAgyAccountDirectory(gemini: string, directory: strin
       }
       await rmdir(at)
       hostLog("antigravity", "an account's conversations joined the shared store", { directory, entry })
-    } else if (found) {
+    } else if (found && !found.isSymbolicLink()) {
       hostWarn("antigravity", "an account's folder holds a file where its conversations go; it is left as it is", { directory, entry })
       continue
     }
-    try {
-      await symlink(target, at)
-    } catch (error) {
-      // Another launch made it meanwhile: the same link.
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
-    }
+    await linkDirectory(target, at)
   }
 }
 
@@ -70,7 +61,7 @@ async function moveInto(from: string, to: string): Promise<string[]> {
   const kept: string[] = []
   for (const name of await readdir(from)) {
     const destination = join(to, name)
-    if (await lstat(destination).then(() => true, () => false)) {
+    if (await entryAt(destination)) {
       kept.push(name)
       continue
     }

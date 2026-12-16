@@ -27,7 +27,7 @@ export function journalSignature(path: string): string | undefined {
   const db = statSync(path, { throwIfNoEntry: false })
   if (!db) return undefined
   const wal = statSync(`${path}-wal`, { throwIfNoEntry: false })
-  return `${db.ino}:${db.size}:${db.mtimeMs}:${wal ? `${wal.size}:${wal.mtimeMs}` : "-"}`
+  return `${db.ino}:${db.size}:${db.mtimeMs}:${wal?.size ? `${wal.size}:${wal.mtimeMs}` : "-"}`
 }
 
 /** A read's fields, as `readRetirement` returns them and the reader posts them, each with its batch. */

@@ -11,6 +11,7 @@ import { inputsDigest, type CarryEntry, type PrepareStep, type Recipe } from "./
 import { discoverRepositories } from "../git/index.js"
 import type { Git } from "@mako/git"
 import { onWindows, onLinux, onMac } from "../base/platform.js"
+import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import type { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
@@ -268,7 +269,12 @@ async function sharesBlocks(repoRoot: string, checkout: string): Promise<boolean
   if (!onLinux()) return false
   const probe = join(checkout, `.mako-clone-probe-${randomUUID()}`)
   try {
-    await copyFile(join(repoRoot, ".git", "HEAD"), probe, constants.COPYFILE_FICLONE_FORCE)
+    // A linked checkout has a .git file. A project of several repositories has no .git of its own.
+    const dotGit = join(repoRoot, ".git")
+    const info = await lstat(dotGit).catch(() => undefined)
+    if (!info && (await lstat(repoRoot)).dev !== (await lstat(checkout)).dev) return false
+    const source = !info ? join(checkout, PROJECT_CHECKOUT_FILE) : info.isDirectory() ? join(dotGit, "HEAD") : dotGit
+    await copyFile(source, probe, constants.COPYFILE_FICLONE_FORCE)
     return true
   } catch {
     return false
@@ -289,6 +295,52 @@ const TOOL_STATE = [".cache", ".mf"]
 /** A package folder, linked package by package; how npm, pnpm and Yarn lay one out, not a guess about the project. */
 function packageFolder(entry: string): boolean {
   return basename(entry) === "node_modules"
+}
+
+/** Only prune inside the unpublished clone. A package on the way down can itself link to a workspace. */
+async function pruneClone(clone: string, entry: string, stale: readonly string[]): Promise<void> {
+  const paths = stale.map((path) => relative(entry, path)).filter((path) => path && !path.startsWith("..") && !isAbsolute(path))
+  await mapLimit(paths, 8, async (path) => {
+    let folder = clone
+    for (const part of path.split(sep).slice(0, -1)) {
+      folder = join(folder, part)
+      try {
+        if (!(await lstat(folder)).isDirectory()) return
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") return
+        throw error
+      }
+    }
+    await rm(join(clone, path), { recursive: true, force: true })
+  })
+}
+
+/** Absolute workspace links must still reach this checkout after a spare moves. Visit package links only. */
+async function localPackageLinks(clone: string, from: string, root: string, scoped = false): Promise<void> {
+  const items = await readdir(clone, { withFileTypes: true })
+  await mapLimit(items, 16, async (item) => {
+    const path = join(clone, item.name)
+    if (!scoped && item.isDirectory() && (item.name === ".bin" || item.name.startsWith("@"))) {
+      await localPackageLinks(path, join(from, item.name), root, true)
+    } else if (item.isSymbolicLink()) {
+      const target = await readlink(path)
+      if (!isAbsolute(target) || !inside(target, root)) return
+      await rm(path)
+      await symlink(relative(from, target) || ".", path)
+    }
+  })
+}
+
+/** A clone of another checkout's links would still write through them after the install took ownership. */
+async function prepareClone(clone: string, from: string, entry: string, stale: readonly string[]): Promise<void> {
+  const info = await lstat(clone)
+  if (info.isSymbolicLink() || existsSync(join(clone, LINKED_MARK))) throw new Error(`${entry} is linked and needs a fresh install.`)
+  if (!info.isDirectory()) return
+  if (stale.length) await pruneClone(clone, entry, stale)
+  if (!packageFolder(entry)) return
+  for (const name of TOOL_STATE) if (existsSync(join(clone, name))) await removeBelowAgents(join(clone, name))
+  const root = resolve(from, ...entry.split("/").map(() => ".."))
+  await localPackageLinks(clone, from, root)
 }
 
 /**
@@ -325,7 +377,7 @@ export async function linkEntry(repoRoot: string, checkout: string, entry: strin
       const text = await readlink(source)
       const reached = resolve(dirname(source), text)
       if (asIs || (inside(reached, repoRoot) && !inside(reached, from))) {
-        await symlink(isAbsolute(text) && inside(reached, repoRoot) ? join(checkout, relative(repoRoot, reached)) : text, target)
+        await symlink(isAbsolute(text) && inside(reached, repoRoot) ? relative(dirname(source), reached) || "." : text, target)
         links += 1
         return
       }
@@ -354,7 +406,7 @@ async function linkedTo(checkout: string, entry: string): Promise<string | undef
   if (info?.isDirectory()) return (await readFile(join(path, LINKED_MARK), "utf8").catch(() => undefined))?.trim() || undefined
   if (!info?.isSymbolicLink()) return undefined
   const target = await readlink(path).catch(() => "")
-  return isAbsolute(target) && !inside(target, checkout) && target.endsWith(`${sep}${entry}`) ? target : undefined
+  return isAbsolute(target) && !inside(target, checkout) && target.endsWith(join(sep, entry)) ? target : undefined
 }
 
 /** Which entries `patterns` match in `checkout` link to the main checkout's. */
@@ -395,9 +447,9 @@ export async function ownPackages(git: Git, checkout: string, steps: readonly Pr
   const cloned = await cloneTrees(present.map(({ from, clone }) => [from, clone]), false)
   const owned: Array<{ entry: string; cloned: boolean }> = []
   for (const item of staged) {
-    await rename(item.to, item.links)
     const index = present.indexOf(item)
-    const made = index >= 0 && cloned[index] === true
+    const made = index >= 0 && cloned[index] === true && await prepareClone(item.clone, item.from, item.entry, []).then(() => true, () => false)
+    await rename(item.to, item.links)
     if (made) await rename(item.clone, item.to)
     else await rm(item.clone, { recursive: true, force: true })
     await rm(item.links, { recursive: true, force: true })
@@ -453,12 +505,59 @@ function inside(path: string, root: string): boolean {
 }
 
 /**
+ * A branch can replace a parent of an ignored file with a link. Check each parent before writing through it.
+ * Add missing folders one at a time so a background carry never recreates a checkout that was just retired.
+ */
+async function checkDestination(checkout: string, entry: string, create = false): Promise<void> {
+  const destination = join(checkout, entry)
+  const outside = () => new Error(`${entry}'s destination points outside this worktree, so it wasn't brought.`)
+  if (!inside(destination, checkout)) throw outside()
+  let parent = checkout
+  for (const part of relative(checkout, destination).split(sep).slice(0, -1)) {
+    parent = join(parent, part)
+    if (create) {
+      try {
+        await mkdir(parent)
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+      }
+    }
+    try {
+      if (inside(await realpath(parent), checkout)) continue
+    } catch (error) {
+      if (!create && error instanceof Error && "code" in error && error.code === "ENOENT") return
+      throw error
+    }
+    throw outside()
+  }
+}
+
+/**
  * Told of each thing Mako is about to place, while it's still in Mako's staging folder beside the checkouts, where
  * nothing else writes: `relative` is where in the checkout it will land, `staged` where it is now. What's recorded
  * here is exactly what Mako made, before anything else can add to it. `land` puts it in place and says whether it
  * did; the one told decides whether it's called at all, and answers with whether it landed.
  */
 export type Staged = (relative: string, staged: string, land: () => Promise<boolean>) => Promise<boolean>
+
+/** An install can finish during a clone. A regular file lands only if we can create a new name for it. */
+async function landStaged(checkout: string, relative: string, temporary: string): Promise<boolean> {
+  const to = join(checkout, relative)
+  await checkDestination(checkout, relative, true)
+  const info = await lstat(temporary)
+  if (info.isFile()) {
+    try {
+      await link(temporary, to)
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EEXIST") return false
+      throw error
+    }
+    return true
+  }
+  if (await lstat(to).catch(() => undefined)) return false
+  await rename(temporary, to)
+  return true
+}
 
 /**
  * Builds a placement in the staging folder, tells `staged` of it, then lands it at `relative` without replacing
@@ -469,23 +568,7 @@ async function placeStaged(checkout: string, relative: string, build: (temporary
   const staging = join(dirname(checkout), CARRYING)
   await mkdir(staging, { recursive: true, mode: 0o700 })
   const temporary = join(staging, randomUUID())
-  const to = join(checkout, relative)
-  const land = async () => {
-    await mkdir(dirname(to), { recursive: true })
-    const info = await lstat(temporary)
-    if (info.isFile()) {
-      try {
-        await link(temporary, to)
-      } catch (error) {
-        if (error instanceof Error && "code" in error && error.code === "EEXIST") return false
-        throw error
-      }
-      return true
-    }
-    if (await lstat(to).catch(() => undefined)) return false
-    await rename(temporary, to)
-    return true
-  }
+  const land = () => landStaged(checkout, relative, temporary)
   try {
     await build(temporary)
     return await (staged ? staged(relative, temporary, land) : land())
@@ -584,9 +667,7 @@ export async function bringFiles(git: Git, repoRoot: string, checkout: string, e
     const source = await realpath(join(repoRoot, path))
     if (!inside(source, repoRoot)) throw new Error(`${path} points outside the main checkout, so it wasn't brought.`)
     if (virtualEnvironment(source)) throw new Error(`${path} is a Python virtual environment. Run its install step in this worktree instead.`)
-    let parent = dirname(join(checkout, path))
-    while (!(await lstat(parent).catch(() => undefined))) parent = dirname(parent)
-    if (!inside(await realpath(parent), checkout)) throw new Error(`${path}'s destination points outside this worktree, so it wasn't brought.`)
+    await checkDestination(checkout, path)
   }
   for (const [path, link] of selected) {
     const to = join(checkout, path)
@@ -672,51 +753,40 @@ export async function carryOutputs(git: Git, repoRoot: string, checkout: string,
     const unsafe = matched.filter((entry) => virtualEnvironment(join(repoRoot, entry)))
     for (const entry of unsafe) result.skipped.push(`${entry} is a Python virtual environment, which names its own folder; it's made here instead.`)
     const wanted = matched.filter((entry) => !unsafe.includes(entry) && !existsSync(join(checkout, entry)))
-    const staged = wanted.map((entry) => ({ entry, from: join(repoRoot, entry), to: join(checkout, entry), temporary: join(staging, randomUUID()) }))
+    for (const entry of wanted) await checkDestination(checkout, entry)
     const entries: string[] = []
     // Links would be the main checkout's own outputs, which don't fit these inputs; a clone is this checkout's to change.
     if (step.link && fits) {
-      // The links are the main checkout's outputs, so there's nothing for the step to catch up on until the inputs change.
-      if (staged.length) await mkdir(staging, { recursive: true, mode: 0o700 })
-      for (const { entry, to, temporary } of staged) {
-        try {
-          await mkdir(dirname(to), { recursive: true })
-          await linkEntry(repoRoot, checkout, entry, temporary)
-          await rename(temporary, to)
-          entries.push(entry)
-        } catch {
-          await rm(temporary, { recursive: true, force: true })
-        }
+      for (const entry of wanted) {
+        if (await placeLink(repoRoot, checkout, entry).catch(() => false)) entries.push(entry)
       }
       if (entries.length) result.carried.push({ command: step.command, inputs: step.inputs, digest: here, entries })
       continue
     }
-    if (staged.length) {
+    if (wanted.length) {
+      const staged = wanted.map((entry) => ({ entry, from: join(repoRoot, entry), temporary: join(staging, randomUUID()) }))
       await mkdir(staging, { recursive: true, mode: 0o700 })
-      await Promise.all(staged.map(({ to }) => mkdir(dirname(to), { recursive: true })))
       const cloned = await cloneTrees(staged.map(({ from, temporary }) => [from, temporary]), background)
-      for (const [index, { entry, to, temporary }] of staged.entries()) {
+      for (const [index, { entry, from, temporary }] of staged.entries()) {
         if (!cloned[index]) {
           await rm(temporary, { recursive: true, force: true })
           continue
         }
         try {
-          if (packageFolder(entry)) await Promise.all(TOOL_STATE.map((name) => removeBelowAgents(join(temporary, name))))
-          await rename(temporary, to)
-          entries.push(entry)
+          await prepareClone(temporary, from, entry, stale)
+          if (await landStaged(checkout, entry, temporary)) entries.push(entry)
         } catch {
-          await removeBelowAgents(temporary)
+          // The install will make any output we couldn't place.
+        } finally {
+          await rm(temporary, { recursive: true, force: true })
         }
       }
       if (entries.length < staged.length) result.skipped.push(`${step.command}: ${staged.length - entries.length} of its outputs couldn't be cloned on this volume.`)
     }
     // Outputs of other inputs are a head start, not a result: the step still runs, and fills in what goes here.
-    if (!fits) {
-      await Promise.all(stale.map((path) => removeBelowAgents(join(checkout, path))))
-      continue
-    }
+    if (!fits) continue
     if (entries.length) result.carried.push({ command: step.command, inputs: step.inputs, digest: here, entries })
-    const whole = matched.length > 0 && !unsafe.length && matched.every((entry) => existsSync(join(checkout, entry)))
+    const whole = matched.length > 0 && !unsafe.length && entries.length === wanted.length && matched.every((entry) => existsSync(join(checkout, entry)))
     if (records && whole && main.done[step.command] === there) {
       const current = await records.prepared(checkout)
       // A run under way records its own outcome; claiming it done beneath it would outlive a failure.

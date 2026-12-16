@@ -59,8 +59,11 @@ symlinks into the private checkout: never `git add -f` them. Public audits go in
 
 - `npm run lint` passes with zero warnings and zero errors. Don't disable, downgrade or bypass a lint rule to get
   there; existing debt is never a reason to add more.
-- Run the suites your change touches (`npm run test:<name>` in `package.json`, or `npx tsx scripts/test-<name>.ts`),
-  and add or extend a test there. CI runs the rest.
+- Verify the feature locally. Run `npm run typecheck`, `npm run build` and the affected suites
+  (`npm run test:<name>` or `npx tsx scripts/test-<name>.ts`). Add a focused regression test.
+- Keep pull requests and the merge queue fast. Don't add CI jobs or gate merges on routine checks.
+  Discuss exceptions first, and only for type checks or failures that would prevent a release.
+- Review the diff and remove dead paths, duplicate logic and unnecessary wrappers in the code you touched.
 - After changing host methods, run `npm run generate:host-inputs`.
 - A change to what crosses between builds (the link, the public API and its events, the daemons' wires) raises
   that surface's version or records why it needn't: `npm run test:protocol` says which (`docs/architecture.md`).

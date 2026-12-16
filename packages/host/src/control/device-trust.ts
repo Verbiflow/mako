@@ -1,3 +1,4 @@
+import { signDesktopGit, type DesktopGitScope } from "@mako/protocol/desktop-git"
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { DEVICE_MCP_CHECK_PATH, type DeviceMcpCheck } from "@mako/protocol/device-control"
 import { randomUUID } from "node:crypto"
@@ -773,6 +774,15 @@ export class DeviceTrustHost {
   }
 
   // ── Calling another device ────────────────────────────────────────────────────────────────────────────────────────
+
+  /** A clone cannot enroll a device or create a standing grant. The account rechecks the live key at use. */
+  async desktopGit(scope: DesktopGitScope) {
+    const facts = await this.#deps.account.facts()
+    if (!facts || facts.account !== scope.account || facts.device !== scope.device || !this.#trust || this.#listProblem) return undefined
+    const key = await this.#key(facts)
+    if (this.#live.get(key.id)?.device !== facts.device) return undefined
+    return signDesktopGit(scope, facts.env, key, this.#now())
+  }
 
   /**
    * What this device's call to `target` carries: the grant `target` gave the calling Thread (or its Apex), a runner

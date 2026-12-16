@@ -4,6 +4,7 @@ import type { TurnMedia } from "./turn-media.js"
 import type { ConversationMedia } from "./conversation-media.js"
 import type { RunArtifacts } from "./run-artifacts.js"
 
+export { evidenceStat, localEvidencePath } from "./evidence-file.js"
 export { TurnMedia } from "./turn-media.js"
 export { ConversationMedia, NOT_THIS_CONVERSATIONS, type ConversationHistory } from "./conversation-media.js"
 export { registerShowTool, type ShowToolDeps } from "./show-tool.js"

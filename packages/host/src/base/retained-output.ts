@@ -26,6 +26,7 @@ export type Excerpter = (lines: readonly string[], budget: RetainBudget) => Exce
 
 /** The share of a budget the start of a text takes: enough to see its shape, the rest read from its file. */
 const HEAD_SHARE = 4
+export const RETAINED_PREVIEW = Math.floor(RETAINED.chars / HEAD_SHARE)
 
 /** The text's whole first lines within a quarter of the budget; the first line's start when it alone is longer. */
 export const headExcerpt: Excerpter = (lines, budget) => {
@@ -69,7 +70,13 @@ export function retainedReply(text: string, file: string | undefined, options: {
  */
 export async function retainText(text: string, folder: string | undefined, name: string, options: { budget?: RetainBudget; excerpt?: Excerpter } = {}): Promise<string> {
   if (fitsReply(text, options.budget)) return text
-  if (!folder) return retainedReply(text, undefined, { ...options, unkept: "this conversation has no scratch folder" })
+  const saved = await saveOutput(text, folder, name)
+  return "file" in saved ? retainedReply(text, saved.file, options) : retainedReply(text, undefined, { ...options, unkept: saved.unkept })
+}
+
+/** JSON and plain text have different previews but keep the same complete file. */
+export async function saveOutput(text: string, folder: string | undefined, name: string): Promise<{ file: string } | { unkept: string }> {
+  if (!folder) return { unkept: "this conversation has no scratch folder" }
   const digest = createHash("sha256").update(text).digest("hex").slice(0, 12)
   const outputs = join(folder, "tool-output")
   const file = join(outputs, `${name.replace(/[^\w.-]+/g, "-").slice(0, 60) || "output"}-${digest}.txt`)
@@ -77,7 +84,7 @@ export async function retainText(text: string, folder: string | undefined, name:
     await mkdir(outputs, { recursive: true })
     await writeFile(file, text)
   } catch (error) {
-    return retainedReply(text, undefined, { ...options, unkept: `writing it to ${file} failed (${error instanceof Error ? error.message : String(error)})` })
+    return { unkept: `writing it to ${file} failed (${error instanceof Error ? error.message : String(error)})` }
   }
-  return retainedReply(text, file, options)
+  return { file }
 }

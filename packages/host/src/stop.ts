@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto"
 import { parseArgs } from "node:util"
 import { setTimeout as delay } from "node:timers/promises"
 import { LifecycleStateSchema } from "./contracts/app-lifecycle.js"
+import { dropLink, HOST_ROOT_ENV } from "./base/linux-host-layout.js"
 import { errorMessage } from "./base/error-message.js"
-import { appDataFolder, invokeRuntime, probeRuntime, runtimeDataRoot, runtimeLocation } from "./transport/index.js"
+import { appDataFolder, invokeRuntime, probeRuntime, runtimeDataRoot, runtimeLocation, settleRuntime } from "./transport/index.js"
 
 const USAGE = `Usage: mako-host stop [--profile <name> | --data-root <dir>] [--now] [--timeout <seconds>]
 
@@ -44,10 +45,16 @@ export async function stopHost(args: string[]): Promise<number> {
   }
   // Read each time: on Windows a host publishes a pipe of its own for each start.
   const socket = () => runtimeLocation(dataRoot).socket
-  const first = await probeRuntime(socket(), { timeoutMs: 5_000 }).catch(() => undefined)
-  if (first?.state !== "ready") {
-    console.log("No Mako host is running for this data root.")
+  const first = await settleRuntime(socket(), { timeoutMs: 5_000 }).catch(() => undefined)
+  if (first?.state === "absent") {
+    const root = process.env[HOST_ROOT_ENV]
+    if (root && !options.profile && !options["data-root"] && dropLink(root, "retry")) console.log("Canceled the pending host restart.")
+    else console.log("No Mako host is running for this data root.")
     return 0
+  }
+  if (first?.state !== "ready") {
+    console.error("mako-host stop: couldn't confirm whether the host is running")
+    return 1
   }
   const pid = first.info.pid
   const client = randomUUID()
@@ -69,7 +76,7 @@ export async function stopHost(args: string[]): Promise<number> {
   }
   for (const deadline = Date.now() + seconds * 1_000; Date.now() < deadline; await delay(100)) {
     const probe = await probeRuntime(socket(), { timeoutMs: 2_000 }).catch(() => undefined)
-    if (probe?.state !== "ready" && probe?.state !== "closing" && !alive(pid)) {
+    if (probe?.state === "absent" && !alive(pid)) {
       console.log(`Host ${pid} stopped.`)
       return 0
     }

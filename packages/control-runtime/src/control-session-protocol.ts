@@ -24,24 +24,12 @@ export const SessionDescriptorSchema = z.lazy(() => z
   .strict())
 export type SessionDescriptor = z.infer<typeof SessionDescriptorSchema>
 export const ControlJsInputSchema = z.object({
-  code: z.string().min(1).max(100_000).describe("JavaScript with top-level await; normal bindings persist between calls."),
+  code: z.string().min(1).max(100_000).describe("JavaScript with top-level await. Bindings persist across calls."),
   timeout_ms: z.number().int().min(1).optional().describe("Execution deadline in milliseconds, default 30000; values past 60000 run with 60000. Timeout resets program bindings; never replay an uncertain action."),
-  timeoutMs: z.number().int().min(1).optional().describe("The same deadline under the SDK's spelling."),
+  timeoutMs: z.number().int().min(1).optional().describe("Alias for timeout_ms. If both are set, timeout_ms wins."),
   title: z.string().min(1).max(100).optional().describe("Short description of the operation for the user."),
 }).strict()
-export const CONTROL_HELP_TOPICS = [
-  "discovery",
-  "connection",
-  "handles",
-  "actions",
-  "observations",
-  "assertions",
-  "recording",
-  "page",
-  "native",
-  "output",
-  "examples",
-] as const
+export { CONTROL_HELP_TOPICS } from "@mako/control/control"
 const jsonObject = z.lazy(() => z.record(z.string(), z.json()))
 const elementSelectorSchema = ControlSelectorSchema.extend({
   within: z.array(ControlScopeSchema).optional(),

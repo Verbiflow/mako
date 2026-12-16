@@ -35,7 +35,7 @@ if (command === "inspect") {
   process.exitCode = await (await loadDeviceCommands()).deviceCommand(command, args)
 } else if (command === "launch") {
   const { launchHost } = await import("./linux-launch.js")
-  process.exitCode = await launchHost()
+  process.exitCode = await launchHost(process.env, args.includes("--recover"))
 } else if (command === "update") {
   const { updateCommand } = await import("./update-cli.js")
   process.exitCode = await updateCommand(args)

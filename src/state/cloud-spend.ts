@@ -1,34 +1,19 @@
 import { CLOUD_SPEND_MAX_CENTS } from "@mako/host/contracts/fin-tuning"
 import { getMako } from "@/lib/bridge"
-import { createHook, createStore } from "@/state/store"
+import { createPreference } from "./preference"
 
 /**
  * The person's ceiling on a day's cloud spend, in cents (the `cloud.dailySpendCents` preference that follows their
  * account), as this window shows it: undefined while they never set one, which the account reads as
  * `CLOUD_SPEND_DEFAULT_CENTS`. The account reads it at each cloud start, so a change here holds the next one.
  */
-const store = createStore<{ cents: number | undefined }>({ cents: undefined })
-const useStore = createHook(store)
+const spend = createPreference<number | undefined>(undefined, Object.is)
+export const applyCloudSpend = spend.apply
+export const useCloudSpend = spend.useValue
 
-/** What the account says, as each read of the preferences says it. */
-export function applyCloudSpend(next: number | undefined): void {
-  if (next !== store.get().cents) store.set({ cents: next })
-}
-
-export function useCloudSpend(): number | undefined {
-  return useStore((state) => state.cents)
-}
-
-/** Sets the ceiling, or clears it (`null`, Mako's default): here at once, and the account's once it has it. */
-export async function setCloudSpend(cents: number | null): Promise<void> {
-  const before = store.get().cents
-  store.set({ cents: cents ?? undefined })
-  try {
-    await getMako().setPreference("cloud.dailySpendCents", cents)
-  } catch (error) {
-    store.set({ cents: before })
-    throw error
-  }
+/** A cleared ceiling uses the account default. */
+export function setCloudSpend(cents: number | null): Promise<void> {
+  return spend.save(cents ?? undefined, () => getMako().setPreference("cloud.dailySpendCents", cents))
 }
 
 /** A ceiling in cents as Settings › Models' field shows it, in dollars: "20", or "12.50". */

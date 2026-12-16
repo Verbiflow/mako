@@ -28,7 +28,7 @@ import {
   MessagesSquareIcon,
   SquareIcon,
 } from "lucide-react"
-import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, openAsk, rollup, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type OpenAsk, type Rollup } from "@mako/host/contracts/children"
+import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, openAsk, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type OpenAsk, type Rollup } from "@mako/host/contracts/children"
 import { FIN_WORD, finsWord } from "@mako/host/contracts/agents"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -43,14 +43,15 @@ import { observeVisibleAnimation } from "@/lib/visible-animation"
 import { useHarnessIdentity, harnessLabel } from "@/lib/harness-label"
 import { ASK_TOUCH } from "@/lib/ask-card"
 import { cn } from "@/lib/utils"
-import { acp, acpStore, useAcp } from "@/state/acp"
+import { finActionOwner, useAcp, useRailAcp } from "@/state/acp-state"
+import { stopFins } from "@/state/live-stop"
 import { scopedAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
 import {
   apexConversation,
   openFinInApex,
   useFinOpenable,
-  threadChildren,
+  threadRollup,
   useThreadAsks,
   useThreadChildren,
 } from "@/state/apex-fins"
@@ -156,7 +157,7 @@ export const NeedsRow = memo(function NeedsRow({
 }: {
   agent: NativeAgent
   question?: OpenAsk
-  apex: string
+  apex?: string
   apexTitle: string
   onOpen: (agent: NativeAgent) => void
   compact?: boolean
@@ -202,7 +203,7 @@ export const NeedsRow = memo(function NeedsRow({
         <ShiverElapsed agent={agent} className="text-label text-faint" />
       </div>
       <p className="mt-1.5 pl-7 text-ui break-words text-foreground/90">{askWords(open)}</p>
-      {ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} hint={!compact} onReview={reviewProposal} className="mt-2 pl-7" /> : null}
+      {apex && ask ? <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} hint={!compact} onReview={reviewProposal} className="mt-2 pl-7" /> : null}
     </div>
   )
 })
@@ -398,9 +399,7 @@ function ShiverCardBody({
   const scope = useConversationScope()
   const scoped = useAcp((state) => scopedAcp(state, scope)?.threadId)
   const thread = shownThread ?? scoped
-  const conversation = useAcp((state) =>
-    thread ? apexConversation(state, thread)?.key : undefined
-  )
+  const conversation = useRailAcp(state => finActionOwner(state, thread))
   const apexTitle = useApexCardTitle(thread)
   const children = useThreadChildren(thread)
   const notice = useThreadAsks(thread).find((ask) => isLimitAsk(ask.ask.id))
@@ -423,7 +422,7 @@ function ShiverCardBody({
   }, [thread, children.length])
   const [settledOpen, setSettledOpen] = useState(false)
   const rows = useMemo(() => buildRows(children, settledOpen), [children, settledOpen])
-  const counts = useMemo(() => rollup(children), [children])
+  const counts = useRailAcp(state => threadRollup(state, thread))
   const { virtualizer, items, totalSize } = useVirtualRows({
     count: rows.length,
     getScrollElement: () => scroller.current,
@@ -458,16 +457,15 @@ function ShiverCardBody({
     },
     [routed, thread, apexTitle]
   )
-  const stoppable = children.filter((agent) => agent.stoppable).length
+  const stoppable = conversation ? children.filter((agent) => agent.stoppable).length : 0
   // On the phone one tap stops every Fin; it asks first there, where a thumb brushes it easily.
-  const [confirmingStop, setConfirmingStop] = useState(false)
+  const [confirming, setConfirming] = useState<string>()
+  const confirmingStop = Boolean(conversation && confirming === conversation)
   const stopAll = useCallback(() => {
-    setConfirmingStop(false)
-    if (!conversation || !thread) return
-    for (const agent of threadChildren(acpStore.get(), thread))
-      if (agent.stoppable) void acp.stopAgent(conversation, agent.nativeId)
-  }, [conversation, thread])
-  if (!children.length || !conversation) return <>{fallback}</>
+    setConfirming(undefined)
+    if (conversation) stopFins(conversation)
+  }, [conversation])
+  if (!children.length) return <>{fallback}</>
   return (
     <section
       ref={card}
@@ -490,11 +488,11 @@ function ShiverCardBody({
           {rollupLine(counts)}
         </span>
         <ShiverBar counts={counts} className={compact ? "w-14" : "w-24"} />
-        {thread ? <ConversationButton key={conversation} thread={thread} conversation={conversation} title={apexTitle} compact={compact} /> : null}
+        {thread && conversation ? <ConversationButton key={conversation} thread={thread} conversation={conversation} title={apexTitle} compact={compact} /> : null}
         {stoppable ? (
           <button
             type="button"
-            onClick={compact ? () => setConfirmingStop((open) => !open) : stopAll}
+            onClick={compact ? () => setConfirming(confirmingStop ? undefined : conversation) : stopAll}
             title={`Stop ${finsWord(stoppable)} under ${apexTitle}; ${apexTitle} keeps running`}
             aria-expanded={compact ? confirmingStop : undefined}
             data-stop-all
@@ -510,7 +508,7 @@ function ShiverCardBody({
           <span className="min-w-0 flex-1 text-ui text-foreground">
             Stop {finsWord(stoppable)}? <span className="text-muted-foreground">This Thread keeps running.</span>
           </span>
-          <button type="button" onClick={() => setConfirmingStop(false)} className="pressable h-9 shrink-0 px-3 text-ui text-muted-foreground hover:bg-fill-hover">
+          <button type="button" onClick={() => setConfirming(undefined)} className="pressable h-9 shrink-0 px-3 text-ui text-muted-foreground hover:bg-fill-hover">
             Cancel
           </button>
           <button type="button" data-stop-all-yes onClick={stopAll} className="pressable h-9 shrink-0 bg-negative/15 px-3 text-ui font-medium text-negative hover:bg-negative/25">

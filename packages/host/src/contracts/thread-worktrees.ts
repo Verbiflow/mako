@@ -1,3 +1,4 @@
+import { windowsPath } from "@mako/protocol/attribution"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { ThreadId } from "./thread-identity.js"
 
@@ -35,15 +36,10 @@ export const projectCheckoutText = (project: string) => `${JSON.stringify({ proj
  * repository at the same place inside, all on the Thread's branch.
  */
 export function worktreeCheckout(worktree: Pick<ThreadWorktree, "path" | "repoRoot" | "project">): string {
-  const windows = /^[a-z]:[\\/]/i.test(worktree.project)
-  const comparable = (path: string) => windows ? path.replaceAll("\\", "/").toLowerCase() : path
-  const project = comparable(worktree.project)
-  const root = comparable(worktree.repoRoot)
-  if (!root.startsWith(project + "/")) return worktree.path
-  const inside = root.slice(project.length)
-  if (inside.slice(1).split("/").some(part => !part || part === "." || part === ".." || part.includes("\\"))) return worktree.path
-  const path = comparable(worktree.path)
-  return path.length > inside.length && path.endsWith(inside) ? worktree.path.slice(0, -inside.length) : worktree.path
+  if (!worktree.repoRoot.startsWith(`${worktree.project}/`) &&
+    !(windowsPath(worktree.project) && worktree.repoRoot.startsWith(`${worktree.project}\\`))) return worktree.path
+  const inside = worktree.repoRoot.slice(worktree.project.length)
+  return worktree.path.endsWith(inside) ? worktree.path.slice(0, -inside.length) : worktree.path
 }
 
 export interface WorktreeStartReceipt {

@@ -4,7 +4,7 @@ import { mock } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws"
 import { z } from "zod"
-import { PING, PONG } from "@mako/protocol"
+import { PING, PONG, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS } from "@mako/protocol"
 import { CloudLink } from "../packages/host/src/usage/cloud-link.ts"
 
 // Long enough that a runner stalled for a second can't make a link look silent, or an answer late.
@@ -12,6 +12,13 @@ const SILENT_MS = 3_000
 const ANSWER_MS = 1_500
 /** A hang guard: what the probe or a reach opens comes well before the 25 s heartbeat would find a link dead. */
 const OPENS_MS = 20_000
+
+/** Timers run first after a stall. Deliver queued socket events before the check phase. */
+async function advance(ms: number, queued?: () => void): Promise<void> {
+  mock.timers.tick(ms)
+  queued?.()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+}
 
 /** Idle accounts keep their old cadence; only current ownership waits get immediate probes. */
 async function heartbeatDeadline(): Promise<void> {
@@ -37,7 +44,6 @@ async function heartbeatDeadline(): Promise<void> {
     }
     close(): void { this.readyState = Socket.CLOSED; this.dispatchEvent(new Event("close")) }
   }
-  const advance = async (ms: number) => { mock.timers.tick(ms); await Promise.resolve(); await Promise.resolve() }
   mock.timers.enable({ apis: ["Date", "setTimeout"] })
   mock.method(Math, "random", () => 0.5)
   Reflect.set(globalThis, "WebSocket", Socket)
@@ -80,6 +86,35 @@ async function heartbeatDeadline(): Promise<void> {
     assert.equal(readings, settledReadings, "settled ownership cancels short timer wakeups as well as pings")
     assert.equal(first.pings, pings, "settled ownership cancels the short timer")
     idle.stop()
+    const delayed = new CloudLink(options)
+    try {
+      delayed.start()
+      await advance(0)
+      const socket = Socket.all.at(-1)!
+      const reply = () => socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
+      waiting = true
+      delayed.checkWaiting()
+      await advance(3_100, reply)
+      assert.equal(socket.readyState, Socket.OPEN, "a queued ownership reply wins over a late timer")
+      await advance(1_900)
+      assert.equal(socket.pings, 2, "the original five-second cadence continues")
+      await advance(3_000, () => {
+        waiting = false
+        delayed.checkWaiting()
+        waiting = true
+        delayed.checkWaiting()
+      })
+      assert.equal(socket.readyState, Socket.OPEN, "a cancelled deadline cannot close a new wait on the same link")
+      reply()
+      delayed.checkWaiting()
+      assert.equal(socket.pings, 3, "a prompt reply doesn't cause a burst of probes")
+      await advance(3_000)
+      assert.equal(socket.readyState, Socket.OPEN, "a frame just after the ping in the same millisecond counts")
+      reply()
+      delayed.checkWaiting()
+      await advance(3_000)
+      assert.equal(socket.readyState, Socket.CLOSED, "a frame just before the ping in the same millisecond cannot answer it")
+    } finally { delayed.stop(); waiting = false }
     const unnotified = new CloudLink(options)
     try {
       unnotified.start()
@@ -165,6 +200,89 @@ async function heartbeatDeadline(): Promise<void> {
       await advance(25_000)
       assert.equal(socket.readyState, Socket.CLOSED, "idle links retain their old 60-second silence policy")
     } finally { runtime.stop() }
+    const paused = new CloudLink({ ...options, name: "runtime", waiting: undefined })
+    try {
+      paused.start()
+      await advance(0)
+      const socket = Socket.all.at(-1)!
+      await advance(25_000)
+      await advance(50_000, () => socket.dispatchEvent(new MessageEvent("message", { data: PONG })))
+      assert.equal(socket.readyState, Socket.OPEN, "an overdue idle heartbeat also reads its queued reply")
+    } finally { paused.stop() }
+    const changed = new CloudLink({ ...options, name: "runtime", waiting: undefined })
+    try {
+      changed.start()
+      await advance(0)
+      const socket = Socket.all.at(-1)!
+      const reply = () => socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
+      reply()
+      changed.wake()
+      assert.equal(socket.pings, 0, "checking reachability alone leaves a recent link alone")
+      changed.wake("network")
+      await advance(500)
+      changed.wake("network")
+      assert.equal(socket.pings, 1, "network wakes share one immediate probe even after a recent frame")
+      await advance(1_000, reply)
+      assert.equal(socket.readyState, Socket.OPEN, "a queued answer keeps the original connection")
+      await advance(6_000)
+      assert.equal(socket.pings, 1, "a wake starts no periodic traffic")
+      reply()
+      changed.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
+      changed.wake("network")
+      assert.equal(socket.pings, 2, "the wake advances a deferred watched check")
+      await advance(1_499)
+      changed.wake("network")
+      assert.equal(socket.readyState, Socket.OPEN)
+      await advance(1)
+      assert.equal(socket.readyState, Socket.CLOSED, "another wake cannot extend an unanswered deadline")
+      await advance(1)
+      assert.notEqual(Socket.all.at(-1), socket)
+      changed.quiet()
+      const connections = Socket.all.length
+      changed.wake("path")
+      await advance(500)
+      assert.equal(Socket.all.length, connections, "losing the route at sleep doesn't reopen the quiet runtime")
+      changed.wake("network")
+      await advance(1)
+      assert.equal(Socket.all.length, connections + 1, "an explicit wake still opens it")
+    } finally { changed.stop() }
+    const watched = new CloudLink({ ...options, name: "runtime", waiting: undefined })
+    const sent = () => watched.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)
+    try {
+      watched.start()
+      await advance(0)
+      const socket = Socket.all.at(-1)!
+      const heard = () => socket.dispatchEvent(new MessageEvent("message", { data: PONG }))
+      sent()
+      await advance(SILENT_WHILE_WORKING_MS)
+      assert.equal(socket.pings, 1)
+      // A busy host resumes with the answer already waiting for I/O and the deadline overdue.
+      await advance(PROBE_ANSWER_MS + 100, heard)
+      assert.equal(socket.readyState, Socket.OPEN, "a queued answer survives a delayed timer turn")
+      sent()
+      await advance(1_000)
+      heard()
+      sent()
+      sent()
+      await advance(SILENT_WHILE_WORKING_MS - 1)
+      assert.equal(socket.pings, 1, "an intervening answer cancels the first check")
+      await advance(1)
+      assert.equal(socket.pings, 2, "the last update after that answer still gets one probe")
+      await advance(1)
+      heard()
+      sent()
+      await advance(SILENT_WHILE_WORKING_MS)
+      assert.equal(socket.pings, 3, "a send just after a pong gets its own check")
+      await advance(PROBE_ANSWER_MS - 1)
+      assert.equal(socket.readyState, Socket.OPEN, "the whole answer window is available")
+      await advance(1)
+      assert.equal(socket.readyState, Socket.CLOSED, "a genuinely unanswered link drops after I/O")
+      await advance(1)
+      const replacement = Socket.all.at(-1)!
+      assert.notEqual(replacement, socket)
+      await advance(2 * SILENT_WHILE_WORKING_MS)
+      assert.equal(replacement.pings, 0, "a new link has no watched traffic until a new send")
+    } finally { watched.stop() }
   } finally {
     idle.stop()
     failing.stop()
@@ -222,7 +340,6 @@ async function wakeProbe(): Promise<void> {
       this.dispatchEvent(Object.assign(new Event("close"), { code: 1006 }))
     }
   }
-  const advance = async (ms: number) => { mock.timers.tick(ms); for (let turn = 0; turn < 6; turn++) await Promise.resolve() }
   mock.timers.enable({ apis: ["Date", "setTimeout"] })
   mock.method(Math, "random", () => 0.5)
   Reflect.set(globalThis, "WebSocket", Socket)
@@ -290,6 +407,21 @@ async function wakeProbe(): Promise<void> {
     assert.equal(firstSpare.readyState, Socket.CLOSED, "the superseded wake's successor closed unused")
     assert.equal(attached.at(-1), probed, "and the connection that answered is still the link's")
 
+    await woke("silent")
+    const unused = Socket.all.at(-1)!
+    await advance(1_600, () => probed.dispatchEvent(new MessageEvent("message", { data: PONG })))
+    assert.equal(heard.at(-1), "kept", "a queued wake reply wins over a late timer")
+    assert.equal(current(), probed)
+    assert.equal(unused.readyState, Socket.CLOSED, "the late timer leaves no spare open")
+
+    await woke("silent")
+    const simultaneous = Socket.all.at(-1)!
+    const beforeClose = attached.length
+    await advance(1_500, () => probed.close())
+    assert.equal(heard.at(-1), "replaced")
+    assert.equal(current(), simultaneous, "a close at the deadline takes the spare")
+    assert.equal(attached.length, beforeClose + 1, "the expired callback cannot replace it again")
+
     // Right after a resume the network may not be up: the successor and the try after the reset both fail before they
     // open, and the next try comes at the backoff's first step, not its second.
     const beforeFailing = Socket.all.length
@@ -305,12 +437,23 @@ async function wakeProbe(): Promise<void> {
     assert.equal(attached.at(-1), Socket.all.at(-1), "and the link runs on the next try")
     const back = current()
 
-    void link.reconnect().then((how) => heard.push(`stopped ${how}`))
+    // An idle heartbeat falls due while the wake still has half a second to hear back.
     back.answer = "silent"
+    await advance(25_000)
+    await advance(25_000)
+    await advance(24_000)
+    await woke("silent")
+    const overlapping = Socket.all.at(-1)!
+    await advance(1_000)
+    assert.equal(current(), back, "the idle heartbeat cannot cut a wake short")
+    await advance(500, () => back.dispatchEvent(new MessageEvent("message", { data: PONG })))
+    assert.equal(heard.at(-1), "kept")
+    assert.equal(overlapping.readyState, Socket.CLOSED)
+
+    void link.reconnect().then((how) => heard.push(`stopped ${how}`))
     await advance(0)
     const stoppedSpare = Socket.all.at(-1)!
-    link.stop()
-    await advance(0)
+    await advance(1_500, () => link.stop())
     assert.ok(heard.includes("stopped down"), "a stop settles a wake that waited")
     assert.equal(stoppedSpare.readyState, Socket.CLOSED, "and closes its successor")
   } finally {

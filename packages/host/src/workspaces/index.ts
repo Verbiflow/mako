@@ -97,10 +97,10 @@ export type { MemoryTidyReading } from "./memory-tidy.js"
 import type { MemoryTidyReading } from "./memory-tidy.js"
 export { checkoutConversations } from "./checkout-conversations.js"
 export { WorkspaceClients } from "./clients.js"
-export { applyMoveCheckpoint, captureMoveCheckpoint, MoveCheckpointError, readBlobs, verifyMoveCheckpoint, type CapturedBefore, type CaptureScreen, type CheckpointTrees, type ScreenedBlob } from "./move-checkpoint.js"
+export { verifyReturningWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, type BeforeReplacement, applyMoveCheckpoint, checkMoveBundle, prepareMoveCheckpoint, captureMoveCheckpoint, MoveCheckpointError, readBlobs, verifyMoveCheckpoint, type CapturedBefore, type CaptureScreen, type CheckpointTrees, type ScreenedBlob } from "./move-checkpoint.js"
 export { CheckoutLeave, cloudHasAll, type LeaveLedger, type LeaveOutcome, type LeftRepository } from "./leave-checkout.js"
 export { captureThreadCheckpoint, threadFingerprint, ThreadCheckpointRefused, type ThreadCheckpoint, type ThreadCheckpointInput } from "./thread-checkpoint.js"
-export { captureCarry, cloneRepository, openCarry, placeOutside, placeProjectFiles, planOutsideReturn, readOutside, readProjectFiles, returnOutside, type CarriedNotes, type OpenedCarry, type OutsideCandidate, type OutsideReturned, type ProjectFiles } from "./move-carry.js"
+export { captureCarry, cloneRepository, openCarry, placeOutside, checkProjectFiles, placeProjectFiles, planOutsideReturn, readOutside, readProjectFiles, returnOutside, type CarriedNotes, type OpenedCarry, type OutsideCandidate, type OutsideReturned, type ProjectFiles } from "./move-carry.js"
 export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError, reattachWorktree } from "./worktree-reattach.js"
 export { carryError } from "./cloud-carry-read.js"
@@ -116,6 +116,8 @@ export { answeredElsewhere, ElsewhereBoards, openElsewhereWords, type ElsewhereF
 export { RemoteTerminals, parseRemoteTerminalId, remoteTerminalId } from "./remote-terminals.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
+export { fileIdentity, filePreviewUrl } from "./file-previews.js"
+export { openConfined } from "./confined-read.js"
 export type { FileOwner } from "./file-previews.js"
 export { OwnedFiles, ownerFileRead } from "./owned-files.js"
 export { MediaRenditions } from "./media-renditions.js"
@@ -470,7 +472,8 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const cold = worktrees && store && shared && retention && !deps.readOnly ? new ColdWorktrees({
     root: worktrees.root,
     worktrees: () => store.worktrees(),
-    hotDays: async () => (await retention.settings()).days,
+    settings: () => retention.settings(),
+    closedFinished: (thread) => closedFinished(store.edges().of(thread)),
     quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
     leadsOpenFins: (thread) => store.edges().children(thread).some((edge) => edge.closedAt === undefined),
     title: (thread) => store.thread(thread)?.title,

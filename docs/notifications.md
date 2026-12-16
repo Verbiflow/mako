@@ -141,9 +141,10 @@ says what broke. They still badge and still banner when you are away.
 
 The desk reads the name again before handing a banner to the platform,
 including each name in a burst summary. An in-app card follows renames
-while it is visible. The desk uses the rail's window override or stored
-Thread name, then the owner's listed name, the Session title or the
-harness's session label. A rename leaves the outcome key and the Session
+while it is visible. It follows the [same name as the rail](one-conversation.md#thread-names-on-another-computer).
+Another computer supplies its Thread's name in the account list. For a local
+Thread, a stored rename takes precedence over an older window override.
+The Session title or the harness's session label supplies the fallback. A rename leaves the outcome key and the Session
 that a click opens alone. A Fin's ask on its Apex keeps the Apex's title
 and names the Fin in the body.
 

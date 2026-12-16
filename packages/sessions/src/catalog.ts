@@ -74,6 +74,7 @@ import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { onLinux } from "./platform.js"
 import { underRoots } from "./linked-paths.js"
 import { UploadBudget } from "./upload-budget.js"
+import { moveRecords, MOVE_RECORD_BASE } from "./move-records.js"
 import { RecordPushes, RecordSync, RecordsLinkRefusedError, type LinkForm, type PushStatus, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords, type SyncReport } from "./record-sync.js"
 import { LinkCredential } from "./link-credential.js"
 import { mapLimit } from "@mako/protocol/map-limit"
@@ -453,6 +454,7 @@ export class SessionCatalog {
   private readonly coldPulls = new Map<string, Promise<boolean>>()
   /** The device's sync scope, most wanted first: what both its copies and its originals go up in (`scopeSync`). */
   private syncScope: SyncScope | null = null
+  private inventoryKeys?: Set<string>
   /** The scope's Sessions by `<harness>\n<native id>`, which a capture names. */
   private syncKeys: ReadonlySet<string> = new Set()
   /** Sessions whose last capture failed every retry, by `<harness>\n<native id>`, until one is taken. */
@@ -1990,6 +1992,7 @@ export class SessionCatalog {
     const store = this.recordWriter
     const capture = this.records
     const uploads = this.originals?.uploads
+    if (!this.inInventory(harness, nativeId)) return kept("This Session has no confirmed backup owner here.")
     if (!store || !capture || this.readOnly || this.stopped) return kept("Mako keeps no records here.")
     // Without their index (`RecordStore.indexCaptures`, a backfill pass's), finding a session's captures reads every
     // capture of every session: 1.4 million on one Mac, 40 ms or more a session asked. The next pass asks again.
@@ -2014,6 +2017,7 @@ export class SessionCatalog {
     const [verdict] = await uploads.verify([{ harness, nativeId }])
     if (verdict?.state !== "held") return kept(`The account doesn't hold it whole${verdict?.why ? ` (${verdict.why})` : ""}.`, head.bytes)
     if (refs.some((ref) => capture.busy(ref.path)) || (first ? await capture.stamp(first, twins) : null) !== stamp) return kept("It changed while the account was asked.", head.bytes)
+    if (uploads !== this.originals?.uploads || !this.inInventory(harness, nativeId)) return kept("The backup owner changed.")
     if (!(await store.evictCold({ harness, nativeId, capture: head.capture, fingerprint: stamp, at: Date.now() }))) return kept("It changed while the account was asked.", head.bytes)
     // What was drawn or read back from its records goes too: both come again, from the account or from its records.
     await this.readingCopies?.drop(harness, nativeId).catch((error: Error) => console.warn("Session records: a cold session's reading copy couldn't go", harness, nativeId, error.message))
@@ -2065,6 +2069,7 @@ export class SessionCatalog {
     const link = this.originals?.link
     if (!store || !link || this.stopped || this.readOnly) return false
     const { harness, nativeId } = mark
+    if (!this.inInventory(harness, nativeId)) return false
     const started = performance.now()
     try {
       const sync = new RecordSync(store, recordsOverHttp({ id: link.current.id, base: link.current.base, authorization: () => link.authorization(), renew: () => link.renew() }), { describesStore: (each, key) => this.describesStore(each, key) })
@@ -2098,9 +2103,14 @@ export class SessionCatalog {
     return uploads.verify(sessions)
   }
 
+  private inInventory(harness: string, nativeId: string): boolean {
+    return !this.inventoryKeys || (this.originals?.uploads.remote === this.syncScope?.inventory?.originals && this.inventoryKeys.has(`${harness}\n${nativeId}`))
+  }
+
   /** Which Sessions this device keeps in the account, the most wanted first: its copies and its originals alike. */
   scopeSync(scope: SyncScope): void {
     this.syncScope = scope
+    this.inventoryKeys = scope.inventory && new Set(scope.inventory.keys)
     this.syncKeys = new Set(scope.sessions.map((session) => `${session.harness}\n${session.nativeId}`))
     this.copies()?.scope(scope)
     this.originals?.uploads.scope(scope)
@@ -2180,6 +2190,25 @@ export class SessionCatalog {
     return this.recordPushes?.status() ?? null
   }
 
+  private checkHoldings(store: RecordStore, { harness, nativeId, holdings: sent }: ReceivingSession) {
+    const held = store.holdings(harness, nativeId)
+    if (!Object.keys(held).length) throw new Error(`The cloud holds none of ${harness}'s session ${nativeId}.`)
+    // A unit that describes the store (a schema, a migration list) is this store's own where the sender's differed: numbered apart.
+    const short = Object.entries(sent ?? {}).filter(([key, head]) => (held[key] ?? -1) < head && !this.describesStore(harness, key))
+    if (short.length) {
+      const [key, head] = short[0]!
+      throw new Error(`The cloud holds ${harness}'s session ${nativeId} only in part: ${key} at version ${held[key] ?? "none"} of ${head}${short.length > 1 ? `, and ${short.length - 1} more` : ""}.`)
+    }
+  }
+
+  private moveSync(store: RecordStore, link: RecordsLink) {
+    const local = link.base === MOVE_RECORD_BASE
+    if (local && !this.recordsFolder) throw new Error("No local record store for this move.")
+    const remote = local ? moveRecords(this.recordsFolder!, link)
+      : refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization }))
+    return new RecordSync(store, remote, { describesStore: (harness, key) => this.describesStore(harness, key), ...local && { uploads: 1, stream: true } })
+  }
+
   /**
    * Sends the sessions at `paths` to a remote store now and through to their newest, as a move hands them on: each
    * taken whole first (`hold`), so what goes is what the harness has written. A session the store can't take is
@@ -2188,16 +2217,16 @@ export class SessionCatalog {
   async sendRecords(link: RecordsLink, paths: readonly string[]): Promise<SentRecords[]> {
     const store = this.recordWriter
     if (!store || this.readOnly) throw new Error("Mako keeps no records here to send.")
-    const sync = new RecordSync(store, refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization })), { describesStore: (harness, key) => this.describesStore(harness, key) })
+    const sync = this.moveSync(store, link)
     // Side by side: captures take the store's turn one at a time, and the pushes overlap on the network.
-    return settledAll(paths.map(async (asked): Promise<SentRecords> => {
+    return mapLimit(paths, link.base === MOVE_RECORD_BASE ? 1 : paths.length, async (asked): Promise<SentRecords> => {
       const path = this.listedPath(asked)
       const ref = this.byPath.get(path)?.ref ?? (await this.open(path, false))?.ref
       if (!ref) throw new Error(`No session is listed at ${asked}.`)
       if (!(await this.hold(path))) throw new Error(`Mako couldn't take ${ref.harness}'s session ${ref.nativeId} into its records whole, so it can't be sent.`)
       const report = await sync.push(ref.harness, ref.nativeId)
       return { harness: ref.harness, nativeId: ref.nativeId, ...report, holdings: store.holdings(ref.harness, ref.nativeId) }
-    }))
+    })
   }
 
   /**
@@ -2209,9 +2238,14 @@ export class SessionCatalog {
   async stageRecords(link: RecordsLink, sessions: readonly ReceivingSession[]): Promise<StagedRecords[]> {
     const store = this.recordWriter
     if (!store || this.readOnly) throw new Error("Mako keeps no records here to stage into.")
-    const sync = new RecordSync(store, refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization })), { describesStore: (harness, key) => this.describesStore(harness, key) })
+    const sync = this.moveSync(store, link)
     // Side by side: each reads its chunks before it takes the store's turn (`RecordSync.pull`).
-    return settledAll(sessions.map(async ({ harness, nativeId }): Promise<StagedRecords> => ({ harness, nativeId, ...await sync.pull(harness, nativeId, { remoteOwns: true }) })))
+    return mapLimit(sessions, link.base === MOVE_RECORD_BASE ? 1 : sessions.length, async session => {
+      const { harness, nativeId } = session
+      const report = await sync.pull(harness, nativeId, { remoteOwns: true })
+      if (link.base === MOVE_RECORD_BASE) this.checkHoldings(store, session)
+      return { harness, nativeId, ...report }
+    })
   }
 
   /**
@@ -2238,7 +2272,7 @@ export class SessionCatalog {
   } = {}): Promise<ReceivedRecords[]> {
     const store = this.recordWriter
     if (!store || this.readOnly || !this.harnessStores) throw new Error("Mako keeps no records here to receive into.")
-    const sync = new RecordSync(store, refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization })), { describesStore: (harness, key) => this.describesStore(harness, key) })
+    const sync = this.moveSync(store, link)
     const received: ReceivedRecords[] = []
     // Sessions this store held nothing of: what a receive that writes nothing pulled of them goes again, so no row of
     // a session that runs elsewhere stays listed here.
@@ -2248,19 +2282,12 @@ export class SessionCatalog {
     try {
       for (const { harness } of sessions) if (!this.providers.some((each) => each.harness === harness)) throw new Error(`No harness here reads ${harness}'s sessions.`)
       // Pulled side by side (each reads its chunks before it takes the store's turn), then checked in order.
-      const pulledAll = await settledAll(sessions.map(({ harness, nativeId }) => sync.pull(harness, nativeId, { remoteOwns: true })))
+      const pulledAll = await mapLimit(sessions, link.base === MOVE_RECORD_BASE ? 1 : sessions.length, ({ harness, nativeId }) => sync.pull(harness, nativeId, { remoteOwns: true }))
       for (const [at, { harness, nativeId, holdings: sent }] of sessions.entries()) {
         const pulled = pulledAll[at]!
         const provider = this.readerOf(store, harness, nativeId)
         if (!provider) throw new Error(`No harness here reads ${harness}'s sessions.`)
-        const held = store.holdings(harness, nativeId)
-        if (!Object.keys(held).length) throw new Error(`The cloud holds none of ${harness}'s session ${nativeId}.`)
-        // A unit that describes the store (a schema, a migration list) is this store's own where the sender's differed: numbered apart.
-        const short = Object.entries(sent ?? {}).filter(([key, head]) => (held[key] ?? -1) < head && !this.describesStore(harness, key))
-        if (short.length) {
-          const [key, head] = short[0]!
-          throw new Error(`The cloud holds ${harness}'s session ${nativeId} only in part: ${key} at version ${held[key] ?? "none"} of ${head}${short.length > 1 ? `, and ${short.length - 1} more` : ""}.`)
-        }
+        this.checkHoldings(store, { harness, nativeId, holdings: sent })
         pulls.push({ provider, harness, nativeId, pulled })
       }
       // All or nothing: every restore is asked first, writing nothing, so a refusal never leaves another of these sessions
@@ -3106,17 +3133,4 @@ function refusingLink(remote: RecordRemote): RecordRemote {
     pull: (harness, nativeId, after) => said(remote.pull(harness, nativeId, after)),
     sessions: () => said(remote.sessions()),
   }
-}
-
-/**
- * Every promise's value, in order, once all have settled: the first failure is thrown only then, so nothing that
- * cleans up after a failure runs while another of them still writes.
- */
-async function settledAll<Value>(work: ReadonlyArray<Promise<Value>>): Promise<Value[]> {
-  const values: Value[] = []
-  for (const each of await Promise.allSettled(work)) {
-    if (each.status === "rejected") throw each.reason
-    values.push(each.value)
-  }
-  return values
 }

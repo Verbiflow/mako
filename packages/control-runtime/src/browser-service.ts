@@ -1,3 +1,4 @@
+import { webBrowserCandidate } from "@mako/control/control"
 import { loopbackEndpoint } from "./contracts/control-preview-frames.js"
 import { LivePointer, type LivePointerSample } from "./live-pointer.js"
 import { BrowserCapture, transportTap, type BrowserFrame, type CaptureSize, type ScreencastSink } from "./browser-capture.js"
@@ -787,11 +788,7 @@ export class BrowserService {
   /** A desk window carries Mako's privileged bridge, so another site never loads in one; name where it can. */
   private outsideDesk(desk: string, url: string): never {
     const others = this.status().filter(
-      (status) =>
-        status.id !== desk &&
-        status.kind !== "desk" &&
-        status.connection.status !== "setup-required" &&
-        status.connection.status !== "unavailable"
+      (status) => status.id !== desk && webBrowserCandidate(status)
     )
     const connected = others
       .filter((status) => status.connection.status === "connected")
@@ -802,7 +799,7 @@ export class BrowserService {
       ? `Open it in ${connected.name} instead: await ${open(connected.id)}`
       : others[0]
         ? `Connect ${others[0].name} first with await control.connectBrowser(${JSON.stringify(others[0].id)}), then await ${open(others[0].id)}`
-        : "No browser that opens other sites is set up; ask the user to connect Chrome in Settings > MCP > Browser use"
+        : "No browser that opens other sites is set up. Stop and check await control.browsers() for setup guidance"
     return fault(
       "invalid-request",
       `${desk} is a Mako desk: it opens only Mako's own interface, and ${url} is another site. Nothing was opened. ${next}.`

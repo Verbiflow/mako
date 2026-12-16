@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { ListedFinSchema, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
-import { FINS_COALESCE_MS, REPORT_COST_TIMES, REPORT_FREE_MS, SessionPublisher, SWEEP_MS, type ConversationShown, type SessionLink } from "@mako/host/conversations/session-report"
+import { FINS_COALESCE_MS, ownedSessions, REPORT_COST_TIMES, REPORT_FREE_MS, SessionPublisher, SWEEP_MS, type ConversationShown, type SessionLink } from "@mako/host/conversations/session-report"
+import { SYNC_WINDOW_MS, syncTier } from "@mako/host/conversations/sync-window"
 import { Foreground } from "@mako/host/base/foreground"
 
 /** Actual publisher, controlled time and in-memory links; no installed host, account or network. */
@@ -17,7 +18,7 @@ const tick = (ms: number) => {
 }
 const publishers: SessionPublisher[] = []
 /** What a fixture's publisher is given besides its rows: a clock its reads move, and what a list shows. */
-type Extra = { now?: () => number; reading?: () => void; shown?: () => ConversationShown | undefined }
+type Extra = { select?: () => ReportedSession[]; now?: () => number; reading?: () => void; shown?: () => ConversationShown | undefined }
 function fixture(size = 1, foreground?: Foreground, extra: Extra = {}) {
   let rows: ReportedSession[] | undefined = Array.from({ length: size }, (_, i) => row(i))
   let calls = 0, reads = 0, partial = 0
@@ -31,8 +32,8 @@ function fixture(size = 1, foreground?: Foreground, extra: Extra = {}) {
   let serving: SessionLink | undefined = current
   const publisher = new SessionPublisher({
     foreground,
-    rows: () => { reads++; if (fault === "read") throw new Error("fixture rows failed"); return rows },
-    rowsOf: (keys) => { partial++; extra.reading?.(); return rows?.filter((each) => keys.has(each.conversation)) },
+    rows: () => { reads++; if (fault === "read") throw new Error("fixture rows failed"); return extra.select?.() ?? rows },
+    rowsOf: (keys) => { partial++; extra.reading?.(); return rows && { rows: rows.filter((each) => keys.has(each.conversation)), threads: new Set<string>() } },
     reportNow: () => { calls++; publisher.report(serving) },
     ...extra.now && { now: extra.now },
     ...extra.shown && { shown: extra.shown },
@@ -50,6 +51,22 @@ try {
   assert.equal(idle.sent.length, 10, "the same initial 2,000 rows go once; unchanged reconciles send no frames")
   const candidate = { seconds: 600, rows: 2_000, reportCalls: idle.stats().calls, wholeReads: idle.stats().reads, frames: idle.sent.length }
   idle.publisher.close()
+
+  // Naming a Thread leaves the native Session untouched. The other computer still gets a change.
+  const names = fixture()
+  const native = { ...row(0), title: "Native label" }
+  names.setRows([{ ...native, threadTitle: "First prompt prefix" }])
+  names.publisher.linked(names.current); tick(0)
+  assert.equal(names.sent[0]?.listed[0]?.threadTitle, "First prompt prefix")
+  names.setRows([{ ...native, threadTitle: "Payment retry policy" }])
+  names.publisher.own({ type: "thread-titles", titles: [{ thread: native.thread, title: "Payment retry policy", source: "user" }] })
+  tick(0)
+  assert.deepEqual(names.sent[1]?.listed.map((each) => [each.title, each.threadTitle]), [["Native label", "Payment retry policy"]])
+  names.setRows([native])
+  names.publisher.own({ type: "thread-titles", titles: [{ thread: native.thread, title: null }] })
+  tick(0)
+  assert.equal(names.sent[2]?.listed[0]?.threadTitle, "Native label")
+  names.publisher.close()
 
   const paced = fixture()
   paced.publisher.linked(paced.current); tick(0)
@@ -214,6 +231,30 @@ try {
   scoped.publisher.projectsMoved(["/work/none"]); tick(1_000)
   assert.equal(scoped.stats().partial, partial + 1, "a project no row is beside makes nothing")
   scoped.publisher.close()
+
+  // Fall back in Los Angeles. The boundary is elapsed milliseconds on the owner's clock.
+  const start = Date.parse("2026-10-31T19:30:00-07:00")
+  assert.equal(start + SYNC_WINDOW_MS, Date.parse("2026-11-07T18:30:00-08:00"))
+  let wall = start + SYNC_WINDOW_MS - 1
+  const cohort = Array.from({ length: 2_000 }, (_, i) => {
+    const { thread, session, harness } = row(i)
+    return { threadId: thread, sessionId: session, harness, path: `/fixture/${i}`, nativeId: String(i), updatedAt: new Date(start).toISOString() }
+  })
+  const rolling = fixture(0, undefined, { now: () => wall, select: () => ownedSessions({
+    now: () => wall, summaries: () => [], native: () => cohort, activity: () => undefined, work: () => [],
+    hidden: () => new Set(), lastMoved: () => undefined, waitingOn: () => undefined,
+    placement: () => undefined, titles: () => new Map(), executions: () => new Map(),
+  }) })
+  rolling.publisher.linked(rolling.current); tick(0)
+  wall++; tick(1)
+  assert.equal(syncTier(start, false, wall), "week")
+  assert.equal(rolling.sent.length, 10)
+  wall++; tick(1)
+  assert.equal(syncTier(start, false, wall), undefined)
+  assert.equal(rolling.sent.at(-1)?.gone.length, 2_000, "one withdrawal at 168 hours + 1 ms, with no edit")
+  assert.equal(rolling.sent.length, 11)
+  assert.deepEqual(rolling.publisher.listed(), [])
+  rolling.publisher.close()
 
   console.log(JSON.stringify({ candidate, proof: "actual publisher with controlled clock and in-memory link, not measured host CPU/latency" }))
   console.log("session report deadlines: initial/unready, idle reconcile, paced/urgent/streaming changes, refusal/throw recovery, disconnect/reconnect, close, cost pacing and unchanged Fins pass")

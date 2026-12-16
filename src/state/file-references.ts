@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 import type { FileReferenceSource, FileResolution } from "@mako/host/contracts/file-references"
+import { resolveBatches, type TranscriptFileSource } from "./transcript-owner"
 import { getMako, hasBridge } from "@/lib/bridge"
 
 /**
@@ -16,6 +17,8 @@ import { getMako, hasBridge } from "@/lib/bridge"
  */
 export type FileAnswer = FileResolution | null | undefined
 
+type Source = FileReferenceSource & TranscriptFileSource
+
 interface Kept {
   answer: FileResolution | null
   at: number
@@ -30,15 +33,15 @@ const MAX_BATCH = 400
 
 const kept = new Map<string, Kept>()
 const inFlight = new Set<string>()
-const asking = new Map<string, { source: FileReferenceSource; spellings: Set<string> }>()
+const asking = new Map<string, { source: Source; items: Set<string> }>()
 const listeners = new Map<string, Set<() => void>>()
 let scheduled = false
 
-const transcriptKey = (source: FileReferenceSource) => `${source.liveId ?? ""}\u0001${source.threadPath ?? ""}`
-const sourceKey = (source: FileReferenceSource) => `${transcriptKey(source)}\u0001${source.asOf ?? ""}`
-const keyOf = (source: FileReferenceSource, spelling: string) => `${sourceKey(source)}\u0000${spelling}`
+const transcriptKey = (source: Source) => JSON.stringify([source.liveId, source.threadPath, source.owner?.generation])
+const sourceKey = (source: Source) => `${transcriptKey(source)}\u0001${source.asOf ?? ""}`
+const keyOf = (source: Source, spelling: string) => `${sourceKey(source)}\u0000${spelling}`
 /** The answer the same spelling had as of now, standing in until the one as of `asOf` comes. */
-const streamedKey = (source: FileReferenceSource, spelling: string) => keyOf({ liveId: source.liveId, threadPath: source.threadPath }, spelling)
+const streamedKey = (source: Source, spelling: string) => keyOf({ ...source, asOf: undefined }, spelling)
 
 function fresh(entry: Kept | undefined, now: number): boolean {
   if (!entry) return false
@@ -46,30 +49,28 @@ function fresh(entry: Kept | undefined, now: number): boolean {
   return now - entry.at < (entry.answer?.kind === "file" ? FOUND_MS : UNSURE_MS)
 }
 
-function ask(source: FileReferenceSource, spelling: string, key: string): void {
+function ask(source: Source, spelling: string, key: string): void {
   if (inFlight.has(key)) return
   inFlight.add(key)
   const group = sourceKey(source)
   let batch = asking.get(group)
-  if (!batch) asking.set(group, (batch = { source, spellings: new Set() }))
-  batch.spellings.add(spelling)
+  if (!batch) asking.set(group, (batch = { source, items: new Set() }))
+  batch.items.add(spelling)
   if (scheduled) return
   scheduled = true
   queueMicrotask(() => {
     scheduled = false
     const batches = [...asking.values()]
     asking.clear()
-    for (const { source: from, spellings } of batches) {
-      const all = [...spellings]
-      for (let i = 0; i < all.length; i += MAX_BATCH) void send(from, all.slice(i, i + MAX_BATCH))
-    }
+    resolveBatches(batches, MAX_BATCH, send)
   })
 }
 
-async function send(source: FileReferenceSource, spellings: string[]): Promise<void> {
+async function send(source: Source, spellings: string[], current: boolean): Promise<void> {
   let answers: readonly (FileResolution | null)[]
   try {
-    answers = (hasBridge() ? await getMako().resolveFileReferences(source, spellings) : null) ?? []
+    const { liveId, threadPath, asOf } = source
+    answers = (current && hasBridge() ? await getMako().resolveFileReferences({ liveId, threadPath, asOf }, spellings) : null) ?? []
   } catch {
     answers = []
   }
@@ -86,7 +87,7 @@ async function send(source: FileReferenceSource, spellings: string[]): Promise<v
 }
 
 /** The file `spelling` means in this transcript, as the host resolves it. */
-export function useFileReference(source: FileReferenceSource, spelling: string | undefined): FileAnswer {
+export function useFileReference(source: Source, spelling: string | undefined): FileAnswer {
   const key = spelling === undefined ? "" : keyOf(source, spelling)
   return useSyncExternalStore(
     (listener) => {
@@ -100,7 +101,7 @@ export function useFileReference(source: FileReferenceSource, spelling: string |
       }
     },
     () => {
-      if (spelling === undefined) return null
+      if (spelling === undefined || source.owner?.unavailable) return null
       const entry = kept.get(key)
       if (!fresh(entry, Date.now())) ask(source, spelling, key)
       if (entry) return entry.answer
@@ -119,7 +120,7 @@ export function useFileReference(source: FileReferenceSource, spelling: string |
  * previews only as a file the Thread touched: never unchecked. `queries`,
  * by index: what each page's link asked of it, kept on its path.
  */
-export function useResolvedPaths(source: FileReferenceSource, spellings: readonly string[], bare?: ReadonlySet<string>, queries?: readonly (string | undefined)[]): string[] | undefined {
+export function useResolvedPaths(source: Source, spellings: readonly string[], bare?: ReadonlySet<string>, queries?: readonly (string | undefined)[]): string[] | undefined {
   const keys = spellings.map((spelling) => keyOf(source, spelling))
   const signature = useSyncExternalStore(
     (listener) => {
@@ -129,22 +130,31 @@ export function useResolvedPaths(source: FileReferenceSource, spellings: readonl
         set.add(listener)
         return set
       })
-      return () => sets.forEach((set) => set.delete(listener))
+      return () => sets.forEach((set, index) => {
+        set.delete(listener)
+        if (!set.size) listeners.delete(keys[index]!)
+      })
     },
     () => {
+      if (source.owner?.unavailable) return ""
       const now = Date.now()
       const paths: string[] = []
+      let pending = false
       for (const [i, spelling] of spellings.entries()) {
         const own = kept.get(keys[i]!)
         if (!fresh(own, now)) ask(source, spelling, keys[i]!)
         const entry = own ?? (source.asOf === undefined ? undefined : kept.get(streamedKey(source, spelling)))
-        if (!entry) return ASKING
+        if (!entry) {
+          pending = true
+          continue
+        }
         if (bare?.has(spelling)) {
           if (entry.answer?.kind === "file" && entry.answer.file.touch) paths.push(entry.answer.file.path)
-        } else if (entry.answer === null) paths.push(spelling + (queries?.[i] ?? ""))
-        else if (entry.answer.kind === "file") paths.push(entry.answer.file.path + (queries?.[i] ?? ""))
+        } else if (entry.answer === null) {
+          if (!source.owner?.remote) paths.push(spelling + (queries?.[i] ?? ""))
+        } else if (entry.answer.kind === "file") paths.push(entry.answer.file.path + (queries?.[i] ?? ""))
       }
-      return paths.join("\u0000")
+      return pending ? ASKING : paths.join("\u0000")
     },
   )
   if (signature === ASKING) return undefined
@@ -158,13 +168,15 @@ const ASKING = "\u0001asking"
  * means it from now on. Kept here at once and in the host's journal, after
  * which the transcript's other ties are asked again.
  */
-export function chooseFileReference(source: FileReferenceSource, spelling: string, answer: FileResolution & { kind: "file" }): void {
+export function chooseFileReference(source: Source, spelling: string, answer: FileResolution & { kind: "file" }): void {
   const key = keyOf(source, spelling)
   kept.delete(key)
   kept.set(key, { answer, at: Date.now(), chosen: true })
   for (const listener of listeners.get(key) ?? []) listener()
-  if (!hasBridge()) return
-  void getMako().chooseFileReference(source, spelling, answer.file.path).then(() => {
+  // The gateway grants reads, never journal writes. A remote choice belongs only to this window.
+  if (!hasBridge() || source.owner?.remote) return
+  const { liveId, threadPath, asOf } = source
+  void getMako().chooseFileReference({ liveId, threadPath, asOf }, spelling, answer.file.path).then(() => {
     const transcript = `${transcriptKey(source)}\u0001`
     for (const [other, entry] of kept) {
       if (other === key || entry.chosen || entry.answer?.kind !== "choice" || !other.startsWith(transcript)) continue

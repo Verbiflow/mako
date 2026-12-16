@@ -2,7 +2,7 @@ import { CircleDashedIcon, CornerLeftUpIcon, GitForkIcon, UserRoundIcon } from "
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { lineWords, writerLabel, type WriterNote } from "@/lib/turn-writers"
 import { cn } from "@/lib/utils"
-import { useThreadTitles } from "@/state/thread-titles"
+import { useThreadTitle } from "@/state/thread-titles"
 
 /**
  * Who wrote the stretch of changed lines just above, in the diff's own
@@ -11,7 +11,7 @@ import { useThreadTitles } from "@/state/thread-titles"
  * turn shares with another writer get these rows.
  */
 export function WriterRow({ note, harness }: { note: WriterNote; harness?: string }) {
-  const title = useThreadTitles((state) => (note.thread ? state.byThread[note.thread]?.title : undefined))
+  const title = useThreadTitle(note.thread)
   const mine = note.writer === "turn" || note.writer === "thread"
   return (
     <div data-writer={note.writer} className="flex h-6 items-center gap-1.5 bg-surface pl-3 font-sans text-label select-none">

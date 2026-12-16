@@ -221,8 +221,16 @@ export class Updates {
   }
 
   installation(): UpdateInstallation {
-    const distribution = this.environment.packaged ? packagedDistribution(this.environment.appRoot) : "development"
-    return { distribution, build: this.environment.build.makoBuild ?? null, ...this.local?.snapshot() ?? { source: null, local: { kind: "idle" }, checkout: null, reading: false, installed: null }, auto: this.auto?.state() ?? null }
+    const { packaged, appRoot, build, development, profile, dataRoot, defaultDataRoot } = this.environment
+    const distribution = packaged ? packagedDistribution(appRoot) : "development"
+    // Serving compiled assets from a checkout doesn't make it a release. Keep the launcher for custom profiles.
+    const source = !packaged && !this.linux ? appRoot : null
+    return {
+      distribution, build: build.makoBuild ?? null,
+      ...this.local?.snapshot() ?? { source, local: { kind: "idle" }, checkout: null, reading: false, installed: null },
+      ...(source && !development && !profile && dataRoot === defaultDataRoot && { defaultCheckout: true }),
+      auto: this.auto?.state() ?? null,
+    }
   }
 
   /** Read the source checkout against its upstream, fetching unless a fetch answered within the last minute; `force` fetches regardless. */

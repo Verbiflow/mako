@@ -43,7 +43,6 @@ import { adapters } from "./heavy.js"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { closeProviderProcess, endProviderProcess, killedForMemory, MEMORY_KILL, providerProcessGone, spawnProviderProcess } from "./provider-process.js"
 import { CommandGroups, type CommandGroupLedger } from "../base/command-groups.js"
-import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { acpPromptBlocks, stagedReadOption } from "./acp-prompt.js"
 import { acpReadable, acpWritable, inWireOrder, screenSessionUpdates, type LossySessionUpdate, type RefusedSessionUpdate } from "./acp-stream.js"
@@ -69,9 +68,11 @@ import { readRuntimeVersion } from "./runtime-updates.js"
 import { parseVersion } from "../contracts/runtime-version.js"
 import { ProviderStartupWatch, stderrDetail } from "./provider-startup.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { acpLayer } from "./acp-layer.js"
+import { ToolDelivery } from "./tool-delivery.js"
+import { acpDelivery, acpLayer } from "./acp-layer.js"
 import { applyLayerEnvironment, layerOf } from "./mako-layer.js"
-import { instructionText, type LayerCapabilities } from "../contracts/mako-layer.js"
+import { instructionText, type LayerCapabilities, type MakoLayer } from "../contracts/mako-layer.js"
+import { MAKO_COMPUTER_SERVER } from "../contracts/mcp-reach.js"
 import { carriedBlocks } from "../contracts/primer.js"
 import { bindProviderPid } from "../base/provider-children.js"
 import { errorMessage } from "../base/error-message.js"
@@ -347,6 +348,13 @@ export function launchReach(layer: LayerCapabilities, launch: Pick<AcpLaunch, "c
   return launch.callsUnchecked ? { ...layer, interception: { kind: "fallback", via: "words", loses: "This launch has no hook: its calls run unchecked." } } : layer
 }
 
+/** A computer-only grant still carries the project's files, but has no Thread tools to route calls to. */
+export function acpInstructionText(layer: MakoLayer, reach: LayerCapabilities): string | undefined {
+  if (!layer.instructions.some((block) => block.id === "routes")) return instructionText(layer)
+  const computer = layer.servers.some(server => server.name === MAKO_COMPUTER_SERVER)
+  return instructionText({ ...layer, instructions: [...layer.instructions, ...carriedBlocks(reach, computer)] })
+}
+
 /** Follows which of the session's calls are open: started, and neither completed nor failed. */
 function followCalls(live: Pick<Live, "openCalls">, update: SessionNotification["update"]): void {
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return
@@ -379,6 +387,8 @@ export interface AcpEngineDependencies {
   processes: DiscoveryProcesses
   /** Whether the harness reads MCP servers Mako prepares for it. */
   servesMcp(): boolean
+  toolDelivery?: ReadonlyMap<string, ToolDelivery>
+  serversVia?: "session" | "launch"
   /** The app's own files, where a bundled adapter is found. */
   appRoot: string
   /** Where a launch keeps the native approvals it observed. */
@@ -471,6 +481,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
    */
   async function startAcp(cwd: string, options: AdmittedStartOptions): Promise<LiveSessionState> {
     const { trace } = options
+    const delivery = dependencies.toolDelivery?.get(options.conversationId) ?? new ToolDelivery(options.conversationTools)
     const { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError } =
       await trace.step("sdk-load", () => heavy.acpSdk.load(`${harness} session`))
     const policy = source.access
@@ -485,7 +496,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const launchAccess =
       launchTier && policy?.launch?.includes(launchTier) ? launchTier : null
     const { env, account } = options.accountLaunch
-    const workingDir = cwd && existsSync(cwd) ? cwd : homedir()
+    const workingDir = cwd || homedir()
     const launchOptions: AcpLaunchOptions = {
       cwd: workingDir,
       appPath: dependencies.appRoot,
@@ -1047,14 +1058,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       const advertised = initialized.agentCapabilities?.promptCapabilities ?? {}
       live.promptCapabilities = source.readsUnadvertised?.image ? { ...advertised, image: true } : advertised
       live.closesSession = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
-      // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out: with
-      // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`): on a launch with
-      // no hook to answer its calls (`callsUnchecked`), the refused routes as rules too; and the project's instruction
-      // files it doesn't read itself (`instruction-reach.ts`).
-      const layer = layerOf(options)
-      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? instructionText({ ...layer, instructions: [...layer.instructions, ...layer.servers.length ? carriedBlocks(launchReach(source.layer, spec)) : []] }) : undefined
-      const systemPrompt = blocks === undefined ? undefined : source.systemPrompt!.meta(blocks)
-      dependencies.instructionsHeld?.(id, systemPrompt !== undefined)
       const mcpCapabilities = initialized.agentCapabilities?.mcpCapabilities
       const transports: McpTransport[] = ["stdio"]
       if (mcpCapabilities?.http) transports.push("http")
@@ -1066,9 +1069,10 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
             transports
           )
         : []
+      const inConfig = spec.prepareMcp && dependencies.serversVia === "launch"
       if (mcpCapabilities?.http) live.mcpServers.push(...makoMcp)
       // An agent that takes HTTP servers neither in its session nor in a config of the launch's own never sees Mako's tools.
-      else if (makoMcp.length && !spec.prepareMcp) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: id })
+      else if (makoMcp.length && !inConfig) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: id })
       // An agent that keeps only what fits its tool budget is handed what fits, Mako's own first, then the servers added
       // to Mako, then the rest; what doesn't fit is reached through `mako`'s `more_tools` (`tools/tool-overflow.ts`).
       const budget = source.layer.toolBudget
@@ -1079,6 +1083,14 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         const handed = new Set(await trace.step("mcp-preparation", () => fit(priority, budget.bytes, { cwd: workingDir, env: environmentForExecutable(executable, env) })))
         live.mcpServers = offered.filter((server) => handed.has(server))
       }
+      acpDelivery(delivery, makoMcp, inConfig ? preparedServers : live.mcpServers)
+      // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out: with
+      // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`): on a launch with
+      // no hook to answer its calls (`callsUnchecked`), the refused routes as rules too; and the project's instruction
+      // files it doesn't read itself (`instruction-reach.ts`).
+      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? acpInstructionText(layerOf(options, delivery), launchReach(source.layer, spec)) : undefined
+      const systemPrompt = blocks === undefined ? undefined : source.systemPrompt!.meta(blocks)
+      dependencies.instructionsHeld?.(id, systemPrompt !== undefined)
       const resume = forking ? await forking : options.resume
       if (forking) hostLog("acp", "forked natively", { harness, conversation: id, from: options.fork?.nativeId, session: resume })
       // A session the agent loads or forks keeps the instructions it opened with, so only a new one is asked about.

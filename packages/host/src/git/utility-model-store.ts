@@ -26,6 +26,7 @@ const storedSchema = connectionSchema.extend({ apiKey: apiKeySchema })
 const choiceSchema = z.string().min(1).max(400)
 const harnessIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/)
 const harnessOrderSchema = z.lazy(() => z.array(harnessIdSchema).max(HARNESS_ORDER_LIMIT))
+const mirrorField = z.string().optional().catch(undefined)
 const choicesSchema = z.object({ commit: choiceSchema.optional(), order: harnessOrderSchema.optional(), titles: z.boolean().optional(), suggestions: z.boolean().optional() })
 type StoredChoices = z.infer<typeof choicesSchema>
 
@@ -177,17 +178,16 @@ export class UtilityModelStore {
    * The harness order as the file holds it, and as the last mirror of the account's wrote it (`orderMirror`), by
    * whichever host of this user: an order that differs from it was changed by another program.
    */
-  async harnessOrderMirror(): Promise<{ order: string[]; mirrored?: string }> {
+  async harnessOrderMirror(): Promise<{ order: string[]; mirrored?: string; owner?: string }> {
     await this.ready
     const { raw, stored } = await readChoices(this.choicesPath())
-    const mirrored = z.string().safeParse(raw["orderMirror"])
-    return { order: stored.order ?? [], ...(mirrored.success && { mirrored: mirrored.data }) }
+    return { order: stored.order ?? [], owner: mirrorField.parse(raw["orderOwner"]), mirrored: mirrorField.parse(raw["orderMirror"]) }
   }
 
   /** Writes the account's harness order into the file, marked as a mirror's (`harnessOrderMirror`). */
-  async mirrorHarnessOrder(order: readonly string[]): Promise<void> {
+  async mirrorHarnessOrder(order: readonly string[], owner: string): Promise<void> {
     const parsed = harnessOrderSchema.parse([...new Set(order)])
-    await this.update(async (stored) => ({ ...stored, order: parsed.length ? parsed : undefined }), { orderMirror: JSON.stringify(parsed) })
+    await this.update(async (stored) => ({ ...stored, order: parsed.length ? parsed : undefined }), { orderMirror: JSON.stringify(parsed), orderOwner: owner })
   }
 
   /** When the choices file, the harness order with them, was last written; undefined while there's none. */
