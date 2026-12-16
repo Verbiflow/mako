@@ -13,7 +13,7 @@ import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import { LiveHistoryReadSchema } from "@mako/host/contracts/live-history"
+import { LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
@@ -21,6 +21,7 @@ import { finLocation } from "@mako/host/conversations/fin-location"
 import { ownedSessions, withThreadNames } from "@mako/host/conversations/session-report"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
@@ -65,7 +66,7 @@ async function pair(t: TestContext, count = 1, mixed = false) {
   assert.ok(row && sibling)
   const state = {
     seq: 1, rows: [row, sibling], quiet: false, enrolled: true, allowed: true, text: "first",
-    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed,
+    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed, cold: false, coldReads: 0,
   }
   const calls: string[] = []
   const ids: string[] = []
@@ -128,13 +129,23 @@ async function pair(t: TestContext, count = 1, mixed = false) {
       assert.equal((await home.route(channel, args)).handled, false, "the owner reads its own journal")
       const listed = state.rows.find(item => item.conversation === id)
       const agent = agents.find((agent) => agent.child.conversation === id)
-      const value = id === row.conversation ? { ...page(row), nativeAgents: { agents, limited: false } }
+      const value = id === row.conversation ? { ...page(row), nativeAgents: { agents: [...agents], limited: false } }
         : listed ? page(listed)
         : agent && { ...page({ ...row, ...agent.child, harness: "claude" }), parent: { thread: row.thread, session: row.session } }
       if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
       if (channel === "mako:live-read") {
         if (state.mixed) return encodeRuntimeValue({ old: true })
-        const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null)
+        const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null, async () => {
+          if (!state.cold || !value || id !== parent) return
+          const folder = join(root, mac)
+          if (!state.coldReads++) {
+            const writer = new LiveJournal(folder, id)
+            try { writer.commit(value) } finally { writer.close() }
+          }
+          const journal = ColdJournal.open(folder, id)
+          assert.ok(journal)
+          return { journal, snapshot: { ...value, blocks: [] }, still: () => true }
+        })
         await state.before(id)
         return encodeRuntimeValue(chunk)
       }
@@ -145,6 +156,7 @@ async function pair(t: TestContext, count = 1, mixed = false) {
   let router = await launch(windows)
   t.after(async () => {
     owner.close()
+    reader.released(parent)
     await Promise.all([home.dispose(), router.dispose()])
     await rm(root, { recursive: true, force: true })
   })
@@ -396,9 +408,9 @@ test("the offline parent updates its compact listing even when the conditional t
   assert.match((await d.bridge.liveRead(id, input)).data, /"unchanged"/)
   const changed = { ...d.row, fins: d.row.fins!.slice(1), order: 0 }
   d.change({ type: "sessions-listed", sessions: [changed] })
-  const result = JSON.parse((await d.bridge.liveRead(id, input)).data)
+  const result = await readHistoryParts<LiveSnapshot>(input, part => d.bridge.liveRead(id, part))
   assert.deepEqual(result.fins, changed.fins)
-  assert.equal(result.children.total, 1)
+  assert.equal(result.children?.total, 1)
   assert.equal(result.order, 0)
 })
 
@@ -419,4 +431,45 @@ test("the real owner keeps an old sibling through exactly 168 hours and the sele
   assert.ok((await d.bridge.liveSnapshot(id))?.copy)
   await d.bridge.threadWatched(id, false)
   await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /no copy/)
+})
+
+for (const cold of [false, true]) test(`a ${cold ? "cold" : "warm"} owner's changed roster wins over joined older answers at the same revision`, async t => {
+  const d = await pair(t, 2)
+  d.state.cold = cold
+  await d.filled()
+  const id = d.row.conversation
+  const open = () => d.bridge.liveRead(id, { kind: "snapshot" })
+  const snapshot = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  assert.ok(snapshot.history)
+  const { epoch, revision, history: { token } } = snapshot
+  const check = { kind: "snapshot" as const, epoch, ifCurrent: { token, revision } }
+  assert.match((await d.bridge.liveRead(id, check)).data, /"unchanged"/)
+
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const start = d.calls.length
+  d.state.before = async () => { sent.resolve(); await release.promise }
+  const pending = Promise.all([open(), open()])
+  try {
+    await sent.promise
+    d.state.before = async () => {}
+    const removed = d.agents.pop()!.child
+    const next = await readHistoryParts<LiveSnapshot>(check, part => d.bridge.liveRead(id, part))
+    assert.equal(next.nativeAgents?.agents.length, 1)
+    assert.equal(next.revision, revision)
+    assert.equal(d.calls.length - start, 2)
+    release.resolve()
+    const [one, two] = await pending
+    assert.deepEqual(one, two)
+    assert.ok(one.data.includes(removed.conversation))
+    if (cold) assert.ok(d.state.coldReads >= 4)
+    await d.filled(3)
+    assert.ok(!d.saved().some(body => body.includes(removed.conversation)))
+    await d.offline()
+    await assert.rejects(d.bridge.remoteFin(id, removed.thread), /is off/)
+    assert.equal((await d.bridge.remoteFin(id, d.agents[0]!.child.thread))?.sessionId, d.agents[0]!.child.session)
+  } finally {
+    release.resolve()
+    await pending
+  }
 })
