@@ -197,8 +197,10 @@ folder, including shared subdirectories. Older carries that named only the first
 Before changing files, the host imports every bundle and checks each local snapshot. It plans any three-way
 merge from the saved copies and checks the member again before writing it. A take leaves an existing branch
 at another commit alone. A return records the exact result it expects before each write. After a restart
-it accepts only a verified result. If a late edit prevents rollback, the originals stay beside the return
-plan for recovery. A failed take removes only disposable worktrees that still match what it created or applied.
+it accepts only a verified result. Before rollback, the host records that the project may be partly updated.
+If a late edit or an interruption prevents verified rollback, the warning and original copies stay with the
+return plan. Restarting reconciles ownership without repeating the checkout or rollback. A failed take removes
+only disposable worktrees that still match what it created or applied.
 
 ## 2. A move to a device
 

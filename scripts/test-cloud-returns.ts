@@ -847,6 +847,55 @@ try {
     assert.deepEqual(s.files(), before, "this Mac's worktree exactly as it was")
   }
 
+  // Stop after the failure is on disk but before rollback starts. Older hosts
+  // recorded just the records error, sometimes already accepted by the cloud.
+  for (const stage of ["interrupted", "legacy", "accepted", "staying"]) {
+    const s = setup("rollback-" + stage)
+    const id = move()
+    const journal = join(s.folder, "returns", id + ".json")
+    const read = () => JSON.parse(readFileSync(journal, "utf8"))
+    const failure = "record failure in " + s.checkout
+    s.failReceive(new Error(failure))
+    const rename = fs.rename
+    const stop = mock.method(fs, "rename", async (from: Parameters<typeof fs.rename>[0], to: Parameters<typeof fs.rename>[1]) => {
+      await rename(from, to)
+      if (to === journal && read().reason) throw new Error("stopped before rollback")
+    })
+    syncBuiltinESMExports()
+    try {
+      assert.equal((await s.returns.bringBack(s.conversation, id)).kind, "unsettled")
+    } finally {
+      stop.mock.restore()
+      syncBuiltinESMExports()
+    }
+    const saved = read()
+    assert.equal(saved.phase, "released")
+    assert.match(saved.reason, /part of the project.*kept the original.*Save your local changes/)
+    assert.ok(!saved.reason.includes(s.checkout))
+    const original = readFileSync(saved.kept.file)
+    const accepted = stage === "accepted" || stage === "staying"
+    if (accepted) await s.account.giveBackReturn(s.cloudThread, id, failure)
+    if (stage !== "interrupted") writeFileSync(journal, JSON.stringify({ ...saved, reason: failure, phase: stage === "staying" ? "staying" : "released" }))
+    writeFileSync(join(s.checkout, "a.txt"), "independent edit")
+    const giveBack = mock.method(s.account, "giveBackReturn")
+    const restarted = s.fresh()
+    let operations = 0
+    git.before = path => { if (path === s.checkout) operations++ }
+    try {
+      await restarted.settle()
+      assert.deepEqual(await restarted.bringBack(s.conversation, id), { kind: "stayed", reason: saved.reason })
+    } finally {
+      git.before = undefined
+    }
+    assert.equal(operations, 0, "recovery only reconciles ownership")
+    assert.deepEqual(giveBack.mock.calls.map(call => call.arguments[2]), accepted ? [] : [saved.reason])
+    assert.deepEqual(s.cloud.calls.filter(call => call.channel === "mako:move-stay").map(call => call.args),
+      [[{ move: id, device: s.device, reason: saved.reason }]])
+    assert.equal(s.files()[0], "independent edit")
+    assert.deepEqual(read().laying, saved.laying)
+    assert.deepEqual(readFileSync(saved.kept.file), original)
+  }
+
   // The cloud accepted the give-back but its answer was lost. A new host must
   // only reconcile ownership, even when the worktree changes after rollback.
   {
@@ -871,7 +920,7 @@ try {
     await s.fresh().settle()
     git.before = undefined
     assert.equal(s.files()[0], "edited after rollback")
-    assert.equal((await s.fresh().bringBack(s.conversation, id)).kind, "stayed")
+    assert.deepEqual(await s.fresh().bringBack(s.conversation, id), { kind: "stayed", reason: "record failure" })
   }
 
   // The release unheard: unsettled, nothing taken; the next host hears it and finishes.

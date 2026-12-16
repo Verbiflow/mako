@@ -934,7 +934,7 @@ export class CloudReturns {
     const account = this.#account()
     const worktrees = this.#options.worktrees
     // Once giving back has begun, a restart must never lay the checkout or retry a rollback.
-    if (plan.reason !== undefined) return this.#giveBack(plan, plan.reason, true)
+    if (plan.reason !== undefined) return this.#giveBack(plan, failureReason(plan, plan.reason), true)
     let canRestore = !plan.laying?.length
     try {
       // Released before this Mac kept its worktree (an earlier version kept it only as it took it): made ready now, and
@@ -1080,18 +1080,19 @@ export class CloudReturns {
       const cause = error instanceof Error && error.cause !== undefined ? errorMessage({ error: error.cause }) : undefined
       hostWarn("returns", "a return could not be completed here", { move: plan.move, reason, ...cause !== undefined && { cause } })
       if (error instanceof ProjectMissingError) plan.missing = error.missing
-      plan.reason = reason
+      // This write also ends checkout recovery. A host interrupted during
+      // rollback must already have warned about the copies it leaves behind.
+      plan.reason = failureReason(plan, reason)
       await this.#write(plan)
-      if (plan.kept && plan.laying?.length) {
-        if (canRestore) {
-          try {
-            await worktrees.returnWrite(plan.cloudThread, () => this.#restoreProject(plan))
-            plan.laying = undefined
-          } catch (restore) {
-            hostWarn("returns", "the checkout could not be safely restored and the original copies stay", { move: plan.move, error: errorMessage({ error: restore }) })
-          }
+      if (canRestore && plan.kept && plan.laying?.length) {
+        try {
+          await worktrees.returnWrite(plan.cloudThread, () => this.#restoreProject(plan))
+        } catch (restore) {
+          hostWarn("returns", "the checkout could not be safely restored and the original copies stay", { move: plan.move, error: errorMessage({ error: restore }) })
+          return this.#giveBack(plan, plan.reason)
         }
-        if (plan.laying?.length) plan.reason = "The return may have updated only part of the project. Mako kept the original worktree copies. Save your local changes before retrying."
+        plan.laying = undefined
+        plan.reason = reason
         await this.#write(plan)
       }
       return this.#giveBack(plan, plan.reason)
@@ -1420,7 +1421,7 @@ export class CloudReturns {
 
   async #stay(plan: ReturnPlan, reason: string): Promise<ThreadReturnOutcome> {
     plan.phase = "staying"
-    plan.reason = reason
+    plan.reason = failureReason(plan, reason)
     await this.#write(plan)
     if (!plan.laying?.length) await dropKept(plan.kept)
     await this.#dropTakeWorktree(plan)
@@ -1446,7 +1447,9 @@ export class CloudReturns {
 
   /** The machine takes back the Thread it released as it packed; nothing to tell when it was never asked to pack. */
   async #tellStay(plan: ReturnPlan): Promise<void> {
-    if (plan.departing) await this.#options.cloud.callThread(plan.cloudThread, "mako:move-stay", [{ move: plan.move, device: plan.device, reason: (plan.reason ?? "It stays in the cloud.").slice(0, 2_000) }], plan.asked)
+    // An older journal or an already accepted receipt may still name just the records error.
+    plan.reason = failureReason(plan, plan.reason ?? "It stays in the cloud.")
+    if (plan.departing) await this.#options.cloud.callThread(plan.cloudThread, "mako:move-stay", [{ move: plan.move, device: plan.device, reason: plan.reason.slice(0, 2_000) }], plan.asked)
     plan.phase = "stayed"
     await this.#write(plan)
   }
@@ -1514,6 +1517,13 @@ export function landedNote(landed: ReturnLanded, waiting: string): string | unde
   if (landed.outside.unsent?.length) lines.push(localWords(`Files you wrote outside the worktree in the cloud that never came from this Mac weren't put in place; they wait under ${waiting}: ${named(landed.outside.unsent)}.`))
   if (landed.outside.failed?.length) lines.push(`Files outside the worktree that couldn't be written back on the user's Mac: ${named(landed.outside.failed.map((each) => `${each.path} (${each.why})`))}.`)
   return lines.length ? lines.join(" ") : undefined
+}
+
+/** A cloud receipt can predate local recovery. Only the local journal can prove rollback finished. */
+function failureReason(plan: ReturnPlan, reason: string): string {
+  return plan.kept && plan.laying?.length
+    ? "The return may have updated only part of the project. Mako kept the original worktree copies. Save your local changes before retrying."
+    : reason
 }
 
 /** How a return that stayed answers, from its plan: why, and what lets it come (the project's folder). */
