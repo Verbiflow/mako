@@ -24,6 +24,13 @@ export type Described = Awaited<ReturnType<StubMako["describe"]>>
 type Routing = "on" | "off"
 type Measured = Sample & { tokens: { input: number; output: number } }
 
+/** A stateful case can answer calls and feed captured-format replies locally. */
+export interface ReplayFixture {
+  answer(tool: string, raw: string, args: ToolArgs, step: number): string
+  respond?: (request: JsonValue) => JsonValue
+  received(usage: z.infer<typeof Usage>): void
+}
+
 const MCP_HEADING = "# MCP Server Instructions\n\nThe following MCP servers have provided instructions for how to use their tools and resources:\n\n## mako\n"
 const NOTHING = "(no output)"
 const Usage = z.looseObject({ input_tokens: z.number(), output_tokens: z.number() })
@@ -93,23 +100,24 @@ function claudeBody(orchCase: OrchCase, routing: Routing, mako: Described, model
   }
 }
 
-async function claudeSample(orchCase: OrchCase, routing: Routing, mako: Described, model: string, key: string, maxSteps: number): Promise<Measured> {
+async function claudeSample(orchCase: OrchCase, routing: Routing, mako: Described, model: string, key: string, maxSteps: number, fixture?: ReplayFixture): Promise<Measured> {
   const sample: Measured = { steps: [], shell: [], text: "", ended: false, tokens: { input: 0, output: 0 } }
-  const answer = answerer("claude", orchCase, routing)
+  const answer = fixture?.answer ?? answerer("claude", orchCase, routing)
   const body = claudeBody(orchCase, routing, mako, model)
   for (let step = 0; step < maxSteps; step++) {
-    const reply = ClaudeReply.parse(await post("https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, body))
+    const reply = ClaudeReply.parse(fixture?.respond ? fixture.respond(body) : await post("https://api.anthropic.com/v1/messages", { "x-api-key": key, "anthropic-version": "2023-06-01" }, body))
+    fixture?.received(reply.usage)
     sample.tokens.input += reply.usage.input_tokens
     sample.tokens.output += reply.usage.output_tokens
     sample.text += reply.content.flatMap((block) => ClaudeBlock.safeParse(block).data?.text ?? []).join("\n")
-    const calls = reply.content.flatMap((block) => ClaudeToolUse.safeParse(block).data ?? []).map((use) => ({ raw: use.name, tool: bareName("claude", use.name), args: ToolArgs.parse(use.input), id: use.id }))
+    const calls = reply.content.flatMap((block) => ClaudeToolUse.safeParse(block).data ?? []).map((use) => ({ raw: use.name, tool: bareName("claude", use.name), args: ToolArgs.unwrap().parse(use.input), id: use.id }))
     if (!calls.length) {
       sample.ended = true
       break
     }
     sample.steps.push(calls.map(({ tool, args }) => ({ tool, args })))
     for (const call of calls) if (isShell("claude", call.raw)) sample.shell.push(shellCommand(call.args))
-    body.messages.push({ role: "assistant", content: reply.content }, { role: "user", content: calls.map((call) => ({ type: "tool_result", tool_use_id: call.id, content: answer(call.tool, call.raw, call.args) })) })
+    body.messages.push({ role: "assistant", content: reply.content }, { role: "user", content: calls.map((call) => ({ type: "tool_result", tool_use_id: call.id, content: answer(call.tool, call.raw, call.args, step) })) })
   }
   return sample
 }
@@ -120,7 +128,7 @@ const CodexReply = z.looseObject({ output: z.array(z.json()), usage: Usage })
 const CodexMessage = z.looseObject({ type: z.literal("message"), content: z.array(z.looseObject({ text: z.string().optional() })) })
 const CodexCall = z.union([
   z.looseObject({ type: z.literal("function_call"), name: z.string(), call_id: z.string(), arguments: z.string() })
-    .transform((call) => ({ raw: call.name, id: call.call_id, args: ToolArgs.parse(JSON.parse(call.arguments)), output: "function_call_output" })),
+    .transform((call) => ({ raw: call.name, id: call.call_id, args: ToolArgs.unwrap().parse(JSON.parse(call.arguments)), output: "function_call_output" })),
   z.looseObject({ type: z.literal("custom_tool_call"), name: z.string(), call_id: z.string(), input: z.string() })
     .transform((call) => ({ raw: call.name, id: call.call_id, args: { command: call.input }, output: "custom_tool_call_output" })),
 ])
@@ -137,12 +145,13 @@ function codexBody(orchCase: OrchCase, routing: Routing, mako: Described, model:
   return { ...template, model, stream: false, store: false, input }
 }
 
-async function codexSample(orchCase: OrchCase, routing: Routing, mako: Described, model: string, key: string, maxSteps: number): Promise<Measured> {
+async function codexSample(orchCase: OrchCase, routing: Routing, mako: Described, model: string, key: string, maxSteps: number, fixture?: ReplayFixture): Promise<Measured> {
   const sample: Measured = { steps: [], shell: [], text: "", ended: false, tokens: { input: 0, output: 0 } }
-  const answer = answerer("codex", orchCase, routing)
+  const answer = fixture?.answer ?? answerer("codex", orchCase, routing)
   const body = codexBody(orchCase, routing, mako, model)
   for (let step = 0; step < maxSteps; step++) {
-    const reply = CodexReply.parse(await post("https://api.openai.com/v1/responses", { authorization: `Bearer ${key}` }, body))
+    const reply = CodexReply.parse(fixture?.respond ? fixture.respond(body) : await post("https://api.openai.com/v1/responses", { authorization: `Bearer ${key}` }, body))
+    fixture?.received(reply.usage)
     sample.tokens.input += reply.usage.input_tokens
     sample.tokens.output += reply.usage.output_tokens
     sample.text += reply.output.flatMap((item) => CodexMessage.safeParse(item).data?.content.flatMap((part) => part.text ?? []) ?? []).join("\n")
@@ -153,7 +162,7 @@ async function codexSample(orchCase: OrchCase, routing: Routing, mako: Described
     }
     sample.steps.push(calls.map(({ tool, args }) => ({ tool, args })))
     for (const call of calls) if (isShell("codex", call.raw) || call.raw === "exec") sample.shell.push(shellCommand(call.args))
-    body.input.push(...reply.output, ...calls.map((call) => ({ type: call.output, call_id: call.id, output: answer(call.tool, call.raw, call.args) })))
+    body.input.push(...reply.output, ...calls.map((call) => ({ type: call.output, call_id: call.id, output: answer(call.tool, call.raw, call.args, step) })))
   }
   return sample
 }
@@ -169,8 +178,8 @@ export interface ReplayKeys {
 }
 
 /** One sample, run against the model's own API until the turn ends or `maxSteps` pass. */
-export function replaySample(harness: ReplayHarness, orchCase: OrchCase, routing: Routing, mako: Described, model: string, keys: ReplayKeys, maxSteps = 6): Promise<Measured> {
+export function replaySample(harness: ReplayHarness, orchCase: OrchCase, routing: Routing, mako: Described, model: string, keys: ReplayKeys, maxSteps = 6, fixture?: ReplayFixture): Promise<Measured> {
   const key = harness === "claude" ? keys.anthropic : keys.openai
-  if (!key) throw new Error(`The ${harness} replay needs ${harness === "claude" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"}`)
-  return harness === "claude" ? claudeSample(orchCase, routing, mako, model, key, maxSteps) : codexSample(orchCase, routing, mako, model, key, maxSteps)
+  if (!key && !fixture?.respond) throw new Error(`The ${harness} replay needs ${harness === "claude" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"}`)
+  return harness === "claude" ? claudeSample(orchCase, routing, mako, model, key ?? "", maxSteps, fixture) : codexSample(orchCase, routing, mako, model, key ?? "", maxSteps, fixture)
 }
