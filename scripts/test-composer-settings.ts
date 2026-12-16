@@ -760,3 +760,42 @@ console.log("composer settings: per-model explicit choices restore across switch
   assert.ok(currentModelOrder().some((row) => row.model === "a"))
   assert.equal(currentHarnessOrder()[0], "claude")
 }
+
+// Capture the owner before an optimistic notification can switch the desk.
+{
+  const { applyPreferences } = await import("../src/state/account-preferences.ts")
+  const { preferenceScope } = await import("../src/state/preference.ts")
+  const { setCloudSpend } = await import("../src/state/cloud-spend.ts")
+  const { saveModelOrder } = await import("../src/state/model-order.ts")
+  const { setOwnPrice } = await import("../src/state/usage-prices.ts")
+  const { chooseProjectIconFor, repoAvatarsStore } = await import("../src/state/repo-avatars.ts")
+  const { saveRoleRules } = await import("../src/state/fin-defaults.ts")
+  const calls: unknown[][] = []
+  Object.assign(window.mako!, {
+    setPreference: async (...args: unknown[]) => { calls.push(args) },
+    saveHarnessOrder: async (...args: unknown[]) => { calls.push(["harnessOrder", ...args]) },
+    saveRoleRules: async () => assert.fail("the original sign-in is gone"),
+  })
+  applyPreferences({ localScope: "first" })
+  const first = preferenceScope.get()
+  await setOwnPrice("model", { input: 1, output: 2 })
+  await saveModelOrder([{ harness: "codex" }, { harness: "claude" }])
+  chooseProjectIconFor("project", "wave")
+  assert.deepEqual(calls.map(([name, , scope]) => [name, scope]), [
+    ["usage.prices", "first"], ["harnessOrder", "first"], ["models.order", "first"], ["rail.projectIcons", "first"],
+  ])
+  calls.length = 0
+  const stop = repoAvatarsStore.subscribe(() => {
+    if (preferenceScope.get() === first) applyPreferences({ localScope: "second" })
+  })
+  chooseProjectIconFor("project", null)
+  stop()
+  assert.deepEqual(repoAvatarsStore.get().chosen, {})
+  assert.equal(preferenceScope.get().localScope, "second")
+  await setOwnPrice("model", null, first)
+  applyPreferences({ localScope: "local" })
+  applyPreferences({ localScope: "first" })
+  await saveRoleRules("forFins", "An earlier edit", first)
+  await setCloudSpend(3550, first)
+  assert.deepEqual(calls, [], "no stale optimistic write or retry, even after signing back in")
+}
