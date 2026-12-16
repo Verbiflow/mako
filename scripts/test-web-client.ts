@@ -22,7 +22,7 @@ import { rowDetail } from "../src/web-client/rows"
 import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
 import { DeviceProjects, projectLocations } from "../src/web-client/device-projects"
 import { placeLine } from "@mako/host/contracts/run-places"
-import { addSession, startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
+import { addSession, checkStart, startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -395,6 +395,11 @@ test("New lists each device root, joins only matching origins and removes stale 
   assert.equal(conflicted.find((entry) => entry.device === box), projects.find((entry) => entry.device === box), "an unrelated project stayed put")
   assert.equal(projectLocations(index.read(rows), new Set([box])).length, 1, "removing devices hides their locations even with old rows")
   assert.equal(index.read(rows.slice(1)).length, 3, "the last session leaving removes that checkout")
+  const twin = project(STUDIO, "/srv/twin", 7, url)
+  const together = index.read([twin, rows[0]!])
+  assert.deepEqual(projectLocations(together, devices).map((each) => each.map((location) => location.id)), [["/srv/twin", "/Users/someone/store"]])
+  assert.equal(index.read([{ ...twin, generation: 2 }])[0]?.source.generation, 2, "unchanged activity does not retain an old owner generation")
+  assert.deepEqual(index.read([{ ...twin, state: "moving" }]), [])
   assert.deepEqual(index.read([]), [])
 })
 
@@ -443,6 +448,7 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
     await assert.rejects(add(first), /checkout changed/)
     assert.equal(calls.length, 4, "an offline or removed source cannot place a tab elsewhere")
     const changes: ListedSession[] = [
+      { ...first, thread: second.thread }, { ...first, conversation: second.conversation }, { ...first, project: { folder: "/other" } },
       { ...first, folder: second.folder }, { ...first, generation: 2 }, { ...first, worktree: second.worktree },
       { ...first, runsOn: { kind: "device", deviceId: uuid(8) } }, { ...first, state: "moving" },
     ]
@@ -464,6 +470,8 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
     change = undefined
     calls.length = 0
     accountListStore.set({ accountId: account.id, rows })
+    assert.throws(() => checkStart(account.id, uuid(8), first), /Reconnect|checkout changed/)
+    assert.equal(checkStart(account.id, STUDIO, first).folder, first.folder)
     const { threads } = foldThreads(accountListStore.get())
     const web = new WebConversations({ gateway, deviceId: uuid(7), row: (id) => rows.find((each) => each.conversation === id) })
     for (const split of [first, sibling]) {

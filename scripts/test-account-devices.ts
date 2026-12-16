@@ -404,6 +404,7 @@ function browserList(storage: Map<string, string>) {
   const held = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) } })
   const reads = { devices: 0, sessions: 0 }
+  let deviceRead: Promise<void> | undefined
   let answering: Answering = "up"
   const frames: EventFrame[] = []
   const waiting: Array<{ resolve: (frame: EventFrame) => void; reject: (error: Error) => void }> = []
@@ -422,6 +423,7 @@ function browserList(storage: Map<string, string>) {
       }
       if (path === "/v1/devices") {
         reads.devices += 1
+        if (deviceRead) await deviceRead
         return { devices: [machine] }
       }
       throw new Error(`no ${path} in this test`)
@@ -433,6 +435,7 @@ function browserList(storage: Map<string, string>) {
   return {
     list,
     reads,
+    holdDevices(until: Promise<void>) { deviceRead = until },
     /** How the gateway answers its reads from now on. */
     answer(how: Answering) {
       answering = how
@@ -581,9 +584,15 @@ test("a device removal hides its projects even when the refresh fails and the br
   try {
     browser.list.start()
     await until("the list followed", () => accountListStore.get().phase === "live" && accountListStore.get().devices.has(BOX))
+    const held = Promise.withResolvers<void>()
+    browser.holdDevices(held.promise)
+    const previous = browser.list.refreshDevices()
     browser.answer("down")
     browser.send(1, { type: "device-removed", deviceId: BOX, reason: "removed", by: STUDIO })
     await until("device gone", () => !accountListStore.get().devices.has(BOX))
+    held.resolve()
+    await previous
+    assert.equal(accountListStore.get().devices.has(BOX), false, "an earlier refresh cannot put a removed device back")
   } finally {
     browser.close()
   }

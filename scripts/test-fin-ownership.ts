@@ -102,6 +102,7 @@ function rejectedStartsLeaveNoPlaceOrHandover(): void {
       assert.equal(store.journalPlacement(facts.conversationId), undefined)
       assert.deepEqual(store.groups(), before)
       assert.deepEqual(places(), shared)
+      store.assertMovePlace(source.thread)
       assert.equal(store.edges().of(child)?.parentSession, source.session)
     }
     assert.throws(() => store.startBeside({ ...source, generation: generation + 1 }, facts, undefined, () => assert.fail()), /moved/)
@@ -125,6 +126,7 @@ function rejectedStartsLeaveNoPlaceOrHandover(): void {
     assert.equal(store.edges().of(child)?.parentSession, apex ? session : source.session)
     assert.ok(store.publication("account").sessions.has(session))
     assert.equal(places().length, shared.length + (apex ? 0 : 1))
+    if (!apex) assert.throws(() => store.assertMovePlace(source.thread))
   }
   database.close()
   store.close()
