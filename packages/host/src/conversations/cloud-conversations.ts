@@ -579,7 +579,10 @@ export class CloudConversations {
       released: id => {
         this.#copyHistory.released(id)
         const entry = this.#entries.get(id)
-        if (entry) this.#lookups.delete(entry)
+        if (entry) {
+          this.#lookups.delete(entry)
+          if (entry.runtime) this.#peers.get(entry.runtime)?.off?.readers.delete(entry)
+        }
       },
     })
     this.#finIndex = new PeerFinIndex(() => this.#saveSoon(), (key) => {
@@ -807,6 +810,7 @@ export class CloudConversations {
     const entry = this.#entries.get(id)
     const row = entry?.summary?.sessionId && this.#list.sessions().get(entry.summary.sessionId)
     if (!row || row.conversation !== id || row.thread !== entry?.summary?.threadId || row.runsOn.kind !== "device" ||
+        row.state === "moving" || row.capture || row.move || this.#list.quietWhy(row.runsOn.deviceId) === "sign-out" ||
         entry.runtime !== `d-${row.runsOn.deviceId}` || this.#peers.get(entry.runtime)?.direct === "removed") return
     return row
   }
@@ -1161,7 +1165,7 @@ export class CloudConversations {
       where: entry.summary?.elsewhere ?? "Its computer",
       capture: async () => {
         const copy = await this.#copyCapture(entry)
-        if (!copy && (entry.finOf || this.#reading?.current(entry.conversationId)))
+        if (!copy && (entry.finOf || this.#reading && entry.runtime))
           throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
         return copy
       },
@@ -2337,6 +2341,7 @@ export class CloudConversations {
       const { conversationId, runtime, threadId } = entry
       const reading = runtime && (channel === "mako:live-read" || channel === "mako:live-snapshot") ? this.#reading : undefined
       const row = reading?.current(conversationId)
+      if (row && !reading?.authorized(row)) throw new Error("This Session has changed. Open it again from its Thread.")
       const observe = reading?.foreground(conversationId, channel, args)
       const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, ...passive && { passive } }, connection)
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row)))
@@ -2700,11 +2705,16 @@ export class CloudConversations {
     if (!account?.onThreadListings) return this.#ownerCheck.none()
     this.#unlisten = account.onThreadListings((heard) => {
       if (heard === "account-changed") {
+        const current = account.currentDevice?.()
+        // An entitlement change refreshes the hosted choices but leaves personal device access intact.
+        if (current && this.#reading?.sameProfile(current.account, current.device)) {
+          this.#continuable = false
+          return this.#gatewayBack("linked")
+        }
         this.#session?.session.close()
         this.#session = undefined
         this.#forgetPeers()
         this.#accountId = undefined
-        const current = account.currentDevice?.()
         this.#reading?.account(current?.account, current?.device)
         this.#askedNames.clear()
         this.#deviceNames.clear()
@@ -2817,7 +2827,7 @@ export class CloudConversations {
           else this.#archivedNow()
           this.#takeWaiting()
           this.#ownerCheck.read(generation, this.#heldQuiet())
-          if (!firstList) this.#reading?.reconnect()
+          if (devices && devices.current === deviceId) this.#reading?.reconnect()
           // No changed row to prompt an open window. Ask once per unreachable owner, never per listing.
           for (const [runtime, peer] of this.#peers) {
             if (peer.off && !peer.direct && !this.#list.quietSince(runtime.slice("d-".length))) void this.#checkOwner(runtime, peer)
@@ -2845,7 +2855,7 @@ export class CloudConversations {
    * cloud conversations this Mac started or moved, are never touched, and one a window opened goes on from its own
    * batches, which say more and sooner, but for whether its device is quiet (a quiet device sends no batches) and its
    * Thread's name (no batch carries it): those are the list's to say of every conversation, followed or not. Windows hear what changed and list it as they list a
-   * conversation at boot: nothing wakes a machine or reaches a Mac until one opens.
+   * conversation at boot. Personal desktops can refresh display pages passively. This never wakes a machine.
    *
    * `only` limits it to those conversations, as when the sessions this Mac keeps changed (`nativeChanged`). A row whose
    * keeping this Mac can't say yet (its catalog isn't read, or is being read again) is left as it is, listed or not:
@@ -3071,11 +3081,12 @@ export class CloudConversations {
   #nameDevice(device: string): void {
     const account = this.#options.account()
     const enrollment = account?.sessionEnrollment?.()
+    const revision = account?.currentDevice?.()?.revision
     if (this.#askedNames.has(device) || !account?.devices) return
     this.#askedNames.add(device)
     void account.devices().then((devices) => {
-      if (this.#closed || account.sessionEnrollment?.() !== enrollment) return
-      this.#reading?.devices(devices)
+      if (this.#closed || account.sessionEnrollment?.() !== enrollment || revision !== account.currentDevice?.()?.revision) return
+      for (const removed of this.#reading?.devices(devices) ?? []) this.revoked(removed)
       const unheard = devices.devices.filter((known) => this.#deviceNames.get(known.id) !== known.name)
       for (const known of devices.devices) this.#heardDevice(known)
       if (unheard.length) this.#reconcile()

@@ -473,3 +473,41 @@ for (const cold of [false, true]) test(`a ${cold ? "cold" : "warm"} owner's chan
     await pending
   }
 })
+
+test("a compute entitlement change preserves offline access and owner sign-out withdraws it", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const kept = await d.bridge.liveSnapshot(id)
+  assert.ok(kept?.history)
+  const refreshed = Promise.withResolvers<void>()
+  d.state.beforeList = async () => refreshed.resolve()
+  d.notice("account-changed")
+  await refreshed.promise
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  assert.equal(d.saved().length, 3)
+  d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sign-out" })
+  assert.deepEqual(d.saved(), [])
+  await assert.rejects(d.bridge.liveRead(id, { kind: "detail", token: kept.history.token, at: { kind: "base", id: "answer" } }))
+})
+
+test("repair refuses stale detail handles while offline and revokes an owner missing from the device list", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const kept = await d.bridge.liveSnapshot(id)
+  assert.ok(kept?.history)
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.allowed = false
+  d.state.beforeList = async () => { sent.resolve(); await release.promise }
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await sent.promise
+  const token = kept.history.token
+  const detail = () => d.bridge.liveRead(id, { kind: "detail", token, at: { kind: "base", id: "answer" } })
+  try { await assert.rejects(detail(), /Session has changed/) } finally { release.resolve() }
+  await t.waitFor(() => assert.deepEqual(d.saved(), []))
+  await assert.rejects(detail(), /left the account/)
+})

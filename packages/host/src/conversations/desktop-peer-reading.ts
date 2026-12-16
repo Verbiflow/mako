@@ -64,9 +64,15 @@ export class DesktopPeerReading {
     catch { hostWarn("peer-reading", "Could not open the local reading cache.") }
   }
 
+  sameProfile(account: string, device: string): boolean {
+    return this.#account === account && this.#local === device && !!this.#enrollment &&
+      this.#options.account()?.sessionEnrollment?.() === this.#enrollment
+  }
+
   account(account?: string, device?: string): void {
-    const enrollment = this.#options.account()?.sessionEnrollment?.()
-    if (account && this.#account === account && this.#local === device && this.#enrollment === enrollment) return
+    if (account && device && this.sameProfile(account, device)) return
+    this.#gap = undefined
+    this.#repair = false
     for (const id of this.#rows.keys()) this.#release(id)
     this.#rows.clear()
     this.#pending.clear()
@@ -74,12 +80,13 @@ export class DesktopPeerReading {
     if (account && account === this.#account) this.#window.account(undefined)
     this.#account = account
     this.#local = device
-    this.#enrollment = enrollment
+    this.#enrollment = this.#options.account()?.sessionEnrollment?.()
     this.#window.account(account)
   }
 
   devices(grant: Grant): string[] {
-    const next = new Set(grant.devices.filter(d => d.kind === "desktop" && d.id !== grant.current && grant.current === this.#local).map(d => d.id))
+    if (grant.current !== this.#local) return []
+    const next = new Set(grant.devices.filter(d => d.kind === "desktop" && d.id !== grant.current).map(d => d.id))
     const removed = [...this.#devices].filter(device => !next.has(device))
     this.#devices = next
     return removed
