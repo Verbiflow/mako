@@ -8,7 +8,10 @@ import { descriptorFor } from "@/state/descriptors"
 import { installHarness } from "@/state/harness-install"
 import { cloudBlockWords, cloudHarnessBlock, type CloudHarnessBlock } from "@/state/cloud-harness"
 import { currentHarnessOrder } from "@/state/harness-order"
-import { runPlaceStore } from "@/state/run-place"
+import { acpStore } from "./acp-state"
+import { cloudAccountStore } from "./cloud-account"
+import { availableProject } from "./synced-project"
+import { accountId, projectVisible, runPlaceStore } from "@/state/run-place"
 import { setComposerHarness } from "@/state/thread-tuning"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import { threads, threadsStore } from "@/state/threads"
@@ -49,7 +52,15 @@ function sayNotInCloud(block: CloudHarnessBlock): void {
 /** A new Thread from the composer, routed by what the host says now. */
 export async function startNewThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[]): Promise<boolean> {
   // On another device: by what that device has, read from it now. Its harness is never required here.
-  const { device, cloud } = runPlaceStore.get()
+  const place = runPlaceStore.get()
+  const { device, cloud, project } = place
+  const choice = project?.devices.find(owner => owner.source.device === device)
+  const missing = device && !choice && !cloudAccountStore.get().devices?.list.some(item => item.id === device)
+  if (project && (missing || !projectVisible(project, accountId(cloudAccountStore.get())) || project.workspace !== cwd || (!project.local && (!choice || cloud)) ||
+      (choice && !availableProject(choice, acpStore.get(), cloudAccountStore.get().account?.state)))) {
+    toast.error("Choose a connected device or open a local folder before sending. Your draft is saved.")
+    return false
+  }
   if (!device) {
     const descriptor = await currentDescriptor(harness)
     const block = cloud ? cloudHarnessBlock(threadsStore.get().descriptors, harness, currentHarnessOrder(), harnessLabel) : undefined
@@ -64,6 +75,6 @@ export async function startNewThread(harness: string, cwd: string, prompt: strin
     }
   }
   const { acp } = await import("@/state/acp")
-  if (device !== runPlaceStore.get().device || cloud !== runPlaceStore.get().cloud) return false
+  if (place !== runPlaceStore.get()) return false
   return acp.startThread(harness, cwd, prompt, attachments)
 }

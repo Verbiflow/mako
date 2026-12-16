@@ -1,3 +1,4 @@
+import { SYNC_WINDOW_MS } from "../contracts/sync-window.js"
 import type { SyncTier } from "@mako/sessions/scoped-uploads"
 
 /**
@@ -9,7 +10,7 @@ import type { SyncTier } from "@mako/sessions/scoped-uploads"
  * sync of a busy Mac a backlog of hundreds of Sessions ahead of the one wanted. The rest of the history's records
  * follow the window's, paced, plugged in (`SyncScope.history`); its reading copies stay the window's.
  */
-export const SYNC_WINDOW_MS = 7 * 24 * 60 * 60_000
+export { SYNC_WINDOW_MS }
 const DAY_MS = 24 * 60 * 60_000
 
 /** A Session's tier by its Thread's last activity, or undefined when it's outside the window and not at work. */

@@ -16,9 +16,12 @@ const plural = (count: number) => (count === 1 ? "1 message" : `${count} message
  */
 export function useInterruptedSendsNotice({ draftKey }: ComposerNoticeProps): ComposerNotice | null {
   const all = useSendRecovery((state) => state.interrupted)
-  // Feedback belongs to its original draft. The outbox already shows how to check an outstanding request.
-  const drafts = all.filter(item => !item.attachments.some(record => record.feedback) ||
-    (item.key === draftKey && !deliveryState(item.id)))
+  // An outstanding receipt already owns the recovery copy. Keep scoped notes in their original draft.
+  const drafts = all.filter(item => {
+    if (item.project && item.key !== draftKey) return false
+    if (item.attachments.some(record => record.feedback)) return item.key === draftKey && !deliveryState(item.id)
+    return true
+  })
   if (!drafts.length) return null
   const newest = drafts.at(-1)!
   return {

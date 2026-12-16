@@ -1,4 +1,6 @@
 import type { LiveAcpConversation } from "./acp-state"
+import { ProjectDraftSchema } from "./project-draft"
+import { RecoverySchema } from "./send-recovery"
 import { z } from "zod"
 import { clientStorageScope } from "@/lib/client-storage-scope"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
@@ -19,7 +21,8 @@ const CommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("prompt"), conversationId: z.string(), requestId: z.string(), destination: z.string().optional(),
     text: z.string(), attachments: z.array(PromptAttachmentSchema), bindingId: z.string().optional(),
     tuning: SessionSettingsSchema.optional() }),
-  z.object({ kind: z.literal("start"), args: StartArgsSchema, draftKey: z.string() }),
+  z.object({ kind: z.literal("start"), args: StartArgsSchema, draftKey: z.string(),
+    projectDraft: ProjectDraftSchema.optional(), recovery: RecoverySchema.optional() }),
   QueuedSchema,
   // A message into the running turn, under the composer's request ID (`steerTo`): the steer's action takes that ID.
   z.object({ kind: z.literal("steer"), conversationId: z.string(), requestId: z.string(), destination: z.string().optional(),
@@ -120,6 +123,11 @@ export function refusedDelivery(id: string, kind: OutboxCommand["kind"], held = 
   const entry = stored(id)
   if (entry?.command.kind === kind) globalThis.localStorage.setItem(prefix() + id,
     JSON.stringify({ ...entry, delivery: held ? "checking" : "ready", refused: held || undefined }))
+}
+
+export function startRecovery(id: string) {
+  const command = stored(id)?.command
+  return command?.kind === "start" ? command.recovery : undefined
 }
 
 export function settleMessage(id: string, receiptOnly = false): void {

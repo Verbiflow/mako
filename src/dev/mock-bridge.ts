@@ -651,7 +651,8 @@ export function installMockBridge() {
       const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
       snapshot.session.cwd = summary.session.cwd = "/home/example/worktrees/payments"
       snapshot.elsewhere = summary.elsewhere = "build-box"
-      snapshot.rail = summary.rail = { source, project: { folder: "/home/example/store" }, worktree: { branch: "payments" } }
+      const folder = new URLSearchParams(window.location.search).has("shared") ? "/Users/you/api" : "/home/example/store"
+      snapshot.rail = summary.rail = { source, project: { folder }, worktree: { branch: "payments" } }
     }
     liveSnapshots.set(snapshot.session.id, snapshot)
     acpSessions.set(snapshot.session.id, snapshot.session)

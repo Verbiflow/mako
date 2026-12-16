@@ -35,7 +35,8 @@ import {
   fitsBeside,
 } from "@/components/stage/stage-width"
 import { cn } from "@/lib/utils"
-import { ArrowLeftIcon, MoonIcon } from "lucide-react"
+import { useRemoteProjectDraft } from "@/state/run-place"
+import { ArrowLeftIcon, LaptopIcon, MoonIcon } from "lucide-react"
 import type { QuietWhy } from "@mako/protocol/thread-listing"
 import { ago, quietFix, quietTitle } from "@/lib/quiet-device"
 import { deskWakeCode } from "@/desk/pieces"
@@ -360,6 +361,9 @@ const CompanionBody = memo(function CompanionBody({
     if (active?.kind === "live" && active.readRefusal) return "refused"
     if (active?.kind === "live") return refreshingCopy(active) ? "refresh" : active.quietWhy
   })
+  const draft = useRemoteProjectDraft()
+  if (draft && focus.identity === `workspace:${draft.workspace}`)
+    return <Blank icon={<LaptopIcon />} title="No checkout selected here" body="Files and changes appear when the Thread starts on its device." />
   if (!off) return <Render />
   if (why === "refused") return <div data-access-closed><Blank title="Refresh the Thread once access returns" /></div>
   // The roster comes from the conversation, independently of its folder. Folding and opening a Fin

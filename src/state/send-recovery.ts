@@ -1,3 +1,4 @@
+import { ProjectDraftSchema } from "./project-draft"
 import { z } from "zod"
 import { ProposedPlanSchema } from "@mako/sessions/content"
 import {
@@ -10,7 +11,8 @@ import type { RejectedDraft } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
 
 const KEY = "mako.pending-sends.v1"
-const RecoverySchema = z.object({
+export const RecoverySchema = z.object({
+  project: ProjectDraftSchema.optional(),
   id: z.string(),
   key: z.string(),
   conversation: z.string().optional(),

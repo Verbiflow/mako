@@ -14,6 +14,7 @@ import { onScreenTab, useOnScreen, useThreadTabs, type OnScreen } from "@/state/
 import { closeWorkbenchPane } from "@/state/session-panes"
 import { activeAcp, useAcp } from "@/state/acp"
 import { useSession } from "@/state/session"
+import { useRemoteProjectDraft } from "@/state/run-place"
 import { useWorktrees, workingFolder } from "@/state/worktrees"
 import { useThreads } from "@/state/threads"
 import { AGENT_TAB_ID, viewer, useViewer } from "@/state/viewer"
@@ -49,6 +50,7 @@ export function StageStrip({
   )
   const sessionTabs = useThreadTabs(here)
   const workspaceCwd = useSession((state) => state.meta?.cwd)
+  const remote = useRemoteProjectDraft()
   // A pane without focus names only its Thread and tab; its folder is the tab's.
   const shownTab = sessionTabs.find((tab) => tab.id === onScreenTab(here))
   const shownRef = shownTab?.kind === "session" ? shownTab.ref : undefined
@@ -56,7 +58,7 @@ export function StageStrip({
   const checkoutCwd =
     here.cwd ??
     (shownTab?.kind === "draft" ? shownTab.draft.cwd : refCwd ?? shownTab?.presence?.cwd) ??
-    (bound ? undefined : workspaceCwd)
+    (bound || remote?.workspace === workspaceCwd ? undefined : workspaceCwd)
   // A remote path can happen to name a different local checkout.
   const elsewhere = bound ? shownTab?.kind === "session" && shownTab.presence?.elsewhere : active.elsewhere
   // Observe the existing strip, which has geometry even before its app's first answer.
