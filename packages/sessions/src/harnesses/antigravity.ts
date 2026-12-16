@@ -7,7 +7,7 @@ import { exclusiveTokens, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
 import { DIRECT_MESSAGES, SETUP_NOTICES } from "../stream-merge.js"
 
-const checked = { version: "1.5.31", on: "2026-12-16", against: "agy 1.5.31’s ACP worker sent the same 15 Gemini tools and parameter shapes as 1.5.30. Only the descriptions of run_command and swarm differed. The former includes the host platform. Checked native-tools/antigravity-1.5.31.json, the session/new response, the self-report and 27 captured conversations with their saved stores." }
+const checked = { version: "1.5.32", on: "2026-12-16", against: "agy 1.5.32 and 1.5.31 sent the same 15 Gemini tool definitions on each platform tested. The run_command description varies by platform. Checked the ACP session, all eight declared names in the self-report and 27 recorded conversations against their stores." }
 export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
   harness: "antigravity", checked, mcp: [],
   unknownByName: "agy's arguments are its own (`DurationSeconds`, `TaskId`, `Action`), so the first of them says nothing of a tool Mako doesn't know.",

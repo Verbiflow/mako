@@ -42,7 +42,7 @@ import type { SdkEvent, SdkImage } from "@mako/host/harnesses/cursor/sdk/wire"
 import { startOpenCodeApi } from "@mako/host/harnesses/opencode/native-api"
 import { awaitOpenCodePlugins } from "@mako/host/harnesses/opencode/catalog"
 import { openCodeNotice, openCodePluginsActivated } from "@mako/host/harnesses/opencode/decoder"
-import { UNNAMED_TURN, type ProviderTurnCause } from "@mako/sessions/provider-turn"
+import { UNNAMED_TURN } from "@mako/sessions/provider-turn"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
 import { configureOpenCodeAttachments, configureOpenCodePermissions } from "@mako/host/harnesses/opencode/permissions"
 import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
@@ -1553,7 +1553,7 @@ async function acpSession(
   let ownMoved = () => {}
   /** A resume's `session/load` replays history, whose causes and ends the client reads as no session's yet (`acp.ts` sets its id once the load returns). */
   let loading = false
-  const observeOwn = (method: string, values: JsonObject) => {
+  const observeOwn = (method: string, values: JsonObject, waitingOn: boolean) => {
     if (loading) return
     let report = method === "session/update" ? undefined : background?.extension?.(method, values)
     let cause = method === "session/update" ? undefined : agentWork.observer?.cause?.(method, values)
@@ -1580,10 +1580,6 @@ async function acpSession(
     }
     ownMoved()
   }
-  /** A prompt in flight: its turn's end is the prompt's, not the agent's own. */
-  let waitingOn = false
-  /** Output with no turn running waits for the store to name its cause (`AcpStoredTurns`). */
-  let storedPending = false
   /**
    * As Mako's client takes output while no turn runs and none was announced, from an agent whose store says which run
    * it came from (`awaitsStoredCause` in `acp.ts`): a run the agent started itself opens a turn before that output, which
@@ -1591,21 +1587,10 @@ async function acpSession(
    */
   const ownFromStore = () => {
     const stored = agentWork.observer?.stored
-    if (!stored || !opened || loading || agentWork.opening || agentWork.running || storedPending) return
-    storedPending = true
+    if (!stored || !opened || loading || agentWork.announced || agentWork.running) return
+    agentWork.announced = true
     const at = messages.length
-    // Read once the line's handling is over: a prompt answered on a line before it in the same read is over, as the
-    // client, which takes each message on a turn of its own (`inWireOrder`), has it.
-    setImmediate(() => {
-      if (waitingOn || agentWork.running) {
-        storedPending = false
-        return
-      }
-      agentWork.announced = true
-      void stored.unannounced().then((cause) => settle(cause))
-    })
-    const settle = (cause: ProviderTurnCause | undefined) => {
-      storedPending = false
+    void stored.unannounced().then((cause) => {
       if (!cause) {
         agentWork.announced = false
         ownMoved()
@@ -1620,7 +1605,7 @@ async function acpSession(
         agentWork.announced = false
         ownMoved()
       })
-    }
+    })
   }
   /** The store a source that reads its own turns from it reads, as Mako's client finds it (`locateNativePath` in `acp.ts`). */
   const storeOf = (sessionId: string) => () => input.source.resume.kind === "native" ? input.source.resume.locate({ nativeId: sessionId, cwd: input.cwd, env: input.env }) : undefined
@@ -1665,7 +1650,9 @@ async function acpSession(
       if (message.method === "session/update" && opened && AcpNotified.safeParse(message.params).data?.sessionId !== opened) return
       // Recorded after what the client drew for it (a turn it opens, a marker), as `acp.ts` records it.
       const payload = params(message)
-      if (message.id === undefined) observeOwn(message.method, payload)
+      // Check on this line. A later prompt reply in the same read must not turn earlier output into a new turn.
+      const waitingOn = peer.pending("session/prompt")
+      if (message.id === undefined) observeOwn(message.method, payload, waitingOn)
       if (message.method === "session/update" && agents && !loading) {
         const parsed = updates?.safeParse(message.params)
         if (parsed?.success) {
@@ -1675,11 +1662,13 @@ async function acpSession(
       }
       // As the client opens a turn the agent announced: at its first content while no turn runs, the cause drawn before it.
       const kind = message.method === "session/update" ? AcpUpdateKind.safeParse(message.params).data?.update.sessionUpdate : undefined
-      if (kind && TURN_CONTENT.has(kind)) ownFromStore()
-      if (kind && TURN_CONTENT.has(kind) && agentWork.opening && !waitingOn && !agentWork.running) {
-        sent.push({ at: messages.length, turn: agentWork.opening })
-        agentWork.opening = undefined
-        agentWork.running = true
+      if (!waitingOn && kind && TURN_CONTENT.has(kind)) {
+        ownFromStore()
+        if (agentWork.opening && !agentWork.running) {
+          sent.push({ at: messages.length, turn: agentWork.opening })
+          agentWork.opening = undefined
+          agentWork.running = true
+        }
       }
       messages.push(message.id === undefined ? { method: message.method, params: payload } : { request: message.method, params: payload })
       if (stopTurn && message.method === "session/update" && (stopOn ? stopOn(payload) : AcpToolStarted.safeParse(payload).success)) {
@@ -1860,9 +1849,7 @@ async function acpSession(
         continue
       }
       // A failed turn is the prompt's error; the next prompt goes on, as it does in Mako.
-      waitingOn = true
       await prompt(turn.prompt, attachments).catch(() => undefined)
-      waitingOn = false
       if (turn.stop && stopTurn) throw new Error(`${input.command} never reached the point where the command could be stopped`)
       if (text && !steered) throw new Error(`${input.command} ran no tool to steer ${JSON.stringify(text)} into`)
       await steered
