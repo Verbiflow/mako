@@ -288,6 +288,8 @@ export interface ThreadCatalog {
   /** For Settings › Maintenance: each time the reader serving this host was adopted or lost, and why. */
   readerHistory(): SessionReaderHistory
   list(filter?: { cwd?: string; harness?: string }): ThreadRef[]
+  /** Account review sees duplicates beyond the rail cap, without placing anything on disk. */
+  reviewRows(): ThreadRef[]
   /** A reference needs every exact match, even a conflicting row past the rail's cap. */
   referenceRows(harness: string, id: string): ThreadRef[]
   /**
@@ -1943,6 +1945,16 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     daemonStatus,
     readerHistory,
     list: listThreads,
+    reviewRows() {
+      const refs = catalogRefs({})
+      const placed = threadStore?.placedAlready(refs)
+      const edges = threadEdges()
+      return refs.map(ref => {
+        const found = placed?.get(ref.path)
+        if (!found) return { ...ref, threadId: undefined, sessionId: undefined }
+        return withParent({ ...annotated(ref), threadId: found.thread, sessionId: found.session }, edges)
+      })
+    },
     referenceRows(harness, id) {
       const rows = daemon ? mirror.values() : (catalog?.list({ harness }) ?? [])
       const matches: ThreadRef[] = []
