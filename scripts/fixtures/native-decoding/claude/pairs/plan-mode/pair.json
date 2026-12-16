@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.348"
+    "version": "2.1.351"
   },
   "about": "Plan how to move the release to Monday. Read notes.md first; don't change any file. Propose the plan when it's ready. / Thanks. Without changing anything, tell me in one line what the plan's first step is. A plan-mode turn that reads a file and proposes a plan, approved where the harness asks, then a turn in the session's own mode.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/8fdf89d9-3f7f-4807-b824-292f8f598a24.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/2da7d4e4-849d-4f05-94c1-93903aadfd1b.jsonl",
       "known": []
     }
   ]
