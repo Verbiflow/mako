@@ -860,11 +860,15 @@ export class CloudAccounts {
   /**
    * This Mac claims a message that waited for one of its Sessions, to run it as a request of the Session under the same
    * ID: the account's answer is the one claim on it (`WaitingClaim`). A refusal is the account's word; anything else
-   * (the network, the cloud failing) throws, and is asked again.
+   * (the network, the cloud failing) leaves the owner checking its durable intake.
    */
   async claimWaiting(session: string, id: string): Promise<WaitingClaim> {
     const answer = await this.#call("messages.taken", "POST", `/v1/sessions/${encodeURIComponent(session)}/waiting/${encodeURIComponent(id)}/taken`, {}, false, WAITING_REFUSALS)
-    return answer.ok ? { granted: true } : { granted: false, status: answer.status, why: await problemOf(answer, "The account refused it.") }
+    if (!answer.ok) return { granted: false, status: answer.status, why: await problemOf(answer, "The account refused it.") }
+    const { messages } = WaitingAnswerSchema.parse(await answer.json())
+    if (messages.some(message => message.session !== session || message.id === id))
+      throw new Error("The account did not confirm the waiting claim.")
+    return { granted: true }
   }
 
   /**

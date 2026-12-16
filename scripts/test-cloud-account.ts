@@ -2491,6 +2491,12 @@ test("a Free device needs a matching waiting receipt and never repeats a send on
     cloud.waits.push(async () => ({ status: 200, messages }))
     await assert.rejects(send(), error => error instanceof OwnerUnavailableError && error.unconfirmed)
   }
+  for (const messages of [undefined, [message], [{ ...message, id: randomUUID(), session: randomUUID() }]]) {
+    cloud.waits.push(async () => ({ status: 200, messages }))
+    await assert.rejects(mac.accounts.claimWaiting(session, id), "a malformed claim reply cannot authorize admission")
+  }
+  cloud.waits.push(async () => ({ status: 200, messages: [] }))
+  assert.deepEqual(await mac.accounts.claimWaiting(session, id), { granted: true })
   cloud.waits.push(async () => ({ status: 503 }), async () => ({ status: 404 }))
   await assert.rejects(send(), error => error instanceof OwnerUnavailableError && error.unconfirmed)
   await assert.rejects(send(), AdmissionRefusedError)

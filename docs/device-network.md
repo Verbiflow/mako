@@ -553,11 +553,21 @@ cloud, its moves asked of the device that runs it (`CloudConversations` relays `
 that device), which takes it straight there. `test-thread-move-ui.mjs` scenes 16 and 17.
 
 A device checks for waiting messages when it receives the list, when a Session returns to it, or
-when that Session’s queue changes. A claim with a lost answer keeps its original message ID, even
-if the queue no longer lists the message. While the Session is unlisted, moving to the cloud or
-owned elsewhere, the device makes no further claims for it. If a claim is still out when the
-Session returns, that return counts once after the claim settles. Switching accounts discards
-outstanding claims. Only a grant for the current account can reach local admission.
+when that Session’s queue changes. Before asking the account to take a message off the list, the
+owner commits its input and placement to a private intake record. It checks the same account,
+device, Thread, conversation, Session and owner generation again at admission. It leaves a Session
+alone while it is unlisted, moving, archived or owned elsewhere.
+
+A lost claim reply or a process exit can leave only that record. On a matching listing the owner
+checks the local request journal. A matching receipt stands, even for a turn that already finished.
+Without a receipt the journal shows the original message as uncertain. Neither a missing message
+on the list nor an unanswered claim permits another claim or another turn. A refusal or a durable
+journal result clears the intake immediately.
+
+The local intake holds at most 128 reservations and 8 MiB of input. At capacity new messages stay
+with the account. On the next account read after seven days, an unresolved reservation loses its
+words and identities. Only the request ID hash remains to block a late replay. The intake stays on
+the receiving desktop and never travels with the Session.
 
 Sending to a Thread on another device and moving it are separate actions. The owner can accept a message or
 steer while a move is blocked. An offline copy hides the picker. When the account reports that a quiet
