@@ -157,7 +157,7 @@ export function graceWords(ms: number): string {
 
 /** A person's approved address. IDs, never handles, scope both the senders and where a reply may go. */
 const ExternalId = z.string().regex(/^[A-Za-z0-9._-]{1,120}$/)
-export const ExternalAddressSchema = z.strictObject({
+export const ExternalAddressSchema = z.lazy(() => z.strictObject({
   service: z.enum(["github", "linear", "slack"]),
   installation: ExternalId,
   /** Repository ID, team ID or channel ID. */
@@ -165,7 +165,7 @@ export const ExternalAddressSchema = z.strictObject({
   actors: z.array(ExternalId).min(1).max(64),
   apex: z.uuid(),
   delegates: z.array(z.uuid()).max(8).optional(),
-})
+}))
 export type ExternalAddress = z.infer<typeof ExternalAddressSchema>
 
 /** Only an isolated Fin here can take one. An older account must refuse the dedicated registration path. */
@@ -174,9 +174,9 @@ export function externalTrigger(address: ExternalAddress, trigger: { kind: strin
     : trigger.kind === "linear" ? trigger.event === "comment" : trigger.event === "message" || trigger.event === "mention")
 }
 
-const ExternalTurnSchema = z.strictObject({ conversation: z.uuid(), request: z.uuid() })
+const ExternalTurnSchema = z.lazy(() => z.strictObject({ conversation: z.uuid(), request: z.uuid() }))
 /** The destination is exactly the source conversation. No private reply text travels with a run or a work receipt. */
-export const ExternalRequestSchema = z.strictObject({
+export const ExternalRequestSchema = z.lazy(() => z.strictObject({
   account: z.uuid(),
   id: z.uuid(),
   service: z.enum(["github", "linear", "slack"]),
@@ -194,11 +194,11 @@ export const ExternalRequestSchema = z.strictObject({
     z.strictObject({ state: z.literal("uncertain"), attempt: z.uuid() }),
     z.strictObject({ state: z.literal("confirmed"), attempt: z.uuid(), post: ExternalId }),
   ]),
-})
+}))
 export type ExternalRequest = z.infer<typeof ExternalRequestSchema>
 
 /** The account authenticates the device. Every decision compares the current row sequence and request ID. */
-export const ExternalDecisionSchema = z.strictObject({
+export const ExternalDecisionSchema = z.lazy(() => z.strictObject({
   project: z.string().min(1).max(4096),
   id: CloudAutomationIdSchema,
   occurrence: z.string().min(1).max(200),
@@ -210,9 +210,9 @@ export const ExternalDecisionSchema = z.strictObject({
     z.strictObject({ kind: z.literal("assign"), apex: z.uuid() }),
     z.strictObject({ kind: z.literal("reply"), text: z.string().trim().min(1).max(3000) }),
   ]),
-})
+}))
 export type ExternalDecision = z.infer<typeof ExternalDecisionSchema>
-export const ExternalClaimSchema = z.strictObject({ request: z.uuid(), seq: z.number().int().positive(), fingerprint: z.string().min(1).max(80) })
+export const ExternalClaimSchema = z.lazy(() => z.strictObject({ request: z.uuid(), seq: z.number().int().positive(), fingerprint: z.string().min(1).max(80) }))
 export type ExternalClaim = z.infer<typeof ExternalClaimSchema>
 
 /** One automation as a Mac registers it with the account. */
