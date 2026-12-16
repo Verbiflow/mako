@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 41
     },
-    "sha256": "b2cc03a4c01a6021d311ee9162ba087546c258277d7372112e13d837eb7e1fc8",
+    "sha256": "c6cdf2a833d5dea25f40305217e14af71fffcb7f2b13635387cfcbb29bf18c72",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -156,7 +156,7 @@
       "attribution:ThreadHistoryPartSchema": "dbec360650687367",
       "attribution:TrackedRootSchema": "cff3ea8362a00bc2",
       "automations-cloud:AUTOMATIONS_PATH": "bdfeb7e73d475134",
-      "automations-cloud:AUTOMATIONS_RUNS_VERSION": "d4735e3a265e16ee",
+      "automations-cloud:AUTOMATIONS_RUNS_VERSION": "4e07408562bedb8b",
       "automations-cloud:AWAY_DEVICES_TRIED": "d4735e3a265e16ee",
       "automations-cloud:AWAY_STEPS[0]": "b4e2330b0476ebe4",
       "automations-cloud:AWAY_STEPS[1]": "bf99c34ab6beaa66",
@@ -167,14 +167,14 @@
       "automations-cloud:AwayOrderSchema": "af7277036e083748",
       "automations-cloud:AwayStepSchema": "4ee4d05a2b9c3289",
       "automations-cloud:CloudAutomationIdSchema": "2bfe0dca043e4ada",
-      "automations-cloud:CloudAutomationSchema": "da5f48179405fe83",
+      "automations-cloud:CloudAutomationSchema": "c7ac1a82cfdb9a0b",
       "automations-cloud:CloudCauseSchema": "3679455b97f38c4f",
-      "automations-cloud:CloudClaimSchema": "7773d234b84ffd3b",
+      "automations-cloud:CloudClaimSchema": "0f14649ca2fa961a",
       "automations-cloud:CloudHookSchema": "058b13e876456346",
-      "automations-cloud:CloudRunSchema": "5d63579311f254a5",
+      "automations-cloud:CloudRunSchema": "8a0dabbbf391b4ea",
       "automations-cloud:CloudRunStartSchema": "4b7d321f591886d0",
       "automations-cloud:CloudRunStartedSchema": "7eafb236bc528d9c",
-      "automations-cloud:CloudRunsSchema": "72391d421b081928",
+      "automations-cloud:CloudRunsSchema": "7ce178fdea4a1f9e",
       "automations-cloud:CloudTriggerSchema": "bf1fe2bd1fb3d1c2",
       "automations-cloud:DEFAULT_AWAY_ORDER[0]": "b4e2330b0476ebe4",
       "automations-cloud:DEFAULT_AWAY_ORDER[1]": "bf99c34ab6beaa66",
@@ -184,6 +184,10 @@
       "automations-cloud:EVENT_SOURCES[2]": "4dd109ad15a2481c",
       "automations-cloud:EVENT_SOURCES[3]": "6b62e3110501e0b8",
       "automations-cloud:EVENT_SOURCES[4]": "5bccfa0192a22f24",
+      "automations-cloud:ExternalAddressSchema": "28bd459de95c3e8a",
+      "automations-cloud:ExternalClaimSchema": "3a5d416736717849",
+      "automations-cloud:ExternalDecisionSchema": "170266d696948524",
+      "automations-cloud:ExternalRequestSchema": "75f09b5e8492bde9",
       "automations-cloud:GITHUB_EVENTS[0]": "847dbd914599c4e1",
       "automations-cloud:GITHUB_EVENTS[1]": "8f23a1425ab02758",
       "automations-cloud:GITHUB_EVENTS[2]": "720a907b5bb6ba45",
@@ -212,7 +216,7 @@
       "automations-cloud:PULL_ATTEMPTS_A_DAY": "d4735e3a265e16ee",
       "automations-cloud:PULL_KEPT_MS": "349f072a14b59b1b",
       "automations-cloud:PlacementSchema": "1eaf4e8c1586f5b1",
-      "automations-cloud:PullClaimAnswerSchema": "659c1d9fff7af4b8",
+      "automations-cloud:PullClaimAnswerSchema": "fec3ec11a0a18d33",
       "automations-cloud:PullClaimSchema": "21e6fc508ab863ea",
       "automations-cloud:PullReportSchema": "09a5df8608389dd7",
       "automations-cloud:ReportedPullSchema": "6c84d820536244e1",
@@ -1025,6 +1029,10 @@
       {
         "sha256": "b2cc03a4c01a6021d311ee9162ba087546c258277d7372112e13d837eb7e1fc8",
         "reason": "Only peers advertising device moves 3 use private file calls and repository bases. Legacy devices and cloud arrivals retain their existing requests. Covered by scripts/test-device-moves.ts."
+      },
+      {
+        "sha256": "c6cdf2a833d5dea25f40305217e14af71fffcb7f2b13635387cfcbb29bf18c72",
+        "reason": "Addressed requests use a dedicated registration endpoint and runs feed v3. automations-placement.mjs proves older readers only receive a skipped row without the event or request."
       }
     ]
   },
