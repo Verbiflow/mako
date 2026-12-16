@@ -521,6 +521,7 @@ export class CloudConversations {
   readonly #askedNames = new Set<string>()
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
+  #repairThrough = 0
   /** The archived cloud Threads last told of (`archivedChanged`), by their account and IDs. */
   #archivedKey: string | undefined
   /** The account whose list was read last: its archived Threads are the ones told of. */
@@ -738,8 +739,12 @@ export class CloudConversations {
       entry.readerClosed = true
       peer.off?.readers.delete(entry)
     } else if (entry.readerClosed && snapshotRead(channel, args)) delete entry.readerClosed
-    if (this.#reading && peer?.direct === "removed" && (writing || channel === "mako:live-read" || channel === "mako:live-snapshot"))
-      throw new Error("This device has left the account. Open the Thread on its current device.")
+    if (this.#reading && entry.runtime && (writing || channel === "mako:live-read" || channel === "mako:live-snapshot")) {
+      const member = this.#reading.member(entry.runtime.slice(2))
+      if (peer?.direct === "removed" || member === false)
+        throw new Error("This device has left the account. Open the Thread on its current device.")
+      if (!member) throw new Error("Waiting for the account’s device list. Reopen this Thread once connected.")
+    }
     if (peer && entry.runtime && this.#reading?.current(id) && this.#list.quietSince(entry.runtime.slice(2)) &&
         !peer.direct && (writing || channel === "mako:live-read" || channel === "mako:live-snapshot")) {
       if (!peer.off) {
@@ -826,6 +831,7 @@ export class CloudConversations {
     const entry = this.#entries.get(id)
     const row = entry?.summary?.sessionId && this.#list.sessions().get(entry.summary.sessionId)
     if (!row || row.conversation !== id || row.thread !== entry?.summary?.threadId || row.runsOn.kind !== "device" ||
+        (this.#reading && !this.#reading.member(row.runsOn.deviceId)) ||
         row.state === "moving" || row.capture || row.move || this.#list.quietWhy(row.runsOn.deviceId) === "sign-out" ||
         entry.runtime !== `d-${row.runsOn.deviceId}` || this.#peers.get(entry.runtime)?.direct === "removed") return
     return row
@@ -854,6 +860,7 @@ export class CloudConversations {
   }
 
   #reconcileFins(): void {
+    if (this.#accountId && this.#reading && !this.#reading.known) return
     this.#finIndex.reconcile(this.#accountId, (key) => key.parent && !this.#independent(key, `d-${key.device}`)
       ? this.#finParent(key.parent.conversation) : undefined, (device) => !this.#list.quietSince(device))
   }
@@ -1042,7 +1049,7 @@ export class CloudConversations {
     if (direct === "removed") {
       this.#reading?.revoke(runtime.slice(2))
       peer.off?.readers.clear()
-      this.#reconcileFins()
+      if (this.#list.known) this.#reconcileFins()
     } else if (direct) this.#reading?.reconnect(runtime.slice(2))
     peer.path++
     peer.off?.checking?.abort()
@@ -1167,6 +1174,7 @@ export class CloudConversations {
     if (entry.finOf && !key) throw new Error("This Fin’s Session has changed. Open it again from its Thread.")
     const row = this.#reading?.current(entry.conversationId)
     const valid = () => !this.#closed && this.#entries.get(entry.conversationId) === entry && (!key || this.finAuthorized(key)) &&
+      (!this.#reading || !!entry.runtime && this.#reading.member(entry.runtime.slice(2))) &&
       (!row || this.#reading?.authorized(row) && this.#reading.current(entry.conversationId) === row)
     if (!valid()) throw new Error("This Session has changed. Open it again from its Thread.")
     const answer = await this.#copyHistory.call(channel, args, this.#copyCall(entry))
@@ -1220,6 +1228,7 @@ export class CloudConversations {
     const runtime = entry.runtime
     const session = entry.summary?.sessionId
     if (!runtime || !session || entry.finOf || !this.#accountId || this.#closed ||
+        (this.#reading && !this.#reading.member(runtime.slice(2))) ||
         this.#entries.get(entry.conversationId) !== entry || this.#peers.get(runtime)?.direct === "removed") return
     const row = this.#list.sessions().get(session)
     if (row?.runsOn.kind === "device" && `d-${row.runsOn.deviceId}` === runtime && row.conversation === entry.conversationId &&
@@ -2785,6 +2794,7 @@ export class CloudConversations {
         this.#session = undefined
         this.#forgetPeers()
         this.#accountId = undefined
+        this.#repairThrough = 0
         this.#waitingChanges.clear()
         this.#reading?.account(current?.account, current?.device)
         this.#askedNames.clear()
@@ -2805,6 +2815,7 @@ export class CloudConversations {
       // The stream skipped a number: the list is read whole again, replacing what's held in one step.
       if ("gap" in heard) {
         this.#options.readings?.listGap(heard.gap)
+        if (this.#reading) this.#repairThrough = Math.max(this.#repairThrough, heard.gap.seq)
         this.#reading?.gap()
         this.#ownerCheck.away("gap")
         return void this.#readList()
@@ -2885,6 +2896,10 @@ export class CloudConversations {
           // A sign-in can change while the old account's response is in flight. Never restore its routes.
           if (this.#ownerCheck.behind(generation)) continue
           if (this.#closed) return
+          // A stale full snapshot cannot account for missing per-key events. Keep the affected
+          // views paused until a later link supplies the missing range.
+          if (listings.seq < this.#repairThrough) return
+          this.#repairThrough = 0
           this.#device = deviceId
           this.#reading?.account(accountId, deviceId)
           if (devices) {
@@ -2895,7 +2910,11 @@ export class CloudConversations {
           this.#continuable = blocked === undefined
           const previous = new Set(this.#list.allWaiting().keys())
           const firstList = !this.#list.known
-          if (this.#list.listed(listings) || firstList || this.#reading) this.#reconcile()
+          if (this.#list.listed(listings) || firstList || this.#reading) {
+            const complete = !!devices && devices.current === deviceId && devices.devices.every(device => !!device.kind) &&
+              this.#list.seq === listings.seq
+            this.#reconcile(undefined, complete)
+          }
           else this.#archivedNow()
           for (const peer of this.#peers.values()) for (const entry of peer.off?.readers ?? []) {
             const session = entry.summary?.sessionId
@@ -2940,7 +2959,7 @@ export class CloudConversations {
    * keeping this Mac can't say yet (its catalog isn't read, or is being read again) is left as it is, listed or not:
    * a list replaces only what it's the word on.
    */
-  #reconcile(only?: ReadonlySet<string>): void {
+  #reconcile(only?: ReadonlySet<string>, complete = false): void {
     this.#archivedNow()
     const picked = (conversation: string) => !only || only.has(conversation)
     const wanted = new Map<string, { row: ListedSession; threadId: string; runtime?: string; where: string; quietSince: string | undefined; archived?: true }>()
@@ -2968,7 +2987,7 @@ export class CloudConversations {
         const owner = listedOwner(row)
         if (owner.kind !== "device") continue
         const name = this.#deviceNames.get(owner.deviceId)
-        if (name === undefined) this.#nameDevice(owner.deviceId)
+        if (name === undefined && (!this.#reading || this.#reading.known)) this.#nameDevice(owner.deviceId)
         wanted.set(row.conversation, { row, threadId: owner.stream, runtime: owner.runtimeId, where: name ?? "another computer", quietSince: this.#list.quietSince(owner.deviceId) })
       } else if (!this.#options.returning?.(row.runsOn.threadId)) wanted.set(row.conversation, { row, threadId: row.runsOn.threadId, where: CLOUD_FOLDER_WHERE, quietSince: undefined })
     }
@@ -3084,6 +3103,7 @@ export class CloudConversations {
     }
     this.#reading?.listed(everyRow, only, device => !!this.#list.quietSince(device))
     this.#reconcileFins()
+    if (!only && this.#list.known) this.#reading?.restored(everyRow, complete && !undecided.size)
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))
     const gone = unlisted.filter((id) => !relisted.has(id))

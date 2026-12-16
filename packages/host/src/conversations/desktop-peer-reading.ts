@@ -1,5 +1,5 @@
 import type { ClientSession } from "@mako/protocol"
-import { LISTED_FINS, type ListedSession } from "@mako/protocol/thread-listing"
+import { LISTED_FINS, LISTED_PER_OWNER, type ListedSession } from "@mako/protocol/thread-listing"
 import type { CloudAccount } from "../usage/index.js"
 import { hostWarn } from "../base/host-log.js"
 import { gatewayHostCalls, sendWithRepeats } from "../contracts/gateway-host-calls.js"
@@ -33,6 +33,8 @@ export class DesktopPeerReading {
   readonly #readers = new Map<string, Set<string>>()
   readonly #pending = new Map<string, Pending>()
   #devices = new Set<string>()
+  #members?: Set<string>
+  #restoring = true
   #account?: string
   #enrollment?: string
   #local?: string
@@ -78,22 +80,56 @@ export class DesktopPeerReading {
     this.#rows.clear()
     this.#pending.clear()
     this.#devices.clear()
-    if (account && account === this.#account) this.#window.account(undefined)
+    this.#members = undefined
+    this.#restoring = true
+    if (!account || this.#account) this.#window.account(undefined)
     this.#account = account
     this.#local = device
     this.#enrollment = this.#options.account()?.sessionEnrollment?.()
-    this.#window.account(account)
   }
 
   devices(grant: Grant): string[] {
-    if (grant.current !== this.#local) return []
+    if (!this.#account || grant.current !== this.#local || !this.sameProfile(this.#account, grant.current)) return []
+    // Wait for authority before starting expiry. A cold restore can still discover busy rows.
+    this.#window.account(this.#account)
+    this.#members = new Set(grant.devices.map(device => device.id))
     const next = new Set(grant.devices.filter(d => d.kind === "desktop" && d.id !== grant.current).map(d => d.id))
     const removed = [...this.#devices].filter(device => !next.has(device))
     this.#devices = next
     return removed
   }
 
+  get known(): boolean {
+    return !!this.#members
+  }
+
+  member(device: string): boolean | undefined {
+    return this.#members?.has(device)
+  }
+
+  /** A cold restore cannot infer a withdrawal from an incomplete list. Stage the exact placements
+   * before admitting jobs so the scheduler's cap never shortens the set retained on disk. */
+  restored(rows: readonly ListedSession[], complete: boolean): void {
+    if (!this.#restoring || !this.#members || !this.#account || !this.#local || !this.sameProfile(this.#account, this.#local)) return
+    this.#restoring = false
+    if (complete) {
+      const counts = new Map<string, number>()
+      for (const row of rows) if (row.runsOn.kind === "device" && row.runsOn.deviceId !== this.#local) {
+        const device = row.runsOn.deviceId
+        const count = (counts.get(device) ?? 0) + 1
+        if (count >= LISTED_PER_OWNER) {
+          complete = false
+          break
+        }
+        counts.set(device, count)
+      }
+    }
+    if (complete) this.#window.retain(this.#rows.values())
+    if (!this.#repair) for (const row of this.#rows.values()) this.#window.update(row)
+  }
+
   revoke(device: string): void {
+    this.#members?.delete(device)
     this.#devices.delete(device)
     for (const [id, row] of this.#rows) if (row.device === device) {
       this.#release(id)
@@ -173,7 +209,7 @@ export class DesktopPeerReading {
 
   #publish(row: PeerReadingRow): void {
     this.#rows.set(row.conversation, row)
-    if (!this.#repair) this.#window.update(this.#effective(row))
+    if (!this.#repair && !this.#restoring) this.#window.update(this.#effective(row))
   }
 
   #effective(row: PeerReadingRow) {
