@@ -40,7 +40,13 @@ Overview reads the newest Session’s roster even when you open an older Session
 It stays available on an offline copy without opening the project folder. The account lists up to 100 Fins.
 When the owner supplies a larger count, Overview shows that total and says how many rows have details.
 A full roster replaces the compact list, including questions and answer choices. A copy keeps the last
-reported questions readable. Answers and stops need the live owner.
+reported questions readable. If activity changes which 100 Fins fit in the listing, the live roster
+still supplies their details. A changed membership that the live roster cannot explain leaves just the
+listed rows until the owner sends its next roster.
+
+The Overview, Shiver card, composer and Inbox check which Session supplied a question or stop before
+acting. A disconnected Session or a copy cannot approve a request. The project’s Setup asks remain
+available separately in the Inbox.
 
 ### Opening a Fin from another device
 

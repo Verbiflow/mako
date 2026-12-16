@@ -7,6 +7,10 @@ import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Grant, LeaseEvent, SourceAsk } from "@mako/protocol/borrow"
 import { partSummary, rowAction, type SetupAsk, type SetupView } from "@mako/host/contracts/setup"
+import { useSetupAskNotice } from "@/components/composer/setup-ask-notice"
+import { apexSnapshot } from "@/dev/mock-apex-thread"
+import { acpStore } from "@/state/acp-state"
+import { applyLiveSnapshot, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
 import { PhoneSetup, SetupPage, ThreadSetup } from "@/components/setup/setup-page"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { AskRow } from "@/components/setup/setup-parts"
@@ -188,12 +192,14 @@ const { away: _away, ...withAsk } = page
 const reads: string[] = []
 let answered = false
 let refusing = true
+let attempts = 0
 setSetupSource({
   read: async (folder): Promise<SetupView> => {
     reads.push(folder)
     return answered ? { ...withAsk, places: withAsk.places.map((place) => ({ ...place, asks: [] })) } : withAsk
   },
   act: async () => {
+    attempts += 1
     if (refusing) return { done: false, why: "The source said no." }
     answered = true
     return { done: true }
@@ -209,6 +215,30 @@ setupStore.set((state) => {
 assert.equal(allAsks(setupStore.get()).length, 1, "the two folders' views list it once")
 assert.equal(inboxModel().asks.filter((item) => item.kind === "setup").length, 1, "and the Inbox's row")
 assert.equal(inboxCount(inboxModel(), []), 1, "and its badge")
+// A Setup ask stays in the Inbox when its Thread goes offline. Even a choice retained
+// from the online composer can no longer send an answer from that Thread.
+{
+  const snapshot = apexSnapshot()
+  const session = { ...snapshot.session, cwd: "/Users/you/shop" }
+  applyLiveSnapshot({ ...snapshot, session, threadId: asked.by.thread, elsewhere: "Studio" })
+  acpStore.set({ activeKey: session.id })
+  let choose: (() => unknown) | undefined
+  function Notice() {
+    const shown = useSetupAskNotice()
+    choose = shown?.actions?.[0]?.onClick
+    return shown?.id ?? null
+  }
+  assert.equal(renderToStaticMarkup(<Notice />), "setup-ask")
+  const retained = choose
+  assert.ok(retained)
+  markLiveOwnerDisconnected([session.id])
+  assert.equal(renderToStaticMarkup(<Notice />), "")
+  await retained()
+  assert.equal(attempts, 0)
+  unlistLive([session.id])
+  acpStore.set({ activeKey: null })
+}
+
 // An answer that doesn't land frees its buttons and leaves the ask open; one that lands holds them until it goes.
 const [listed] = allAsks(setupStore.get())
 const choice = setupAskCard(listed!.folder, listed!.ask, false).choices[0]!
