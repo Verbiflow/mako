@@ -82,39 +82,77 @@ const CONTAINER_CLIENT = /(?:^|\/)(?:docker|docker-compose|podman|podman-compose
  */
 const WRAPPER = 'command=$1; exit_file=$2; shift 2; IFS= read -r go || exit 125; [ "$go" = go ] || exit 125; (eval "$command") </dev/null; code=$?; printf "%s\\n" "$code" > "$exit_file"; exit "$code"'
 /**
- * `WRAPPER` on Windows, which has no `/bin/sh`: Node waits for the same `go`, runs the command through ComSpec with no
- * input, writes its code to the exit file and exits with it. The run's arguments follow `-e` as `/bin/sh -c`'s do.
+ * Windows needs Node to record the exit code. A process with account variables also needs a detached writer on
+ * every platform. It masks both output streams before the first write, even after the host that launched it exits.
+ * Values travel only in the environment, under inert names so they cannot configure the wrapper itself.
  */
-const WINDOWS_WRAPPER = `
-const [command, exitFile] = process.argv.slice(1)
+const NODE_WRAPPER = String.raw`
+const [exitFile, shell, ...args] = process.argv.slice(1)
 delete process.env.ELECTRON_RUN_AS_NODE
 let input = ""
 const run = () => {
-  const named = process.env.ComSpec || process.env.COMSPEC || ""
-  const shell = require("node:path").win32.isAbsolute(named) ? named : require("node:path").win32.join(process.env.SystemRoot || "C:\\\\Windows", "System32", "cmd.exe")
-  const child = require("node:child_process").spawn(shell, ["/d", "/v:off", "/s", "/c", '"' + command + '"'], { stdio: ["ignore", "inherit", "inherit"], windowsVerbatimArguments: true, windowsHide: true })
+  const names = (process.env.MAKO_THREAD_VARIABLES || "").split(",").filter(Boolean)
+  const env = { ...process.env }
+  const forms = new Set()
+  for (const [index, name] of names.entries()) {
+    const key = "MAKO_THREAD_VARIABLE_" + index
+    const value = env[key]
+    delete env[key]
+    env[name] = value
+    const once = JSON.stringify(value).slice(1, -1)
+    forms.add(value).add(once).add(JSON.stringify(once).slice(1, -1))
+  }
+  const output = forms.size ? "pipe" : "inherit"
+  const child = require("node:child_process").spawn(shell, args, { env, stdio: ["ignore", output, output], windowsVerbatimArguments: ${onWindows()}, windowsHide: true })
   child.on("error", () => process.exit(127))
-  child.on("exit", (code) => {
+  if (forms.size) {
+    const patterns = Array.from(forms, text => Buffer.from(text)).filter(bytes => bytes.length)
+    const longest = Math.max(1, ...patterns.map(bytes => bytes.length))
+    for (const stream of [child.stdout, child.stderr]) {
+      let tail = Buffer.alloc(0)
+      let masked = Buffer.alloc(0)
+      stream.on("data", chunk => {
+        const raw = Buffer.concat([tail, chunk])
+        const safe = Buffer.concat([masked, chunk])
+        for (const pattern of patterns) {
+          let start = raw.indexOf(pattern)
+          while (start >= 0) {
+            safe.fill(42, start, start + pattern.length)
+            start = raw.indexOf(pattern, start + pattern.length)
+          }
+        }
+        // Values fit on one line. Keep a bounded suffix to find a value cut across two writes.
+        const end = Math.max(raw.lastIndexOf(10) + 1, raw.length - longest + 1)
+        process.stdout.write(safe.subarray(0, end))
+        tail = raw.subarray(end)
+        masked = safe.subarray(end)
+      })
+      stream.on("end", () => process.stdout.write(masked))
+    }
+  }
+  child.on("close", (code) => {
     const value = code ?? 1
-    require("node:fs").writeFileSync(exitFile, value + "\\n")
+    require("node:fs").writeFileSync(exitFile, value + "\n")
     process.exit(value)
   })
 }
 process.stdin.setEncoding("utf8")
 process.stdin.on("data", (chunk) => {
   input += chunk
-  const end = input.indexOf("\\n")
+  const end = input.indexOf("\n")
   if (end < 0) return
   process.stdin.destroy()
   if (input.slice(0, end).trim() !== "go") process.exit(125)
   run()
 })
-process.stdin.on("end", () => { if (!input.includes("\\n")) process.exit(125) })
+process.stdin.on("end", () => { if (!input.includes("\n")) process.exit(125) })
 `
 
-/** How a run's command starts: `/bin/sh` and `WRAPPER`, or Node and `WINDOWS_WRAPPER` on Windows. */
-function runCommand(command: string, exit: string, background: boolean): [string, string[]] {
-  if (onWindows()) return [process.execPath, ["-e", WINDOWS_WRAPPER, command, exit]]
+function runCommand(command: string, exit: string, background: boolean, protectedOutput: boolean): [string, string[]] {
+  if (onWindows() || protectedOutput) {
+    const shell = shellCommand(command)
+    return [process.execPath, ["-e", NODE_WRAPPER, "--", exit, shell.file, ...shell.args]]
+  }
   return background ? belowAgents("/bin/sh", ["-c", WRAPPER, "mako-thread", command, exit]) : ["/bin/sh", ["-c", WRAPPER, "mako-thread", command, exit]]
 }
 
@@ -180,6 +218,8 @@ export interface RunSpec {
   command: string
   cwd: string
   env: NodeJS.ProcessEnv
+  /** Read after admission, only for a process that will actually start. Never part of the run record or probe. */
+  variables?(): Promise<Record<string, string>>
   port?: number
   /** Run in `cwd` with `env` while it starts (`readyWait`); it's running once this exits 0. */
   ready?: string
@@ -639,7 +679,7 @@ export class ThreadProcesses {
       }
       leftovers.push(...[...found].map(([pid, sure]) => ({ pid, command: commandOf(rows, pid), sure })))
     }
-    const commands = [...new Set(rows.filter((row) => pids.has(row.pid)).map((row) => row.command))]
+    const commands = [...new Set(rows.filter((row) => pids.has(row.pid)).map((row) => scrubRun(row.command)))]
     const report = { pids: [...pids], commands, leftovers, records: this.dependencies.root, folder: this.folder(app) }
     return since === undefined ? report : { ...report, since }
   }
@@ -1269,10 +1309,14 @@ export class ThreadProcesses {
       env = { ...spec.env, [STEPS_FOLDER_VARIABLE]: folder }
     }
     try {
-      const [shell, args] = runCommand(spec.command, exit, spec.background === true)
+      const variables = spec.kind === "process" && spec.variables ? Object.entries(await spec.variables()) : []
+      const [shell, args] = runCommand(spec.command, exit, spec.background === true, variables.length > 0)
       const runEnv: NodeJS.ProcessEnv = { ...env, [RUN_MARK]: app, [RUN_KEY_MARK]: runTag(app, key) }
-      // Windows' wrapper is Node: plain Node even under Electron's, which the wrapper clears for the command.
-      if (onWindows()) runEnv.ELECTRON_RUN_AS_NODE = "1"
+      if (variables.length) {
+        runEnv.MAKO_THREAD_VARIABLES = variables.map(([name]) => name).join(",")
+        for (const [index, [, value]] of variables.entries()) runEnv[`MAKO_THREAD_VARIABLE_${index}`] = value
+      }
+      if (onWindows() || variables.length) runEnv.ELECTRON_RUN_AS_NODE = "1"
       const child = spawn(shell, args, {
         cwd: spec.cwd,
         env: runEnv,
@@ -1654,7 +1698,7 @@ async function runMarks(rows: Row[], mark = RUN_MARK): Promise<Map<number, strin
 }
 
 function commandOf(rows: Row[], pid: number): string {
-  return rows.find((row) => row.pid === pid)?.command.slice(0, 200) ?? "unknown"
+  return scrubRun(rows.find((row) => row.pid === pid)?.command ?? "unknown").slice(0, 200)
 }
 
 /** Opened for appending by the run, so cutting the file to zero is safe while it writes. */

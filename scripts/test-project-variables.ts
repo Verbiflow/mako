@@ -23,7 +23,16 @@ import { nativeStream } from "@mako/host/harnesses/native-stream"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
 import { personOnlyAsk, type AgentAsk } from "@mako/host/contracts/agent-asks"
 import { agentAskWords } from "@mako/host/contracts/agent-ask-words"
-import { applyThreadEnvironment } from "@mako/host/workspaces/thread-environment"
+import { folderRepository } from "@mako/host/conversations/cloud-conversations"
+import { ThreadStore } from "@mako/host/threads/store"
+import { PROJECT_CHECKOUT_FILE } from "@mako/host/contracts/thread-worktrees"
+import { commandEnvironment, environmentTools } from "@mako/host/workspaces/environment-tools"
+import { RecipeApprovals } from "@mako/host/workspaces/recipe-approvals"
+import { TraceRefresh } from "@mako/host/workspaces/app-probe"
+import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
+import { RECIPE_PATH, RecipeSchema, recipeFingerprint } from "@mako/host/workspaces/thread-recipe"
+import { reapApps } from "./lib/reap-apps.ts"
+import { applyThreadEnvironment, ThreadEnvironments } from "@mako/host/workspaces/thread-environment"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
@@ -544,9 +553,9 @@ test("an agent's request is one ask only the person answers; the card's values a
   assert.equal((await variables.view(root)).here, false, "a card on another device grants no access here")
   assert.equal(agent.kept.length, 0)
   assert.equal(agent.told.length, 1)
-  assert.match(agent.told[0]!.text, /^Provided STRIPE_KEY\. It reaches this project/)
   holdsNoValue(JSON.stringify([answer, agent.told, ask]), "the ask, its answer and the note")
-  // Hidden from the write on, and in the processes of the Thread's next app.
+  assert.match(agent.told[0]!.text, /^Provided STRIPE_KEY\. Access .* is off\.$/)
+  // Hidden from the write on and available to the agent only after device approval.
   await values.settled()
   assert.equal(redactHeld(`token ${VALUES.thread}`, values.redaction()), `token ${hiddenValue("STRIPE_KEY")}`)
   const thread = ThreadIdSchema.parse(LOCAL_THREAD)
@@ -577,7 +586,36 @@ test("a provided value is in the agent's shell from its next message when its ha
   await variables.put({ name: "OPENAI_API_KEY", scope: "project", repository: REPOSITORY, value: VALUES.project }, OWNER)
   await agent.gate.answer("c-1", agent.kept[0]!.id, true)
   assert.deepEqual(refreshed, ["c-1"], "the conversation's harness starts again on its values before the note")
-  assert.equal(agent.told.at(-1)?.text, "Provided OPENAI_API_KEY. Your shell has it from this message on: read it as $NAME, and never print it.")
+  const message = agent.told.at(-1)!.text
+  holdsNoValue(message, "the refresh note")
+  assert.match(message, /^Provided OPENAI_API_KEY\. Your shell has it from this message on\./)
+  assert.match(message, /Read it as \$NAME and never print it\./)
+})
+
+test("a delayed harness refresh distinguishes Thread-only values from project grants for shared apps", async () => {
+  const account = memoryAccount()
+  const variables = variablesFor(account)
+  const root = await checkout()
+  await variables.setHere(root, true)
+  const agent = await requestingAgent(variables, root, LOCAL_THREAD, () => "next-start")
+  for (const scope of ["thread", "project"] as const) {
+    const name = scope === "thread" ? "PRIVATE_SETTING" : "SHOP_SETTING"
+    await agent.call({ action: "request", names: [name], why: "Check the setup", scope })
+    await variables.put({ name, scope, value: VALUES[scope], ...(scope === "thread" ? { thread: LOCAL_THREAD } : { repository: REPOSITORY }) }, OWNER)
+    await agent.gate.answer("c-1", agent.kept[0]!.id, true)
+    const message = agent.told.at(-1)!.text
+    holdsNoValue(message, "the provision note")
+    assert.match(message, /harness next starts/)
+    assert.match(message, scope === "thread" ? /Shared apps never receive Thread-only values/ : /Approved apps .*project/)
+  }
+  const listing = await agent.call({ action: "list" })
+  holdsNoValue(listing, "the scope guidance")
+  assert.match(listing, /Shared apps never receive Thread-only values/)
+  await variables.setHere(root, false)
+  const disabled = await agent.call({ action: "list" })
+  holdsNoValue(disabled, "the disabled project's listing")
+  assert.match(disabled, /Access .* is off/)
+  assert.doesNotMatch(disabled, /this project's cloud Threads/)
 })
 
 test("a cloud machine's agent asks the same way: the card writes to the account by repository, and the allow waits until the machine has it", async () => {
@@ -840,4 +878,310 @@ test("a warm start renews all variables together and avoids rebuilding unchanged
   assert.ok(values.redaction() === before)
   times.sort((a, b) => a - b)
   console.log(`128 variables, 20 warm starts, memory store and local Git, median ${times[10]!.toFixed(2)} ms, p95 ${times[18]!.toFixed(2)} ms`)
+})
+
+const repositoryOf = async (folder: string) => (await folderRepository(git, folder)).url
+
+test("apps and agents share a missing endpoint until Settings recovers or the account changes", async () => {
+  const root = await realpath(await checkout())
+  await run("git", ["-C", root, "remote", "add", "origin", REPOSITORY])
+  const { store, takes } = memoryAccount()
+  let account = OWNER.account
+  let supported = false
+  let listings = 0
+  const list = store.list
+  store.list = (...args) => {
+    listings++
+    return supported ? list(...args) : Promise.resolve(undefined)
+  }
+  store.accountId = () => account
+  const source = { variables: store, id: async () => account, deviceId: async () => DEVICE }
+  const variables = new ProjectVariables({ git, values: new VariableValues(), account: () => ProjectVariables.deviceAccount(source), repositoryOf })
+  const app = async () => Object.keys(await variables.prepareApp(root, root, async () => true))
+  const agent = async () => Object.keys(await variables.prepare(root, LOCAL_THREAD))
+  assert.deepEqual(await app(), [])
+  assert.deepEqual(await agent(), [])
+  assert.deepEqual(await app(), [])
+  assert.equal(listings, 1)
+  account = "replacement"
+  assert.deepEqual(await agent(), [])
+  assert.deepEqual(await app(), [])
+  assert.equal(listings, 2)
+  supported = true
+  assert.equal((await variables.view(root)).state, "ready")
+  assert.deepEqual(await app(), [])
+  assert.equal(takes(), 0, "discovery alone does not approve a device")
+  await store.put({ name: "SHOP_KEY", scope: "project", repository: REPOSITORY, value: VALUES.project })
+  await variables.setHere(root, true)
+  assert.deepEqual(await app(), ["SHOP_KEY"])
+  assert.deepEqual(await agent(), ["SHOP_KEY"])
+  assert.equal(takes(), 2)
+})
+
+test("only an approved app command gets this device's personal and project values, including in a shared worktree", async () => {
+  const root = await realpath(await checkout())
+  const mirror = join(scratch, "mirror")
+  const records = join(scratch, "app-records")
+  const account = memoryAccount()
+  const values = new VariableValues(heldPrintsWriter(records, root))
+  const { store } = account
+  const requests: (string | undefined)[] = []
+  store.accountId = () => "account"
+  const take = store.take
+  store.take = (repository, thread) => {
+    requests.push(thread)
+    return take(repository, thread)
+  }
+  const source = {
+    variables: store, id: async () => "account", deviceId: async () => DEVICE,
+    cloudBlocked: async () => "no-cloud" as const,
+  }
+  const variables = new ProjectVariables({ git, values, account: () => ProjectVariables.deviceAccount(source), repositoryOf })
+  const threads = new ThreadStore(join(scratch, "apps.sqlite"))
+  const conversationId = crypto.randomUUID()
+  const { thread } = threads.registerJournal({ conversationId, harness: "codex", createdAt: Date.now(), bindings: [] }, { kind: "service", name: "migration" })
+  const approvals = new RecipeApprovals(git, { read: () => undefined })
+  const processes = new ThreadProcesses({ root: join(scratch, "runs"), listening: async () => false })
+  const reap = reapApps(processes)
+  const environments = new ThreadEnvironments({
+    git, store: threads, dataRoot: join(scratch, "app-data"), approvals, listening: async () => false,
+    variables: (checkout, id) => variables.prepare(checkout, id),
+  })
+  const tools = environmentTools({
+    git, variables, approvals, where: { place: "local", platform: "mac" }, processes, traces: new TraceRefresh(),
+    pressure: async () => "normal", cwd: () => root, launchedWith: (id) => environments.launchedWith(id),
+    folder: (cwd, claim) => environments.forFolder(cwd, claim),
+    environment: (id, cwd) => environments.forConversation(id, undefined, cwd),
+  })
+  const { desk } = tools
+  try {
+    const recipe = RecipeSchema.parse({
+      setup: [{ command: "node clean.mjs", inputs: ["clean.mjs"] }],
+      processes: { web: { command: "node app.mjs", ready: "node clean.mjs ready", values: { OWN_CHOICE: "recipe" } } },
+      checks: { quick: "node clean.mjs" },
+    })
+    await mkdir(join(root, ".mako"))
+    await writeFile(join(root, RECIPE_PATH), JSON.stringify(recipe))
+    await writeFile(join(root, "clean.mjs"), `
+      import { existsSync } from "node:fs"
+      if (process.env.SHOP_KEY || process.env.OWN_KEY || process.env.PRIVATE_KEY || process.env.MAKO_THREAD_VARIABLES) process.exit(1)
+      if (process.argv[2] && !existsSync("started")) process.exit(1)
+      console.log("clean")
+    `)
+    await writeFile(join(root, "app.mjs"), `
+      import { writeFileSync } from "node:fs"
+      const { SHOP_KEY, OWN_KEY, PRIVATE_KEY, OWN_CHOICE } = process.env
+      if (PRIVATE_KEY || OWN_CHOICE !== "recipe") process.exit(1)
+      console.log(SHOP_KEY && OWN_KEY ? "granted" : "empty")
+      if (SHOP_KEY) {
+        process.stdout.write(SHOP_KEY.slice(0, 5))
+        await new Promise(resolve => setImmediate(resolve))
+        console.log(SHOP_KEY.slice(5))
+        console.error(OWN_KEY)
+      }
+      writeFileSync("started", "")
+      setInterval(() => {}, 1000)
+    `)
+    const command = (...args: string[]) => run("git", ["-C", root, ...args])
+    await command("remote", "add", "origin", "git@github.com:acme/shop.git")
+    await command("add", ".")
+    await command("-c", "user.name=Someone", "-c", "user.email=someone@example.com", "commit", "-qm", "fixture")
+    await command("worktree", "add", "-q", "--detach", mirror)
+    const linked = await realpath(mirror)
+    threads.attachWorktree({ path: linked, thread, repoRoot: root, project: root, branch: "feature", base: "main" })
+    await store.put({ name: "SHOP_KEY", scope: "project", value: VALUES.project, repository: REPOSITORY })
+    await store.put({ name: "OWN_KEY", scope: "personal", value: VALUES.personal })
+    await store.put({ name: "PRIVATE_KEY", scope: "thread", thread, value: VALUES.thread })
+    await store.put({ name: "OWN_CHOICE", scope: "personal", value: VALUES.replaced })
+    await variables.setHere(root, true)
+    await assert.rejects(desk.start(root), /approv/)
+    await desk.view(root)
+    await tools.status(conversationId)
+    assert.deepEqual(requests, [])
+    await approvals.vouch("github.com/acme/shop", recipeFingerprint(recipe))
+    for (const cwd of [root, linked]) {
+      const found = await environments.forFolder(cwd, true)
+      assert.equal(found.environment?.variables, undefined)
+      const result = await desk.start(cwd)
+      holdsNoValue(JSON.stringify(result), "start outcome")
+      assert.equal(result.problems.length, 0)
+      const log = (await desk.output(cwd, "process:web")).text
+      holdsNoValue(log, "app output")
+      assert.match(log, /granted/)
+      assert.match(log, /\*{8}/)
+      holdsNoValue(JSON.stringify(await desk.view(cwd)), "desk")
+      await desk.start(cwd)
+      await desk.check(cwd, "quick")
+      assert.match((await desk.output(cwd, "check:quick")).text, /clean/)
+      assert.match((await desk.output(cwd, "prepare")).text, /clean/)
+      await desk.stop(cwd)
+    }
+    assert.deepEqual(requests, [undefined, undefined])
+    assert.equal(values.held().length, 0)
+    holdsNoValue(JSON.stringify(redactHeld([VALUES.personal, VALUES.project], values.redaction())), "recorded output")
+    const agent = await environments.forLaunch(conversationId, undefined, root)
+    assert.ok(agent?.variables?.PRIVATE_KEY === VALUES.thread)
+    assert.equal(commandEnvironment(agent).MAKO_THREAD_VARIABLES, undefined)
+    assert.ok(!commandEnvironment(agent).PRIVATE_KEY)
+    holdsNoValue(await tools.start(conversationId), "agent start")
+    assert.deepEqual(requests, [undefined, undefined, thread, undefined])
+    assert.equal((await environments.forConversation(conversationId, undefined, root))?.variables, undefined)
+    await variables.setHere(root, false)
+    await desk.restart(root)
+    assert.match((await desk.output(root, "process:web")).text, /empty/)
+    assert.equal(requests.length, 4)
+    await variables.setHere(root, true)
+    await desk.restart(root)
+    const restarted = (await desk.output(root, "process:web")).text
+    holdsNoValue(restarted, "re-enabled app output")
+    assert.match(restarted, /granted/)
+    assert.deepEqual(requests.slice(4), [undefined])
+    for (const file of await readdir(join(scratch, "runs"), { recursive: true, withFileTypes: true })) {
+      if (file.isFile()) holdsNoValue(await readFile(join(file.parentPath, file.name), "utf8"), "run metadata or raw log")
+    }
+  } finally {
+    await reap()
+    threads.close()
+  }
+})
+
+test("a disabled sibling leaves a pending app grant intact but withdrawal under another casing cancels it", async () => {
+  const root = await realpath(await checkout())
+  const sibling = await realpath(await checkout())
+  const alias = await realpath(await checkout())
+  const mixed = "https://github.com/Acme/Shop"
+  const other = "https://github.com/acme/other"
+  await run("git", ["-C", root, "remote", "add", "origin", REPOSITORY])
+  await run("git", ["-C", sibling, "remote", "add", "origin", other])
+  await run("git", ["-C", alias, "remote", "add", "origin", mixed])
+  assert.equal(await repositoryOf(alias), mixed)
+  const { store } = memoryAccount()
+  const list = store.list
+  store.list = (repository, thread) => repository === other ? Promise.resolve({ variables: [], local: { devices: [] } }) : list(repository?.toLowerCase(), thread)
+  store.accountId = () => OWNER.account
+  const variables = new ProjectVariables({ git, values: new VariableValues(), account: async () => ({ store, device: DEVICE }), repositoryOf })
+  await store.put({ name: "SHOP_KEY", scope: "project", value: VALUES.project, repository: REPOSITORY })
+  await variables.setHere(root, true)
+  const launch = async () => Object.keys(await variables.prepareApp(root, root, async () => true))
+  const take = store.take
+  const duringTake = async (action: () => Promise<void>) => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    store.take = async (...args) => {
+      const answer = await take(...args)
+      entered.resolve()
+      await release.promise
+      return answer
+    }
+    const pending = launch()
+    try {
+      await Promise.race([entered.promise, pending.then(() => assert.fail("the launch ended before the take"))])
+      store.take = take
+      await action()
+    } finally {
+      release.resolve()
+    }
+    return pending
+  }
+  assert.deepEqual(await duringTake(async () => {
+    assert.equal((await variables.view(root)).here, true)
+    assert.equal((await variables.view(sibling)).here, false)
+  }), ["SHOP_KEY"])
+  assert.deepEqual(await duringTake(async () => {
+    await store.here(REPOSITORY, false)
+    assert.equal((await variables.view(root)).here, false)
+  }), [], "a view that discovers this project's withdrawal cancels its pending grant")
+  await variables.setHere(root, true)
+  assert.deepEqual(await duringTake(async () => {
+    await variables.setHere(alias, false)
+    assert.deepEqual(await launch(), [])
+    await variables.setHere(alias, true)
+    assert.deepEqual(await launch(), ["SHOP_KEY"])
+  }), [], "re-enabling the project cannot revive a withdrawn grant")
+  assert.deepEqual(await duringTake(async () => {
+    await variables.put({ name: "SHOP_KEY", scope: "project", repository: mixed, value: VALUES.replaced }, OWNER)
+  }), [], "a project edit discards a pending response with the old value")
+  assert.deepEqual(await duringTake(async () => {
+    await variables.put({ name: "PERSONAL_SETTING", scope: "personal", value: VALUES.personal }, OWNER)
+  }), [], "a personal edit invalidates app grants across projects")
+  assert.deepEqual(await duringTake(async () => {
+    await variables.put({ name: "PRIVATE_SETTING", scope: "thread", thread: LOCAL_THREAD, value: VALUES.thread }, OWNER)
+  }), ["PERSONAL_SETTING", "SHOP_KEY"], "a Thread-only edit leaves the app's grant alone")
+})
+
+test("app grants stay with one canonical checkout, account, device and approved recipe through the read", async () => {
+  const root = await realpath(await checkout())
+  const other = join(root, "other")
+  const child = join(root, "child")
+  const parent = await realpath(await mkdtemp(join(scratch, "project-")))
+  await mkdir(child)
+  await writeFile(join(parent, PROJECT_CHECKOUT_FILE), JSON.stringify({ project: root }))
+  await run("git", ["-C", root, "remote", "add", "origin", REPOSITORY + ".git"])
+  await run("git", ["init", "-q", other])
+  await run("git", ["-C", other, "remote", "add", "origin", "git@github.com:acme/other.git"])
+  const { store, takes } = memoryAccount()
+  const scope = { account: "one", device: DEVICE }
+  store.accountId = () => scope.account || undefined
+  const variables = new ProjectVariables({ git, values: new VariableValues(), account: async () => ({ store, device: scope.device }), repositoryOf })
+  await store.put({ name: "SHOP_KEY", scope: "project", value: VALUES.project, repository: REPOSITORY })
+  await store.here(REPOSITORY, true)
+  const names = async (checkout: string, cwd: string, approved = true) => Object.keys(await variables.prepareApp(checkout, cwd, async () => approved))
+  assert.deepEqual(await names(root, other), [])
+  assert.deepEqual(await names(parent, parent), [])
+  assert.deepEqual(await names(parent, root), [])
+  assert.equal(takes(), 0)
+  assert.deepEqual(await names(root, child), ["SHOP_KEY"])
+  assert.deepEqual(await names(root, child, false), [])
+  const take = store.take
+  for (const change of ["account", "device", "signed out", "revoked", "repository"]) {
+    scope.account = "one"
+    scope.device = DEVICE
+    await store.here(REPOSITORY, true)
+    store.take = async (...args) => {
+      const result = await take(...args)
+      if (change === "account") scope.account = "another"
+      if (change === "device") scope.device = "another"
+      if (change === "signed out") scope.account = ""
+      if (change === "revoked") await variables.setHere(root, false)
+      if (change === "repository") await run("git", ["-C", root, "remote", "set-url", "origin", "https://github.com/acme/other"])
+      return result
+    }
+    const before = takes()
+    assert.deepEqual(await names(root, child), [], change)
+    assert.equal(takes(), before + 1)
+  }
+})
+
+test("a project folder and its mirror cannot combine sibling grants or inherit a marker's grant", async () => {
+  const { store, takes } = memoryAccount()
+  store.accountId = () => "one"
+  await store.here(REPOSITORY, true)
+  await store.put({ name: "SHOP_KEY", scope: "project", repository: REPOSITORY, value: VALUES.project })
+  const list = store.list
+  store.list = (repository, thread) => repository === REPOSITORY ? list(repository, thread) : Promise.resolve({ variables: [], local: { devices: [] } })
+  const variables = new ProjectVariables({ git, values: new VariableValues(), account: async () => ({ store, device: DEVICE }), repositoryOf })
+  const names = async (root: string, cwd = root) => Object.keys(await variables.prepareApp(root, cwd, async () => true))
+  const world = await realpath(await mkdtemp(join(scratch, "projects-")))
+  const main = join(world, "Users", "someone", "project")
+  const mirror = join(world, "home", "someone", "mirror")
+  for (const folder of [main, mirror]) await mkdir(folder, { recursive: true })
+  await writeFile(join(mirror, PROJECT_CHECKOUT_FILE), JSON.stringify({ project: main }))
+  for (const [child, origin] of [["web", "git@github.com:acme/other.git"], ["api", REPOSITORY + ".git"]] as const) {
+    const root = join(main, child)
+    await run("git", ["init", "-q", root])
+    await run("git", ["-C", root, "remote", "add", "origin", origin])
+    await run("git", ["-C", root, "-c", "user.name=Someone", "-c", "user.email=someone@example.com", "commit", "--allow-empty", "-qm", "fixture"])
+    await run("git", ["-C", root, "worktree", "add", "-q", "--detach", join(mirror, child)])
+  }
+  for (const folder of [main, mirror]) {
+    assert.deepEqual(await names(folder), [])
+    assert.deepEqual(await names(folder, join(folder, "api")), [])
+    assert.deepEqual(await names(join(folder, "web")), [])
+    assert.deepEqual(await names(join(folder, "api")), ["SHOP_KEY"])
+  }
+  for (const project of [join(main, "api"), "C:\\Users\\someone\\project\\api"]) {
+    await writeFile(join(mirror, PROJECT_CHECKOUT_FILE), JSON.stringify({ project }))
+    assert.deepEqual(await names(mirror), [])
+  }
+  assert.equal(takes(), 2)
 })
