@@ -164,6 +164,10 @@ export const CLOUD_FIN_LIMITS_MS = 30_000
 const FIN_LIMITS_RUNNING_MS = 10 * 60_000
 const FIN_LIMITS_IDLE_MS = 60 * 60_000
 
+function finAdmission(route: CloudRoute): boolean {
+  return route === "cloud.fins.reserve" || route === "cloud.fins.start"
+}
+
 /** When a reading is read again: soon from a cloud that doesn't say its changes, otherwise as `FIN_LIMITS_*_MS` say. */
 export function finLimitsRefreshAt(status: CloudFinStatus, now: number): number {
   if (status.revision === undefined) return now + CLOUD_FIN_LIMITS_MS
@@ -1104,30 +1108,33 @@ export class CloudAccounts {
 
   async reserveCloudFin(input: CloudFinStart) {
     const response = await this.#call("cloud.fins.reserve", "POST", `${CLOUD_FINS_PATH}/reserve`, input)
-    this.#finLimitsEpoch += 1
-    if (this.#finLimits) this.#finLimits.refreshAt = 0
-    this.#finLimitsAttempt = undefined
-    this.#options.onFinLimitsChanged?.()
-    return CloudFinAnswerSchema.parse(await response.json())
+    return this.#finReply(response, CloudFinAnswerSchema)
   }
 
-  /** A reserved start made into its cloud Thread on its own machine; repeated, the same Thread and machine. */
   async startCloudFin(input: CloudFinPlace) {
     const response = await this.#call("cloud.fins.start", "POST", CLOUD_FIN_START_PATH, input)
-    this.#finLimitsEpoch += 1
-    if (this.#finLimits) this.#finLimits.refreshAt = 0
-    this.#finLimitsAttempt = undefined
-    this.#options.onFinLimitsChanged?.()
-    return CloudFinPlacedSchema.parse(await response.json())
+    return this.#finReply(response, CloudFinPlacedSchema)
+  }
+
+  /** A success status alone cannot prove whether admission ran. Preserve an explicit refusal as an answer. */
+  async #finReply<T>(response: CloudResponse, schema: z.ZodType<T>): Promise<T> {
+    this.#invalidateFinLimits()
+    const answer = schema.safeParse(await response.json().catch(() => undefined))
+    if (!answer.success) throw new CloudRecoveryError(true)
+    return answer.data
   }
 
   async cancelCloudFin(input: CloudFinStart) {
     const response = await this.#call("cloud.fins.cancel", "POST", `${CLOUD_FINS_PATH}/cancel`, input)
+    this.#invalidateFinLimits()
+    return CloudFinAnswerSchema.parse(await response.json())
+  }
+
+  #invalidateFinLimits(): void {
     this.#finLimitsEpoch += 1
     if (this.#finLimits) this.#finLimits.refreshAt = 0
     this.#finLimitsAttempt = undefined
     this.#options.onFinLimitsChanged?.()
-    return CloudFinAnswerSchema.parse(await response.json())
   }
 
   /** Bind both the request and its one token retry to the enrollment that owns the edits. */
@@ -2754,7 +2761,7 @@ export class CloudAccounts {
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
     const checkReply = route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
-    const guarded = checkReply || path === ACCOUNT_USAGE_PATH
+    const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()
     this.#checkEnrollment(scope)
@@ -2784,6 +2791,7 @@ export class CloudAccounts {
       init.body = JSON.stringify(body)
     }
     const response = await this.#fetch(route, new URL(path, this.#require()), init, correlationId, answers === "any" ? [] : answers, scope)
+    if (finAdmission(route) && scope !== this.#enrollment) throw new CloudRecoveryError(true)
     if (checkReply && scope !== this.#enrollment) throw new Removed()
     // The token can lapse between being handed out and arriving; one fresh one settles it.
     if (response.status === 401 && !retried) {
@@ -2793,7 +2801,8 @@ export class CloudAccounts {
     }
     if (!response.ok && answers !== "any" && !answers.includes(response.status)) {
       const document = await response.json().catch(() => undefined)
-      if (response.status === 409 && (route === "moves.answer" || route === "moves.hand-over" || route === "moves.refuse")) {
+      if (finAdmission(route) && (response.status === 408 || response.status >= 500)) throw new CloudRecoveryError(true)
+      if (response.status === 409 && (finAdmission(route) || route === "moves.answer" || route === "moves.hand-over" || route === "moves.refuse")) {
         const problem = GatewayProblemSchema.safeParse(document).data
         if (problem && isRecoveryProblem(problem)) throw new CloudRecoveryError(problem.outcome === "unknown", problem.conversationId)
       }
@@ -2817,6 +2826,7 @@ export class CloudAccounts {
     const trace = this.#traces.follow(correlationId)
     let response: CloudResponse
     let fresh: Agent | undefined
+    let admitting = false
     try {
       const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
       if (this.#closed) throw new CloudAccountError("The account connection is closed.")
@@ -2828,10 +2838,13 @@ export class CloudAccounts {
         fresh = new Agent()
       }
       const dispatcher = fresh ?? (this.#pool ??= new Agent())
+      // Authentication and local validation are complete. A dropped admission may have allocated a machine.
+      admitting = finAdmission(route)
       response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
     } catch (error) {
       // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
       report("unreachable", undefined, { error: errorMessage({ error }), reached: trace.describe() })
+      if (admitting) throw new CloudRecoveryError(true)
       if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
       throw error
     } finally {

@@ -53,7 +53,7 @@ const LABEL_SEPARATOR = "\u0000"
  * label pairs in one string, so a selector over the catalog changes only when
  * a label does. `findThreadReference` decides, as it does for the send.
  */
-export function threadLabelKey(text: string, threads: ThreadRef[], loaded = true): string {
+export function threadLabelKey(text: string, threads: ThreadRef[], loaded = true, name: (ref: ThreadRef) => string | undefined = (ref) => ref.title): string {
   const pairs = new Map<string, string>()
   for (const segment of tokenize(text)) {
     if (segment.kind !== "thread" || pairs.has(segment.raw)) continue
@@ -61,7 +61,7 @@ export function threadLabelKey(text: string, threads: ThreadRef[], loaded = true
     // Until the catalog has loaded, a restored draft's conversation is a chip
     // without its title, not 50 characters of id; once it has, a token that
     // names nothing shows as typed.
-    if (thread) pairs.set(segment.raw, threadLabel(thread.title).replaceAll(LABEL_SEPARATOR, ""))
+    if (thread) pairs.set(segment.raw, threadLabel(name(thread)).replaceAll(LABEL_SEPARATOR, ""))
     else if (!loaded) pairs.set(segment.raw, "@Conversation")
   }
   return [...pairs].flat().join(LABEL_SEPARATOR)
@@ -126,9 +126,20 @@ function contextBatch(threads: ThreadRef[]): Promise<Array<ConversationContext |
 /** A prefetch never resolves a token the catalog now finds ambiguous or no longer lists. */
 export async function prepareThreadReferences(
   text: string,
-  threads: ThreadRef[]
+  threads: ThreadRef[],
+  name?: (ref: ThreadRef) => string | undefined,
 ): Promise<Map<string, PreparedThreadReference>> {
-  return prepareThreadTokens(threadTokens(text), (harness, id) => findThreadReference(threads, harness, id), contextBatch)
+  const prepared = await prepareThreadTokens(threadTokens(text), (harness, id) => findThreadReference(threads, harness, id), contextBatch)
+  // A rename can land during preparation. Only label what this catalog resolved.
+  if (!name) return prepared
+  for (const entry of prepared.values()) {
+    if (!entry.thread) continue
+    const title = name(entry.thread)
+    if (!title) continue
+    if (entry.context) entry.context = { ...entry.context, title }
+    else entry.thread = { ...entry.thread, title }
+  }
+  return prepared
 }
 
 export function prefetchThreadReferences(

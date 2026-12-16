@@ -607,6 +607,8 @@ test("a cloud machine's agent asks the same way: the card writes to the account 
   after(() => client.close())
   const call = async (args: { action?: "list" | "request"; names?: string[]; why?: string; scope?: "thread" | "project" }) => CallSchema.parse(await client.callTool({ name: "environment_variables", arguments: args })).content.map((part) => part.text).join("\n")
 
+  const listed = (await client.listTools()).tools.find((tool) => tool.name === "environment_variables")
+  assert.match(JSON.stringify(listed?.inputSchema), /Cloud requests apply to the project/)
   assert.match(await call({ action: "request", names: ["STRIPE_KEY"], why: "Charges" }), /verify the machine/)
   assert.equal(kept.length, 0)
   checked = true

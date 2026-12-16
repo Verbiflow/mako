@@ -22,7 +22,7 @@ import type { DeviceAuditEntry } from "../contracts/device-access.js"
 import { maskSecrets, type DeviceAccess } from "./device-access.js"
 import { DeviceJobs, onDevice } from "./device-exec.js"
 import type { CloudTool, ApprovalCall, ApprovalOutcome, TrustCheck, TrustOutcome } from "./device-trust.js"
-import { awsRoleRefusal, COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, federatedAwsRole, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
+import { awsCopyNote, COPY_DEFAULT_MS, COPY_MOST_MS, CredentialCopySchema, exportCredential, exportSite, SiteCopySchema, SiteSchema, type Vault } from "./device-secrets.js"
 import { EntriesSchema, pageOf, type Entry, type TransferStore } from "./device-transfer.js"
 import { MAX_ENTRIES, MAX_PIECES } from "./device-transfer-manifest.js"
 import { Forwards, TunnelEnds } from "./device-tunnel.js"
@@ -757,7 +757,7 @@ type Progress = ScratchProgress
 type HeldTransfer = { cancel: AbortController; owner: string; what: string; began: number; progress: Progress; done: Promise<Moved>; moved?: Moved; failed?: string }
 const CookiesAskSchema = z.lazy(() => z.object({ action: z.literal("cookies"), site: SiteSchema, browser: z.string().max(200).optional(), ttlMinutes: z.number().int().positive().optional() }).strict())
 const CredentialAskSchema = z.lazy(() => z.object({ action: z.literal("credential"), aws: z.string().max(64).optional(), gh: z.string().max(253).optional(), ttlMinutes: z.number().int().positive().optional() }).strict()
-  .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined), "Name one credential: {aws: profile} or {gh: host}."))
+  .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined)))
 const ForgetSchema = z.lazy(() => z.object({ action: z.literal("forget"), name: z.string().max(300).optional() }).strict())
 /** A copy's time to live: an hour unless asked, at most eight. */
 const copyMs = (minutes: number | undefined) => {
@@ -1235,12 +1235,13 @@ export class RemoteControl {
       }
       case "credential": {
         const vault = this.#vaultOr()
-        const asked = CredentialAskSchema.parse(command)
+        // Unknown keys may themselves contain a secret. Never repeat parser details to the caller.
+        const asked = CredentialAskSchema.safeParse(command).data
+        if (!asked) throw new Error("Choose one AWS profile or GitHub host, with an optional positive whole number of minutes. For another CLI, use d.run on the signed-in device or environment_variables by name in a fresh shell here.")
         // Where the account's cloud access gives this Thread an AWS role, that's how it reaches AWS: nothing is asked of the device.
-        const role = asked.aws !== undefined ? await federatedAwsRole() : undefined
-        if (role) throw new Error(awsRoleRefusal(role.roleArn))
+        const note = asked.aws !== undefined ? await awsCopyNote() : undefined
         const copy = CredentialCopySchema.parse(await send({ action: "secret-credential", ...(asked.aws !== undefined ? { aws: asked.aws } : { gh: asked.gh ?? "" }) }))
-        return vault.keepCredential(conversationId, device.name, copy, copyMs(asked.ttlMinutes))
+        return vault.keepCredential(conversationId, device.name, copy, copyMs(asked.ttlMinutes), note)
       }
       case "forward": {
         const asked = ForwardSchema.parse(command)
