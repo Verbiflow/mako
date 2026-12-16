@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import type { GitHubCloudAccount, GitHubConnectAnswer, GitHubDevicePoll, GitHubDeviceStart } from "@mako/host/contracts/github-sign-in"
+import type { GitHubCloudAccount, GitHubConnectAnswer, GitHubDisconnect, GitHubDevicePoll, GitHubDeviceStart } from "@mako/host/contracts/github-sign-in"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { localWords } from "@mako/protocol/computer-words"
 import { getMako } from "@/lib/bridge"
@@ -27,6 +27,10 @@ export const desktopGitHubDevices: GitHubCloud = {
   pollDevice: (flow) => getMako().githubDevicePoll(flow),
   cancelDevice: (flow) => getMako().githubDeviceCancel(flow),
   openUrl: (url) => void getMako().openUrl(url),
+}
+
+export async function disconnectGitHub(expected: GitHubDisconnect) {
+  return getMako().githubDisconnect(expected)
 }
 
 /** Only a cloud account can choose the local CLI shortcut. Device sync uses GitHub's approval page. */

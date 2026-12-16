@@ -298,6 +298,7 @@ export const HOST_CHANNELS = [
   "mako:github-device-cancel",
   "mako:github-device-poll",
   "mako:github-device-start",
+  "mako:github-disconnect",
   "mako:github-sign-in",
   "mako:github-sign-in-account",
   "mako:github-sign-in-cancel",

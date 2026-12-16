@@ -423,3 +423,11 @@ trusted desktops. Connecting leaves the GitHub CLI, commit author and push
 permissions alone. A GitHub sign-in already identifying you needs no second
 connection. Cancel stops the pending link. An older service or a desktop
 without a live pairing cannot start this flow.
+
+To switch a linked GitHub identity, choose **Disconnect** and confirm
+**Disconnect everywhere**. This removes the link for all devices on the
+Mako account. It leaves local copies, the GitHub CLI and Mako sign-in alone.
+Choose **Connect GitHub** again and approve the intended account on GitHub.
+A GitHub identity used to sign in to Mako has no disconnect action here.
+The service checks the link again at removal. Older services cannot remove
+it this way, so the desktop never sends an unconditional deletion.

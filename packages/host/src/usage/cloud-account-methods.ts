@@ -1,3 +1,4 @@
+import type { GitHubDisconnect } from "../contracts/github-sign-in.js"
 import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
 import type { HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
 import type { WakeFacts } from "@mako/protocol/wake"
@@ -757,6 +758,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:github-access", (repository: string) => cloud.githubAccess(repository))
   // Connect GitHub for the cloud through Mako's GitHub App: the code the person enters on GitHub, and how it stands.
   methods.handle("mako:github-account", () => cloud.githubAccount())
+  methods.handle("mako:github-disconnect", (expected: GitHubDisconnect) => cloud.githubDisconnect(expected))
   methods.handle("mako:github-device-start", () => cloud.githubDeviceStart())
   methods.handle("mako:github-device-poll", (flow: string) => cloud.githubDevicePoll(flow))
   methods.handle("mako:github-device-cancel", (flow: string) => cloud.githubDeviceCancel(flow))

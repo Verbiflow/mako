@@ -139,6 +139,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   /** The credential each refresh came with, in order. */
   const refreshedWith: string[] = []
   let authorship: CommitAuthor = "you"
+  const github = { id: "1001", login: "ada", source: "linked", linkedAt: new Date().toISOString() }
+  let disconnectStatus = 404
   let deviceLink: boolean | null | undefined
   let authorshipAnswers: number | undefined
   let authorshipUnreadable = false
@@ -274,7 +276,11 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     if (url.pathname === "/v1/sessions" && request.method === "GET") return send(200, JSON.stringify({ sessions: [], seq: 0 }))
     if (url.pathname === `/v1/accounts/${account.id}/github-account`) {
       if (deviceLink !== undefined) return send(200, JSON.stringify({ github: null, deviceLink: deviceLink ?? undefined }))
-      return send(200, JSON.stringify({ github: { id: "1001", login: "ada", source: "linked" } }))
+      return send(200, JSON.stringify({ github }))
+    }
+    if (url.pathname === `/v1/accounts/${account.id}/github-account/disconnect` && request.method === "POST") {
+      assert.deepEqual(await json(request), { device: caller.id, id: github.id, linkedAt: github.linkedAt })
+      return send(disconnectStatus)
     }
     if (url.pathname === `/v1/accounts/${account.id}/github-account/device` && url.search === "?purpose=project-sync" && deviceLink)
       return send(201, JSON.stringify({ flow: randomUUID(), userCode: "EXAMPLE", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 10000, intervalMs: 5000 }))
@@ -473,6 +479,8 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     server.close()
   })
   return {
+    github,
+    answerDisconnect: (status: number) => { disconnectStatus = status },
     offerDeviceLink: (enabled: boolean | null) => { deviceLink = enabled },
     answerAuthorship: (status: number) => { authorshipAnswers = status },
     loseAuthorshipAnswers: (lost: boolean) => { authorshipUnreadable = lost },
@@ -1606,6 +1614,29 @@ test("a paired desktop without cloud can only begin the GitHub approval flow whe
   const { flow } = await mac.accounts.githubDeviceStart()
   assert.deepEqual(await mac.accounts.githubDevicePoll(flow), { state: "gone" })
   await mac.accounts.githubDeviceCancel(flow)
+})
+
+test("disconnect checks the enrollment and exact link, and never sends an old gateway an unconditional deletion", async () => {
+  const cloud = await fakeCloud()
+  cloud.account.entitlements = []
+  const mac = await signedIn(cloud)
+  const state = mac.accounts.account().state
+  assert.equal(state.status, "signed-in")
+  const expected = { account: state.account.id, device: state.device.id, createdAt: state.device.createdAt, id: cloud.github.id, linkedAt: cloud.github.linkedAt }
+  const disconnect = mac.accounts.githubDisconnect.bind(mac.accounts)
+  for (const stale of [{ account: "another" }, { device: "other" }, { createdAt: "earlier" }, { id: "1002" }, { linkedAt: "before" }])
+    assert.equal(await disconnect({ ...expected, ...stale }), "changed")
+  cloud.github.source = "sign-in"
+  assert.equal(await disconnect(expected), "changed")
+  assert.equal(cloud.calls.some((call) => call.endsWith("/disconnect")), false)
+  cloud.github.source = "linked"
+  assert.equal(await disconnect(expected), "unavailable")
+  cloud.answerDisconnect(409)
+  assert.equal(await disconnect(expected), "changed")
+  cloud.answerDisconnect(204)
+  assert.equal(await disconnect(expected), "disconnected")
+  assert.equal(cloud.calls.some((call) => call.startsWith("DELETE") && call.includes("/github-account")), false)
+  assert.equal(mac.accounts.account().state.status, "signed-in")
 })
 
 test("a desktop asks only on explicit clone and an old gateway leaves the peer fallback available", async () => {

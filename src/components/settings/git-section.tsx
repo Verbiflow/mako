@@ -32,7 +32,7 @@ export function GitSection() {
       {signedIn ? <GitHubForCloud
         key={JSON.stringify([signedIn.account.id, signedIn.device.id, signedIn.device.createdAt, signedIn.account.githubId, devices])}
         client={devices ? desktopGitHubDevices : desktopGitHubCloud}
-        devices={devices}
+        desktop={devices ? { account: signedIn.account.id, device: signedIn.device.id, createdAt: signedIn.device.createdAt } : undefined}
       /> : null}
       <PullRequestsAsMe tokens={desktopGitHubTokens} authorships={desktopGitHubAuthorships} repository={repository} />
       <section className="flex flex-col gap-3">

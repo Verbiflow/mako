@@ -144,7 +144,7 @@ import { directRoutedSession, type DirectRoute, type DirectRoutedSession, type D
 import { Agent as HttpsAgent } from "node:https"
 import type WebSocketClient from "ws"
 import { askDirectRoutes } from "../contracts/direct-routes.js"
-import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
+import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDisconnect, type GitHubDisconnectResult, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
 
 /** The account's pull request records, each read on its own so one this build can't read is passed over. */
 const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).loose())
@@ -1445,6 +1445,20 @@ export class CloudAccounts {
         return response.status === 200 ? DesktopGitReadSchema.safeParse(await response.json()).data : undefined
       },
     })
+  }
+
+  /** Never fall back to an unconditional DELETE. A newer link may have replaced the one the person saw. */
+  async githubDisconnect(expected: GitHubDisconnect): Promise<GitHubDisconnectResult> {
+    const scope = this.#enrollment
+    const { account, device, createdAt, id, linkedAt } = expected
+    if (!scope || account !== scope.account || device !== scope.device || createdAt !== scope.createdAt ||
+      this.#state.status !== "signed-in" || this.#state.account.entitlements.includes("cloud")) return "changed"
+    const linked = await this.githubAccount(scope)
+    if (linked?.source !== "linked" || linked.id !== id || linked.linkedAt !== linkedAt) return "changed"
+    const response = await this.#call("github-account.disconnect", "POST", `${this.#accountPath()}/github-account/disconnect`,
+      { device, id, linkedAt }, true, [403, 404, 409], undefined, scope)
+    if (response.status === 204) return "disconnected"
+    return response.status === 409 ? "changed" : "unavailable"
   }
 
   /** Begins Connect GitHub through Mako's GitHub App's device flow: the code the person enters on GitHub. */
