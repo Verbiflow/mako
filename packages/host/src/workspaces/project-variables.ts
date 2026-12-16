@@ -494,7 +494,7 @@ export function registerVariableTools(
         action: z.enum(["list", "request"]).optional().describe("list (the default) or request: the person types each value on a secure card; you never see it, and Mako tells you once it's provided or declined."),
         names: z.array(z.string().max(64)).max(VARIABLES_ASKED_MAX).optional().describe(`request: the names, up to ${VARIABLES_ASKED_MAX}.`),
         why: z.string().max(300).optional().describe("request: one sentence the person reads, what it's for."),
-        scope: z.enum(["project", "thread"]).optional().describe("request: project (every Thread of it, the default) or thread (this Thread only)."),
+        scope: z.enum(["project", "thread"]).optional().describe(deps.onMachine ? "Cloud requests apply to the project, even if you specify thread. Confirm that scope before requesting." : "request: project (every Thread of it, the default) or thread (this Thread only)."),
       }).strict(),
       annotations: { readOnlyHint: false, openWorldHint: false },
     },
