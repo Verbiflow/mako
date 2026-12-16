@@ -985,6 +985,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     fileEvents.woke()
     web()?.terminal({ type: "wake" })
     late.cloud?.wake()
+    late.sessions?.showsChanged()
+    late.uploadsLook?.()
     late.cloudConversations?.wake()
     late.awayNotes?.back("wake")
     late.conversations?.agents?.woke()
@@ -1029,7 +1031,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // otherwise, and a session being written (a terminal's at work) changes its own row in place rather than every row
   // being read again.
   let windowRows: ReportWindow | undefined
-  const reportWindow = () => (windowRows ??= new ReportWindow(catalog.recent(windowStart(Date.now()))))
+  const reportWindow = () => (windowRows ??= ReportWindow.read(catalog, windowStart(Date.now())))
   /** Moves with everything the catalog says, so what reads its paths knows they may have. */
   let catalogMoves = 0
   // The Threads moving to the cloud from here, said on their rows from the move's first step.
@@ -1117,7 +1119,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       background: heldWork,
       asking: (id) => finAsking(late.conversations?.agents?.personAsk(id)),
       asked: (id) => live.askWaiting(id),
-      fins: (id) => listedFins(late.conversations?.agents?.roster(id)),
+      roster: (id) => late.conversations?.agents?.roster(id),
       apex: (thread, id) => late.conversations?.apexes?.listed(thread, id),
       now: Date.now,
     }, only || config.machineAgentFd !== undefined ? undefined : (quiet) => {
@@ -1180,7 +1182,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       sessions.changed()
     }
     // A session written or gone quiet: its own row, as `activity` says it.
-    else if (event.type === "thread-activity") sessions.nativeChanged(event.path)
+    else if (event.type === "thread-activity") {
+      if (!windowRows?.hasPath(event.path)) windowRows = undefined
+      sessions.nativeChanged(event.path)
+    }
   })
   late.sessions = sessions
   // A Thread's worktree added, moved home or forgotten: its rows say the project and worktree they're in, and every row
@@ -1230,7 +1235,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       rows: () => sessions.listed(),
       enrollment,
       natives: () => publication().natives,
-      path: (harness, nativeId) => reportWindow().native(harness, nativeId)?.path,
+      path: (harness, nativeId) => reportWindow().path(harness, nativeId),
       agents: () => threads.store?.childSessions() ?? new Map(),
       fins: () => {
         const edges = threads.store?.edges()
