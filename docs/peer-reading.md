@@ -99,6 +99,12 @@ to roster evidence can trigger another check. The Fin's own activity and work st
 whether it has a readable copy. When a parent becomes eligible only for roster discovery,
 the desktop releases its open history handles as well.
 
+On restart, confirmed rows can resume before the catalog finishes checking other Sessions.
+The desktop retires absent disk pages once a complete device list, uncapped Session listing and
+the local catalog agree. It checks every confirmed identity before applying the job limit.
+While the catalog checks a placement, the desktop keeps its unchanged Fin routes dormant.
+Withdrawal, revocation, a new owner or a conflicting placement still invalidates them.
+
 The account stream updates placements and the latest activity across sibling Sessions. A gap
 pauses access while a full read reconciles the list with newer changes. A new link resumes
 interrupted work. A foreground newest read goes directly to the owner even during backfill.

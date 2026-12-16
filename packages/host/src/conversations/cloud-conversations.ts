@@ -522,6 +522,7 @@ export class CloudConversations {
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
   #repairThrough = 0
+  #completeListing = false
   /** The archived cloud Threads last told of (`archivedChanged`), by their account and IDs. */
   #archivedKey: string | undefined
   /** The account whose list was read last: its archived Threads are the ones told of. */
@@ -541,6 +542,7 @@ export class CloudConversations {
   readonly #rosters = new WeakMap<Entry, RosterStamp & { generation: number }>()
   readonly #opening = new WeakMap<Entry, Map<string, symbol>>()
   readonly #listedConversations = new Set<string>()
+  readonly #pendingCatalog = new Map<string, ReadingKey>()
   readonly #finOwners = new Map<string, string | null>()
   readonly #peers = new Map<string, Peer>()
   /** The next look at whether a device found off is back, while a window has one of its conversations open. */
@@ -831,10 +833,16 @@ export class CloudConversations {
     const entry = this.#entries.get(id)
     const row = entry?.summary?.sessionId && this.#list.sessions().get(entry.summary.sessionId)
     if (!row || row.conversation !== id || row.thread !== entry?.summary?.threadId || row.runsOn.kind !== "device" ||
-        (this.#reading && !this.#reading.member(row.runsOn.deviceId)) ||
-        row.state === "moving" || row.capture || row.move || this.#list.quietWhy(row.runsOn.deviceId) === "sign-out" ||
-        entry.runtime !== `d-${row.runsOn.deviceId}` || this.#peers.get(entry.runtime)?.direct === "removed") return
-    return row
+        entry.runtime !== `d-${row.runsOn.deviceId}`) return
+    return this.#sharedParent(row)
+  }
+
+  #sharedParent(row: ListedSession): ListedSession | undefined {
+    if (row.runsOn.kind !== "device" || row.state === "moving" || row.capture || row.move ||
+        this.#list.archived().has(row.thread)) return
+    const device = row.runsOn.deviceId
+    if ((!this.#reading || this.#reading.member(device)) && this.#list.quietWhy(device) !== "sign-out" &&
+        this.#peers.get("d-" + device)?.direct !== "removed") return row
   }
 
   /** An authenticated, complete parent snapshot. Register no conversations and follow no streams here. */
@@ -861,8 +869,12 @@ export class CloudConversations {
 
   #reconcileFins(): void {
     if (this.#accountId && this.#reading && !this.#reading.known) return
-    this.#finIndex.reconcile(this.#accountId, (key) => key.parent && !this.#independent(key, `d-${key.device}`)
-      ? this.#finParent(key.parent.conversation) : undefined, (device) => !this.#list.quietSince(device))
+    this.#finIndex.reconcile(this.#accountId, key => {
+      if (!key.parent || this.#independent(key, "d-" + key.device)) return
+      if (!this.#pendingCatalog.has(key.parent.conversation)) return this.#finParent(key.parent.conversation)
+      const row = this.#list.sessions().get(key.parent.session)
+      return row && this.#sharedParent(row)
+    }, device => !this.#list.quietSince(device), this.#pendingCatalog)
   }
 
   /** A compact roster names a Thread but cannot choose a Session. Recheck it on an explicit open while online. */
@@ -2795,6 +2807,7 @@ export class CloudConversations {
         this.#forgetPeers()
         this.#accountId = undefined
         this.#repairThrough = 0
+        this.#completeListing = false
         this.#waitingChanges.clear()
         this.#reading?.account(current?.account, current?.device)
         this.#askedNames.clear()
@@ -2816,6 +2829,7 @@ export class CloudConversations {
       if ("gap" in heard) {
         this.#options.readings?.listGap(heard.gap)
         if (this.#reading) this.#repairThrough = Math.max(this.#repairThrough, heard.gap.seq)
+        this.#completeListing = false
         this.#reading?.gap()
         this.#ownerCheck.away("gap")
         return void this.#readList()
@@ -2911,9 +2925,9 @@ export class CloudConversations {
           const previous = new Set(this.#list.allWaiting().keys())
           const firstList = !this.#list.known
           if (this.#list.listed(listings) || firstList || this.#reading) {
-            const complete = !!devices && devices.current === deviceId && devices.devices.every(device => !!device.kind) &&
+            this.#completeListing = !!devices && devices.current === deviceId && devices.devices.every(device => !!device.kind) &&
               this.#list.seq === listings.seq
-            this.#reconcile(undefined, complete)
+            this.#reconcile()
           }
           else this.#archivedNow()
           for (const peer of this.#peers.values()) for (const entry of peer.off?.readers ?? []) {
@@ -2959,7 +2973,7 @@ export class CloudConversations {
    * keeping this Mac can't say yet (its catalog isn't read, or is being read again) is left as it is, listed or not:
    * a list replaces only what it's the word on.
    */
-  #reconcile(only?: ReadonlySet<string>, complete = false): void {
+  #reconcile(only?: ReadonlySet<string>): void {
     this.#archivedNow()
     const picked = (conversation: string) => !only || only.has(conversation)
     const wanted = new Map<string, { row: ListedSession; threadId: string; runtime?: string; where: string; quietSince: string | undefined; archived?: true }>()
@@ -3101,9 +3115,24 @@ export class CloudConversations {
       const previous = this.#finOwners.get(row.thread)
       this.#finOwners.set(row.thread, previous === undefined || previous === owner ? owner : null)
     }
+    // A cold catalog can still recognize a Session kept here. Until it answers there is no
+    // entry to open. Keep the prior placement only while all its other evidence agrees.
+    if (this.#reading && this.#accountId) {
+      for (const [id, old] of this.#pendingCatalog) {
+        if (!picked(id)) continue
+        const row = this.#list.sessions().get(old.session)
+        const owner = row && this.#sharedParent(row) && readingOwner(this.#accountId, row)
+        if (!owner || !sameReading(old, owner) || !(undecided.has(id) || wanted.has(id))) this.#reading.remove(old)
+        this.#pendingCatalog.delete(id)
+      }
+      for (const row of rows) if (undecided.has(row.conversation) && !this.#entries.has(row.conversation)) {
+        const owner = this.#sharedParent(row) && readingOwner(this.#accountId, row)
+        if (owner) this.#pendingCatalog.set(row.conversation, owner)
+      }
+    } else this.#pendingCatalog.clear()
     this.#reading?.listed(everyRow, only, device => !!this.#list.quietSince(device))
     this.#reconcileFins()
-    if (!only && this.#list.known) this.#reading?.restored(everyRow, complete && !undecided.size)
+    if (this.#list.known) this.#reading?.restored(everyRow, this.#completeListing && !this.#pendingCatalog.size && !undecided.size)
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))
     const gone = unlisted.filter((id) => !relisted.has(id))

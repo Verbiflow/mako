@@ -150,11 +150,14 @@ export class PeerFinIndex {
     }
   }
 
-  reconcile(account: string | undefined, parent: (route: ReadingKey) => ListedSession | undefined, online: (device: string) => boolean): void {
+  reconcile(
+    account: string | undefined, parent: (route: ReadingKey) => ListedSession | undefined,
+    online: (device: string) => boolean, pending?: ReadonlyMap<string, ReadingKey>
+  ): void {
     for (const route of this.#routes.values()) {
       const row = account && parent(route)
       if (!account || !row || !permits(route, account, row)) this.forget(route.parent.conversation, route.thread)
-      else this.#publish(route, row, online(route.device))
+      else if (!pending?.has(route.parent.conversation)) this.#publish(route, row, online(route.device))
     }
   }
 

@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { WaitingMessage } from "@mako/protocol/waiting"
-import type { ListedSession } from "@mako/protocol/thread-listing"
+import { LISTED_PER_OWNER, type ListedSession } from "@mako/protocol/thread-listing"
 import { finsAsChildren } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -78,8 +78,10 @@ async function pair(t: TestContext, count = 1, options: {
   const row = rows.find(item => item.conversation === parent)!
   const sibling = rows.find(item => item.conversation === older)!
   assert.ok(row && sibling)
+  const catalog: { kept: boolean | undefined } = { kept: false }
   const state = {
-    catalog: { kept: false as boolean | undefined }, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
+    catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
+    enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
@@ -226,12 +228,12 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
   return { state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
-    offline: async () => {
+    offline: async (ready?: string) => {
       owner.close()
       state.quiet = true
       await router.dispose()
       router = await launch(windows)
-      await t.waitFor(() => assert.ok(router.has(state.catalog.kept === undefined ? sibling.conversation : row.conversation)))
+      await t.waitFor(() => assert.ok(router.has(ready ?? (state.catalog.kept === undefined ? sibling.conversation : row.conversation))))
     },
     online: async () => {
       owner = await serve()
@@ -641,6 +643,39 @@ for (const outcome of ["remote", "local", "withdrawn", "replaced", "revoked"] as
     }
     assert.equal(d.calls.length, 3)
   })
+
+test("a partial cold listing waits for the catalog before retiring an unrelated withdrawn page", async t => {
+  const d = await pair(t, 1, { native: true })
+  await d.filled()
+  const replacement = { ...d.sibling, conversation: randomUUID(), session: randomUUID() }
+  d.state.rows = [d.row, replacement]
+  d.state.catalog.kept = undefined
+  await d.offline(replacement.conversation)
+  assert.equal(d.saved().length, 3)
+  d.state.catalog.kept = false
+  d.router.nativeChanged([{ harness: d.row.harness, nativeId: d.row.nativeId! }])
+  await t.waitFor(() => assert.ok(d.router.has(d.row.conversation)))
+  assert.equal(d.saved().length, 2)
+  assert.ok(!d.saved().some(body => body.includes(d.sibling.conversation)))
+  assert.equal(d.calls.length, 3)
+})
+
+test("a capped owner report cannot withdraw dormant pages before an uncapped refresh", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  d.state.rows = [d.row, ...Array.from({ length: LISTED_PER_OWNER - 1 }, () => ({
+    ...d.sibling, conversation: randomUUID(), thread: randomUUID(), session: randomUUID(),
+  }))]
+  await d.offline()
+  assert.equal(d.saved().length, 2)
+  assert.ok(!d.router.has(d.sibling.conversation))
+  d.state.rows = [d.row]
+  d.state.seq++
+  d.notice("linked")
+  await t.waitFor(() => assert.equal(d.saved().length, 1))
+  assert.ok(d.saved()[0]?.includes(d.row.conversation))
+  assert.equal(d.calls.length, 2)
+})
 
 test("a full answer behind a reported gap cannot remove a copy or resume reading", async t => {
   const d = await pair(t)

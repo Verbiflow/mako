@@ -35,6 +35,7 @@ export class DesktopPeerReading {
   #devices = new Set<string>()
   #members?: Set<string>
   #restoring = true
+  #retained = false
   #account?: string
   #enrollment?: string
   #local?: string
@@ -82,6 +83,7 @@ export class DesktopPeerReading {
     this.#devices.clear()
     this.#members = undefined
     this.#restoring = true
+    this.#retained = false
     if (!account || this.#account) this.#window.account(undefined)
     this.#account = account
     this.#local = device
@@ -110,21 +112,20 @@ export class DesktopPeerReading {
   /** A cold restore cannot infer a withdrawal from an incomplete list. Stage the exact placements
    * before admitting jobs so the scheduler's cap never shortens the set retained on disk. */
   restored(rows: readonly ListedSession[], complete: boolean): void {
-    if (!this.#restoring || !this.#members || !this.#account || !this.#local || !this.sameProfile(this.#account, this.#local)) return
-    this.#restoring = false
+    if (this.#retained || !this.#members || !this.#account || !this.#local || !this.sameProfile(this.#account, this.#local)) return
     if (complete) {
       const counts = new Map<string, number>()
       for (const row of rows) if (row.runsOn.kind === "device" && row.runsOn.deviceId !== this.#local) {
         const device = row.runsOn.deviceId
-        const count = (counts.get(device) ?? 0) + 1
-        if (count >= LISTED_PER_OWNER) {
-          complete = false
-          break
-        }
-        counts.set(device, count)
+        counts.set(device, (counts.get(device) ?? 0) + 1)
+      }
+      if (![...counts.values()].some(count => count >= LISTED_PER_OWNER)) {
+        this.#window.retain(this.#rows.values())
+        this.#retained = true
       }
     }
-    if (complete) this.#window.retain(this.#rows.values())
+    if (!this.#restoring) return
+    this.#restoring = false
     if (!this.#repair) for (const row of this.#rows.values()) this.#window.update(row)
   }
 
