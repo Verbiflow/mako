@@ -32,7 +32,7 @@ export function workspaceFocusOf({
   sessionElsewhere?: string
   sessionTitle?: string
   viewing?: { path: string; cwd?: string; title?: string }
-  live?: { id: string; cwd: string; title?: string; elsewhere?: boolean; startingOnDevice?: boolean; off?: string }
+  live?: { id: string; cwd: string; title?: string; elsewhere?: boolean; off?: string }
   liveThreadPath?: string
 }): WorkspaceFocus {
   const viewingOwnsFocus = Boolean(
@@ -47,8 +47,6 @@ export function workspaceFocusOf({
     : live
       ? `live:${live.id}`
       : `workspace:${sessionCwd ?? "none"}`
-  // The starting folder may only exist on the other device. Wait for its actual checkout and owner.
-  if (!viewingOwnsFocus && live?.startingOnDevice) return { identity, title, ready: false }
   const elsewhere = !viewingOwnsFocus && live?.elsewhere ? live.id : undefined
   const off = !viewingOwnsFocus ? live?.off : undefined
   // A folder on a computer that's off isn't opened: there's nothing to read it with until it's back.

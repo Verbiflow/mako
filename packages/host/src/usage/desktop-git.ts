@@ -18,7 +18,7 @@ export type DesktopGitSigner = (scope: DesktopGitScope) => Promise<DesktopGitGra
 
 /** Only the host's explicit checkout path supplies these. A grant never leaves the host via a method or event. */
 interface DesktopGitAccess {
-  current(): Promise<boolean>
+  current(): boolean
   identity(): Promise<string | undefined>
   sign: DesktopGitSigner
   spend(grant: DesktopGitGrant): Promise<DesktopGitRead | undefined>
@@ -29,7 +29,7 @@ const REMOTE = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\
 
 /** A fresh private destination only. An existing checkout can have its own helpers, filters and URL rewrites. */
 export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitAccess): Promise<boolean> {
-  if (input.operation !== "clone" || input.commit !== undefined || !isAbsolute(input.folder)) return false
+  if (input.operation !== "clone" || input.commit !== undefined || !isAbsolute(input.folder) || !access.current()) return false
   const repository = REMOTE.exec(input.remote)?.[1]?.toLowerCase()
   if (!repository || repository.endsWith("/.") || repository.endsWith("/..")) return false
   const git = resolveExecutable("git")
@@ -38,19 +38,18 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
   let made = false
   let cloned = false
   try {
-    if (!await access.current()) return false
     const githubId = await access.identity()
-    if (!githubId || !await access.current()) return false
+    if (!githubId || !access.current()) return false
     const grant = await access.sign({ account, device, repository, githubId })
-    if (!grant || !await access.current()) return false
+    if (!grant || !access.current()) return false
     await mkdir(folder, { mode: 0o700 })
     made = true
-    if (!await access.current()) return false
+    if (!access.current()) return false
     const read = await access.spend(grant)
     if (!read || read.account !== account || read.device !== device || read.githubId !== githubId ||
       read.nonce !== grant.nonce || read.repository !== repository || Date.parse(read.expiresAt) <= Date.now()) return false
     try {
-      if (!await access.current()) return false
+      if (!access.current()) return false
       await clone(git, folder, repository, read.token)
     } finally {
       // Each clone gets its own installation token. GitHub's expiry bounds it if the network has gone away.
@@ -60,7 +59,7 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
       }).catch(() => undefined)
     }
     // A long clone may outlive a sign-out or a change to the linked GitHub account.
-    cloned = await access.current() && await access.identity() === githubId && await access.current()
+    cloned = access.current() && await access.identity() === githubId && access.current()
     return cloned
   } catch {
     // A refusal, an older peer or Git's stderr cannot carry a credential into diagnostics.

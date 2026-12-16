@@ -6,7 +6,7 @@ import { DEVICE_TRANSFER_BATCH_BYTES } from "@mako/protocol/device-control"
 import { z } from "zod"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { MAX_CHUNK, MAX_ENTRIES, nameKey } from "./device-transfer-manifest.js"
-import { SCRATCH_WINDOW, VERIFY_BYTES, Batch, Ranges, ScanOptions, ReceiveOptions, ScratchSource, Hashes, Payloads, portablePath, selected, type Slice, type Check, type Item } from "./device-transfer-scratch.js"
+import { VERIFY_BYTES, Batch, Ranges, ScanOptions, ReceiveOptions, ScratchSource, Hashes, Payloads, portablePath, selected, type Slice, type Check, type Item } from "./device-transfer-scratch.js"
 import { spaceAdvice, type ScratchReceiver } from "./device-transfer-receive.js"
 
 type Send = (command: JsonObject) => Promise<JsonValue>
@@ -26,12 +26,12 @@ const Read = z.lazy(() => z.object({ hashes: Hashes, data: Payloads }))
 const Manifest = ScratchPage.extend({ id: z.string() })
 
 /** A large file can span any number of calls. No page contains the file's list of chunk hashes. */
-export function* windows(items: Item[], include: (index: number, range: Slice) => boolean, limit = DEVICE_TRANSFER_BATCH_BYTES, chunk = MAX_CHUNK) {
+export function* windows(items: Item[], include: (index: number, range: Slice) => boolean, limit = DEVICE_TRANSFER_BATCH_BYTES) {
   let batch: Slice[] = []
   let bytes = 0
   for (const [index, item] of items.entries()) {
-    for (let offset = 0; offset < Math.max(item.size, 1); offset += chunk) {
-      const range = { path: item.path, offset, size: Math.min(chunk, item.size - offset) }
+    for (let offset = 0; offset < Math.max(item.size, 1); offset += MAX_CHUNK) {
+      const range = { path: item.path, offset, size: Math.min(MAX_CHUNK, item.size - offset) }
       if (!include(index, range)) continue
       if (bytes + range.size > limit || batch.length === 256) {
         yield batch
@@ -46,7 +46,7 @@ export function* windows(items: Item[], include: (index: number, range: Slice) =
 }
 
 /** The same driver runs both ways. Either endpoint can be the local store or the authenticated peer. */
-export async function copyScratch(asked: z.infer<typeof ScratchCopy>, source: Send, dest: Send, check: Check, progress: ScratchProgress, window = SCRATCH_WINDOW) {
+export async function copyScratch(asked: z.infer<typeof ScratchCopy>, source: Send, dest: Send, check: Check, progress: ScratchProgress) {
   const began = performance.now()
   const { select, revision, preview, direction, reason } = asked
   const path = direction === "pull" ? asked.local : asked.path
@@ -94,7 +94,7 @@ export async function copyScratch(asked: z.infer<typeof ScratchCopy>, source: Se
     await check()
     const items = [files[at++]!]
     let size = items[0]!.size
-    while (at < files.length && items.length < 256 && size + files[at]!.size <= window.batch) {
+    while (at < files.length && items.length < 256 && size + files[at]!.size <= DEVICE_TRANSFER_BATCH_BYTES) {
       size += files[at]!.size
       items.push(files[at++]!)
     }
@@ -102,7 +102,7 @@ export async function copyScratch(asked: z.infer<typeof ScratchCopy>, source: Se
       action: "xfer-plan", dest: path, scratch: { select, preview, overwrite: asked.overwrite ?? false, items }, ...(reason && { reason }),
     }))
     if (compare.length !== items.length) throw new Error("Incomplete scratch plan.")
-    for (const ranges of windows(items, (i, range) => range.size > 0 && range.offset + range.size <= compare[i]!, VERIFY_BYTES, window.chunk)) {
+    for (const ranges of windows(items, (i, range) => range.size > 0 && range.offset + range.size <= compare[i]!, VERIFY_BYTES)) {
       const { hashes } = Read.parse(await source({ action: "xfer-range", id: first.id, ranges, hashesOnly: true }))
       await dest({ action: "xfer-verify", id, ranges, hashes })
     }
@@ -123,7 +123,7 @@ export async function copyScratch(asked: z.infer<typeof ScratchCopy>, source: Se
       reuse.push(new Set(plan.reuse))
     }
     if (!preview) {
-      for (const ranges of windows(items, (i, range) => admitted.has(range.path) && !reuse[i]!.has(-1) && !reuse[i]!.has(range.offset), window.batch, window.chunk)) {
+      for (const ranges of windows(items, (i, range) => admitted.has(range.path) && !reuse[i]!.has(-1) && !reuse[i]!.has(range.offset))) {
         if (!admitted.size) break
         await check()
         const { hashes, data } = Read.parse(await source({ action: "xfer-range", id: first.id, ranges, hashesOnly: false }))
@@ -202,7 +202,7 @@ export class ScratchEndpoint {
       const { path, scratch } = OpenRead.parse(command)
       const root = onDevice(path)
       if (!scratch.select) return this.#store.listScratch(root, JSON.stringify([this.#scope, this.#tier]), scratch, check)
-      this.#source = new ScratchSource(root, this.#store.window)
+      this.#source = new ScratchSource(root)
       return { id, ...await this.#source.scan(scratch, check) }
     }
     if (command.action === "xfer-plan") {

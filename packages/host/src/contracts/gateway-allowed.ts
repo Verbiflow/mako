@@ -129,7 +129,6 @@ const ALLOWED: readonly string[] = [
   "mako:move-follow",
   // Another device of the account moving a Thread here (`DeviceArrivals`): its hand-over, and the answer this device's
   // Thread store keeps. `mako:move-ready` and `mako:move-stage` above take its move too, named by `from`.
-  "mako:move-bytes",
   "mako:move-hand-over",
   "mako:move-answer",
   "mako:move-refuse",

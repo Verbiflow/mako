@@ -8,7 +8,6 @@ import type { ExportPage, RecordStore } from "./record-store.js"
 import { UploadBudget, type UploadReservation } from "./upload-budget.js"
 import { inSlices, type Steps } from "./slices.js"
 
-export { MOVE_LIMIT_MESSAGE, MOVE_RECORD_BASE, MOVE_TEMP_BYTES, MOVE_TEMP_FILES, moveFolder, moveRecords } from "./move-records.js"
 export type { RecordRemote } from "@mako/protocol/records"
 
 /**
@@ -179,7 +178,6 @@ const REFUSED_SPLIT = 16
 
 export class RecordSync {
   readonly #store: RecordStore
-  readonly #stream: boolean
   readonly #remote: RecordRemote
   readonly #turns = new Map<string, Promise<unknown>>()
   readonly #describesStore: ((harness: string, key: string) => boolean) | undefined
@@ -202,7 +200,6 @@ export class RecordSync {
     remote: RecordRemote,
     options: {
       describesStore?: (harness: string, key: string) => boolean
-      stream?: boolean
       uploads?: number
       budget?: UploadBudget
       /**
@@ -214,7 +211,6 @@ export class RecordSync {
     } = {}
   ) {
     this.#store = store
-    this.#stream = options.stream ?? false
     this.#remote = remote
     this.#soleWriter = options.soleWriter ?? false
     this.#log = options.log
@@ -613,7 +609,7 @@ export class RecordSync {
         // overlap on the network and the store is held only to write. The import still writes each under its own
         // intent, and asks the remote for any it lacks then (a chunk a repack dropped meanwhile).
         const ahead = new Map<string, StoredChunk>()
-        if (!this.#stream) for await (const { hash, chunk } of this.#fetch(this.#store.missingChunks(recordChunks(pulled.bundle.units.flatMap((unit) => unit.versions))), report)) ahead.set(hash, chunk)
+        for await (const { hash, chunk } of this.#fetch(this.#store.missingChunks(recordChunks(pulled.bundle.units.flatMap((unit) => unit.versions))), report)) ahead.set(hash, chunk)
         const fetch = (hashes: string[]) => this.#fetchAhead(ahead, hashes, report)
         try {
           const describes = this.#describesStore

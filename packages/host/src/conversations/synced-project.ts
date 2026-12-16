@@ -6,7 +6,6 @@ import { z } from "zod"
 import { onWindows } from "../base/platform.js"
 import type { Json } from "@mako/protocol"
 import { ProjectSlotSchema } from "@mako/protocol/handoff-project"
-import { checkName } from "../base/portable-names.js"
 import { nameOf } from "../base/path-style.js"
 import { hostClient, hostSocketCall } from "../base/host-client.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
@@ -22,16 +21,8 @@ const changed = "The project changed. Reopen it and check its repositories."
 const unavailable = "Start on the original device or choose a local folder. This project needs a GitHub origin for every repository to open here."
 
 // A repository goes at its own relative path. Reject Windows aliases even when reading the list on another OS.
-function portable(part: string) {
-  if (!/^[a-z0-9_][a-z0-9._ -]*$/i.test(part)) return false
-  try {
-    checkName(part)
-    return true
-  } catch {
-    return false
-  }
-}
-
+const portable = (part: string) => /^[a-z0-9_][a-z0-9._ -]*$/i.test(part) && !/[. ]$/.test(part) &&
+  !/^(con|aux|prn|nul|com[1-9]|lpt[1-9])($|\.)/i.test(part)
 const Repositories = z.lazy(() => z.array(z.object({
   path: z.string().max(1024).refine(path => !path || path.split("/").every(portable)),
   remote: z.string().transform(url => ({ url })).pipe(ProjectSlotSchema.pick({ url: true })).transform(member => member.url),
@@ -82,19 +73,32 @@ export async function readProjectSource(git: Git, access: () => PeerHistoryAcces
   })
 }
 
-export async function projectHere(git: Git, checkouts: PlacedCheckouts, request: ProjectRequest, approved: ProjectPreview | undefined,
+interface GitAccess {
+  read(input: { remote: string; folder: string; operation: "clone" | "fetch"; commit?: string }): Promise<boolean>
+}
+
+/** Optional on a desktop without account Git access. Ordinary Git and already present checkouts still work. */
+interface ProjectCheckouts {
+  explicit?(remotes: readonly string[]): GitAccess | undefined
+  find(remote: string, access?: GitAccess): ReturnType<PlacedCheckouts["find"]>
+  findProject(name: string, members: ProjectPreview["repositories"], access?: GitAccess): ReturnType<PlacedCheckouts["findProject"]>
+}
+
+export async function projectHere(git: Git, checkouts: ProjectCheckouts, request: ProjectRequest, approved: ProjectPreview | undefined,
   destination: () => Promise<string>, read: () => Promise<Json | undefined>): Promise<ProjectHere> {
   if (hostClient().startsWith("gateway:") || hostSocketCall()?.sessionProof) throw new Error(changed)
   const device = await destination()
   const result = Repositories.safeParse(await read())
   if (!result.success || await destination() !== device) throw new Error(changed)
   const repositories = result.data
-  const preview = { device, repositories, github: checkouts.canRead(request.source.account) }
+  const preview = { device, repositories, github: !!checkouts.explicit }
   if (!approved) return { preview }
   if (!isDeepStrictEqual(approved, preview)) throw new Error(changed)
+  const access = checkouts.explicit?.(repositories.map(row => row.remote))
+  const first = repositories[0]!
   const name = nameOf(request.folder)
-  if (repositories[0]!.path && !portable(name)) throw new Error(unavailable)
-  const found = await checkouts.openProject(request, preview, name, async () => await destination() === device)
+  if (first.path && !portable(name)) throw new Error(unavailable)
+  const found = first.path ? await checkouts.findProject(name, repositories, access) : await checkouts.find(first.remote, access)
   if ("refused" in found) throw new Error("Git couldn’t open every repository here. Check access or start on the original device.")
   if (!isDeepStrictEqual(await projectOrigins(git, found.folder), repositories) || await destination() !== device) throw new Error(changed)
   return found

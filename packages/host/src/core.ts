@@ -70,7 +70,7 @@ import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
 import { LiveHistory } from "./workspaces/index.js"
-import { accountCall, GATEWAY_CLIENT, hostClient, hostSocketCall, withHostClient } from "./base/host-client.js"
+import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
@@ -2309,8 +2309,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     cloud: cloudConversations,
     // Another of the account's devices: its host through the account, and a conversation followed here as its own.
     devices: {
-      recordsRoot: records,
-      sign: async (device, call) => deviceTrust?.trust.callerAuth(device, call),
       call: (device, channel, args) => devicesLink.call({ kind: "device", device: device.id, name: device.name ?? device.id }, channel, deviceCallArgs(args)),
       adopt: (conversation) => cloudConversations.adoptAway(conversation),
     },
@@ -4114,37 +4112,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const deviceArrivalsLaunching = new Map<string, Promise<void>>()
   const deviceArrivals = config.machineAgentFd !== undefined || fixtureDesk ? undefined : new DeviceArrivals({
     folder: join(environment.dataRoot, "moves", "devices"),
-    departures: join(environment.dataRoot, "cloud", "moves"),
-    repositoryOf: async (path) => (await folderRepository(git, path)).url,
     ...(deviceTrust && { finAccess: { load: async () => { await deviceTrust.access.setting() }, allowed: () => deviceTrust.access.elsewhere() } }),
     git,
     threads: () => threads.store ?? undefined,
-    files: {
-      recordsRoot: records,
-      account: () => late.cloud,
-      explicit: (remotes, allowed) => late.conversations?.checkouts.explicit(remotes, allowed),
-      authorize: async (from, thread, digest, proof) => {
-        if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) throw new Error("This device isn't accepting moves.")
-        for (const signed of [proof?.auth, proof?.hybrid]) {
-          if (signed && (signed.cert.issuer.kind !== "device" || signed.cert.issuer.device !== from)) throw new Error("The move signature belongs to another device.")
-        }
-        const result = await deviceTrust.trust.check({
-          via: "desktop:" + from, thread, action: "mako:move-bytes", label: "Move this Thread", needs: "files", carried: proof, digest: async () => digest,
-        })
-        if (!result.run || result.refusal === "grant-revoked") throw new Error("This device refused the move. Check device access.")
-        return result.trust === "granted" || result.trust === "issued" ? result.grant : undefined
-      },
-      allowed: async grant => {
-        if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) return false
-        if (!grant) return await deviceTrust.access.protection() !== "enforce"
-        await deviceTrust.trust.open()
-        return deviceTrust.trust.operationAllowed(grant)
-      },
-    },
-    arrival: async ({ from, folder, take, local }) => {
+    arrival: async ({ from, folder, take }) => {
       const cloud = late.cloud
       if (!cloud) throw new Error(localWords("This Mac isn't signed in to Mako."))
-      const link = local?.link ?? await cloud.deviceOriginals(from)
+      const link = await cloud.deviceOriginals(from)
       const name = (await cloud.deviceName?.()) ?? "this device"
       return {
         git,
@@ -4181,20 +4155,20 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     // The one checkout finder this device has (`Conversations.checkouts`): a Thread started here and a Fin placed here
     // ask it too, so a project asked for by two at once is cloned once.
-    checkout: (remote, access, peer) => {
+    checkout: (remote) => {
       const checkouts = late.conversations?.checkouts
       if (!checkouts) throw new Error("This device's conversations haven't opened yet.")
-      return checkouts.find(remote, access, peer)
+      return checkouts.find(remote)
     },
     arrivalFolder: (repoRoot, name) => {
       const worktrees = workspaces.worktrees
       if (!worktrees) throw new Error("Worktrees need the Thread store, which didn't open.")
       return worktrees.arrivalFolder(repoRoot, name)
     },
-    projectCheckout: (name, members, access, peer) => {
+    projectCheckout: (name, members) => {
       const checkouts = late.conversations?.checkouts
       if (!checkouts) throw new Error("This device's conversations haven't opened yet.")
-      return checkouts.findProject(name, members, access, peer)
+      return checkouts.findProject(name, members)
     },
     // By the rule `mako:place-harnesses` says it to the device that weighs the move, so a harness it was told is ready
     // here is taken, and one it was told isn't refuses before that device releases anything.
@@ -4693,8 +4667,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move`'s schema before routing it.
         const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, ThreadMoveTarget | undefined]
         if (!to?.withFins) late.agentAsks?.retire(conversationId, "move")
-        const desktopRead = !hostClient().startsWith(GATEWAY_CLIENT) && !hostSocketCall()?.sessionProof
-        return { handled: true, value: encodeRuntimeValue(await cloudMoves.move(conversationId, move, handOff, to ? { to, desktopRead } : {})) }
+        return { handled: true, value: encodeRuntimeValue(await cloudMoves.move(conversationId, move, handOff, to ? { to } : {})) }
       }
       if (cloudHandOffs) {
         if (channel === "mako:handoff-candidates") return { handled: true, value: encodeRuntimeValue(await cloudHandOffs.candidates()) }

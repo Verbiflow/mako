@@ -94,7 +94,6 @@ function cloud(label: string, kind: "plan" | "own-branch" | "fork", failure?: { 
       threadSessions: () => [{ session, journals: [conversation], natives: [] }],
       execution: () => undefined,
       moveStatus: () => undefined,
-      assertMovePlace: later,
       person: later,
     }),
     checkout: () => undefined,

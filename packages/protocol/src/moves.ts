@@ -12,7 +12,7 @@ import { TREE_FINS_OPEN } from "./tree-notices.js"
  *
  * What the move carries travels by its own contracts: the checkout as a checkpoint (`MoveCheckpointSchema`, kept by
  * its hash beside the records the destination reads) and each Session's native records through the records routes:
- * the cloud Thread's records for the cloud, temporary files or the owner's originals for a device (`DEVICE_MOVES_VERSION`).
+ * the cloud Thread's records for the cloud, the owner's own originals for a device (`DEVICE_MOVES_VERSION`).
  */
 
 /**
@@ -31,10 +31,9 @@ export type MoveDestination = z.infer<typeof MoveDestinationSchema>
  * `mako:move-hand-over`, `mako:move-answer`, `mako:move-refuse`), reading its bytes from that device's originals; 2
  * takes one of a project folder of several repositories too (`from.project`), and refuses a harness that isn't signed
  * in before anything is released. A device that says none takes no move until it's updated, and one that says 1 takes
- * a Thread of one repository only. Version 3 accepts required files on the device runtime link.
+ * a Thread of one repository only.
  */
-export const DEVICE_MOVES_VERSION = 3
-export const DEVICE_MOVES_TRANSFER = 3
+export const DEVICE_MOVES_VERSION = 2
 
 /** The oldest version of device moves that takes a project folder of several repositories (`DEVICE_MOVES_VERSION`). */
 export const DEVICE_MOVES_PROJECTS = 2
@@ -133,12 +132,9 @@ export const MOVE_OUTSIDE_BYTES = 64 * 1024 * 1024
 
 export const CarriedPathSchema = z.string().min(2).max(4_096).regex(/^\/(?!.*(^|\/)\.\.?(\/|$))[^\0]*[^/]$/, "an absolute path")
 
-/** An incoming repository path is mapped below a local checkout before it can be used. */
-const RepositoryPath = z.lazy(() => z.union([CarriedPathSchema, z.string().max(4096).regex(/^(?:[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/])(?!(?:.*[\\/])?\.{1,2}(?:[\\/]|$))[^\0:]*[^\0:\\/ ]$/)]))
-
 /** A repository of the Thread's checkout: where it is, what its remote is, and its checkout as the move took it. */
 export const MoveCarryRepositorySchema = z.lazy(() => z.object({
-  path: RepositoryPath,
+  path: CarriedPathSchema,
   /** Its GitHub repository, which a machine clones it from: absent for the first, which the cloud Thread names. */
   url: z.string().max(200).optional(),
   branch: z.string().min(1).max(250).optional(),
@@ -166,7 +162,7 @@ export const MoveLeftWhySchema = z.enum(["secret", "too-large", "elsewhere", "un
 export type MoveLeftWhy = z.infer<typeof MoveLeftWhySchema>
 
 export const MoveLeftSchema = z.lazy(() => z.object({
-  path: RepositoryPath,
+  path: CarriedPathSchema,
   why: MoveLeftWhySchema,
 }).strict())
 export type MoveLeft = z.infer<typeof MoveLeftSchema>
@@ -178,7 +174,7 @@ export type MoveLeft = z.infer<typeof MoveLeftSchema>
  */
 export const MoveCarrySchema = z.lazy(() => z.object({
   version: z.literal(1),
-  folder: RepositoryPath,
+  folder: CarriedPathSchema,
   repositories: z.array(MoveCarryRepositorySchema).min(1).max(32),
   outside: z.array(MoveOutsideFileSchema).max(10_000),
   gone: z.array(CarriedPathSchema).max(10_000).default([]),

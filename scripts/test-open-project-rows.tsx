@@ -23,7 +23,6 @@ import { acpStore } from "../src/state/acp-state"
 import { changeWithAgent } from "../src/state/recipe-change"
 import { startThreadFromIssue } from "../src/components/pulls/start-from-issue"
 import { chatFoldersStore } from "../src/state/chat-folders"
-import { tabsStore } from "../src/state/tabs"
 import { threadsStore } from "../src/state/thread-store"
 import { acp } from "../src/state/acp"
 import { openConversation, routeWindow } from "../src/state/window-routes"
@@ -307,20 +306,8 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.deepEqual(context, ["mako:attach", "mako:add-context"], "a local project receives its own recipe and issue")
   chatFoldersStore.set({ root: "" })
   acpStore.set({ conversations: {} })
-  actions.openTab = original
-  const tabsBefore = tabsStore.get()
-  Object.assign(window.mako!, {
-    unfollowThread: async () => undefined,
-    openTab: async () => ({ id: "here", session: { meta: { cwd: project, sessionId: "fresh" }, messages: [], tree: [] } }),
-    gitStatus: async () => undefined,
-  })
-  store.set({ elsewhere: "remote" })
-  assert.equal(await actions.startHere(project), true)
-  assert.equal(store.get().elsewhere, undefined, "a local draft must not refocus the previous device’s workspace")
-  assert.equal(store.get().meta?.cwd, project)
-  assert.deepEqual(store.get().messages, [])
-  tabsStore.set(tabsBefore)
   store.set(before)
+  actions.openTab = original
 }
 console.log("PASS: a project choice opens the selected folder, and only the exact destination takes project context")
 

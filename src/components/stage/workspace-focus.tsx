@@ -18,10 +18,6 @@ export function WorkspaceFocusProvider({ children }: { children: ReactNode }) {
   const liveCwd = useAcp((state) => activeAcp(state)?.cwd)
   const liveTitle = useAcp((state) => activeAcp(state)?.title)
   const liveThreadPath = useAcp((state) => activeAcp(state)?.threadPath)
-  const startingOnDevice = useAcp(state => {
-    const active = activeAcp(state)
-    return active?.kind === "starting" && !!active.deviceTuning
-  })
   const liveElsewhere = useAcp((state) => Boolean(activeAcp(state)?.elsewhere))
   // Read from its copy: the computer that has its folder is off.
   const liveOff = useAcp((state) => {
@@ -34,7 +30,7 @@ export function WorkspaceFocusProvider({ children }: { children: ReactNode }) {
     viewing,
     live:
       liveId && liveCwd
-        ? { id: liveId, cwd: liveCwd, title: liveTitle, elsewhere: liveElsewhere, startingOnDevice, off: liveOff }
+        ? { id: liveId, cwd: liveCwd, title: liveTitle, elsewhere: liveElsewhere, off: liveOff }
         : undefined,
     liveThreadPath,
     sessionElsewhere,

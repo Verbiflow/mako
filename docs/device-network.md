@@ -27,13 +27,8 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 On the desktop, opening a listed Thread uses its conversation ID. The project’s **+** opens a choice at the
 button. A new Thread on the original device starts in the project the account lists there, even if it has no Git
-remote. The desk waits for the owner to confirm its checkout before displaying the workspace. It checks the
-account, device, Thread, Session, generation and project again at send. An offline device leaves the local folder
-choice available. Only **Choose a local folder** opens the system picker.
-A new worktree’s owner includes its project and branch with the start reply so the rail can group it with the
-existing Thread immediately. If the account has already listed that Session, the listing takes precedence.
-Only a listing supplies a source for another project start. Equal folder names alone never group Threads.
-
+remote. The desktop checks the account, device, Thread, Session, generation and project again at send. An offline
+device leaves the local folder choice available. Only **Choose a local folder** opens the system picker.
 A definite refusal keeps the first message editable for that account, device and project. If the reply was
 lost, the desktop checks the original receipt, including after restart, before offering another send.
 
@@ -41,14 +36,7 @@ lost, the desktop checks the original receipt, including after restart, before o
 The person reviews them before **Open here** can use a matching checkout or clone the pushed version. The desk
 checks the project again before placement and checks every local origin before opening a blank composer. This
 keeps local edits and leaves work in progress on the original device. Use Move to bring an existing Thread and
-its worktree. The blank local tab drops the previous device’s workspace when the person was reading a remote
-Thread. Opening a row or listing projects never asks Git to prepare a checkout.
-
-Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.
-A desktop read is available only to the matching account on this device. The host checks the placement after
-looking for a local checkout, before each clone or signed read and again before publishing the project.
-A move can use a grant for a fresh clone. If an existing checkout lacks a commit its own Git cannot fetch,
-the sending device supplies the missing history.
+its worktree. Opening a row or listing projects never asks Git to prepare a checkout.
 
 The desk-only `mako:project-here` and peer read `mako:project-source` use the existing host-call envelope.
 An older owner can still take the ordinary start. An unsupported preview leaves the folder choice available.
@@ -157,7 +145,7 @@ answer and how the bytes travel:
 | Asked of | the owner's host (`mako:thread-move`) | the same |
 | Weighed first | tree (`treeCut`), harnesses (`checkHarnesses`), access (`checkMoveAccess`) | the same, against the device's harnesses |
 | Destination made ready | a cloud Thread and its machine (`mako:move-ready` through the Thread) | the device clones the remote or finds its checkout, makes the Thread's worktree (`mako:move-ready` on the device) |
-| Bytes | the cloud Thread's records | private temporary files over the runtime link, or the owner's originals for older devices |
+| Bytes | the cloud Thread's records | the owner's own originals in the account (`/v1/devices/<owner>/originals`), read by the destination |
 | Keeper | the cloud Thread's object | the destination's Thread store |
 | Hand-over | the account runs the operations (`MoveHandOverRequest`) | the destination runs the same request itself (`mako:move-hand-over`) |
 | The owner after | follows it as the cloud's | follows it as the device's, as any other device's Thread |
@@ -198,18 +186,16 @@ Each step is the cloud's, in order:
    `moves`: the version of device moves it speaks, and each harness with whether it's signed in and resumes a session
    in another folder). A Session on a harness the device lacks, hasn't signed in, or can't resume in another folder
    refuses the move here, before anything changes, with its fix (section 4).
-2. **Ahead.** Device moves version 3 sends required bytes over the same direct or relayed runtime link
-   as the other calls. Neither an archive nor a cloud machine is needed. Older devices keep reading the
-   owner's originals. A Windows sender requires version 3 so drive and UNC paths can be mapped
-   under the destination checkout. The destination is asked to get ready
+2. **Ahead.** The checkpoint, the carry and each Session's records go to the account under this device's own originals
+   (`deviceOriginals(self)`, where its harness records are kept whole), content-addressed, so a repeat sends nothing.
+   Only the device itself writes there and any device of the account reads it. A checkpoint there is kept as a cold
+   one is, never collected; an account without the cloud's records (the free tier) moves between devices later, its
+   bytes in chunks over the runtime links. The destination is asked to get ready
    (`mako:move-ready`, with `from`, this device's ID): it finds its checkout of the Thread's remote, or clones it
-   (`PlacedCheckouts`). It reserves an exclusive detached worktree for each repository and records its identity,
-   HEAD and original checkout state. A return uses the last departure's recorded state. When it retries a project it compares the resolved project folder with
-   Git's checkout paths so a symlink above the folder doesn't cause another clone. The sender binds the
-   temporary files to the account, both devices, project, Thread, Session generations and move. The receiver
-   checks the calling device, access switch and grant before taking files and again before claiming the move.
-   The checkpoint and records must stage successfully (`mako:move-stage`) before a version 3 release.
-   If any required part fails, the Thread stays here.
+   (`PlacedCheckouts`, as a placed Fin's start does), makes the Thread's worktree on its branch at the checkpoint's
+   head, and answers the folder there. When it retries a project it compares the resolved project folder with
+   Git's checkout paths so a symlink above the folder doesn't cause another clone. It can stage the checkpoint
+   and records ahead (`mako:move-stage`). If the destination is off or can't clone, the Thread stays here.
 3. **Released.** As for the cloud: only once nothing in it works, or with its turns paused for a handoff.
    The provider has a short grace period to stop. The move waits separately for outstanding workspace saves,
    up to five minutes or the earlier shutdown deadline. It checks every Session again before release. While the
@@ -222,7 +208,7 @@ Each step is the cloud's, in order:
    since a harness whose own session keeps none (Codex's) would go on untitled there; the Thread's own name, which
    every device's list reads, comes with the hand-over's Thread. The destination:
    - applies the checkpoint and the carry, writes each Session's records into its harness's store, reading them from
-     the move's local record link or the owner's originals through the same `MoveArrival` code.
+     the owner's originals (`MoveArrival`, the machine's own, with the owner's records link);
    - reads Git at the destination after applying the checkpoint. It registers the whole checkout, claims each
      Session one generation on and records the answer in one transaction (`ThreadStore.claim`). A sender that
      sees the claim can move the Thread on immediately with every repository. A restart after that commit can
@@ -237,58 +223,14 @@ Each step is the cloud's, in order:
    `MOVE_ANSWER_WAIT_MS`). Claimed, it confirms in its own store and follows the Thread as the device's. Refused, it
    takes the Thread back (`reclaim`) and any paused turn goes on here. An answer lost on the way is asked for again;
    until one comes the Thread runs nowhere (`unsettled`), said with the device's name and state. A refusal the owner
-   asks for itself goes through `mako:move-refuse`. For a device transfer, the sender saves its intent
-   before dispatch. If it restarts there or loses confirmation, it never repeats the handover.
-   The receiver handles refusal and acceptance in order. It can refuse an unaccepted move for good,
-   even if the original request arrives later. Once accepted, the handover runs through to its stored
-   outcome. A timeout alone never returns ownership to the sender.
-
-The required set includes every repository checkpoint, the carry and each moving Session's native records.
-The catalog uses `RecordSync` with immutable pages and packed chunks. The receiver only accepts those files
-under its private move directory. Each Thread can stage up to 512 MiB of encoded records and Git bundles
-across 32,768 files, including the existing 96 MiB limit per checkpoint. This bounds a disconnected
-move's disk use and the memory and inode cost of many small records. It allows five full checkpoints
-with 32 MiB left for records and the carry. An over-limit set found during preparation stops the move
-before any turns pause. Push large commits first or keep the Thread on the source device.
-
-Space is checked separately. The scratch copy driver verifies existing ranges and estimates all required
-files before sending. It checks free blocks and any reported quota again while writing, leaving a 64 MiB
-reserve. Restoring Git and native records may need additional space. A failed restore prevents the claim.
-Move calls carry up to 2 MiB at once so base64 and metadata fit the direct route's 4 MiB frame. After
-a disconnect the sender can recheck and resume the files. After dispatch it asks for the ownership
-receipt by move ID. A claim or refusal retires the temporary files.
-
-A move offers up to 64 first-parent commits per repository. The receiver selects the newest one it
-can prove it holds. If it lacks a published base it tries ordinary Git without updating any branch,
-tag or tracking ref. A signed, explicit desktop move with a current device grant may also ask for a
-read-only GitHub operation scoped to that account, destination and repository. A confirmed project
-start can supply its own scoped access. Checking the offer, listing projects and placing agents never
-activate that access. An older device keeps its original checkout path.
-
-If Git cannot reach the remote, a device can start with an empty repository. The move sends the
-screened history the recipient lacks, the staged tree and the working tree including untracked files.
-No branch is pushed. A large number of source files cannot make a directory optional. An untracked
-source file larger than the 8 MiB screening limit stops the move until it is handled separately.
-Non-Git folders, conflicting names and submodules require a different checkout.
-The destination checks every repository, ignored-file collision and project instruction before writing
-the first checkout. A returning linked worktree must still share Git’s common directory with the
-registered repository and point back to its original path. A separate clone with identical contents
-cannot take its place. The device checks again under the index lock before writing. It verifies
-the resulting trees, ownership and access again before claiming the
-Thread. Another Thread sharing the checkout prevents a move. If the host stops during a write, only
-a matching recorded result can complete that step.
-
-Version 3 leaves files outside the project on their original device and lists them in the move result.
-Optional scratch stays separate. Use `scratchList` to page through a folder, then preview and copy just
-the files or subfolders needed with `scratch`. This selection can be smaller than the folder and can wait
-until after the move. It never replaces a required checkpoint or authorizes credentials. Each device
-resolves repository paths under its own project root, including Windows drive and share roots.
+   asks for itself (it couldn't send the hand-over) is recorded only if the destination hasn't claimed
+   (`mako:move-refuse`); otherwise the claim stands and the move goes on.
 
 The destination's folder isn't the owner's: `/Users/ada/app` on one Mac is `/home/ada/projects/app` on a Linux
 machine. Each Session opens there resumed in a folder other than its own, as its harness declares it can
 (`live.resume.elsewhere`), the way a slot's Thread does (`slot-folders.ts`, whose mapping moves into the arrival). Where
-the paths match (two Macs of one user, the same projects folder) nothing is mapped. Older devices also accept files outside the
-folder where the same path can be written. The rest stay and are named (`MoveLeft`, `elsewhere`).
+the paths match (two Macs of one user, the same projects folder) nothing is mapped. The carry's files outside the
+folder land only where the same path can be written; the rest stay and are named (`MoveLeft`, `elsewhere`).
 
 Each ready device names where the worktree and sessions go and whether the device can use the project’s variables.
 During the move the location button names the destination, including for screen readers.
@@ -318,12 +260,6 @@ For another device the selection goes in `MoveTarget.withFins`. Without it, movi
 worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
 checks the whole selection and confirms every report route. It transfers up to three Fin worktrees at
 once and applies their checkpoints in turn because sibling worktrees share Git’s temporary refs.
-Version 3 releases each receiver slot as soon as its batch commits. The receiver keeps at most eight open file transfers.
-Before sending a Fin's files, the source records that an unused destination needs cleanup. Only a Fin
-about to move replaces that record with its move plan. If preparation fails, the parent stays here or
-a sibling's receipt is missing, the source discards unstarted Fins' temporary files and asks the receiver
-to refuse those probes. A restarted host retries outstanding cleanup without starting a Fin. A dispatched
-move keeps its own state until the destination answers.
 `mako:move-ready` takes an optional `from.following` with the parent, its move ID and the original start operation. Only a receiver
 that accepts Fin worktrees answers `following: true`. An older receiver refuses the extra field or omits
 the answer. This leaves ordinary device moves compatible without a new minimum link version.
@@ -428,8 +364,8 @@ starts on any device the same way, cloning a GitHub repository typed for a devic
 connected or behind on Mako isn't offered; a project with no remote says so on each device's row.
 
 PR 4: a device has one checkout finder (`Conversations.checkouts`), which a start there, a Thread moved there and a Fin
-placed there all ask. Only requests for the same repositories under the same authorization and with
-the same fallback can share a clone in progress. With a device chosen, the desk's harness and model chip lists that device's harnesses, each one's
+placed there all ask, and it keys a find by remote from its first look, so a start and a move of the same project at
+once clone it once. With a device chosen, the desk's harness and model chip lists that device's harnesses, each one's
 models and accounts there, read from it (`mako:device-harnesses`, relayed to the device's `mako:place-harnesses`), and
 the start carries the model and account chosen there, nothing of this Mac's. The web app and the phone already list a
 Mac's harnesses from that Mac (`macCatalog`). A harness is signed in there when its profile doesn't refuse for want of

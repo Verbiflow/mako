@@ -2,7 +2,6 @@ import type { Json } from "@mako/protocol"
 import type { ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
 import { projectHere, readProjectSource } from "./synced-project.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
-import type { JsonValue } from "../contracts/json.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
@@ -115,7 +114,7 @@ import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, Clou
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { DEVICE_MOVES_VERSION } from "@mako/protocol/moves"
 import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveAnswerInputSchema, DeviceMoveRefuseInputSchema, type DeviceHandOverWire, type DeviceMoveAnswerInput, type DeviceMoveRefuseWire } from "./device-moves.js"
-import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyWire, type MoveStageInput } from "./move-arrival.js"
+import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
 import { departMove, followMove, MoveDepartureInputSchema, MoveFollowInputSchema, MoveStayInputSchema, stayMove, type MoveDepartureDeps, type MoveDepartureInput, type MoveFollowInput, type MoveStayInput } from "./move-departure.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
@@ -371,7 +370,7 @@ export interface ConversationsDeps {
    * The Mako account this host is signed in to, through which it reaches the person's other devices: with it a Fin can
    * be placed on one, and one placed here reports to its Apex's device. Without it Fins start here only.
    */
-  account?(): Pick<CloudAccount, "desktopGitRead" | "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
+  account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
   /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
   accountApexes?(): readonly AccountApex[]
   /** That list read again where it's read over the network (a cloud machine's, `MachinePeers`), before a send or a list needs it. */
@@ -675,7 +674,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
   const checkouts = new PlacedCheckouts({
-    desktop: deps.machineNotices ? undefined : deps.account,
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
     known: () => [...(threads.store?.worktrees().map((worktree) => worktree.repoRoot) ?? []), ...live.summaries().flatMap((summary) => summary.session.cwd ?? [])],
@@ -1263,11 +1261,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (worktree)
       void worktrees?.attach(options.conversationId).catch((error) =>
         hostWarn("threads", "a worktree could not be recorded against its Thread; the next list attaches it", { conversation: options.conversationId, error: error instanceof Error ? error.message : String(error) }))
-    const snapshot = live.snapshot(options.conversationId)
-    // The first listing can arrive after this answer. Only the owner knows which worktree was actually made.
-    if (worktree && !opened && !options.parent && snapshot?.session.cwd === worktree.cwd && hostClient().startsWith("gateway:desktop:"))
-      return { ...snapshot, rail: { project: { folder: cwd }, worktree: { branch: worktree.branch } } }
-    return snapshot
+    return live.snapshot(options.conversationId)
   })
   methods.handle("mako:native-receipt", (id: string) => native.receipt(id) ?? null)
   methods.handle("mako:native-dismiss", (id: string) => native.dismiss(id))
@@ -1582,7 +1576,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
    * Before a device releases a Thread: on a cloud machine, once its folder is cloned; on another device of the account
    * (`from`), once the Thread's worktree is found or made there (`DeviceArrivals.ready`).
    */
-  methods.handle("mako:move-ready", async (input: MoveReadyWire) => {
+  methods.handle("mako:move-ready", async (input: MoveReadyInput) => {
     const parsed = MoveReadyInputSchema.parse(input)
     if (parsed.from) {
       if (!deps.deviceArrivals) throw new Error(deps.arrival ? "A cloud machine takes a Thread from its cloud Thread, not from a device." : "This Mako takes no Thread from another device.")
@@ -1634,10 +1628,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host takes a Thread back.")
     return stayMove(departure, MoveStayInputSchema.parse(input))
-  })
-  methods.handle("mako:move-bytes", (input: { move: string; scope: string; command: JsonValue }) => {
-    if (!deps.deviceArrivals) throw new Error("Only a device can receive these move files.")
-    return deps.deviceArrivals.bytes(input)
   })
   /** A Thread from another device of the account, handed over to carry through here (`DeviceArrivals.handOver`). */
   methods.handle("mako:move-hand-over", (input: DeviceHandOverWire) => {
