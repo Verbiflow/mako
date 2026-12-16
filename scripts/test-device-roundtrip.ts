@@ -4,11 +4,14 @@ import { execFileSync } from "node:child_process"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join, resolve, win32 } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import type { ProjectPreview } from "@mako/host/contracts/synced-project"
-import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
+import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
+import { worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
+import { returningProject } from "@mako/host/conversations/device-moves"
+import { PlacedCheckouts, projectMembers } from "@mako/host/conversations/placed-checkouts"
 import { projectHere, projectOrigins } from "@mako/host/conversations/synced-project"
 import { ClaimReceiptSchema, DeviceIdSchema, HandoffSchema, MoveIdSchema, type ExecutionOwner } from "@mako/host/contracts/thread-execution"
 import type { ThreadId } from "@mako/host/contracts/thread-identity"
@@ -76,6 +79,40 @@ async function syncedProject() {
   assert.ok(local.calls <= 20, "two candidates should need only local repository checks")
   assert.deepEqual(local.blocked, [])
   assert.ok(!existsSync(projects))
+  // Exercise both sides of a later return. The native Windows leg also uses real linked worktrees.
+  const work = join(realpathSync(root), "Trip Worktrees")
+  const store = new ThreadStore(join(root, "trip-worktrees.sqlite"))
+  try {
+    const service = new ThreadWorktreeService(git, work, store)
+    const members = projectMembers(request.folder, preview.repositories.map(row => ({ path: request.folder + "/" + row.path, url: row.remote })))
+    for (const project of [destination, String.raw`D:\Projects\shop`, String.raw`\\studio\projects\shop`]) {
+      const native = project === destination
+      const at = native ? join : win32.join
+      const here = native ? work : at(project, "..", "worktrees", "trip")
+      const conversationId = randomUUID()
+      const { thread } = store.registerJournal({ harness: "codex", conversationId, createdAt: Date.now(), bindings: [] }, store.person())
+      const rows = members.map(({ path: slot }) => {
+        const path = at(here, slot)
+        const repoRoot = at(project, slot)
+        if (native) run("-C", repoRoot, "worktree", "add", "--quiet", "-b", "trip-return", path)
+        return { path, repoRoot, base: native ? run("-C", path, "rev-parse", "HEAD") : "1".repeat(40) }
+      })
+      store.attachWorktree({ thread, project, path: here, repoRoot: project, branch: "trip-return", base: rows[0]!.base }, rows)
+      const grouped = service.threadCheckout(conversationId)
+      assert.ok(grouped)
+      assert.equal(grouped.path, here)
+      assert.equal(grouped.project, project)
+      assert.equal(grouped.worktrees.length, 2)
+      const back = returningProject(grouped.worktrees.toReversed(), members)
+      assert.equal(back.here, here)
+      assert.equal(back.project.folder, rows[0]!.path)
+      assert.deepEqual(back.project.members, rows.map(({ path, repoRoot }) => ({ path, repoRoot })))
+    }
+    const literal = { path: "/work/shop\\api", repoRoot: "/projects/shop\\api", project: "/projects/shop" }
+    assert.equal(worktreeCheckout(literal), literal.path)
+  } finally {
+    store.close()
+  }
   verifyWeb()
   verifyApi()
 }

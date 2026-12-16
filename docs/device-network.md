@@ -268,7 +268,10 @@ No branch is pushed. A large number of source files cannot make a directory opti
 source file larger than the 8 MiB screening limit stops the move until it is handled separately.
 Non-Git folders, conflicting names and submodules require a different checkout.
 The destination checks every repository, ignored-file collision and project instruction before writing
-the first checkout. It verifies the resulting trees, ownership and access again before claiming the
+the first checkout. A returning linked worktree must still share Git’s common directory with the
+registered repository and point back to its original path. A separate clone with identical contents
+cannot take its place. The device checks again under the index lock before writing. It verifies
+the resulting trees, ownership and access again before claiming the
 Thread. Another Thread sharing the checkout prevents a move. If the host stops during a write, only
 a matching recorded result can complete that step.
 

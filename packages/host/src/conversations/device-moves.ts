@@ -24,7 +24,7 @@ import { checkName } from "../base/portable-names.js"
 import { joined, nameOf } from "../base/path-style.js"
 import { projectMembers, memberPath, type DesktopGitAccess } from "./placed-checkouts.js"
 import { worktreeCheckout } from "../contracts/thread-worktrees.js"
-import { captureMoveCheckpoint, verifyMoveCheckpoint, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type BeforeReplacement } from "../workspaces/index.js"
+import { captureMoveCheckpoint, verifyMoveCheckpoint, verifyReturningWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type BeforeReplacement } from "../workspaces/index.js"
 import { defaultSignIn, MovePlanSchema, namedUuid } from "./cloud-moves.js"
 import { arriveMove, FollowingFinSchema, MoveArrivalInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalInput, type MoveReadyInput, type MoveStage, type MoveStageInput } from "./move-arrival.js"
 
@@ -103,7 +103,7 @@ const ArrivalRecordSchema = z.lazy(() => z.object({
   handOver: HandOverSchema.optional(),
 }))
 type ArrivalRecord = z.infer<typeof ArrivalRecordSchema>
-type SavedCheckout = z.infer<typeof MovePlanSchema>["others"][number] | NonNullable<ArrivalRecord["fresh"]>["members"][number]
+type SavedCheckout = (z.infer<typeof MovePlanSchema>["others"][number] & { repoRoot: string }) | NonNullable<ArrivalRecord["fresh"]>["members"][number]
 
 /** One intent per repository and departure. It proves what was attempted, never that the write completed. */
 const ReplacementSchema = z.lazy(() => z.object({
@@ -187,6 +187,21 @@ export type DeviceArrivalsDeps = {
 }
 
 type ArrivalStore = NonNullable<ReturnType<DeviceArrivalsDeps["threads"]>>
+
+/** A returning project uses the registered checkout on this device in the order the sender named its members. */
+export function returningProject(had: ReturnType<ArrivalStore["worktrees"]>, members: readonly { path: string }[]) {
+  const first = had[0]
+  const root = first && worktreeCheckout(first)
+  const rows = new Map(had.map(row => [row.path, row]))
+  const changed = "The original project layout changed. Restore its worktrees or choose another device."
+  if (!first || !root || root === first.path || had.length !== members.length) throw new Error(changed)
+  const ordered = members.map(member => {
+    const row = rows.get(joined(root, member.path))
+    if (!row || row.project !== first.project || worktreeCheckout(row) !== root) throw new Error(changed)
+    return { path: row.path, repoRoot: row.repoRoot }
+  })
+  return { here: root, repoRoot: ordered[0]!.repoRoot, project: { folder: ordered[0]!.path, root: first.project, members: ordered } }
+}
 
 export class DeviceArrivals {
   readonly #deps: DeviceArrivalsDeps
@@ -516,14 +531,12 @@ export class DeviceArrivals {
     const base = { move: MoveIdSchema.parse(from.move), from: from.device, thread: from.thread, asked: project }
     const members = projectMembers(project, [{ path: input.folder, url: from.repository.url }, ...input.repositories ?? []])
     const first = members[0]!.path
-    const hadRoot = had[0] && worktreeCheckout(had[0])
-    if (had.length === members.length && hadRoot && hadRoot !== had[0]?.path && members.every((member) => had.some((worktree) => worktree.path === join(hadRoot, member.path) && existsSync(join(worktree.path, ".git"))))) {
-      const departure = await this.#returning(from.thread, members.map(({ path, remote }) => ({ path: join(hadRoot, path), remote })))
+    if (had.length) {
+      const returning = returningProject(had, members)
+      const departure = await this.#returning(from.thread, members.map(({ remote }, i) => ({ path: returning.project.members[i]!.path, remote })))
       if (!from.transfer) for (const worktree of had) await this.#fetch(worktree.repoRoot, "a returning Thread's repository couldn't be fetched; its checkpoint says what it lacks")
-      const rows = members.map((member) => had.find((worktree) => worktree.path === join(hadRoot, member.path))!)
-      return { ...base, departure, here: hadRoot, repoRoot: rows[0]!.repoRoot, project: { folder: join(hadRoot, first), root: had[0]!.project, members: rows.map((row) => ({ path: row.path, repoRoot: row.repoRoot })) } }
+      return { ...base, departure, ...returning }
     }
-    if (had.length) throw new Error("The original project layout changed. Restore its worktrees or choose another device.")
     const found = await this.#deps.projectCheckout(name, members, access, !!from.transfer)
     if ("refused" in found) throw new Error(`${await this.#deps.name()} couldn't clone ${name}'s repositories: ${found.refused}`)
     const here = this.#deps.arrivalFolder(found.folder, nameOf(project))
@@ -553,12 +566,19 @@ export class DeviceArrivals {
     const plan = MovePlanSchema.parse(JSON.parse(await readFile(join(this.#deps.departures, `${departure}.json`), "utf8")))
     if (plan.thread !== thread || plan.move !== departure) throw new Error("The saved checkout belongs to another move.")
     const primary = { path: plan.folder, url: plan.repository.url, checkpoint: plan.checkpoint, trees: plan.trees }
-    return new Map([primary, ...plan.others].map((member) => [member.path, member]))
+    const roots = new Map(this.#store().worktrees().filter(row => row.thread === thread).map(row => [row.path, row.repoRoot]))
+    return new Map([primary, ...plan.others].map(member => {
+      const repoRoot = roots.get(member.path)
+      if (!repoRoot) throw new Error("Restore the original worktree before returning the Thread.")
+      return [member.path, { ...member, repoRoot }]
+    }))
   }
 
   /** On restart an intent is complete only if this exact checkout reads as its target. A new move can
    * build on that verified state after the original attempt was definitively refused. */
   async #checkCheckout(departure: MoveId, path: string, previous: SavedCheckout | undefined, remote?: string, attempt?: ReturnStep): Promise<BeforeReplacement | "applied"> {
+    const repoRoot = previous && "repoRoot" in previous ? previous.repoRoot : undefined
+    if (repoRoot) await verifyReturningWorktree(this.#deps.git, path, repoRoot)
     const origin = await this.#deps.repositoryOf(path).catch(() => undefined)
     if (!previous || !origin || origin.toLowerCase() !== previous.url.toLowerCase() || (remote && origin.toLowerCase() !== remote.toLowerCase()))
       throw new Error(`The repository at ${path} doesn’t match the previous move. Restore its original checkout or choose another device.`)
@@ -614,7 +634,7 @@ export class DeviceArrivals {
       await writeFileAtomically(file, JSON.stringify(intent))
       if (atTarget && saved && JSON.stringify(attempt.checkpoint) === JSON.stringify(saved.checkpoint)) return "applied"
     }
-    return atTarget && saved ? { checkpoint: saved.checkpoint, created } : original
+    return atTarget && saved ? { checkpoint: saved.checkpoint, created, repoRoot } : { ...original, repoRoot }
   }
 
   async #fetch(repoRoot: string, failure: string): Promise<void> {

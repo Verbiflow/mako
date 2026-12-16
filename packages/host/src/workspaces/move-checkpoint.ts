@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream, existsSync } from "node:fs"
-import { lstat, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join, normalize } from "node:path"
+import { dirname, join, normalize, resolve } from "node:path"
 import { z } from "zod"
-import type { Git, RunOptions } from "@mako/git"
+import { locate, type Git, type RunOptions } from "@mako/git"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { MOVE_CHECKPOINT_MAX_BYTES, MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
 import { checkName, nameKey } from "../base/portable-names.js"
+import { sameFolder } from "../base/real-folders.js"
 import { copyGitIndex } from "./index-copy.js"
 
 /**
@@ -273,7 +274,7 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
 
 /** A kept copy may only have tree IDs locally. A previously applied checkout has its commits here. */
 type CheckoutState = Pick<MoveCheckpoint, "head" | "branch" | "index" | "work">
-export type BeforeReplacement = { checkpoint: CheckoutState; created?: CreatedCheckout; trees?: CheckpointTrees; like?: MoveCheckpoint }
+export type BeforeReplacement = { checkpoint: CheckoutState; created?: CreatedCheckout; repoRoot?: string; trees?: CheckpointTrees; like?: MoveCheckpoint }
 
 /** Local evidence only. A Git directory name can be reused after a worktree is removed. */
 export const CreatedCheckoutSchema = z.lazy(() => z.object({ gitDir: z.string(), head: z.string(), identity: z.string().optional() }))
@@ -311,6 +312,23 @@ export function initialCheckout(created: CreatedCheckout): BeforeReplacement {
 async function verifyCreatedCheckout(created: CreatedCheckout, index: string): Promise<void> {
   if (normalize(index) !== join(created.gitDir, "index") || !created.identity || created.identity !== await directoryIdentity(created.gitDir))
     throw new MoveCheckpointError("mismatch", "The worktree was replaced. Keep your local changes and try again.")
+}
+
+/** Read Git afresh. An independent clone can have the exact contents of the worktree that left. */
+export async function verifyReturningWorktree(git: Git, checkout: string, repoRoot: string): Promise<void> {
+  const changed = new MoveCheckpointError("mismatch", "Restore the original worktree before returning the Thread.")
+  const work = await locate(git, checkout)
+  if (!work || !sameFolder(work.root, checkout)) throw changed
+  // A registered ordinary checkout has no separate worktree directory or backlink.
+  if (checkout === repoRoot) {
+    if (!sameFolder(work.gitDir, work.commonDir)) throw changed
+    return
+  }
+  if (sameFolder(work.gitDir, work.commonDir)) throw changed
+  const main = await locate(git, repoRoot)
+  const link = await readFile(join(work.gitDir, "gitdir"), "utf8").catch(() => "")
+  if (!main || !sameFolder(main.root, repoRoot) || !sameFolder(main.commonDir, work.commonDir) ||
+      !link || !sameFolder(resolve(work.gitDir, link.trimEnd()), join(checkout, ".git"))) throw changed
 }
 
 type ApplyOptions = { before?: BeforeReplacement; replace?: boolean; peer?: boolean }
@@ -353,6 +371,8 @@ export async function checkMoveBundle(git: Git, checkout: string, file: string, 
  * before downloading the next and wait for every import to succeed before applying the first.
  */
 export async function prepareMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: ApplyOptions = {}): Promise<PreparedCheckpoint> {
+  const before = options.before
+  if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot)
   await checkMoveBundle(git, checkout, file, checkpoint, !options.peer && options.replace)
   const refs = (await run(git, { cwd: checkout, args: ["bundle", "unbundle", file] })).split("\n")
   // A HEAD already on the remote can be excluded by the sender. The two synthetic commits must be present.
@@ -364,7 +384,6 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
   if (checkpoint.branch && await run(git, { cwd: checkout, args: ["check-ref-format", "--branch", checkpoint.branch] }) !== checkpoint.branch)
     throw new MoveCheckpointError("mismatch", "The checkpoint must name its branch directly.")
   if (options.peer) for (const tree of [checkpoint.index, checkpoint.work]) await portableTree(git, checkout, tree)
-  const before = options.before
   const trees = before && (before.trees ?? await checkpointTrees(git, checkout, before.checkpoint))
   const like = before?.like ?? (before?.trees ? undefined : before?.checkpoint)
   let expected: string | undefined
@@ -373,6 +392,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
     try {
       const store = await privateStore(git, checkout, scratch)
       if (before?.created) await verifyCreatedCheckout(before.created, store.index)
+      if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot)
       const env = { ...store.env, GIT_INDEX_FILE: join(scratch, "work") }
       const read = (...args: string[]) => run(git, { cwd: checkout, args, env })
       const head = await run(git, { cwd: checkout, args: ["rev-parse", "--verify", "--quiet", "HEAD"], codes: [0, 1] })
@@ -429,6 +449,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
           const currentBranch = await run(git, { cwd: checkout, args: ["symbolic-ref", "--quiet", "HEAD"], codes: [0, 1] })
           const staged = await git.run({ cwd: checkout, args: ["diff-index", "--cached", "--quiet", index, "--"], env: store.env, codes: [0, 1], timeoutMs: TIMEOUT_MS })
           if (head !== currentHead || branch !== currentBranch || staged.code !== 0) throw new MoveCheckpointError("mismatch", "The branch or staging area changed during checkout. Save your local changes and try again.")
+          if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot)
           await run(git, {
             cwd: checkout, env: { ...env, GIT_DIR: store.carry, GIT_WORK_TREE: checkout },
             args: ["-c", "core.hooksPath=" + join(scratch, "hooks"), "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", checkpoint.work],

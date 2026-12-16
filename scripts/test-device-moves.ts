@@ -1773,6 +1773,28 @@ try {
     const local = join(secondary, "page.html")
     const original = readFileSync(local)
     const before = linux.store.execution(shopPlaced.session)
+    // A replacement clone can match every fact in the departure checkpoint.
+    const heldWeb = secondary + "-held"
+    const swapWeb = () => {
+      renameSync(secondary, heldWeb)
+      sh(root, "clone", "--quiet", remoteWeb, secondary)
+      sh(secondary, "switch", "-qc", "mako/shop-fix")
+      writeFileSync(local, original)
+      writeFileSync(join(secondary, "memo.txt"), "incoming memo")
+      for (const args of [["rev-parse", "HEAD"], ["branch", "--show-current"], ["remote", "get-url", "origin"], ["ls-files", "--stage"], ["status", "--porcelain"]])
+        assert.equal(sh(secondary, ...args), sh(heldWeb, ...args))
+    }
+    const restoreWeb = () => {
+      assert.equal(sh(secondary, "branch", "--show-current"), "mako/shop-fix")
+      assert.deepEqual(readFileSync(local), original)
+      rmSync(secondary, { recursive: true })
+      renameSync(heldWeb, secondary)
+    }
+    swapWeb()
+    const replaced = await returnShop()
+    assert.match(replaced.kind === "kept-here" ? replaced.reason : "", /original worktree/)
+    assert.deepEqual(linux.store.execution(shopPlaced.session), before)
+    restoreWeb()
     writeFileSync(local, "edited while away")
     const conflict = await returnShop()
     assert.match(conflict.kind === "kept-here" ? conflict.reason : "", /Save your local changes/)
@@ -1806,6 +1828,17 @@ try {
       const decoded = MoveCarrySchema.parse(JSON.parse(encoded))
       assert.deepEqual(decoded.repositories.map(repo => mapFolder({ asked: decoded.folder, here }, repo.path)), [join(here, "api"), join(here, "web")])
     }
+
+    // A replacement during staging must not receive the first repository's changes either.
+    mac.afterStage = () => {
+      delete mac.afterStage
+      swapWeb()
+    }
+    const swapped = await returnShop()
+    assert.match(swapped.kind === "kept-here" ? swapped.reason : "", /original worktree/)
+    assert.equal(linux.store.execution(shopPlaced.session)?.state, "here")
+    assert.deepEqual(readFileSync(first), initial)
+    restoreWeb()
 
     linux.dropSecond = true
     const missing = await returnShop()
@@ -1854,6 +1887,23 @@ try {
     assert.equal(linux.store.execution(shopPlaced.session)?.state, "here", "the sender reclaimed the refused move")
     rmSync(hidden)
     rmSync(incoming)
+
+    // Once Git locks the index, a changed backlink must still stop publication.
+    const backlink = join(sh(api, "rev-parse", "--absolute-git-dir"), "gitdir")
+    const registered = readFileSync(backlink)
+    let disconnected = false
+    mac.beforeGit = (path, args) => {
+      if (path === api && args.includes("diff-index")) {
+        disconnected = true
+        writeFileSync(backlink, join(secondary, ".git") + "\n")
+      }
+    }
+    const detached = await returnShop()
+    writeFileSync(backlink, registered)
+    assert.ok(disconnected)
+    assert.match(detached.kind === "kept-here" ? detached.reason : "", /original worktree/)
+    assert.deepEqual(readFileSync(first), initial)
+    assert.deepEqual(readFileSync(local), original)
 
     // Change the second worktree after all imports and before its replacement.
     let writes = 0
