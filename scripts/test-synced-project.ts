@@ -1,7 +1,6 @@
-import "./lib/scratch-git.mjs"
+import { dirtyCheckout, init, localGit, LocalGit, source } from "./lib/synced-project.js"
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
@@ -12,28 +11,9 @@ import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { projectHere, projectOrigins, readProjectSource } from "@mako/host/conversations/synced-project"
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "project-here-")))
-class LocalGit extends Git {
-  calls = 0
-  override async run(options: RunOptions) {
-    this.calls += 1
-    if (options.args[0] === "clone") throw new Error("Git is offline")
-    assert.ok(!options.args.some(arg => ["fetch", "push", "ls-remote"].includes(arg)))
-    return super.run(options)
-  }
-}
 const git = new LocalGit()
-const source = { account: "person", device: "source", conversation: "conversation", thread: "thread", session: "session", generation: 2 }
 const request = { source, folder: join(scratch, "source") }
 const destination = join(scratch, "different-name")
-const localGit = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" })
-const init = (folder: string, path: string) => {
-  const cwd = join(folder, path)
-  mkdirSync(cwd, { recursive: true })
-  localGit(cwd, "init", "-q")
-  localGit(cwd, "-c", "user.name=Example", "-c", "user.email=fixture@example.com", "commit", "-q", "--allow-empty", "-m", "base")
-  localGit(cwd, "remote", "add", "origin", `git@github.com:Example/${path}.git`)
-  return cwd
-}
 
 try {
   // Even a matching remote cannot give a generic caller permission to use desktop Git.
@@ -63,10 +43,7 @@ try {
   assert.deepEqual(await openOne(one.preview), { folder: local })
   init(request.folder, "api")
   init(destination, "api")
-  writeFileSync(join(local, "work"), "staged")
-  localGit(local, "add", "work")
-  writeFileSync(join(local, "work"), "dirty")
-  writeFileSync(join(local, "new"), "untracked")
+  const verifyWork = dirtyCheckout(local)
   const start = performance.now()
   const review = await here()
   assert.ok("preview" in review)
@@ -79,9 +56,7 @@ try {
   assert.deepEqual(await Promise.all([here(preview), here(preview)]), [{ folder: destination }, { folder: destination }])
   console.log("Warm duplicate opens across 128 candidate folders", { ms: Math.round(performance.now() - opened), gitCalls: git.calls, previewBytes: Buffer.byteLength(JSON.stringify(preview)) })
   assert.ok(git.calls < 20, "missing member folders must not start Git")
-  assert.equal(localGit(local, "show", ":work"), "staged")
-  assert.equal(readFileSync(join(local, "work"), "utf8"), "dirty")
-  assert.equal(readFileSync(join(local, "new"), "utf8"), "untracked")
+  verifyWork()
   console.log(`Two local repositories. Preview ${Math.round(reviewed - start)} ms, revalidate and reuse ${Math.round(opened - reviewed)} ms.`)
 
   // Losing placement after ordinary Git finishes must also discard the private checkout.

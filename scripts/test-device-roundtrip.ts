@@ -1,12 +1,15 @@
-import "./lib/scratch-git.mjs"
+import { dirtyCheckout, init, LocalGit, source } from "./lib/synced-project.js"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
+import type { ProjectPreview } from "@mako/host/contracts/synced-project"
+import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
+import { projectHere, projectOrigins } from "@mako/host/conversations/synced-project"
 import { ClaimReceiptSchema, DeviceIdSchema, HandoffSchema, MoveIdSchema, type ExecutionOwner } from "@mako/host/contracts/thread-execution"
 import type { ThreadId } from "@mako/host/contracts/thread-identity"
 import { ThreadStore } from "@mako/host/threads/store"
@@ -33,6 +36,49 @@ const outbound = join(exchange, "out")
 const returning = join(exchange, "back")
 const database = join(exchange, "original.sqlite")
 const start = performance.now()
+
+// A new Thread reuses a local project by repository and relative path. Send only the
+// Mac's repository list, independently of the moved Thread's checkout and receipt.
+async function syncedProject() {
+  const file = join(outbound, "project.json")
+  const web = "apps/web client"
+  const local = new LocalGit()
+  if (leg === "out") {
+    const folder = join(root, "Trip Project")
+    init(folder, web, "web")
+    init(folder, "api")
+    writeFileSync(file, JSON.stringify(await projectOrigins(local, folder)))
+    return
+  }
+
+  const request = { source, folder: "/Users/someone/Trip Project" }
+  const wrong = join(root, "Trip Project")
+  init(wrong, web, "api")
+  init(wrong, "api", "web")
+  const destination = join(realpathSync(root), "Local Copy")
+  const verifyWeb = dirtyCheckout(init(destination, web, "web"))
+  const verifyApi = dirtyCheckout(init(destination, "api"))
+  const projects = join(root, "clones")
+  const held = new PlacedCheckouts({ git: local, projects, known: () => [wrong, destination] })
+  const read = async () => JSON.parse(readFileSync(file, "utf8"))
+  const here = (approved?: ProjectPreview) => projectHere(local, held, request, approved, async () => "here", read)
+  const review = await here()
+  assert.ok("preview" in review)
+  const { preview } = review
+  assert.deepEqual(preview.repositories.map(row => row.path), ["api", web])
+  assert.equal(preview.github, false)
+  const swapped = preview.repositories.map(({ path }, i, rows) => ({ path, remote: rows[1 - i]!.remote }))
+  await assert.rejects(here({ ...preview, repositories: swapped }), /project changed/)
+  assert.equal(local.calls, 0)
+  const began = performance.now()
+  assert.deepEqual(await here(preview), { folder: destination })
+  console.log("Synced project reuse", { gitCalls: local.calls, ms: Math.round(performance.now() - began) })
+  assert.ok(local.calls <= 20, "two candidates should need only local repository checks")
+  assert.deepEqual(local.blocked, [])
+  assert.ok(!existsSync(projects))
+  verifyWeb()
+  verifyApi()
+}
 
 async function send(store: ThreadStore, thread: ThreadId, target: ExecutionOwner, to: string, receipt?: z.infer<typeof ClaimReceiptSchema>) {
   mkdirSync(to)
@@ -114,6 +160,7 @@ async function transfer() {
 
 try {
   await transfer()
+  if (leg !== "home") await syncedProject()
   console.log({ leg, platform: process.platform, ms: Math.round(performance.now() - start), peakKiB: process.resourceUsage().maxRSS })
 } finally {
   rmSync(root, { recursive: true, force: true })
