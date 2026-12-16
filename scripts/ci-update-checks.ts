@@ -1,12 +1,24 @@
 /**
- * Standalone application, renderer and performance tests. Settings builds skip them.
+ * The local updater's checks, at review: `runUpdateChecks` from
+ * `local-updates.ts`, the function Settings › Maintenance runs, on this tree, in
+ * the environment it builds (`updateEnvironment`, `performanceEnvironment`
+ * and only the variables `updaterInherited` lets through). An update once
+ * failed three times on a test that broke only under the updater's verdict
+ * variable, which nothing at review ever set; a check that fails only the
+ * updater's way now fails here first.
+ *
+ * Like the updater, it names the files this change touches against its
+ * base (`MAKO_UPDATE_CHANGED`), so a comparison none of whose inputs changed
+ * is skipped here as it would be there. Each step's time and the outcome go
+ * to the job's summary.
+ *
  *   npx tsx scripts/ci-update-checks.ts [--base <commit>]     what CI runs; the base defaults to HEAD^1
  */
 import { execFileSync } from "node:child_process"
 import { appendFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { performanceScript, updateEnvironment, updaterInherited, writeChanged } from "@mako/host/application/local-update-checks"
+import { checkScripts, updateEnvironment, updaterInherited, writeChanged } from "@mako/host/application/local-update-checks"
 import { runUpdateChecks } from "@mako/host/application/local-updates"
 import { environmentForExecutable, resolveExecutable } from "@mako/host/base/executable"
 import type { BuildPhase } from "@mako/host/contracts/app-lifecycle"
@@ -48,8 +60,8 @@ try {
     // Where a check keeps what says why it failed (a host's logs when it was slow to stop), for the job's artifacts.
     ...process.env.MAKO_TEST_EVIDENCE && { MAKO_TEST_EVIDENCE: process.env.MAKO_TEST_EVIDENCE },
   })
-  const performance = await performanceScript(root)
-  const unsure = await runUpdateChecks({ npm, checkout: root, env, folder, revision, performance, phase })
+  const scripts = await checkScripts(root)
+  const unsure = await runUpdateChecks({ npm, checkout: root, env, folder, revision, performance: scripts.performance, phase })
   if (unsure) outcome = `passed, but the runner was too busy to settle ${unsure.rows.length} ${unsure.rows.length === 1 ? "timing" : "timings"} (${unsure.busy.join("; ")}): ${unsure.rows.join("; ")}`
 } catch (error) {
   outcome = `failed: ${error instanceof Error ? error.message : String(error)}`

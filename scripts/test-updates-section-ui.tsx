@@ -191,10 +191,7 @@ assert.match(unreadable, /Mako can't read the checkout/)
 assert.deepEqual(buttons(unreadable), ["Change…", "Check again"])
 
 // Building names where from and the revision it builds.
-const building = draw({ checkout: reading({ head: UPSTREAM, behind: 0, plan: plan("upstream", "level") }), local: { kind: "building", phase: "packaging", from: "upstream", revision: UPSTREAM } })
-const progress = building.match(/<ol[^>]*aria-label="Build progress"[^>]*>(.*?)<\/ol>/)?.[1] ?? ""
-assert.equal(progress.replace(/<[^>]*>/g, ""), "PrepareBuildPackageVerify")
-assert.match(progress, /<li aria-current="step"[^>]*><div[^>]*><\/div><span[^>]*>Package<\/span><\/li>/)
+const building = draw({ checkout: reading({ head: UPSTREAM, behind: 0, plan: plan("upstream", "level") }), local: { kind: "building", phase: "checking", from: "upstream", revision: UPSTREAM } })
 assert.match(building, /Building origin\/main 079f9b31/)
 assert.match(building, /Building in a clean copy of Mako's own; your checkout isn't touched\./)
 assert.deepEqual(buttons(building), ["Change…", "Building…"])

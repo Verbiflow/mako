@@ -2724,13 +2724,27 @@ room for regressions to add up unnoticed on a quiet machine until a slower
 one goes over and compares the row with that old commit. Devin's saved open
 crossed at a person's update that way, +69% over its baseline's commit, from
 two changes neither over budget: a subagent analysis on every read, and the
-media `_meta` parses below. Local builds from the command line and Settings
-skip benchmarks. The standalone `scripts/ci-update-checks.ts` suite runs
-`test:update-performance` after the application and renderer tests. It uses
-`MAKO_UPDATE_CHANGED` to skip comparisons whose inputs did not change and
-`MAKO_PERFORMANCE_VERDICT` to collect the timing results.
-
-On a per-message path, a `WeakMap` entry per message cost the
+media `_meta` parses below. `npm run update:local` runs no performance check;
+Settings › Maintenance runs `test:update-performance` (`test-update-performance.ts`),
+unless CI passed the commit (below):
+only `perf:decoders` and the budgets, never the harness's unit tests or the
+rest of `test:performance`, alone after `test:application` and
+`test:renderer-assets` so it doesn't time them, at a gross 1.5× line
+(`MAKO_PERFORMANCE_ALLOWED`, `allowedRegression`) rather than CI's 25%, and
+skipping a comparison none of whose inputs (its imports followed into the
+packages' sources, its fixtures and baselines, the lockfile) changed since the
+installed build (`MAKO_UPDATE_CHANGED`). It names its source in
+`MAKO_BUILD_SOURCE` for the export, and a file in
+`MAKO_PERFORMANCE_VERDICT` (`contracts/performance-verdict.ts`) that each
+comparing script appends its rows to: a slower row fails the update by name,
+and unsure rows leave it built, verified and `ready` with `performance` set,
+saying "Your Mac was too busy to measure performance" with what was measured,
+Retry (`mako:measure-update-again`, the check alone again) and Install anyway.
+Mako measures again by itself after three quiet one-minute readings in a row,
+not while an install or restart is pending. An installed app from before that variable doesn't pass it, so a copy
+with neither reads the checkout `source.json` names beside it, which every
+updater writes (`buildRepository`, `test-perf-reference.ts`); without it the
+first update after the A/B landed failed on rows it couldn't measure. On a per-message path, a `WeakMap` entry per message cost the
 recorder a tenth of its time in collection and an `AsyncLocalStorage.run`
 per message a fifth of the host rows': carry a value on the object a caller
 already passes (`RecordedLine`), and scope one for a synchronous call with

@@ -135,6 +135,7 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
     },
     changed: (state) => {
       waiting.set(state.operation.kind === "waiting")
+      updates.holdMeasuring(state.operation.kind !== "idle" && state.operation.kind !== "error")
       dependencies.emit({ type: "application-lifecycle", lifecycle: state })
     },
   })
@@ -203,9 +204,12 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
     updates.build(from)
   })
   methods.handle("mako:set-update-automatic", (on: boolean) => updates.setAutomatic(on))
-  // Older clients can still ask to remeasure a build. New builds never have a pending measurement.
   methods.handle("mako:measure-update-again", () => {
-    throw new Error("No update is waiting to have its performance measured again.")
+    if (operationPending())
+      throw new Error(
+        "Cancel the pending operation before measuring the update again."
+      )
+    updates.measureAgain()
   })
   methods.handle("mako:update-state", () => updates.state())
   methods.handle("mako:check-updates", () => updates.check())
