@@ -720,6 +720,19 @@ test("a joined multipart foreground edit replaces the saved page without another
   assert.equal(d.operations.length - start, 2)
 })
 
+test("a narrow desktop lookup cannot reopen a hidden child or its hidden parent", async t => {
+  const d = await pair(t)
+  await d.filled()
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  for (const target of [child.conversation, id]) {
+    d.hidden.add(threadArchiveKey({ kind: "live", id: target }))
+    assert.equal(await d.bridge.remoteFin(id, child.thread), null)
+    d.hidden.clear()
+  }
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+})
+
 test("a hidden owner journal cannot finish a foreground read or serve the next part", async t => {
   const d = await pair(t, 0)
   await d.filled()
