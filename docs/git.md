@@ -376,7 +376,7 @@ limit ("API rate limit exceeded for 192.0.2.7 … Authenticated requests get a
 higher rate limit"). `githubAnonymous` reads both as the failure they are, and
 the log says `github anonymous`.
 
-Every GitHub call Mako makes on a Mac goes through `gh` and its one sign-in:
+Ordinary local GitHub operations go through `gh` and its one sign-in:
 the desk, the pull request tools, pull waits, the board and landing. Mako
 keeps no GitHub token of its own there (a cloud machine uses Mako's GitHub
 App or the person's token for cloud pull requests instead). So a locked
@@ -415,3 +415,11 @@ credential. It asks GitHub to revoke it when Git exits. Losing the connection
 can leave that credential valid until expiry. The clone keeps an ordinary HTTPS
 origin. Git identity, credential helpers and `gh` sign-in stay as they were.
 Publishing and choosing who authors a commit are separate decisions.
+
+On a paired desktop without a cloud plan, open **Settings → Projects & Git →
+GitHub for project sync** to connect GitHub. Enter the code on GitHub’s own
+approval page. Mako keeps the verified identity on your account for your
+trusted desktops. Connecting leaves the GitHub CLI, commit author and push
+permissions alone. A GitHub sign-in already identifying you needs no second
+connection. Cancel stops the pending link. An older service or a desktop
+without a live pairing cannot start this flow.

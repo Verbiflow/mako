@@ -1415,6 +1415,8 @@ export class CloudAccounts {
    * whose it is (`GitHubCloudAccount`), so Mako's GitHub App gives cloud Threads what that GitHub user can read.
    */
   async connectGitHub(token: string): Promise<GitHubCloudAccount> {
+    if (this.#state.status !== "signed-in" || !this.#state.account.entitlements.includes("cloud"))
+      throw new CloudAccountError("Use Connect GitHub in Projects & Git on a paired desktop.")
     const response = await this.#call("github-account.connect", "PUT", `${this.#accountPath()}/github-account`, { token })
     const github = GitHubCloudAccountAnswerSchema.parse(await response.json()).github
     if (!github) throw new Error(localWords("Mako Cloud didn't link a GitHub account"))
@@ -1424,7 +1426,11 @@ export class CloudAccounts {
   /** Who the account's cloud Threads are on GitHub; null when Mako knows no GitHub account of the person's. */
   async githubAccount(scope?: AccountEventScope): Promise<GitHubCloudAccount | null> {
     const response = await this.#call("github-account.read", "GET", `${this.#accountPath()}/github-account`, undefined, false, [404], undefined, scope)
-    return response.status === 404 ? null : GitHubCloudAccountAnswerSchema.parse(await response.json()).github
+    const answer = response.status === 404 ? undefined : GitHubCloudAccountAnswerSchema.parse(await response.json())
+    // A gateway before desktop linking would send a Free user to a cloud-only flow.
+    if (!scope && !answer?.github && !answer?.deviceLink && this.#state.status === "signed-in" && !this.#state.account.entitlements.includes("cloud"))
+      throw new CloudAccountError("GitHub linking isn't available on this desktop.")
+    return answer?.github ?? null
   }
 
   desktopGitRead(input: DesktopGitInput, sign: DesktopGitSigner): Promise<boolean> {
@@ -1443,12 +1449,14 @@ export class CloudAccounts {
 
   /** Begins Connect GitHub through Mako's GitHub App's device flow: the code the person enters on GitHub. */
   async githubDeviceStart(): Promise<GitHubDeviceStart> {
-    return GitHubDeviceStartSchema.parse(await (await this.#call("github-account.device", "POST", `${this.#accountPath()}/github-account/device`)).json())
+    const purpose = this.#state.status === "signed-in" && !this.#state.account.entitlements.includes("cloud") ? "?purpose=project-sync" : ""
+    return GitHubDeviceStartSchema.parse(await (await this.#call("github-account.device", "POST", `${this.#accountPath()}/github-account/device${purpose}`)).json())
   }
 
   /** How a device flow stands; the account asks GitHub no more often than GitHub said. */
   async githubDevicePoll(flow: string): Promise<GitHubDevicePoll> {
-    return GitHubDevicePollSchema.parse(await (await this.#call("github-account.device-poll", "POST", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`)).json())
+    const response = await this.#call("github-account.device-poll", "POST", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`, undefined, false, [403, 404])
+    return response.ok ? GitHubDevicePollSchema.parse(await response.json()) : { state: "gone" }
   }
 
   async githubDeviceCancel(flow: string): Promise<void> {
@@ -2720,7 +2728,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
+    const checkReply = route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
     const guarded = checkReply || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()

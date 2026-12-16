@@ -21,13 +21,18 @@ export interface GitHubCloud {
 }
 
 /** The desktop's: through this Mac's host, signed in to the account. */
-export const desktopGitHubCloud: GitHubCloud = {
+export const desktopGitHubDevices: GitHubCloud = {
   read: () => getMako().githubAccount(),
   startDevice: () => getMako().githubDeviceStart(),
   pollDevice: (flow) => getMako().githubDevicePoll(flow),
   cancelDevice: (flow) => getMako().githubDeviceCancel(flow),
-  connectHere: () => getMako().githubConnect(),
   openUrl: (url) => void getMako().openUrl(url),
+}
+
+/** Only a cloud account can choose the local CLI shortcut. Device sync uses GitHub's approval page. */
+export const desktopGitHubCloud: GitHubCloud = {
+  ...desktopGitHubDevices,
+  connectHere: () => getMako().githubConnect(),
 }
 
 export type ConnectStep =
@@ -54,14 +59,19 @@ export function useConnectGitHub(client: GitHubCloud, connected?: (github: GitHu
   const [step, setStep] = useState<ConnectStep>({ kind: "idle" })
   const run = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const pending = useRef<string | undefined>(undefined)
   const done = useRef(connected)
   useEffect(() => {
     done.current = connected
   }, [connected])
-  useEffect(() => () => {
+  const stop = useCallback(() => {
     run.current++
     clearTimeout(timer.current)
-  }, [])
+    const flow = pending.current
+    pending.current = undefined
+    if (flow) void client.cancelDevice(flow).catch(() => undefined)
+  }, [client])
+  useEffect(() => stop, [stop])
 
   const connect = useCallback(async () => {
     const mine = ++run.current
@@ -82,7 +92,11 @@ export function useConnectGitHub(client: GitHubCloud, connected?: (github: GitHu
       if (mine === run.current) setStep({ kind: "failed", message: said(errorMessage({ error: failure })) })
       return
     }
-    if (mine !== run.current) return
+    if (mine !== run.current) {
+      void client.cancelDevice(start.flow).catch(() => undefined)
+      return
+    }
+    pending.current = start.flow
     setStep({ kind: "code", flow: start.flow, userCode: start.userCode, verificationUri: start.verificationUri, opened: false })
     // Asked as often as the account says, and no more: it asks GitHub at most as often as GitHub said.
     for (let waitMs = start.intervalMs; ; ) {
@@ -90,8 +104,11 @@ export function useConnectGitHub(client: GitHubCloud, connected?: (github: GitHu
         timer.current = setTimeout(resolve, waitMs)
       })
       if (mine !== run.current) return
-      const answer = await client.pollDevice(start.flow).catch(() => undefined)
+      const answer = Date.now() >= start.expiresAt
+        ? { state: "expired" as const }
+        : await client.pollDevice(start.flow).catch(() => undefined)
       if (mine !== run.current) return
+      if (answer && answer.state !== "pending") pending.current = undefined
       // The network or the account didn't answer: asked again a little later, the code still stands.
       if (!answer) waitMs = Math.max(waitMs, 5_000)
       else if (answer.state === "pending") waitMs = Math.max(answer.retryInMs, 1_000)
@@ -102,17 +119,17 @@ export function useConnectGitHub(client: GitHubCloud, connected?: (github: GitHu
   /** Copies the code and opens GitHub's page for it, where the person pastes it. */
   const copyAndOpen = useCallback(async () => {
     if (step.kind !== "code") return
+    const mine = run.current
     await navigator.clipboard?.writeText(step.userCode).catch(() => undefined)
+    if (mine !== run.current || pending.current !== step.flow) return
     client.openUrl(step.verificationUri)
     setStep({ ...step, opened: true })
   }, [client, step])
 
   const cancel = useCallback(() => {
-    run.current++
-    clearTimeout(timer.current)
-    if (step.kind === "code") void client.cancelDevice(step.flow).catch(() => undefined)
+    stop()
     setStep({ kind: "idle" })
-  }, [client, step])
+  }, [stop])
 
   return { step, connect, copyAndOpen, cancel }
 }
