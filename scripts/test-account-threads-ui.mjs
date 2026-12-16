@@ -161,10 +161,15 @@ async function checkWindow() {
 
     // 1b. Another Mac's Session, waiting on an approval there: the row needs the person here too, says for what, and where.
     const STUDIO = "7e3a9d14-2b6c-4f8e-9a1d-5c0b3e2f4a61"
+    const identity = {
+      threadId: "1c046ed5-745e-46ae-a1a7-e0f40c44a0c8",
+      sessionId: "72dada28-9382-4f18-b027-914b7e562af9",
+      accountListed: true,
+    }
     const studioTitle = "Bump the harness versions"
     const checkout = "/Users/you/.mako/worktrees/api-abcd/update-agents"
     const studioRow = `[...document.querySelectorAll('[data-thread-row]')].find(row => row.innerText.includes(${JSON.stringify(studioTitle)}))`
-    await hostEvent({ type: "live-listed", summaries: [{ ...listed("running"), session: { ...listed("running").session, id: STUDIO, harness: "claude", cwd: checkout, title: studioTitle }, rail: { project: { folder: "/Users/you/api" } }, elsewhere: "Studio", waitingOn: "Approve: npm test" }] })
+    await hostEvent({ type: "live-listed", summaries: [{ ...listed("running"), ...identity, session: { ...listed("running").session, id: STUDIO, harness: "claude", cwd: checkout, title: studioTitle }, rail: { project: { folder: "/Users/you/api" } }, elsewhere: "Studio", waitingOn: "Approve: npm test" }] })
     await until(`Boolean(${studioRow})`, "the Studio's Session in the rail")
     const studioLabel = await evaluate(`${studioRow}.getAttribute('aria-label')`)
     assert.match(studioLabel, /on Studio/, "it says where it runs")
@@ -196,6 +201,7 @@ async function checkWindow() {
       { id: "a-2", type: "text", text: "Opened it with both fixtures named in the description. Waiting on CI." },
     ]
     const copySnapshot = {
+      ...identity,
       session: { id: STUDIO, harness: "claude", cwd: checkout, title: studioTitle, status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
       revision: copyAt, epoch: `copy-${copyAt}`, createdAt: copyAt - 3_600_000, copy: { at: copyAt }, elsewhere: "Studio",
       base: { ref: { harness: "claude", nativeId: "0b7e", path: `copy:${STUDIO}`, title: studioTitle, revision: "n:7" }, entries, start: 0, total: entries.length, hasEarlier: false, translator: "t-1" },
@@ -211,12 +217,15 @@ async function checkWindow() {
     // The notice is one line; the rest is a click away.
     await click("[data-copy-notice] [aria-label='More about this']")
     const more = `[...document.querySelectorAll('[data-radix-popper-content-wrapper]')].map(node => node.innerText).join(' ')`
-    await until(`${more}.includes('A message you send')`, "the notice's detail")
-    assert.match(await evaluate(more), /copy it keeps in your account, from 4 minutes ago\. A message you send waits in your account and runs on Studio once it's back/, "and that a message waits for it")
+    await until(`${more}.includes('reading a copy')`, "the notice's detail")
+    const detail = await evaluate(more)
+    assert.match(detail, /You're reading a copy from 4 minutes ago\./)
+    assert.match(detail, /Text messages wait in your account until the Session can take them\./)
+    assert.doesNotMatch(detail, /History is unavailable|Keep a draft/)
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
-    await until(`!${more}.includes('A message you send')`, "the detail closed")
+    await until(`!${more}.includes('reading a copy')`, "the detail closed")
     await until(`document.body.innerText.includes('Waiting on CI.')`, "the copy's history on screen")
-    assert.equal(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Message — waits until it's back", "the composer says a message waits")
+    assert.equal(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Queue a message for when it reconnects", "the composer says a message waits")
     // What waits is its words alone, as a phone's composer has it: nothing to attach, no harness, model, access or meter.
     assert.deepEqual(await evaluate(`[Boolean(document.querySelector("[aria-label='Add to message']")), document.querySelector('.composer-routing')?.childElementCount]`), [false, 0], "the composer offers only what applies to a copy")
     // Its panels ask nothing of the Studio. Its folder was read as its row opened, so each keeps what it showed then,
@@ -235,7 +244,10 @@ async function checkWindow() {
     // A message sent meanwhile waits in the account for the Studio: queued, saying for whom and when it runs.
     await evaluate(`import('/src/state/live-recovery.ts').then(({ applyLiveSnapshot }) => (applyLiveSnapshot(${JSON.stringify({ ...copySnapshot, revision: copyAt + 1, requests: [{ id: "6b1f0e2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b", text: "Merge it once CI is green, then tag the release", attachments: [], status: "queued" }] })}), true))`)
     await until(`document.querySelector('[aria-label="Queued messages"]')?.innerText.includes('Waiting for Studio')`, "the message waiting for the Studio")
-    assert.match(await evaluate(`document.querySelector('[data-queue-when]').innerText`), /Runs there once it's back/)
+    const queue = await evaluate(`document.querySelector('[aria-label="Queued messages"]').innerText`)
+    assert.match(queue, /Merge it once CI is green, then tag the release/)
+    assert.equal(await evaluate(`document.querySelector('[data-queue-when]').innerText`), "Queued in your account")
+    assert.ok(await evaluate(`document.body.innerText.includes('Waiting on CI.')`), "the queued text leaves the copy's history visible")
     await settle()
     await both("waiting-for-studio", ["[aria-label=\"Queued messages\"]", "[data-copy-notice]"])
     await capture("waiting-for-studio-window")
@@ -243,7 +255,7 @@ async function checkWindow() {
     // The Studio is back: the conversation is read there again, live, and the notice and the panels' line go.
     await evaluate(`import('/src/state/live-recovery.ts').then(({ applyLiveSnapshot }) => (applyLiveSnapshot(${JSON.stringify({ ...copySnapshot, copy: undefined, epoch: "studio-live", revision: 1 })}), true))`)
     await until(`!document.querySelector('[data-copy-notice]') && !document.querySelector('[data-device-off]')`, "the copy's notice and panel gone")
-    assert.notEqual(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Message — waits until it's back")
+    assert.notEqual(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Queue a message for when it reconnects")
     await until(`Boolean(document.querySelector("[aria-label='Add to message']")) && document.querySelector('.composer-routing')?.childElementCount > 0`, "the composer's choices back")
     await settle()
     assert.deepEqual(await projectOfStudio(), ["/Users/you/api", false], "the live owner snapshot keeps the account project")
