@@ -1,0 +1,343 @@
+import type { Json } from "@mako/protocol"
+import { hostWarn } from "../base/host-log.js"
+import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
+import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { isHistoryExpired, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
+import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
+import { SYNC_WINDOW_MS as WEEK } from "./sync-window.js"
+import { PeerReadingStore, readingId, readingRevision } from "./peer-reading-store.js"
+
+export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
+
+const ROWS = 8192
+const REFRESH_MS = 10_000
+const PAGE_INTERVAL = 250
+const BYTES_PER_SECOND = 512 * 1024
+
+export interface PeerReadingOptions {
+  folder: string
+  /** Only a passive live-read on the named personal device. Never route through a window or wake a machine. */
+  read(key: PeerReadingKey, input: LiveHistoryRead, signal: AbortSignal): Promise<LiveHistoryChunk | Json | undefined>
+  /** Consult the current account, trust, opt-outs, placement and (for Fins) parent proof on every read. */
+  authorized(key: PeerReadingKey): boolean
+  /** Only a complete, current owner answer can replace the index's same-device Fin routes. */
+  roster?(key: PeerReadingKey, locations: readonly PeerLocation[]): void
+}
+
+interface Job {
+  id: string
+  row: PeerReadingRow
+  running?: AbortController
+  started?: number
+  earlier?: { input: Earlier; stamp: string }
+  failed?: boolean
+  reopened?: boolean
+}
+
+/**
+ * The owner index feeds deltas. A listing does no disk or network work on its caller's stack.
+ * A reader can open yesterday's pages while the owner's newest revision is still on the wire.
+ */
+export class PeerReadingWindow {
+  readonly #options: PeerReadingOptions
+  readonly #store: PeerReadingStore
+  readonly #jobs = new Map<string, Job>()
+  readonly #heads = new Set<Job>()
+  readonly #older = new Set<Job>()
+  readonly #foreground = new Map<Job, PeerSnapshot>()
+  readonly #held = new Set<string>()
+  readonly #activity = new Map<string, number>()
+  readonly #paused = new Set<string>()
+  readonly #busy = new Set<string>()
+  #account?: string
+  #closed = false
+  #next = 0
+  #headsRead = 0
+  #expiry = Infinity
+  #prune = Infinity
+  #timer?: ReturnType<typeof setTimeout>
+  #due = Infinity
+
+  constructor(options: PeerReadingOptions) {
+    this.#options = options
+    this.#store = new PeerReadingStore(options.folder)
+  }
+
+  /** Undefined means confirmed sign-out. A network outage never changes the account. */
+  account(account: string | undefined): void {
+    if (this.#closed || (account && account === this.#account)) return
+    this.#clear()
+    this.#account = account
+    this.#store.account(account)
+    this.#prune = 0
+    this.#schedule()
+  }
+
+  update(row: PeerReadingRow): void {
+    if (this.#closed || !this.#account || row.account !== this.#account || !Number.isSafeInteger(row.activity)) return
+    const id = readingId(row)
+    const now = Date.now()
+    const existing = this.#jobs.get(id)
+    if (row.activity <= now - WEEK && !this.#held.has(id)) {
+      if (existing) this.#forget(existing)
+      this.#prune = 0
+      if (this.#activity.size < ROWS) this.#activity.set(id, row.activity)
+      return this.#schedule()
+    }
+    if (!existing && this.#jobs.size >= ROWS) return
+    const live = existing?.row.live
+    if (live && row.live?.epoch === live.epoch && row.live.revision < live.revision) return
+    if (existing && existing.row.online === row.online && existing.row.activity === row.activity &&
+        readingRevision(existing.row) === readingRevision(row)) return
+    const job = existing ?? { id, row }
+    if ((!existing || existing.row.activity !== row.activity) && this.#activity.size < ROWS) this.#activity.set(id, row.activity)
+    this.#expiry = Math.min(this.#expiry, row.activity + WEEK)
+    job.reopened = false
+    job.row = row
+    job.earlier = undefined
+    this.#jobs.set(id, job)
+    this.#older.delete(job)
+    this.#foreground.delete(job)
+    if (row.online) this.#heads.add(job)
+    else {
+      this.#heads.delete(job)
+      job.running?.abort()
+    }
+    this.#schedule()
+  }
+
+  /** A decoded newest page already obtained by a foreground read. Keep at most two pending references. */
+  observe(row: PeerReadingRow, snapshot: PeerSnapshot): void {
+    const job = this.#jobs.get(readingId(row))
+    if (!job || !job.row.online || readingRevision(row) !== readingRevision(job.row)) return
+    this.#foreground.set(job, snapshot)
+    if (this.#foreground.size > 2) this.#foreground.delete(this.#foreground.keys().next().value!)
+    this.#schedule()
+  }
+
+  /** A new link or a repaired gap retries interrupted work, without rereading every completed Session. */
+  reconnect(device?: string): void {
+    if (device) this.#paused.delete(device)
+    else this.#paused.clear()
+    for (const job of this.#jobs.values()) {
+      if (!job.row.online || (device && job.row.device !== device)) continue
+      if (job.failed || job.running || job.earlier) {
+        job.reopened = false
+        job.running?.abort()
+        job.earlier = undefined
+        this.#older.delete(job)
+        this.#heads.add(job)
+      }
+    }
+    this.#schedule()
+  }
+
+  remove(key: PeerReadingKey): void {
+    if (this.#closed || key.account !== this.#account) return
+    const id = readingId(key)
+    const job = this.#jobs.get(id)
+    if (job) this.#forget(job)
+    this.#store.remove(id)
+    this.#prune = 0
+    this.#schedule()
+  }
+
+  revoke(device: string): void {
+    if (this.#closed) return
+    for (const job of this.#jobs.values()) if (job.row.device === device) this.#forget(job)
+    this.#paused.delete(device)
+    this.#store.revoke(device)
+    this.#prune = 0
+    this.#schedule()
+  }
+
+  /** Only contiguous saved pages are advertised. Never consult a transport, including on a miss. */
+  async capture(key: PeerReadingKey, conversation: CopyConversation): Promise<CopyCapture | null> {
+    const id = readingId(key)
+    const job = this.#jobs.get(id)
+    if (!job || !this.#allowed(job) || conversation.conversationId !== key.conversation || conversation.harness !== key.harness) return null
+    const head = this.#store.head(id)
+    if (!head) return null
+    const first = this.#store.page(id, key, head, head.total, COPY_PAGE)
+    if (!first) return null
+    const source: CopySource = {
+      page: async (before, limit) => this.#allowed(job) ? this.#store.page(id, key, head, before ?? head.total, limit) : null,
+    }
+    const snapshot = copySnapshot(conversation, copyThreadPage(first, `copy:${key.conversation}`))
+    snapshot.epoch = `peer-${head.stamp}-${head.total}`
+    this.#held.add(id)
+    return { source, snapshot }
+  }
+
+  release(key: PeerReadingKey): void {
+    if (!this.#held.delete(readingId(key))) return
+    this.#expiry = this.#prune = 0
+    this.#schedule()
+  }
+
+  close(): void {
+    if (this.#closed) return
+    this.#closed = true
+    clearTimeout(this.#timer)
+    this.#clear()
+    this.#store.close()
+  }
+
+  #clear(): void {
+    for (const job of this.#jobs.values()) this.#forget(job)
+    this.#paused.clear()
+    this.#activity.clear()
+    this.#expiry = Infinity
+  }
+
+  #forget(job: Job): void {
+    this.#jobs.delete(job.id)
+    this.#heads.delete(job)
+    this.#older.delete(job)
+    this.#held.delete(job.id)
+    this.#foreground.delete(job)
+    this.#activity.delete(job.id)
+    job.running?.abort()
+  }
+
+  #allowed(job: Job): boolean {
+    return this.#jobs.get(job.id) === job && (job.row.activity > Date.now() - WEEK || this.#held.has(job.id)) &&
+      this.#options.authorized(job.row)
+  }
+
+  #schedule(at = 0): void {
+    if (this.#closed || this.#due <= at) return
+    clearTimeout(this.#timer)
+    this.#due = at
+    this.#timer = setTimeout(() => {
+      this.#due = Infinity
+      try { this.#tick() }
+      catch {
+        // Never log a database error that might include conversation text.
+        hostWarn("peer-reading", "Disabled the local reading cache after a maintenance failure.")
+        this.close()
+      }
+    }, Math.max(0, Math.min(WEEK, at - Date.now())))
+    this.#timer.unref()
+  }
+
+  #tick(): void {
+    const now = Date.now()
+    if (this.#activity.size) {
+      const batch = new Map<string, number>()
+      for (const [id, activity] of this.#activity) {
+        batch.set(id, activity)
+        this.#activity.delete(id)
+        if (batch.size === 64) break
+      }
+      this.#store.touch(batch)
+      if (this.#activity.size) this.#schedule()
+    }
+    if (now >= this.#expiry) {
+      this.#expiry = Infinity
+      for (const job of this.#jobs.values()) {
+        const expires = job.row.activity + WEEK
+        if (expires > now) this.#expiry = Math.min(this.#expiry, expires)
+        else if (!this.#held.has(job.id)) this.#forget(job)
+        else this.#heads.delete(job)
+      }
+      this.#prune = 0
+    }
+    if (now >= this.#prune && !this.#activity.size) {
+      const first = this.#store.prune(now - WEEK, this.#held)
+      this.#prune = first === undefined ? Infinity : first === 0 ? 0 : first + WEEK
+    }
+    this.#schedule(Math.min(this.#expiry, this.#prune))
+    const observed = this.#foreground.entries().next().value
+    if (observed) {
+      const [job, value] = observed
+      this.#foreground.delete(job)
+      this.#schedule()
+      if (!this.#allowed(job)) return
+      try {
+        const page = peerSnapshot(job.row, value)
+        if (page) {
+          job.running?.abort()
+          this.#heads.delete(job)
+          this.#older.delete(job)
+          job.earlier = undefined
+          this.#accept(job, page)
+        }
+      } catch { /* A mixed-version foreground answer need not be a cacheable display page. */ }
+      return
+    }
+    if (this.#busy.size >= 2) return
+    if (this.#next > now) return this.#schedule(this.#next)
+    // Each turn examines only a slice of a restored backlog, even when every revision is already on disk.
+    let examined = 0
+    // Even a constantly changing list eventually lets a pinned older cursor advance.
+    const queues = this.#headsRead >= 32 ? [this.#older, this.#heads] : [this.#heads, this.#older]
+    for (const queue of queues) {
+      for (const job of queue) {
+        const { device } = job.row
+        if (job.running || this.#busy.has(device) || this.#paused.has(device)) continue
+        if (!job.earlier && job.started !== undefined && job.started + REFRESH_MS > now) {
+          this.#schedule(job.started + REFRESH_MS)
+          continue
+        }
+        if (++examined > 32) return this.#schedule()
+        queue.delete(job)
+        if (!this.#allowed(job) || job.row.activity <= now - WEEK) continue
+        const held = this.#store.head(job.id)
+        if (!job.earlier && held?.complete && held.revision === readingRevision(job.row)) continue
+        if (!this.#store.room(!!job.earlier)) continue
+        this.#headsRead = job.earlier ? 0 : this.#headsRead + 1
+        this.#busy.add(device)
+        this.#next = now + PAGE_INTERVAL
+        this.#schedule(this.#next)
+        void this.#read(job)
+        return
+      }
+    }
+  }
+
+  async #read(job: Job): Promise<void> {
+    const { row, earlier } = job
+    const controller = new AbortController()
+    job.running = controller
+    if (!earlier) job.started = Date.now()
+    const current = () => !controller.signal.aborted && job.row === row && this.#allowed(job)
+    try {
+      const page = await peerPage(row, earlier?.input, async (input) => {
+        if (!current()) throw new Error("Peer no longer available")
+        const frame = LiveHistoryChunkSchema.parse(await this.#options.read(row, input, controller.signal))
+        this.#next = Math.max(this.#next, Date.now()) + Math.ceil(Buffer.byteLength(frame.data) * 1000 / BYTES_PER_SECOND)
+        return frame
+      })
+      if (!current()) return
+      if (page) this.#accept(job, page)
+      else job.failed = true
+    } catch (error) {
+      if (current()) {
+        job.failed = true
+        if (error instanceof RuntimeDisconnectedError) this.#paused.add(row.device)
+        // A backlog can outlive the owner's view. Reacquire once, without restarting an operation.
+        else if (earlier && !job.reopened && error instanceof Error && isHistoryExpired(error)) {
+          job.reopened = true
+          job.earlier = undefined
+          this.#heads.add(job)
+        }
+      }
+    } finally {
+      job.running = undefined
+      this.#busy.delete(row.device)
+      this.#schedule()
+    }
+  }
+
+  #accept(job: Job, page: PeerPage): void {
+    const { id, row } = job
+    job.failed = false
+    const saved = this.#store.save(id, row, page, Date.now(), job.earlier?.stamp)
+    if (saved?.next) {
+      job.earlier = { input: saved.next, stamp: saved.stamp }
+      this.#older.add(job)
+    } else job.earlier = undefined
+    if (saved && page.roster) this.#options.roster?.(row, page.roster)
+  }
+}

@@ -6,22 +6,24 @@ import { z } from "zod"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { EntrySchema } from "@mako/sessions/entries"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
-import type { PeerPage, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
+import type { Earlier, PeerPage, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
 const MIB = 1024 * 1024
 const PAGE_BYTES = MIB / 2
 const COPY_BYTES = 4 * MIB
 const COPY_PAGES = 64
 const FILE_BYTES = 512 * MIB
+const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }))
 const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
 const Head = z.lazy(() => z.object({
   stamp: z.string(), at: z.number(), total: z.number(), bytes: z.number(), pages: z.number(),
+  first: z.string(), blocks: z.number(), base: z.number(),
   revision: z.string(), epoch: z.string().nullable(), version: z.number(), complete: z.number(),
 }))
 type Head = z.infer<typeof Head>
 
 /** Hash the whole tuple. Neither native paths nor conversation identifiers go in filenames or index rows. */
-function digest(value: unknown): string {
+function digest(value: string | (string | number | undefined)[]): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex")
 }
 
@@ -54,6 +56,7 @@ export class PeerReadingStore {
       CREATE TABLE IF NOT EXISTS copies (
         id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, activity INTEGER NOT NULL,
         stamp TEXT NOT NULL, at INTEGER NOT NULL, total INTEGER NOT NULL, bytes INTEGER NOT NULL, pages INTEGER NOT NULL,
+        first TEXT NOT NULL, blocks INTEGER NOT NULL, base INTEGER NOT NULL,
         revision TEXT NOT NULL, epoch TEXT, version INTEGER NOT NULL, complete INTEGER NOT NULL, retired INTEGER DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS expiry ON copies(retired,activity);
@@ -115,33 +118,42 @@ export class PeerReadingStore {
     return used < (earlier ? FILE_BYTES / 2 : FILE_BYTES - MIB)
   }
 
-  save(id: string, row: PeerReadingRow, page: PeerPage, now: number, stamp?: string): string | undefined {
+  save(id: string, row: PeerReadingRow, page: PeerPage, now: number, stamp?: string): { stamp: string; next?: Earlier } | undefined {
     const held = this.head(id)
     const { identity } = page
     if (identity?.epoch && held?.epoch === identity.epoch && identity.revision < held.version) return
     if (!identity && (!held || held.stamp !== stamp || held.complete)) return
     const body = JSON.stringify(page.entries)
     const bytes = Buffer.byteLength(body)
+    const { blocks, base } = page.next?.before ?? { blocks: 0, base: 0 }
+    const first = identity ? digest([body, blocks, base]) : undefined
+    // A restart loses the owner's token. Only the same immutable head can resume at the saved boundary.
+    if (identity?.epoch && held?.epoch === identity.epoch && held.version === identity.revision && held.first === first) {
+      this.#db.prepare("UPDATE copies SET revision=?, activity=? WHERE id=?").run(readingRevision(row), row.activity, id)
+      const next = page.next && !held.complete ? { ...page.next, before: { blocks: held.blocks, base: held.base } } : undefined
+      return { stamp: held.stamp, next }
+    }
     const previous = identity ? undefined : held
     const size = (previous?.bytes ?? 0) + bytes
     const pages = (previous?.pages ?? 0) + 1
-    if (!page.entries.length || bytes > PAGE_BYTES || size > COPY_BYTES || pages > COPY_PAGES || !this.room(!!previous)) return
+    if (bytes > PAGE_BYTES || size > COPY_BYTES || pages > COPY_PAGES || !this.room(!!previous)) return
+    const next = pages < COPY_PAGES && size < COPY_BYTES ? page.next : undefined
     const tail = previous?.total ?? 0
     const total = tail + page.entries.length
     const version = previous?.stamp ?? randomUUID()
     this.#write(() => {
-      if (identity) {
+      if (identity && first) {
         this.#db.prepare(`INSERT OR REPLACE INTO copies
-          (id,account,device,activity,stamp,at,total,bytes,pages,revision,epoch,version,complete) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .run(id, digest(row.account), digest(row.device), row.activity, version, now, total, size, pages,
-            readingRevision(row), identity.epoch ?? null, identity.revision, Number(!page.next))
+          (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .run(id, digest(row.account), digest(row.device), row.activity, version, now, total, size, pages, first, blocks, base,
+            readingRevision(row), identity.epoch ?? null, identity.revision, Number(!next))
       } else {
-        this.#db.prepare("UPDATE copies SET total=?, bytes=?, pages=?, complete=? WHERE id=?")
-          .run(total, size, pages, Number(!page.next), id)
+        this.#db.prepare("UPDATE copies SET total=?, bytes=?, pages=?, blocks=?, base=?, complete=? WHERE id=?")
+          .run(total, size, pages, blocks, base, Number(!next), id)
       }
       this.#db.prepare("INSERT INTO pages VALUES (?,?,?)").run(id, tail, body)
     })
-    return pages < COPY_PAGES && size < COPY_BYTES ? version : undefined
+    return { stamp: version, next }
   }
 
   page(id: string, key: PeerReadingKey, head: Head, before: number, limit: number): CopyPage | null {
@@ -149,9 +161,10 @@ export class PeerReadingStore {
     const offset = head.total - before
     const row = this.#db.prepare(`SELECT body,tail FROM pages JOIN copies USING (id)
       WHERE id=? AND stamp=? AND retired=0 AND tail<=? ORDER BY tail DESC LIMIT 1`).get(id, head.stamp, offset)
-    if (typeof row?.body !== "string" || typeof row.tail !== "number") return null
-    const all = Entries.parse(JSON.parse(row.body))
-    const end = all.length - (offset - row.tail)
+    if (!row) return null
+    const { body, tail } = Stored.parse(row)
+    const all = Entries.parse(JSON.parse(body))
+    const end = all.length - (offset - tail)
     if (end <= 0) return null
     const entries = all.slice(Math.max(0, end - limit), end)
     return {

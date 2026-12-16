@@ -1,9 +1,12 @@
+import type { Json } from "@mako/protocol"
 import { z } from "zod"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
+import { maskWritten } from "../base/written-mask.js"
+import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
-import { LiveHistoryChunkSchema, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
+import { type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
-import { FinLocationSchema } from "./fin-location.js"
+import { type FinLocationSchema, LegacyFinPage } from "./fin-location.js"
 
 /** The authorized owner, including the placement generation that proved a local Fin belongs to this parent. */
 export interface PeerReadingKey {
@@ -41,14 +44,17 @@ const Identity = z.lazy(() => z.object({
   epoch: z.string().max(512).optional(),
   revision: Index,
 }))
-const Roster = z.lazy(() => z.object({
-  nativeAgents: z.object({ agents: z.array(FinLocationSchema.unwrap().shape.agent).max(512), limited: z.literal(false) }),
+const Complete = z.lazy(() => z.object({
+  nativeAgents: z.object({ agents: z.array(z.unknown()).max(512), limited: z.literal(false) }),
 }))
+
+export type PeerSnapshot = LiveSnapshot | Json | undefined
 
 // No roster evidence is different from a roster that positively reports no Fins.
 // One ambiguous same-host edge makes the whole reconciliation inconclusive.
-function locations(value: unknown, row: PeerReadingRow): PeerLocation[] | undefined {
-  const owner = Roster.safeParse(value).data
+function locations(value: PeerSnapshot, row: PeerReadingRow): PeerLocation[] | undefined {
+  if (!Complete.safeParse(value).success) return
+  const owner = LegacyFinPage.safeParse(value).data
   if (!owner) return
   const threads = new Set([row.thread])
   const sessions = new Set([row.session])
@@ -71,13 +77,13 @@ function locations(value: unknown, row: PeerReadingRow): PeerLocation[] | undefi
 function readingEntry(entry: Entry): Entry {
   const { id, at } = entry
   switch (entry.type) {
-    case "user": return { type: "user", id, at, text: entry.text }
-    case "text": return { type: "text", id, at, text: entry.text, phase: entry.phase }
-    case "thinking": return { type: "thinking", id, at, text: entry.text }
-    case "plan": return { type: "plan", id, at, entries: entry.entries }
-    case "proposed-plan": return { type: "proposed-plan", id: entry.id, at, text: entry.text, status: entry.status }
-    case "event": return { type: "event", id, at, label: entry.label, tone: entry.tone }
-    case "provider-turn": return { type: "provider-turn", id, at, reason: entry.reason }
+    case "user": return { type: "user", id, at, text: maskWritten(entry.text) }
+    case "text": return { type: "text", id, at, text: maskWritten(entry.text), phase: entry.phase }
+    case "thinking": return { type: "thinking", id, at, text: maskWritten(entry.text) }
+    case "plan": return { type: "plan", id, at, entries: entry.entries.map(item => ({ ...item, content: maskWritten(item.content) })) }
+    case "proposed-plan": return { type: "proposed-plan", id: entry.id, at, text: maskWritten(entry.text), status: entry.status }
+    case "event": return { type: "event", id, at, label: maskWritten(entry.label), tone: entry.tone }
+    case "provider-turn": return { type: "provider-turn", id, at, reason: maskWritten(entry.reason) }
     case "unread": return { type: "unread", id, at, reason: entry.reason, kind: entry.kind, rawOmitted: true }
     case "tool": return { type: "tool", id: entry.id, at, name: entry.name, status: entry.status, contentOmitted: true }
     case "attachment": return { type: "event", id, at, label: "Attachment on the other device" }
@@ -94,12 +100,12 @@ export interface PeerPage {
 }
 
 /** Read one passive display page, with no speculative extra parts or read of an original. */
-export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined, read: (input: LiveHistoryRead) => Promise<unknown>): Promise<PeerPage | undefined> {
+export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined, read: (input: LiveHistoryRead) => Promise<LiveHistoryChunk>): Promise<PeerPage | undefined> {
   let request: LiveHistoryRead = earlier ?? { kind: "snapshot", wide: true }
   let text = ""
   let bytes = 0
   for (let part = 0; part < 8; part++) {
-    const frame = LiveHistoryChunkSchema.parse(await read(request))
+    const frame = await read(request)
     if (frame.offset !== text.length || (request.kind === "part" && request.record !== frame.record) ||
         !frame.data.length || frame.data.length > SNAPSHOT_CHUNK_CHARS) return
     bytes += Buffer.byteLength(frame.data)
@@ -107,7 +113,7 @@ export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined
     text += frame.data
     if (frame.next === null) {
       if (frame.total !== text.length) return
-      const value: unknown = JSON.parse(text)
+      const value: Json = JSON.parse(text)
       return peerSnapshot(row, value, earlier)
     }
     if (frame.next !== text.length || (frame.total !== undefined && frame.total <= text.length)) return
@@ -115,7 +121,7 @@ export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined
   }
 }
 
-export function peerSnapshot(row: PeerReadingRow, value: unknown, earlier?: Earlier): PeerPage | undefined {
+export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?: Earlier): PeerPage | undefined {
   const { history, base, blocks } = Page.parse(value)
   const { token, before, blockStart, blockEnd } = history
   const start = base?.start ?? 0
