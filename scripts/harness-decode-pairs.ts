@@ -1513,7 +1513,7 @@ interface AgentWork {
 async function acpSession(
   input: {
     command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; mode?: string; source: ProviderAcpSource
-    stopOn?: (params: unknown) => boolean
+    stopOn?: (params: JsonObject) => boolean
     rewind?: (call: AcpCall, sessionId: string, target: number) => Promise<void>
     /** Client capabilities beyond Mako's, which a scenario needs and Mako doesn't advertise. */
     meta?: JsonObject
@@ -1664,7 +1664,8 @@ async function acpSession(
       if (!message.method) return
       if (message.method === "session/update" && opened && AcpNotified.safeParse(message.params).data?.sessionId !== opened) return
       // Recorded after what the client drew for it (a turn it opens, a marker), as `acp.ts` records it.
-      if (message.id === undefined) observeOwn(message.method, params(message))
+      const payload = params(message)
+      if (message.id === undefined) observeOwn(message.method, payload)
       if (message.method === "session/update" && agents && !loading) {
         const parsed = updates?.safeParse(message.params)
         if (parsed?.success) {
@@ -1680,8 +1681,8 @@ async function acpSession(
         agentWork.opening = undefined
         agentWork.running = true
       }
-      messages.push(message.id === undefined ? { method: message.method, params: params(message) } : { request: message.method, params: params(message) })
-      if (stopTurn && message.method === "session/update" && (stopOn ? stopOn(message.params) : AcpToolStarted.safeParse(message.params).success)) {
+      messages.push(message.id === undefined ? { method: message.method, params: payload } : { request: message.method, params: payload })
+      if (stopTurn && message.method === "session/update" && (stopOn ? stopOn(payload) : AcpToolStarted.safeParse(payload).success)) {
         const stopping = stopTurn
         stopTurn = undefined
         if (stopOn) stopping()
@@ -2235,16 +2236,16 @@ function sessionRows(from: string, to: string, session: string): void {
 
 /* ------------------------------------------------------------------- run */
 
-const { values, positionals: named } = parseArgs({
+const { values: { write, sealed, ...values }, positionals: named } = parseArgs({
   allowPositionals: true,
   options: {
     write: { type: "boolean" }, sealed: { type: "boolean" }, native: { type: "string" }, "expect-version": { type: "string" },
     capture: { type: "string" }, store: { type: "string" }, project: { type: "string" }, home: { type: "string" }, version: { type: "string" },
   },
 })
-const { write, sealed, capture, "expect-version": expected } = values
+const { capture, "expect-version": expected } = values
 for (const [option, value] of Object.entries(values))
-  if (typeof value === "string" && !value.trim()) throw new Error(`--${option} needs a value`)
+  if (!value.trim()) throw new Error(`--${option} needs a value`)
 if (capture) {
   if (expected) throw new Error("A saved capture cannot verify fresh session flows")
   await keepCapture(capture)
