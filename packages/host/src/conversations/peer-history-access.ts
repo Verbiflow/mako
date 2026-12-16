@@ -3,6 +3,7 @@ import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import type { LiveSummary } from "../contracts/live-conversations.js"
 import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
 import type { SessionPublication, ThreadStore } from "../threads/index.js"
+import type { finLocation } from "./fin-location.js"
 import { nativeConversation } from "./session-report.js"
 
 export interface PeerHistoryAccess {
@@ -15,7 +16,7 @@ export interface PeerHistoryAccess {
 
 /** The compact list may omit an opted-out child alongside eligible overflow Fins. Check the
  * journal itself on its owner, even for details and subsequent parts of an already open view. */
-function grant(id: string, access: PeerHistoryAccess | undefined): string {
+function grant(id: string, access: PeerHistoryAccess | undefined) {
   if (access) {
     const { store, published, enrollment, hidden } = access
     const placed = store.journalPlacement(id)
@@ -27,16 +28,33 @@ function grant(id: string, access: PeerHistoryAccess | undefined): string {
       const execution = store.execution(placed.session)
       if ((!execution || execution.state === "here") &&
           (!nativeId || published.natives.get(harness + "\n" + nativeId) === placed.session))
-        return JSON.stringify([enrollment, placed.thread, placed.session, execution?.generation, harness, nativeId])
+        return { enrollment, thread: placed.thread, session: placed.session, generation: execution?.generation, harness, nativeId }
     }
   }
-  throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+}
+
+/** A stale roster cannot authorize a child whose journal was withdrawn or moved. */
+export function peerLocation(
+  access: (() => PeerHistoryAccess | undefined) | undefined, id: string, location: ReturnType<typeof finLocation>
+) {
+  if (!location || !access || !hostClient().startsWith("gateway:desktop:")) return location
+  const current = access()
+  const parent = grant(id, current)
+  const child = location.agent.child
+  if (!parent || parent.thread !== location.parent.thread || parent.session !== location.parent.session || !child?.conversation) return null
+  const target = grant(child.conversation, current)
+  if (!target || target.thread !== child.thread || target.session !== child.session || target.harness !== location.agent.provider ||
+      child.nativeId && target.nativeId !== child.nativeId) return null
+  return location
 }
 
 export async function readPeerHistory<T>(access: (() => PeerHistoryAccess | undefined) | undefined, id: string, read: () => Promise<T>): Promise<T> {
   if (!access || !hostClient().startsWith("gateway:desktop:")) return read()
   const before = grant(id, access())
+  if (!before) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
   const answer = await read()
-  if (before !== grant(id, access())) throw new AdmissionRefusedError("This conversation moved. Open it again from its Thread.")
+  const after = grant(id, access())
+  if (!after) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+  if (JSON.stringify(before) !== JSON.stringify(after)) throw new AdmissionRefusedError("This conversation moved. Open it again from its Thread.")
   return answer
 }

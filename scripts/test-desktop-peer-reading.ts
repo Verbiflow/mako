@@ -18,7 +18,7 @@ import { LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/li
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
-import { readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
+import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { ownedSessions, withThreadNames } from "@mako/host/conversations/session-report"
@@ -164,7 +164,27 @@ async function pair(t: TestContext, count = 1, options: {
       const id = String(args[0])
       calls.push(channel)
       ids.push(id)
-      if (channel === "mako:live-fin") return encodeRuntimeValue(finLocation(row, agents, String(args[1])))
+      if (channel === "mako:live-fin") {
+        const location = finLocation(row, agents, String(args[1]))
+        const child = location?.agent.child
+        if (!child?.session || !child.conversation) return encodeRuntimeValue(null)
+        const summary = page({ ...row, thread: child.thread, session: child.session, conversation: child.conversation, harness: "claude" })
+        summary.session.nativeId = child.nativeId
+        const access = (): PeerHistoryAccess | undefined => state.enrolled ? {
+          enrollment: mac, hidden, summary: target => target === id ? page(row) : summary,
+          store: {
+            journalPlacement: target => target === id ? { thread, session: sessions.get(parent)! }
+              : { thread: ThreadIdSchema.parse(child.thread), session: SessionIdSchema.parse(child.session) },
+            execution: () => undefined,
+          },
+          published: {
+            conversations: new Set([id, summary.session.id]), threads: new Set([thread, child.thread]),
+            sessions: new Set([row.session, summary.sessionId!]),
+            natives: new Map([["claude\n" + child.nativeId, summary.sessionId!]]), review: false,
+          },
+        } : undefined
+        return encodeRuntimeValue(peerLocation(access, id, location))
+      }
       assert.equal((await home.route(channel, args)).handled, false, "the owner reads its own journal")
       const listed = state.rows.find(item => item.conversation === id)
       const agent = agents.find((agent) => agent.child.conversation === id)

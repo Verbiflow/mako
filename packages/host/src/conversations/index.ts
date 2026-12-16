@@ -51,7 +51,7 @@ import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type Works
 import { priceEstimate } from "../usage/index.js"
 import type { OwnPrices } from "../contracts/own-prices.js"
 import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
-import { readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
+import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
@@ -1357,7 +1357,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:remote-fin", noRemoteFin)
   methods.handle("mako:live-fin", (parent: string, thread: string) => {
     const placement = threads.store?.journalPlacement(parent)
-    return placement && conversations.agents ? finLocation(placement, conversations.agents.roster(parent), thread) : null
+    const location = placement && conversations.agents ? finLocation(placement, conversations.agents.roster(parent), thread) : null
+    return peerLocation(deps.peerHistory, parent, location)
   })
   methods.handle("mako:live-snapshot", (id: string) => readPeerHistory(deps.peerHistory, id, () => live.refreshedSnapshot(id)))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))

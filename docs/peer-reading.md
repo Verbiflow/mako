@@ -82,8 +82,9 @@ account’s device list and current Session placements. A sleeping owner can sta
 device, a signed-out profile or a compact Fin name on its own cannot authorize a page. Before and
 after a desktop history read, the owner checks that the journal still belongs to the current
 account, stays published at the same placement and remains visible. This includes parts and
-details of an open view. A device removed from the account loses its copies, and changing
-compute entitlement leaves device access alone.
+details of an open view. An explicit Fin lookup checks both journal placements and their
+publication before returning the Session identity. A device removed from the account loses
+its copies, and changing compute entitlement leaves device access alone.
 
 An offline copy keeps the parent, Session order and current compact Fin listing so Overview
 can show it without a project checkout. Only the live owner can supply actions. Without a
