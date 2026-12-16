@@ -654,7 +654,12 @@ for (const source of ["passive", "another window"]) test(`a refusal from ${sourc
   const sibling = d.sibling.conversation
   const waiting = { id: randomUUID(), session, conversation: id, from: randomUUID(), at: d.row.listedAt, text: "Queued" }
   d.state.waiting.push(waiting)
+  d.row.project = { folder: "/home/example/store" }
   await d.restart()
+  const listed = d.router.summaries().find(item => item.session.id === id)?.rail?.source
+  assert.ok(listed)
+  const project = () => d.router.projectDevice({ source: listed, folder: "/home/example/store" })
+  assert.equal(await project(), d.windows)
   d.state.unreachable = true
   const read = (key: string, client: string) => withHostClient(client, () =>
     readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(key, part)))
@@ -684,6 +689,7 @@ for (const source of ["passive", "another window"]) test(`a refusal from ${sourc
   assert.equal(held?.base, undefined, "window A must release the visible page")
   assert.equal(held?.projection, undefined)
   assert.equal(held?.kind === "live" && held.readRefusal, "sharing")
+  await assert.rejects(project(), /no longer shared/)
   assert.ok(acpStore.get().conversations[sibling]?.base)
   assert.equal(d.operations.length, calls)
   assert.deepEqual(d.state.waiting, [waiting])
@@ -692,6 +698,7 @@ for (const source of ["passive", "another window"]) test(`a refusal from ${sourc
   d.hidden.clear()
   await read(id, "reader-b")
   await t.waitFor(() => assert.equal(notices().length, 2))
+  assert.equal(await project(), d.windows)
   assert.equal(notices()[1]?.readRefusal, null, "a verified head restores access at the same revision")
   await d.filled()
   assert.deepEqual(d.state.waiting, [waiting])

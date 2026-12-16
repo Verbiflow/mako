@@ -27,7 +27,9 @@ function owner(row: AcpConversation, account?: Account): ProjectDevice | undefin
   if (!row.elsewhere || !source || !project || account?.status !== "signed-in" ||
       source.account !== account.account.id || source.device === account.device.id ||
       source.conversation !== row.key || source.thread !== row.threadId || source.session !== row.sessionId) return
-  return { source, folder: project.folder, name: row.elsewhere, offline: !!row.quietSince || account.connection !== "connected" }
+  // A refusal clears the quiet clock. A saved page can outlast it too, until its owner answers.
+  const offline = row.quietSince !== undefined || !!row.copy || (row.kind === "live" && !!row.readRefusal) || account.connection !== "connected"
+  return { source, folder: project.folder, name: row.elsewhere, offline }
 }
 
 export function availableProject(choice: ProjectDevice, state: AcpState, account?: Account): boolean {

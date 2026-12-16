@@ -352,6 +352,16 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(await startNewThread("fixture", chat, "start", []), true)
   assert.equal(launches[0]?.[1], foreign)
   assert.deepEqual(launches[0]?.[10], { device: source.device, listedProject: source })
+  // A refusal clears the quiet clock. A saved page can also be waiting for its first live answer.
+  for (const condition of [{ readRefusal: "sharing" }, { copy: { at: 1, recovering: true } }]) {
+    // SAFETY: the draft start reads the listed owner and its availability, without any transcript.
+    const held = { ...first, kind: "live", session: { status: "ready" }, ...condition } as never
+    acpStore.set({ conversations: { remote: held } })
+    assert.equal(await startNewThread("fixture", chat, "keep this draft", []), false)
+    assert.equal(launches.length, 1)
+  }
+  acpStore.set({ conversations: { remote: first } })
+  assert.equal(availableProject(selected, acpStore.get(), signedIn.state), true)
   acpStore.set({ conversations: { remote: { ...first, quietSince: 1 } } })
   assert.equal(await startNewThread("fixture", chat, "offline", []), false)
   acpStore.set({ conversations: { remote: { ...first, rail: { ...first.rail, source: { ...source, generation: 2 } } } } })

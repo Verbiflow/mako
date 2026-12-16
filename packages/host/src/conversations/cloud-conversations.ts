@@ -1739,6 +1739,7 @@ export class CloudConversations {
         row.project?.folder !== folder || row.state === "moving" || row.move || this.#list.quietSince(device) ||
         !this.#entries.get(row.conversation)?.summary?.rail?.source || (this.#reading && !this.#reading.member(device)))
       throw new Error("The project or its device changed. Reopen the project and choose where to start.")
+    this.#reading?.checkRefusal(source.conversation)
     return this.#device
   }
 
