@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
+import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { finsAsChildren } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
@@ -22,7 +23,7 @@ import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { ownedSessions, withThreadNames } from "@mako/host/conversations/session-report"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
-import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { SessionIdSchema, ThreadIdSchema, type SessionId } from "@mako/host/contracts/thread-identity"
 import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
@@ -33,7 +34,7 @@ import { applyLiveSnapshot, listLive, unlistLive } from "../src/state/live-recov
 
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
-async function pair(t: TestContext, count = 1, mixed = false) {
+async function pair(t: TestContext, count = 1, options: { mixed?: boolean; old?: boolean; busy?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
   const mac = randomUUID()
   const windows = randomUUID()
@@ -49,7 +50,7 @@ async function pair(t: TestContext, count = 1, mixed = false) {
   const parent = randomUUID()
   const older = randomUUID()
   const thread = ThreadIdSchema.parse(randomUUID())
-  const sessions = new Map([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
+  const sessions = new Map<string, SessionId>([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
   const last = Date.parse(at)
   const created = last - 2 * SYNC_WINDOW_MS
   const publish = (clock: number, working = false) => withThreadNames(ownedSessions({
@@ -61,17 +62,17 @@ async function pair(t: TestContext, count = 1, mixed = false) {
     roster: id => id === parent ? agents : undefined,
     native: () => [], work: () => [], activity: () => undefined, waitingOn: () => undefined, hidden: () => new Set(),
     placement: id => ({ thread, session: sessions.get(id)! }), titles: () => new Map(), executions: () => new Map(),
-    lastMoved: id => id === parent ? last : created, sessionOrder: p => p.session === sessions.get(parent) ? 1 : 0, now: () => clock,
+    lastMoved: id => id === parent && !options.old ? last : created, sessionOrder: p => p.session === sessions.get(parent) ? 1 : 0, now: () => clock,
   }), harness => harness).map((report): ListedSession => ({
     ...report, listedAt: at, runsOn: { kind: "device", deviceId: mac },
   }))
-  const rows = publish(now)
+  const rows = publish(now, options.busy)
   const row = rows.find(item => item.conversation === parent)!
   const sibling = rows.find(item => item.conversation === older)!
   assert.ok(row && sibling)
   const state = {
-    seq: 1, rows: [row, sibling], quiet: false, enrolled: true, allowed: true, text: "first",
-    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed, cold: false, coldReads: 0,
+    seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false, enrolled: true, allowed: true, text: "first",
+    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
   const calls: string[] = []
@@ -105,7 +106,7 @@ async function pair(t: TestContext, count = 1, mixed = false) {
     }),
     devices: async () => ({ devices: state.allowed ? [{ id: mac, name: "Studio", kind: "desktop" }] : [], current: local }),
     sessionListings: async () => {
-      const snapshot = { sessions: state.rows, seq: state.seq, quiet: state.quiet ? [{ deviceId: mac, since: at }] : [] }
+      const snapshot = { sessions: state.rows, waiting: state.waiting, seq: state.seq, quiet: state.quiet ? [{ deviceId: mac, since: at }] : [] }
       await state.beforeList()
       return snapshot
     },
@@ -137,7 +138,7 @@ async function pair(t: TestContext, count = 1, mixed = false) {
       const agent = agents.find((agent) => agent.child.conversation === id)
       const value = id === row.conversation ? { ...page(row), nativeAgents: { agents: [...agents], limited: false } }
         : listed ? page(listed)
-        : agent && { ...page({ ...row, ...agent.child, harness: "claude" }), parent: { thread: row.thread, session: row.session } }
+        : agent && { ...page({ ...row, thread: agent.child.thread, session: agent.child.session, conversation: id, harness: "claude" }), parent: { thread: row.thread, session: row.session } }
       if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
       if (channel === "mako:live-read") {
         if (state.mixed) return encodeRuntimeValue({ old: true })
@@ -418,7 +419,7 @@ test("a shared foreground reply cannot restore a withdrawn and reinstated route"
 })
 
 test("a mixed owner with no paged answer never produces an empty complete offline conversation", async t => {
-  const d = await pair(t, 2, true)
+  const d = await pair(t, 2, { mixed: true })
   await t.waitFor(() => assert.equal(d.calls.length, 2))
   await d.offline()
   assert.deepEqual(d.saved(), [])
@@ -584,4 +585,40 @@ test("a hidden owner journal cannot finish a foreground read or serve the next p
   assert.ok(d.saved().every(body => !body.includes("private")))
   d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
   assert.ok(d.saved().every(body => !body.includes(id)))
+})
+
+test("a quiet week expires unread pages without consuming queued work or losing the listing on restart", async t => {
+  const d = await pair(t, 1)
+  await d.filled()
+  await d.offline()
+  const { session, conversation } = d.row
+  const message = { id: randomUUID(), session, conversation, from: randomUUID(), at: d.row.listedAt, text: "keep waiting" }
+  d.state.waiting.push(message)
+  d.change({ type: "messages-waiting", session, messages: [message] })
+  const calls = d.calls.length
+  t.mock.timers.enable({ apis: ["Date"], now: d.now + SYNC_WINDOW_MS + 60_000 })
+  await assert.rejects(d.bridge.liveRead(conversation, { kind: "snapshot" }), /no copy/)
+  assert.equal(d.router.listedWaiting(session), 1)
+  assert.ok(d.router.has(conversation))
+  assert.ok(d.router.has(d.sibling.conversation))
+  await d.offline()
+  await t.waitFor(() => assert.deepEqual(d.saved(), []))
+  assert.equal(d.router.listedWaiting(session), 1)
+  assert.ok(d.router.has(conversation))
+  await assert.rejects(d.bridge.liveRead(conversation, { kind: "snapshot" }), /no copy/)
+  await assert.rejects(d.bridge.remoteFin(conversation, d.agents[0]!.child.thread), /is off/)
+  assert.equal(d.calls.length, calls)
+})
+
+test("a recently active Fin can be discovered through an old parent without dating its transcript anew", async t => {
+  const d = await pair(t, 1, { old: true })
+  assert.ok(Date.parse(d.row.activityAt) < d.now - SYNC_WINDOW_MS)
+  const child = d.agents[0]!.child
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(child.conversation))))
+  assert.equal(d.saved().length, 1)
+  assert.deepEqual(d.ids, [d.row.conversation, child.conversation])
+  await d.offline()
+  assert.equal((await d.bridge.remoteFin(d.row.conversation, child.thread))?.sessionId, child.session)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+  await assert.rejects(d.bridge.liveSnapshot(d.row.conversation), /no copy/)
 })
