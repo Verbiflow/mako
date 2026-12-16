@@ -432,10 +432,14 @@ export function heldFolderRanks(held: FolderRanks, ranks: FolderRanks): FolderRa
   return next ?? held
 }
 
+/** A listing without a project can hold the newest Thread, even alongside local scratch work. */
+export function localScratchOnly(folder: ThreadFolder): boolean {
+  return folder.cwd === null && !folder.remote && !folder.rows.some((row) => "key" in row && row.elsewhere)
+}
+
 function compareFolders(a: ThreadFolder, b: ThreadFolder, sortBy: RailSortBy): number {
-  // Local scratch sessions stay at the foot. A listing without a project can hold the newest Thread.
-  if (a.cwd === null && !a.remote) return 1
-  if (b.cwd === null && !b.remote) return -1
+  if (localScratchOnly(a)) return 1
+  if (localScratchOnly(b)) return -1
   if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
   if (a.pinned && b.pinned) return a.pinRank - b.pinRank
   if (sortBy === "name") return a.name.localeCompare(b.name)
@@ -519,7 +523,6 @@ export function groupThreadFolders({
   for (const presence of live) {
     const key = threadFolderKey(presence, folderMap)
     if (!byCwd.has(key)) byCwd.set(key, [])
-    if (held.has(presence.key)) continue
     const present = liveByCwd.get(key)
     if (present) present.push(presence)
     else liveByCwd.set(key, [presence])
@@ -547,10 +550,12 @@ export function groupThreadFolders({
   const pinned = new Set(normalizedPinnedFolders)
   const result: ThreadFolder[] = [...byCwd.entries()].map(([key, entries]) => {
     const allEntries = allByCwd.get(key) ?? entries
-    const present = liveByCwd.get(key) ?? []
-    const remote = !allEntries.length && present.length && present.every((row) => row.elsewhere)
-      ? present.every((row) => row.elsewhere === present[0]!.elsewhere) ? present[0]!.elsewhere : "Other devices"
+    const listed = liveByCwd.get(key) ?? []
+    // Pinning the last row leaves its heading behind. Its folder still belongs to the same device.
+    const remote = !allEntries.length && listed.length && listed.every((row) => row.elsewhere)
+      ? listed.every((row) => row.elsewhere === listed[0]!.elsewhere) ? listed[0]!.elsewhere : "Other devices"
       : undefined
+    const present = held.size ? listed.filter((row) => !held.has(row.key)) : listed
     const rows = [...entries, ...present].map((row) => ({
       row,
       time: rowTime(row),

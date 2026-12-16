@@ -36,6 +36,7 @@ import {
   groupThreadFolders,
   heldFolderRanks,
   listedThreadFolders,
+  localScratchOnly,
   orderThreadFolders,
   showsInRecent,
   stableThreadRanks,
@@ -673,7 +674,7 @@ export function AgentThreads() {
     const rowless = new Set(rowlessKeys.split("\n"))
     const placed = placedByHand(handOrder)
     const split = listedThreadFolders(
-      folders.filter((folder) => (folder.cwd !== null || folder.remote) && !staysHidden(folder, hiddenProjects)),
+      folders.filter((folder) => !localScratchOnly(folder) && !staysHidden(folder, hiddenProjects)),
       unfiltered ? { now, rowless: (folder) => rowless.has(folder.key), kept: (key) => key === revealed || placed.has(key) } : undefined
     )
     return sortBy === "recent" && handOrder.length ? { listed: orderByHand(split.listed, handOrder), resting: split.resting } : split
@@ -691,7 +692,7 @@ export function AgentThreads() {
     : quietPinned.slice(0, PINNED_ROWS)
   const hiddenPinned = quietPinned.length - shownPinned.length
   const hiddenList = folders.filter((folder) => staysHidden(folder, hiddenProjects))
-  const sessions = folders.find((folder) => folder.cwd === null && !folder.remote)
+  const sessions = folders.find(localScratchOnly)
   const priorityFolders = listed.filter(
     (folder) => folder.current || folder.pinned
   ).length
@@ -1391,7 +1392,7 @@ const FolderSection = memo(function FolderSection({
     if (press.toggle) toggleFolder(folder)
   }
   const cwd = folder.cwd
-  const onNew = cwd === null || folder.remote ? undefined : () => void actions.newConversationIn(cwd)
+  const onNew = cwd === null ? undefined : () => void actions.newConversationIn(cwd)
   const onPin = cwd === null ? undefined : () => togglePinnedProject(cwd)
   const head = useCheckoutHead(folder.remote ? undefined : folder.cwd ?? undefined)
   const contentId = `folder-${folder.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`

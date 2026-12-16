@@ -552,7 +552,7 @@ the Inbox's in the attention hue; Pull requests and Automations say theirs in th
 last run failed since Automations was opened counts in the Inbox (`failedAutomationRuns`), as a proposal does
 through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at first) is in the rail header's
 `⋯` and a right-click on the top rows. The header names the view in use ("Apexes & Threads", "By project", …), and its
-Filter, `+` and `⋯` show under the pointer.
+Search, Filter, `+` and `⋯` show under the pointer.
 
 The chosen view, density, sort, folder scope, harness filter and Customize sidebar choices follow the account
 independently. “This folder only” uses each window’s current folder. Focus, search, scroll and panel sizes stay local.
@@ -568,7 +568,8 @@ For a Thread running on another computer, the owner lists its project separately
 The rail uses that project for grouping, search and the focused folder, including when the Thread opens from an
 offline copy. The working directory still names the actual checkout. An older listing without a project falls back
 to that directory. When neither is known, the Thread stays in Other sessions. A group listed only by other
-computers names its device or says “Other devices”. It ranks with the projects even without a folder.
+computers names its device or says “Other devices”. Other sessions ranks with the projects when it
+includes a listed Thread, even if the same group holds local scratch work. Local scratch alone stays last.
 The desk skips local checkout and avatar lookups for those folders. A matching path or harness ID on another
 computer cannot hide a different Session. Shared Sessions still fold by Session ID.
 
@@ -607,8 +608,8 @@ home directory, a number distinguishes the rows instead. The hint is only for di
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
 `https://github.com/<owner>.png` once and keeps it under `<dataRoot>/avatars`), else a monogram on one of eight hues
-hashed from the folder (`.rail-hue-*`). Folded, a project shows only a 6 px attention dot. Projects order as worked
-in (`rail-ranks`), and a project the person dragged (`project-drag.ts`, or Move up/down in its menu) holds the place
+hashed from the folder (`.rail-hue-*`). Folded, a project shows only a 6 px attention dot. The latest message or steer in any Session ranks
+the folder, with each Session’s start as its fallback (`rail-ranks`). A project the person dragged (`project-drag.ts`, or Move up/down in its menu) holds the place
 it was dropped at while the rest go on moving around it. `rail.projectSlots` lists those places from the top,
 with `:` for each open place. A drag preserves the slots of projects the window doesn’t show. An old
 `rail.projectOrder` stays readable until a portable drag. The desk never writes a path back to it.

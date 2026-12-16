@@ -409,6 +409,11 @@ test("a quiet device never sets the ages of its listed Threads, even with a larg
       const times = railRowTimes(state, [], live, {}, new Set())
       const [folder] = groupThreadFolders({ refs: [], live, times, pinnedThreads: [], pinnedFolders: [], sortBy: "recent" })
       assert.equal(folder!.cwd, null)
+      const pinned = groupThreadFolders({
+        refs: [], live: [{ ...live[0]!, cwd: "/Users/someone/orchard" }], times,
+        pinnedThreads: [live[0]!.key], pinnedFolders: [], sortBy: "recent",
+      })
+      assert.equal(pinned[0]?.remote, "Studio", "pinning the only row does not make its folder local")
       assert.deepEqual(folder!.rows.map((row) => {
         assert.ok("key" in row)
         const clock = times.get(row.key)!
