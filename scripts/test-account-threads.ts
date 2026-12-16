@@ -1,3 +1,4 @@
+import { journalActivity } from "@mako/host/conversations/last-moved"
 import type { ThreadRef } from "@mako/sessions"
 import type { CloudAccountState } from "@mako/host/contracts/cloud-account"
 import type { SessionReview } from "@mako/host/contracts/sync-status"
@@ -2240,5 +2241,26 @@ test("review confirms exactly the selected local launches for one enrollment, on
   } finally {
     store.close()
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("the last work in a legacy journal survives a later checkpoint or import", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    db.exec("CREATE TABLE log (seq INTEGER PRIMARY KEY, at INTEGER, origin TEXT, kind TEXT)")
+    const append = db.prepare("INSERT INTO log (at,origin,kind) VALUES (?,?,?)")
+    const old = NOW - SYNC_WINDOW_MS - 1
+    append.run(old, "host", "request.completed")
+    append.run(NOW, "host", "binding.changed")
+    assert.deepEqual(journalActivity(db), { at: old, ready: false })
+    append.run(NOW, "journal", "request.completed")
+    assert.equal(journalActivity(db).at, old)
+    db.exec("CREATE TABLE activity (id INTEGER PRIMARY KEY, at INTEGER, through INTEGER)")
+    db.prepare("INSERT INTO activity VALUES (1,?,3)").run(old)
+    append.run(NOW, "host", "action.sent")
+    append.run(NOW + 1, "host", "control.changed")
+    assert.equal(journalActivity(db).at, NOW)
+  } finally {
+    db.close()
   }
 })

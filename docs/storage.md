@@ -127,6 +127,13 @@ A journal or native edit checks all eligible Sessions in that Thread together,
 even when the Thread has already aged off the list. A Session at work stays
 listed regardless of age. Paired devices share this list without a cloud plan.
 
+For a Mako conversation, the owner uses the latest of creation, the person's
+last message or steer, and work recorded in its journal. Live output can move
+that time without moving the person's last message. A checkpoint, file stamp,
+history import, restore or revision change alone leaves the time alone. For
+older journals the owner looks back from the log tail for a host work event.
+Output without a recorded time cannot be dated retrospectively.
+
 The cloud plan also keeps reading copies for the sync window. A listed local Fin
 that is at work or started within the window qualifies even if its parent
 is older or lacks a readable path. Only that Fin's eligible Sessions go with
