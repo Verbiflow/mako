@@ -27,21 +27,17 @@ import {
   type LocalBuildState,
   type MissingDependencies,
   type RevisionChanges,
-  type UncommittedChanges,
   type UnsurePerformance,
   type UpdateBuildFrom,
   type UpdateSource,
 } from "../contracts/app-lifecycle.js"
 import { describeRow, parseVerdicts } from "../contracts/performance-verdict.js"
-import { busyReasons, describeMachine, readMachine, type MachineReading } from "../base/machine-load.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { environmentForExecutable, resolveExecutable } from "../base/executable.js"
 import { unregisterBundle as unregisterPreparedBundle } from "./local-update-installer.js"
 import { changesSince, readUncommitted, readUpdateSource, type Writers } from "./local-update-source.js"
-import { checkScripts, performanceEnvironment, UPDATE_CHECKS, updateEnvironment, updaterInherited, writeChanged } from "./local-update-checks.js"
+import { performanceEnvironment, UPDATE_CHECKS, updateEnvironment, updaterInherited } from "./local-update-checks.js"
 import { describeFailure, failureMessage, StepError, type FailureContext } from "./local-update-failures.js"
-import { githubApi } from "../git/index.js"
-import { githubRepository, readCi, type CiReading } from "./local-update-ci.js"
 import { checkoutUpstream, seedDependencies, UPSTREAM_COPY } from "./upstream-copy.js"
 import { runProcessGroup } from "./process-group.js"
 import { DependencyInstallError, installDependencies, missingDependencies, uninstalledPackages } from "./local-update-dependencies.js"
@@ -68,7 +64,6 @@ const sourcePackage = z.lazy(() => z.object({
   name: z.literal("mako"),
   scripts: z.object({
     "package:mac:local": z.string(),
-    "test:performance": z.string(),
     build: z.string(),
   }),
 }))
@@ -183,7 +178,7 @@ const buildChanges = z.lazy(() => z.object({ build: z.string(), changes: revisio
  * A ready build, kept across a host restart. A host used to hold it only in memory and delete every build folder as it
  * started, so a restart before the install dropped a built update with no word, and an automatic one was built again
  * an hour later (2026-12-10). The next host takes it back as it was (`LocalUpdates.load`), unless it's the build now
- * running. One the Mac was too busy to measure isn't kept: measuring it again needs the build's own checks.
+ * running.
  */
 const READY = "ready.json"
 const BUILD_PHASES = ["copying", "installing", "compiling", "checking", "packaging", "verifying"] as const satisfies readonly BuildPhase[]
@@ -203,7 +198,7 @@ const FETCH_EVERY_MS = 60_000
 
 export interface LocalUpdateOptions {
   /**
-   * Pass `MAKO_BUILD_SOURCE` to the build's checks. Updaters released before
+   * Pass `MAKO_BUILD_SOURCE` to the build. Updaters released before
    * it was added never passed it; `test:settings-build --as-installed-updater`
    * turns it off to rehearse them.
    */
@@ -211,16 +206,10 @@ export interface LocalUpdateOptions {
   statfs?: DiskReader
   /** How long npm install in the checkout may run; `DEPENDENCY_INSTALL_TIMEOUT_MS` unless a test shortens it. */
   installTimeoutMs?: number
-  /** Packages the checked build into `output` and verifies what it made; the real packager and codesign unless a test stands in. */
+  /** Packages the compiled build into `output` and verifies what it made; the real packager and codesign unless a test stands in. */
   candidate?: CandidateMaker
-  /** Reads the Mac while an update waits for it to quiet down; `readMachine` unless a test simulates one. */
-  machine?: () => Promise<MachineReading>
-  /** How often a waiting update reads the Mac; `QUIET_EVERY_MS` unless a test shortens it. */
-  quietEveryMs?: number
   /** Who changed each uncommitted file, from the change journal; nobody is named without it. */
   writers?: Writers
-  /** What CI says of a commit; GitHub unless a test or a rehearsal stands in. */
-  ciPassed?: (commit: string) => Promise<CiReading>
 }
 
 export interface CandidateMaker {
@@ -231,8 +220,7 @@ export interface CandidateMaker {
 /**
  * The private build copy. Spotlight leaves a folder named `.noindex` alone:
  * a build rewrites the copy's 50,000 dependency files whenever the lockfile
- * moves, and indexing them kept `mds_stores` at a full core through the
- * performance check that followed.
+ * moves, and indexing them kept `mds_stores` at a full core during the build.
  */
 const CHECKOUT = "checkout.noindex"
 /** Where builds before `CHECKOUT` kept the copy; moved once, so the next build stays incremental. */
@@ -246,9 +234,6 @@ const BUILD_STEP_MS = 20 * 60_000
  * comparisons waits up to 3 minutes for quiet and measures for 5 more.
  */
 const PERFORMANCE_CHECK_MS = 40 * 60_000
-/** How often an update the Mac was too busy to measure reads it again, and how many quiet readings in a row measure again. */
-export const QUIET_EVERY_MS = 60_000
-export const QUIET_READINGS = 3
 
 export class LocalUpdates {
   private source: string | null = null
@@ -258,18 +243,12 @@ export class LocalUpdates {
   private job: Promise<void> | null = null
   private stamp: string | null = null
   private lastReady: LocalBuildState | null = null
-  /** How the last build ran its checks, for measuring its performance again. */
-  private checks: { npm: string; env: NodeJS.ProcessEnv; folder: string; script: string } | null = null
   /** The copy the ready build was made from, where its harness builds are named; kept with it across a restart. */
   private readyFolder: string | null = null
   /** How long each step of the build under way has taken so far. */
   private steps: Partial<Record<BuildPhase, number>> = {}
   /** What the build under way is making, for saying whose code a failure is. */
   private failureContext: FailureContext = { from: undefined, revision: undefined, upstream: undefined, uncommitted: 0, otherSource: null }
-  /** The next reading of the Mac, while an update waits for it to quiet down. */
-  private quietTimer: NodeJS.Timeout | null = null
-  /** An install or restart is pending; the update stays as it is until it's done or cancelled. */
-  private held = false
   /** The source against its upstream, as last read, and the reading under way. */
   private reading: UpdateSource | null = null
   private pendingRead: Promise<UpdateSource> | null = null
@@ -374,7 +353,7 @@ export class LocalUpdates {
 
   /** Keeps the ready build for the next host. */
   private async keepReady(): Promise<void> {
-    if (this.state.kind !== "ready" || this.state.performance || !this.preparedRoot || !this.stamp || !this.readyFolder) return
+    if (this.state.kind !== "ready" || !this.preparedRoot || !this.stamp || !this.readyFolder) return
     const { build, changes, from, took, automatic } = this.state
     const kept: z.infer<typeof KeptReadySchema> = { root: this.preparedRoot, stamp: this.stamp, folder: this.readyFolder, build, changes, ...from && { from }, ...took && { took }, ...automatic && { automatic } }
     const part = join(this.root, `${READY}.${process.pid}.part`)
@@ -534,7 +513,6 @@ export class LocalUpdates {
       mode: 0o600,
     })
     this.source = source
-    this.stopWaiting()
     this.candidate = null
     this.stamp = null
     this.lastReady = null
@@ -556,7 +534,6 @@ export class LocalUpdates {
     if (!this.source)
       throw new Error("Choose a trusted Mako source checkout first.")
     const source = this.source
-    this.stopWaiting()
     const startedAt = new Date().toISOString()
     this.state = { kind: "building", phase: "copying", startedAt, phaseAt: startedAt, ...from && { from }, ...automatic && { automatic: true as const } }
     this.candidate = null
@@ -594,69 +571,6 @@ export class LocalUpdates {
         "The prepared update changed. Build it again before installing."
       )
     return { app: this.candidate, identity: this.identity }
-  }
-
-  /**
-   * Measure a built update's performance again, after a Mac too busy to
-   * measure it: nothing is rebuilt, and on a pass it's ready as any other.
-   * Mako starts this itself once the Mac is quiet; Retry starts it at once.
-   */
-  measureAgain(): void {
-    if (this.job) return
-    const waiting = this.state.kind === "ready" && this.state.performance ? this.state : null
-    if (!waiting || !this.checks || !this.preparedRoot) throw new Error("No update is waiting to have its performance measured again.")
-    this.stopWaiting()
-    const { npm, env, folder, script } = this.checks
-    const revision = waiting.build.revision ?? undefined
-    this.state = { kind: "building", phase: "checking", remeasuring: true, ...revision && { revision }, ...waiting.from && { from: waiting.from }, ...waiting.automatic && { automatic: true as const } }
-    this.job = checkPerformance(npm, folder, script, env, this.preparedRoot, revision)
-      .then((performance) => {
-        this.state = { kind: "ready", build: waiting.build, changes: waiting.changes, ...waiting.from && { from: waiting.from }, ...performance && { performance }, ...waiting.took && { took: waiting.took }, ...waiting.automatic && { automatic: true as const } }
-        this.lastReady = performance ? null : this.state
-        if (performance) this.waitForQuiet()
-        else return this.keepReady()
-      })
-      .catch((error) => {
-        const failure = describeFailure(error instanceof Error ? error : new Error(String(error)), this.failureContext, "checking")
-        this.state = { kind: "error", message: failureMessage(failure), failure }
-      })
-      .finally(() => {
-        this.job = null
-        this.changed()
-      })
-    this.changed()
-  }
-
-  /** Once the Mac reads quiet `QUIET_READINGS` times running, measure the waiting update again. */
-  private waitForQuiet(): void {
-    this.stopWaiting()
-    const read = this.options.machine ?? (() => readMachine())
-    let quiet = 0
-    const look = () => {
-      const timer = setTimeout(() => void read().then((reading) => {
-        if (this.quietTimer !== timer) return
-        if (this.job || this.state.kind !== "ready" || !this.state.performance) return this.stopWaiting()
-        quiet = this.held || busyReasons(reading).length ? 0 : quiet + 1
-        if (quiet < QUIET_READINGS) return look()
-        hostLog("updates", "the Mac is quiet; measuring the update's performance again", { machine: describeMachine(reading) })
-        this.quietTimer = null
-        this.measureAgain()
-      }, () => {
-        if (this.quietTimer === timer) look()
-      }), this.options.quietEveryMs ?? QUIET_EVERY_MS)
-      timer.unref()
-      this.quietTimer = timer
-    }
-    look()
-  }
-
-  hold(held: boolean): void {
-    this.held = held
-  }
-
-  private stopWaiting(): void {
-    if (this.quietTimer) clearTimeout(this.quietTimer)
-    this.quietTimer = null
   }
 
   /** The packager and codesign this build's checkout carries. */
@@ -764,19 +678,16 @@ export class LocalUpdates {
         this.changed()
         return
       }
-      const changed = await this.changedSinceInstalled(source, revision, uncommitted)
       const env = environmentForExecutable(node, updateEnvironment(inherited, {
         identity: this.identity,
         revision,
         uncommitted,
         ...this.options.buildSource !== false && { source },
-        ...changed && { changed: await writeChanged(job, changed) },
         from,
         automatic,
       }))
-      const scripts = await checkScripts(checkout)
-      const vouched = from === "upstream" && scripts.machine && (await this.ciPassed(source, upstream!.name, revision))
-      const performance = await runUpdateChecks({ npm, checkout, env, folder: job, revision, performance: scripts.performance, vouched, phase: (phase) => this.phase(phase) })
+      this.phase("compiling")
+      await runStep("compiling", npm, UPDATE_CHECKS.compile, checkout, env)
       this.phase("packaging")
       const maker = this.options.candidate ?? this.packager(node)
       await maker.package(checkout, output, env).catch((error: Error) => {
@@ -798,47 +709,18 @@ export class LocalUpdates {
       if (changes) await writeFile(join(this.root, BUILD_CHANGES), JSON.stringify({ build: build.id, changes } satisfies z.infer<typeof buildChanges>), { mode: 0o600 })
       if (this.state.kind === "building" && this.state.phaseAt) this.steps.verifying = (this.steps.verifying ?? 0) + Date.now() - Date.parse(this.state.phaseAt)
       const took = { ms: Date.now() - began, steps: { ...this.steps } }
-      hostLog("updates", "build ready", { from, revision: revision.slice(0, 12), ms: took.ms, ...Object.fromEntries(Object.entries(took.steps).map(([step, ms]) => [`${step}Ms`, ms])), unsure: performance ? performance.rows.length : undefined })
-      this.state = { kind: "ready", build, changes, from, took, ...performance && { performance }, ...automatic && { automatic: true as const } }
+      hostLog("updates", "build ready", { from, revision: revision.slice(0, 12), ms: took.ms, ...Object.fromEntries(Object.entries(took.steps).map(([step, ms]) => [`${step}Ms`, ms])) })
+      this.state = { kind: "ready", build, changes, from, took, ...automatic && { automatic: true as const } }
       this.stamp = stamp
-      this.checks = { npm, env, folder: checkout, script: scripts.performance }
       this.readyFolder = checkout
-      // A build the Mac was too busy to measure isn't one to hand back unmeasured on the next Build.
-      this.lastReady = performance ? null : this.state
-      if (performance) this.waitForQuiet()
-      else await this.keepReady()
+      this.lastReady = this.state
+      await this.keepReady()
     } finally {
       if (this.preparedRoot !== job) {
         await unregisterBundle(join(output, "mac-arm64/Mako.app"))
         await (await physicalFiles()).rm(job, { recursive: true, force: true })
       }
     }
-  }
-
-  /**
-   * The files the build differs in from the installed app: the commits
-   * between them and, for a checkout build, its uncommitted files. Null
-   * when the installed revision isn't known here, so every benchmark runs.
-   */
-  private async changedSinceInstalled(source: string, revision: string, uncommitted: UncommittedChanges): Promise<string[] | null> {
-    const installed = this.running?.revision
-    if (!installed || this.running?.dirty || uncommitted.count > uncommitted.files.length) return null
-    const known = (await this.git.run({ cwd: source, args: ["cat-file", "-e", `${installed}^{commit}`], codes: [1, 128], read: true })).code === 0
-    if (!known) return null
-    const diff = await this.git.text({ cwd: source, args: ["diff", "--name-only", "--no-renames", installed, revision, "--"], read: true, timeoutMs: 30_000 })
-    return [...new Set([...diff.split("\n").filter(Boolean), ...uncommitted.files.flatMap((file) => file.from ? [file.path, file.from] : [file.path])])]
-  }
-
-  /** Whether CI passed `commit` on `upstream`, `origin/main`; it's said in the log either way, as it decides what runs. */
-  private async ciPassed(source: string, upstream: string, commit: string): Promise<boolean> {
-    const slash = upstream.indexOf("/")
-    const url = await this.git.text({ cwd: source, args: ["remote", "get-url", upstream.slice(0, slash)], read: true, timeoutMs: 10_000 }).catch(() => "")
-    const repository = githubRepository(url)
-    const reading = this.options.ciPassed
-      ? await this.options.ciPassed(commit)
-      : repository ? await readCi((path) => githubApi(source, path), repository, upstream.slice(slash + 1), commit) : { passed: false as const, why: "its upstream isn't on GitHub" }
-    hostLog("updates", reading.passed ? localWords("CI passed this commit; only this Mac's checks run") : "every check runs", { revision: commit.slice(0, 12), ...reading.passed ? { run: reading.run } : { why: reading.why } })
-    return reading.passed
   }
 }
 
@@ -850,31 +732,17 @@ export interface UpdateCheckRun {
   /** The build's own folder: the performance verdicts go there. */
   folder: string
   revision: string | undefined
-  /** The checkout's performance script (`checkScripts`). */
+  /** The checkout's performance script (`performanceScript`). */
   performance: string
-  /** CI passed this very commit (`readCi`): only what this Mac alone can tell runs. */
-  vouched?: boolean
   phase?: (phase: BuildPhase) => void
 }
 
-/**
- * Every check an update runs before it packages (`UPDATE_CHECKS`), in its
- * order: the compile alone, the checks together, the performance check
- * alone. The updater runs this, and so does CI (`ci-update-checks.ts`), in
- * the same environment, so a check that fails only the updater's way fails
- * at review. Answers the performance caveat when the Mac was too busy.
- */
+/** Run the standalone developer checks. Local installs go straight from compile to packaging. */
 export async function runUpdateChecks(run: UpdateCheckRun): Promise<UnsurePerformance | undefined> {
   const { npm, checkout, env } = run
   run.phase?.("compiling")
   await runStep("compiling", npm, UPDATE_CHECKS.compile, checkout, env)
   run.phase?.("checking")
-  if (run.vouched) {
-    await runBuild(npm, ["run", UPDATE_CHECKS.machine], checkout, env).catch((error: Error) => {
-      throw new StepError("checking", error.message, { blame: "machine", next: "CI passed this commit on its own Mac, so look at what's different on this one first: its macOS, its Node or how busy it is.", script: UPDATE_CHECKS.machine, details: error.message, cause: error })
-    })
-    return undefined
-  }
   const results = await Promise.allSettled(UPDATE_CHECKS.checks.map((script) => runStep("checking", npm, script, checkout, env)))
   const failed = results.find((result) => result.status === "rejected")
   if (failed) throw failed.reason
@@ -895,8 +763,7 @@ export async function checkPerformance(npm: string, checkout: string, script: st
   const started = Date.now()
   let failure: Error | undefined
   try {
-    // At the host's own priority, even in a build Mako made by itself: a timing that yields to everything measures the Mac.
-    await buildNiceness.exit(() => runBuild(npm, ["run", script], checkout, { ...env, ...performanceEnvironment(file) }, undefined, PERFORMANCE_CHECK_MS))
+    await runBuild(npm, ["run", script], checkout, { ...env, ...performanceEnvironment(file) }, undefined, PERFORMANCE_CHECK_MS)
   } catch (error) {
     failure = error instanceof Error ? error : new Error(String(error))
   }

@@ -159,32 +159,14 @@ fixture; pass the checkout path to verify real dependencies, or `-- --app <app>`
 to check signed-bundle staging. `npm run test:settings-build -- <checkout>` runs
 the complete Settings build service against a private profile without installing
 (`-- --from upstream|checkout` picks the source; it prints each step's time).
-They preserve npm security configuration, run the update's checks, and verify
-the existing signing identity. The checks are `UPDATE_CHECKS`
-(`application/local-update-checks.ts`): `build` alone, then `test:application`
-and `test:renderer-assets` together, then `test:update-performance` alone,
-only what protects the install; lint, typecheck and the whole performance
-suite gate every change in CI instead. They run through `runUpdateChecks`, in
-the environment `updateEnvironment` builds from the few variables
-`updaterInherited` lets through, and CI's `update-checks` job (macOS,
-`scripts/ci-update-checks.ts`) runs that same function in that same
-environment: an update once failed three times on a test that broke only
-under the updater's verdict variable, which nothing at review set. Add a
-variable the updater sets there, never in a check alone. So a commit whose push
-to the default branch passed whole, `update-checks` among it, has passed all of
-this already, and an update of it (`from` upstream, clean by construction) runs
-the compile and `test:update-machine` alone (`application/local-update-ci.ts`):
-a real host and this Mac's Electron, every step of it among `checks`, about 10 s
-against 4 to 9 minutes. The performance check took 80 to 88% of `checking`, at
-load 26 once. It found two real problems: drift over a baseline (Devin's saved
-open), which `update-checks` now trips at the commit that causes it, on a quiet
-runner; and a hotspot (`startsWith` over resent output) behind a failure that
-hung on process-to-process timing, so a reading that was partly luck. The newest
-run of the commit's push decides, and GitHub says which branch is the default,
-as a local `origin/HEAD` can be stale. No answer runs every check: a run still
-going, a reading that disagrees with itself, no `gh`, a remote that isn't GitHub,
-a commit from before `test:update-machine`. A build of the checkout never asks.
-`test:settings-build -- --ci-passed` rehearses a commit CI passed. A failed build says
+Manual and automatic builds from either source follow four steps in Settings.
+Prepare makes the private copy and installs missing dependencies, preserving npm
+security configuration. Build runs `npm run build`. Package makes the app and
+Verify checks the bundle and its signing identity. Local updates never query CI
+or run test suites or benchmarks. Developers can run the suites separately
+with `scripts/ci-update-checks.ts`.
+
+A failed build says
 whose it is (`local-update-failures.ts`: the code, the Mac, or the checkout),
 what to do next, and the failing command's last lines apart; each step's time
 is logged (`build ready`, `build failed`) and carried on the ready build. Public
@@ -309,19 +291,13 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
   a main that moves every hour can't keep a busy Mac from installing. A replacement that fails leaves no build waiting:
   the running app is unchanged, and the failure is retried as any is.
 - **How heavy.** One build at a time, as every local build. Its steps run at niceness 10
-  (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts), except the
-  performance check, which times code and runs at the host's own priority. That is niceness 10, not 10 nicer than
+  (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts). That is niceness 10, not 10 nicer than
   Mako (`niceIncrement`): a Mako started at a negative niceness, as CI's macOS runner starts its jobs at -10, would
-  otherwise build ahead of the person's own apps. A Mako already nicer than 10 builds at its own niceness. A commit CI passed on GitHub runs
-  only the compile and `test:update-machine` (above). On 2026-12-09, a proof's automatic build of main on an
-  M-series Mac took about two minutes with its checks stubbed out (copy 22 s, compile 19 s, package 80 s); the
-  compile's largest process peaked at about 2 GB resident, packaging's at about 1 GB. A real build adds its
-  checks' time.
+  otherwise build ahead of the person's own apps. A Mako already nicer than 10 builds at its own niceness.
 - **When it installs.** Once built, it waits for quiet and reads it every 30 seconds: no work the lifecycle
   counts (turns, queued replies, native runs, a build) for 10 minutes, nobody at the Mac for 2 minutes (its
   HID idle time, `macIdleSeconds`, the same reading that keeps a notice from buzzing the phone beside the
-  Mac), the next release's harness builds in place (`fetchNextBuilds`, below), and the performance check
-  settled. A turn, during the build or after it, restarts the 10 minutes, counted from the first reading that
+  Mac), and the next release's harness builds in place (`fetchNextBuilds`, below). A turn, during the build or after it, restarts the 10 minutes, counted from the first reading that
   finds it ended (never from the last that saw it, a whole reading earlier); the build itself doesn't count.
   Then it asks the lifecycle to install once work ends
   (`wait`, `install`), the same path as Install once agents finish, so it never stops a turn; the windows save
@@ -365,7 +341,7 @@ stages beside it, replaces it and starts it directly with the installer's enviro
 skips the TCC grant reset the person's app shares by bundle id; `MAKO_AUTO_UPDATE_TIMING` (JSON of
 `AutoUpdateTiming` fields) shortens the waits. `scripts/test-local-auto-updates.ts` (in `test:update-source`)
 covers the schedule, each wait, the backoff and the switch, and builds a dirty checkout's upstream end to end
-with Settings' builder: the checks run in the clean copy, nice, the dirty files absent. It also has one Mac's
+with Settings' builder: only the compile runs before packaging, at low priority in the clean copy. It also has one Mac's
 `DeviceFollow` ask another's automatic update through `placeUpdate` and `placeUpdateState`: built now, Updating…
 while it builds and waits, installed only once quiet, current after it reopens on the new build.
 `scripts/prove-local-auto-update.ts` drives the scratch app end to end. It strips what the launching shell

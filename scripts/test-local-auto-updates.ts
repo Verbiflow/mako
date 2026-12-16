@@ -639,13 +639,12 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ script: process.argv[
     assert.equal(auto.state().step.kind, "waiting")
 
     const checks = (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line) => CheckSchema.parse(JSON.parse(line)))
-    assert.ok(checks.length >= 3, "the update's checks ran")
+    assert.deepEqual(checks.map((check) => check.script), ["build"])
     for (const check of checks) {
       assert.equal(check.cwd, join(updatesRoot, "upstream.noindex"), "in Mako's own clean copy")
       assert.equal(check.app, "new", "the upstream's commit")
       assert.equal(check.draft, false, "no untracked file of the checkout's")
-      // The performance check times code, so it runs at the host's own niceness, whatever that is; the rest at the build's.
-      assert.equal(check.nice, check.script === "test:update-performance" ? getPriority() : Math.max(AUTOMATIC_BUILD_NICENESS, getPriority()), `${check.script} runs nice, its timing excepted`)
+      assert.equal(check.nice, Math.max(AUTOMATIC_BUILD_NICENESS, getPriority()), `${check.script} yields to other work`)
     }
     assert.equal(packagedWith.MAKO_BUILD_REVISION, upstream)
     assert.equal(packagedWith.MAKO_BUILD_DIRTY, "0")
