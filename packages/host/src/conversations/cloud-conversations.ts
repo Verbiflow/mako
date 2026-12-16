@@ -1253,7 +1253,7 @@ export class CloudConversations {
     const { nativeId, harness } = entry
     const source: CopySource = { page: async (before, limit) => {
       const copies = this.#options.copies
-      if (!copies || !nativeId || (this.#reading && !this.#continuable)) return null
+      if (row?.rosterOnly || !copies || !nativeId || (this.#reading && !this.#continuable)) return null
       const page = await copies.page(device, harness, nativeId, before, limit)
       return page?.header.harness === harness && page.header.nativeId === nativeId ? page : null
     } }

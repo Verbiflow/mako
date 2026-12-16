@@ -34,7 +34,9 @@ import { applyLiveSnapshot, listLive, unlistLive } from "../src/state/live-recov
 
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
-async function pair(t: TestContext, count = 1, options: { mixed?: boolean; old?: boolean; busy?: boolean; long?: boolean; queue?: boolean } = {}) {
+async function pair(t: TestContext, count = 1, options: {
+  mixed?: boolean; old?: boolean; busy?: boolean | "waiting"; oldChildren?: boolean; long?: boolean; queue?: boolean
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
   const mac = randomUUID()
   const windows = randomUUID()
@@ -42,8 +44,13 @@ async function pair(t: TestContext, count = 1, options: { mixed?: boolean; old?:
   const at = new Date(now - 1000).toISOString()
   const gateway = createFakeGateway({ lingerMs: 0 })
   const client = await gateway.connectClient({ kind: "client", client: "desktop", deviceId: windows })
+  const last = Date.parse(at)
+  const created = last - 2 * SYNC_WINDOW_MS
   const agents = finsAsChildren(Array.from({ length: count }, (_, i) => ({
-    thread: randomUUID(), name: "Reader " + i, harness: "claude", startedAt: at, state: { kind: "idle" as const },
+    thread: randomUUID(), name: "Reader " + i, harness: "claude", startedAt: options.oldChildren ? new Date(created).toISOString() : at,
+    state: options.oldChildren && i === 0 ? { kind: "working" as const }
+      : options.oldChildren && i === 1 ? { kind: "blocked" as const, on: "person" as const, question: "Keep going?" }
+      : { kind: "idle" as const },
   }))).map((agent, i) => ({
     ...agent, child: { ...agent.child!, conversation: randomUUID(), session: randomUUID(), nativeId: "native-" + i },
   }))
@@ -51,16 +58,17 @@ async function pair(t: TestContext, count = 1, options: { mixed?: boolean; old?:
   const older = randomUUID()
   const thread = ThreadIdSchema.parse(randomUUID())
   const sessions = new Map<string, SessionId>([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
-  const last = Date.parse(at)
-  const created = last - 2 * SYNC_WINDOW_MS
-  const publish = (clock: number, working = false) => withThreadNames(ownedSessions({
+  const publish = (clock: number, working: boolean | "waiting" = false) => withThreadNames(ownedSessions({
     summaries: () => [parent, older].map(id => ({
       session: { id, status: id === parent && working ? "running" : "ready", harness: "codex", cwd: "",
         connection: "connected", modes: [], currentMode: null, configOptions: [] },
       createdAt: created, revision: 1,
     })),
     roster: id => id === parent ? agents : undefined,
-    native: () => [], work: () => [], activity: () => undefined, waitingOn: () => undefined, hidden: () => new Set(),
+    work: () => working === "waiting" ? [{
+      id: parent, token: "ask", title: "Review", provider: "codex", cwd: "", status: "waiting", stoppable: true,
+    }] : [],
+    native: () => [], activity: () => undefined, waitingOn: () => undefined, hidden: () => new Set(),
     placement: id => ({ thread, session: sessions.get(id)! }), titles: () => new Map(), executions: () => new Map(),
     lastMoved: id => id === parent && !options.old ? last : created, sessionOrder: p => p.session === sessions.get(parent) ? 1 : 0, now: () => clock,
   }), harness => harness).map((report): ListedSession => ({
@@ -212,7 +220,7 @@ async function pair(t: TestContext, count = 1, options: { mixed?: boolean; old?:
     try { return db.prepare("SELECT body FROM pages JOIN copies USING(id) WHERE retired=0").all().map(row => String(row.body)) }
     finally { db.close() }
   }
-  const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 50_000 })
+  const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
   return { state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     offline: async () => {
       owner.close()
@@ -635,6 +643,15 @@ test("a recently active Fin can be discovered through an old parent without dati
   await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(child.conversation))))
   assert.equal(d.saved().length, 1)
   assert.deepEqual(d.ids, [d.row.conversation, child.conversation])
+  const linked = Promise.withResolvers<void>()
+  d.state.beforeList = async () => linked.resolve()
+  d.router.wake()
+  await linked.promise
+  const added = { ...d.sibling, thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), activityAt: d.row.listedAt, fins: undefined }
+  d.state.rows = [...d.state.rows, added]
+  d.change({ type: "sessions-listed", sessions: d.state.rows })
+  await d.filled(2)
+  assert.deepEqual(d.ids, [d.row.conversation, child.conversation, added.conversation])
   await d.offline()
   assert.equal((await d.bridge.remoteFin(d.row.conversation, child.thread))?.sessionId, child.session)
   assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
@@ -652,6 +669,60 @@ test("long-running work can refresh an older Session without extending its quiet
   assert.equal(settled.activityAt, d.row.activityAt)
   d.change({ type: "sessions-listed", sessions: [settled] })
   await t.waitFor(() => assert.ok(!d.saved().some(body => body.includes(id))))
+})
+
+test("settlement downgrades an open waiting parent to roster only, invalidating its retained handles", async t => {
+  const d = await pair(t, 1, { old: true, busy: "waiting" })
+  assert.equal(d.row.state, "waiting")
+  await d.filled(2)
+  await d.offline()
+  const id = d.row.conversation
+  const snapshot = await d.bridge.liveSnapshot(id)
+  assert.ok(snapshot?.history && snapshot.copy)
+  const token = snapshot.history.token
+  const detail = () => d.bridge.liveRead(id, { kind: "detail", token, at: { kind: "base", id: "answer" } })
+  const part = await detail()
+  const settled = d.publish(d.now)
+  d.state.rows = settled
+  d.change({ type: "sessions-listed", sessions: settled })
+  await assert.rejects(detail(), /expired/)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "part", record: part.record, offset: 0 }), /expired/)
+  await assert.rejects(d.bridge.liveSnapshot(id), /no copy/)
+  await d.filled(1)
+  const child = d.agents[0]!.child
+  assert.ok(d.saved()[0]?.includes(child.conversation))
+  await d.offline()
+  await assert.rejects(d.bridge.liveSnapshot(id), /no copy/)
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+  assert.equal(d.calls.length, 2)
+})
+
+test("old working and waiting Fins survive a cold open until settlement without renewing their idle sibling", async t => {
+  const d = await pair(t, 3, { oldChildren: true })
+  await d.filled(4)
+  const id = d.row.conversation
+  const busy = d.agents.filter(agent => agent.child.state?.kind !== "idle")
+  assert.equal(busy.length, 2)
+  assert.ok(busy.every(agent => d.saved().some(body => body.includes(agent.child.conversation))))
+  await d.offline()
+  for (const { child } of busy) {
+    assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+    assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+    await d.bridge.threadWatched(child.conversation, false)
+  }
+  d.state.rows = d.state.rows.map(row => ({ ...row, fins: row.fins?.map(fin => ({ ...fin, state: { kind: "idle" as const } })) }))
+  d.change({ type: "sessions-listed", sessions: d.state.rows })
+  await d.filled(2)
+  await d.offline()
+  for (const { child } of busy) {
+    assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+    const snapshot = await d.bridge.liveSnapshot(child.conversation)
+    assert.equal(snapshot?.base, null)
+    assert.deepEqual(snapshot?.blocks, [])
+    assert.match(snapshot?.epoch ?? "", /^waiting-/)
+  }
+  assert.equal(d.calls.length, 4)
 })
 
 test("an unchanged listing after wake does not generate more reads for completed pages", async t => {

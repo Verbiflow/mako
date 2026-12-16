@@ -6,7 +6,8 @@ import { gatewayHostCalls, sendWithRepeats } from "../contracts/gateway-host-cal
 import { LiveHistoryChunkSchema, LiveHistoryReadSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk } from "../contracts/live-history.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { CopyConversation } from "../contracts/copy-history.js"
-import { threadActivity } from "./session-report.js"
+import { busyRow, newerSession, threadActivity } from "./session-report.js"
+import { syncTier } from "./sync-window.js"
 import { readingOwner, sameReading } from "./peer-fin-index.js"
 import { PeerReadingWindow, type PeerReadingOptions, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-window.js"
 
@@ -124,16 +125,32 @@ export class DesktopPeerReading {
   listed(rows: readonly ListedSession[], only: ReadonlySet<string> | undefined, quiet: (device: string) => boolean): void {
     const owners = new Set<string>()
     const activity = threadActivity(rows)
+    const now = Date.now()
+    // The owner can put the same compact roster on every Session. Consult it once per expired
+    // Thread, using an already running Session where possible. A new Fin cannot renew its parent.
+    const discovery = new Map<string, ListedSession>()
+    for (const row of rows) {
+      if (!row.fins?.length || syncTier(Date.parse(activity.get(row.thread) ?? row.activityAt), false, now)) continue
+      const owner = this.#account && readingOwner(this.#account, row)
+      if (!owner || !this.#granted(owner)) continue
+      const previous = discovery.get(row.thread)
+      if (!previous || (busyRow(previous) !== busyRow(row) ? busyRow(row) : newerSession(row, previous)))
+        discovery.set(row.thread, row)
+    }
     for (const row of rows) {
       const at = Date.parse(activity.get(row.thread) ?? row.activityAt)
-      if (only && !only.has(row.conversation) && this.#rows.get(row.conversation)?.activity === at) continue
+      const busy = busyRow(row) || undefined
+      const rosterOnly = !busy && discovery.get(row.thread) === row ? true : undefined
+      const old = this.#rows.get(row.conversation)
+      if (only && !only.has(row.conversation) && old?.activity === at && old.busy === busy && old.rosterOnly === rosterOnly) continue
       const owner = this.#account && readingOwner(this.#account, row)
       if (!owner || !this.#granted(owner)) continue
       // A capped roster cannot speak for the Fins it omitted after a new listing.
       const revision = JSON.stringify([row.activityAt, row.changedAt, row.state, row.fins,
         row.fins?.length === LISTED_FINS ? row.listedAt : undefined])
       owners.add(row.conversation)
-      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision })
+      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision,
+        ...busy && { busy }, ...rosterOnly && { rosterOnly } })
     }
     for (const row of this.#rows.values()) {
       if (!row.parent && (!only || only.has(row.conversation)) && !owners.has(row.conversation)) this.remove(row)
@@ -144,7 +161,9 @@ export class DesktopPeerReading {
     if (!this.#granted(input)) return
     const old = this.#rows.get(input.conversation)
     if (old && sameReading(old, input)) {
-      if (old.revision === input.revision && old.activity === input.activity && old.online === input.online) return
+      if (old.revision === input.revision && old.activity === input.activity && old.online === input.online &&
+          old.busy === input.busy && old.rosterOnly === input.rosterOnly) return
+      if (input.rosterOnly && !old.rosterOnly) this.#release(input.conversation)
       this.#publish({ ...input, live: old.live })
     } else {
       if (old) this.remove(old)

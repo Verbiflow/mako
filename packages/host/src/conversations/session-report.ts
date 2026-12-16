@@ -499,7 +499,7 @@ export function withThreadNames<T extends ReportedSession>(rows: readonly T[], l
 }
 
 /** Whether `left` is a later Session of its Thread than `right`: by its place among them, else by when it began. */
-function newerSession(left: ReportedSession, right: ReportedSession): boolean {
+export function newerSession(left: ReportedSession, right: ReportedSession): boolean {
   const place = (left.order ?? -1) - (right.order ?? -1)
   return place ? place > 0 : left.createdAt > right.createdAt
 }

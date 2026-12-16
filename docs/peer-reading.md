@@ -1,7 +1,8 @@
 # Reading a personal device's recent conversations
 
 `PeerReadingWindow` keeps local display pages for the rolling seven days since the owner's
-last activity, including the instant exactly seven days later. Personal desktops can read each other's Threads and Fins without a compute plan.
+last activity, including the instant exactly seven days later. Personal desktops can read each
+other's Threads and Fins without a compute plan.
 The owner index decides which device, Sessions and Fin routes this account may read. The cache
 cannot grant access. It has no machine route, archive client, provider, credential or file reader.
 
@@ -72,12 +73,25 @@ disk restart and offline paging checks.
 
 Each personal desktop host opens one window under its profile. After a restart it waits for the
 account’s device list and current Session placements. A sleeping owner can stay offline. An unknown
-device, a signed-out profile or a compact Fin name on its own cannot authorize a page. Before and after a desktop history read, the owner checks that the journal still belongs to the
-current account, stays published at the same placement and remains visible. This includes parts
-and details of an open view. A device removed from the account loses its copies, and changing compute entitlement leaves device access
-alone. A missing page from an older build leaves the conversation unavailable until the owner can
-answer. An offline copy keeps the parent, Session order and current compact Fin listing so Overview
-can show it without a project checkout. Only the live owner can supply actions.
+device, a signed-out profile or a compact Fin name on its own cannot authorize a page. Before and
+after a desktop history read, the owner checks that the journal still belongs to the current
+account, stays published at the same placement and remains visible. This includes parts and
+details of an open view. A device removed from the account loses its copies, and changing
+compute entitlement leaves device access alone.
+
+An offline copy keeps the parent, Session order and current compact Fin listing so Overview
+can show it without a project checkout. Only the live owner can supply actions. Without a
+readable page, a listed Session can still show its account queue. A Fin known only from the
+parent can keep a draft. Both have a null history base until the owner supplies a page.
+Neither waiting messages nor a missing history page can authorize a new route.
+
+The desktop compares the newest activity in a Thread with the current time. Listing, opening,
+and pinning the Thread never renew its history. A working or waiting Session keeps its own
+exception until it settles. If several old Sessions list the same Fins, the desktop uses a
+busy Session for discovery or checks the newest listed Session with a roster once. A change
+to roster evidence can trigger another check. The Fin's own activity and work state determine
+whether it has a readable copy. When a parent becomes eligible only for roster discovery,
+the desktop releases its open history handles as well.
 
 The account stream updates placements and the latest activity across sibling Sessions. A gap
 pauses access while a full read reconciles the list with newer changes. A new link resumes
