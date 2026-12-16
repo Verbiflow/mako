@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { ListedSession } from "@mako/protocol/thread-listing"
-import { finsAsChildren, listedFins } from "@mako/host/contracts/children"
+import { finsAsChildren } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { withHostClient } from "@mako/host/base/host-client"
@@ -18,6 +18,9 @@ import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { finLocation } from "@mako/host/conversations/fin-location"
+import { ownedSessions, withThreadNames } from "@mako/host/conversations/session-report"
+import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
+import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
@@ -37,11 +40,29 @@ async function pair(t: TestContext, count = 1, mixed = false) {
   }))).map((agent, i) => ({
     ...agent, child: { ...agent.child!, conversation: randomUUID(), session: randomUUID(), nativeId: "native-" + i },
   }))
-  const row: ListedSession = {
-    thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), harness: "codex", state: "idle",
-    createdAt: at, activityAt: at, listedAt: at, generation: 1, runsOn: { kind: "device", deviceId: mac }, fins: listedFins(agents),
-  }
-  const sibling: ListedSession = { ...row, session: randomUUID(), conversation: randomUUID(), fins: undefined, order: 0 }
+  const parent = randomUUID()
+  const older = randomUUID()
+  const thread = ThreadIdSchema.parse(randomUUID())
+  const sessions = new Map([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
+  const last = Date.parse(at)
+  const created = last - 2 * SYNC_WINDOW_MS
+  const publish = (clock: number, working = false) => withThreadNames(ownedSessions({
+    summaries: () => [parent, older].map(id => ({
+      session: { id, status: id === parent && working ? "running" : "ready", harness: "codex", cwd: "",
+        connection: "connected", modes: [], currentMode: null, configOptions: [] },
+      createdAt: created, revision: 1,
+    })),
+    roster: id => id === parent ? agents : undefined,
+    native: () => [], work: () => [], activity: () => undefined, waitingOn: () => undefined, hidden: () => new Set(),
+    placement: id => ({ thread, session: sessions.get(id)! }), titles: () => new Map(), executions: () => new Map(),
+    lastMoved: id => id === parent ? last : created, sessionOrder: p => p.session === sessions.get(parent) ? 1 : 0, now: () => clock,
+  }), harness => harness).map((report): ListedSession => ({
+    ...report, listedAt: at, runsOn: { kind: "device", deviceId: mac },
+  }))
+  const rows = publish(now)
+  const row = rows.find(item => item.conversation === parent)!
+  const sibling = rows.find(item => item.conversation === older)!
+  assert.ok(row && sibling)
   const state = {
     seq: 1, rows: [row, sibling], quiet: false, enrolled: true, allowed: true, text: "first",
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed,
@@ -145,7 +166,7 @@ async function pair(t: TestContext, count = 1, mixed = false) {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 50_000 })
-  return { state, row, sibling, mac, agents, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { state, row, sibling, mac, agents, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     offline: async () => {
       owner.close()
       state.quiet = true
@@ -379,4 +400,23 @@ test("the offline parent updates its compact listing even when the conditional t
   assert.deepEqual(result.fins, changed.fins)
   assert.equal(result.children.total, 1)
   assert.equal(result.order, 0)
+})
+
+test("the real owner keeps an old sibling through exactly 168 hours and the selected copy expires on release", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  await d.offline()
+  const cutoff = Date.parse(d.row.activityAt) + SYNC_WINDOW_MS
+  assert.equal(d.publish(cutoff).length, 2)
+  assert.equal(d.publish(cutoff + 1).length, 0)
+  t.mock.timers.enable({ apis: ["Date"], now: cutoff })
+  const id = d.sibling.conversation
+  const kept = await d.bridge.liveSnapshot(id)
+  assert.equal(kept?.order, 0)
+  assert.ok(kept?.copy)
+  t.mock.timers.tick(1)
+  await assert.rejects(d.bridge.liveRead(d.row.conversation, { kind: "snapshot" }), /no copy/)
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  await d.bridge.threadWatched(id, false)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /no copy/)
 })
