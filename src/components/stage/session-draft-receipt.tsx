@@ -5,15 +5,18 @@ import type { ThreadRef } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { draftText, rememberDraft, useDrafts } from "@/state/drafts"
 import { sessionDraftKey, type SessionDraft } from "@/state/thread-groups"
-import { draftWords, sessionTabTitle, useThreadIsApex, useThreadTabs } from "@/state/thread-sessions"
+import { draftWords, stripTabTitle, useThreadIsApex, useThreadTabs } from "@/state/thread-sessions"
+import { useThreadTitle } from "@/state/thread-titles"
+import { refsByPath } from "@/state/thread-store"
 import { threadsStore, useThreads } from "@/state/threads"
 
 /** The draft before its first message: the Thread it starts beside, or the Apex it's a conversation of, and that nothing runs yet. */
 export function SessionDraftReceipt({ draft }: { draft: SessionDraft }) {
+  const title = useThreadTitle(draft.thread) ?? draft.title
   const words = draftWords(useThreadIsApex(draft.thread))
   return (
     <div className="animate-enter flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-      <p className="max-w-md truncate text-title font-medium text-foreground">{words.heading(draft.title)}</p>
+      <p className="max-w-md truncate text-title font-medium text-foreground">{words.heading(title)}</p>
       <p className="text-ui text-muted-foreground">{words.detail}</p>
       <ThreadTranscripts draft={draft} />
     </div>
@@ -33,9 +36,11 @@ function ThreadTranscripts({ draft }: { draft: SessionDraft }) {
   const text = useDrafts((state) => state.drafts.find((entry) => entry.key === key)?.text ?? "")
   const sessions = tabs.flatMap((tab) => {
     if (tab.kind !== "session") return []
-    const ref = tab.ref ?? refs.find((candidate) => candidate.path === tab.presence?.threadPath)
+    const path = tab.presence?.threadPath
+    const ref = tab.ref ?? (path ? refsByPath(refs).get(path) : undefined)
     return [{ tab, ref, harness: ref?.harness ?? tab.presence?.harness }]
   })
+  const title = useThreadTitle(draft.thread, sessions[0]?.ref?.path)
   if (!key || !sessions.length) return null
   const toggle = (ref: ThreadRef) => {
     const id = threadReferenceId(ref)
@@ -64,7 +69,7 @@ function ThreadTranscripts({ draft }: { draft: SessionDraft }) {
               )}
             >
               {harness ? <HarnessIcon harness={harness} className="size-3.5 shrink-0" /> : null}
-              <span className="truncate">{sessionTabTitle(tab)}</span>
+              <span className="truncate">{stripTabTitle(tab, sessions.length === 1, title)}</span>
             </button>
           )
         })}
