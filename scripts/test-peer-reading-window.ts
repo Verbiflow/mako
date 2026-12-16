@@ -1018,7 +1018,7 @@ test("a settled recheck adds missing proofs without replacing the page or renewi
   assert.deepEqual(head(), original)
 })
 
-test("a replacement or passive eviction stops acknowledging the old body", t => {
+test("expiry, replacement or passive eviction stops acknowledging the old body", t => {
   const store = new PeerReadingStore(folder(t))
   t.after(() => store.close())
   const owner = new LiveHistoryReader()
@@ -1041,6 +1041,11 @@ test("a replacement or passive eviction stops acknowledging the old body", t => 
     assert.ok(store.save(readingId(row), row, page, now, undefined, "reader"))
   }
   const hint = () => store.requestOutputs({ ...source, activity: Date.now() + 1 }, "reader")
+  write(source, 1, true)
+  assert.deepEqual(hint(), [sha256])
+  // The page can expire before a recently added body.
+  assert.equal(store.prune(now, new Set(), new Set()), 0)
+  assert.equal(hint(), true)
   write(source, 1, true)
   assert.deepEqual(hint(), [sha256])
   write(source, 2)

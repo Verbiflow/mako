@@ -269,6 +269,7 @@ export class PeerReadingStore {
       .all(held.size + working.size + 1).find(({ id }) => !held.has(String(id)) && !working.has(String(id)))
     if (!first) return output && Number(output.at)
     if (Number(first.activity) >= cutoff) return Math.min(Number(first.activity), output ? Number(output.at) : Infinity)
+    this.#resetOffers()
     this.#db.prepare("DELETE FROM copies WHERE id=?").run(first.id)
     return 0
   }
