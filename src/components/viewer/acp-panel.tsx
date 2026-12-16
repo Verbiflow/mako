@@ -33,7 +33,7 @@ import { useEffect, useMemo, useState } from "react"
 import { ConversationTimeline } from "@/components/transcript/conversation-timeline"
 import { useKeptEntries } from "@/components/transcript/use-kept-entries"
 import { usePacedProjection } from "./paced-projection"
-import { acp, activeLiveAcp, useAcp } from "@/state/acp"
+import { acp, acpStore, activeLiveAcp, useAcp } from "@/state/acp"
 import { scopedAcp, scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
 import { asksInSession, descriptorFor } from "@/state/descriptors"
@@ -619,8 +619,11 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
 }
 
 function PermissionInput({ permission }: { permission: LivePermissionRequest }) {
+  const answer = (option: string | null, answers?: Record<string, string[]>) => {
+    if (activeLiveAcp(acpStore.get())?.permission === permission) acp.answerPermission(option, answers)
+  }
   if (permission.questions)
-    return <QuestionFormSlot permission={permission} />
+    return <QuestionFormSlot permission={permission} onAnswer={answers => answer(null, answers ?? undefined)} />
   // Devin and Codex ask to run `mako: app_start`; the row names Mako's own tools in words.
   const tool = identifyTool({ acpKind: permission.kind, title: permission.title })
   const makoTool = tool.server === "mako" && tool.kind === "mcp" ? tool.label : undefined
@@ -642,7 +645,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
       }
       footer={
         permission.kind === "authentication" ? (
-          <AskQuiet onClick={() => acp.answerPermission(null)}>Cancel sign-in</AskQuiet>
+          <AskQuiet onClick={() => answer(null)}>Cancel sign-in</AskQuiet>
         ) : null
       }
     >
@@ -664,7 +667,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
               n={index + 1}
               tone={allow && !always ? "primary" : always ? "quiet" : "refuse"}
               data-permission-option={option.kind ?? "other"}
-              onClick={() => acp.answerPermission(option.optionId)}
+              onClick={() => answer(option.optionId)}
             >
               {always ? <CheckCheckIcon className="size-3" /> : allow ? <CheckIcon className="size-3" /> : <XIcon className="size-3" />}
               {option.name}

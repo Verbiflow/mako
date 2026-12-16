@@ -380,7 +380,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     copy: snapshot.copy,
     hydrated: true,
     projection: projectLive(snapshot, existing?.projection ?? existing?.behind, pendingPrompts),
-    permission: snapshot.permissions[0] ?? null,
+    permission: snapshot.copy ? null : (snapshot.permissions[0] ?? null),
     queued: snapshot.requests.filter(
       (request) => request.status === "queued" || request.status === "held"
     ),
@@ -689,6 +689,11 @@ function batchRoster(batch: LiveBatch, current: LiveAcpConversation) {
   return { nativeAgents, children: undefined, fins: current.fins?.length === 0 ? current.fins : [] }
 }
 
+function batchPermission(batch: LiveBatch, current: LiveAcpConversation) {
+  if (current.copy || current.quietSince !== undefined) return null
+  return batch.permissions ? (batch.permissions[0] ?? null) : current.permission
+}
+
 function batchNativeActivity(batch: LiveBatch, current: { nativeActivity?: LiveSnapshot["nativeActivity"] }): LiveSnapshot["nativeActivity"] {
   return batch.nativeActivity === undefined ? current.nativeActivity : (batch.nativeActivity ?? undefined)
 }
@@ -845,9 +850,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
       // end never counted as the last, and its "finished" was never said (`noteLiveOutcome`).
       queued: requests ? requests.filter((request) => request.status === "queued" || request.status === "held") : current.queued,
       promptedAt: promptedAfter(current.promptedAt, batch),
-      permission: batch.permissions
-        ? (batch.permissions[0] ?? null)
-        : current.permission,
+      permission: batchPermission(batch, current),
       threadPath:
         batch.threadPath === undefined
           ? current.threadPath
@@ -969,9 +972,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
         : (batch.threadPath ?? undefined),
     sending: changesSession(batch) || (pendingPrompts?.length ?? 0) < (current.pendingPrompts?.length ?? 0)
       ? false : current.sending,
-    permission: batch.permissions
-      ? (batch.permissions[0] ?? null)
-      : current.permission,
+    permission: batchPermission(batch, current),
     queued: changedRequests
       ? changedRequests.filter(
           (request) => request.status === "queued" || request.status === "held"
@@ -1144,6 +1145,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
           previous.order !== summary.order || previous.threadTitle !== summary.threadTitle || previous.quietSince !== summary.quietSince || !sameListedFolder(previous.rail, summary.rail))) {
       replaceAcpConversation(summary.session.id, {
         ...previous, accountListed: summary.accountListed, rail: summary.rail, quietSince: summary.quietSince, threadTitle: summary.threadTitle,
+        permission: summary.quietSince === undefined ? previous.permission : null,
         order: summary.order ?? previous.order, ...relistedRoster(previous, summary),
       })
     }
