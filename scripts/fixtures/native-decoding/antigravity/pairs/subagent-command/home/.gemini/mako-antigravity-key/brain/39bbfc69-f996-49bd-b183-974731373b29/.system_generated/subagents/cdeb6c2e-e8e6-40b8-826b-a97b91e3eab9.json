@@ -1,1 +1,0 @@
-{"conversationId":"cdeb6c2e-e8e6-40b8-826b-a97b91e3eab9", "subagentDescriptor":{"typeName":"self", "role":"Run the marker command"}, "state":"SUBAGENT_STATE_ALIVE", "spawnStepIndex":2, "workspaceUris":["file:///tmp/mako-pair/project"]}

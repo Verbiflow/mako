@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.31"
+    "version": "1.5.32"
   },
   "about": "Use your todo list to plan the release in two items: QA sign-off, in progress, then shipping the release, pending. Then send it again with no items. Don't run commands or change files. A todo list, then an empty one the harness may refuse: what the list shows after it.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/17837e73-ca87-4fa9-9244-40d5b8098cb8.db",
+      "path": ".gemini/mako-antigravity-key/conversations/2139a571-9973-4a41-baf5-e3592d6e0e51.db",
       "known": []
     }
   ]
