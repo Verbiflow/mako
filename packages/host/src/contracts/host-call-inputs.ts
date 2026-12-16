@@ -3044,6 +3044,16 @@ const inputs = {
   "mako:github-device-cancel": () => z.tuple([z.string()]),
   "mako:github-device-poll": () => z.tuple([z.string()]),
   "mako:github-device-start": () => z.tuple([]),
+  "mako:github-disconnect": () =>
+    z.tuple([
+      z.object({
+        account: z.string(),
+        device: z.string(),
+        createdAt: z.string(),
+        id: z.string(),
+        linkedAt: z.string(),
+      }),
+    ]),
   "mako:github-sign-in": () => z.tuple([]),
   "mako:github-sign-in-account": () => z.tuple([]),
   "mako:github-sign-in-cancel": () => z.tuple([]),
@@ -6023,6 +6033,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:github-device-cancel", "usage"],
   ["mako:github-device-poll", "usage"],
   ["mako:github-device-start", "usage"],
+  ["mako:github-disconnect", "usage"],
   ["mako:github-sign-in", "git"],
   ["mako:github-sign-in-account", "git"],
   ["mako:github-sign-in-cancel", "git"],
