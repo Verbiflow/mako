@@ -237,14 +237,6 @@ async function heartbeatDeadline(): Promise<void> {
       assert.equal(socket.readyState, Socket.CLOSED, "another wake cannot extend an unanswered deadline")
       await advance(1)
       assert.notEqual(Socket.all.at(-1), socket)
-      changed.quiet()
-      const connections = Socket.all.length
-      changed.wake("path")
-      await advance(500)
-      assert.equal(Socket.all.length, connections, "losing the route at sleep doesn't reopen the quiet runtime")
-      changed.wake("network")
-      await advance(1)
-      assert.equal(Socket.all.length, connections + 1, "an explicit wake still opens it")
     } finally { changed.stop() }
     const watched = new CloudLink({ ...options, name: "runtime", waiting: undefined })
     const sent = () => watched.probeIfSilent(SILENT_WHILE_WORKING_MS, PROBE_ANSWER_MS)

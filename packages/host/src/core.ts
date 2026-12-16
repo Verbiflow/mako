@@ -78,7 +78,6 @@ import { makoRecords, streamsRoot } from "@mako/sessions/record-streams"
 import { makoViews, type ThreadRef } from "@mako/sessions"
 import { threadToken } from "@mako/sessions/thread-references"
 import { unreadCounts } from "@mako/sessions/unread-index"
-import { watchNetwork } from "./base/network-watch.js"
 import { watchWake } from "./base/wake.js"
 import { busySinceLastAsk } from "./base/machine-load.js"
 import { Advertiser, ADVERTISE_EVERY_MS, linkAdvertisement } from "./base/advertiser.js"
@@ -1546,10 +1545,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // A device's own host is reached directly on its network and tailnet; a fixture desk's and a cloud machine's never
     // are. `MAKO_DIRECT_ROUTES=0` turns them off; `MAKO_DIRECT_ADDRESSES` names the addresses a proof's hosts listen on
     // (loopback), so two hosts on one Mac reach each other without the firewall asking about a development build.
-    ...(config.machineAgentFd === undefined && !fixtureDesk && {
-      directRoutes: directRoutesOf(process.env),
-      watchNetwork: (changed, signal) => watchNetwork(() => sleepWatchHelper(environment), changed, signal),
-    }),
+    ...(config.machineAgentFd === undefined && !fixtureDesk && { directRoutes: directRoutesOf(process.env) }),
     // A machine this Mac set up over SSH leaves with its device: Mako comes off it too (`MachineSetups.uninstall`).
     removed: (deviceId) => void late.machineSetups?.uninstall(deviceId).catch(() => undefined),
     liveVersions: () => late.deviceFollow?.versions(),

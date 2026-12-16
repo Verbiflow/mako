@@ -234,18 +234,11 @@ session. The person never sees which way a call went.
    - A route that comes back takes the runtime's streams again.
 
 When the gateway confirms a device call never reached its owner, a desktop
-can read the account's copy for 15 seconds. If the viewer stays connected
-and the owner rejoins, the first new batch advancing an affected open
-conversation can prompt one passive check of that Session per outage.
-The desktop skips stream replays and known stale updates. The batch itself
-never proves the owner is back. A silent owner or clock skew can leave
-recovery to the regular check.
-
-A newly authenticated route to that runtime triggers a passive
-`mako:live-state` check. If the Session is missing or its reader closed
-during the check, the desktop tries one other open reader. Missing Sessions
-move to the back for the next round. A runtime refusal ends the round.
-A matching answer tells the affected windows to read
+can read the account's copy for 15 seconds. A newly authenticated route to
+that runtime triggers a passive `mako:live-state` check. If the Session is
+missing or its reader closed during the check, the desktop tries one other
+open reader. Missing Sessions move to the back for the next round. A runtime
+refusal ends the round. A matching answer tells the affected windows to read
 again, even if there was no copy. A late refusal cannot undo a newer owner
 answer. The check never sends a message or wakes a machine. If no route
 comes back, the desktop keeps checking every 15 seconds while needed.

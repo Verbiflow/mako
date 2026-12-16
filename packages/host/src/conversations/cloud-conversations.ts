@@ -7,7 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { LinkClosedError, NothingArrivedError, PROBE_ANSWER_MS, SILENT_WHILE_WORKING_MS, StreamCursor, followAgainInMs, sessionStream, threadStream, type Actor, type ClientSessionOverSockets, type EventFrame, type Subscription } from "@mako/protocol"
-import { DIRECT_SEQ_BASE, type DirectRouteState } from "@mako/protocol/direct-routes"
+import type { DirectRouteState } from "@mako/protocol/direct-routes"
 import { MACHINE_NOTICE_PREFIX, ThreadMachineNoticeSchema } from "@mako/protocol/saves"
 import { cloudStartRefusal, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
@@ -386,7 +386,7 @@ type Peer = {
   direct?: Extract<DirectRouteState, { via: "direct" }> | "removed"
   path: number
   heard: number
-  off?: { until: number; readers: Set<Entry>; checking?: AbortController; checkedPath?: number; checkedActivity?: true }
+  off?: { until: number; readers: Set<Entry>; checking?: AbortController; checkedPath?: number }
 }
 
 function snapshotRead(channel: string, args: unknown[]): boolean {
@@ -862,20 +862,6 @@ export class CloudConversations {
     if (peer.path !== path && peer.direct && peer.off.checkedPath !== peer.path) void this.#checkOwner(runtime, peer)
   }
 
-  /** An owner can rejoin while our gateway link stays up. Only a fresh answer can bring it back. */
-  #gatewayActivity(runtime: string, entry: Entry, previous: LiveSummary, batch: HeardLiveBatch, at: string): void {
-    const peer = this.#peers.get(runtime)
-    const off = peer?.off
-    if (!peer || !off || peer.direct || off.checkedActivity || !off.readers.has(entry)) return
-    if (entry.capture || previous.session.status === "closed" || batch.id !== entry.conversationId || this.#list.quietSince(runtime.slice("d-".length))) return
-    if (batch.revision <= previous.revision || (previous.epoch && batch.epoch !== previous.epoch)) return
-    // Discard known old traffic. Clock skew can defer this hint to the regular check.
-    const refused = off.until - (this.#options.asleepMs ?? ASLEEP_MS)
-    if (!(Date.parse(at) > refused) || (batch.emittedAt !== undefined && batch.emittedAt <= refused)) return
-    off.checkedActivity = true
-    void this.#checkOwner(runtime, peer, entry)
-  }
-
   /** Only conversations that needed a copy should be read again, including one opened during the outage. */
   #deviceBack(runtime: string, peer: Peer): void {
     peer.heard++
@@ -919,7 +905,7 @@ export class CloudConversations {
     }
   }
 
-  async #checkOwner(runtime: string, peer: Peer, active?: Entry): Promise<void> {
+  async #checkOwner(runtime: string, peer: Peer): Promise<void> {
     const off = peer.off
     const connection = this.#session
     if (!off || !connection || (off.checking && !off.checking.signal.aborted)) return
@@ -928,10 +914,10 @@ export class CloudConversations {
     off.checking = check
     off.checkedPath = peer.path
     try {
-      // Check only the active reader for a stream hint. On a route change or timer, try one
-      // sibling if a Session is missing and move it to the back. A runtime refusal ends the round.
+      // A missing Session says nothing about its siblings. Try one other reader, in order, and leave
+      // missing readers at the back for the next round. A runtime refusal ends the whole round.
       let first: Entry | undefined
-      for (const entry of active ? [active] : off.readers) {
+      for (const entry of off.readers) {
         if (entry === first) break
         const id = entry.conversationId
         if (this.#entries.get(id) !== entry || entry.capture || entry.summary?.session.status === "closed") continue
@@ -947,7 +933,7 @@ export class CloudConversations {
         if (first) return
         first = entry
       }
-      if (!first && !active) peer.off = undefined
+      if (!first) peer.off = undefined
     } catch (error) {
       if (check.signal.aborted || peer.off !== off) return
       if (error instanceof OwnerUnavailableError && !error.unconfirmed) off.until = Date.now() + (this.#options.asleepMs ?? ASLEEP_MS)
@@ -2272,7 +2258,6 @@ export class CloudConversations {
           readings = this.#options.readings?.follow(stream, entry.summary?.session.title)
           const subscription = session.subscribe({ stream, after })
           this.#following.set(entry.threadId, subscription)
-          let openingHead = Infinity
           let gap = false
           while (!gap) {
             let frame: EventFrame
@@ -2287,8 +2272,6 @@ export class CloudConversations {
               continue
             }
             const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text })
-            // A numbered stream replays everything through its opening head before relaying new activity.
-            if (verdict.kind === "notice" || verdict.kind === "reread") openingHead = frame.seq
             if (verdict.kind === "notice" || verdict.kind === "duplicate") continue
             if (verdict.kind === "reread") {
               readings?.reread()
@@ -2305,9 +2288,7 @@ export class CloudConversations {
             if (!cursor.numbered && frame.seq <= entry.seq) continue
             this.#fromHead.delete(entry.threadId)
             entry.seq = frame.seq
-            const fresh = entry.runtime && frame.seq > openingHead && frame.seq < DIRECT_SEQ_BASE && frame.stream === stream &&
-              this.#session?.session === session && this.#following.get(entry.threadId) === subscription
-            this.#relay(entry, frame.event.text, fresh ? frame.at : undefined)
+            this.#relay(entry, frame.event.text)
             this.#saveSoon()
             failures = 0
             gapsInRow = 0
@@ -2366,7 +2347,7 @@ export class CloudConversations {
     })
   }
 
-  #relay(entry: Entry, line: string, gatewayAt?: string): void {
+  #relay(entry: Entry, line: string): void {
     // The Thread's object's own word on its machine, written into the stream as JSON: every conversation of the Thread
     // here shows it. Read only when the line says so, so a runtime's batches are never parsed for it.
     if (line.startsWith(MACHINE_NOTICE_PREFIX)) return this.#machineNotice(entry, line)
@@ -2394,9 +2375,8 @@ export class CloudConversations {
     this.#options.readings?.follow(entry.runtime ? entry.threadId : threadStream(entry.threadId)).heard(batch.emittedAt, compact)
     if (batch.trace) hostLog("sync", "traced update heard", { trace: batch.trace, conversation: target.conversationId, ...(batch.emittedAt !== undefined && { lagMs: Date.now() - batch.emittedAt }) })
     if (batch.trace && batch.emittedAt !== undefined) this.#options.liveLag?.({ heardMs: Math.max(0, Date.now() - batch.emittedAt), prompt: (batch.requests?.length ?? 0) > 0, compact })
-    const previous = target.summary
-    const before = previous?.session.status
-    const promptedBefore = previous?.promptedAt
+    const before = target.summary?.session.status
+    const promptedBefore = target.summary?.promptedAt
     const open = this.#heardRequests(target.conversationId, batch)
     if (target.summary) {
       const summary: LiveSummary = { ...target.summary, session: sessionAfter(target.summary.session, batch), revision: batch.revision }
@@ -2410,7 +2390,6 @@ export class CloudConversations {
     // turn begun and ended in one, or a summary this Mac never had), and the stream replays from where this Mac left it,
     // so a turn that ended while it slept or lost the link is heard as it catches up. Each end is said once.
     const after = target.summary?.session.status
-    if (gatewayAt && target === entry && entry.runtime && previous && after !== "closed") this.#gatewayActivity(entry.runtime, entry, previous, batch, gatewayAt)
     if (before !== "running" && after === "running") this.#endHeard.delete(target.conversationId)
     // Work began there: a turn, once as its session goes to running, carried by the request it's sending; and the
     // person's message or steer, which may come into a turn already running.

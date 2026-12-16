@@ -136,7 +136,7 @@ import { errorMessage } from "../base/error-message.js"
 import { SecretLocked, type LegacyFiles, type SecretRecord, type Secrets } from "../base/secrets.js"
 import { accountEventClock, type AccountEventClock, type AccountEventCursors, type AccountEventScope } from "./account-event-cursor.js"
 import { RequestTraces } from "./request-trace.js"
-import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
+import { CloudLink, PING_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
@@ -150,7 +150,6 @@ const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).l
 /** How long a browser sign-in may take; the cloud's sign-in request lasts as long. */
 const SIGN_IN_MS = 10 * 60_000
 const REQUEST_MS = 15_000
-const NETWORK_BURST_MS = 200
 /** Freshness for background refreshes; the last account reading survives this deadline. */
 export const CLOUD_FIN_LIMITS_MS = 30_000
 /**
@@ -390,8 +389,6 @@ export type CloudAccountOptions = {
   url: string | undefined
   /** False: every call to another device goes through the gateway, never a direct route (`MAKO_DIRECT_ROUTES=0`, a fixture desk). */
   direct?: boolean
-  /** Resolves when the OS listener is unavailable or stops. */
-  watchNetwork?: (changed: () => void, signal: AbortSignal) => Promise<void>
   /** Where the device credential is kept: a `mako-sign-in` record, one per data root. */
   secrets: Secrets
   secretName: string
@@ -544,9 +541,6 @@ export class CloudAccounts {
   #joining = false
   #token: HeldToken | undefined
   #tokenRequest: Promise<string> | undefined
-  #networkWatch: AbortController | undefined
-  #networkBurst: NodeJS.Timeout | undefined
-  #networkQuietUntil = 0
   #accountLink: CloudLink | undefined
   #runtimeLink: CloudLink | undefined
   /**
@@ -570,7 +564,6 @@ export class CloudAccounts {
    * TCP's retransmissions (seconds) before it's refused and retried on a new one.
    */
   #pool?: Agent
-  #freshRefresh = false
   /** How far each call got, for the log line of one that fails or is slow. */
   readonly #traces = new RequestTraces(CORRELATION_HEADER)
   #closed = false
@@ -2255,36 +2248,7 @@ export class CloudAccounts {
     }
   }
 
-  /** Where no native monitor runs, use the direct listener's existing address check. */
-  addressesChanged(): void {
-    if (!this.#networkWatch) this.#pathChanged()
-  }
-
-  /** A switch generates several address and route notifications. Batch from the first without extending the window. */
-  #pathChanged(): void {
-    if (this.#closed || !this.#accountLink || this.#networkBurst || Date.now() < this.#networkQuietUntil) return
-    this.#freshRefresh = Boolean(this.#pool)
-    this.#networkBurst = setTimeout(() => {
-      this.#networkBurst = undefined
-      this.#checkLinks("path")
-    }, NETWORK_BURST_MS)
-  }
-
-  /** A viewer can lose its socket while both of this device's own links keep answering. */
-  #checkLinks(reason: "path" | "network"): void {
-    this.#accountLink?.wake(reason)
-    this.#runtimeLink?.wake(reason)
-    for (const session of this.#sessions) session.wake()
-  }
-
-  #resetNetworkBurst(quietUntil = 0): void {
-    this.#networkQuietUntil = quietUntil
-    this.#freshRefresh = false
-    clearTimeout(this.#networkBurst)
-    this.#networkBurst = undefined
-  }
-
-  /** After sleep, reconnect now rather than at the next backoff step. */
+  /** After sleep or a network change: reconnect now rather than at the next backoff step. */
   wake(): void {
     if (this.#state.status === "signed-out" && this.#state.finishing && this.#finishing) {
       clearTimeout(this.#finishing)
@@ -2295,8 +2259,9 @@ export class CloudAccounts {
     const stale = this.#pool
     this.#pool = undefined
     void stale?.destroy().catch(() => undefined)
-    this.#resetNetworkBurst()
-    this.#checkLinks("network")
+    this.#accountLink?.wake("network")
+    this.#runtimeLink?.wake("network")
+    for (const session of this.#sessions) session.wake()
   }
 
   /** Whether the account's link is open and heard from within a ping (`CloudLink.heard`). */
@@ -2326,8 +2291,6 @@ export class CloudAccounts {
    */
   leaving(why: "sleep" | "quit"): void {
     if (this.#state.status !== "signed-in" || this.#closed) return
-    // A cancelled sleep releases the hold at the same time as the runtime's own quiet period.
-    this.#resetNetworkBurst(why === "quit" ? Infinity : Date.now() + QUIET_HOLD_MS)
     this.#goingQuiet(why)
     this.#runtimeLink?.quiet()
   }
@@ -2750,26 +2713,18 @@ export class CloudAccounts {
     }
     const trace = this.#traces.follow(correlationId)
     let response: CloudResponse
-    let fresh: Agent | undefined
     try {
       const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
       if (this.#closed) throw new CloudAccountError("The account connection is closed.")
       this.#checkEnrollment(scope)
-      // A refused dial after a switch needs a token. An idle HTTP socket can be as stranded as the
-      // links themselves. Isolate this one refresh without interrupting any call already in flight.
-      if (route === "devices.token" && this.#freshRefresh) {
-        this.#freshRefresh = false
-        fresh = new Agent()
-      }
-      const dispatcher = fresh ?? (this.#pool ??= new Agent())
-      response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
+      this.#pool ??= new Agent()
+      response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher: this.#pool })
     } catch (error) {
       // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
       report("unreachable", undefined, { error: errorMessage({ error }), reached: trace.describe() })
       if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
       throw error
     } finally {
-      void fresh?.close().catch(() => undefined)
       trace.end()
     }
     report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
@@ -2785,13 +2740,6 @@ export class CloudAccounts {
     this.#accountLink ??= this.#link("account", `/v1/accounts/${encodeURIComponent(stored.account.id)}/connect`, (socket, end) => this.#attachAccount(socket, end))
     this.#accountLink.start()
     this.#syncRuntime()
-    if (this.#options.watchNetwork && !this.#networkWatch) {
-      const watch = new AbortController()
-      this.#networkWatch = watch
-      const changed = () => { if (this.#networkWatch === watch) this.#pathChanged() }
-      const ended = () => { if (this.#networkWatch === watch) this.#networkWatch = undefined }
-      void this.#options.watchNetwork(changed, watch.signal).then(ended, ended)
-    }
   }
 
   /**
@@ -2969,9 +2917,6 @@ export class CloudAccounts {
   }
 
   #disconnect(): void {
-    this.#networkWatch?.abort()
-    this.#networkWatch = undefined
-    this.#resetNetworkBurst()
     this.#accountLink?.stop()
     this.#accountLink = undefined
     this.#runtimeLink?.stop()
