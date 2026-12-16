@@ -121,11 +121,26 @@ Its local copies can go once the account holds them all:
 - **Records:** every session's newest capture was pushed whole (`remote_pushed` ≥ the session's newest capture), and the account, asked just before, holds each unit at the store's version and every chunk of its content (`verifyHeld`).
 - **Worktree:** clean and pushed or landed. Otherwise a Git bundle of its unpushed commits and changes (the moves checkpoint) is in the account, verified by its SHA-256.
 
-A device lists a Thread through seven days after its last eligible activity
-(`SYNC_WINDOW_MS`), including its older Sessions up to the owner limit.
-A journal or native edit checks all eligible Sessions in that Thread together,
-even when the Thread has already aged off the list. A Session at work stays
-listed regardless of age. Paired devices share this list without a cloud plan.
+A device lists a Thread through exactly 168 elapsed hours after its latest
+eligible Session activity (`SYNC_WINDOW_MS`). The next millisecond is outside
+the window, even across daylight saving changes. The owner compares its wall
+clock to `activityAt`. A timestamp ahead of that clock counts as recent until
+the clock catches up and the week passes. A native Session uses the catalog's
+`updatedAt`. A journal or native edit checks all eligible Sessions in the
+Thread together, including older siblings of a Thread that had aged out.
+A Session working, waiting or moving stays eligible on its own. A deliberate
+Apex stays listed. Busy Sessions go first, then the most recent Threads.
+The limit of 2,000 Sessions per owner can split a Thread. Paired devices
+share this list without a cloud plan.
+
+While connected, one timer covers the next expiry and a five-minute
+reconciliation. Nearby expiries share a one-second reporting budget.
+Foreground work, sleep, a busy owner or a lost connection can delay delivery.
+A new link and the hourly reconciliation declare the current inventory again.
+During ownership review the device only withdraws previously announced rows
+it can still attribute to this enrollment. After a restart that partial
+inventory cannot identify every previous announcement. Leaving the list
+does not delete a journal, queued message or native history.
 
 For a Mako conversation, the owner uses the latest of creation, the person's
 last message or steer, and work recorded in its journal. Live output can move

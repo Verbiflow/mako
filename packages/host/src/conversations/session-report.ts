@@ -1,4 +1,4 @@
-import type { SessionPublication, ThreadStore } from "../threads/index.js"
+import type { SessionPublication, ThreadCatalog, ThreadStore } from "../threads/index.js"
 import type { RemoteAppHint } from "../contracts/remote-app.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { LISTED_ASK_OPTIONS, LISTED_LINEAGE, LISTED_PER_FRAME, LISTED_PER_OWNER, ReportedSessionSchema, rowsForLink, sameApex, sameHead, type ListedAsking, type ListedHead, type ListedMove, type ListedState, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
@@ -9,7 +9,7 @@ import type { FinAsk, NativeAgent } from "../contracts/native-agents.js"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { CheckoutHead } from "../contracts/checkout-heads.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
-import { listedAsThread } from "../contracts/thread-list.js"
+import { internalReviewSession, listedAsThread } from "../contracts/thread-list.js"
 import { nativeStartedAt } from "../contracts/worked-at.js"
 import { leadSession, threadName } from "../contracts/thread-names.js"
 import type { ExternalThreadActivity } from "../contracts/host-events-boot.js"
@@ -27,8 +27,8 @@ import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
 import { namedUuid } from "./cloud-moves.js"
-import { keepsParent, ownerFins, rememberFins } from "./fin-window.js"
-import { syncTier } from "./sync-window.js"
+import { finActivity, keepsParent, ownerFins, rememberFins } from "./fin-window.js"
+import { syncChangeAt, syncTier } from "./sync-window.js"
 import { asks, needsYouWaiting, type Waiting } from "@mako/protocol/attention"
 
 /** A rail row as the report reads it: a session one of this Mac's harnesses keeps, placed in its Thread and Session. */
@@ -238,6 +238,21 @@ export function threadActivity(rows: readonly Pick<ReportedSession, "thread" | "
   return newest
 }
 
+/** One deadline for the list, or for a cached upload scope that also distinguishes the first day. */
+export function nextSyncChange(rows: readonly ReportedSession[], now: number, tiers: boolean): number {
+  let at = Infinity
+  for (const time of threadActivity(rows).values()) at = Math.min(at, syncChangeAt(Date.parse(time), now, tiers))
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (!row.fins || seen.has(row.thread)) continue
+    seen.add(row.thread)
+    for (const fin of finActivity(row) ?? []) {
+      if (!fin.busy) at = Math.min(at, syncChangeAt(fin.at, now, tiers))
+    }
+  }
+  return at
+}
+
 /**
  * The Sessions this host owns, as the account's list shows them, one row each: its conversations, closed ones
  * included, and the sessions its harnesses keep that Mako hasn't opened (a terminal's Claude Code, Cursor's editor,
@@ -328,7 +343,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
       if (!allowed.sessions.has(row.session) || !allowed.threads.has(row.thread)) return
       if (!allowed.conversations.has(row.conversation) && row.conversation !== nativeConversation(row.session)) return
       if (row.nativeId && allowed.natives.get(`${row.harness}\n${row.nativeId}`) !== row.session) return
-      if (row.fins) {
+      if (row.fins && !sources.roster) {
         row.fins = row.fins.filter(fin => allowed.threads.has(fin.thread))
         if (!row.fins.length) delete row.fins
       }
@@ -426,8 +441,9 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   // An Apex is long-lived: quiet past the window, it stays on every device's list with its Fins, as it stays on this
   // Mac's rail, never gone from the phone a week after its last turn. A Thread that only started Fins stays while one
   // of them is at work, moved within the window or awaits a decision from the person.
-  const apexes = new Set(rows.flatMap((row) => (keepsParent(row, now) ? [row.thread] : [])))
-  const tiered = rows.filter((row) => apexes.has(row.thread) || syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now) !== undefined)
+  const retained = new Set<string>()
+  for (const row of rows) if (!retained.has(row.thread) && keepsParent(row, now)) retained.add(row.thread)
+  const tiered = rows.filter((row) => retained.has(row.thread) || syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now) !== undefined)
   const recent = tiered.sort((left, right) => syncOrder(left, right, threads)).slice(0, LISTED_PER_OWNER)
   if (quiet) {
     // The cut can split a Thread. A backed-up Session below it still belongs in project history.
@@ -525,11 +541,15 @@ export const ACTIVITY_REPORT_MS = 60_000
 
 /**
  * The row the link holds after `row` is reported over `sent`: `sent` still, when all that moved is the row's last
- * activity, less than `ACTIVITY_REPORT_MS` on. Its repository isn't shown, but a continue clones what it says.
+ * activity, less than `ACTIVITY_REPORT_MS` on. At the next reconcile after that minute the last update goes too.
  */
-function held(sent: ReportedSession | undefined, row: ReportedSession, same: (sent: ReportedSession, row: ReportedSession) => boolean = sameShown): ReportedSession {
+function held(sent: ReportedSession | undefined, row: ReportedSession, same: (sent: ReportedSession, row: ReportedSession) => boolean, now: number): ReportedSession {
+  if (sent === row) return row
   if (!sent || !same(sent, row) || sent.repository?.url !== row.repository?.url || sent.repository?.branch !== row.repository?.branch) return row
-  return Date.parse(row.activityAt) - Date.parse(sent.activityAt) < ACTIVITY_REPORT_MS ? sent : row
+  if (row.activityAt === sent.activityAt) return sent
+  const last = Date.parse(sent.activityAt)
+  const delta = Date.parse(row.activityAt) - last
+  return delta > 0 && delta < ACTIVITY_REPORT_MS && now - last < ACTIVITY_REPORT_MS ? sent : row
 }
 
 /**
@@ -569,7 +589,7 @@ export class SessionReporter {
    * The reports to send now on `link`, in order; none when nothing changed. A row whose shown fields changed says when
    * (`changedAt`, by its conversation), so the device that hears it knows how long the change took.
    */
-  reports(link: RuntimeLink, rows: readonly ReportedSession[], changedAt: (row: ReportedSession) => string | undefined = () => undefined): SessionsReport[] {
+  reports(link: RuntimeLink, rows: readonly ReportedSession[], changedAt: (row: ReportedSession) => string | undefined = () => undefined, at = -Infinity): SessionsReport[] {
     const fresh = link !== this.#link
     if (fresh) {
       this.#link = link
@@ -578,7 +598,7 @@ export class SessionReporter {
     const now = new Map(rows.map((row) => [row.session, row]))
     const changed = rows.filter((row) => {
       const sent = this.#sent.get(row.session)
-      return held(sent, row, this.#same) !== sent
+      return held(sent, row, this.#same, at) !== sent
     })
     const gone = [...this.#sent.values()].filter((row) => !now.has(row.session)).map(({ session, generation }) => ({ session, generation }))
     if (!fresh && !changed.length && !gone.length) return []
@@ -595,8 +615,8 @@ export class SessionReporter {
   }
 
   /** The reports went: they're what the link holds now. */
-  sent(rows: readonly ReportedSession[]): void {
-    const next = rows.map((row) => held(this.#sent.get(row.session), row, this.#same))
+  sent(rows: readonly ReportedSession[], at = -Infinity): void {
+    const next = rows.map((row) => held(this.#sent.get(row.session), row, this.#same, at))
     this.#sent.clear()
     for (const row of next) this.#sent.set(row.session, row)
   }
@@ -624,8 +644,15 @@ export class ReportWindow {
   readonly #paths = new Map<string, number>()
   readonly #threads = new Map<string, number[]>()
   readonly #natives = new Map<string, number>()
+  readonly #olderPaths: ReadonlyMap<string, string> | undefined
 
-  constructor(rows: ThreadRef[]) {
+  static read(catalog: Pick<ThreadCatalog, "recent">, since: string): ReportWindow {
+    const paths = new Map<string, string>()
+    return new ReportWindow(catalog.recent(since, paths), paths)
+  }
+
+  constructor(rows: ThreadRef[], olderPaths?: ReadonlyMap<string, string>) {
+    this.#olderPaths = olderPaths
     this.rows = rows
     for (const [index, ref] of rows.entries()) {
       this.#paths.set(ref.path, index)
@@ -642,9 +669,16 @@ export class ReportWindow {
     const index = this.#paths.get(ref.path)
     if (index === undefined) return false
     const held = this.rows[index]!
+    if (held.parent?.thread !== ref.parent?.thread) return false
     if (held.threadId !== ref.threadId || held.sessionId !== ref.sessionId || held.harness !== ref.harness || held.nativeId !== ref.nativeId) return false
     this.rows[index] = ref
     return true
+  }
+
+  path(harness: string, nativeId: string): string | undefined {
+    const ref = this.native(harness, nativeId)
+    if (!ref) return this.#olderPaths?.get(`${harness}\n${nativeId}`)
+    return ref.archived || ref.nativeArchived || ref.copyOnly || internalReviewSession(ref) ? undefined : ref.path
   }
 
   hasPath(path: string): boolean {
@@ -660,7 +694,7 @@ export class ReportWindow {
   fins(hidden: ReadonlySet<string>, localParent: (child: string) => string | undefined) {
     return (parent: string, harness: string, nativeId: string) => {
       const ref = this.native(harness, nativeId)
-      if (!ref?.threadId || localParent(ref.threadId) !== parent || ref.archived || ref.copyOnly || ref.nativeArchived) return undefined
+      if (!ref?.threadId || localParent(ref.threadId) !== parent || ref.archived || ref.copyOnly || ref.nativeArchived || internalReviewSession(ref)) return undefined
       if (hidden.has(threadArchiveKey({ kind: "native", provider: harness, nativeId })) || hidden.has(threadArchiveKey({ kind: "file", path: ref.path }))) return undefined
       return { threadId: ref.threadId, path: ref.path }
     }
@@ -788,11 +822,15 @@ export class SessionPublisher {
   readonly #touched = new Set<string>()
   readonly #touchedNative = new Set<string>()
   #reportedAt = Number.NEGATIVE_INFINITY
+  #expiresAt = Infinity
+  #expiredAt = Number.NEGATIVE_INFINITY
   /** When the whole list was last worked out: at least every `SWEEP_MS`, for what moves without an event. */
   #wholeAt = Number.NEGATIVE_INFINITY
   /** When every row was last told on the link, as on a new one (`RESEND_MS`). */
   #toldAllAt = Number.NEGATIVE_INFINITY
   #listed: readonly ReportedSession[] | undefined
+  /** A partial inventory cannot send owned on reconnect. Keep just the last successful list for this enrollment. */
+  #lastSent: readonly ReportedSession[] = []
   readonly #reportNow: (() => void) | undefined
   readonly #sent: (() => void) | undefined
   readonly #rowsSent: (() => void) | undefined
@@ -916,7 +954,7 @@ export class SessionPublisher {
     this.#deadline = undefined
   }
 
-  /** One owned wake for pending rows, a refused send, or the next whole-list reconcile; no one-second idle tick. */
+  /** One wake covers pending rows, a refused send, the next expiry and the next whole-list reconcile. */
   #reportAfter(ms: number): void {
     if (this.#closed || !this.#reportNow || !this.#current || this.#current.served.version < SESSIONS_VERSION) return
     const at = this.#now() + ms
@@ -1041,6 +1079,7 @@ export class SessionPublisher {
     const reportNow = this.#reportNow
     if (this.#shownAsked || !reportNow || !this.#current) return
     this.#shownAsked = true
+    if ((this.#shownAt.at(-1) ?? -Infinity) > this.#now()) this.#shownAt.length = 0
     this.#schedule(() => {
       this.#shownAsked = false
       this.#shownAt.push(this.#now())
@@ -1060,6 +1099,7 @@ export class SessionPublisher {
     const enrollment = this.#enrollment?.()
     if (this.#listedFor !== enrollment) {
       this.#listed = undefined
+      this.#lastSent = []
       this.#listedFor = enrollment
       this.#reporter.forget()
       this.#dirty = true
@@ -1069,6 +1109,12 @@ export class SessionPublisher {
     this.#cancelDeadline()
     if (!current || current.served.version < SESSIONS_VERSION) return
     const now = this.#now()
+    if (now < this.#reportedAt) {
+      // Old deadlines can be hours ahead after a clock correction. Rebuild before accepting another delta.
+      this.#reportedAt = this.#restUntil = this.#expiredAt = this.#toldAllAt = -Infinity
+      this.#shownAt.length = 0
+      this.#dirty = true
+    }
     // The rest the last report earned by its cost isn't over: this one waits it out, a change a list shows too, and
     // goes on the deadline set here as the rest ends, with no other event.
     if (this.#restUntil - now > REPORT_REST_MAX_MS) this.#restUntil = now + REPORT_REST_MAX_MS
@@ -1076,7 +1122,9 @@ export class SessionPublisher {
       this.#reportAfter(this.#restUntil - now)
       return
     }
-    if (!this.#urgent && now - this.#reportedAt < REPORT_MS) {
+    // The first expiry has its own deadline. Nearby ones share the normal one-second report budget.
+    const expiry = now >= this.#expiresAt
+    if (!this.#urgent && (!expiry || now - this.#expiredAt < REPORT_MS) && now - this.#reportedAt < REPORT_MS) {
       this.#reportAfter(this.#reportedAt + REPORT_MS - now)
       return
     }
@@ -1088,15 +1136,17 @@ export class SessionPublisher {
       this.#toldAllAt = now
     }
     const changed = this.#dirty || this.#touched.size > 0 || this.#touchedNative.size > 0
-    if (!changed && !this.#urgent && now - this.#wholeAt < SWEEP_MS) {
-      this.#reportAfter(this.#wholeAt + SWEEP_MS - now)
+    if (!expiry && !changed && !this.#urgent && now - this.#wholeAt < SWEEP_MS) {
+      this.#reportAfter(Math.min(this.#wholeAt + SWEEP_MS, this.#expiresAt) - this.#now())
       return
     }
-    const whole = this.#dirty || now - this.#wholeAt >= SWEEP_MS
-    const some = whole ? undefined : changed ? this.#withRowsOf() : this.#listed
+    const whole = this.#dirty || now - this.#wholeAt >= SWEEP_MS || (expiry && !changed)
+    const some = whole ? undefined : changed ? this.#withRowsOf(expiry) : this.#listed
     const all = some ?? this.#rows()
     if (!all) { this.#reportAfter(REPORT_MS); return }
     if (!some) this.#wholeAt = now
+    if (expiry) this.#expiredAt = now
+    this.#expiresAt = nextSyncChange(all, now, false)
     this.#listed = all
     this.#touched.clear()
     this.#touchedNative.clear()
@@ -1107,23 +1157,32 @@ export class SessionPublisher {
     this.#urgent = false
     this.#reportedAt = now
     this.#reportedLink = current.link
-    this.#reportAfter(this.#wholeAt + SWEEP_MS - now)
+    this.#reportAfter(Math.min(this.#wholeAt + SWEEP_MS, this.#expiresAt) - this.#now())
     const reports = this.#reporter.reports(current.link, rows, (row) => {
       const at = this.#changedAt.get(row.conversation)
       return at === undefined ? undefined : new Date(at).toISOString()
-    })
-    if (!reports.length) return
+    }, now)
+    if (!reports.length) {
+      // A Fin's copy can expire while the Apex or another Fin keeps the very same row visible.
+      if (expiry) this.#rowsSent?.()
+      return
+    }
     // Without a complete, attributable inventory an owned set would erase the previous device listing.
     const publication = this.#publication?.()
     for (const report of reports) {
       if (publication?.review) {
-        delete report.owned
+        if (report.owned) {
+          const kept = new Set(report.owned.map(row => row.session))
+          report.gone = this.#lastSent.filter(row => !kept.has(row.session)).map(({ session, generation }) => ({ session, generation }))
+          delete report.owned
+        }
         report.gone = report.gone.filter(row => publication.sessions.has(row.session))
       }
       report.reportedAt = new Date(now).toISOString()
     }
     if (reports.every((report) => current.served.sessions(report))) {
-      this.#reporter.sent(rows)
+      this.#reporter.sent(rows, now)
+      this.#lastSent = rows
       this.#rowsSent?.()
     } else {
       // Told again in full on its retry deadline, as a new link is.
@@ -1141,22 +1200,32 @@ export class SessionPublisher {
   }
 
   /** Replace entire affected Threads, so losing the last recent Session also withdraws its quiet siblings. */
-  #withRowsOf(): readonly ReportedSession[] | undefined {
+  #withRowsOf(expiry: boolean): readonly ReportedSession[] | undefined {
     const listed = this.#listed
     if (!listed || !this.#rowsOf) return undefined
     const fresh = this.#rowsOf(this.#touched, this.#touchedNative)
     if (!fresh) return undefined
+    // If a different Thread aged out during this edit, refresh the full inventory and its history too.
+    if (expiry && nextSyncChange(listed.filter(row => !fresh.threads.has(row.thread)), this.#reportedAt, false) <= this.#now()) return undefined
     const bySession = new Map(fresh.rows.map((row) => [row.session, row]))
     const rows: ReportedSession[] = []
     for (const row of listed) {
       const again = bySession.get(row.session)
+      // A move between Threads can change both sets of siblings, even if only the new placement is known.
+      if (again && again.thread !== row.thread) return undefined
       if (again) {
         rows.push(again)
         bySession.delete(row.session)
-      } else if (!fresh.threads.has(row.thread) && !this.#touched.has(row.conversation)) rows.push(row)
+      } else if (!fresh.threads.has(row.thread)) {
+        if (this.#touched.has(row.conversation) || (row.capture && this.#touchedNative.has(row.capture.path))) return undefined
+        rows.push(row)
+      }
     }
     // At capacity, only a full report can refill an opening or choose what an arrival displaces.
-    if (listed.length === LISTED_PER_OWNER && rows.length < listed.length) return undefined
+    if (listed.length === LISTED_PER_OWNER && (rows.length < listed.length || rows.some((row, index) => {
+      const previous = listed[index]!
+      return row !== previous && ((busyRow(previous) && !busyRow(row)) || row.activityAt < previous.activityAt)
+    }))) return undefined
     if (rows.length + bySession.size > LISTED_PER_OWNER) return undefined
     rows.push(...bySession.values())
     return rows

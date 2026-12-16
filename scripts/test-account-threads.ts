@@ -2314,3 +2314,115 @@ test("a hidden or differently attributed Fin cannot supply its parent's eligibil
   const asked = ownedSessions({ ...host([summary("c-1", old), summary("c-2", old)]), asked: id => id === "c-1" ? { for: "question", line: "Ready?" } : undefined })
   assert.deepEqual(asked.map(row => [row.conversation, row.state]), [["c-1", "waiting"]])
 })
+
+test("a partial inventory withdraws known expired rows after reconnect, without claiming the rest", async () => {
+  const sent: SessionsReport[] = []
+  let now = NOW
+  const served = { version: 28, live: () => true, ephemeral: () => true, sessions: (report: SessionsReport) => { sent.push(report); return true } }
+  const publication = { review: true, sessions: new Set([uuid(1), uuid(2)]), threads: new Set([uuid(100)]), conversations: new Set(["c-1", "c-2"]), natives: new Map<string, string>() }
+  const summaries = [summary("c-1", NOW), summary("c-2", NOW - SYNC_WINDOW_MS - 1)]
+  const publisher = new SessionPublisher({
+    now: () => now, publication: () => publication,
+    rows: () => ownedSessions({ ...host(summaries), publication, now: () => now }),
+  })
+  publisher.report({ link: await newLink(), served })
+  assert.equal(sent[0]?.listed.length, 2)
+  publisher.report(undefined)
+  now += SYNC_WINDOW_MS + 1
+  const current = { link: await newLink(), served }
+  publisher.report(current)
+  assert.deepEqual(sent.at(-1)?.gone.map(row => row.session), [uuid(1), uuid(2)])
+  assert.equal(sent.at(-1)?.owned, undefined)
+  now = NOW
+  publisher.report(current)
+  assert.equal(sent.at(-1)?.listed.length, 2, "a backward clock step cannot stall the publisher")
+  publisher.close()
+})
+
+test("an unchanged power object cannot keep a cached upload scope past a tier change", async () => {
+  const power = { onBattery: false, percent: 100, lowPower: false }
+  const rows = [{ ...row(1), nativeId: "native" }]
+  const scopes: SyncScope[] = []
+  let now = NOW
+  const link = { id: "fixture", base: "https://example.com", authorization: randomUUID() }
+  const uploads = new SessionUploads({
+    rows: () => rows, path: () => "/fixture", scopeVersion: () => "1",
+    links: async () => ({ state: "on", copies: link, originals: link }), power: async () => power,
+    scope: async scope => { scopes.push(scope) }, copies: async () => {}, originals: async () => {},
+    status: async () => null, backfill: async () => undefined, now: () => now,
+  })
+  for (const at of [0, 86_400_000, 86_400_001, SYNC_WINDOW_MS, SYNC_WINDOW_MS + 1, 0]) {
+    now = NOW + at
+    await uploads.tick()
+  }
+  assert.deepEqual(scopes.map(scope => scope.sessions.map(session => session.tier)), [["day"], ["week"], [], ["day"]])
+  assert.ok(scopes.every(scope => scope.history === "on"))
+})
+
+test("a busy row losing its priority at the cap makes room for the newest previously excluded Session", async () => {
+  let busy = true
+  const sessions = Array.from({ length: LISTED_PER_OWNER + 1 }, (_, i) => summary(`c-${i + 1}`, NOW - i))
+  const last = sessions.at(-1)!
+  const threads = Object.fromEntries(sessions.map((item, i) => [item.session.id, i + 1]))
+  const sources = (items: LiveSummary[]) => host(items, { threads, work: busy ? [work(last.session.id, "running")] : [] })
+  const publisher = new SessionPublisher({
+    rows: () => ownedSessions(sources(sessions)), now: () => NOW,
+    rowsOf: () => ({ rows: ownedSessions(sources([last])), threads: new Set([uuid(sessions.length)]) }),
+  })
+  const sent: SessionsReport[] = []
+  const current = { link: await newLink(), served: { version: 28, sessions: (report: SessionsReport) => { sent.push(report); return true }, live: () => true, ephemeral: () => false } }
+  publisher.report(current)
+  assert.equal(publisher.listed()?.[0]?.conversation, last.session.id)
+  busy = false
+  publisher.conversationMoved(last.session.id)
+  publisher.report(current)
+  assert.deepEqual(sent.at(-1)?.gone.map(row => row.session), [uuid(sessions.length)])
+  assert.deepEqual(sent.at(-1)?.listed.map(row => row.session), [uuid(LISTED_PER_OWNER)])
+  publisher.close()
+})
+
+test("an edit to one Thread does not strand another Thread's expiry or its quiet sibling", async () => {
+  const edge = NOW - SYNC_WINDOW_MS
+  let now = NOW
+  const sessions = [summary("c-1", edge), summary("c-2", edge - 1), summary("c-3", NOW)]
+  const options = { threads: { "c-3": 103 } }
+  const sources = (items: LiveSummary[]) => ({ ...host(items, options), now: () => now })
+  const publisher = new SessionPublisher({
+    now: () => now, rows: () => ownedSessions(sources(sessions)),
+    rowsOf: () => ({ rows: ownedSessions(sources(sessions.slice(2))), threads: new Set([uuid(103)]) }),
+  })
+  const sent: SessionsReport[] = []
+  const current = { link: await newLink(), served: { version: 28, sessions: (report: SessionsReport) => { sent.push(report); return true }, live: () => true, ephemeral: () => false } }
+  publisher.report(current)
+  assert.equal(publisher.listed()?.length, 3)
+  now++
+  publisher.conversationMoved("c-3")
+  publisher.report(current)
+  assert.deepEqual(sent.at(-1)?.gone.map(row => row.session), [uuid(1), uuid(2)])
+  publisher.close()
+})
+
+test("the next sweep publishes the last sub-minute activity and an older correction goes at once", async () => {
+  const sent: SessionsReport[] = []
+  let now = NOW
+  let activity = NOW
+  const publisher = new SessionPublisher({
+    now: () => now,
+    rows: () => [{ ...row(1), activityAt: new Date(activity).toISOString() }],
+  })
+  const current = { link: await newLink(), served: { version: 28, sessions: (report: SessionsReport) => { sent.push(report); return true }, live: () => true, ephemeral: () => false } }
+  publisher.report(current)
+  now += 1_000
+  activity = now
+  publisher.conversationMoved("c-1")
+  publisher.report(current)
+  assert.equal(sent.length, 1)
+  now += SWEEP_MS
+  publisher.report(current)
+  assert.equal(sent.at(-1)?.listed[0]?.activityAt, new Date(activity).toISOString())
+  activity = NOW - 1
+  publisher.conversationMoved("c-1")
+  publisher.report(current)
+  assert.equal(sent.at(-1)?.listed[0]?.activityAt, new Date(activity).toISOString())
+  publisher.close()
+})
