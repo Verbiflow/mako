@@ -117,6 +117,8 @@ export type TakenReady = { cloudThread: string; checkpoint?: string }
 /** `planned`: a Thread in the main checkout, kept ready at the worktree its move would make, which isn't there yet. */
 /** `repositories`: with `planned`, the main checkout's repositories it works in and the branch its move would make. */
 export type ReadyPlan = {
+  /** Recheck a managed checkout after Git packs it, before any bytes leave. */
+  checkPlace?(): void
   thread: string
   folder: string
   repository: CloudRepository
@@ -515,7 +517,7 @@ export class CloudReadiness {
       }
       const [checkpoint, sent] = await Promise.all([
         // A Thread in the main checkout sends its own changes, when a write or its turn's end asks; a worktree Thread its checkout.
-        plan.planned ? this.#sendThreadCheckpoints(account, ready, plan, working.thread, cause) : this.#sendCheckpoint(account, ready),
+        plan.planned ? this.#sendThreadCheckpoints(account, ready, plan, working.thread, cause) : this.#sendCheckpoint(account, ready, plan),
         withFreshLink(() => account.threadRecords(ready.cloudThread), (link) => this.#options.sendRecords(link, plan.paths)),
       ])
       ready.at = Date.now()
@@ -594,8 +596,8 @@ export class CloudReadiness {
   }
 
   /** The checkout's checkpoint, sent when it changed since the last; answers its hash when it went. */
-  async #sendCheckpoint(account: ReadinessAccount, entry: ReadyEntry): Promise<string | undefined> {
-    const sent = await this.#sendWorktreeCheckpoint(account, entry)
+  async #sendCheckpoint(account: ReadinessAccount, entry: ReadyEntry, plan: ReadyPlan): Promise<string | undefined> {
+    const sent = await this.#sendWorktreeCheckpoint(account, entry, plan)
     // Both at once, the moment the cloud holds it: a going-away read between them (its flush cut short) names this.
     if (sent) {
       entry.sent = sent
@@ -605,7 +607,7 @@ export class CloudReadiness {
   }
 
   /** The worktree's checkpoint, sent when it changed since the last; answers it whole when it went. */
-  async #sendWorktreeCheckpoint(account: ReadinessAccount, entry: ReadyEntry): Promise<MoveCheckpoint | undefined> {
+  async #sendWorktreeCheckpoint(account: ReadinessAccount, entry: ReadyEntry, plan: ReadyPlan): Promise<MoveCheckpoint | undefined> {
     await this.#disk(mkdir(this.#options.scratch, { recursive: true }))
     const scratch = await this.#disk(mkdtemp(join(this.#options.scratch, "ready-")))
     try {
@@ -615,6 +617,7 @@ export class CloudReadiness {
         entry.sent ??= checkpoint
         return undefined
       }
+      plan.checkPlace?.()
       await account.sendCheckpoint(entry.cloudThread, checkpoint, file)
       return checkpoint
     } finally {

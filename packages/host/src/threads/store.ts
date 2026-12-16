@@ -4,7 +4,8 @@ import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
-import { realPath } from "../base/real-folders.js"
+import { FileLockBusyError, withFileLock, withFileLockSync } from "../base/file-lock.js"
+import { realPath, sameFolder } from "../base/real-folders.js"
 import { dirname, join } from "node:path"
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite"
 import { z } from "zod"
@@ -2986,6 +2987,48 @@ export class ThreadStore {
     return current
   }
 
+  /** A move transfers one Thread. Its checkout cannot also belong to another Thread, in either direction. */
+  assertMovePlace(id: string, paths: readonly string[] = []): void {
+    const thread = ThreadIdSchema.parse(id)
+    const owner = this.placeOf(thread)
+    // The stored owner may have since merged into this Thread. Follow its old ids too.
+    const shared = this.sql(`WITH RECURSIVE owners(id) AS (
+      SELECT ? UNION SELECT t.id FROM threads t JOIN owners o ON t.merged_into = o.id
+    ) SELECT 1 FROM thread_places WHERE place_thread IN owners OR thread_id IN owners LIMIT 1`).get(owner)
+    if (owner !== thread || shared) throw new SharedMovePlaceError()
+    if (!paths.length) return
+    const rows = this.worktrees()
+    const own = rows.filter(row => row.thread === owner)
+    const changed = own.length > 0 && (own.length !== paths.length || own.some(row => !paths.some(path => sameFolder(path, row.path))))
+    if (changed || rows.some(row => row.thread !== owner && paths.some(path => sameFolder(path, row.path))))
+      throw new Error("The Thread’s worktree changed. Continue on its current device and check its project before moving it.")
+  }
+
+  /** Serialize only the checkout write with making a sibling. An earlier sibling transaction must commit
+   * before the check, and a later one checks this lock inside its own transaction. A crash drops the lock. */
+  async writeMovePlace<T>(id: string, paths: readonly string[], write: () => Promise<T>): Promise<T> {
+    const thread = ThreadIdSchema.parse(id)
+    return withFileLock(this.placeLock(thread), async () => {
+      this.write(() => this.assertMovePlace(thread, paths))
+      return write()
+    })
+  }
+
+  private placeLock(thread: ThreadId): string {
+    return join(this.path + ".places", thread)
+  }
+
+  private checkPlaceChange(thread: string): void {
+    const path = this.placeLock(this.placeOf(ThreadIdSchema.parse(thread)))
+    if (!existsSync(path)) return
+    try {
+      withFileLockSync(path, () => {}, { waitMs: 0 })
+    } catch (error) {
+      if (error instanceof FileLockBusyError) throw new Error("This worktree is being updated. Try again when the update finishes.", { cause: error })
+      throw error
+    }
+  }
+
   /** The Threads a split made, each with the Thread and Session it came from, for a window carrying what it kept by Thread. */
   threadSplits(): { thread: ThreadId; from: ThreadId; session: SessionId; fromTitle?: string }[] {
     return this.sql("SELECT thread_id, from_thread, session_id, from_title FROM thread_splits ORDER BY from_thread, position").all().map((row) => {
@@ -2996,6 +3039,7 @@ export class ThreadStore {
 
   /** A Thread of its own for a fork or a second conversation, in `source`'s place. */
   private mintBeside(source: string, why: "fork" | "new", origin: SessionOrigin, parent: string | null, actor: Actor, owner: ExecutionOwner = this.self, id?: SessionId): string {
+    this.checkPlaceChange(source)
     const session = this.mintSession(origin, parent, actor, owner, id)
     const thread = randomUUID()
     this.sql("INSERT INTO threads (id, owner_id, created_at, created_by) VALUES (?, ?, ?, ?)").run(thread, this.localPrincipal, this.now(), JSON.stringify(actor))
@@ -3281,6 +3325,7 @@ export class ThreadStore {
     return this.write(() => {
       const dropped = this.sql("DELETE FROM apexes WHERE thread_id = ?").run(thread).changes > 0
       if (dropped && this.oneConversation) {
+        this.checkPlaceChange(thread)
         const made = splitApex(this.prepared, thread, this.now())
         if (made.length) hostLog("threads", "an Apex made a Thread again keeps its newest conversation; its earlier ones are Threads beside it", { thread, made: made.length })
       }
@@ -3467,10 +3512,11 @@ export class ThreadStore {
     this.write(() => {
       const found = this.sql("SELECT checkout FROM thread_worktree_repositories WHERE path = ?").get(path)
       const checkout = found ? z.object({ checkout: z.string() }).parse(found).checkout : path
+      const owner = this.sql("SELECT thread_id FROM thread_worktrees WHERE path = ? AND device_id = ?").get(checkout, this.deviceId)
+      if (owner) this.checkPlaceChange(MembershipRowSchema.parse(owner).thread_id)
       this.sql("DELETE FROM thread_worktree_repositories WHERE path = ?").run(path)
       if (checkout !== path && this.sql("SELECT 1 AS found FROM thread_worktree_repositories WHERE checkout = ? LIMIT 1").get(checkout)) return
       this.sql("DELETE FROM thread_worktree_repositories WHERE checkout = ?").run(checkout)
-      const owner = this.sql("SELECT thread_id FROM thread_worktrees WHERE path = ? AND device_id = ?").get(checkout, this.deviceId)
       this.sql("DELETE FROM thread_worktrees WHERE path = ? AND device_id = ?").run(checkout, this.deviceId)
       // The place is gone: a Thread that shared it doesn't inherit the owner's next worktree.
       if (owner && !this.sql("SELECT 1 AS found FROM thread_worktrees WHERE thread_id = ?").get(MembershipRowSchema.parse(owner).thread_id))
@@ -4226,6 +4272,13 @@ export class ThreadStore {
     }, MoveBeganSchema))
   }
 
+  /** The last checkout this store sent away. A return can arrive before the claim receipt does. */
+  lastDeparture(thread: string): MoveId | undefined {
+    const row = this.sql(`SELECT id AS move FROM moves WHERE thread_id = ? AND source_kind = ? AND source_id = ?
+      AND phase IN ('released', 'arrived') ORDER BY rowid DESC LIMIT 1`).get(thread, ...ownerColumns(this.self))
+    return row ? MovedSchema.parse(row).move : undefined
+  }
+
   moveStatus(move: MoveId): MoveStatus | undefined {
     const row = this.moveRow(MoveIdSchema.parse(move))
     return row && { phase: row.phase, thread: ThreadIdSchema.parse(row.thread_id), target: ownerFrom(row.target_kind, row.target_id) }
@@ -4763,6 +4816,8 @@ export class ThreadStore {
   private merge(loser: string, winner: string, reason: string, actor: Actor): void {
     const membership = MembershipRowSchema.parse(this.sql("SELECT thread_id FROM memberships WHERE session_id = ?").get(loser))
     const winnerThread = this.placeSession(winner).thread
+    this.checkPlaceChange(membership.thread_id)
+    this.checkPlaceChange(winnerThread)
     for (const table of ["journals", "sources", "locators", "native_claims"])
       this.sql(`UPDATE ${table} SET session_id = ? WHERE session_id = ?`).run(winner, loser)
     this.sql("UPDATE sessions SET parent_session = ? WHERE parent_session = ?").run(winner, loser)
@@ -5382,6 +5437,12 @@ export class ThreadStore {
     } finally {
       this.depth -= 1
     }
+  }
+}
+
+export class SharedMovePlaceError extends Error {
+  constructor() {
+    super("Another Thread shares this worktree. Keep working on the current device or start a separate Thread in its own worktree.")
   }
 }
 

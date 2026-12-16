@@ -1647,22 +1647,30 @@ test("a desktop asks only on explicit clone and an old gateway leaves the peer f
   const input = { account: cloud.account.id, device, remote: "https://github.com/acme/shop", folder: join(scratch, randomUUID()), operation: "clone" as const }
   const key = await softwareSigner(await newKeyPair())
   const signRead = (scope: DesktopGitScope) => signDesktopGit(scope, cloud.url, key, Date.now())
+  const allowed = async () => true
   const requests = () => cloud.calls.filter((call) => call.includes("/github-"))
   await mac.accounts.ready()
   await mac.accounts.sessionListings()
   mac.accounts.session().close()
   assert.deepEqual(requests(), [], "opening the account session and listing Threads ask nothing about GitHub")
-  assert.equal(await mac.accounts.desktopGitRead({ ...input, account: "wrong" }, signRead), false)
-  assert.equal(await mac.accounts.desktopGitRead({ ...input, device: "other" }, signRead), false)
+  assert.equal(await mac.accounts.desktopGitRead({ ...input, account: "wrong" }, signRead, allowed), false)
+  assert.equal(await mac.accounts.desktopGitRead({ ...input, device: "other" }, signRead, allowed), false)
+  assert.equal(await mac.accounts.desktopGitRead(input, signRead, async () => false), false)
   assert.deepEqual(requests(), [])
-  assert.equal(await mac.accounts.desktopGitRead(input, signRead), false)
+  assert.equal(await mac.accounts.desktopGitRead(input, signRead, allowed), false)
   assert.deepEqual(requests(), ["GET /v1/accounts/u1/github-account", "POST /v1/accounts/u1/github-access/desktop-read"])
   assert.equal(existsSync(input.folder), false)
+  let current = true
+  assert.equal(await mac.accounts.desktopGitRead(input, async (scope) => {
+    current = false
+    return signRead(scope)
+  }, async () => current), false)
+  assert.equal(requests().length, 3, "a placement change during signing prevents dispatch")
   assert.equal(await mac.accounts.desktopGitRead(input, async (scope) => {
     await mac.accounts.signOut()
     return signRead(scope)
-  }), false)
-  assert.equal(requests().length, 3, "no dispatch on a changed enrollment")
+  }, allowed), false)
+  assert.equal(requests().length, 4, "no dispatch on a changed enrollment")
 })
 
 test("who cloud commits are authored as is read and chosen through the account, As you until chosen otherwise", async () => {

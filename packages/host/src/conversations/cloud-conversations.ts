@@ -1644,10 +1644,16 @@ export class CloudConversations {
       throw error
     }
     const started = LiveSummarySchema.parse(decodeRuntimeValue(value))
-    const where = { elsewhere: name, ...(kind && { elsewhereKind: kind }) }
-    entry.summary = summaryOf({ ...started, ...where })
+    const answer = { ...started, elsewhere: name, ...(kind && { elsewhereKind: kind }) }
+    // The account can publish this Session while the start reply is in flight. Keep its corrected project and source.
+    const listed = this.#entries.get(id) === entry ? entry.summary : undefined
+    if (listed?.accountListed && listed.threadId === started.threadId && listed.sessionId === started.sessionId && listed.session.id === started.session.id) {
+      answer.accountListed = true
+      answer.rail = listed.rail
+    }
+    entry.summary = summaryOf(answer)
     hostLog("cloud-conversations", "a new Thread started on another device", { conversationId: id, device, harness, worktree: options.worktree === true, ms: Math.round(performance.now() - began) })
-    return encodeRuntimeValue({ ...started, ...where })
+    return encodeRuntimeValue(answer)
   }
 
   /** The local device, while the account still lists this project on the chosen owner. */
