@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.177.4"
+    "version": "0.178.0"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / /compact / Without reading anything, which day did notes.md name? A turn, a manual compaction, then a turn that leans on the summary.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/12/rollout-2026-12-12T22-12-34-01a26c50-a793-79d3-a4dd-5068caaaf290.jsonl",
+      "path": ".codex/sessions/2026/12/16/rollout-2026-12-16T02-21-49-01a27ca7-ebbc-7c62-ab9e-81ce3baa1262.jsonl",
       "known": []
     }
   ]

@@ -25,7 +25,7 @@ import { unpublished } from "./lib/pinned-builds.ts"
  * shows what the release changed and its checks say whether Mako still
  * works on it. Nothing here spends model usage: the session flows run
  * against `scripts/scripted-model.ts`, and a harness whose flows need its
- * own model is skipped by `harness:decode-pairs --sealed`.
+ * own model cannot verify a bump with `--sealed --expect-version`.
  *
  *   npx tsx scripts/bump-harness-versions.ts --dry-run       what would move; changes nothing
  *   npx tsx scripts/bump-harness-versions.ts --json          the same, as JSON (the workflow's matrix)
@@ -238,21 +238,16 @@ interface Step {
   name: string
   ok: boolean
   detail?: string
-  /** Why a step that passed did nothing for a harness (its flows need a program this runner lacks): never a pass. */
-  skipped?: string
 }
 
 function run(name: string, command: string, args: string[], steps: Step[], env: NodeJS.ProcessEnv = process.env): boolean {
   console.log(`\n$ ${[command, ...args].join(" ")}`)
   const result = spawnSync(command, args, { cwd: REPO, env, stdio: ["ignore", "inherit", "pipe"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
   process.stderr.write(result.stderr ?? "")
-  const ok = result.status === 0
+  const skipped = skippedOf(result.stderr ?? "")
+  const ok = result.status === 0 && !skipped
   const step: Step = { name, ok }
-  if (!ok) step.detail = failureOf(result.stderr ?? "") || `exited with ${result.status ?? result.signal}`
-  else {
-    const skipped = skippedOf(result.stderr ?? "")
-    if (skipped) step.skipped = skipped
-  }
+  if (!ok) step.detail = skipped ? `Skipped: ${skipped}` : failureOf(result.stderr ?? "") || `exited with ${result.status ?? result.signal}`
   steps.push(step)
   return ok
 }
@@ -277,18 +272,17 @@ export function skippedOf(stderr: string): string | undefined {
 /** A step's result as its row or line says it. */
 function outcome(step: Step): string {
   if (!step.ok) return `**failed**${step.detail ? `: ${step.detail}` : ""}`
-  return step.skipped ? `**skipped**: ${step.skipped}` : "passed"
+  return "passed"
 }
 
-/** Moves one declaration: tested, and the bundled package's version for a bundled runtime. */
-function moveDeclaration(reading: Reading, tested: string, today: string): void {
+/** Move the candidate and its package. The checked date stays with the review it describes. */
+function moveDeclaration(reading: Reading, tested: string): void {
   let text = readFileSync(reading.file, "utf8")
   const replace = (pattern: RegExp, value: string, what: string) => {
     if (!pattern.test(text)) throw new Error(`${reading.file} has no ${what} the bump can move`)
     text = text.replace(pattern, value)
   }
   replace(/tested: "[^"]+"/, `tested: "${tested}"`, "tested version")
-  replace(/on: "\d{4}-\d{2}-\d{2}"/, `on: "${today}"`, "checked date")
   if (reading.versions.bundled && reading.newest)
     replace(/(bundled: \{ package: "[^"]+", version: )"[^"]+"/, `$1"${reading.newest}"`, "bundled version")
   // Where the bundled build stands among the builds of a program it imports: the day npm published it.
@@ -374,7 +368,13 @@ async function installTested(provider: string, steps: Step[]): Promise<void> {
   }
 }
 
-function driftTools(provider: string, steps: Step[]): void {
+function sessionFlows(provider: string, tested: string, steps: Step[]): void {
+  const args = ["run", "harness:decode-pairs", "--", provider, "--sealed", "--expect-version", tested]
+  if (options.write) args.push("--write")
+  run("session flows against the scripted model", "npm", args, steps)
+}
+
+function driftTools(provider: string, tested: string, steps: Step[]): void {
   const scripts = PackageJson.parse(JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"))).scripts ?? {}
   // A harness whose protocol types are generated from its CLI regenerates them.
   if (scripts[`generate:${provider}-inputs`]) run(`generate:${provider}-inputs`, "npm", ["run", `generate:${provider}-inputs`], steps)
@@ -384,7 +384,7 @@ function driftTools(provider: string, steps: Step[]): void {
   run("harness:self-report", "npm", ["run", "harness:self-report", "--", provider], steps)
   // docs/harness-concepts.md names each harness's self-report and recorded tools, generated from them.
   run("harness:concepts", "npm", ["run", "harness:concepts"], steps)
-  run("session flows against the scripted model", "npm", ["run", "harness:decode-pairs", "--", provider, "--write", "--sealed"], steps)
+  sessionFlows(provider, tested, steps)
   // The run events each recorded pair projects to (scripts/fixtures/run-events/<harness>/) follow the pairs just recorded:
   // left behind, test:run-events failed every bump, one at the same version too, on new session ids alone.
   run("run events from the recorded pairs", "npx", ["tsx", "--tsconfig", "tsconfig.app.json", "scripts/test-run-events.ts", "--update"], steps)
@@ -401,7 +401,7 @@ function summary(reading: Reading, steps: Step[]): string {
     `Moves ${reading.provider}'s tested version from ${reading.versions.tested} to the vendor's newest release, ${reading.newest} (${feedName(reading.versions.feed)}).`,
     ...reading.withdrawn ? ["", `${reading.versions.tested} is no longer published (${reading.withdrawn}), so every install of it fails until this lands.`] : [],
     "",
-    "Opened by the daily harness bump (`scripts/bump-harness-versions.ts`). The drift tools and session flows ran against a scripted model, so no account or usage was involved. A green bump lands by itself (`.github/workflows/harness-bump-land.yml`); a red one stays open, labelled `bump-red`, and out of Mako's Update until what broke is fixed, and people who update outside Mako already run it, because a newer version always runs.",
+    "Opened by the daily harness bump (`scripts/bump-harness-versions.ts`). The session checks require fresh flows against a scripted model. Review the recorded tools and concepts before updating the vocabulary and checked evidence. A green bump lands by itself (`.github/workflows/harness-bump-land.yml`); a red one stays open, labelled `bump-red`, and out of Mako's Update until what broke is fixed, and people who update outside Mako already run it, because a newer version always runs.",
     "",
     "| Step | Result |",
     "| --- | --- |",
@@ -413,7 +413,6 @@ function summary(reading: Reading, steps: Step[]): string {
 /* -------------------------------------------------------------------- run */
 
 const only = positionals
-const today = new Date().toISOString().slice(0, 10)
 
 if (options.keep) {
   if (only.length !== 1) throw new Error("--keep takes one harness: name it")
@@ -443,7 +442,7 @@ if (options.keep) {
       const shipped = PackageJson.parse(JSON.parse(readFileSync(join(REPO, "node_modules", reading.versions.bundled.package, "package.json"), "utf8")))
       tested = shipped.claudeCodeVersion ?? shipped.version
     }
-    moveDeclaration(reading, tested, today)
+    moveDeclaration(reading, tested)
     steps.push({ name: `declaration moved to ${tested}`, ok: true })
     await keepBuilds(provider, reading.versions, tested, steps)
     await writeDigests(provider, reading.versions, tested, steps)
@@ -459,17 +458,21 @@ if (options.keep) {
     }
     // The declaration this process loaded is the old one: install through a fresh process that reads the new one.
     run(`install ${provider} ${tested}`, "npx", ["tsx", "scripts/bump-harness-versions.ts", provider, "--install"], steps)
-    driftTools(provider, steps)
+    driftTools(provider, tested, steps)
     checks(steps)
     if (options.summary) writeFileSync(options.summary, summary({ ...reading, newest: reading.newest }, steps))
   } else {
     await installTested(provider, steps)
-    if (options.verify) run("session flows against the scripted model", "npm", ["run", "harness:decode-pairs", "--", provider, "--sealed"], steps)
+    if (options.verify) {
+      const declared = declarations().find((entry) => entry.provider === provider)
+      if (!declared) throw new Error(`${provider} declares no versions`)
+      sessionFlows(provider, declared.versions.tested, steps)
+    }
     if (options.summary) writeFileSync(options.summary, steps.map((step) => `- ${step.name}: ${outcome(step).replaceAll("**", "")}`).join("\n") + "\n")
   }
   for (const step of steps) {
-    const said = step.detail ?? step.skipped
-    console.log(`${!step.ok ? "FAILED" : step.skipped ? "SKIP  " : "ok    "} ${step.name}${said ? ` · ${said}` : ""}`)
+    const said = step.detail
+    console.log(`${step.ok ? "ok    " : "FAILED"} ${step.name}${said ? ` · ${said}` : ""}`)
   }
   process.exitCode = steps.every((step) => step.ok) ? 0 : 1
 } else {
