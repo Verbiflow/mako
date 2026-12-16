@@ -47,8 +47,6 @@ const unexpected = async () => assert.fail("unexpected write, hosted copy or mac
 
 async function pair(t: TestContext, count = 1, options: {
   olderRoster?: boolean
-  includeChildren?: boolean
-  publishOutputs?: (media: TurnMedia, row: ListedSession, root: string, blocks: LiveSnapshot["blocks"]) => Promise<void>
   mixed?: boolean; old?: boolean; busy?: boolean | "waiting"; oldChildren?: boolean; native?: boolean; long?: boolean; queue?: boolean
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
@@ -101,7 +99,7 @@ async function pair(t: TestContext, count = 1, options: {
   assert.ok(row && sibling)
   const catalog = new Map([["listed-parent", false]])
   const state = {
-    requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
+    catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
     enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
@@ -129,7 +127,6 @@ async function pair(t: TestContext, count = 1, options: {
       call: async (operation, signal) => {
         assert.equal(local, windows)
         assert.deepEqual(operation.target, { kind: "runtime", runtimeId: "d-" + mac })
-        state.requestBytes += Buffer.byteLength(operation.input.text)
         operations.push({ op: operation.op, passive: !!operation.passive })
         const response = await client.call(operation, signal)
         if (!response.ok) state.failures++
@@ -217,17 +214,6 @@ async function pair(t: TestContext, count = 1, options: {
     readOutput = read
     return { snapshot, media, data, read, root, artifacts, checked }
   }
-  const publishing = options.publishOutputs && await output()
-  const published = new Map<string, LiveSnapshot>()
-  if (publishing && options.publishOutputs) {
-    await options.publishOutputs(publishing.media, row, root, publishing.snapshot.blocks)
-    if (options.includeChildren) for (const { child } of agents) {
-      const listed = { ...row, thread: child.thread, session: child.session, conversation: child.conversation, harness: "claude" }
-      const view = page(listed)
-      await options.publishOutputs(publishing.media, listed, root, view.blocks)
-      published.set(child.conversation, view)
-    }
-  }
   const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
     runtimeId: "d-" + mac, build: "test", watch: (ids) => { for (const id of ids) watched.add(id) },
     invoke: async (channel, args, caller = "web", history) => withHostClient(caller, async () => {
@@ -258,9 +244,8 @@ async function pair(t: TestContext, count = 1, options: {
       assert.equal((await home.route(channel, args)).handled, false, "the owner reads its own journal")
       const listed = state.rows.find(item => item.conversation === id)
       const agent = agents.find((agent) => agent.child.conversation === id)
-      const value = id === row.conversation ? { ...(publishing?.snapshot ?? page(row)), nativeAgents: { agents: [...agents], limited: false } }
+      const value = id === row.conversation ? { ...page(row), nativeAgents: { agents: [...agents], limited: false } }
         : listed ? page(listed)
-        : published.has(id) ? published.get(id)
         : agent && { ...page({ ...row, thread: agent.child.thread, session: agent.child.session, conversation: id, harness: "claude" }), parent: { thread: row.thread, session: row.session } }
       if (channel === "mako:read-live-file") {
         const file = await readOutput(id, String(args[1]), args[2] === "preview" ? "preview" : undefined)
@@ -289,12 +274,7 @@ async function pair(t: TestContext, count = 1, options: {
           return { journal, snapshot: { ...value, blocks: [] }, still: () => true }
         }
         return readPeerHistory(access, id, async () => {
-          const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null, cold,
-            publishing && ((view, known) => publishing.artifacts.offer(id, view, known)))
-          for (const file of chunk.outputs ?? []) {
-            state.proofs++
-            if (file.data) state.offeredBytes += Buffer.byteLength(file.data, "base64")
-          }
+          const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null, cold)
           await state.before(id)
           return encodeRuntimeValue(chunk)
         })
@@ -328,7 +308,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { output, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: () => {
       const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, revision: state.revision, updates: [] } })
       owner.live(parent, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)), { n: 1 })
@@ -1216,7 +1196,7 @@ test("free desktop opens the exact published output, then reopens small copies o
   await assert.rejects(d.bridge.readLiveFile(id, path))
 })
 
-async function reported(t: TestContext) {
+test("a reported document requires the exact local Fin, both grants, its data root and the original bytes", async t => {
   const d = await pair(t)
   const { snapshot, root, data } = await d.output()
   const child = d.agents[0]!.child
@@ -1231,32 +1211,6 @@ async function reported(t: TestContext) {
     report: { child: ThreadIdSchema.parse(child.thread), summary: "Report", ownerGeneration: 1, id: "report", at: Date.now(), status: "done", artifacts: [artifact] },
   }] } })
   await d.filled()
-  return { d, child, id, path, data, root, snapshot, artifact }
-}
-
-test("a late parent file reply cannot cross a producer withdrawal and re-admission", async t => {
-  const { d, id, path } = await reported(t)
-  const sent = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
-  d.state.before = async () => { sent.resolve(); await release.promise }
-  const pending = Promise.allSettled([d.bridge.readLiveFile(id, path)])
-  try {
-    await sent.promise
-    d.state.before = async () => {}
-    const removed = d.agents.pop()!
-    await d.bridge.liveRead(id, { kind: "snapshot" })
-    await d.filled(2)
-    d.agents.push(removed)
-    await d.bridge.liveRead(id, { kind: "snapshot" })
-    await d.filled()
-  } finally { release.resolve() }
-  assert.equal((await pending)[0]!.status, "rejected")
-  await d.offline()
-  await assert.rejects(d.bridge.readLiveFile(id, path), /isn’t saved/)
-})
-
-test("a reported document requires the exact local Fin, both grants, its data root and the original bytes", async t => {
-  const { d, child, id, path, data, root, snapshot, artifact } = await reported(t)
   const picture = join(data(child.thread), "proof.png")
   const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aL8AAAAASUVORK5CYII=", "base64")
   await writeFile(picture, bytes)
@@ -1390,179 +1344,6 @@ test("foreground output opens queue ahead of previews without running more than 
     assert.equal(await preview, undefined)
     assert.deepEqual(checked.slice(0, 3), paths)
   })
-})
-
-test("first offline open reuses a whole write and a verified show without a foreground read", async t => {
-  const document = "# Delivery\n" + "x".repeat(1024)
-  const html = "<h1>Delivered</h1>"
-  const d = await pair(t, 1, { publishOutputs: async (media, row, root, blocks) => {
-    const path = join(root, "chart.html")
-    await writeFile(path, html)
-    const shown = await media.show(path, { conversation: row.conversation })
-    await rm(path)
-    blocks.push(
-      { type: "tool", id: "write", status: "completed", at: Date.now(),
-        effects: [{ kind: "write", path: join(root, "report.md"), content: document }] },
-      { type: "tool", id: "shown", status: "completed", at: Date.now(),
-        details: [{ type: "media", via: "show", files: [{ path, digest: shown.digest }] }] },
-    )
-  } })
-  await d.filled()
-  assert.equal(d.calls.length, 3)
-  assert.equal(d.state.proofs, 2)
-  assert.equal(d.state.offeredBytes, Buffer.byteLength(html))
-  assert.ok(d.calls.every(call => call === "mako:live-read"))
-  assert.ok(d.operations.every(call => call.passive))
-  assert.ok(d.saved().every(page => !page.includes("Delivery") && !page.includes("chart.html")))
-  const start = performance.now()
-  await d.offline()
-  const opened = performance.now()
-  for (const [name, content] of [["report.md", document], ["chart.html", html]] as const) {
-    const file = await d.bridge.readLiveFile(d.row.conversation, join(d.root, name))
-    assert.equal(file.contents, content)
-    assert.equal(file.generatedSha256, createHash("sha256").update(content).digest("hex"))
-  }
-  assert.equal(d.calls.length, 3)
-  t.diagnostic(JSON.stringify({ calls: d.calls.length, requests: d.state.requestBytes, replies: d.state.bytes,
-    addedBodies: d.state.offeredBytes, restartMs: opened - start, firstTwoMs: performance.now() - opened }))
-  await assert.rejects(d.bridge.readLiveFile(d.sibling.conversation, join(d.root, "report.md")), /isn’t saved/)
-})
-
-test("passive pages skip large files, missing proofs, expired or partial writes and withheld text", async t => {
-  const d = await pair(t, 1, { publishOutputs: async (media, row, root, blocks) => {
-    const path = join(root, "page.html")
-    await writeFile(path, "a".repeat(16 * 1024 + 1))
-    const shown = await media.show(path, { conversation: row.conversation })
-    const at = Date.now()
-    blocks.push(
-      { type: "tool", id: "shown", status: "completed", at,
-        details: [{ type: "media", via: "show", files: [{ path, digest: shown.digest }, { path: join(root, "other.png") }] }] },
-      { type: "tool", id: "old", status: "completed", at: at - SYNC_WINDOW_MS - 1, effects: [{ kind: "write", path: join(root, "old.md"), content: "old" }] },
-      { type: "tool", id: "masked", status: "completed", at, effects: [{ kind: "write", path: join(root, "private.md"), content: "private marker" }] },
-      { type: "tool", id: "partial", status: "completed", at, input: "z".repeat(4096), effects: [{ kind: "write", path: join(root, "partial.md"), content: "partial" }] },
-      { type: "text", text: path },
-    )
-  } })
-  await d.filled()
-  assert.equal(d.state.proofs, 0)
-  assert.equal(d.state.offeredBytes, 0)
-  await d.offline()
-  await assert.rejects(d.bridge.readLiveFile(d.row.conversation, join(d.root, "page.html")), /isn’t saved/)
-  assert.equal(d.calls.length, 3)
-})
-
-test("duplicate shows reuse one body across Threads without giving sibling Sessions a reference", async t => {
-  const html = "<h1>Chart</h1>".padEnd(16 * 1024)
-  const d = await pair(t, 12, { includeChildren: true, publishOutputs: async (media, row, root, blocks) => {
-    const path = join(root, row.thread + ".html")
-    await writeFile(path, html)
-    const shown = await media.show(path, { conversation: row.conversation })
-    await rm(path)
-    blocks.push({ type: "tool", id: "shown", status: "completed", at: Date.now(),
-      details: [{ type: "media", via: "show", files: [{ path, digest: shown.digest }] }] })
-  } })
-  await d.filled()
-  const requests = d.calls.length
-  assert.equal(requests, 14)
-  assert.equal(d.state.proofs, 13)
-  assert.equal(d.state.offeredBytes, html.length)
-  const db = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
-  try {
-    const stored = db.prepare("SELECT count(*) AS refs,(SELECT sum(length(content)) FROM output_bytes) AS bytes FROM outputs").get()
-    assert.deepEqual({ ...stored }, { refs: 13, bytes: html.length })
-    t.diagnostic(JSON.stringify({ requests, replies: d.state.bytes, ...stored }))
-  } finally { db.close() }
-  await d.offline()
-  const id = d.row.conversation
-  const fin = await d.bridge.remoteFin(id, d.agents.at(-1)!.child.thread)
-  assert.ok(fin)
-  const path = join(d.root, d.agents.at(-1)!.child.thread + ".html")
-  assert.equal((await d.bridge.readLiveFile(d.agents.at(-1)!.child.conversation, path)).contents, html)
-  await assert.rejects(d.bridge.readLiveFile(id, path), /isn’t saved/)
-  await assert.rejects(d.bridge.readLiveFile(d.sibling.conversation, join(d.root, d.row.thread + ".html")), /isn’t saved/)
-  assert.equal(d.calls.length, requests)
-})
-
-test("a shown page already delivered as a whole write does not travel a second time", async t => {
-  const content = "<h1>Delivered in history</h1>"
-  const d = await pair(t, 1, { publishOutputs: async (media, row, root, blocks) => {
-    const path = join(root, "chart.html")
-    await writeFile(path, content)
-    const shown = await media.show(path, { conversation: row.conversation })
-    await rm(path)
-    blocks.push(
-      { type: "tool", id: "write", status: "completed", at: Date.now(), effects: [{ kind: "write", path, content }] },
-      { type: "tool", id: "shown", status: "completed", at: Date.now(),
-        details: [{ type: "media", via: "show", files: [{ path, digest: shown.digest }] }] },
-    )
-  } })
-  await d.filled()
-  assert.equal(d.state.proofs, 1)
-  assert.equal(d.state.offeredBytes, 0)
-  await d.offline()
-  assert.equal((await d.bridge.readLiveFile(d.row.conversation, join(d.root, "chart.html"))).contents, content)
-})
-
-test("36 Threads with two whole reports each open all 72 offline without requesting a file", async t => {
-  const reports: Array<{ conversation: string; thread: string; path: string; content: string }> = []
-  let count = 0
-  const d = await pair(t, 37, { includeChildren: true, publishOutputs: async (_, row, root, blocks) => {
-    if (++count <= 2) return
-    for (const suffix of ["a", "b"]) {
-      const path = join(root, row.thread + suffix + ".md")
-      const content = (row.thread + suffix).padEnd(8192)
-      blocks.push({ type: "tool", id: suffix, at: Date.now(), status: "completed", effects: [{ kind: "write", path, content }] })
-      reports.push({ conversation: row.conversation, thread: row.thread, path, content })
-    }
-  } })
-  await d.filled()
-  assert.equal(reports.length, 72)
-  assert.equal(d.calls.length, 39)
-  assert.equal(d.state.proofs, 72)
-  assert.equal(d.state.offeredBytes, 0)
-  const db = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
-  try {
-    const stored = db.prepare("SELECT count(*) AS refs,(SELECT sum(length(content)) FROM output_bytes) AS bytes FROM outputs").get()
-    assert.deepEqual({ ...stored }, { refs: 72, bytes: 72 * 8192 })
-    t.diagnostic(JSON.stringify({ calls: d.calls.length, replies: d.state.bytes, ...stored }))
-  } finally { db.close() }
-  await d.offline()
-  const warm = []
-  for (const [i, report] of reports.entries()) {
-    if (i % 2 === 0) await d.bridge.remoteFin(d.row.conversation, report.thread)
-    const open = () => d.bridge.readLiveFile(report.conversation, report.path)
-    assert.equal((await open()).contents, report.content)
-    const start = performance.now()
-    assert.equal((await open()).contents, report.content)
-    warm.push(performance.now() - start)
-  }
-  for (const report of reports) assert.equal((await d.bridge.readLiveFile(report.conversation, report.path)).contents, report.content)
-  warm.sort((a, b) => a - b)
-  assert.equal(d.calls.length, 39)
-  t.diagnostic(JSON.stringify({ warmP50: warm[35], warmP95: warm[68] }))
-})
-
-test("an owner resends a lost show until the recipient acknowledges the verified bytes", async t => {
-  const d = await pair(t)
-  await d.filled()
-  const { root, snapshot, media, artifacts } = await d.output()
-  const id = d.row.conversation
-  const path = join(root, "shown.html")
-  const page = "<h1>test</h1>"
-  await writeFile(path, page)
-  const shown = await media.show(path, { conversation: id })
-  assert.ok(shown.digest)
-  snapshot.blocks.push({ type: "tool", id: "shown", status: "completed", at: Date.now(),
-    details: [{ type: "media", via: "show", files: [{ path, digest: shown.digest }] }] })
-  const view = new LiveHistoryReader().capture(snapshot)
-  const offer = (known: string[]) => withHostClient("gateway:desktop:reader", () => artifacts.offer(id, view, known))
-  const body = Buffer.from(page).toString("base64")
-  assert.equal((await offer([]))?.[0]?.data, body)
-  assert.equal((await offer([]))?.[0]?.data, body)
-  const duplicate = await offer([shown.digest])
-  assert.equal(duplicate?.[0]?.sha256, shown.digest)
-  assert.equal(duplicate?.[0]?.data, undefined)
-  assert.equal((await offer([]))?.[0]?.data, body)
 })
 
 test("partial output evidence never revives a prior write at the same path", async t => {

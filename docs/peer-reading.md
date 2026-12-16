@@ -152,31 +152,15 @@ The file must be in the Fin’s own evidence directory and match the notice’s 
 hash alone cannot read a file. The owner refuses symlinks and hard links for this read.
 
 An explicit open can keep a document, raster image or PDF up to 256 KiB in the desktop’s existing
-reading database. It protects up to 64 explicit opens. All opened and passive files together use at most
-16 MiB of distinct bodies within the overall database limit. One account and SHA-256 pair stores the verified bytes once across filenames and
+reading database. It holds up to 64 references, at most 16 MiB of file bodies within the overall
+database limit. One account and SHA-256 pair stores the verified bytes once across filenames and
 Threads. Each reference requires its own enrollment, device, placement, conversation and exact
 path hash. A Fin report also requires its producer’s current route and reading copy. Losing either
 page removes the reference. Deleting the last reference frees the bytes. Both the activity window
 and the copy’s own age limit offline use to seven days. A local hit checks the digest again.
 
-The compact listing alone cannot prove a file. A settled Thread’s existing passive newest-page
-read can also keep up to two recent outputs totaling 16 KiB. Up to 512 additional lightweight references
-are kept in activity order. A newer page can replace older passive references. A first local
-open can fill a free protected slot without displacing another open file or renewing the
-grant. Previews never promote a reference. An already scheduled recheck after a Thread
-settles can fill missing files on the same page without renewing or replacing existing grants.
-A Fin outside the compact roster needs complete parent evidence.
-The owner can confirm a complete, unambiguous Markdown, text or HTML
-write already in a full page. For an explicit `show` it matches a completed media entry to the
-conversation’s retained digest and includes verified HTML, raster or PDF bytes. After committing the bytes, the reader
-can acknowledge up to two recent digests to that same owner for one minute. A repeat can
-then carry proof alone. A lost reply, failed insertion or restart supplies no acknowledgement. The recipient checks the page,
-length and digest for each reference. It never looks up a file named in prose.
-
-The optional snapshot flag and optional reply field are additive. Older readers omit the flag
-and older owners ignore it. No version change is needed. No extra request, backfill or foreground
-read fetches these copies. Only a single frame of up to 131,072 UTF-16 code units can carry them. Their
-wire size counts against the same background rate. A busy owner, missed delivery, full cache or
-expired copy can still require an explicit online open. Larger retained binaries use the existing
-signed media route on demand. No signed URL is saved in the reading database. Older owners can
-answer ordinary file reads without an output identity. Those reads cannot seed an offline copy.
+The compact listing has no verified output manifest. Listing or backfilling history never requests
+a file. The owner must be reachable for a first open. A missing or expired copy waits for another
+explicit open online. Larger retained binaries use the existing signed media route on demand.
+No signed URL is saved in the reading database. An older owner can still answer ordinary file
+reads without the optional output identity. These reads cannot seed an offline file copy.

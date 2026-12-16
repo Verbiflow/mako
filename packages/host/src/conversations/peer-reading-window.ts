@@ -33,7 +33,6 @@ interface Observation {
 
 export interface PeerReadingOptions {
   folder: string
-  enrollment?(): string | undefined
   /** Only a passive live-read on the named personal device. Never route through a window or wake a machine. */
   read(key: PeerReadingKey, input: LiveHistoryRead, signal: AbortSignal): Promise<LiveHistoryChunk | Json | undefined>
   /** Consult the current account, trust, opt-outs, placement and (for Fins) parent proof on every read. */
@@ -46,7 +45,6 @@ interface Job {
   id: string
   row: PeerReadingRow
   running?: AbortController
-  opened?: boolean
   headRead?: number
   since: number
   started?: number
@@ -238,25 +236,22 @@ export class PeerReadingWindow {
     this.#schedule()
   }
 
-  /** A withdrawn producer cannot validate an old reply by rejoining with the same IDs. */
-  producer(row: PeerReadingRow, id: string, read?: number) {
-    const child = this.#jobs.get(id)
-    if (!child || read !== undefined && read <= child.since || !this.#allowed(child) || child.row.rosterOnly ||
-        child.row.device !== row.device || child.row.parent?.conversation !== row.conversation ||
-        child.row.parent.session !== row.session || child.row.parent.thread !== row.thread) return
-    return child.row
-  }
-
-  output(row: PeerReadingRow, enrollment: string, path: string, current: (id: string) => PeerReadingRow | undefined, value?: string, preview = false) {
+  output(row: PeerReadingRow, enrollment: string, path: string, current: (id: string) => PeerReadingRow | undefined, value?: string) {
     const job = this.#jobs.get(readingId(row))
     if (!job || job.row.rosterOnly || !this.#allowed(job) || readingRevision(row) !== readingRevision(job.row)) return
-    const producer = (id: string) => this.producer(row, id)
+    // The listing can name a Fin whose device journal has since stopped being shared.
+    const producer = (id: string) => {
+      const child = this.#jobs.get(id)
+      if (!child || !this.#allowed(child) || child.row.rosterOnly || child.row.device !== row.device ||
+          child.row.parent?.conversation !== row.conversation || child.row.parent.session !== row.session ||
+          child.row.parent.thread !== row.thread) return
+      return child.row
+    }
     if (value) {
-      if (job.running) job.opened = true
       this.#prune = Math.min(this.#prune, expiresAt(Date.now()))
       this.#schedule(this.#prune)
     }
-    try { return this.#store.output(row, enrollment, path, { current, producer }, value, preview) }
+    try { return this.#store.output(row, enrollment, path, { current, producer }, value) }
     catch { /* A missing or full local store must never fail a foreground open. */ }
   }
 
@@ -406,7 +401,6 @@ export class PeerReadingWindow {
     if (!earlier) {
       job.recheck = false
       job.started = Date.now()
-      job.opened = false
       job.headRead = this.beginRead()
     }
     const current = () => !controller.signal.aborted && job.row === row && this.#allowed(job)
@@ -414,10 +408,9 @@ export class PeerReadingWindow {
       const page = await peerPage(row, earlier?.input, async (input) => {
         if (!current()) throw new Error("Peer no longer available")
         const frame = LiveHistoryChunkSchema.parse(await this.#options.read(row, input, controller.signal))
-        const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs)) : 0
-        this.#next = Math.max(this.#next, Date.now()) + Math.ceil((Buffer.byteLength(frame.data) + extra) * 1000 / BYTES_PER_SECOND)
+        this.#next = Math.max(this.#next, Date.now()) + Math.ceil(Buffer.byteLength(frame.data) * 1000 / BYTES_PER_SECOND)
         return frame
-      }, this.#store.requestOutputs(row, this.#options.enrollment?.()))
+      })
       if (!current()) return
       if (this.#foreground.has(job)) {
         this.#consume(job, page)
@@ -488,10 +481,7 @@ export class PeerReadingWindow {
       return
     }
     let saved
-    try {
-      const enrollment = !job.opened && page.outputs?.length ? this.#options.enrollment?.() : undefined
-      saved = this.#store.save(id, row, page, Date.now(), job.earlier?.stamp, enrollment)
-    }
+    try { saved = this.#store.save(id, row, page, Date.now(), job.earlier?.stamp) }
     catch {
       // A failed body transaction leaves the prior generation and future roster reads available.
       job.failed = true

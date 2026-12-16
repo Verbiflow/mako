@@ -4,9 +4,9 @@ import { EntrySchema, type Entry } from "@mako/sessions/entries"
 import { maskWritten } from "../base/written-mask.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
-import { PAGE_OUTPUT_BYTES, type PageOutput, type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
+import { type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
-import { FinDisplay, type OverflowProof } from "./peer-fin-overview.js"
+import { FinDisplay } from "./peer-fin-overview.js"
 import { type FinLocationSchema, LegacyFinPage } from "./fin-location.js"
 
 /** The authorized owner, including the placement generation that proved a local Fin belongs to this parent. */
@@ -31,9 +31,6 @@ export interface PeerReadingRow extends PeerReadingKey {
   busy?: true
   /** Only the parent's roster is needed to locate its recent Fins. */
   rosterOnly?: true
-  /** An individually located Fin outside the compact roster can lack the complete parent proof. */
-  overflowAt?: string
-  proof?: z.infer<typeof OverflowProof>
   live?: { epoch: string; revision: number }
 }
 
@@ -107,39 +104,11 @@ export interface PeerPage {
   next?: Earlier
   identity?: z.infer<typeof Identity>
   roster?: PeerLocation[]
-  outputs?: Array<PageOutput & { bytes?: Buffer }>
-}
-
-/** The proof must match an actual completed call on this page. A digest in prose cannot claim a blob. */
-function pageOutputs(entries: Entry[], offers: PageOutput[], complete: boolean) {
-  const result: NonNullable<PeerPage["outputs"]> = []
-  let room = PAGE_OUTPUT_BYTES
-  for (const offer of offers) {
-    if (offer.size > room) continue
-    for (const entry of entries) {
-      if (entry.type !== "tool" || entry.status !== "completed" || entry.unfinished) continue
-      if (offer.kind === "write") {
-        if (!complete || offer.data || offer.mime || entry.historyRest || entry.contentOmitted) continue
-        const write = entry.effects?.find(effect => "path" in effect && effect.path === offer.path)
-        if (!write || write.kind !== "write" && write.kind !== "create" || write.kind === "create" && write.seen ||
-            !write.content || write.content.length > offer.size) continue
-        result.push({ ...offer, bytes: Buffer.from(write.content) })
-      } else {
-        if (!entry.details?.some(detail => detail.type === "media" && detail.via === "show" &&
-            detail.files.some(file => file.path === offer.path && file.digest === offer.sha256))) continue
-        result.push({ ...offer, bytes: offer.data ? Buffer.from(offer.data, "base64") : undefined })
-      }
-      room -= offer.size
-      break
-    }
-  }
-  return result
 }
 
 /** Read one passive display page, with no speculative extra parts or read of an original. */
-export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined, read: (input: LiveHistoryRead) => Promise<LiveHistoryChunk>, requestOutputs?: true | string[]): Promise<PeerPage | undefined> {
-  const outputs = !earlier && !row.rosterOnly && !row.busy && (row.overflowAt === undefined || !!row.proof) && requestOutputs
-  let request: LiveHistoryRead = earlier ?? { kind: "snapshot", wide: true, ...outputs && { outputs } }
+export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined, read: (input: LiveHistoryRead) => Promise<LiveHistoryChunk>): Promise<PeerPage | undefined> {
+  let request: LiveHistoryRead = earlier ?? { kind: "snapshot", wide: true }
   let text = ""
   let bytes = 0
   for (let part = 0; part < 8; part++) {
@@ -152,22 +121,21 @@ export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined
     if (frame.next === null) {
       if (frame.total !== text.length) return
       const value: Json = JSON.parse(text)
-      return peerSnapshot(row, value, earlier, outputs && !part ? frame.outputs : undefined)
+      return peerSnapshot(row, value, earlier)
     }
     if (frame.next !== text.length || (frame.total !== undefined && frame.total <= text.length)) return
     request = { kind: "part", record: frame.record, offset: frame.next }
   }
 }
 
-export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?: Earlier, offers?: PageOutput[]): PeerPage | undefined {
+export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?: Earlier): PeerPage | undefined {
   const { history, base, blocks } = Page.parse(value)
   const { token, before, blockStart, blockEnd } = history
   const start = base?.start ?? 0
   const count = base?.entries.length ?? 0
   if (blockStart + blocks.length !== blockEnd || blocks.length + count > PAGE_ITEMS ||
       (before && (before.blocks !== blockStart || before.base !== start || !blocks.length && !count))) return
-  const source = row.rosterOnly ? [] : [...base?.entries ?? [], ...blocks]
-  const entries = source.map(readingEntry)
+  const entries = row.rosterOnly ? [] : [...base?.entries ?? [], ...blocks].map(readingEntry)
   const next: Earlier | undefined = before && !row.rosterOnly ? { kind: "earlier", token, before } : undefined
   if (earlier) {
     if (token !== earlier.token || blockEnd !== earlier.before.blocks || start + count !== earlier.before.base) return
@@ -177,6 +145,5 @@ export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?:
   if (identity.session.id !== row.conversation || identity.session.harness !== row.harness ||
       identity.threadId !== row.thread || identity.sessionId !== row.session ||
       (row.live && (identity.epoch !== row.live.epoch || identity.revision < row.live.revision))) return
-  const outputs = offers?.length ? pageOutputs(source, offers, !before && !blockStart && !start) : undefined
-  return { entries, next, identity, roster: locations(value, row), outputs }
+  return { entries, next, identity, roster: locations(value, row) }
 }

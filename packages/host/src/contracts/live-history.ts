@@ -17,10 +17,7 @@ export const LiveHistoryAddressSchema = z.lazy(() => z.discriminatedUnion("kind"
 export type LiveHistoryAddress = z.infer<typeof LiveHistoryAddressSchema>
 
 export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("snapshot"), wide: z.literal(true).optional(),
-    // The reader may acknowledge two recently saved shows from this owner. Neither digest grants a read.
-    outputs: z.union([z.literal(true), z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(2)]).optional(),
-    from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
+  z.object({ kind: z.literal("snapshot"), wide: z.literal(true).optional(), from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
     ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional() }),
   z.object({ kind: z.literal("earlier"), token: z.string().uuid(), before: LiveHistoryCursorSchema }),
   z.object({ kind: z.literal("range"), token: z.string().uuid(), from: LiveHistoryCursorSchema, to: LiveHistoryCursorSchema }),
@@ -55,20 +52,6 @@ export interface LiveHistoryPage {
   history: LiveHistoryWindow
 }
 
-/** Optional evidence on one personal desktop's newest page. An older owner ignores the request.
- * Whole writes already travel in the page. Only an explicit show can need separate bytes. */
-export const PAGE_OUTPUT_BYTES = 16 * 1024
-export const PageOutputMime = z.enum(["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"])
-const PageOutputs = z.lazy(() => z.array(z.object({
-  path: z.string().min(1).max(4096),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  size: z.int().positive().max(PAGE_OUTPUT_BYTES),
-  kind: z.enum(["write", "show"]),
-  mime: PageOutputMime.optional(),
-  data: z.string().max(4 * Math.ceil(PAGE_OUTPUT_BYTES / 3)).optional(),
-}).strict()).max(2))
-export type PageOutput = z.infer<typeof PageOutputs>[number]
-
 /** Even one giant native block/control value travels in bounded frames.
  * Parts belong to a captured record; fetching them never repeats an operation. */
 export const LiveHistoryChunkSchema = z.lazy(() => z.object({
@@ -80,7 +63,6 @@ export const LiveHistoryChunkSchema = z.lazy(() => z.object({
   next: z.number().int().nonnegative().nullable(),
   /** This host serves parts ahead of the one last read (`HISTORY_PARTS_IN_FLIGHT`); one from before it rebuilt the answer for each. */
   ahead: z.literal(true).optional(),
-  outputs: PageOutputs.optional().catch(undefined),
 }))
 export type LiveHistoryChunk = z.infer<typeof LiveHistoryChunkSchema>
 
