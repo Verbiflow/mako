@@ -13,7 +13,7 @@ import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako
 import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { heavy } from "../base/heavy-packages.js"
-import { CloudRecoveryError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from "../contracts/host-connection.js"
 import { isRecoveryProblem } from "../contracts/host-operations.js"
 import { stoppingSignal } from "../base/host-stopping.js"
 import { fileSpan } from "../base/file-span.js"
@@ -33,7 +33,7 @@ import type { PreferencesAccount } from "../contracts/preferences.js"
 import { PREFERENCES_PATH, PreferencesAnswerSchema, type Preferences } from "@mako/protocol/preferences"
 import { CORRELATION_HEADER } from "@mako/protocol/gateway-http"
 import { SessionListingsSchema, type SessionListings } from "@mako/protocol/thread-listing"
-import { WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
+import { sameWaiting, WaitingInputSchema, WaitingMessageSchema, type WaitingInput, type WaitingMessage } from "@mako/protocol/waiting"
 import type { SessionPublishing } from "./machine-runtime.js"
 import { ContinueStateSchema, type ContinueState } from "@mako/protocol/continues"
 import { SHARES_PATH, ShareListSchema, ShareListingSchema, sharePath, type ShareAudience, type ShareListing } from "@mako/protocol/shares"
@@ -828,8 +828,21 @@ export class CloudAccounts {
 
   /** A message for a Session whose owner is off, kept by the account until its owner takes it (`waiting.ts`). */
   async waitMessage(session: string, id: string, input: WaitingInput): Promise<WaitingMessage[]> {
-    const answer = await this.#call("messages.wait", "PUT", `/v1/sessions/${encodeURIComponent(session)}/waiting/${encodeURIComponent(id)}`, WaitingInputSchema.parse(input))
-    return WaitingAnswerSchema.parse(await answer.json()).messages
+    const sent = WaitingInputSchema.parse(input)
+    const enrollment = this.#enrollment
+    if (!enrollment) throw new AdmissionRefusedError("Sign in to Mako to queue a message.")
+    try {
+      const answer = await this.#call("messages.wait", "PUT", `/v1/sessions/${encodeURIComponent(session)}/waiting/${encodeURIComponent(id)}`, sent, false, WAITING_REFUSALS)
+      if (!answer.ok) throw new AdmissionRefusedError(await problemOf(answer, "This Session can’t accept a waiting message."))
+      const { messages } = WaitingAnswerSchema.parse(await answer.json())
+      // An ID already taken also answers successfully, with nothing waiting. Only the owner's receipt settles it then.
+      if (enrollment === this.#enrollment && messages.some(message => message.id === id && message.session === session &&
+          message.from === enrollment.device && sameWaiting(message, sent))) return messages
+    } catch (error) {
+      if (error instanceof AdmissionRefusedError) throw error
+    }
+    // A missing or unreadable reply may follow a durable write. Keep the outbox in receipt-only recovery.
+    throw new OwnerUnavailableError(true, input.conversation)
   }
 
   /** A waiting message's words, changed while they're still `expectedText`. */
@@ -2687,7 +2700,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || path.startsWith(SESSION_HISTORY_PATH)
+    const checkReply = route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
     const guarded = checkReply || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()
