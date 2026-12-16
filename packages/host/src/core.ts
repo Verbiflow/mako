@@ -1784,10 +1784,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           if (execution && execution.state !== "here") return "not-mine"
           // A session a terminal ran, which Mako here hasn't opened: opened as the conversation the list named.
           const opened = live.listedOne(message.conversation) !== undefined
+          if (opened && store.journalPlacement(message.conversation)?.session !== session.data) return "not-mine"
           const ref = opened ? undefined : reportWindow().rows.find((row) => row.sessionId === message.session)
           if (!opened && !ref) return "not-mine"
           if (!(await claim())) return "refused"
           if (ref) await methods.invoke("mako:live-capture", [message.conversation, ref.path])
+          if (store.journalPlacement(message.conversation)?.session !== session.data) return "not-mine"
           await methods.invoke("mako:live-prompt", [message.conversation, message.id, message.text, [], undefined])
           return "taken"
         },

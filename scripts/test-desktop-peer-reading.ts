@@ -34,7 +34,7 @@ import { applyLiveSnapshot, listLive, unlistLive } from "../src/state/live-recov
 
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
-async function pair(t: TestContext, count = 1, options: { mixed?: boolean; old?: boolean; busy?: boolean } = {}) {
+async function pair(t: TestContext, count = 1, options: { mixed?: boolean; old?: boolean; busy?: boolean; long?: boolean; queue?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
   const mac = randomUUID()
   const windows = randomUUID()
@@ -83,7 +83,9 @@ async function pair(t: TestContext, count = 1, options: { mixed?: boolean; old?:
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
     epoch: "owner", revision: state.revision, requests: [], permissions: [], base: null,
-    blocks: [{ type: "text", text: state.text + listed.conversation, id: "answer" }],
+    blocks: options.long && listed.conversation === parent
+      ? Array.from({ length: 161 }, (_, index) => ({ type: "text", text: "part-" + index, id: "reply-" + index }))
+      : [{ type: "text", text: state.text + listed.conversation, id: "answer" }],
   })
   const reader = new LiveHistoryReader()
   const watched = new Set<string>()
@@ -105,6 +107,22 @@ async function pair(t: TestContext, count = 1, options: { mixed?: boolean; old?:
       watch: (request) => client.watch(request), ssh: (request) => client.ssh(request), close() {}, wake() {}, probe() {},
     }),
     devices: async () => ({ devices: state.allowed ? [{ id: mac, name: "Studio", kind: "desktop" }] : [], current: local }),
+    ...options.queue && {
+      waitMessage: async (session, id, input) => {
+        assert.equal(local, windows)
+        state.waiting = [...state.waiting, { ...input, id, session, from: windows, at }]
+        return state.waiting
+      },
+      editWaiting: async (session, id, expected, text) => {
+        assert.ok(state.waiting.some(item => item.session === session && item.id === id && item.text === expected))
+        state.waiting = state.waiting.map(item => item.id === id ? { ...item, id: randomUUID(), text } : item)
+        return state.waiting
+      },
+      unwaitMessage: async (session, id) => {
+        state.waiting = state.waiting.filter(item => item.session !== session || item.id !== id)
+        return state.waiting
+      },
+    },
     sessionListings: async () => {
       const snapshot = { sessions: state.rows, waiting: state.waiting, seq: state.seq, quiet: state.quiet ? [{ deviceId: mac, since: at }] : [] }
       await state.beforeList()
@@ -381,7 +399,7 @@ test("a full repair applies missed rows without restoring a later withdrawal", a
   await d.filled()
   const sent = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
-  const restored = { ...d.sibling, session: randomUUID(), conversation: randomUUID() }
+  const restored = { ...d.sibling, activityAt: d.row.activityAt, session: randomUUID(), conversation: randomUUID() }
   d.state.rows = [d.row, d.sibling, restored]
   d.state.beforeList = async () => { sent.resolve(); await release.promise }
   d.notice({ gap: { after: 1, seq: ++d.state.seq, why: "skipped" } })
@@ -643,11 +661,51 @@ test("an unchanged listing after wake does not generate more reads for completed
   d.state.beforeList = async () => linked.resolve()
   d.router.wake()
   await linked.promise
-  const added = { ...d.sibling, thread: randomUUID(), session: randomUUID(), conversation: randomUUID() }
+  const added = { ...d.sibling, activityAt: d.row.activityAt, thread: randomUUID(), session: randomUUID(), conversation: randomUUID() }
   d.state.rows = [...d.state.rows, added]
   d.change({ type: "sessions-listed", sessions: [...d.state.rows] })
   await d.filled(6)
   assert.equal(d.calls.length, 6)
   assert.equal(d.ids.at(-1), added.conversation)
   assert.equal(d.watched.size, 0)
+})
+
+test("a cold Free sender can queue, edit by replacement ID and withdraw without history or a live send", async t => {
+  const d = await pair(t, 0, { queue: true, mixed: true })
+  await d.offline()
+  const { conversation: id, session } = d.row
+  const start = d.calls.length
+  const requestId = randomUUID()
+  const receipt = await d.bridge.livePrompt(id, requestId, "Review", [])
+  assert.equal(receipt.status, "queued")
+  assert.equal(d.state.waiting[0]?.session, session)
+  const waiting = await d.bridge.liveSnapshot(id)
+  assert.ok(waiting?.copy)
+  assert.equal(waiting.base, null)
+  assert.match(waiting.epoch!, /^waiting-/)
+  assert.equal(waiting.requests[0]?.id, requestId)
+  const edited = await d.bridge.liveEditQueued(id, { requestId, expectedText: "Review", change: { kind: "edit", text: "Revise" } })
+  const replacement = edited.requests[0]!
+  assert.notEqual(replacement.id, requestId)
+  assert.equal(replacement.text, "Revise")
+  const removed = await d.bridge.liveEditQueued(id, { requestId: replacement.id, expectedText: "Revise", change: { kind: "remove" } })
+  assert.deepEqual(removed.requests, [])
+  assert.deepEqual(d.state.waiting, [])
+  assert.equal(d.calls.length, start)
+})
+
+test("a partial local suffix stays marked and a roster-only Fin can only hold a draft", async t => {
+  const d = await pair(t, 1, { queue: true, long: true })
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  await d.filled()
+  await d.offline()
+  const partial = await d.bridge.liveSnapshot(id)
+  assert.ok(partial?.copy?.partial)
+  assert.ok(JSON.stringify(partial.base).includes("part-160"))
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+  const start = d.calls.length
+  await assert.rejects(d.bridge.livePrompt(child.conversation, randomUUID(), "Draft", []), /is off/)
+  assert.deepEqual(d.state.waiting, [])
+  assert.equal(d.calls.length, start)
 })

@@ -537,6 +537,8 @@ export class CloudConversations {
   readonly #peers = new Map<string, Peer>()
   /** The next look at whether a device found off is back, while a window has one of its conversations open. */
   #waking: ReturnType<typeof setTimeout> | undefined
+  // A successful HTTP change can arrive before the account event. The stream wins if it moved meanwhile.
+  readonly #waitingReplies = new WeakMap<Entry, { revision: number; messages: readonly WaitingMessage[] }>()
   /**
    * How many times each Session's waiting messages changed here: a copy's revision moves with them, so a window, and
    * the history reader's views, take its snapshot anew rather than one from before.
@@ -720,17 +722,25 @@ export class CloudConversations {
       return { handled: true, value: undefined }
     }
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
+    // A refusal for the former owner never authorizes a queue write to a new destination.
+    const writing = peer && (channel === "mako:live-prompt" || channel === "mako:live-edit-queued")
+    const destination = writing && this.#waitingSession(entry)
+    const generation = destination && this.#list.sessions().get(destination)?.generation
+    const sameDestination = () => !writing || (destination && this.#waitingSession(entry) === destination &&
+      this.#list.sessions().get(destination)?.generation === generation)
     // Closing a window can race a refusal or a copy still being read. A relist must not reopen that conversation.
     if (peer && channel === "mako:live-close") {
       entry.readerClosed = true
       peer.off?.readers.delete(entry)
     } else if (entry.readerClosed && snapshotRead(channel, args)) delete entry.readerClosed
-    if (this.#reading && peer?.direct === "removed" && (channel === "mako:live-read" || channel === "mako:live-snapshot"))
+    if (this.#reading && peer?.direct === "removed" && (writing || channel === "mako:live-read" || channel === "mako:live-snapshot"))
       throw new Error("This device has left the account. Open the Thread on its current device.")
     if (peer && entry.runtime && this.#reading?.current(id) && this.#list.quietSince(entry.runtime.slice(2)) &&
-        !peer.direct && (channel === "mako:live-read" || channel === "mako:live-snapshot")) {
+        !peer.direct && (writing || channel === "mako:live-read" || channel === "mako:live-snapshot")) {
       if (!peer.off) {
         await this.#connected()
+        if (this.#peers.get(entry.runtime) !== peer || this.#entries.get(id) !== entry || !sameDestination())
+          throw new Error("This Session has changed. Open it again from its Thread.")
         this.#deviceOff(entry, peer, peer.path)
       }
       return { handled: true, value: await this.#offCall(entry, channel, args) }
@@ -774,6 +784,7 @@ export class CloudConversations {
       // Its device is off (the cloud refused the call unapplied): read from its copy for a while, and say so.
       if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !entry.runtime || !peer ||
           this.#peers.get(entry.runtime) !== peer || this.#entries.get(id) !== entry) throw error
+      if (!sameDestination()) throw error
       if (peer.heard === heard) this.#deviceOff(entry, peer, path)
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
@@ -1157,71 +1168,96 @@ export class CloudConversations {
    * and a message to it kept by the account until that device takes it, under the request's own ID.
    */
   #copyCall(entry: Entry): CopyCall {
-    const session = entry.finOf ? undefined : entry.summary?.sessionId
+    const session = this.#waitingSession(entry)
     const account = this.#account()
     const { waitMessage, editWaiting, unwaitMessage } = account
+    const revision = session ? this.#waitingChanges.get(session) : undefined
+    const generation = session && this.#list.sessions().get(session)?.generation
+    let answer: readonly WaitingMessage[] | undefined
     return {
       conversationId: entry.conversationId,
       where: entry.summary?.elsewhere ?? "Its computer",
-      capture: async () => {
-        const copy = await this.#copyCapture(entry)
-        if (!copy && (entry.finOf || this.#reading && entry.runtime))
-          throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
-        return copy
-      },
+      capture: () => this.#copyCapture(entry),
       ...session && waitMessage && editWaiting && unwaitMessage && {
         waiting: {
           wait: async (requestId, text) => {
-            await waitMessage.call(account, session, requestId, { conversation: entry.conversationId, text })
+            answer = await waitMessage.call(account, session, requestId, { conversation: entry.conversationId, text })
             hostLog("cloud-conversations", "a message waits in the account for another device that's off", { conversationId: entry.conversationId, session, requestId })
           },
           edit: async (requestId, expectedText, text) => {
-            await editWaiting.call(account, session, requestId, expectedText, text)
+            answer = await editWaiting.call(account, session, requestId, expectedText, text)
           },
           remove: async (requestId) => {
-            await unwaitMessage.call(account, session, requestId)
+            answer = await unwaitMessage.call(account, session, requestId)
           },
         },
       },
-      retold: () => this.#retold(entry),
+      retold: () => {
+        if (!answer || !session || this.#waitingSession(entry) !== session ||
+            this.#list.sessions().get(session)?.generation !== generation || this.#waitingChanges.get(session) !== revision) return
+        this.#waitingReplies.set(entry, { revision: (revision ?? 0) + 1, messages: answer })
+        this.#retold(entry)
+      },
     }
   }
 
-  /** The conversation's copy as this Mac reads it now: its newest page, and earlier ones by the page. */
-  async #copyCapture(entry: Entry): Promise<CopyCapture | null> {
+  /** A compact roster or a reading copy alone never authorizes a write. */
+  #waitingSession(entry: Entry): string | undefined {
+    const runtime = entry.runtime
     const session = entry.summary?.sessionId
+    if (!runtime || !session || entry.finOf || !this.#accountId || this.#closed ||
+        this.#entries.get(entry.conversationId) !== entry || this.#peers.get(runtime)?.direct === "removed") return
+    const row = this.#list.sessions().get(session)
+    if (row?.runsOn.kind === "device" && `d-${row.runsOn.deviceId}` === runtime && row.conversation === entry.conversationId &&
+        row.thread === entry.summary?.threadId && !row.move && row.state !== "moving" &&
+        (!row.continued || row.continued.phase === "failed") && !this.#list.archived().has(row.thread)) return session
+  }
+
+  /** A listed queue is usable even before its device has saved the first page of history. */
+  async #copyCapture(entry: Entry): Promise<CopyCapture | null> {
+    if (!entry.runtime) return null
+    const session = this.#waitingSession(entry)
+    const account = this.#account()
+    const revision = session ? this.#waitingChanges.get(session) ?? 0 : 0
+    const reply = this.#waitingReplies.get(entry)
     const conversation: CopyConversation = {
-      conversationId: entry.conversationId,
-      harness: entry.harness,
-      createdAt: entry.createdAt,
-      waiting: session ? this.#list.waiting(session) : [],
-      waitingChanges: session ? (this.#waitingChanges.get(session) ?? 0) : 0,
+      conversationId: entry.conversationId, harness: entry.harness, createdAt: entry.createdAt,
+      waiting: session ? (reply?.revision === revision ? reply.messages : this.#list.waiting(session)) : [],
+      waitingChanges: revision,
       ...entry.summary && { listed: entry.summary },
     }
     const row = this.#reading?.current(entry.conversationId)
-    if (row && this.#reading?.authorized(row)) {
+    if (row) {
+      if (!this.#reading?.authorized(row)) return null
       const captured = await this.#reading.capture(row, conversation, hostClient())
-      if (captured || !this.#continuable) return captured
+      if (this.#reading.current(entry.conversationId) !== row || !this.#reading.authorized(row)) return null
+      if (captured) return captured
     }
-    if (this.#reading && !this.#continuable) return null
-    const copies = this.#options.copies
-    const nativeId = entry.nativeId
-    if (!copies || !entry.runtime || !nativeId) return null
     const device = entry.runtime.slice("d-".length)
+    const { nativeId, harness } = entry
     const source: CopySource = { page: async (before, limit) => {
-      const page = await copies.page(device, entry.harness, nativeId, before, limit)
-      return page?.header.harness === entry.harness && page.header.nativeId === nativeId ? page : null
+      const copies = this.#options.copies
+      if (!copies || !nativeId || (this.#reading && !this.#continuable)) return null
+      const page = await copies.page(device, harness, nativeId, before, limit)
+      return page?.header.harness === harness && page.header.nativeId === nativeId ? page : null
     } }
     const page = await source.page(undefined, COPY_PAGE)
-    if (!page) return null
-    return { snapshot: copySnapshot(conversation, copyThreadPage(page, `copy:${entry.conversationId}`)), source }
+    if (this.#entries.get(entry.conversationId) !== entry || session !== this.#waitingSession(entry)) return null
+    if (!page && !entry.finOf && !(session && account.waitMessage && account.editWaiting && account.unwaitMessage)) {
+      if (this.#reading) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
+      return null
+    }
+    return { snapshot: copySnapshot(conversation, page ? copyThreadPage(page, `copy:${entry.conversationId}`) : null), source }
   }
 
   /** Another device changed a Session's waiting messages: a window reading one of its conversations from its copy reads it again. */
   #retoldWaiting(session: string): void {
-    this.#waitingChanges.set(session, (this.#waitingChanges.get(session) ?? 0) + 1)
-    for (const entry of this.#entries.values())
-      if (entry.summary?.sessionId === session && entry.runtime && (this.#peers.get(entry.runtime)?.off?.until ?? 0) > Date.now()) this.#retold(entry)
+    const row = this.#list.sessions().get(session)
+    const entry = row && this.#entries.get(row.conversation)
+    if (!entry || entry.summary?.sessionId !== session) return
+    this.#waitingReplies.delete(entry)
+    if (entry.runtime && (this.#peers.get(entry.runtime)?.off?.until ?? 0) > Date.now()) this.#retold(entry)
+    else this.#waitingChanges.set(session, (this.#waitingChanges.get(session) ?? 0) + 1)
   }
 
   /** Windows read a conversation of a device that's off again: its waiting messages changed. */
@@ -1258,17 +1294,24 @@ export class CloudConversations {
     const take = this.#options.takeWaiting
     const account = this.#options.account()
     if (!take || !account?.claimWaiting || this.#taking.has(message.id)) return
+    const listed = this.#list.sessions().get(message.session)
+    if (!listed || listed.conversation !== message.conversation || listed.move || listed.state === "moving") return
     const attempt = { relisted: false }
     this.#taking.set(message.id, attempt)
     const current = () => !this.#closed && this.#taking.get(message.id) === attempt
+    const owns = () => {
+      const row = this.#list.sessions().get(message.session)
+      return this.#takesHere(message.session) && row?.conversation === message.conversation &&
+        row.generation === listed.generation && !row.move && row.state !== "moving"
+    }
     const fields = { session: message.session, requestId: message.id, from: message.from }
     let granted = false
     const claim = async () => {
-      if (!current() || !this.#takesHere(message.session)) return false
+      if (!current() || !owns()) return false
       this.#unsettled.set(message.id, message)
       const claimed = await account.claimWaiting!(message.session, message.id)
       if (!current()) return false
-      if (claimed.granted && !this.#takesHere(message.session)) throw new Error("The Session moved while its message was being claimed.")
+      if (claimed.granted && !owns()) throw new Error("The Session moved while its message was being claimed.")
       if (!claimed.granted) hostLog("cloud-conversations", "the account refused this Mac a message that waited for it; it doesn't run here", { ...fields, status: claimed.status, why: claimed.why })
       granted = claimed.granted
       return granted
@@ -2715,6 +2758,7 @@ export class CloudConversations {
         this.#session = undefined
         this.#forgetPeers()
         this.#accountId = undefined
+        this.#waitingChanges.clear()
         this.#reading?.account(current?.account, current?.device)
         this.#askedNames.clear()
         this.#deviceNames.clear()
@@ -2822,9 +2866,17 @@ export class CloudConversations {
           for (const device of devices?.devices ?? []) this.#heardDevice(device)
           this.#accountId = accountId
           this.#continuable = blocked === undefined
+          const previous = new Set(this.#list.allWaiting().keys())
           const firstList = !this.#list.known
           if (this.#list.listed(listings) || firstList || this.#reading) this.#reconcile()
           else this.#archivedNow()
+          for (const peer of this.#peers.values()) for (const entry of peer.off?.readers ?? []) {
+            const session = entry.summary?.sessionId
+            if (session && (previous.has(session) || this.#list.allWaiting().has(session) || this.#waitingReplies.has(entry))) {
+              this.#waitingReplies.delete(entry)
+              this.#retold(entry)
+            }
+          }
           this.#takeWaiting()
           this.#ownerCheck.read(generation, this.#heldQuiet())
           if (devices && devices.current === deviceId) this.#reading?.reconnect()

@@ -2647,6 +2647,8 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
   return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, gatewayCalls, direct, proof, refused,
+    relocate: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2 }] } }),
+    hear: (seq: number, messages: WaitingMessage[]) => notify?.({ seq, event: { type: "messages-waiting", session: first.session, messages } }),
     link: () => notify?.("linked"), remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
     unlist: () => notify?.({ seq: 2, event: { type: "sessions-unlisted", sessions: [first.session] } }), dispose: () => router.dispose() }
 }
@@ -2897,6 +2899,87 @@ test("an offline copy only accepts a new message for its own conversation and Se
   assert.deepEqual(peer.gatewayCalls, ["host.live-prompt"])
 })
 
+for (const replacement of [false, true]) test(`a Free desktop can edit and remove without a copy, replacement ID ${replacement}`, async () => {
+  const peer = await peerRoutes("lan")
+  const { conversation, session } = peer.first
+  const from = (await peer.account.deviceId())!
+  const at = new Date().toISOString()
+  const first = randomUUID(), second = randomUUID()
+  let messages: WaitingMessage[] = []
+  peer.account.waitMessage = async (held, id, input) => {
+    assert.equal(held, session)
+    messages = [...messages, { ...input, id, session, from, at }]
+    return messages
+  }
+  const edited = replacement ? randomUUID() : first
+  peer.account.editWaiting = async (_, id, expected, text) => {
+    assert.equal(id, first)
+    assert.equal(expected, "Review")
+    messages = messages.map(item => item.id === id ? { ...item, id: edited, text } : item)
+    return messages
+  }
+  peer.account.unwaitMessage = async (_, id) => {
+    assert.equal(id, edited)
+    messages = messages.filter(item => item.id !== id)
+    return messages
+  }
+  const read = async () => (await peer.read())?.requests.map(item => [item.id, item.text])
+  assert.deepEqual(await read(), [])
+  for (const id of [first, second]) await peer.router.route("mako:live-prompt", [conversation, id, "Review", []])
+  assert.deepEqual(await read(), [[first, "Review"], [second, "Review"]])
+  const edit = (requestId: string, expectedText: string, change: { kind: "edit"; text: string } | { kind: "remove" }) =>
+    peer.router.route("mako:live-edit-queued", [conversation, { requestId, expectedText, change }])
+  await peer.router.route("mako:live-edit-queued", [conversation, { requestId: first, expectedText: "Review", change: { kind: "pause" } }])
+  assert.deepEqual(await read(), [[first, "Review"], [second, "Review"]])
+  await edit(first, "Review", { kind: "edit", text: "Updated" })
+  assert.deepEqual(await read(), [[edited, "Updated"], [second, "Review"]])
+  await edit(edited, "Updated", { kind: "remove" })
+  assert.deepEqual(await read(), [[second, "Review"]])
+  assert.deepEqual(peer.gatewayCalls, ["host.live-read"])
+  peer.remove()
+  await assert.rejects(peer.router.route("mako:live-prompt", [conversation, randomUUID(), "Withdrawn", []]))
+  assert.equal(messages.length, 1)
+})
+
+test("a delayed HTTP edit cannot resurrect a message already gone on the account stream", async () => {
+  const peer = await peerRoutes("lan")
+  const { conversation, session } = peer.first
+  const id = randomUUID()
+  const message = { conversation, session, id, from: randomUUID(), text: "Draft", at: new Date().toISOString() }
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<WaitingMessage[]>()
+  peer.account.waitMessage = async () => [message]
+  peer.account.editWaiting = async () => { entered.resolve(); return release.promise }
+  peer.account.unwaitMessage = async () => []
+  await peer.read()
+  peer.hear(2, [message])
+  const editing = peer.router.route("mako:live-edit-queued", [conversation, { requestId: id, expectedText: message.text, change: { kind: "edit", text: "Updated" } }])
+  await entered.promise
+  const updated = { ...message, id: randomUUID(), text: "Updated" }
+  peer.hear(3, [updated])
+  peer.hear(4, [])
+  release.resolve([updated])
+  await editing
+  assert.deepEqual((await peer.read())?.requests, [])
+})
+
+for (const changed of ["account", "unlisted", "generation"]) test(`a delayed refusal cannot queue after a change of ${changed}`, async () => {
+  const peer = await peerRoutes("lan")
+  const written: string[] = []
+  peer.account.waitMessage = async (_, id) => { written.push(id); return [] }
+  peer.account.unwaitMessage = peer.account.editWaiting = async () => []
+  peer.control.holdRefusal = true
+  const sent = peer.router.route("mako:live-prompt", [peer.first.conversation, randomUUID(), "Review", []])
+  await until("gateway send", () => peer.gatewayCalls.length === 1)
+  if (changed === "account") peer.change()
+  else if (changed === "unlisted") peer.unlist()
+  else peer.relocate()
+  peer.refused.resolve()
+  await assert.rejects(sent)
+  assert.deepEqual(written, [])
+  assert.deepEqual(peer.gatewayCalls, ["host.live-prompt"])
+})
+
 test("a peer route cannot duplicate a queued prompt or redirect a send whose outcome is unknown", async () => {
   for (const unknown of [false, true]) {
     const peer = await peerRoutes("lan")
@@ -3128,7 +3211,8 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
   assert.equal(calls.at(-1), `mako:live-continue ${conversation}`)
   if (destination === "device") {
     served.close()
-    await assert.rejects(bridge.liveRead(conversation, { kind: "snapshot" }), /Studio Mac is off.*no copy/)
+    await bridge.liveRead(conversation, { kind: "snapshot" })
+    await assert.rejects(bridge.livePrompt(conversation, randomUUID(), "Review", []), /is off/)
     copied = true
     acpStore.set({ activeKey: null })
     openFinInApex(row.thread, "Parent", threadChildren(acpStore.get(), row.thread)[0]!)

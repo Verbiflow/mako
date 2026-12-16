@@ -456,7 +456,11 @@ test("missing copies recover when the owner returns and later flaps", async (t) 
     d.off()
     const selected = await d.bridge.remoteFin(d.parent, d.first.thread)
     assert.equal(selected?.session.id, d.first.conversation)
-    await assert.rejects(d.bridge.liveSnapshot(d.first.conversation), /is off.*no copy/)
+    const missing = await d.bridge.liveSnapshot(d.first.conversation)
+    assert.ok(missing?.copy)
+    assert.equal(missing.base, null)
+    assert.equal(missing.parent?.thread, d.row.thread)
+    await assert.rejects(d.bridge.livePrompt(d.first.conversation, randomUUID(), "Draft", []), /is off/)
     const start = d.events.length
     await d.back()
     await t.waitFor(() => assert.ok(d.events.slice(start).some((event) => event.type === "live-listed" &&
