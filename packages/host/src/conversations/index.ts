@@ -1398,7 +1398,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
   methods.handle("mako:live-read", (id: string, input: LiveHistoryRead) =>
     readPeerHistory(deps.peerHistory, id, () =>
-      history.read(id, LiveHistoryReadSchema.parse(input), () => live.windowSnapshot(id), () => live.coldView(id)))
+      history.read(id, LiveHistoryReadSchema.parse(input), () => live.windowSnapshot(id), () => live.coldView(id),
+        (view, known) => artifacts.offer(id, view, known)))
   )
   methods.handle("mako:live-state", (id: string) => live.session(id) ?? null)
   methods.handle("mako:live-continue", async (id: string, bindingId: string,

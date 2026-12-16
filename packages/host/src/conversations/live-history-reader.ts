@@ -62,6 +62,8 @@ const snapshotIdentity = z.lazy(() => z.object({
 const snapshotContainer = z.lazy(() => z.object({ snapshot: snapshotIdentity.nullable() }))
 const resultArray = z.lazy(() => z.array(z.unknown()))
 
+type OutputOffer = (view: LiveSnapshot, known: string[]) => Promise<LiveHistoryChunk["outputs"]>
+
 /** The journal stays complete. Only display windows and explicitly requested
  * details cross the bridge; every read is pinned to an immutable capture. */
 export class LiveHistoryReader {
@@ -198,8 +200,8 @@ export class LiveHistoryReader {
     return historyCapture(token, view.snapshot, this.versions, from, blocksOf(view))
   }
 
-  async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener): Promise<LiveHistoryChunk> {
-    try { return await this.readValue(id, input, snapshot, coldOpen) }
+  async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer): Promise<LiveHistoryChunk> {
+    try { return await this.readValue(id, input, snapshot, coldOpen, offer) }
     catch (error) {
       if (error instanceof HistoryCursorError) hostLog("history", "a read named a cursor outside its retained view", {
         conversation: id, kind: input.kind, ...error.facts,
@@ -208,7 +210,7 @@ export class LiveHistoryReader {
     }
   }
 
-  private async readValue(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener): Promise<LiveHistoryChunk> {
+  private async readValue(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer): Promise<LiveHistoryChunk> {
     if (this.pruneDue) this.prunePending()
     else if (Date.now() - this.pruned > PRUNE_MS) this.pruneViews()
     this.records.prune()
@@ -284,7 +286,14 @@ export class LiveHistoryReader {
       }
       if (value === undefined) throw new Error("That retained history item is unavailable.")
     }
-    return this.records.open(id, value, input.kind === "snapshot" && input.wide)
+    const frame = this.records.open(id, value, input.kind === "snapshot" && input.wide)
+    if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length <= 128 * 1024 &&
+        value && "session" in value && "blocks" in value) {
+      // Optional copies can never turn a successful history read into an error.
+      const outputs = await offer(value, input.outputs === true ? [] : input.outputs).catch(() => undefined)
+      if (outputs?.length) return { ...frame, outputs }
+    }
+    return frame
   }
 
   /**
