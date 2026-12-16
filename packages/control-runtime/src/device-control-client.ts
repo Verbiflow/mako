@@ -27,8 +27,10 @@ export function deviceControlClient(env: NodeJS.ProcessEnv = process.env): Devic
     if (url.protocol !== "http:" || url.hostname !== "127.0.0.1") throw new Error("Mako control requires its private local endpoint")
     url.pathname = `/${route}`
     const response = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal })
-    if (!response.ok)
+    if (response.status === 401 || response.status === 403)
       throw new BrowserFault({ code: "unavailable", message: "This Mako control grant is no longer active. Resume the task in Mako.", outcome: "not-dispatched" })
+    if (!response.ok)
+      throw new BrowserFault({ code: "outcome-unknown", message: "The control service did not confirm the device result. Observe before acting again.", outcome: "unknown" })
     const text = await response.text()
     if (text.length > DEVICE_REPLY_BYTES)
       throw new BrowserFault({ code: "output-limit", message: "That device's answer was over 48 MB. Ask for a smaller result.", outcome: "unknown" })

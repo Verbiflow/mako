@@ -60,7 +60,18 @@ device and Thread has its own control session (`RemoteControlHost`, closed
 after ten minutes unused). The receiving host gives its worker browser access
 for that binding only. Each browser request checks the live binding and device
 switch. The worker cannot forward calls to a third device. Ending the binding
-releases its browser tabs. Only a desktop's call is taken, or the account's own
+releases its browser tabs. Passive previews receive no credit for input or a
+later popup. The device audit records the calling Thread. A picker records a
+person acting, without assigning a viewer identity.
+
+Cancelling before the sender forwards a call prevents delivery. Once it has
+left, cancelling the wait cannot establish that the other device stopped.
+That device has its own deadline. If a UI reply is lost or an error from the
+link cannot establish delivery, the sending worker requires a new `observe()`
+of the same device and target before sending further input. Neither a read of
+a sibling tab nor a late answer clears that requirement.
+
+Only a desktop's call is taken, or the account's own
 for one of its cloud Threads (`accountCall`, below), and looking is served at
 any access. A Thread at full access acts (input, commands, files written,
 recordings, forwards); one below full access acts only once the person on that

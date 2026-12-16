@@ -267,8 +267,9 @@ const pageEffectSchema = z.lazy(() => z.object({
 }))
 const deviceOperationSchema = z.lazy(() => z.object({
   action: z.string(), preview: z.boolean().optional(), cancel: z.boolean().optional(),
-  name: z.string().optional(), operation: z.unknown().optional(), args: z.unknown().optional(),
+  name: z.string().optional(), operation: z.unknown().optional(), args: z.unknown().optional(), target: z.unknown().optional(),
 }))
+const remoteCommandSchema = z.lazy(() => z.object({ device: z.string().min(1), command: deviceOperationSchema }))
 const deviceEffects = new Map([
   ["exec", "command"], ["exec-write", "job input"], ["exec-stop", "job stop"],
   ["mcp-call", "MCP call"], ["pull", "pull"], ["push", "push"], ["files", "file copy"],
@@ -315,6 +316,19 @@ function uiEffect(command: JsonObject | z.infer<typeof deviceOperationSchema>): 
       return undefined
   }
 }
+/** The sending worker can lose a reply the receiving worker delivered.
+ * Keep that uncertainty separate from local refs, even for matching window IDs. */
+function remoteTarget(command: z.infer<typeof deviceOperationSchema>) {
+  if (command.action === "page" || command.action === "native") {
+    const args = computerArgumentsSchema.safeParse(command.args).data
+    if (command.action === "native")
+      return ControlTargetSchema.safeParse({ kind: "window", pid: args?.pid, window_id: args?.window_id }).data
+    const page = BrowserTargetSchema.safeParse(args?.target).data
+    return page && { kind: "page" as const, ...page }
+  }
+  return ControlTargetSchema.safeParse(command.target).data
+}
+
 /** How a running cell's steps name any control call, reads too: "activate e12", "screenshot", "record start". */
 function controlStep(command: JsonObject): string {
   const effect = controlEffect(command)
@@ -886,6 +900,7 @@ export function createControlSession(
     { observation: string; lines: string[] }
   >()
   const controlUncertain = new Set<string>()
+  const remoteUncertain = new Set<string>()
   const controlMutations = new Map<string, number>()
   const controlReads = new Map<string, { interrupted: boolean }>()
   /** The call that last changed each target, named when its old refs are used. */
@@ -3252,7 +3267,31 @@ export function createControlSession(
       // Another of the person's devices: its host runs the call, this one forwards it (`control.device(name)`).
       if (action === "devices" || action === "device") {
         if (!deviceCall) throw new Error("Your other devices are reached only from a Mako task")
-        return deviceCall(action, args, signal)
+        const request = action === "device" && remoteCommandSchema.safeParse(args).data
+        if (!request) return deviceCall(action, args, signal)
+        const { command: inner, device } = request
+        const target = remoteTarget(inner)
+        const key = target && JSON.stringify([device.toLowerCase(), target])
+        const input = (inner.action === "dispatch" || inner.action === "native" || inner.action === "page") && uiEffect(inner)
+        const answer = inner.action === "page" && inner.name === "dialog" && pageEffectSchema.safeParse(inner).data?.args?.respond
+        if (key && input && !answer && remoteUncertain.has(key))
+          throw new ControlFault("observation-required", "The device may have acted. Observe this exact target on that device before sending more input.", "not-dispatched")
+        try {
+          const result = await deviceCall(action, args, signal)
+          if (key && inner.action === "observe" && remoteUncertain.has(key)) {
+            const read = ControlObservationSchema.safeParse(result).data
+            if (read && controlTargetKey(read.target) === controlTargetKey(target)) remoteUncertain.delete(key)
+          }
+          return result
+        } catch (error) {
+          const detail = controlFaultData(error)
+          // /device also wraps untyped link failures as invalid-request.
+          // That envelope cannot establish whether the receiving worker acted.
+          if (!input || (detail && detail.outcome !== "unknown" && detail.code !== "invalid-request")) throw error
+          if (key) remoteUncertain.add(key)
+          if (detail?.outcome === "unknown") throw error
+          throw new ControlFault("outcome-unknown", error instanceof Error ? error.message : "No confirmed device result. Observe before acting again.", "unknown")
+        }
       }
       if (action === "help") return z.json().parse(await controlHelp(controlInput(
         controlHelpInputSchema.safeParse(args), "help options", 'Use {topic:"actions"} or {domain:"Page",method:"navigate"}.'

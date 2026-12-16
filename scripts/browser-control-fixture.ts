@@ -112,6 +112,7 @@ export async function browserFixture(portNumber = 0) {
   let recordingFrame: string | undefined
   let holdCookies = false
   let delayedCookies: (() => void) | undefined
+  let holdProof: ((resume: () => void) => void) | undefined
   let holdAxRead = false
   let lostSession = "Session with given id not found"
   let delayedAxRead: (() => void) | undefined
@@ -227,9 +228,13 @@ export async function browserFixture(portNumber = 0) {
           break
         case "Runtime.evaluate": {
           const expression = z.string().parse(command.params.expression)
-          if (expression.includes("Symbol.for('mako.input')"))
-            reply({ result: { value: page.input } })
-          else if (expression === "document.visibilityState")
+          if (expression.includes("Symbol.for('mako.input')")) {
+            const waiting = holdProof
+            holdProof = undefined
+            const answer = () => reply({ result: { value: page.input } })
+            if (waiting) waiting(answer)
+            else answer()
+          } else if (expression === "document.visibilityState")
             reply({ result: { value: page.hidden ? "hidden" : "visible" } })
           else if (expression.includes("width: window.innerWidth"))
             reply({ result: { value: { density: page.density, width: 800 + page.scrollbar, height: 600 } } })
@@ -607,6 +612,8 @@ export async function browserFixture(portNumber = 0) {
     completeRecordingStop: () => { delayedStop?.(); delayedStop = undefined },
     holdNextCookieWrite: () => { holdCookies = true },
     completeCookieWrite: () => { delayedCookies?.(); delayedCookies = undefined },
+    /** Resolve with the release function once an input check is in flight. */
+    holdNextProof: () => new Promise<() => void>(resolve => { holdProof = resolve }),
     holdNextAxRead: () => { holdAxRead = true },
     completeAxRead: () => { delayedAxRead?.(); delayedAxRead = undefined },
     completeDelayed: () => {
