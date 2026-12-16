@@ -7,7 +7,7 @@ import { exclusiveTokens, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
 import { DIRECT_MESSAGES, SETUP_NOTICES } from "../stream-merge.js"
 
-const checked = { version: "1.5.30", on: "2026-12-12", against: "The official agy ACP worker's Gemini request (native-tools/antigravity-1.5.30.json: 1.5.22 adds update_steps and run_command's NotificationTimeoutSeconds, lets edit_file take several Edits, and makes the actions of manage_task, manage_subagents and swarm, and invoke_subagent's Model, enums; no version since, through 1.5.30, changes a tool. run_command's description names the machine agy runs on (`Operating System: mac. Shell: zsh.`), so a recording made on Linux reads 502 characters to a Mac's 499: 1.5.24's, recorded on Linux, is the one that does), session/new response and saved conversations (its 27 decode pairs, recorded on 1.5.30, whose steps and usage read as 1.5.22's), first read on 1.5.15." }
+const checked = { version: "1.5.31", on: "2026-12-16", against: "agy 1.5.31’s ACP worker sent the same 15 Gemini tools and parameter shapes as 1.5.30. Only the descriptions of run_command and swarm differed. The former includes the host platform. Checked native-tools/antigravity-1.5.31.json, the session/new response, the self-report and 27 captured conversations with their saved stores." }
 export const ANTIGRAVITY_VOCABULARY = defineVocabulary({
   harness: "antigravity", checked, mcp: [],
   unknownByName: "agy's arguments are its own (`DurationSeconds`, `TaskId`, `Action`), so the first of them says nothing of a tool Mako doesn't know.",
