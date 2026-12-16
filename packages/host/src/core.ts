@@ -1953,7 +1953,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // This device's own calls on its Fins elsewhere, signed under the grant that device gave.
     ...(deviceTrust && {
       treeConsent: { load: async () => { await deviceTrust.access.setting() }, allowed: () => deviceTrust.access.elsewhere() },
-      desktopGit: () => late.cloud,
       deviceSigner: (device: string, call: { thread: string; apex?: string; action: string; digest: string }) => deviceTrust.trust.callerAuth(device, call),
     }),
     // Only a proof's isolated host opens cloud Fins (`HostConfig.cloudFinProof`); every other host refuses `place: cloud`.

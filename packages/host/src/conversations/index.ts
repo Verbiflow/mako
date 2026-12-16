@@ -83,7 +83,7 @@ export { ApiRunStarts, boundTreeOf, declareApiRunMethods, turnKey } from "./api-
 export { RunLogs, RunLogStore, RUN_LOG_IDLE_MS, type RunLogPorts } from "./run-logs.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
-import { PlacedCheckouts, type DesktopGitAccount } from "./placed-checkouts.js"
+import { PlacedCheckouts } from "./placed-checkouts.js"
 import { cloneableRemote, PlaceCheckoutInputSchema, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 import { PlaceReachInputSchema, type DeviceMoveCheck, type PlaceReach, type PlaceReachInput } from "../contracts/device-move-check.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
@@ -371,7 +371,7 @@ export interface ConversationsDeps {
    * The Mako account this host is signed in to, through which it reaches the person's other devices: with it a Fin can
    * be placed on one, and one placed here reports to its Apex's device. Without it Fins start here only.
    */
-  account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
+  account?(): Pick<CloudAccount, "desktopGitRead" | "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
   /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
   accountApexes?(): readonly AccountApex[]
   /** That list read again where it's read over the network (a cloud machine's, `MachinePeers`), before a send or a list needs it. */
@@ -386,7 +386,6 @@ export interface ConversationsDeps {
   machineNotices?(): NoticeLink | null
   treeConsent?: Parameters<typeof deviceTree>[1]
   /** What signs this device's calls on its Fins elsewhere, under the grant that device gave (`placeLink`). */
-  desktopGit?(): DesktopGitAccount | undefined
   deviceSigner?: DeviceCallSigner
   /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
   relayedTrust?: AgentsDeps["relayedTrust"]
@@ -676,7 +675,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
   const checkouts = new PlacedCheckouts({
-    desktop: deps.desktopGit,
+    desktop: deps.machineNotices ? undefined : deps.account,
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
     known: () => [...(threads.store?.worktrees().map((worktree) => worktree.repoRoot) ?? []), ...live.summaries().flatMap((summary) => summary.session.cwd ?? [])],

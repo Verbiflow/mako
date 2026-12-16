@@ -1,5 +1,7 @@
 import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
+import type { CloudAccount } from "../usage/index.js"
+import { mapLimit } from "@mako/protocol/map-limit"
 import type { Git } from "@mako/git"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { checkName, nameKey } from "../base/portable-names.js"
@@ -12,22 +14,16 @@ const CLONE_MS = 15 * 60_000
 /** How long a look at whether this device reaches a remote may take: a move's weighing waits on it. */
 const REACH_MS = 20_000
 
-type DesktopRead = { operation: "clone" | "fetch"; remote: string; folder: string; commit?: string }
+type DesktopRead = Omit<Parameters<NonNullable<CloudAccount["desktopGitRead"]>>[0], "account" | "device">
 export interface DesktopGitAccess {
   read(input: DesktopRead): Promise<boolean>
-}
-
-export interface DesktopGitAccount {
-  accountId?(): string | undefined
-  deviceId(): Promise<string | undefined>
-  desktopGitRead?(input: DesktopRead & { account: string; device: string }): Promise<boolean>
 }
 
 type Found = { folder: string } | { refused: string }
 type Member = { path: string; remote: string }
 
 export interface PlacedCheckoutsDeps {
-  desktop?(): DesktopGitAccount | undefined
+  desktop?(): Pick<CloudAccount, "desktopGitRead" | "deviceId" | "accountId"> | undefined
   git: Git
   /** Where this device clones a project it has no checkout of. */
   projects: string
@@ -182,12 +178,12 @@ export class PlacedCheckouts {
       // worktree or a repository outside the project in place of a member.
       const project = await realpath(folder).catch(() => undefined)
       if (!project) continue
-      const holds = await Promise.all(members.map(async (member) => {
+      const holds = await mapLimit(members, 3, async member => {
         const root = await this.mainCheckout(join(folder, member.path))
         if (root !== join(project, member.path)) return false
         const origin = await this.deps.git.output(root, ["remote", "get-url", "origin"]).then((text) => text.trim(), () => "")
         return origin !== "" && remoteKey(origin) === remoteKey(member.remote)
-      }))
+      })
       if (holds.every(Boolean)) return { folder }
     }
     return this.clone(name, members, access, peer)
