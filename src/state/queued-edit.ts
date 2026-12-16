@@ -105,14 +105,15 @@ export function heldMessage(
  * Where the message being edited stands now. `editing`: it waits for the edit, or this window can't say otherwise.
  * `sent` or `removed`: it left the queue before the save (another device sent or removed it, or it went before the
  * pause landed), so a save can only send the words as a new message. `changed`: another device saved its own edit
- * first, so a save puts these words over that one.
+ * first, so a save puts these words over that one. A missing waiting ID leaves the draft in place.
+ * Another device may have changed the ID or taken it while this editor was open.
  */
 export type EditStanding = { kind: "missing" } | { kind: "editing" } | { kind: "sent" } | { kind: "removed" } | { kind: "changed"; text: string }
 
 export function editStanding(edit: QueuedEdit, heard = heardQueue(edit.target)): EditStanding {
   const held = heldMessage(edit, heard)
   if (!held) return { kind: edit.waiting && heard.live ? "missing" : "editing" }
-  if (held.gone) return { kind: held.gone }
+  if (held.gone) return { kind: edit.waiting ? "missing" : held.gone }
   return held.text === edit.expectedText ? { kind: "editing" } : { kind: "changed", text: held.text }
 }
 

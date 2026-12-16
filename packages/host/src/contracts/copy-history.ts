@@ -268,7 +268,8 @@ export class CopyHistory {
       if (edit.change.attachments?.length) throw new Error(copyRefusals.files(where))
       await waiting.edit(edit.requestId, edit.expectedText, edit.change.text)
     }
-    // Pausing and resuming a waiting message changes nothing: it waits for its device either way.
+    // An offline edit has no exclusive lock. Opening or canceling it leaves the queue untouched.
+    else return (await this.#captured(call)).snapshot
     call.retold()
     return (await this.#captured(call)).snapshot
   }

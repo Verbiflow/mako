@@ -310,7 +310,7 @@ function Blocks({ starting = false, continued = false, compact = false }: { star
         <div className="mx-auto flex w-full max-w-content flex-col gap-4 px-6 py-6">
           {historyNote}
           <p className="pt-8 text-center text-ui leading-relaxed text-faint">
-            {session?.status === "failed"
+            {copy ? "No conversation history is available in this copy." : session?.status === "failed"
               ? requests.some((request) => request.status === "failed" || request.status === "uncertain")
                 ? "Saved conversation"
                 : session.error || "The provider could not open this session."
