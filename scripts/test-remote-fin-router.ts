@@ -56,7 +56,7 @@ async function desk(t: TestContext, independent = false) {
   const state = { origin: row.session, wrongSession: false, missing: false, afterLookup: async () => {}, beforeRead: async () => {}, beforeLookup: async () => {} }
   const events: RuntimeEvent[] = []
   const listeners = new Set<(event: HostEvent) => void>()
-  const notify = (event: HostEvent) => { for (const listener of [...listeners]) listener(event) }
+  const notify = (event: HostEvent) => { for (const listener of listeners) listener(event) }
   const lookups: string[] = []
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
