@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { MERGE_METHODS, PULL_REQUEST_WRITING, type MergeMethod } from "../contracts/git-actions.js"
-import { mergePullRequest, namedLog, openedSentence, openPullRequest, pullRequestByNumber, pullRequestReport, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
+import { mergePullRequest, namedStatus, openedSentence, openPullRequest, pullRequestReport, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
 import { mergeQueueRequired } from "./github.js"
 import { landing, LandLeases, type LandBook } from "./land-lease.js"
 import { authorWords, MAKO_GITHUB_APP } from "../contracts/github-person.js"
@@ -213,11 +213,15 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
       const place = await deps.place(conversationId)
       if (number !== undefined || job !== undefined || run !== undefined) {
         const one = meant(place, repository)
-        if (!one) throw new Error(`${place.folder} holds several repositories: pass repository to say whose ${number !== undefined ? "pull request" : "log"} to read. Pass one of: ${place.repositories.map((each) => each.name).join(", ")}.`)
+        const log = job !== undefined ? { job } : run !== undefined ? { run } : undefined
+        if (!one) {
+          const target = log ? ("job" in log ? `job ${job}` : `run ${run}`) : `pull request #${number}`
+          throw new Error(`Several repositories could own ${target}. Call pull_request_status with the same arguments and set repository to the folder matching its GitHub URL. Choose one of ${place.repositories.map(each => each.name).join(", ")}.`)
+        }
         const named = place.repositories.length > 1 ? { repository: one.name } : {}
-        const log = job !== undefined ? await namedLog(one.root, { job }) : run !== undefined ? await namedLog(one.root, { run }) : undefined
-        if (number === undefined) return toolText({ ...named, ...log })
-        return answered(conversationId, options, { ...named, ...await pullRequestByNumber(one.root, number, { logs: logs && !log, checks }), ...log && { log } })
+        const read = await namedStatus(one.root, { number, logs, checks, log })
+        if (number === undefined) return toolText({ ...named, ...read.log })
+        return answered(conversationId, options, { ...named, ...read })
       }
       const one = meant(place, repository)
       if (one && place.repositories.length === 1) return answered(conversationId, options, await report(one, logs, checks))
@@ -316,12 +320,12 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_status",
     {
       description:
-        `Call before opening, updating or merging this branch's pull request, and when the user asks how it stands ("is CI green?", "why did it fail?"). Reads it: checks by state with links, reviews, unresolved comments by file and line, whether GitHub would merge it, and with logs: true the end of each failed GitHub Actions job's log. With none open, what opening one would do: its base, commits and template. number reads a Fin's pull request; job or run, a GitHub Actions log, in place of gh pr view, gh run view or gh api. ${ONE_PER_REPOSITORY} in the project folder itself it reports every repository. While checks run, don't call it again to wait: call wait on the pull request and end your turn, never gh --watch or a loop.`,
+        `Call before opening, updating or merging this branch's pull request. Reads checks, reviews, unresolved comments and mergeability, or previews the base, commits and template if none is open. Use logs: true for the end of failed GitHub Actions logs. Use number for another PR, job or run for logs of finished jobs. ${ONE_PER_REPOSITORY} the project folder defaults to all, so pass repository with number, job or run. While checks run, call wait on the pull request and end your turn. Never poll or use gh --watch.`,
       inputSchema: z.object({
         logs: z.boolean().optional().describe("Include the end of each failed GitHub Actions job's log."),
         checks: z.literal("all").optional().describe("List every check, passed ones too."),
         number: z.number().int().positive().optional().describe("Another pull request of this repository to read, by its number; this branch's own when left out."),
-        job: z.number().int().positive().optional().describe("A GitHub Actions job of this repository whose log to read: the last number of its check's link."),
+        job: z.number().int().positive().optional().describe("A finished GitHub Actions job ID, the last number in its check's link."),
         run: z.number().int().positive().optional().describe("A GitHub Actions run of this repository whose failed jobs' log to read."),
         repository: REPOSITORY,
       }).strict(),
@@ -350,7 +354,7 @@ export function registerPullRequestTools(server: McpServer, tools: PullRequestTo
     "pull_request_merge",
     {
       description:
-        `${mergeWhen} Merges it with the method given, or the first the repository allows of squash, merge and rebase. Refused while it conflicts, a check fails or still runs ("merge it once checks pass": wait on the pull request until checks, then merge), or changes are requested. One Thread lands into a base at a time on this device: while another lands it says who; a merge queue queues it. ${ONE_PER_REPOSITORY} merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash.`,
+        `${mergeWhen} Defaults to the first allowed method of squash, merge and rebase. Refused for conflicts, failing or running checks or requested changes. Wait for checks before merging. One Thread lands per base at a time on this device. If queued, call wait until merge. If nothing was queued, check pull_request_status and resolve the blocker. If uncertain, verify the PR and queue entry on GitHub. Don't retry until the state changes. ${ONE_PER_REPOSITORY} merge a project's pull requests one at a time, the one the others depend on first, and use method merge for a repository whose commits another one pins by hash.`,
       inputSchema: z.object({ method: z.enum(MERGE_METHODS).optional(), repository: REPOSITORY, as: AS_APP }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },

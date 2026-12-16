@@ -1,6 +1,6 @@
 import type { ThreadPage } from "@mako/sessions"
 import type { CopyPage } from "@mako/sessions/copy-reader"
-import type { WaitingMessage } from "@mako/protocol/waiting"
+import { WAITING_TEXT_CHARS, type WaitingMessage } from "@mako/protocol/waiting"
 import { HostCallInputs } from "./host-call-inputs.js"
 import { HistoryRecords, HistoryVersions, historyCapture, historyPage, historyRange, isPartial } from "./history-pages.js"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "./live-conversations.js"
@@ -70,25 +70,27 @@ export function copyThreadPage(page: CopyPage, path: string): ThreadPage {
 }
 
 /** The conversation as its copy has it: its history, and nothing at work, since nothing runs while its device is off. */
-export function copySnapshot(conversation: CopyConversation, base: ThreadPage): LiveSnapshot {
-  const at = Date.parse(base.ref.updatedAt ?? "") || Date.now()
+export function copySnapshot(conversation: CopyConversation, base: ThreadPage | null): LiveSnapshot {
   const { listed } = conversation
+  // Without history the listing still has a timestamp and an editable queue. A later page must replace this view.
+  const at = base ? Date.parse(base.ref.updatedAt ?? "") || Date.now() : listed?.movedAt ?? conversation.createdAt
   const snapshot: LiveSnapshot = {
     session: {
-      ...(listed?.session ?? { harness: conversation.harness, cwd: base.ref.cwd ?? "", modes: [], currentMode: null, configOptions: [] }),
+      ...(listed?.session ?? { harness: conversation.harness, cwd: base?.ref.cwd ?? "", modes: [], currentMode: null, configOptions: [] }),
       id: conversation.conversationId,
       status: "ready",
       connection: "hibernated",
     },
     revision: at + conversation.waitingChanges,
-    epoch: `copy-${at}`,
+    epoch: base ? `copy-${at}` : `waiting-${listed?.sessionId ?? conversation.conversationId}`,
     createdAt: listed?.createdAt ?? conversation.createdAt,
     copy: { at },
     base,
     blocks: [],
     permissions: [],
     // What waits in the account for its device, as messages queued for it.
-    requests: conversation.waiting.map((message): LiveRequest => {
+    requests: conversation.waiting.filter(message => message.conversation === conversation.conversationId &&
+      (!listed?.sessionId || message.session === listed.sessionId)).map((message): LiveRequest => {
       const request: LiveRequest = { id: message.id, text: message.text, attachments: [], status: "queued" }
       if (message.displayText) request.displayText = message.displayText
       return request
@@ -96,9 +98,14 @@ export function copySnapshot(conversation: CopyConversation, base: ThreadPage): 
   }
   if (listed?.elsewhere) snapshot.elsewhere = listed.elsewhere
   if (listed?.rail) snapshot.rail = listed.rail
+  if (listed?.order !== undefined) snapshot.order = listed.order
+  if (listed?.accountListed) snapshot.accountListed = true
+  if (listed?.parent) snapshot.parent = listed.parent
+  if (listed?.fins) snapshot.fins = listed.fins
+  if (listed?.children) snapshot.children = listed.children
   if (listed?.threadId) snapshot.threadId = listed.threadId
   if (listed?.sessionId) snapshot.sessionId = listed.sessionId
-  if (base.ref.title && !snapshot.session.title) snapshot.session.title = base.ref.title
+  if (base?.ref.title && !snapshot.session.title) snapshot.session.title = base.ref.title
   return snapshot
 }
 
@@ -106,6 +113,15 @@ export function copySnapshot(conversation: CopyConversation, base: ThreadPage): 
 export interface CopyCapture {
   snapshot: LiveSnapshot
   source: CopySource
+}
+
+// A listing may change the selected Session or the roster without changing a single transcript entry.
+function sameListing(left: LiveSnapshot, right: LiveSnapshot): boolean {
+  return left.threadId === right.threadId && left.sessionId === right.sessionId &&
+    left.parent?.thread === right.parent?.thread && left.parent?.session === right.parent?.session &&
+    left.order === right.order && left.accountListed === right.accountListed &&
+    (left.fins === right.fins || JSON.stringify(left.fins) === JSON.stringify(right.fins)) &&
+    (left.children === right.children || JSON.stringify(left.children) === JSON.stringify(right.children))
 }
 
 interface CopyView {
@@ -160,7 +176,7 @@ export class CopyHistory {
       if (!captured) return this.#records.open(id, null)
       const held = input.ifCurrent && this.#views.get(input.ifCurrent.token)
       if (held?.id === id && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.snapshot.epoch === input.epoch &&
-        captured.snapshot.revision === input.ifCurrent?.revision) {
+        captured.snapshot.revision === input.ifCurrent?.revision && sameListing(held.snapshot, captured.snapshot)) {
         this.#touch(input.ifCurrent!.token, held)
         return this.#records.open(id, { kind: "unchanged", token: input.ifCurrent!.token, revision: captured.snapshot.revision, epoch: captured.snapshot.epoch })
       }
@@ -189,6 +205,7 @@ export class CopyHistory {
 
   /** A conversation's views let go: its device is back, and windows read it there. */
   released(id: string): void {
+    this.#records.released(id)
     for (const [token, view] of this.#views) if (view.id === id) this.#views.delete(token)
   }
 
@@ -201,7 +218,7 @@ export class CopyHistory {
   /** A capture held as a view, and its newest page (back to `from`, when a window held that far) as the snapshot answered. */
   #capture(captured: CopyCapture, from?: LiveHistoryCursor): LiveSnapshot {
     const { snapshot, source } = captured
-    const held = [...this.#views].find(([, view]) => view.id === snapshot.session.id && view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision)
+    const held = [...this.#views].find(([, view]) => view.id === snapshot.session.id && view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision && sameListing(view.snapshot, snapshot))
     const token = held?.[0] ?? crypto.randomUUID()
     const view = held?.[1] ?? { id: snapshot.session.id, snapshot, source, used: Date.now() }
     this.#touch(token, view)
@@ -233,9 +250,12 @@ export class CopyHistory {
    */
   async #wait(channel: string, args: readonly unknown[], call: CopyCall): Promise<LiveRequest | LiveSnapshot> {
     const { waiting, where } = call
-    if (!waiting) throw new Error(copyRefusals.changes(where))
+    if (!waiting || args[0] !== call.conversationId) throw new Error(copyRefusals.changes(where))
     if (channel === "mako:live-prompt") {
-      const [, requestId, text, attachments] = this.#inputs.of("mako:live-prompt").parse(args)
+      const [, requestId, text, attachments, , origin, carried] = this.#inputs.of("mako:live-prompt").parse(args)
+      // A service continuation or a carried request would become a new, ordinary turn if it waited as plain text.
+      if (origin || carried) throw new Error(copyRefusals.changes(where))
+      if (text.length > WAITING_TEXT_CHARS) throw new Error(`Shorten this message to ${WAITING_TEXT_CHARS} characters to queue it.`)
       if (attachments?.length) throw new Error(copyRefusals.files(where))
       await waiting.wait(requestId, text)
       call.retold()
@@ -244,8 +264,12 @@ export class CopyHistory {
     }
     const [, edit] = this.#inputs.of("mako:live-edit-queued").parse(args)
     if (edit.change.kind === "remove") await waiting.remove(edit.requestId)
-    else if (edit.change.kind === "edit") await waiting.edit(edit.requestId, edit.expectedText, edit.change.text)
-    // Pausing and resuming a waiting message changes nothing: it waits for its device either way.
+    else if (edit.change.kind === "edit") {
+      if (edit.change.attachments?.length) throw new Error(copyRefusals.files(where))
+      await waiting.edit(edit.requestId, edit.expectedText, edit.change.text)
+    }
+    // An offline edit has no exclusive lock. Opening or canceling it leaves the queue untouched.
+    else return (await this.#captured(call)).snapshot
     call.retold()
     return (await this.#captured(call)).snapshot
   }

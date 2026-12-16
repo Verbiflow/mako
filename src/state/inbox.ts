@@ -12,7 +12,7 @@ import type { LivePermissionRequest, ThreadRef } from "@/lib/types"
 import { harnessLabel } from "@/lib/harness-label"
 import { acp } from "@/state/acp"
 import { selectAcpPresence } from "@/state/acp-presence"
-import { acpStore, type AcpConversation, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
+import { acpStore, agentAccess, rosterConversation, type AcpConversation, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
 import { openFinInApex, threadChildren } from "@/state/apex-fins"
 import { answerLiveApproval } from "@/state/live-approvals"
 import { hydrateLive } from "@/state/live-recovery"
@@ -248,24 +248,22 @@ function buildModel(acp: AcpState, threads: ThreadsState, setup: SetupStateOf, d
   // Threads whose asks are said here already: an Apex's by its Fins, a conversation's by its approval.
   const coveredPaths = new Set<string>()
   const askingFins = new Set<string>()
-  const apexes = new Set<string>()
   // Apexes said by their count alone, their own approval or wait said by that item too.
   const unread = new Set<string>()
   for (const conversation of conversations) {
-    if (conversation.kind !== "live" || !conversation.threadId || apexes.has(conversation.threadId)) continue
+    if (conversation.kind !== "live" || !conversation.threadId || rosterConversation(acp, conversation.threadId) !== conversation) continue
     const children = threadChildren(acp, conversation.threadId)
     if (!children.length) {
       // An Apex whose roster this window doesn't hold yet says only how many of its Fins need the person; the roster
       // is being read (`useInboxRosters`), and its asks take this item's place when it lands.
       const needs = conversation.children?.needs ?? 0
       if (!needs) continue
-      apexes.add(conversation.threadId)
       unread.add(conversation.key)
       asks.push({ kind: "waiting", key: `apex:${conversation.key}`, title: liveTitle(conversation), harness: conversation.harness, question: `${finsWord(needs)} ${needs === 1 ? "needs" : "need"} you`, since: conversation.updatedAt, open: { kind: "conversation", key: conversation.key } })
       if (conversation.threadPath) coveredPaths.add(conversation.threadPath)
       continue
     }
-    apexes.add(conversation.threadId)
+    if (agentAccess(conversation) === "read-only") continue
     const items = finItemsOf(children, { thread: conversation.threadId, title: liveTitle(conversation), conversation: conversation.key })
     for (const item of items) askingFins.add(item.ask.fin)
     asks.push(...items)
@@ -345,7 +343,7 @@ function buildModel(acp: AcpState, threads: ThreadsState, setup: SetupStateOf, d
 function sameItem(left: InboxAsk | ReadInboxItem, right: InboxAsk | ReadInboxItem): boolean {
   if (left === right) return true
   if (left.key !== right.key || left.kind !== right.kind || left.title !== right.title) return false
-  if (left.kind === "fin") return right.kind === "fin" && left.ask === right.ask && left.since === right.since && left.apex.title === right.apex.title
+  if (left.kind === "fin") return right.kind === "fin" && left.ask === right.ask && left.since === right.since && left.apex.conversation === right.apex.conversation && left.apex.title === right.apex.title
   if (left.kind === "approval") return right.kind === "approval" && left.permission === right.permission &&
     left.apex?.thread === right.apex?.thread && left.apex?.title === right.apex?.title
   if (left.kind === "agent-ask") return right.kind === "agent-ask" && left.ask === right.ask

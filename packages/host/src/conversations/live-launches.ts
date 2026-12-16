@@ -2,7 +2,7 @@ import { failureEvidenceOf } from "../contracts/provider-failure.js"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import type { AdmittedLiveDriver } from "../harnesses/index.js"
+import { MissingWorkingDirectoryError, type AdmittedLiveDriver } from "../harnesses/index.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
 import { folderHeld } from "../contracts/folder-hold.js"
 import { startNamesThread, type LiveSnapshot, type LiveStartOptions } from "../contracts/live-conversations.js"
@@ -10,6 +10,7 @@ import type { LiveSessionState } from "../contracts/providers-acp.js"
 import type { Actor } from "../contracts/thread-identity.js"
 import type { StartPurpose } from "../contracts/thread-purposes.js"
 import type { SessionSettings } from "@mako/sessions/settings"
+import { bindAttachments } from "./prompt-chips.js"
 import { promptFingerprint } from "./live-assets.js"
 import { LiveJournal, LiveRequestSchema } from "./live-journal.js"
 import { releaseHold } from "./live-ledger.js"
@@ -104,6 +105,8 @@ export class LiveLaunches {
     hibernated = false
   ): Promise<LiveSessionState> {
     const { dependencies } = this.access
+    // Capture the account before any asynchronous preparation. A native resume already has a history.
+    const creator = !options.resume && !options.threadPath ? dependencies.publicationOwner?.() : undefined
     const driver = startableDriver(dependencies, provider)
     if (!driver)
       throw new Error(`${provider} has no available interactive transport`)
@@ -182,6 +185,7 @@ export class LiveLaunches {
             LiveRequestSchema.parse({
               createdAt: Date.now(),
               ...options.initialRequest,
+              nativeDelivery: undefined,
               actor: this.access.actor(actor),
               targetBindingId: options.resume ? id : undefined,
               displayText: options.displayPrompt,
@@ -200,13 +204,14 @@ export class LiveLaunches {
           ]
         : [],
     }
+    if (snapshot.requests[0]) bindAttachments(snapshot.requests[0], options.initialRequest?.attachments)
     // Checked with no wait before the journal exists, so a move released
     // during the history read above is seen here.
     this.access.moves.assertOpens(snapshotFacts(snapshot))
     const resident = residentOf(snapshot, new LiveJournal(dependencies.root, id), hibernated ? {} : {
       driver,
       opening: true,
-      displayPrompt: options.displayPrompt,
+      displayPrompt: snapshot.requests[0]?.displayText ?? options.displayPrompt,
     })
     let held = false
     try {
@@ -231,7 +236,11 @@ export class LiveLaunches {
     if (options.initialRequest && liveStages.heard) liveStages.publish({ stage: "admitted", conversation: id, request: options.initialRequest.id })
     this.access.add(resident)
     this.access.bindingOwners.set(id, id)
-    this.access.register(snapshot, this.access.actor(actor))
+    const parent = options.parent?.parent
+    const owner = creator && creator === dependencies.publicationOwner?.() &&
+      (!parent || dependencies.threads?.publication(creator).threads.has(parent)) &&
+      (!session || dependencies.threads?.publication(creator).sessions.has(session)) ? creator : undefined
+    this.access.register(snapshot, this.access.actor(actor), owner)
     if (options.parent && !options.resume) this.access.markParent(id, options.parent)
     if (options.apex && !options.resume && !options.parent) this.access.markApex(id, options.apex)
     if (options.apiRun && !options.resume && options.session === undefined) this.access.markApiRun(id, options.apiRun)
@@ -296,6 +305,8 @@ export class LiveLaunches {
       .then(async () => {
         // A Thread's worktree gone since the last start (a relaunch's, a first start's) is made again first.
         await this.access.remakeWorktree(resident, cwd)
+        // Check before tools or a provider can substitute the home folder for a missing checkout.
+        if (dependencies.folderMissing?.(cwd)) throw new MissingWorkingDirectoryError(cwd)
         const conversationTools = await dependencies.tools?.(id, conversation)
         const threadEnvironment = await dependencies.threadEnvironment?.(conversation, options.title, cwd)
         noteStartedWith(resident, id, cwd, options.title, threadEnvironment)

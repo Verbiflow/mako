@@ -18,7 +18,8 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { durationText } from "@mako/sessions/events"
 import { useHostConnection } from "@/state/host-connection"
 import { MendLine } from "@/components/ui/kit"
-import { loadEarlierLive, retryLiveRead, useLiveFailures } from "@/state/live-recovery"
+import { copyRefusals } from "@mako/host/contracts/copy-history"
+import { hydrateLive, loadEarlierLive, retryLiveRead, useLiveFailures } from "@/state/live-recovery"
 import { continueTurn, turnUnderWay } from "@/state/acp-queue"
 import { checkStart, skipWorktree } from "@/state/acp-start"
 import { WorktreeOpening } from "@/components/viewer/worktree-opening"
@@ -32,7 +33,7 @@ import { useEffect, useMemo, useState } from "react"
 import { ConversationTimeline } from "@/components/transcript/conversation-timeline"
 import { useKeptEntries } from "@/components/transcript/use-kept-entries"
 import { usePacedProjection } from "./paced-projection"
-import { acp, activeLiveAcp, useAcp } from "@/state/acp"
+import { acp, acpStore, activeLiveAcp, useAcp } from "@/state/acp"
 import { scopedAcp, scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
 import { asksInSession, descriptorFor } from "@/state/descriptors"
@@ -131,10 +132,21 @@ export function AcpPanel({ asks = true, compact = false }: { asks?: boolean; com
 }
 
 function RefreshConversation({ id }: { id: string }) {
-  const failed = useLiveFailures((state) => state.byId.get(id)?.transient)
+  const failed = useLiveFailures((state) => state.byId.get(id))
+  const device = useAcp((state) => {
+    const conversation = state.conversations[id]
+    return conversation?.parent && conversation.elsewhere
+  })
   const connected = useHostConnection((state) => state.kind === "connected")
   const held = useCloudHold(id)
   if (held || !failed || !connected) return null
+  if (device && failed.description.includes(copyRefusals.none(device)))
+    return <MendLine className="justify-center py-2" mend={{
+      line: `${device} is off. This Fin will load when it reconnects.`,
+      label: "Try again",
+      run: () => { void hydrateLive(id) },
+    }} />
+  if (!failed.transient) return null
   return <MendLine className="justify-center py-2" mend={{
     line: "Couldn’t refresh this conversation.",
     label: "Try again",
@@ -298,7 +310,7 @@ function Blocks({ starting = false, continued = false, compact = false }: { star
         <div className="mx-auto flex w-full max-w-content flex-col gap-4 px-6 py-6">
           {historyNote}
           <p className="pt-8 text-center text-ui leading-relaxed text-faint">
-            {session?.status === "failed"
+            {copy ? "No conversation history is available in this copy." : session?.status === "failed"
               ? requests.some((request) => request.status === "failed" || request.status === "uncertain")
                 ? "Saved conversation"
                 : session.error || "The provider could not open this session."
@@ -607,8 +619,11 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
 }
 
 function PermissionInput({ permission }: { permission: LivePermissionRequest }) {
+  const answer = (option: string | null, answers?: Record<string, string[]>) => {
+    if (activeLiveAcp(acpStore.get())?.permission === permission) acp.answerPermission(option, answers)
+  }
   if (permission.questions)
-    return <QuestionFormSlot permission={permission} />
+    return <QuestionFormSlot permission={permission} onAnswer={answers => answer(null, answers ?? undefined)} />
   // Devin and Codex ask to run `mako: app_start`; the row names Mako's own tools in words.
   const tool = identifyTool({ acpKind: permission.kind, title: permission.title })
   const makoTool = tool.server === "mako" && tool.kind === "mcp" ? tool.label : undefined
@@ -630,7 +645,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
       }
       footer={
         permission.kind === "authentication" ? (
-          <AskQuiet onClick={() => acp.answerPermission(null)}>Cancel sign-in</AskQuiet>
+          <AskQuiet onClick={() => answer(null)}>Cancel sign-in</AskQuiet>
         ) : null
       }
     >
@@ -652,7 +667,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
               n={index + 1}
               tone={allow && !always ? "primary" : always ? "quiet" : "refuse"}
               data-permission-option={option.kind ?? "other"}
-              onClick={() => acp.answerPermission(option.optionId)}
+              onClick={() => answer(option.optionId)}
             >
               {always ? <CheckCheckIcon className="size-3" /> : allow ? <CheckIcon className="size-3" /> : <XIcon className="size-3" />}
               {option.name}

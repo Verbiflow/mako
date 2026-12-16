@@ -1,3 +1,4 @@
+import { useTranscriptSource } from "./source-context"
 import { memo, useMemo } from "react"
 import type { AttachmentContent } from "@mako/sessions"
 import type { MediaCandidate } from "@mako/sessions/turn-media"
@@ -18,7 +19,7 @@ import { useVisible } from "./use-visible"
 export const TurnMedia = memo(function TurnMedia({ media, shown }: { media: readonly MediaCandidate[]; shown?: boolean }) {
   const { ref, visible } = useVisible()
   const checks = useMemo(() => media.map(mediaCheck), [media])
-  const answers = useMediaAnswers(checks, visible)
+  const answers = useMediaAnswers(useTranscriptSource(), checks, visible)
   const groups = useMemo(() => {
     const drawn: Drawn[] = []
     for (const [index, candidate] of media.entries()) {

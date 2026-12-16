@@ -25,6 +25,106 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
+On the desktop, opening a listed Thread uses its conversation ID. The project’s **+** opens a choice at the
+button. A new Thread on the original device starts in the project the account lists there, even if it has no Git
+remote. The desktop checks the account, device, Thread, Session, generation and project again at send. An offline
+device leaves the local folder choice available. Only **Choose a local folder** opens the system picker.
+A definite refusal keeps the first message editable for that account, device and project. If the reply was
+lost, the desktop checks the original receipt, including after restart, before offering another send.
+
+**Start here** asks that device for the relative paths and GitHub origins of the published project’s repositories.
+The person reviews them before **Open here** can use a matching checkout or clone the pushed version. The desk
+checks the project again before placement and checks every local origin before opening a blank composer. This
+keeps local edits and leaves work in progress on the original device. Use Move to bring an existing Thread and
+its worktree. Opening a row or listing projects never asks Git to prepare a checkout.
+
+The desk-only `mako:project-here` and peer read `mako:project-source` use the existing host-call envelope.
+An older owner can still take the ordinary start. An unsupported preview leaves the folder choice available.
+The optional listed source stays on the requesting desktop and is removed from the ordinary start sent over the link.
+
+Opening the rail menu for a Thread on another device reads its controls from the owner. The account
+list keeps supplying status and attention for an unopened Session. Opening the conversation starts
+its live stream. Switching away releases the focus lease used for Fin results while the stream keeps
+delivering background updates.
+
+After a move, a desktop can still ask the previous owner for history or prompt versions. The previous
+owner forwards that read with its original correlation ID and a fresh operation ID. A desktop refuses
+to send the read straight back to its caller or forward the same outstanding read from that caller twice.
+This ends cycles in stale listings without marking a device offline. Independent requests can still reach
+the new owner. The router forgets the check as soon as the forward settles.
+
+Overview reads the newest Session’s roster even when you open an older Session or select a Fin in place.
+It stays available on an offline copy without opening the project folder. The account lists up to 100 Fins.
+When the owner supplies a larger count, Overview shows that total and says how many rows have details.
+A full roster replaces the compact list, including questions and answer choices. A copy keeps the last
+reported questions readable. If activity changes which 100 Fins fit in the listing, the live roster
+still supplies their details. A changed membership that the live roster cannot explain leaves just the
+listed rows until the owner sends its next roster.
+
+The Overview, Shiver card, composer and Inbox check which Session supplied a question or stop before
+acting. A disconnected Session or a copy cannot approve a request. The project’s Setup asks remain
+available separately in the Inbox. The local checkout chip and workspace picker ignore remote paths,
+even when a local project has the same folder name.
+
+### Opening a Fin from another device
+
+A Fin running beside its parent appears in the parent's roster. Listing that roster reads no transcripts.
+When you select the Fin on another desktop, the desk sends its parent’s conversation ID and the Fin’s
+Thread ID. The owner looks up that one Fin in its roster and returns its current Session and conversation,
+without reading either journal. The compact roster names only the Fin’s Thread, so opening it again asks the
+owner for the current Session even when an older one is still on the desk. A Fin placed separately opens
+through its own account listing.
+
+The lookup is passive. Only an explicit open that finds a cloud machine asleep can wake it. A personal
+device can read another device’s [reading copy](peer-reading.md) without a compute plan. The first click can work offline, even
+after restart, if the desk already has both a verified route and readable history. A complete owner
+snapshot of the parent can establish all its same-device routes at once. The desk never looks up each
+Fin to populate the roster.
+
+The route index stores up to 2,048 owner confirmations for seven days. It holds the account, device,
+generation, parent and child identities, harness bindings and timestamps. It stores no transcript or
+native path. It checks these identities against the account again after restart and when a copy read
+finishes. A refusal, withdrawal, change of owner or new binding retires the old route. A separately
+listed Session retains its own authority. An older Session on the same device can coexist with the
+one the parent names. A history page that contradicts the selected Session cannot replace it.
+
+The compact list names at most 100 Fins. A child beyond the cap needs explicit owner proof tied to
+the current listing. After that listing changes, another owner answer must establish the omitted
+child again. An incomplete snapshot cannot establish or withdraw membership. A parent’s revision
+can stand still while children change. For equal revisions in one epoch, only a later issued read
+can replace the roster. Each Fin’s own work times and state determine its refresh. Working and
+waiting Fins stay eligible even when their last activity predates the week. A plain idle or settled
+Fin ages from its last work. Reading the parent never advances that clock.
+
+On the owner, a history token confirms the roster as well as the transcript. A roster change
+rotates the token even when the transcript revision stays the same. A second viewer with the old
+token receives the new roster too. The three previous tokens can still page through the same
+pinned history. This keeps one copy of the blocks, base and any open journal for that revision.
+A Fin’s own journal names the parent Session that started it. A lookup names the Session whose
+roster the person opened. Two tabs in one Thread can legitimately give different parent Sessions.
+
+If identity is missing, the desk offers a retry. A verified Fin without history can keep a draft. An outstanding selection follows
+the owner’s return until the person navigates away. An ordinary roster update cannot trigger a retry.
+The desktop’s existing listing event can mark that return with `ownerBack`. Older windows ignore
+the optional hint. Neither the account list nor the device operation format changes.
+
+The desk’s local call (`mako:remote-fin`) uses a narrow owner read (`mako:live-fin`) over the existing host
+link. This is additive. Only an owner that explicitly reports the new call missing needs the compatibility
+read of the parent’s newest history page. An empty answer, a refusal or a dropped connection never triggers
+that larger read.
+
+Run `npx tsx --test scripts/test-remote-fin-{open,router}.ts scripts/test-fin-history-roster.ts` for synthetic
+owner, gateway and reader checks. The switch test measures selection through the next event loop turn
+in memory. It requires zero owner calls and zero repeated copy reads across 128 retained selections.
+
+### Following a conversation
+
+When a device stream has lost updates that the gateway can no longer replay, the desktop host tells its
+windows which conversation missed them. Each open view checks its history with the owner, who can confirm
+that nothing changed or return the current page with its roster and wait. A check already underway finishes
+before one more check covers the gap. This local host event adds no device or gateway operation. Older windows
+ignore the event and still refresh on open. A history check never resends a message.
+
 The desktop asks the current owner for app status, even when the window opened the folder before a move.
 A device answers on its runtime connection. The viewer shows the processes and checks but omits the device's
 loopback address, which would open a port on the viewing computer. Cloud machines use the preview route.
@@ -273,6 +373,26 @@ a login and its active account isn't read signed out (`HarnessAccount.signedOut`
 login, so its own login with no credentials and no other provider in its config is read signed out. A key in the
 host's environment doesn't count, since no launch passes it on (docs/multiple-accounts.md, rule 5). The live proof found a Codex with no login there read ready.
 
+The desktop checks the chosen device again on Send. If it cannot answer, or a model or account chosen there is
+gone or signed out, the message stays in the composer. Choosing a replacement or accepting that device’s default
+for the missing choice keeps the other choice. The destination checks explicit choices again before starting.
+A paired device needs no cloud subscription for these checks.
+
+An open Thread takes its model and tuning from its owner. A matching local folder or native session ID says
+nothing about that remote Session. A move carries the running model and its options ahead of older saved settings.
+The source checks each tab’s settings and account again when it releases ownership. The move plan keeps the
+live access mode separately from the grant it sends. A harness reporting no mode can use the saved grant.
+If the tab and the saved grant disagree, either may be newer. Open the tab on its device and choose its
+access level again before moving. The source also checks a recovered release before sending a handoff
+that has no answer yet. After restart or eviction, the host
+reads the pin from the active binding in the journal listing, without opening the transcript. The pin stays
+on the host. A missing binding stops the move until the tab reconnects.
+
+A named account is local to one device. Switch the Thread to the harness’s default account before moving
+between devices. An explicit default requires the destination’s own default login, even when a named account
+is active. The destination reports a missing login as it prepares and checks again before claiming the Thread.
+An unpinned tab can use the destination’s active account. Cloud moves use their own provisioned sign-ins.
+
 ## 4. What stops a place, and the one action for each
 
 | What | Said in the picker | The action |
@@ -331,6 +451,35 @@ ends; and with `--ssh`, a Linux container this Mac set up, set up again by itsel
 Asleep and off are the account's word: a device's runtime link says why it goes quiet (`going-quiet` with `sleep`,
 `quit` or `sign-out`), the account keeps it, and `device-quiet` and `/v1/devices` carry it. Quiet without a word (a
 crash, a pulled cable, a lost network) reads as off.
+
+A wake checks both the account link and the device runtime link, even when the last reply was recent. A network
+change can strand both sockets without closing either. Each open link gets one ping and the same 1.5 seconds to
+answer as a machine wake. Repeated wakes and watched sends share that check without extending the deadline.
+Only an unanswered link reconnects. An ordinary request to reach the account still trusts a recent frame.
+
+While signed in, a device host listens for address and default route changes even with direct routes off. On
+macOS the bundled helper watches System Configuration. On Windows the host helper listens to IP Helper. Linux
+uses `ip monitor` where installed. A burst shares a single 200 ms window starting at the first notification.
+The host checks the account and runtime links as above. Each viewer session also runs its existing wake check.
+Watches on the same connection share one ping. If the connection stays silent, the watches end so their readers
+can subscribe again. A call that lost its answer stays unknown and is never replayed by this check. Healthy
+connections and the HTTP pool stay open.
+If the links need a new token after the switch, the next refresh uses a fresh HTTP connection. Going to sleep
+cancels pending notifications and holds off new ones until wake or the end of the runtime's quiet period.
+
+A missing or failed listener falls back to address changes seen by the direct listener's existing check, where
+enabled. Without a signal, an otherwise idle link still checks for over 60 seconds of silence at each 25-second
+heartbeat. A switch that keeps the same addresses can still be heard through a default route change.
+
+When an owner sends an update to a gateway watcher, three seconds of silence on its runtime link trigger one
+ping. Any incoming frame settles that check immediately. A later send starts its own check, even if the previous
+deadline hasn't passed.
+
+The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. A watched update
+and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
+A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
+an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
+probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.
 
 A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from
 the app's version: an older device's answer has none, and it reads "needs Mako's update".
@@ -420,6 +569,28 @@ there, Use Claude Code). A Thread another device runs has the same chip (`Device
 cloud, its moves asked of the device that runs it (`CloudConversations` relays `mako:thread-move` and its check to
 that device), which takes it straight there. `test-thread-move-ui.mjs` scenes 16 and 17.
 
+A device checks for waiting messages when it receives the list, when a Session returns to it, or
+when that Session’s queue changes. Before asking the account to take a message off the list, the
+owner commits its input and placement to a private intake record. It checks the same account,
+device, Thread, conversation, Session and owner generation again at admission. It leaves a Session
+alone while it is unlisted, moving, archived or owned elsewhere.
+
+A lost claim reply or a process exit can leave only that record. On a matching listing the owner
+checks the local request journal. A matching receipt stands, even for a turn that already finished.
+Without a receipt the journal shows the original message as uncertain. Neither a missing message
+on the list nor an unanswered claim permits another claim or another turn. A refusal or a durable
+journal result clears the intake immediately.
+
+The local intake holds at most 128 reservations and 8 MiB of input. At capacity new messages stay
+with the account. Released slots wake only messages held back before a claim. The owner checks
+the current listing and placement again without polling the account.
+
+After seven days, or at the next intake access if the desktop was off, unresolved reservations
+release their slots and lose their words and identities. A fixed Bloom filter keeps six bits per
+expired ID in a shared pool of 8,388,608 bits. Its bits never clear. A collision can leave a fresh
+message waiting at the account, but an expired claim cannot run again. The intake stays on the
+receiving desktop and never travels with the Session.
+
 Sending to a Thread on another device and moving it are separate actions. The owner can accept a message or
 steer while a move is blocked. An offline copy hides the picker. When the account reports that a quiet
 device is back, the window reads the live Thread again without waiting for the next wake probe. A move
@@ -430,6 +601,22 @@ or move a Thread.
 When the live Thread is running a turn, choosing a device asks its owner to hand off that turn. The owner
 checks the worktree, the destination and the Fin routes before pausing. Picking the cloud from another
 device still moves between turns. An offline copy cannot request a pause based on stale activity.
+
+Watched conversations on the same device connection share a liveness check while it waits for an
+answer. A wake or another silent conversation can shorten the wait but never extend it. Any frame on
+that socket answers the check. A replacement socket inherits no pending check.
+
+The host closes its account before the last calls finish. While those calls drain, a conversation
+that loses its stream cannot open another connection through the closed account.
+
+The desktop and web readers combine a whole Session list with changes on the account stream.
+A refresh can fill a gap even if a later event arrived while the read was in flight. For each
+Session, waiting queue, quiet device and archived Thread, `AccountSessions` keeps the number
+of the latest change since the last snapshot. A withdrawal counts even when the reader has
+yet to see the row. The snapshot replaces everything it covers and leaves later changes intact.
+Only a snapshot older than the last whole read is discarded. A snapshot at the same number
+can correct the list. A change of account clears the list, pending events and numbers together.
+This is local bookkeeping. The messages exchanged between builds stay the same.
 
 When the account reconnects during a session list request, it needs a fresh list for the new connection.
 The host combines overlapping requests into one follow-up read even if the earlier read failed. A failure

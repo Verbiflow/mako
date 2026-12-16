@@ -199,6 +199,13 @@ host streamed on, because the host, its event loop held past its five-second
 keep-alive, closed a pooled connection a read had just been written to, and
 the reset read as the host leaving. `test-host-liveness.ts` covers these.
 
+Switching back to a Thread while a snapshot is in flight shares the read.
+If it times out or disconnects and the Thread is still on screen, the new
+open gets one read of its own. A second failure leaves Try again with the
+transcript. An in-order batch that brings the transcript current also retires
+the retry. Batches waiting on a gap still need the snapshot. These are reads
+only (`test-live-refresh.ts`).
+
 Every `live-batch` and `LiveSummary` carries the host's `epoch`, minted per
 `LiveConversations` instance: its start on its data root (`g<generation>.<root>.…`,
 `takeHostStart`, one past the last, kept on disk before it's used), or, from a
@@ -223,6 +230,13 @@ an action's answer) and a history page. What its host says unasked goes on the
 record of every read of it out (`moved`, `heard`), so no answer of a read
 speaks for what came after it was asked. A reconnect's summary carries no
 permission, so a Session of this host keeps the one it had and is read again.
+A reconnect or a new listing supersedes a snapshot still in flight. Its
+callers share one fresh read after it settles, even if the old connection
+answered that the cached view was unchanged. This includes a remote Thread
+on screen that the local host’s boot list omits. Removing the conversation
+cancels that follow-up. If the same ID returns under a new owner and the
+person opens it before the retired read fails, the visible row gets its own
+snapshot. Callers of the retired read still receive no answer they can act on.
 `test-ask-notices.ts` generates host restarts, late and stray replies, and
 batches and listings while reads are out (300 runs, in `test:notifications`);
 `test-live-door.ts` drives each way in under a watch of the store that fails on
@@ -239,8 +253,10 @@ doesn't hold is refused, and host.log says why under `history`. The window then
 takes a current view and reads once more (`withLiveView` in
 `live-recovery.ts`); a snapshot its stream overtook still gives its view when
 every batch since merged in order (`takeView`), and rereads that bring nothing
-newer back off to 8 s. A client making the same call about the same thing 40
-times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
+newer back off, then stop after five retries. This also covers reopening a
+listed Thread whose owner keeps answering behind the listing, even when
+there is no buffered batch. Leaving it cancels that listing’s next retry.
+A client making the same call about the same thing 40 times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
 window's console warnings and errors land in desktop.log under `renderer`.
 `test-live-view-recovery.ts`, `test-live-history-paging.ts` and
 `test-repeated-calls.ts` cover them.

@@ -1,3 +1,6 @@
+import type { GitHubDisconnect } from "../contracts/github-sign-in.js"
+import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
+import type { HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
 import type { WakeFacts } from "@mako/protocol/wake"
 import type { ShareAudience } from "@mako/protocol/shares"
 import type { ApiKeyCreate } from "@mako/protocol/public-api"
@@ -14,11 +17,11 @@ import type { TreeEvidence, TreeEvidenceAsk, TreeEdgeAnswer, TreeEdgeAsk, TreeNo
 import type { ApiRunBoundAnswer, ApiRunBoundAsk, ApiRunHanded, ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
-import type { Advertisement, ClientSessionOverSockets, Payload } from "@mako/protocol"
+import type { Advertisement, Payload } from "@mako/protocol"
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import type { MacBanners } from "../contracts/notice-route.js"
-import { FileAccountEventCursors, memoryAccountEventCursors } from "./account-event-cursor.js"
+import { FileAccountEventCursors, memoryAccountEventCursors, type AccountEventScope } from "./account-event-cursor.js"
 import type { UsageDestination } from "./account-digest.js"
 import type { MachineTime, ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import { CLOUD_FIN_LIMITS_MS, CloudAccounts, cloudLegacyFiles, cloudSignInName, type BorrowArtifact, type CloudAccountOptions, type CloudThreadMaking, type RuntimeOutbox, type WaitingClaim } from "./cloud-account.js"
@@ -26,7 +29,7 @@ import { isAccountListEvent, type AccountListHeard } from "@mako/protocol/accoun
 import type { SessionListings } from "@mako/protocol/thread-listing"
 import type { WaitingInput, WaitingMessage } from "@mako/protocol/waiting"
 import type { AccessChoices as AccountAccessChoices, AccessChoicesAnswer } from "@mako/protocol/access-choices"
-import type { Preferences, PreferencesAnswer } from "@mako/protocol/preferences"
+import type { AccountPreferences, PreferencesAccount } from "../contracts/preferences.js"
 import type { SessionPublishing } from "./machine-runtime.js"
 import type { ContinueState } from "@mako/protocol/continues"
 import type { ThreadTaking } from "@mako/protocol/thread-taking"
@@ -87,9 +90,11 @@ export interface CloudAccount {
   /** The skills that follow the account (`tools/skill-account.ts`), through this device's sign-in. */
   skills?: SkillAccountStore
   /** The person's rules and lessons that follow the account (`tools/rules-account.ts`), through this device's sign-in. */
-  rules?: { read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
+  rules?: { scope(): AccountEventScope | undefined; read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
   /** The person's own instruction files the account keeps for cloud Threads (`@mako/protocol/account-home`). */
   homeInstructions?: { keep(home: AccountHome): Promise<AccountHomeAnswer>; drop(): Promise<AccountHomeAnswer> }
+  /** Read one approved repository into a new checkout on the destination desktop. */
+  desktopGitRead?(input: DesktopGitInput): Promise<boolean>
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Connect GitHub for the cloud: a gh sign-in's token, checked by the account, which keeps only whose it is. */
@@ -122,7 +127,7 @@ export interface CloudAccount {
    * Calls through the cloud as this Mac, to a Thread, another device's runtime or the account, for
    * `gatewayHostCalls`; throws in a build without a cloud. Signing out closes it.
    */
-  session(): ClientSessionOverSockets
+  session: CloudAccounts["session"]
   /** This Mac's device in the account, which its calls act for; undefined while signed out. */
   deviceId(): Promise<string | undefined>
   /** Why this Mac can't use the cloud now: signed out, or an account without it; undefined when it can. */
@@ -228,6 +233,9 @@ export interface CloudAccount {
   threadTaking?(threadId: string): Promise<ThreadTaking | undefined>
   /** The account's Sessions as every device lists them (`GET /v1/sessions`), and the account stream's number then. */
   sessionListings?(): Promise<SessionListings>
+  historyHeads?(check: HistoryHeads): Promise<HistoryReceipt | undefined>
+  publishHistory?(page: HistoryWrite): Promise<HistoryReceipt>
+  historyPage?(query: HistoryQuery): Promise<HistoryResults | undefined>
   /** Tells the account's list what changed of this host's Sessions (`SessionPublisher`); called on a tick. */
   reportSessions?(): void
   /** A watched conversation's update went out: a silent runtime link is probed (`CloudAccount.liveSent`). */
@@ -274,6 +282,12 @@ export interface CloudAccount {
   landLease?(ask: LandLeaseAsk): Promise<LandLeaseAnswer | "unserved">
   /** This Mac's account, while it's signed in. */
   accountId?(): string | undefined
+  /** The signed-in device at the send gate, without waiting on a connection. */
+  currentDevice?(): { origin: string; account: string; device: string; revision: number } | undefined
+  /** Current local account facts for a synchronous confirmation. */
+  sessionAccount?(): CloudAccountView
+  /** Identifies this sign-in across token renewals, until the device leaves. */
+  sessionEnrollment?(): string | undefined
   /** The account's device trust (`CloudAccounts.deviceTrust`); null from a cloud that keeps none. */
   deviceTrust?(): Promise<DeviceTrust | null>
   /** One object for the account's device trust, and its answer (`CloudAccounts.postDeviceTrust`). */
@@ -292,10 +306,6 @@ export interface CloudAccount {
   accessChoices?(): Promise<AccessChoicesAnswer | null>
   /** Makes `choices` the account's (with `fill`, only where it has none); all of them after, or null as above. */
   chooseAccess?(choices: AccountAccessChoices, fill: boolean): Promise<AccessChoicesAnswer | null>
-  /** The preferences that follow the person, as the account keeps them, or null from a cloud that doesn't keep them yet. */
-  preferences?(): Promise<PreferencesAnswer | null>
-  /** Sends edits, each kept where it's later than the account's; all of them after, or null as above. */
-  writePreferences?(preferences: Preferences): Promise<PreferencesAnswer | null>
   /** A project's carried files in the account's secret store, by its repository: listed, put and removed, never read. */
   carriedFiles?: {
     accountId?(): string | undefined
@@ -357,6 +367,7 @@ export interface CloudAccount {
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
 export interface HarnessSignInStore {
   scope?(): string | undefined
+  enrollment?(): string | undefined
   /** Why nothing can be sent now, or undefined when it can. */
   blocked(): Promise<CloudSignInsState["blocked"]>
   list(): Promise<{ signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[] }>
@@ -415,10 +426,12 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   watched,
   media,
   removed,
+  peerRemoved,
   liveVersions,
   banners,
   deviceTrust,
   directRoutes,
+  watchNetwork,
   runLogs,
 }: {
   /** Where this device's API run logs outlive its runtime's link and the process (`RunLogStore`); a fixture desk keeps none. */
@@ -429,9 +442,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    * hands in its own Tailscale and interfaces.
    */
   directRoutes?: Pick<DirectRoutesHostOptions, "tailscale" | "addresses" | "fetch" | "off">
+  watchNetwork?: CloudAccountOptions["watchNetwork"]
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
-  deviceTrust?: () => { heard(revision?: number): void } | undefined
+  deviceTrust?: () => { heard(revision?: number): void; desktopGit?: DesktopGitSigner } | undefined
   secrets: DomainSecrets
   machine: MachineCapability
   emit: (event: HostEvent) => void
@@ -439,6 +453,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   waitingForAccount?: () => boolean
   /** A device the person removed from here, after the account removed it: a machine this Mac set up is uninstalled too. */
   removed?: (deviceId: string) => void
+  /** Invalidate local reading grants even without a direct network route. */
+  peerRemoved?: (deviceId: string) => void
   /** Each device's Mako as it said it lately, by device, which `mako:cloud-devices` lists in place of the account's record. */
   liveVersions?: () => ReadonlyMap<string, string> | undefined
   signedIn?: () => void
@@ -466,7 +482,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    * The preferences that follow the person: what the account's stream says changed (`preferences-changed`), and when
    * they should be read again, as for access choices.
    */
-  preferences?: { heard(answer: PreferencesAnswer): void; again(): void }
+  preferences?: { bind(account: PreferencesAccount | undefined): void; heard(answer: AccountPreferences): void; again(): void; linked(): void }
   /** What this Mac lends under borrowing's leases, as its runtime's link carries it (`CloudAccountOptions.lending`). */
   lending?: CloudAccountOptions["lending"]
   /**
@@ -478,6 +494,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   let status: string | undefined
   /** What the sign-ins depend on in the account: who it is and whether it has the cloud. */
   let standing: string | undefined
+  // A peer lookup must discard an answer spanning a change, even a sign-out followed by the same sign-in.
+  let deviceRevision = 0
   let described: Promise<{ name: string; platform: string; appVersion: string }> | undefined
   const { dataRoot } = environment
   secrets.adoptLegacy(cloudLegacyFiles(dataRoot))
@@ -486,6 +504,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     dataRoot,
     store: {
       scope: () => standing,
+      enrollment: () => cloud.signInEnrollment(),
       blocked: () => cloud.signInsBlocked(),
       list: () => cloud.signIns(),
       put: (signIn) => cloud.saveSignIn(signIn),
@@ -512,6 +531,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const directOperations = new CarriedOperations()
   const direct = directRoutes && new DirectRoutesHost({
     ...directRoutes,
+    addressesChanged: () => cloud.addressesChanged(),
     dataRoot,
     webSockets: () => heavy.ws.load("direct routes"),
     cloud: () => {
@@ -531,7 +551,11 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   }
   const cloud = new CloudAccounts({
     url: cloudUrl(environment),
+    onPreferencesAccount: (account) => preferences?.bind(account && {
+      ...account, legacy: !!environment.build.makoCloud && new URL(environment.build.makoCloud).origin === account.origin,
+    }),
     direct: Boolean(directRoutes) && !directRoutes?.off,
+    watchNetwork,
     secrets: secrets.secrets,
     secretName: cloudSignInName(dataRoot),
     eventCursors: fixture ? memoryAccountEventCursors() : new FileAccountEventCursors(join(dataRoot, "account-events")),
@@ -555,6 +579,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       const changed = standing !== undefined && next !== standing
       standing = next
       if (changed) {
+        deviceRevision++
         void sync?.check()
         for (const listener of threadListeners) listener("account-changed")
         for (const listener of recipeListeners) listener()
@@ -562,7 +587,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         // cloud says nothing more until then): read them again.
         void Promise.resolve().then(() => cloud.heardFinLimits())
         accessChoices?.again()
-        preferences?.again()
       }
     },
     log: (message, fields) => hostLog("cloud", message, fields),
@@ -572,7 +596,13 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onAccountEvent: (heard) => {
       const { event } = heard
       // Another device removed or signed out: its direct connections to this one end now, not when its token runs out.
-      if (event.type === "device-removed" && !heard.mine) direct?.revoke(event.deviceId)
+      if (event.type === "device-removed") {
+        deviceRevision++
+        if (!heard.mine) {
+          direct?.revoke(event.deviceId)
+          peerRemoved?.(event.deviceId)
+        }
+      }
       if (isAccountListEvent(event)) {
         for (const listener of threadListeners) listener({ seq: heard.seq, event })
         return
@@ -582,7 +612,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         return
       }
       if (event.type === "preferences-changed") {
-        preferences?.heard({ preferences: event.preferences, revision: event.revision })
+        const account = cloud.accountId()
+        if (account) preferences?.heard({ account, preferences: event.preferences, revision: event.revision })
         return
       }
       if (event.type === "automations-changed") {
@@ -600,6 +631,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       }
       // A grant revoked or given, a key added or a pairing's step: read again now, so a revocation is held at once.
       if (event.type === "device-trust-changed") {
+        deviceRevision++
         deviceTrust?.()?.heard(event.revision)
         return
       }
@@ -612,6 +644,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     // The stream skipped a number: what lists the account reads it whole again.
     onAccountGap: (gap) => {
+      deviceRevision++
       hostLog("cloud", "the account's stream skipped; its list is read again", gap)
       for (const listener of threadListeners) listener({ gap })
       accessChoices?.again()
@@ -622,6 +655,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       for (const listener of recipeListeners) listener()
     },
     onAccountLinked: () => {
+      deviceRevision++
+      preferences?.linked()
       deviceTrust?.()?.heard()
       // Read once as the link opens; after that, on the account's word (`fins-changed`, `sign-ins-changed`, `recipes-changed`).
       cloud.heardFinLimits()
@@ -689,6 +724,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:device-api-runs-set", (id: string, accept: boolean) => cloud.setDeviceApiRuns(id, accept))
   methods.handle("mako:cloud-device-remove", async (id: string) => {
     const account = await cloud.removeDevice(id)
+    peerRemoved?.(id)
     removed?.(id)
     return account
   })
@@ -722,6 +758,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:github-access", (repository: string) => cloud.githubAccess(repository))
   // Connect GitHub for the cloud through Mako's GitHub App: the code the person enters on GitHub, and how it stands.
   methods.handle("mako:github-account", () => cloud.githubAccount())
+  methods.handle("mako:github-disconnect", (expected: GitHubDisconnect) => cloud.githubDisconnect(expected))
   methods.handle("mako:github-device-start", () => cloud.githubDeviceStart())
   methods.handle("mako:github-device-poll", (flow: string) => cloud.githubDevicePoll(flow))
   methods.handle("mako:github-device-cancel", (flow: string) => cloud.githubDeviceCancel(flow))
@@ -741,6 +778,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       get: (sha256) => cloud.skillFile(sha256),
     },
     rules: {
+      scope: () => cloud.rulesScope(),
       read: () => cloud.accountRules(),
       write: (rules) => cloud.writeAccountRules(rules),
     },
@@ -748,6 +786,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       keep: (home) => cloud.keepHomeInstructions(home),
       drop: () => cloud.dropHomeInstructions(),
     },
+    desktopGitRead: (input) => cloud.desktopGitRead(input, (scope) => deviceTrust?.()?.desktopGit?.(scope) ?? Promise.resolve(undefined)),
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     connectGitHub: (token: string) => cloud.connectGitHub(token),
     githubAuthorship: () => cloud.githubAuthorship(),
@@ -761,7 +800,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       const { state } = await cloud.ready()
       return state.status === "signed-in" ? state.device.name : undefined
     },
-    session: () => cloud.session(),
+    session: (changed) => cloud.session(changed),
     sourceProjectControl: (input) => cloud.sourceProjectControl(input),
     deviceId: () => cloud.deviceId(),
     cloudBlocked: () => cloud.signInsBlocked(),
@@ -812,6 +851,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     returnState: (threadId, move) => cloud.returnState(threadId, move),
     threadTaking: (threadId) => cloud.threadTaking(threadId),
     sessionListings: () => cloud.sessionListings(),
+    historyHeads: (check) => cloud.historyHeads(check),
+    publishHistory: (page) => cloud.publishHistory(page),
+    historyPage: (query) => cloud.historyPage(query),
     waitMessage: (session, id, input) => cloud.waitMessage(session, id, input),
     editWaiting: (session, id, expectedText, text) => cloud.editWaiting(session, id, expectedText, text),
     unwaitMessage: (session, id) => cloud.unwaitMessage(session, id),
@@ -842,14 +884,19 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     postApexMail: (mail) => cloud.postApexMail(mail),
     holdsLandLeases: () => cloud.holdsLandLeases(),
     landLease: (ask) => cloud.landLease(ask),
+    sessionAccount: () => cloud.account(),
+    sessionEnrollment: () => cloud.signInEnrollment(),
     accountId: () => cloud.accountId(),
+    currentDevice: () => {
+      const { state } = cloud.account()
+      const origin = cloud.cloudOrigin()
+      return origin && state.status === "signed-in" ? { origin, account: state.account.id, device: state.device.id, revision: deviceRevision } : undefined
+    },
     deviceTrust: () => cloud.deviceTrust(),
     postDeviceTrust: (path, body, method) => cloud.postDeviceTrust(path, body, method),
     cloudOrigin: () => cloud.cloudOrigin(),
     accessChoices: () => cloud.accessChoices(),
     chooseAccess: (choices, fill) => cloud.chooseAccess(choices, fill),
-    preferences: () => cloud.preferences(),
-    writePreferences: (preferences) => cloud.writePreferences(preferences),
     carriedFiles: {
       accountId: () => cloud.accountId(),
       list: (repository) => cloud.carriedFiles(repository),

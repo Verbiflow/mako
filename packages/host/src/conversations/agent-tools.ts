@@ -30,7 +30,7 @@ import {
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import type { TurnWaitInput, TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentListResults } from "./agent-list-results.js"
-import { compactAnswer } from "./agent-tool-compact.js"
+import { compactAnswer, statusForModel } from "./agent-tool-compact.js"
 
 const UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Children need the Thread store, which didn't open on this host." }
 
@@ -205,9 +205,11 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
           const args = ToolArgumentsSchema.parse(input)
           if (tool.verb === "start" && args.requires !== undefined) args.place = REQUIRED_PLACE + (args.place ?? "here")
           const answer = await door.invoke(tool.channel, [door.caller(), { ...filled, ...args }])
-          return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text: agentToolText(answer, tool.mcp.name) }] }
+          const text = tool.verb === "status" ? JSON.stringify(statusForModel(answer, args["detail"] === true)) : agentToolText(answer, tool.mcp.name)
+          return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text }] }
         } catch (error) {
-          return { isError: true, content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }] }
+          const message = error instanceof Error ? error.message : String(error)
+          return { isError: true, content: [{ type: "text" as const, text: tool.verb === "status" ? JSON.stringify({ error: message }) : message }] }
         }
       }
     )

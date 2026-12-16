@@ -13,9 +13,9 @@ import type { CloudAccount } from "../usage/index.js"
 import type { PlaceLink } from "./agent-places.js"
 import { deviceCallArgs } from "./place-link.js"
 
-/** Only the account list already received for this sign-in can name a destination. */
+/** The active account's current list and copy index name the permitted destinations. */
 export interface HistoryPlaces {
-  cloud(): Pick<CloudAccount, "accountId" | "deviceId" | "cloudOrigin" | "deviceTrust" | "deviceRecords" | "cloudBlocked" | "accountHeard"> | undefined
+  cloud(): Pick<CloudAccount, "accountId" | "deviceId" | "cloudOrigin" | "deviceTrust" | "deviceRecords" | "cloudBlocked" | "accountHeard" | "historyPage"> | undefined
   listed(): { account: string; archived: ReadonlyMap<string, ArchivedThread>; rows: Iterable<ListedSession> } | undefined
   link: Pick<PlaceLink, "call">
   projectKey(folder: string): Promise<string>
@@ -31,6 +31,7 @@ export interface HistorySession {
   title?: string
   activity: number
   listed?: ListedSession
+  copy?: { device: string; generation: number }
   local?: true
 }
 
@@ -43,7 +44,7 @@ export interface HistoryAccess {
 }
 
 /** Device reads need the paired device's file grant. Only a machine needs hosted compute. */
-export async function access(places: HistoryPlaces | undefined, caller: string, apex: string, selected?: ReadonlySet<string>): Promise<HistoryAccess> {
+export async function access(places: HistoryPlaces | undefined, caller: string, apex: string, selected?: ReadonlySet<string> | { matchesDevice(id: string): boolean }): Promise<HistoryAccess> {
   const cloud = places?.cloud()
   const account = cloud?.accountId?.()
   const devices = new Set<string>()
@@ -53,24 +54,30 @@ export async function access(places: HistoryPlaces | undefined, caller: string, 
   if (!device) return local
   const wanted = new Set<string>()
   let machine = false
-  for (const row of places.listed()?.rows ?? []) {
+  // The dispatch device may have stopped owning any Session. Check its grant only, without listing or waking it.
+  const dispatch = selected !== undefined && "matchesDevice" in selected
+  if (!dispatch) for (const row of places.listed()?.rows ?? []) {
     if (selected && !selected.has(row.session)) continue
     if (row.runsOn.kind === "cloud") machine = true
     else if (row.runsOn.deviceId !== device) wanted.add(row.runsOn.deviceId)
   }
   const hosted = machine && !!cloud.cloudBlocked && await cloud.cloudBlocked().catch(() => "signed-out") === undefined
-  if (!wanted.size) return { account, device, hosted, devices, partial: false }
+  if (!dispatch && !wanted.size && !cloud.historyPage) return { account, device, hosted, devices, partial: false }
   const env = cloud.cloudOrigin?.()
   const trust = await cloud.deviceTrust?.().catch(() => undefined)
   if (env && trust) {
     const revoked = new Set(trust.revokes.map((each) => each.grant))
     const keys = new Map(trust.keys.map(({ key }) => [key.id, key]))
     for (const grant of trust.grants) {
-      if (!wanted.has(grant.device) || devices.has(grant.device)) continue
+      if (devices.has(grant.device)) continue
       if (grant.scope.kind === "thread" ? grant.scope.thread !== caller : grant.scope.apex !== apex) continue
       if (revoked.has(grant.id) || grant.expires <= Date.now() || grant.at > Date.now() || !grant.caps.includes("files")) continue
+      if (dispatch ? !selected.matchesDevice(grant.device) : !cloud.historyPage && !wanted.has(grant.device)) continue
       const key = keys.get(grant.key)
-      if (key?.device === grant.device && places.paired(grant.device, key.id, caller, apex) && await keyIdOf(key.spki, key.mldsa?.spki) === key.id && await grantSigned(grant, { env, account, device: grant.device, key })) devices.add(grant.device)
+      if (key?.device !== grant.device || !places.paired(grant.device, key.id, caller, apex)) continue
+      if (await keyIdOf(key.spki, key.mldsa?.spki) !== key.id || !await grantSigned(grant, { env, account, device: grant.device, key })) continue
+      if (dispatch && (grant.expires <= Date.now() || !places.paired(grant.device, key.id, caller, apex))) continue
+      devices.add(grant.device)
     }
   }
   return { account, device, hosted, devices, partial: !trust }
@@ -137,15 +144,17 @@ export async function historySlice(local: LocalHistory, places: HistoryPlaces | 
     }
   }
   if (cursor?.kind === "view") return null
-  // Only a listed identity authorizes a copy, even if the local journal has gone.
+  // Both recent and quiet Sessions read the same backup, even if the local journal has gone.
   const cloud = places?.cloud()
-  if (!cloud || !access.account || cloud.accountId?.() !== access.account || owner?.kind !== "device" || !row.listed?.nativeId) return null
-  const link = await cloud.deviceRecords(owner.deviceId)
+  const device = row.copy?.device ?? (owner?.kind === "device" ? owner.deviceId : undefined)
+  if (!cloud || !access.account || cloud.accountId?.() !== access.account || !device || !row.nativeId) return null
+  if (device !== access.device && !access.devices.has(device)) return null
+  const link = await cloud.deviceRecords(device)
   if (cloud.accountId?.() !== access.account) return null
   const reader = new CopyReader({
     remote: () => recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization }),
     decode: (frame) => zstdDecompressSync(frame, { maxOutputLength: CHUNK_MAX_BYTES }),
   })
-  const page = await reader.scan(owner.deviceId, row.listed.harness, row.listed.nativeId, cursor?.scan)
+  const page = await reader.scan(device, row.harness, row.nativeId, cursor?.scan)
   return page && { entries: page.entries, source: "copy", ...(page.next && { next: { kind: "copy", scan: page.next } }) }
 }

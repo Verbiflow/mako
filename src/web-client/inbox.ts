@@ -1,5 +1,5 @@
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
-import { threadChildren, useAcp, type AcpState } from "@/state/acp-state"
+import { actionableFins, useAcp, type AcpState } from "@/state/acp-state"
 import { personAsks, type PersonAsk } from "@/state/fin-asks"
 import type { WebPlanAsk } from "./apexes"
 import type { WebThread } from "./threads"
@@ -38,13 +38,11 @@ function finAsksOfApex(children: readonly NativeAgent[], apex: WebFinAsk["apex"]
 
 /** Every Fin asking the person across the Apexes this page holds, the longest waiting first. */
 export function webFinAsks(state: AcpState): readonly WebFinAsk[] {
-  const seen = new Set<string>()
   const asks: WebFinAsk[] = []
   for (const conversation of Object.values(state.conversations)) {
-    if (conversation.kind !== "live" || !conversation.threadId || seen.has(conversation.threadId)) continue
-    seen.add(conversation.threadId)
-    const children = threadChildren(state, conversation.threadId)
-    if (!children.length) continue
+    if (conversation.kind !== "live" || !conversation.threadId) continue
+    const children = actionableFins(state, conversation.key)
+    if (!children?.length) continue
     const title = conversation.threadTitle ?? conversation.title ?? conversation.session.title ?? "Thread"
     asks.push(...finAsksOfApex(children, { thread: conversation.threadId, title, conversation: conversation.key }))
   }

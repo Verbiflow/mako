@@ -1,0 +1,402 @@
+import { createHash, randomUUID } from "node:crypto"
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { z } from "zod"
+import { PageOutputMime as Mime } from "../contracts/live-history.js"
+import { INLINE_OUTPUT_BYTES } from "../contracts/git-workspace-search.js"
+import { SYNC_WINDOW_MS } from "./sync-window.js"
+import type { CopyPage } from "@mako/sessions/copy-reader"
+import { EntrySchema } from "@mako/sessions/entries"
+import { PAGE_ITEMS } from "../contracts/history-pages.js"
+import type { Earlier, PeerPage, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
+
+// No owner URL, tool payload or path is retained. Only exact verified output bytes.
+const OUTPUTS = 64
+const PASSIVE = 512
+export const ReportedOutput = z.lazy(() => z.object({
+  reportedBy: z.object({ thread: z.uuid(), session: z.uuid(), conversation: z.string().max(512) }).optional(),
+}))
+const Output = z.lazy(() => ReportedOutput.unwrap().extend({
+  path: z.string(), generatedSha256: z.string().regex(/^[a-f0-9]{64}$/), contents: z.string(),
+  size: z.int().nonnegative().max(INLINE_OUTPUT_BYTES), binary: z.boolean(), truncated: z.literal(false),
+  previewUrl: z.string().optional(), media: z.enum(["image", "pdf"]).optional(), mimeType: z.string().optional(),
+  width: z.number().optional(), height: z.number().optional(),
+}).strict())
+
+function outputBytes(file: z.infer<typeof Output>) {
+  if (!file.binary) return !file.previewUrl && !file.mimeType && !file.media ? Buffer.from(file.contents) : undefined
+  const mime = Mime.safeParse(file.mimeType).data
+  if (!mime || file.contents || file.media !== (mime === "application/pdf" ? "pdf" : "image")) return
+  const prefix = `data:${mime};base64,`
+  if (file.previewUrl?.startsWith(prefix)) return Buffer.from(file.previewUrl.slice(prefix.length), "base64")
+}
+
+const MIB = 1024 * 1024
+const PAGE_BYTES = MIB / 2
+const COPY_BYTES = 4 * MIB
+const COPY_PAGES = 64
+const FILE_BYTES = 512 * MIB
+const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }))
+const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
+const Head = z.lazy(() => z.object({
+  stamp: z.string(), at: z.number(), total: z.number(), bytes: z.number(), pages: z.number(),
+  first: z.string(), blocks: z.number(), base: z.number(),
+  revision: z.string(), epoch: z.string().nullable(), version: z.number(), complete: z.number(),
+}))
+type Head = z.infer<typeof Head>
+
+/** Hash the whole tuple. Neither native paths nor conversation identifiers go in filenames or index rows. */
+function digest(value: string | (string | number | undefined)[]): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex")
+}
+
+export function readingId(key: PeerReadingKey): string {
+  const { account, device, generation, thread, session, conversation, harness, nativeId, parent } = key
+  return digest([account, device, generation, thread, session, conversation, harness, nativeId, parent?.thread, parent?.session, parent?.conversation])
+}
+
+export function readingRevision(row: PeerReadingRow): string {
+  return digest([row.revision, row.live?.epoch, row.live?.revision])
+}
+
+/**
+ * Just derived pages. A new newest page replaces a generation atomically. Coordinates count backwards
+ * from its end so adding an older page never changes a cursor already handed to a window.
+ */
+export class PeerReadingStore {
+  readonly #db: DatabaseSync
+  #floor = 0
+  // Only a successful commit can acknowledge a show. A lost reply or a fresh installation
+  // sends no hint. Limit this to two recent digests for the same personal device.
+  readonly #receipts = new Map<string, { enrollment: string; account: string; known: string[]; until: number }>()
+
+  #resetOffers() {
+    this.#floor = 0
+    this.#receipts.clear()
+  }
+
+  requestOutputs(row: PeerReadingRow, enrollment?: string): true | string[] | undefined {
+    if (!enrollment || row.activity <= this.#floor) return
+    const receipt = this.#receipts.get(row.device)
+    return receipt && receipt.enrollment === enrollment && receipt.account === row.account &&
+      receipt.until > Date.now() ? receipt.known : true
+  }
+
+  constructor(folder: string) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    this.#db = new DatabaseSync(join(folder, "peer-reading.db"))
+    this.#db.exec(`
+      PRAGMA page_size=4096;
+      PRAGMA max_page_count=${FILE_BYTES / 4096};
+      PRAGMA auto_vacuum=FULL;
+      PRAGMA secure_delete=ON;
+      PRAGMA journal_mode=DELETE;
+      PRAGMA foreign_keys=ON;
+      CREATE TABLE IF NOT EXISTS copies (
+        id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, activity INTEGER NOT NULL,
+        stamp TEXT NOT NULL, at INTEGER NOT NULL, total INTEGER NOT NULL, bytes INTEGER NOT NULL, pages INTEGER NOT NULL,
+        first TEXT NOT NULL, blocks INTEGER NOT NULL, base INTEGER NOT NULL,
+        revision TEXT NOT NULL, epoch TEXT, version INTEGER NOT NULL, complete INTEGER NOT NULL, retired INTEGER DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS expiry ON copies(retired,activity);
+      CREATE TABLE IF NOT EXISTS pages (
+        id TEXT REFERENCES copies(id) ON DELETE CASCADE, tail INTEGER NOT NULL, body TEXT NOT NULL,
+        PRIMARY KEY(id,tail)
+      );
+      CREATE TABLE IF NOT EXISTS output_bytes (
+        account TEXT NOT NULL, sha TEXT NOT NULL, content BLOB NOT NULL, PRIMARY KEY(account,sha)
+      );
+      CREATE TABLE IF NOT EXISTS outputs (
+        id TEXT REFERENCES copies(id) ON DELETE CASCADE, name TEXT NOT NULL, account TEXT NOT NULL, sha TEXT NOT NULL,
+        mime TEXT, at INTEGER NOT NULL, producer TEXT REFERENCES copies(id) ON DELETE CASCADE,
+        PRIMARY KEY(id,name), FOREIGN KEY(account,sha) REFERENCES output_bytes(account,sha)
+      );
+      CREATE TABLE IF NOT EXISTS passive (
+        id TEXT NOT NULL, name TEXT NOT NULL, activity INTEGER NOT NULL, PRIMARY KEY(id,name),
+        FOREIGN KEY(id,name) REFERENCES outputs(id,name) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS recent_passive ON passive(activity);
+      CREATE INDEX IF NOT EXISTS output_refs ON outputs(account,sha);
+      CREATE TRIGGER IF NOT EXISTS release_output AFTER DELETE ON outputs BEGIN
+        DELETE FROM output_bytes WHERE account=OLD.account AND sha=OLD.sha
+          AND NOT EXISTS (SELECT 1 FROM outputs WHERE account=OLD.account AND sha=OLD.sha);
+      END;
+    `)
+  }
+
+  /** Keep the newest passive references without displacing explicit opens. Charge one body per
+   * account and digest. Only a full byte budget needs the grouped eviction pass. */
+  #trim(explicit: boolean) {
+    const evicted = this.#db.prepare(explicit
+      ? `DELETE FROM outputs WHERE rowid IN (
+        SELECT o.rowid FROM outputs o LEFT JOIN passive p USING(id,name)
+        WHERE p.id IS NULL ORDER BY o.at DESC,o.rowid DESC LIMIT -1 OFFSET ${OUTPUTS})`
+      : `DELETE FROM outputs WHERE (id,name) IN (
+        SELECT id,name FROM passive ORDER BY activity DESC,rowid DESC LIMIT -1 OFFSET ${PASSIVE})`).run()
+    if (evicted.changes) this.#receipts.clear()
+    const used = Number(this.#db.prepare("SELECT sum(length(content)) AS n FROM output_bytes").get()?.n)
+    if (used > OUTPUTS * INLINE_OUTPUT_BYTES) {
+      // The 64 explicit files always fit. Evict whole unpinned digests in activity order.
+      this.#db.exec(`WITH bodies AS (
+        SELECT account,sha,length(content) AS size,max(p.id IS NULL) AS pinned,max(p.activity) AS newest
+        FROM output_bytes JOIN outputs USING(account,sha) LEFT JOIN passive p USING(id,name)
+        GROUP BY account,sha
+      ), ranked AS (
+        SELECT account,sha,sum(size) OVER (ORDER BY pinned DESC,newest DESC,account,sha) AS used FROM bodies
+      )
+      DELETE FROM outputs WHERE (account,sha) IN (SELECT account,sha FROM ranked WHERE used > ${OUTPUTS * INLINE_OUTPUT_BYTES})`)
+      this.#receipts.clear()
+    }
+    this.#floor = Number(this.#db.prepare(`SELECT activity FROM passive ORDER BY activity DESC LIMIT 1 OFFSET ${PASSIVE - 1}`).get()?.activity ?? 0)
+  }
+
+  // A local hit may fill a free protected slot. It must never evict a different open file
+  // or renew the original grant. When all slots are full the reference stays passive.
+  #promote(id: string, name: string) {
+    const result = this.#db.prepare(`DELETE FROM passive WHERE id=? AND name=? AND
+        (SELECT count(*) FROM outputs) - (SELECT count(*) FROM passive) < ${OUTPUTS}`).run(id, name)
+    if (result.changes) this.#floor = 0
+  }
+
+  close(): void {
+    this.#db.close()
+  }
+
+  /** A replaced page generation drops its outputs by cascade. A profile enrollment never inherits another's. */
+  output(row: PeerReadingRow, enrollment: string, path: string, routes: {
+    current(conversation: string): PeerReadingRow | undefined
+    producer(id: string): PeerReadingRow | undefined
+  }, value?: string, preview = false) {
+    const now = Date.now()
+    const id = readingId(row)
+    const valid = (source: PeerReadingRow | undefined) => source && source.activity >= now - SYNC_WINDOW_MS &&
+      this.head(readingId(source))?.revision === readingRevision(source)
+    if (!valid(row)) return
+    const name = digest([enrollment, path])
+    if (value !== undefined) {
+      // An owner's newer refusal invalidates even an earlier successful read.
+      const parsed = value.length <= 512 * 1024 ? Output.safeParse(JSON.parse(value)).data : undefined
+      const file = parsed?.path === path ? parsed : undefined
+      const by = file?.reportedBy
+      const child = by && routes.current(by.conversation)
+      const producer = child && by?.session === child.session && by.thread === child.thread ? readingId(child) : null
+      const bytes = file && outputBytes(file)
+      if (!file || (by && (!producer || !valid(routes.producer(producer)))) || !bytes || bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.generatedSha256) {
+        if (this.#db.prepare("DELETE FROM outputs WHERE id=? AND name=?").run(id, name).changes) this.#resetOffers()
+        return
+      }
+      const account = digest(row.account)
+      const sha = file.generatedSha256
+      const previous = this.#db.prepare("SELECT sha,producer,at,activity FROM outputs LEFT JOIN passive USING(id,name) WHERE id=? AND name=?").get(id, name)
+      if (previous?.sha === sha && previous.producer === producer && Number(previous.at) >= now - SYNC_WINDOW_MS) {
+        if (previous.activity !== null) this.#promote(id, name)
+        return
+      }
+      this.#write(() => {
+        if (previous) {
+          this.#db.prepare("DELETE FROM outputs WHERE id=? AND name=?").run(id, name)
+          this.#receipts.delete(row.device)
+        }
+        if (!this.room(false)) return
+        this.#db.prepare("INSERT OR IGNORE INTO output_bytes VALUES (?,?,?)").run(account, sha, bytes)
+        this.#db.prepare("INSERT INTO outputs VALUES (?,?,?,?,?,?,?)").run(id, name, account, sha, file.mimeType ?? null, now, producer)
+        this.#trim(true)
+      })
+      return
+    }
+    const saved = this.#db.prepare(`SELECT sha,mime,content,producer,activity FROM outputs JOIN output_bytes USING(account,sha) LEFT JOIN passive USING(id,name)
+      WHERE id=? AND name=? AND account=? AND at>=?`).get(id, name, digest(row.account), now - SYNC_WINDOW_MS)
+    if (!(saved?.content instanceof Uint8Array) || saved.content.length > INLINE_OUTPUT_BYTES) return
+    if (saved.producer !== null && !valid(routes.producer(String(saved.producer)))) return
+    const bytes = Buffer.from(saved.content)
+    const sha = createHash("sha256").update(bytes).digest("hex")
+    if (sha !== saved.sha) return
+    if (!preview && saved.activity !== null) this.#promote(id, name)
+    const mime = saved.mime === null ? undefined : Mime.parse(saved.mime)
+    return { path, generatedSha256: sha, size: bytes.length, binary: !!mime, truncated: false, contents: mime ? "" : bytes.toString("utf8"),
+      ...mime && { mimeType: mime, media: mime === "application/pdf" ? "pdf" : "image", previewUrl: `data:${mime};base64,${bytes.toString("base64")}` } }
+  }
+
+  // Retire first. Even if the process exits before reclamation, these pages cannot be read again.
+  account(account?: string): void {
+    this.#resetOffers()
+    this.#db.prepare("UPDATE copies SET retired=1 WHERE account<>?").run(account ? digest(account) : "")
+  }
+
+  revoke(device: string): void {
+    this.#resetOffers()
+    this.#db.prepare("UPDATE copies SET retired=1 WHERE device=?").run(digest(device))
+  }
+
+  remove(id: string): void {
+    this.#resetOffers()
+    this.#db.prepare("UPDATE copies SET retired=1 WHERE id=?").run(id)
+  }
+
+  /** Bound the temporary index by the copies on disk, even for a much larger owner listing. */
+  retain(ids: Iterable<string>): void {
+    this.#resetOffers()
+    this.#write(() => {
+      this.#db.exec(`
+        CREATE TEMP TABLE missing (id TEXT PRIMARY KEY) WITHOUT ROWID;
+        INSERT INTO missing SELECT id FROM copies WHERE retired=0;
+      `)
+      const keep = this.#db.prepare("DELETE FROM missing WHERE id=?")
+      for (const id of ids) keep.run(id)
+      this.#db.exec(`
+        UPDATE copies SET retired=1 WHERE id IN (SELECT id FROM missing);
+        DROP TABLE missing;
+      `)
+    })
+  }
+
+  /** Drain at most one copy per turn. Work and open readers delay expiry. Withdrawal never waits. */
+  prune(cutoff: number, held: ReadonlySet<string>, working: ReadonlySet<string>): number | undefined {
+    const retired = this.#db.prepare("SELECT id FROM copies WHERE retired=1 LIMIT 1").get()
+    if (retired) {
+      this.#resetOffers()
+      this.#db.prepare("DELETE FROM copies WHERE id=?").run(retired.id)
+      return 0
+    }
+    const output = this.#db.prepare("SELECT rowid,at FROM outputs ORDER BY at LIMIT 1").get()
+    if (output && Number(output.at) < cutoff) {
+      this.#resetOffers()
+      this.#db.prepare("DELETE FROM outputs WHERE rowid=?").run(output.rowid)
+      return 0
+    }
+    const first = this.#db.prepare("SELECT id,activity FROM copies WHERE retired=0 ORDER BY activity LIMIT ?")
+      .all(held.size + working.size + 1).find(({ id }) => !held.has(String(id)) && !working.has(String(id)))
+    if (!first) return output && Number(output.at)
+    if (Number(first.activity) >= cutoff) return Math.min(Number(first.activity), output ? Number(output.at) : Infinity)
+    this.#resetOffers()
+    this.#db.prepare("DELETE FROM copies WHERE id=?").run(first.id)
+    return 0
+  }
+
+  /** Activity is the owner's clock, including while the network is down. */
+  touch(rows: ReadonlyMap<string, number>): void {
+    const update = this.#db.prepare("UPDATE copies SET activity=? WHERE id=? AND activity<>? AND retired=0")
+    this.#write(() => {
+      for (const [id, activity] of rows) update.run(activity, id, activity)
+    })
+  }
+
+  head(id: string): Head | undefined {
+    const row = this.#db.prepare("SELECT * FROM copies WHERE id=? AND retired=0").get(id)
+    return row && Head.parse(row)
+  }
+
+  /** Leave half the file for newest pages when filling older history. Never evict another recent copy for space. */
+  room(earlier: boolean): boolean {
+    const used = Number(this.#db.prepare("PRAGMA page_count").get()?.page_count) * 4096
+    return used < (earlier ? FILE_BYTES / 2 : FILE_BYTES - MIB)
+  }
+
+  save(id: string, row: PeerReadingRow, page: PeerPage, now: number, stamp?: string, enrollment?: string): { stamp: string; next?: Earlier } | undefined {
+    const held = this.head(id)
+    const { identity } = page
+    if (identity?.epoch && held?.epoch === identity.epoch && identity.revision < held.version) return
+    if (!identity && (!held || held.stamp !== stamp || held.complete)) return
+    const body = JSON.stringify(page.entries)
+    const bytes = Buffer.byteLength(body)
+    const { blocks, base } = page.next?.before ?? { blocks: 0, base: 0 }
+    const first = identity ? digest([body, blocks, base]) : undefined
+    // A restart loses the owner's token. Only the same immutable head can resume at the saved boundary.
+    const reuse = identity?.epoch && held?.epoch === identity.epoch && held.version === identity.revision && held.first === first
+      ? held : undefined
+    const previous = identity ? undefined : held
+    const size = (previous?.bytes ?? 0) + bytes
+    const pages = (previous?.pages ?? 0) + 1
+    if (!reuse && (bytes > PAGE_BYTES || size > COPY_BYTES || pages > COPY_PAGES || !this.room(!!previous))) return
+    const next = reuse
+      ? page.next && !reuse.complete ? { ...page.next, before: { blocks: reuse.blocks, base: reuse.base } } : undefined
+      : pages < COPY_PAGES && size < COPY_BYTES ? page.next : undefined
+    const tail = previous?.total ?? 0
+    const total = tail + page.entries.length
+    const version = reuse?.stamp ?? previous?.stamp ?? randomUUID()
+    // Resolve existing bytes before replacing a head cascades its final reference. A passive
+    // copy can fill empty space, never evict a file someone opened.
+    const incoming = identity && enrollment && page.outputs && row.activity >= now - SYNC_WINDOW_MS && row.activity > this.#floor &&
+        (!reuse || this.room(false)) ? this.#incoming(row, enrollment, page.outputs, reuse && id) : []
+    this.#write(() => {
+      if (reuse) {
+        this.#db.prepare("UPDATE copies SET revision=?, activity=? WHERE id=?").run(readingRevision(row), row.activity, id)
+      } else if (identity && first) {
+        this.#db.prepare(`INSERT OR REPLACE INTO copies
+          (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .run(id, digest(row.account), digest(row.device), row.activity, version, now, total, size, pages, first, blocks, base,
+            readingRevision(row), identity.epoch ?? null, identity.revision, Number(!next))
+      } else {
+        this.#db.prepare("UPDATE copies SET total=?, bytes=?, pages=?, blocks=?, base=?, complete=? WHERE id=?")
+          .run(total, size, pages, blocks, base, Number(!next), id)
+      }
+      if (!reuse) this.#db.prepare("INSERT INTO pages VALUES (?,?,?)").run(id, tail, body)
+      for (const file of incoming) {
+        this.#db.prepare("INSERT OR IGNORE INTO output_bytes VALUES (?,?,?)").run(file.account, file.sha, file.bytes)
+        this.#db.prepare("INSERT INTO outputs VALUES (?,?,?,?,?,?,NULL)").run(id, file.name, file.account, file.sha, file.mime, now)
+        this.#db.prepare("INSERT INTO passive VALUES (?,?,?)").run(id, file.name, row.activity)
+      }
+      if (incoming.length) this.#trim(false)
+    })
+    if (held && identity && !reuse) {
+      this.#receipts.delete(row.device)
+      if (!incoming.length) this.#floor = 0
+    }
+    if (enrollment && incoming.some(file => file.show)) {
+      const known = incoming.filter(file => file.show && this.#db.prepare("SELECT 1 FROM outputs WHERE id=? AND name=?").get(id, file.name))
+        .map(file => file.sha)
+      this.#receipts.delete(row.device)
+      if (known.length) this.#receipts.set(row.device, { account: row.account, enrollment, known, until: now + 60_000 })
+      if (this.#receipts.size > 8) this.#receipts.delete(this.#receipts.keys().next().value!)
+    }
+    return { stamp: version, next }
+  }
+
+  #incoming(row: PeerReadingRow, enrollment: string, outputs: NonNullable<PeerPage["outputs"]>, reuse?: string) {
+    const account = digest(row.account)
+    const files: { account: string; sha: string; name: string; bytes: Uint8Array; mime: string | null; show: boolean }[] = []
+    for (const output of outputs) {
+      const name = digest([enrollment, output.path])
+      // A settled recheck can fill holes. It never replaces or renews a prior grant.
+      if (files.some(file => file.name === name) ||
+          reuse && this.#db.prepare("SELECT 1 FROM outputs WHERE id=? AND name=?").get(reuse, name)) continue
+      const sha = output.sha256
+      const bytes = output.bytes ?? files.find(file => file.sha === sha)?.bytes ?? this.#db.prepare(`SELECT content FROM output_bytes JOIN outputs USING(account,sha)
+        JOIN copies ON copies.id=outputs.id WHERE outputs.account=? AND sha=? AND device=? AND retired=0 AND outputs.at>=? LIMIT 1`)
+        .get(account, sha, digest(row.device), Date.now() - SYNC_WINDOW_MS)?.content
+      if (!(bytes instanceof Uint8Array) || bytes.length !== output.size || createHash("sha256").update(bytes).digest("hex") !== sha) continue
+      files.push({ name, account, sha, bytes, mime: output.mime ?? null, show: output.kind === "show" })
+    }
+    return files
+  }
+
+  page(id: string, key: PeerReadingKey, head: Head, before: number, limit: number): CopyPage | null {
+    if (before <= 0 || before > head.total || limit <= 0) return null
+    const offset = head.total - before
+    const row = this.#db.prepare(`SELECT body,tail FROM pages JOIN copies USING (id)
+      WHERE id=? AND stamp=? AND retired=0 AND tail<=? ORDER BY tail DESC LIMIT 1`).get(id, head.stamp, offset)
+    if (!row) return null
+    const { body, tail } = Stored.parse(row)
+    const all = Entries.parse(JSON.parse(body))
+    const end = all.length - (offset - tail)
+    if (end <= 0) return null
+    const entries = all.slice(Math.max(0, end - limit), end)
+    return {
+      header: { copy: 1, harness: key.harness, nativeId: key.nativeId ?? key.conversation,
+        translator: "peer", total: head.total, stamp: head.stamp, at: head.at },
+      entries, start: before - entries.length, total: head.total,
+    }
+  }
+
+  #write(action: () => void): void {
+    this.#db.exec("BEGIN IMMEDIATE")
+    try {
+      action()
+      this.#db.exec("COMMIT")
+    } catch (error) {
+      if (this.#db.isTransaction) this.#db.exec("ROLLBACK")
+      throw error
+    }
+  }
+}

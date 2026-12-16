@@ -107,10 +107,12 @@ export class McpTool {
     if (input.action === "list") return this.#list(thread, cwd)
     const name = McpServerNameSchema.safeParse(input.name).data
     if (!name) return { refused: "invalid", why: "Name the server: lowercase letters, digits, `_`, `.` and `-`, up to 64; not mako." }
+    const enrollment = this.#deps.list.enrollment
     const own = this.#deps.threads.of(thread)
     const project = await this.#deps.list.project(cwd)
     const inThread = await own.server(name)
     const listed = await this.#deps.list.server(name)
+    this.#deps.list.checkEnrollment(enrollment)
     const reachable = listed && (listed.project === undefined || listed.project === project) ? listed : undefined
     if (input.action === "add") {
       if (inThread || listed) return { refused: "invalid", why: `A server named ${name} is there already${listed && !reachable ? ", for another project" : ""}: edit it, or pick another name.` }
@@ -137,12 +139,15 @@ export class McpTool {
    */
   async askValues(conversation: string, cwd: string, server: McpListServer, thread?: string): Promise<string[]> {
     const list = thread ? this.#deps.threads.of(thread) : this.#deps.list
+    const enrollment = list.enrollment
     let placed = server
     if (placed.transport !== "stdio" && placed.auth === undefined && (await this.#deps.oauth?.needsSignIn(placed.url))) {
+      list.checkEnrollment(enrollment)
       placed = { ...placed, auth: "oauth" }
       await list.change({ action: "put", server: placed })
     }
     const missing = (await list.missing()).get(placed.name) ?? []
+    list.checkEnrollment(enrollment)
     // On a cloud machine nothing asks: the value or the sign-in lives on the person's device.
     if (this.#deps.onMachine) return [...missing, ...(placed.transport !== "stdio" && placed.auth === "oauth" ? ["a sign-in"] : [])]
     if (missing.length) {
@@ -176,7 +181,9 @@ export class McpTool {
     if (this.#deps.onMachine) throw new Error(`${server} is signed in to on the person's own device: a cloud machine doesn't hold its token.`)
     const oauth = this.#deps.oauth
     const list = thread ? this.#deps.threads.of(thread) : this.#deps.list
+    const enrollment = list.enrollment
     const found = await list.server(server)
+    list.checkEnrollment(enrollment)
     if (!oauth || !found || found.transport === "stdio" || found.auth !== "oauth") throw new Error(`${server} isn't a server Mako signs in to.`)
     return oauth.begin(list.signInKey(server), found.url)
   }
@@ -232,6 +239,7 @@ export class McpTool {
     const action = change.change === "create" ? "add" : change.change === "delete" ? "remove" : "edit"
     // A server added or changed because a lesson, a skill or a prompt names it waits for the person: refused in the
     // Thread's own list, which has no card, and proposed where the switch would have put it on theirs at once.
+    const enrollment = this.#deps.list.enrollment
     const after = change.after
     const verdict = after && await this.#deps.guard?.(conversation, { kind: "mcp", key: serverFingerprint(after) ?? after.name, names: [after.name], runs: after.transport === "stdio" ? [after.command, ...after.args] : [after.url] })
     if (verdict && !verdict.ok && change.scope === "thread") return { refused: "needs-person", why: verdict.why }
@@ -243,6 +251,7 @@ export class McpTool {
       const asked = change.after ? await this.askValues(conversation, cwd, change.after, thread) : []
       return { outcome: "done", action, name: change.name, scope: "thread", next: `${change.after ? "This Thread's harness gets it from its next start." : "This Thread's next start doesn't get it."}${this.#needs(asked)}` }
     }
+    this.#deps.list.checkEnrollment(enrollment)
     if (this.#deps.addServers() && !(change.change === "delete" && this.#deps.removals.held(conversation)) && !(verdict && !verdict.ok)) {
       await this.#deps.proposals.apply(change)
       const asked = change.after ? await this.askValues(conversation, cwd, change.after) : []

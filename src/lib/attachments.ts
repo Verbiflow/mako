@@ -1,3 +1,4 @@
+import { PROMPT_FILE_BYTES } from "@mako/host/contracts/prompt-attachments"
 import { classify } from "./attachment-kind"
 export { classify } from "./attachment-kind"
 import type { ContextDetail, ContextInput } from "./context-detail"
@@ -113,7 +114,6 @@ interface PendingAttachment {
 }
 
 const MAX_INLINE_TEXT = 200_000
-const MAX_BYTES = 256 * 1024 * 1024
 const EMPTY_ATTACHMENTS: Attachment[] = []
 
 export function useAttachments(key = "default") {
@@ -183,7 +183,7 @@ export function useAttachments(key = "default") {
         const origin = input instanceof File ? undefined : input.origin
         const detail = input instanceof File ? undefined : input.detail
         const captured = input instanceof File ? undefined : input.window
-        if (file.size > MAX_BYTES) {
+        if (file.size > PROMPT_FILE_BYTES) {
           toast.error(`${file.name} is larger than 256 MB`)
           continue
         }

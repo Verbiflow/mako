@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, open, readFile, realpath, rm, truncate, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, open, readFile, realpath, rm, symlink, truncate, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
@@ -83,6 +83,57 @@ function sources(account: ArtifactAccount | undefined, turns: Map<string, Turn>,
 
 const NOW = Date.now()
 const prompt = (at = NOW - 60_000): Entry => ({ type: "user", id: "u1", requestId: "req-1", text: "Take a screenshot", at })
+
+test("a report pins its bytes through collection, retry and cleanup even when other records name the path", async () => {
+  const root = await mkdtemp(join(scratch, "reports-"))
+  const file = join(root, "report.png")
+  const changed = join(root, "changed.png")
+  const link = join(root, "link.png")
+  const parent = join(root, "linked")
+  const directory = join(root, "replaced")
+  const later = Buffer.alloc(PNG.length, 7)
+  await writeFile(file, PNG)
+  await writeFile(changed, later)
+  await symlink(file, link)
+  await symlink(root, parent, "dir")
+  await mkdir(directory)
+  await writeFile(join(directory, "child"), later)
+  const reported = [file, changed, link, join(parent, "report.png"), directory, join(root, "missing")].map((path): ReportedFile =>
+    ({ path, kind: "file", label: path, sha256: sha(PNG) }))
+  reported.push({ path: changed, kind: "file" })
+  const entries: Entry[] = [prompt(), { type: "text", id: "answer", text: `![also here](${changed})`, at: Date.now() }]
+  const { account, manifests, held } = fakeAccount({ keep: true, by: "api", used: { bytes: 0, files: 0 } })
+  const { send, record } = account
+  const sent: string[] = []
+  account.send = async (item) => {
+    sent.push(item.path)
+    await writeFile(file, later)
+    await send(item)
+  }
+  account.record = async (manifest) => {
+    if (!manifests.length) held.clear()
+    return record(manifest)
+  }
+  const media = new TurnMedia(join(root, "media"))
+  try {
+    const inputs = sources(account, new Map([["reports", { entries }]]), { reported })
+    const artifacts = new RunArtifacts({ sources: { ...inputs, changed: async () => [changed] }, media, scratch: join(root, "out") })
+    artifacts.turnEnded("reports")
+    await artifacts.settled()
+    assert.equal(sent.length, 2)
+    assert.equal(sent[0], sent[1])
+    assert.notEqual(sent[0], file)
+    await assert.rejects(readFile(sent[0]!), { code: "ENOENT" })
+    assert.deepEqual([...held.values()], [PNG])
+    assert.deepEqual(manifests[0]?.entries.map(({ label, sha256 }) => [label, sha256]), [[file, sha(PNG)]])
+    assert.deepEqual(manifests[0]?.skipped.map(({ label, why }) => [label, why]), [
+      [changed, "refused"], [link, "unreadable"], [join(parent, "report.png"), "unreadable"],
+      [directory, "refused"], [join(root, "missing"), "unreadable"],
+    ])
+  } finally {
+    media.close()
+  }
+})
 
 test("a keeping Thread's turn: a returned screenshot, a written and an embedded image, a report's file and the diff, each sent once; a file past its cap named", async () => {
   const folder = await mkdtemp(join(scratch, "turn-"))

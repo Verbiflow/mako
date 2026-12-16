@@ -1,4 +1,7 @@
 import { toast } from "sonner"
+import { treeCut } from "@mako/protocol/moves"
+import { LISTED_FINS, type ListedFin } from "@mako/protocol/thread-listing"
+import type { ListedContinueChoice } from "@mako/host/contracts/live-conversations"
 import { continuedWords, continueTitle } from "@mako/host/contracts/cloud-continues"
 import type { ThreadContinueOffer, ThreadContinueOutcome, ThreadContinueStep } from "@mako/host/contracts/cloud-threads"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -19,6 +22,14 @@ interface CloudContinuesState {
 
 export const cloudContinuesStore = createStore<CloudContinuesState>({ continuing: {} })
 export const useCloudContinues = createHook(cloudContinuesStore)
+
+/** The account decides whether a Thread may continue. A capped roster alone cannot say how many
+ * Fins keep it on its device. Use the same verified rows as Overview for that count. */
+export function continueNoticeChoice(choice: ListedContinueChoice, fins?: readonly ListedFin[], total?: number): ListedContinueChoice {
+  if (choice.refusal !== "open-fins" || !fins || fins.length < LISTED_FINS) return choice
+  const complete = fins.length > LISTED_FINS && total === fins.length
+  return { ...choice, tree: complete ? treeCut({ fins }) : undefined }
+}
 
 /** A step that ends the continue: nothing more comes of its op. */
 export function continueEnded(step: ThreadContinueStep): boolean {

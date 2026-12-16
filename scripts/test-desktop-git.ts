@@ -1,0 +1,94 @@
+import "./lib/scratch-git.mjs"
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+import { newKeyPair, softwareSigner } from "@mako/protocol/device-trust"
+import { DesktopGitReadSchema, signDesktopGit, type DesktopGitGrant, type DesktopGitScope } from "@mako/protocol/desktop-git"
+import { resolveExecutable } from "@mako/host/base/executable"
+import { desktopGitRead, type DesktopGitInput } from "@mako/host/usage/desktop-git"
+
+test("an approved desktop clone uses only its temporary Git environment", { skip: process.platform === "win32" }, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "mako-desktop-read-"))
+  const original = { ...process.env }
+  t.after(async () => {
+    process.env = original
+    await rm(root, { recursive: true, force: true })
+  })
+  const real = resolveExecutable("git")
+  assert.ok(real)
+  const git = (...args: string[]) => execFileSync(real, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
+  const global = join(root, "config")
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: global, HOME: root, GIT_CONFIG_NOSYSTEM: "1" })
+  git("config", "--global", "user.name", "Local author")
+  git("config", "--global", "user.email", "local@example.com")
+  git("config", "--global", "credential.helper", "untouched")
+  git("init", "-qb", "main", "source")
+  git("-C", "source", "commit", "--allow-empty", "-qm", "Original")
+  const before = await readFile(global, "utf8")
+  // Run real Git against disposable objects only. The wrapper refuses an inherited config or a missing header.
+  const wrapper = join(root, "git")
+  await writeFile(wrapper, `#!/bin/sh
+set -e
+test -n "$MAKO_GIT_HEADER"
+test -z "$GIT_CONFIG_GLOBAL" && test -z "$GIT_CONFIG_PARAMETERS" || exit 1
+test "$GIT_ALLOW_PROTOCOL" = https
+export GIT_ALLOW_PROTOCOL=file
+exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/shop.git" "$@"
+`, { mode: 0o700 })
+  process.env.PATH = `${root}:/usr/bin:/bin`
+  assert.equal(resolveExecutable("git"), wrapper)
+  const folder = join(root, "new")
+  const input: DesktopGitInput = { account: "one", device: "desktop", operation: "clone", folder, remote: "git@github.com:Acme/Shop.git" }
+  const key = await softwareSigner(await newKeyPair())
+  const token = randomUUID()
+  let revoked = 0, asks = 0, active = true
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.github.com/installation/token")
+    assert.equal(init.method, "DELETE")
+    revoked++
+    return new Response(null, { status: 204 })
+  })
+  const access = {
+    current: () => active,
+    identity: async () => { asks++; return "1001" },
+    sign: (scope: DesktopGitScope) => signDesktopGit(scope, "https://gateway.example", key, Date.now()),
+    spend: async ({ account, device, repository, githubId, nonce }: DesktopGitGrant) => DesktopGitReadSchema.parse({
+      v: 1, account, device, repository, githubId, nonce, permissions: { contents: "read", metadata: "read" },
+      expiresAt: new Date(Date.now() + 3600000).toISOString(), token,
+    }),
+  }
+  const withUser = new URL("https://github.com/acme/shop")
+  withUser.username = "someone"
+  for (const remote of ["local", "https://example.com/acme/shop", withUser.href, "https://github.com/acme/..", "https://github.com/acme/shop?other"]) {
+    assert.equal(await desktopGitRead({ ...input, remote }, access), false)
+  }
+  assert.equal(await desktopGitRead({ ...input, operation: "fetch", commit: "a".repeat(40) }, access), false)
+  assert.equal(asks, 0)
+  assert.equal(await desktopGitRead(input, { ...access, identity: async () => undefined }), false)
+  assert.equal(await desktopGitRead(input, { ...access, sign: async () => undefined }), false)
+  assert.equal(await desktopGitRead(input, { ...access, spend: async () => undefined }), false)
+  assert.equal(existsSync(folder), false)
+  assert.equal(await desktopGitRead(input, { ...access, spend: async (grant) => DesktopGitReadSchema.safeParse({ ...await access.spend(grant), permissions: { contents: "write" } }).data }), false)
+  assert.equal(await desktopGitRead(input, { ...access, spend: async (grant) => ({ ...await access.spend(grant), githubId: "1002" }) }), false)
+  assert.equal(await desktopGitRead(input, { ...access, spend: async (grant) => { active = false; return access.spend(grant) } }), false)
+  assert.equal(existsSync(folder), false)
+  active = true
+  let checks = 0
+  assert.equal(await desktopGitRead(input, { ...access, identity: async () => ++checks === 1 ? "1001" : "1002" }), false)
+  assert.equal(existsSync(folder), false, "discard a clone if identity changed during Git")
+  assert.equal(await desktopGitRead(input, access), true)
+  assert.equal(revoked, 3)
+  assert.equal(await desktopGitRead(input, access), false, "no reuse of an existing folder")
+  process.env.PATH = original.PATH
+  assert.equal(git("-C", folder, "rev-parse", "HEAD"), git("-C", "source", "rev-parse", "HEAD"))
+  assert.equal(git("-C", folder, "remote", "get-url", "origin"), "https://github.com/acme/shop.git")
+  assert.equal(git("-C", folder, "config", "user.name"), "Local author")
+  assert.equal(await readFile(global, "utf8"), before)
+  const config = await readFile(join(folder, ".git", "config"), "utf8")
+  assert.ok(!config.includes(token) && !/credential|extraheader|user\s*\]/i.test(config))
+})

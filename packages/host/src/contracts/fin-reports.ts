@@ -41,16 +41,18 @@ const MAX_BLOCK = 256 * 1024
 
 /**
  * The digest with its reports as data after it, the way a prompt carries its attachments (`appendPromptAttachments`).
- * Never throws: a card the schema refuses, or one past `FIN_REPORTS_MAX`, is left to the words, which say every report.
+ * Use the shorter introduction only if every card fits. A missing card leaves every report in the fallback words.
  */
-export function appendFinReports(text: string, reports: readonly FinReportCard[]): string {
+export function appendFinReports(text: string, reports: readonly FinReportCard[], complete?: () => string): string {
   const cards = reports.flatMap((report) => {
     const read = FinReportCardSchema.safeParse(report)
     return read.success ? [read.data] : []
   }).slice(0, FIN_REPORTS_MAX)
   if (!cards.length) return text
   const block = JSON.stringify({ version: 1, reports: cards }).replaceAll("<", "\\u003c")
-  return block.length > MAX_BLOCK ? text : `${text}${OPEN}${block}${CLOSE}`
+  if (block.length > MAX_BLOCK) return text
+  const words = complete && cards.length === reports.length ? complete() : text
+  return `${words}${OPEN}${block}${CLOSE}`
 }
 
 /** A wake's words and the reports it carried as data. */

@@ -1,4 +1,6 @@
 import { getMako } from "@/lib/bridge"
+import { acpStore, agentAccess } from "@/state/acp-state"
+import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
 import { readBackLive } from "@/state/live-recovery"
 import { ANSWERED_DIFFERENTLY } from "@mako/host/contracts/approval-response"
 import type { LivePermissionResponse } from "@mako/host/contracts/providers-acp"
@@ -11,6 +13,12 @@ import { toast } from "sonner"
  * True only when the host took this answer.
  */
 export async function answerLiveApproval(id: string, requestId: string, response: LivePermissionResponse): Promise<boolean> {
+  const owner = acpStore.get().conversations[id]
+  if (owner?.kind !== "live" || agentAccess(owner) === "read-only") return false
+  if (owner.elsewhere !== undefined) {
+    const current = owner.permission ?? (owner.control && latestPendingQuestion(owner.control, owner.requests ?? []))
+    if (current?.id !== requestId || owner.permission?.gone) return false
+  }
   let failure: unknown
   try { await getMako().livePermission(id, requestId, response) } catch (error) { failure = error }
   // Read back as it lands, which may be after newer batches: one older than what this window took meanwhile is past.

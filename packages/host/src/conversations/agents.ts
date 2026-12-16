@@ -12,6 +12,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { baseStanding, branchSince, checkoutSince } from "../base/checkout-since.js"
 import { cutAccount } from "./cut-account.js"
 import { personWaiting } from "./session-report.js"
+import { noteLineMark, type ReminderCadence } from "./control-cadence.js"
 import { agentMessageOrder } from "./agent-message-order.js"
 import type { AgentToolRole, WaitSubscription } from "../contracts/agent-tools.js"
 import type { Waiting } from "../contracts/notifications.js"
@@ -209,6 +210,7 @@ import { holdOf, keepsLine, nextInLine } from "../contracts/request-hold.js"
 import { foldList, foldShiver } from "./agent-list-fold.js"
 import { FinChanges, type ChangeFacts } from "./fin-changes.js"
 import type { ThreadHistoryTools } from "./thread-history.js"
+import { readWithArtifacts, reportedArtifacts } from "./report-artifacts.js"
 import { AgentWakes, DIGEST_WAITS, firstParagraph, FROM_AGENTS, fromAgent, type Notice, type ParentReady, type ResultNeed } from "./agent-wakes.js"
 import { ThreadViewers } from "./thread-viewers.js"
 import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
@@ -2251,7 +2253,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * `whole`: its process hasn't heard a note before (new, compacted, a send failed), so every Fin is described. `forgot`:
    * its harness compacted or rewound since the note last went, so the roster rides this prompt whoever's it is.
    */
-  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance = true, whole = false, forgot = false): string[] {
+  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance = true, whole = false, forgot = false, reminders?: ReminderCadence): string[] {
     const order = request.actor && request.actor.kind !== "person" ? agentMessageOrder(this.deps.live.snapshot(conversation), request.id, (session) => this.store()?.sessionPlacement(session)?.thread ?? session) : []
     const store = this.store()
     const thread = store?.journalPlacement(conversation)?.thread
@@ -2259,21 +2261,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const rules = request.actor && request.actor.kind !== "person" ? order : []
     const open = store.edges().children(thread).filter((edge) => !edge.closedAt)
     this.sync()
-    const pending = open.flatMap((edge) => this.pendingReports(edge).map((report) => ({ edge, report })))
-    const questions = pending.slice(0, 8).map(({ edge, report }) => `fin:${edge.name} · ask ${report.id} · ${decisionOn(edge.asked, report) === "lead" ? "you" : "person"}: ${report.question!.replace(/\s+/g, " ").slice(0, 240)}`)
-    const note = questions.length ? ["Pending report questions (notice delivery and reading do not resolve them):", ...questions,
-      ...(pending.length > 8 ? [`${pending.length - 8} more: agents_list gives pendingQuestions counts; agents_read pages exact ask IDs with afterAsk.`] : []),
-      "agents_answer with to and ask resolves only that question; use an explicit answer/park decision. Progress stays quiet."] : []
-    const actions = store.reportActionInbox(thread)
-    // Only a uniform page of the source's own actions can share its routing. A handoff keeps every owner inline.
-    const first = actions.items[0]
-    const common = first && actions.items.length > 1 && actions.items.every(action =>
-      action.parent === first.parent && action.owner === first.parent && !action.custody)
-    const actionLines = actions.items.map(action => this.actionLine(action, common))
-    if (common) actionLines.unshift(`For all ${actions.items.length} actions below · source lead ${first.parent} · owner ${first.owner}`)
-    const followUps = actionLines.length ? ["Pending action-only reports (delivery/read is not disposition):", ...actionLines,
-      `${actions.total} pending; the source lead uses agents_read on the source Fin with afterAction. Custodian uses agents_read {child: its own Thread ID, view: actions, afterAction} for full targets and more pages.`,
-      "The source lead alone records exact agents_settle dispositions. Dispatch/handoff/defer stay pending; receiver outcome alone resolves nothing. Reclaim returns custody to the lead. No automatic reminder/reply."] : []
+    const pending = this.reportReminders(thread, open, reminders)
     const person = !request.actor || request.actor.kind === "person"
     const now = this.now()
     // The roster goes before the person's words, and once before anything else after its harness compacted or rewound
@@ -2286,7 +2274,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A deliberate Apex reads its plan and what needs the person at every turn's start, whoever's message starts it.
     const apex = this.apexes?.turnLines(conversation, whole || forgot) ?? []
     const unwaited = this.unwaited.take(conversation)
-    const lines = [...rules, ...apex, ...door, ...note, ...followUps, ...this.owedReminder(conversation), ...this.fyiNote(conversation), ...(unwaited ? [unwaited] : [])]
+    const lines = [...rules, ...apex, ...door, ...pending, ...this.owedReminder(conversation), ...this.fyiNote(conversation), ...(unwaited ? [unwaited] : [])]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
   }
@@ -4223,9 +4211,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     // Its outcome: the latest result it reported, without the progress after it or a transcript.
     const outcome = input.view === "outcome" && !selected ? [...reports].reverse().find((report) => report.status !== "progress") : undefined
-    const local = input.view === "transcript" && !away ? await this.transcript(edge)
-      : unconfirmed && input.view === "outcome" && !selected && !outcome ? "No result has reached this device."
-      : input.view === "outcome" && !selected && !outcome ? `No result yet. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.`
+    const { text: local, artifacts } = input.view === "transcript" && !away ? { text: await this.transcript(edge) }
+      : input.view === "outcome" && !selected && !outcome ? { text: unconfirmed ? "No result has reached this device." : `No result yet. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.` }
       : this.reportText(edge, state, selected ?? outcome)
     const text = saved ? [
       evidence ?? "The account could not verify the saved Session.",
@@ -4236,7 +4223,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...reports.slice(-8).map(item => item.id),
       ...(selected ? [] : [reports.length ? local : "No report has reached this device."]),
     ].join("\n") : unconfirmed && !reports.length ? "No report has reached this device." : away ? `${away}\n${local}` : local
-    const truncated = text.length > limit
+    const bounded = readWithArtifacts(text, unconfirmed && !reports.length ? [] : artifacts ?? [], limit, saved)
     const atWork = state.kind === "working" || state.kind === "starting" || state.kind === "queued"
     let next: string | undefined
     if (!unconfirmed && atWork && !asks.length && !actions.items.length && input.report === undefined && input.view !== "pulls") {
@@ -4257,8 +4244,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...((actions.items.length || input.afterAction !== undefined) && { actions }),
       ...(selected?.followUp && { followUp: this.store()!.reportAction(selected.id) }),
       ...(asks.length && { pending: { asks, ...(pending.length > asks.length && { more: pending.length - asks.length, next: asks.at(-1)!.id }) } }),
-      text: truncated ? saved ? text.slice(0, limit) : text.slice(text.length - limit) : text,
-      ...(truncated && { truncated: true as const }),
+      text: bounded.text,
+      ...(bounded.truncated && { truncated: true as const }),
       ...(next && { next }),
       ...(input.view === "transcript" && !unconfirmed && { whole: `That's the last ${READ_ENTRIES} entries of its newest session at most. thread_history with thread: "${edge.child}" reads every turn of every harness it ran on (turns, read, search, payload), and action export writes it to a file.` }),
     }
@@ -5212,20 +5199,64 @@ export class Agents implements AgentOperations, ConversationChildren {
     return { fin: first.edge.child, name: first.edge.name, line, ask: first.ask, more: asks.length - 1 }
   }
 
-  private actionLine(action: ReportAction, common = false): string {
+  private reportReminders(thread: string, open: readonly ThreadParent[], reminders?: ReminderCadence): string[] {
+    // Compare only the bounded rows of this prompt. A failed send, restart or new transcript loses these marks.
+    const fresh = (line: string) => {
+      if (!reminders) return true
+      const mark = noteLineMark(line)
+      reminders.next.add(mark)
+      return !reminders.heard?.has(mark)
+    }
+    const pending = open.flatMap(edge => this.pendingReports(edge).map(report => ({ edge, report })))
+    if (pending.length > 8) pending.reverse().sort((a, b) => b.report.at - a.report.at)
+    const questions = pending.slice(0, 8).map(({ edge, report }) => {
+      const who = this.askOn(edge, report) === "lead" ? "you" : "person"
+      const line = `fin:${edge.name} · ask ${report.id} · ${who}: ${report.question!.replace(/\s+/g, " ").slice(0, 240)}`
+      return fresh(line) ? line : `fin:${edge.name} · ${who}: ${noteLine(report.question!, 64)}`
+    })
+    const note = questions.length ? [
+      `${pending.length} open question${pending.length === 1 ? "" : "s"}${pending.length > questions.length ? " (latest shown, agents_list finds all Fins)" : ""}. Use agents_read with child for exact IDs, page with afterAsk, then agents_answer with to and ask.`,
+      ...questions,
+    ] : []
+    const actions = this.store()!.reportActionReminders(thread)
+    if (!actions.total) return note
+    const custody = new Set<string>()
+    const changed = actions.items.flatMap(action => {
+      const state = this.custodyLine(action)
+      if (fresh(JSON.stringify([action.report, action.version, action.owner, state]))) return [{ action, state }]
+      if (state) custody.add(`fin:${this.store()!.edges().of(action.child)?.name ?? action.child} · owner ${action.owner}${state}`)
+      return []
+    })
+    const first = changed[0]?.action
+    const common = first && changed.length > 1 && changed.every(({ action }) =>
+      action.parent === first.parent && action.owner === first.parent && !action.custody)
+    const actionLines = changed.map(({ action, state }) => this.actionLine(action, common, state))
+    if (common) actionLines.unshift(`For all ${changed.length} actions below · source lead ${first.parent} · owner ${first.owner}`)
+    return [
+      ...note,
+      `${actions.total} pending action${actions.total === 1 ? "" : "s"}${actions.deferred ? ` (${actions.deferred} deferred)` : ""}. ${changed.length ? `Latest shown below. ` : ""}Only the source lead uses agents_settle.`,
+      ...actionLines, ...custody,
+      ...(actions.total > actions.delegated ? ["For the oldest, call agents_status and pass actions.oldest.agents_read to agents_read. agents_list shows pendingActions by Fin. Page agents_read with afterAction."] : []),
+      ...(actions.delegated ? [`${actions.delegated} in your custody. agents_read ${JSON.stringify({ child: thread, view: "actions" })} pages with afterAction.`] : []),
+    ]
+  }
+
+  private actionLine(action: ReportAction, common = false, custody = this.custodyLine(action)): string {
     const store = this.store()!
     const source = store.edges().of(action.child)
     const sourceLead = common ? "" : ` · source lead ${action.parent}`
     const owner = common ? "" : ` · owner ${action.owner}`
-    let custody = ""
-    if (action.custody) {
-      const receiver = this.conversationOf(action.owner)
-      const receiverEdge = store.edges().of(action.owner)
-      const request = receiver ? this.deps.live.snapshot(receiver)?.requests.find(item => item.id === action.custody!.request) : undefined
-      const state = receiverEdge?.closedAt !== undefined ? "stopped" : receiver && this.deps.archived?.(receiver) ? "archived" : "present"
-      custody = ` · custodian ${state} · request ${request?.status ?? "unavailable"}`
-    }
     return `fin:${source?.name ?? action.child}${sourceLead} · action ${JSON.stringify(action.report)} · v${action.version}${owner} · ${action.disposition.kind}${action.disposition.kind === "defer" ? ` until ${noteLine(action.disposition.resume, 120)}` : ""}${custody}: ${noteLine(action.action, 180)} · target ${actionReference(action.target.ref)} @ ${actionReference(action.target.version)}`
+  }
+
+  private custodyLine(action: ReportAction): string {
+    if (!action.custody) return ""
+    const store = this.store()!
+    const receiver = this.conversationOf(action.owner)
+    const receiverEdge = store.edges().of(action.owner)
+    const request = receiver ? this.deps.live.snapshot(receiver)?.requests.find(item => item.id === action.custody!.request) : undefined
+    const state = receiverEdge?.closedAt !== undefined ? "stopped" : receiver && this.deps.archived?.(receiver) ? "archived" : "present"
+    return ` · custodian ${state} · request ${request?.status ?? "unavailable"}`
   }
 
   private pendingActions(parent: string, child?: string, after?: string) {
@@ -8845,7 +8876,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     return {
       source: "live",
       conversation,
-      session: thread?.sessions[0],
+      // The newest Session or an older one with a question can own this journal. Both arrays use membership order.
+      session: thread?.sessions[this.sessionsOf(edge.child).findIndex((journals) => journals.includes(conversation))],
       ...(session.nativeId && { nativeId: session.nativeId }),
       ...(session.nativePath && { path: session.nativePath }),
       ...(title && { title }),
@@ -9691,23 +9723,25 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
   }
 
-  private reportText(edge: ThreadParent, state: ChildState, selected?: Report): string {
+  private reportText(edge: ThreadParent, state: ChildState, selected?: Report) {
     const latest = selected ?? this.latestOf(edge.child)
-    if (!latest) return `${this.latest.has(edge.child) ? "No current report" : "No report yet"}. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.`
+    if (!latest) return { text: `${this.latest.has(edge.child) ? "No current report" : "No report yet"}. It is ${state.kind}${state.kind === "working" && state.step ? `: ${state.step}` : ""}.` }
     const implicit = latest.status === "progress" ? " (its turn armed a wait)" : " (its turn ended without a report; this is its last reply)"
     const lines = [`${latest.status}${latest.implicit ? implicit : ""}:`, latest.summary]
     if (latest.question) lines.push(`Question: ${latest.question}`)
     if (latest.options?.length) lines.push(`Options: ${latest.options.map((option) => `${option.label}${option.detail ? ` (${option.detail})` : ""}`).join(" · ")}`)
     const waiting = waitingWords(latest.waitingOn)
     if (waiting) lines.push(waiting)
-    for (const artifact of latest.artifacts ?? []) lines.push(`${artifact.kind}: ${artifact.ref}${artifact.label ? ` (${artifact.label})` : ""}`)
+    // Reserve the hashes until we know how much of the report the caller can see.
+    const artifacts = latest.artifacts?.some(item => item.sha256) ? latest.artifacts : undefined
+    if (!artifacts) lines.push(...reportedArtifacts(latest.artifacts ?? []))
     const pending = this.pendingReports(edge)
     if (pending.length) {
       lines.push("Pending report questions (reading does not resolve them):")
       for (const report of pending.slice(0, 8)) lines.push(`ask ${report.id} · ${decisionOn(edge.asked, report) === "lead" ? "you" : "person"}: ${report.question!.replace(/\s+/g, " ").slice(0, 400)}`)
       if (pending.length > 8) lines.push(`${pending.length - 8} more; agents_read afterAsk: ${pending[7]!.id} pages their exact IDs.`)
     }
-    return lines.join("\n")
+    return { text: lines.join("\n"), artifacts }
   }
 
   private async transcript(edge: ThreadParent): Promise<string> {

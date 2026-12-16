@@ -10,7 +10,7 @@ import { PROJECT_SETTINGS_COMMAND } from "@/desk/project-commands"
 import { actions, useSession } from "@/state/session"
 import { modelKey, noteModelUse, usePrefs } from "@/state/prefs"
 import { threads, threadsStore, threadStatus, useThreads } from "@/state/threads"
-import { useRailAcp } from "@/state/acp-state"
+import { railAcpStore, useRailAcp } from "@/state/acp-state"
 import { selectAcpPresence, type AcpPresence } from "@/state/acp-presence"
 import { threadTitle, useThreadTitleLookup } from "@/state/thread-titles"
 import { archivedLive, archivedThread, useThreadArchives } from "@/state/thread-lifecycle"
@@ -22,8 +22,10 @@ import { settingsItems, type SettingsEntry } from "@/components/palette/settings
 import { useAutomations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { inboxModel, openInboxItem, useInbox, sameItems, type InboxAsk } from "@/state/inbox"
-import { openConversation, windowRoutesStore } from "@/state/window-routes"
-import { currentThreadTabs } from "@/state/thread-sessions"
+import { openConversation } from "@/state/window-routes"
+import { remoteProjectName } from "@/lib/thread-folders"
+import { foldThreads, type FoldRow } from "@/lib/thread-fold"
+import { currentThreadTabs, railRowTimes } from "@/state/thread-sessions"
 import { openInPane } from "@/state/session-panes"
 import { desktop } from "@/state/desktop"
 import { fieldsOf, type GlyphName, type PaletteIcon, type PaletteItem } from "@/components/palette/palette-search"
@@ -166,6 +168,24 @@ const rowCache = new WeakMap<ThreadRef, { archived: boolean; named: string | und
  * only for the newest 60, which are what the Recent list can show.
  */
 export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<string>, name = threadTitle, live: readonly AcpPresence[] = []): PaletteItem[] {
+  // A Session's own title stays searchable after the Thread gets a name. Opening the palette
+  // reads only the rail's local indexes, even for a Thread whose device is asleep.
+  const remoteRows = live.filter((row) => row.elsewhere && row.threadId)
+  const rows: FoldRow[] = [
+    ...refs.map((ref): FoldRow => ({ kind: "native", key: ref.path, ref })),
+    ...remoteRows.map((presence): FoldRow => ({ kind: "live", key: presence.key, presence })),
+  ]
+  const fold = foldThreads(rows, {}, {})
+  const clocks = railRowTimes(railAcpStore.get(), refs, remoteRows, {}, new Set(), fold)
+  const folded = new Map([...fold.byLead.values()].map((row) => [row.thread, row]))
+  const time = (id: string, key: string) => clocks.get(folded.get(id)?.lead ?? key)?.at
+  const aliases = (id: string, item: PaletteItem) => {
+    const group = folded.get(id)
+    if (!group) return item
+    const titles = new Set(group.members.map((member) => member.kind === "live" ? member.presence.title : member.ref.title))
+    for (const field of item.fields) titles.delete(field.text)
+    return { ...item, fields: [...item.fields, ...fieldsOf(...titles)] }
+  }
   const newest = new Map<string, ThreadRef>()
   for (const ref of refs) {
     const key = ref.threadId ?? ref.path
@@ -196,7 +216,7 @@ export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<s
         id: `thread:${ref.threadId ?? ref.path}`,
         group: fin ? "fins" : "threads",
         title,
-        fields: fieldsOf(title, projectName, agent, ref.model, ref.threadId),
+        fields: fieldsOf(title, projectName, agent, ref.model, ref.threadId, ref.title !== title ? ref.title : undefined),
         primary: 1,
         meta: [fin ? (apexTitle ? `Fin of ${apexTitle}` : "Fin") : projectName, agent, archived ? "archived" : undefined].filter(Boolean).join(" · "),
         at: timeOf(ref),
@@ -208,6 +228,9 @@ export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<s
       }
       rowCache.set(ref, { archived, named, apexTitle, item })
     }
+    const at = time(ref.threadId ?? ref.path, ref.path)
+    if (at !== undefined && item.at !== at) item = { ...item, at }
+    if (ref.threadId) item = aliases(ref.threadId, item)
     if (index >= 60 || archived) return item
     // The newest rows wear their state, read now: what Recent orders by.
     const status = threadStatus(ref, state)
@@ -216,23 +239,26 @@ export function catalogItems(refs: readonly ThreadRef[], archives: ReadonlySet<s
     return { ...item, icon: { kind: fin ? "fin" : "thread", harness: ref.harness, state: mark }, urgency: URGENCY[mark] }
   })
   // Other devices have no local catalog file. Open their listed conversation by identity, just as the rail does.
-  const remote = new Map<string, ListedThread>()
-  for (const row of live) {
+  const remote = new Map<string, AcpPresence>()
+  const moved = (row: AcpPresence) => row.promptedAt ?? row.movedAt ?? row.createdAt
+  for (const row of remoteRows) {
     const id = row.threadId
-    if (!row.elsewhere || !id || newest.has(id)) continue
-    const at = row.promptedAt ?? row.movedAt ?? row.createdAt
+    if (!id || newest.has(id)) continue
     const previous = remote.get(id)
-    if (previous && previous.at >= at) continue
-    remote.set(id, {
-      id, at, title: name(id, row.threadPath) ?? threadName(row.threadTitle, row, harnessLabel),
+    if (!previous || moved(row) > moved(previous)) remote.set(id, row)
+  }
+  for (const [id, row] of remote) {
+    const listed = listedThreadItem({
+      id, at: time(id, row.key) ?? moved(row), title: name(id) ?? threadName(row.threadTitle, row, harnessLabel),
       harness: row.harness, agents: harnessLabel(row.harness), where: row.elsewhere,
-      project: row.workspace ?? row.cwd, archived: archivedLive(row, archives),
+      project: remoteProjectName(row), sessionTitle: row.title, offline: row.quietSince !== undefined, archived: archivedLive(row, archives),
       standing: row.status === "needs-permission" ? "waiting" : row.status === "failed" ? "failed" : row.status === "ready" ? "idle" : "working",
       apex: row.apex ? parentTitle(row.apex) ?? "Apex" : undefined,
       open: () => openConversation(row),
     })
+    items.push(aliases(id, listed))
   }
-  return remote.size ? items.concat(listedThreadItems([...remote.values()])) : items
+  return items
 }
 
 /** The catalog's Threads and Fins, while the palette is open. */
@@ -270,12 +296,6 @@ export function needsItems(): PaletteItem[] {
   return inboxModel().asks.map(askItem)
 }
 
-function newThreadIn(cwd: string): void {
-  const { routes } = windowRoutesStore.get()
-  if (routes) routes.newThreadIn(cwd)
-  else void actions.newConversationIn(cwd)
-}
-
 /** Every project with a Thread, newest work first: Enter starts a Thread there; Tab looks inside. */
 export function useProjectItems(open: boolean): PaletteItem[] {
   // Read from the stores and ranked only while open: closed, a catalog change costs the palette nothing.
@@ -299,7 +319,7 @@ export function useProjectItems(open: boolean): PaletteItem[] {
             suggested: index,
             verb: "New Thread",
             alternate: { label: "Project settings", run: () => openProjectSettings(project.path) },
-            run: () => newThreadIn(project.path),
+            run: () => void actions.newConversationIn(project.path),
           }))
         : [],
     [open, refs, kept, chatRoot]
@@ -368,6 +388,8 @@ export interface ListedThread {
   harness?: string
   agents: string
   where?: string
+  sessionTitle?: string
+  offline?: boolean
   at: number
   standing: "waiting" | "failed" | "working" | "moving" | "idle"
   archived: boolean
@@ -378,22 +400,24 @@ export interface ListedThread {
 const LISTED_STATE = { waiting: "needs", working: "working", moving: "working", failed: "failed", idle: "idle" } as const
 
 export function listedThreadItems(listed: readonly ListedThread[]): PaletteItem[] {
-  return listed.map((thread): PaletteItem => {
-    const state = LISTED_STATE[thread.standing]
-    return {
-      id: `thread:${thread.id}`,
-      group: thread.apex ? "fins" : "threads",
-      title: thread.title,
-      fields: fieldsOf(thread.title, thread.project, thread.agents, thread.where),
-      primary: 1,
-      meta: [thread.apex ? `Fin of ${thread.apex}` : thread.project, thread.agents, thread.where, thread.archived ? "archived" : undefined].filter(Boolean).join(" · "),
-      at: thread.at,
-      icon: thread.apex ? { kind: "fin", harness: thread.harness, state } : { kind: "thread", harness: thread.harness, state },
-      urgency: URGENCY[state],
-      ...(thread.archived && { queryOnly: true }),
-      run: thread.open,
-    }
-  })
+  return listed.map(listedThreadItem)
+}
+
+function listedThreadItem(thread: ListedThread): PaletteItem {
+  const state = LISTED_STATE[thread.standing]
+  return {
+    id: `thread:${thread.id}`,
+    group: thread.apex ? "fins" : "threads",
+    title: thread.title,
+    fields: fieldsOf(thread.title, thread.project, thread.agents, thread.where, thread.id, thread.sessionTitle !== thread.title ? thread.sessionTitle : undefined),
+    primary: 1,
+    meta: [thread.apex ? `Fin of ${thread.apex}` : thread.project, thread.agents, thread.where, thread.offline ? "offline" : undefined, thread.archived ? "archived" : undefined].filter(Boolean).join(" · "),
+    at: thread.at,
+    icon: thread.apex ? { kind: "fin", harness: thread.harness, state } : { kind: "thread", harness: thread.harness, state },
+    urgency: URGENCY[state],
+    ...(thread.archived && { queryOnly: true }),
+    run: thread.open,
+  }
 }
 
 /** A pull request as a row: opens on GitHub. */

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { AdmissionRefusedError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 
@@ -15,7 +17,8 @@ import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/
 const reads: ((snapshot: LiveSnapshot) => void)[] = []
 let answer: ((id: string) => LiveSnapshot) | undefined
 const read = (id: string) => answer ? Promise.resolve(answer(id)) : new Promise<LiveSnapshot>((done) => reads.push(done))
-const legacy = { liveSnapshot: read, livePermission: async () => {}, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
+let approvalCalls = 0
+const legacy = { liveSnapshot: read, livePermission: async () => { approvalCalls++ }, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
   // A rewind answers with the fork it makes; a capture, with the conversation that holds its session, which may be one
   // already there.
   liveRewind: (_id: string, input: { id: string }) => read(input.id), liveCapture: (id: string) => read(id),
@@ -93,6 +96,33 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.deepEqual(bypassed(), [], "and through it, isn't")
   answer = undefined
   letGoLive(id, () => removeAcpConversation(id))
+}
+
+// A stale approval button can outlive its owner. A copy has no permission and never sends a choice.
+{
+  const id = "remote-copy", epoch = "g1.doorroot0.a"
+  const listed = summary(id, epoch, 1, { elsewhere: "Studio" })
+  const live = { ...snapshot(id, epoch, 1, [approval("active")]), elsewhere: listed.elsewhere }
+  const copy = copySnapshot({ listed, conversationId: id, harness: "codex", createdAt: 1, waiting: [], waitingChanges: 0 }, {
+    ref: { path: "/copy", harness: "codex", nativeId: id }, entries: [], start: 0, total: 0, hasEarlier: false,
+  })
+  assert.deepEqual(copy.permissions, [])
+  answer = () => live
+  recovery.applyLiveSnapshot(live)
+  const respond = () => answerLiveApproval(id, "active", { kind: "choice", optionId: "allow" })
+  assert.equal(await respond(), true)
+  recovery.markLiveOwnerDisconnected([id])
+  assert.equal(await respond(), false)
+  recovery.applyLiveSnapshot(copy, undefined, undefined, true)
+  assert.ok(held(id)?.copy)
+  assert.equal(await respond(), false)
+  recovery.applyLiveBatch(batch(id, copy.epoch!, copy.revision + 1, { permissions: live.permissions }))
+  const shown = held(id)
+  assert.ok(shown?.kind === "live" && !shown.permission)
+  recovery.unlistLive([id])
+  assert.equal(await respond(), false)
+  assert.equal(approvalCalls, 1)
+  answer = undefined
 }
 
 // Every way in.
@@ -302,6 +332,49 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   assert.equal(deliveryState("start-request"), undefined, "the receipt retired the saved command")
   await restorePendingStart(command)
   assert.equal(reads.length, 0, "a retired command no longer starts recovery")
+}
+// A listed project's first message is either an editable draft there or a pending receipt, never both.
+{
+  const { beginStart, launch } = await import("../src/state/acp-start")
+  const { draftText, projectDraftKey, rememberDraft } = await import("../src/state/drafts")
+  const { listedDraftKey } = await import("../src/state/synced-project")
+  const { pendingMessages } = await import("../src/state/message-outbox")
+  const source = { account: "account", device: "source", generation: 1, session: "s", conversation: "c", thread: "t" }
+  const cwd = "/fixture"
+  const draft = listedDraftKey(source, cwd)
+  const text = "Keep the edited first message"
+  let starts = 0
+  const send = async (failure: Error) => {
+    Object.assign(legacy, { liveStart: async () => { starts++; throw failure } })
+    const starting = beginStart({ cwd, harness: "fixture", blocks: [{ type: "user", text }], hiddenUserPrompt: null })
+    answer = id => snapshot(id, "g1.project.a", 1)
+    return launch(starting, { device: source.device, listedProject: source, tuning: {} }, text)
+  }
+  rememberDraft(projectDraftKey(cwd), "Local work")
+  rememberDraft(draft, text)
+  for (const failure of [new AdmissionRefusedError("Unsupported start on older device"), new OwnerUnavailableError(false)]) {
+    assert.equal(await send(failure), false)
+    assert.equal(draftText(draft), text)
+    assert.equal(draftText(listedDraftKey({ ...source, account: "other" }, cwd)), "")
+    assert.equal(draftText(listedDraftKey({ ...source, device: "other" }, cwd)), "")
+    assert.equal(draftText(projectDraftKey(cwd)), "Local work")
+    assert.equal(pendingMessages().length, 0, "no automatic retry after a refusal")
+  }
+  assert.equal(await send(new OwnerUnavailableError(true)), true)
+  assert.equal(draftText(draft), "")
+  const command = pendingMessages()[0]
+  assert.ok(command?.kind === "start")
+  const request = command.args[2].initialRequest
+  assert.equal(request?.text, text)
+  assert.ok(request)
+  removeAcpConversation(command.args[2].conversationId)
+  await restorePendingStart(command)
+  assert.equal(starts, 3, "an absent receipt does not resend after restart")
+  answer = id => ({ ...snapshot(id, "g1.project.a", 2), requests: [{ ...request, createdAt: 1, status: "completed" }] })
+  await restorePendingStart(command)
+  assert.equal(starts, 3)
+  assert.equal(pendingMessages().length, 0)
+  answer = undefined
 }
 assert.deepEqual(door.strays, [], "nothing went around the door")
 assert.deepEqual(bypassed(), [], "and nothing read around the window's one read")
