@@ -1039,8 +1039,8 @@ export function unlistLive(ids: readonly string[]): void {
  * Conversations the account lists that this window hadn't (another device's in the cloud), or listed again as they
  * changed: in the rail, unopened. Never selected: one arriving while the person reads something else stays a row.
  */
-export function listLive(summaries: LiveSummary[]): void {
-  admitLiveSummaries(summaries, "listing")
+export function listLive(summaries: LiveSummary[], ownerBack = false): void {
+  admitLiveSummaries(summaries, ownerBack ? "reconnect" : "listing")
   const { activeKey, conversations } = acpStore.get()
   if (activeKey && !conversations[activeKey]?.hydrated && summaries.some((summary) => summary.session.id === activeKey)) void hydrateLive(activeKey)
 }

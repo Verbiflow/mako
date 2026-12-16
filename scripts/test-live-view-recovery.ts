@@ -259,9 +259,10 @@ const window = (id: string) => {
   const summary = { session: owner.session, threadId: owner.threadId, sessionId: owner.sessionId, createdAt: owner.createdAt,
     elsewhere: owner.elsewhere, accountListed: true as const, epoch: owner.epoch, revision: owner.revision }
   const calls: string[] = []
+  let selectedOwner: LiveSnapshot = owner
   mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
     calls.push(asked)
-    return reader.read(asked, input, async () => owner)
+    return reader.read(asked, input, async () => selectedOwner)
   })
   listLive([summary])
   acpStore.set({ activeKey: id })
@@ -302,6 +303,9 @@ const window = (id: string) => {
   await tick()
   assert.equal(calls.length, 5)
   assert.equal(window(id).historyFailure, undefined, "a partial read still refreshes")
+  listLive([{ ...update, revision: owner.revision }], true)
+  await tick()
+  assert.equal(calls.length, 6, "the owner's return refreshes even if its roster changed at the same revision")
   owner.epoch = "g2.viewhost.b"
   owner.revision = 1
   listLive([{ ...update, epoch: undefined, revision: 0 }])
@@ -309,6 +313,24 @@ const window = (id: string) => {
   await tick()
   assert.equal(window(id).epoch, owner.epoch)
   assert.equal(window(id).nativeAgents?.agents.length, 130)
+  // An unopened parent can return in the same event as a Fin opened from a copy.
+  const child = { ...conversation(13, 1), threadId: agents[0]!.child!.thread, sessionId: auditId(902),
+    parent: { thread: owner.threadId, session: owner.sessionId }, elsewhere: owner.elsewhere }
+  const selected = child.session.id
+  const parent = { ...update, epoch: owner.epoch, revision: owner.revision }
+  acpStore.set({ activeKey: null })
+  unlistLive([id])
+  listLive([parent])
+  applyLiveSnapshot({ ...child, copy: { at: 1 } })
+  acpStore.set({ activeKey: selected })
+  const reads = calls.length
+  selectedOwner = child
+  listLive([parent, child], true)
+  await tick()
+  assert.deepEqual(calls.slice(reads), [selected])
+  assert.equal(window(selected).copy, undefined)
+  assert.equal(acpStore.get().conversations[id]?.hydrated, false)
+  assert.equal(acpStore.get().conversations[id]?.fins?.length, 100)
   console.log("PASS: 661 batches and a compact roster need no extra read, while waiting messages, reconnects and copies refresh")
   acpStore.set({ activeKey: null })
 }
