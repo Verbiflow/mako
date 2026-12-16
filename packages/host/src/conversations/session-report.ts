@@ -878,6 +878,8 @@ export class SessionPublisher {
    * conversation's updates as the gateway does, numbered with the same `n`, whether or not the gateway watches it too.
    */
   #direct: DirectSink | undefined
+  #stopDirect?: () => void
+  readonly #watchChanged?: (conversation: string) => void
   /** Updates sent again on a new link, and notices to read a conversation again sent in their place, for Diagnostics. */
   #resent = 0
   #notices = 0
@@ -885,6 +887,7 @@ export class SessionPublisher {
   constructor(options: {
     appPosition?: () => { epoch: string; revision: number }
     appsFollowing?: () => ReadonlySet<string> | undefined
+    watchChanged?: (conversation: string) => void
     /**
      * On a cloud machine: passing state (a running call's steps, an app's hint) for the Threads its runtime runs, whose
      * readers follow the Thread's stream rather than a conversation's (`MachineRuntime.passing`). Each goes as it goes
@@ -925,6 +928,7 @@ export class SessionPublisher {
     this.#label = options.label ?? ((harness) => harness)
     this.#appPosition = options.appPosition
     this.#appsFollowing = options.appsFollowing
+    this.#watchChanged = options.watchChanged
     this.#threadPassing = options.threadPassing
     this.#publication = options.publication
     this.#enrollment = options.enrollment
@@ -952,6 +956,9 @@ export class SessionPublisher {
     this.#closed = true
     this.#cancelDeadline()
     this.#current = undefined
+    this.#stopDirect?.()
+    this.#stopDirect = undefined
+    this.#direct = undefined
   }
 
   #cancelDeadline(): void {
@@ -1110,7 +1117,7 @@ export class SessionPublisher {
       this.#dirty = true
     }
     if (current && current.link !== this.#reportedLink) this.#dirty = true
-    this.#current = current
+    this.#setCurrent(current)
     this.#cancelDeadline()
     if (!current || current.served.version < SESSIONS_VERSION) return
     const now = this.#now()
@@ -1242,14 +1249,32 @@ export class SessionPublisher {
    */
   linked(current: SessionLink): void {
     if (this.#closed) return
-    this.#current = current
+    this.#setCurrent(current)
     this.#resend()
     this.#reportAfter(0)
   }
 
   /** Where the device's direct watchers are, or none once its direct routes are off. */
   direct(sink: DirectSink | undefined): void {
+    if (this.#closed) return
     this.#direct = sink
+    this.#stopDirect?.()
+    this.#stopDirect = this.#watchChanged && sink?.onWatchChange?.(id => {
+      if (!this.#closed) this.#watchChanged?.(id)
+    })
+  }
+
+  /** Only a served link holds a provider. Keeping updates for a lost link is independent of who still sees them. */
+  watching(conversation: string): boolean {
+    return Boolean(this.#watched(conversation) || (this.#direct?.viewing?.(conversation) ?? this.#direct?.watches(conversation)))
+  }
+
+  #setCurrent(current: SessionLink | undefined): void {
+    const previous = this.#current
+    this.#current = current
+    const watching = this.#watching
+    if (watching && (previous?.link === watching.link) !== (current?.link === watching.link))
+      for (const id of watching.conversations) this.#watchChanged?.(id)
   }
 
   /** Whether anyone elsewhere watches `conversation`: through the gateway, or directly. */
@@ -1263,6 +1288,7 @@ export class SessionPublisher {
    * 13 the live form every watcher of each reads (`forms`), the one its updates go in from now (`live-form.ts`).
    */
   watch(link: RuntimeLink, conversations: readonly string[], after?: Readonly<Record<string, number>>, forms: Readonly<Record<string, LiveForm>> = {}): void {
+    if (this.#closed) return
     const publication = this.#publication?.()
     if (publication) conversations = conversations.filter(id => publication.conversations.has(id))
     const before = this.#watching?.link === link ? this.#watching.forms : {}
@@ -1271,7 +1297,14 @@ export class SessionPublisher {
       const was = before[conversation] ?? WHOLE_LIVE_FORM
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
+    const previous = this.#watching
     this.#watching = { link, conversations: new Set(conversations), forms }
+    if (this.#watchChanged) {
+      const was = previous?.link === this.#current?.link ? previous?.conversations : undefined
+      const next = link === this.#current?.link ? this.#watching.conversations : undefined
+      for (const id of was ?? []) if (!next?.has(id)) this.#watchChanged(id)
+      for (const id of next ?? []) if (!was?.has(id)) this.#watchChanged(id)
+    }
     for (const conversation of this.#kept.keys()) if (!this.#watching.conversations.has(conversation)) this.#kept.delete(conversation)
     if (after) this.#after = { link, after }
     this.#resend()

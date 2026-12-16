@@ -1403,12 +1403,30 @@ failed or couldn't say, ends the checking until the next message reads for
 itself. An admission still takes only a read that stood inside the 3 s hold,
 nothing is checked two minutes after the last ask, and with no provider warm
 the job holds no timer.
-Running or queued work, permissions, child delivery, transfers, checkpoints,
-rewinds and automatic continuation prevent hibernation. A retired driver's late
-events are fenced by the resident generation and cannot close its replacement.
-Running or queued work, permissions, child delivery, transfers, checkpoints,
-rewinds and automatic continuation prevent hibernation. A retired driver's late
-events are fenced by the resident generation and cannot close its replacement.
+
+Only idle providers count against the warm limit. A window's existing
+`thread-watched` lease, a gateway subscription on the served link or a direct
+reader protects the provider. A saved page and the replay tail left when the
+last reader disconnected do not. A viewer never starts a provider. A typing
+signal protects the current draft through the idle window, including under
+memory pressure.
+
+The host checks the live Fin roster, including unanswered questions, and the
+queue, including messages still being admitted. A pending approval, uncertain
+delivery, provider task, checkout refresh, active machine shell, recent
+remote shell input or output, ownership check or move also holds idle
+cleanup. A host that cannot reclaim the native session on its ledger keeps
+the provider connected. The last reader leaving, a Fin
+settling or other work ending lets the host reconsider the existing idle
+deadline. A coordinated move pauses its providers through its own checks.
+
+An idle checkpoint is valid only for the same resident, provider connections,
+native record and owner generation. The host checks them and the outstanding
+work again after the read and after publishing the checkpoint. It starts
+closing in that same turn of the event loop. Later input shares a single
+wake. The resident generation fences late events from the retired process.
+`test:warm-wakes` covers these races with a fixture driver.
+
 Writing in the composer wakes a session whose process has gone (`noteComposing`
 in `src/state/prewarm.ts`, `mako:live-prewarm`), so the start overlaps the
 typing: once a half minute for one that's awake, and again at the next key for

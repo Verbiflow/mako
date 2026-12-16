@@ -51,8 +51,9 @@ export class TerminalReads {
   readonly #now: () => number
   readonly #followed = new Map<string, Followed>()
   /** By shell, the command each runs in its foreground, as the daemon last listed them. */
-  #running = new Map<string, string>()
+  #running = new Map<string, { command: string; conversation?: string }>()
   #watch: NodeJS.Timeout | undefined
+  #settled?: () => void
 
   constructor(client: () => TerminalDaemonClient, now: () => number = Date.now) {
     this.#client = client
@@ -83,10 +84,26 @@ export class TerminalReads {
    * read here that had output or input within `TERMINAL_ACTIVE_MS`.
    */
   work(): LifecycleWork | undefined {
-    const since = this.#now() - TERMINAL_ACTIVE_MS
-    const running = [...new Set(this.#running.values())]
-    if (running.length || [...this.#followed.values()].some((followed) => !followed.removed && followed.activeAt >= since)) return terminalWork(running)
-    return undefined
+    const running = [...new Set([...this.#running.values()].map(entry => entry.command))]
+    return running.length || this.activeUntil() !== undefined ? terminalWork(running) : undefined
+  }
+
+  /** Remote input or output holds a shell through this instant, even on a device with no foreground watch. */
+  activeUntil(conversation?: string): number | undefined {
+    let last = 0
+    for (const followed of this.#followed.values()) {
+      const owner = followed.session?.conversation
+      if (!followed.removed && (!conversation || !owner || owner === conversation))
+        last = Math.max(last, followed.activeAt + TERMINAL_ACTIVE_MS + 1)
+    }
+    return last > this.#now() ? last : undefined
+  }
+
+  /** A silent command has no deadline. The machine's next foreground reading tells us when it ends. */
+  foregroundBusy(conversation: string, settled: () => void): boolean {
+    if (![...this.#running.values()].some(entry => !entry.conversation || entry.conversation === conversation)) return false
+    this.#settled = settled
+    return true
   }
 
   /**
@@ -97,7 +114,14 @@ export class TerminalReads {
     if (this.#watch) return
     const look = () => {
       void this.#client().list().then((sessions) => {
-        this.#running = new Map(sessions.flatMap((session) => (session.status === "running" && session.foreground ? [[session.id, session.foreground] as const] : [])))
+        const previous = this.#running
+        this.#running = new Map(sessions.flatMap(session => session.status === "running" && session.foreground
+          ? [[session.id, { command: session.foreground, conversation: session.conversation }] as const] : []))
+        if (this.#settled && [...previous.keys()].some(id => !this.#running.has(id))) {
+          const settled = this.#settled
+          this.#settled = undefined
+          settled()
+        }
       }, () => {})
     }
     look()
@@ -130,7 +154,7 @@ export class TerminalReads {
     const copy = { ...session }
     delete copy.foreground
     const running = this.#running.get(session.id)
-    if (running) copy.foreground = running
+    if (running) copy.foreground = running.command
     return copy
   }
 

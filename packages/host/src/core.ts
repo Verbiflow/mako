@@ -534,6 +534,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const limits = spent(event)
     if (limits) emit(limits)
     if (event.type === "account-usage-spent") late.usageDigest?.spent()
+    if (event.type === "workspace-moves") late.conversations?.live.workspaceSettled()
     // A row's change can move only its own session's file: only conversations bound to it look again.
     if (event.type === "threads") late.conversations?.live.discoverNativePaths()
     else if (event.type === "thread-ref") late.conversations?.live.discoverNativePaths({ harness: event.ref.harness, nativeId: event.ref.nativeId })
@@ -1124,6 +1125,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     return rows && { rows, threads: affected?.threads ?? new Set<string>() }
   }
   const sessions = new SessionPublisher({
+    watchChanged: id => late.conversations?.live.idleChanged(id),
     ...deviceInventory && { publication, enrollment },
     appsFollowing: () => late.movers?.sampler?.remoteConversations(),
     appPosition: () => viewHints.position("apps"),
@@ -1765,6 +1767,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           // the check held runs here; the person can still run one here.
           if (outcome === "gave-up") late.awayNotes?.hold(keptSessions(checkpointsFile))
           late.conversations?.live.moves.ownerChecked()
+          late.conversations?.live.workspaceSettled()
           // Sessions a going-away named, which the account may have continued: whose they are is asked now, never given up on.
           // The account's link checked again is this Mac back.
           late.awayNotes?.back("link")
@@ -1879,6 +1882,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     void following.changed()
   }
   void cloudConversations?.start().catch((error: Error) => hostWarn("cloud-conversations", "couldn't follow the cloud conversations", { error: error.message }))
+  const workspaceSettled = () => late.conversations?.live.workspaceSettled()
+  workspaces.refresh.settled = workspaceSettled
+  const movePending = (id: string) => {
+    const answer = late.movers?.moves.answerFor(id)
+    return answer === "asking" || answer === "allowed" || answer === "moving"
+  }
   const residency = new ControlResidency({
     sessions: controlSessions,
     grants: () => late.agentServers,
@@ -2098,9 +2107,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     // Its row in the account's list says whether it works: said as its work moves, checkpoint and close included.
     workMoved: (id) => late.sessions?.conversationMoved(id),
-    movePending: (id) => {
-      const answer = late.movers?.moves.answerFor(id)
-      return answer === "asking" || answer === "allowed" || answer === "moving"
+    movePending,
+    watchedElsewhere: id => sessions.watching(id),
+    terminalActiveUntil: id => shell.terminals.current()?.reads.activeUntil(id),
+    workspaceBusy: (id, cwd) => {
+      const thread = threads.store?.journalPlacement(id)?.thread
+      return Boolean((thread && movesUnderWay.of(thread)) || movePending(id) || workspaces.refresh.running(cwd) ||
+        shell.terminals.current()?.reads.foregroundBusy(id, workspaceSettled))
     },
     archived: (id) => late.archivedHere?.(id) ?? false,
     // Each turn's changes, counted by the attribution journal once it opens.
@@ -2352,6 +2365,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (movesUnderWay.ended(move)) late.sessions?.showsChanged()
       // A continue joined, or not: what its Sessions held goes on where they run now.
       live.moves.ownerChecked()
+      live.workspaceSettled()
     },
     newCloudThread: () => `t-${randomBytes(8).toString("hex")}`,
     ready: { take: (thread, folder, repository) => readinessOnce?.take(thread, folder, repository) ?? Promise.resolve(undefined) },

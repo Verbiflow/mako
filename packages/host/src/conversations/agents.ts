@@ -481,7 +481,7 @@ interface Crossing {
 type Live = Pick<
   LiveConversations,
   "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
-> & Partial<Pick<LiveConversations, "waitChanged" | "expect">>
+> & Partial<Pick<LiveConversations, "waitChanged" | "expect" | "idleChanged">>
 
 /** What a start placed elsewhere says beside its answer: the harness the cloud took in place of the one it inherited. */
 interface StartNote {
@@ -10878,6 +10878,11 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   threadWatched(client: string, conversation: string, watched: boolean): void {
     this.viewers.set(client, conversation, watched)
+    this.deps.live.idleChanged?.(conversation)
+  }
+
+  watchedUntil(conversation: string): number | undefined {
+    return this.viewers.until(conversation)
   }
 
   /**
