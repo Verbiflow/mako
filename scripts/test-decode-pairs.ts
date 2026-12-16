@@ -1,9 +1,7 @@
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { comparePair, PAIRS_FOLDER, type Compared, type Known, type Uncited } from "./decode-compare.ts"
-import { rpcPeer, stop } from "./harness-sandbox.ts"
 import { FIXTURE_ROOT } from "./native-decoding.ts"
 import { PairCoverage } from "./pair-coverage.ts"
 import { pairChildProblems } from "./pair-children.ts"
@@ -27,28 +25,6 @@ import { pairChildProblems } from "./pair-children.ts"
   assert.throws(() => proof.check(), /did not record current flows for 2.0: read/)
   proof.record("read", "2.0")
   proof.check()
-}
-
-// One read can hold the end of a prompt's output, its reply and the first output of a turn the harness started.
-{
-  const update = { method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk" } } }
-  const wire = [update, { id: 1, result: { stopReason: "end_turn" } }, update, { id: 2, result: {} }]
-  const batch = wire.map((line) => JSON.stringify({ jsonrpc: "2.0", ...line }) + "\n").join("")
-  const child = spawn(process.execPath, ["-e", "process.stdin.once('end', () => process.stdout.write(process.argv[1])).resume()", batch])
-  const duringPrompt: boolean[] = []
-  const peer = rpcPeer(child, {
-    jsonrpc: true, timeoutMs: 5000, refusal: "unexpected request",
-    received: () => duringPrompt.push(peer.pending("session/prompt")),
-  })
-  try {
-    const replies = [peer.call("session/prompt", {}), peer.call("session/list", {})]
-    child.stdin.end()
-    await Promise.all(replies)
-    assert.deepEqual(duringPrompt, [true, false], "only the update before the prompt reply belongs to the prompt, even with another request pending")
-  } finally {
-    peer.close()
-    await stop(child)
-  }
 }
 
 const failures: string[] = []

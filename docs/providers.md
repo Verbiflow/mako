@@ -2809,11 +2809,7 @@ something other than what it streamed. ACP captures mark where Mako sent a
 prompt (`prompted`), because the wire doesn't echo it and the reducer scopes
 plans and tool ids to the turn; a turn the harness opened carries the cause
 the host drew for it (`prompted` with `turn`), and a marker the host drew
-from its observers is `drawn`, so a replay draws both where live did.
-The recorder checks for an unanswered `session/prompt` at each ACP line.
-Antigravity can send a subagent's answer and the prompt reply in one read.
-Output before that reply still belongs to the prompt. Only output after it
-can ask the store whether the harness started another turn. Where
+from its observers is `drawn`, so a replay draws both where live did. Where
 Mako closed the session is `closed`: what the harness sends as it shuts down
 reaches no view, so a replay stops there. When the wire leaves out what the store
 keeps, the driver reads the store at a point the wire is known complete and

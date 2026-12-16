@@ -9,7 +9,7 @@ const MANIFESTS = "https://antigravity-cli-auto-updater-974169037036.us-central1
  * definitions check holds the two to each other. Cloud machines' images install exactly `tested`.
  */
 export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
-  tested: "1.5.32",
+  tested: "1.5.31",
   oldest: "1.5.15",
   interchangeable: {
     from: "1.5.19",
@@ -25,5 +25,5 @@ export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
     targets: ["darwin_arm64", "darwin_amd64", "linux_amd64", "linux_arm64", "linux_amd64_musl", "linux_arm64_musl", "windows_amd64", "windows_arm64"],
     file: "builds.ts",
   },
-  checked: { on: "2026-12-16", how: "agy 1.5.32 reported its tools and concepts and ran 27 scripted session pairs on Linux and macOS. In a shared home on macOS, 1.5.32 resumed a session from 1.5.31, then 1.5.31 resumed both sessions and started another." },
+  checked: { on: "2026-12-16", how: "agy 1.5.31 reported its tools and concepts and ran 27 scripted session pairs on Linux and macOS. In a shared home on macOS, 1.5.31 resumed a session from 1.5.30, then 1.5.30 resumed both sessions and started another." },
 }
