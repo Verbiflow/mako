@@ -15,13 +15,13 @@ const StartArgsSchema = z.custom<HostArguments<"mako:live-start">>((value) => St
 const QueuedSchema = z.object({ kind: z.literal("queued"), startId: z.string(), requestId: z.string(),
   text: z.string(), attachments: z.array(PromptAttachmentSchema), tuning: SessionSettingsSchema.optional() })
 const CommandSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("prompt"), conversationId: z.string(), requestId: z.string(),
+  z.object({ kind: z.literal("prompt"), conversationId: z.string(), requestId: z.string(), destination: z.string().optional(),
     text: z.string(), attachments: z.array(PromptAttachmentSchema), bindingId: z.string().optional(),
     tuning: SessionSettingsSchema.optional() }),
   z.object({ kind: z.literal("start"), args: StartArgsSchema, draftKey: z.string() }),
   QueuedSchema,
   // A message into the running turn, under the composer's request ID (`steerTo`): the steer's action takes that ID.
-  z.object({ kind: z.literal("steer"), conversationId: z.string(), requestId: z.string(),
+  z.object({ kind: z.literal("steer"), conversationId: z.string(), requestId: z.string(), destination: z.string().optional(),
     text: z.string(), attachments: z.array(PromptAttachmentSchema) }),
 ])
 const EntrySchema = z.object({ version: z.literal(1), createdAt: z.number(), command: CommandSchema, delivery: z.enum(["ready", "checking"]).optional(), refused: z.literal(true).optional() })
@@ -54,7 +54,7 @@ export function saveMessage(command: OutboxCommand): void {
     if ((entry.command.kind === "queued" || entry.command.kind === "steer") && command.kind === "prompt" &&
         entry.command.requestId === command.requestId && entry.command.text === command.text &&
         JSON.stringify(entry.command.attachments) === JSON.stringify(command.attachments) &&
-        (entry.command.kind === "steer" || JSON.stringify(entry.command.tuning) === JSON.stringify(command.tuning))) {
+        (entry.command.kind === "steer" ? entry.command.destination === command.destination : JSON.stringify(entry.command.tuning) === JSON.stringify(command.tuning))) {
       globalThis.localStorage.setItem(key, JSON.stringify({ ...entry, delivery: "ready", command: CommandSchema.parse(command) }))
       known.add(commandId(command))
       return

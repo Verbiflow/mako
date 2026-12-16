@@ -2,7 +2,7 @@ import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { enterWaitsQuietly, openingHeldNotice, sendWaitingWords, sendWaitsForFreshRead } from "@/lib/opening-send"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
 import { ApexAddresseeNote, ApexRouteNote } from "@/components/apexes/apex-addressee"
-import { sendTo, type QueueTarget } from "@/state/acp-queue"
+import { remoteDestination, sendTo, type QueueTarget } from "@/state/acp-queue"
 import { keepRoutedSend } from "@/state/routing"
 import { ChildComposerNote } from "@/components/stage/child-view"
 import { useApexStop } from "@/components/composer/stop-apex"
@@ -782,6 +782,7 @@ export function Composer() {
       }
       // A message to a live conversation waits in this device's outbox while the host is away (`sendTo`); a start needs the host.
       const awayLive = activeLiveAcp(acpStore.get())
+      const destination = awayLive && remoteDestination(awayLive.key)
       const awayViewed = threadsStore.get().viewing?.ref
       if (awayLive && (!awayViewed || awayViewed.path === awayLive.threadPath) && cloudHold(awayLive.key)) return
       if (!deliver && awayLive && draftOnlyCopy(awayLive) && (!awayViewed || awayViewed.path === awayLive.threadPath)) return
@@ -928,7 +929,7 @@ export function Composer() {
       // Preparing references can outlive the selection. Keep the original draft if the destination changed.
       if (!deliver && awayLive?.elsewhere) {
         const selected = activeLiveAcp(acpStore.get())
-        if (selected?.key !== awayLive.key || selected.sessionId !== awayLive.sessionId || selected.elsewhere !== awayLive.elsewhere ||
+        if (selected?.key !== awayLive.key || destination !== remoteDestination(selected.key) ||
             selected.replyBindingId !== awayLive.replyBindingId || draftOnlyCopy(selected)) return
       }
       const recoveryId = preserveSendingDraft({
