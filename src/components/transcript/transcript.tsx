@@ -9,7 +9,7 @@ import { foldTools } from "@/lib/tools"
 import { useChatFolders } from "@/state/chat-folders"
 import { useSession } from "@/state/session"
 import { chatFolderOf } from "@mako/host/contracts/chat-folders"
-import { useProjectVisible, useRemoteProjectDraft } from "@/state/run-place"
+import { useProjectVisible, useRemoteProjectDraft, useRunPlace } from "@/state/run-place"
 import { workspaceName } from "@/lib/format"
 import { ProjectChip } from "@/components/transcript/project-chip"
 import { FolderDrop } from "@/components/shell/folder-drop"
@@ -55,18 +55,11 @@ function SessionTranscript({ sessionId }: { sessionId: string | undefined }) {
   )
 }
 
-/**
- * The opening screen.
- *
- * The most-seen screen in the app — every new session lands here — so it earns
- * the mark rather than a generic terminal glyph. It carries the two facts
- * worth knowing before typing (which folder the agent can edit, and which
- * model will answer) and three concrete openers. The openers fill the composer
- * rather than sending, so the first message is still the user's.
- */
+/** A project draft chooses its model in the composer. The backing tab only knows this computer's model. */
 function EmptyTranscript() {
   const cwd = useSession((state) => state.meta?.cwd)
-  const model = useSession((state) => state.meta?.model?.name)
+  const project = useRunPlace(place => place.project)
+  const model = useSession(state => project && project.workspace === state.meta?.cwd ? undefined : state.meta?.model?.name)
   const visible = useProjectVisible()
   const draft = useRemoteProjectDraft()
   const remote = draft?.workspace === cwd ? draft : undefined

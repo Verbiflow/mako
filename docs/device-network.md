@@ -29,6 +29,8 @@ On the desktop, opening a listed Thread uses its conversation ID. A project's **
 The destination under the message starts on this computer for a local project. For a project listed only on
 another device, the composer selects that device. Several possible owners leave the choice open until the
 person picks one. A disconnected owner keeps its place. Selecting a different device is explicit.
+Only the composer shows the selected model for a project draft, since a local tab can hold a draft
+for another device.
 
 The **Drafts** list can reopen several unsent messages in one project, even after their tabs close or
 the desk restarts. Each has its own key and remembers the account, project and chosen destination.
@@ -57,10 +59,11 @@ lost, the desktop checks the original receipt, including after restart, before o
 
 **Start here** asks that device for the relative paths and GitHub origins of the published project’s repositories.
 The person reviews them before **Open here** can use a matching checkout or clone the pushed version. The desk
-checks the project again before placement and checks every local origin before opening a blank composer. This
-keeps local edits and leaves work in progress on the original device. Use Move to bring an existing Thread and
-its worktree. The blank local tab drops the previous device’s workspace when the person was reading a remote
-Thread. Opening a row or listing projects never asks Git to prepare a checkout.
+checks the project again before placement and checks every local origin before opening a blank composer.
+The original draft stays in its own tab with its chosen destination. Local edits stay intact and work in
+progress stays on the original device. Use Move to bring an existing Thread and its worktree. The blank local
+tab drops the previous device’s workspace when the person was reading a remote Thread. Opening a row or
+listing projects never asks Git to prepare a checkout.
 
 Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.
 A desktop read is available only to the matching account on this device. The host checks the placement after

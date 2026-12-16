@@ -1,6 +1,4 @@
-import { HERE_PLACE } from "@mako/host/contracts/run-places"
 import type { ProjectPreview } from "@mako/host/contracts/synced-project"
-import { chooseRunPlace } from "./place-choice"
 import { availableProject, listedProject, prepareRecentProjects, type ProjectDevice } from "./synced-project"
 import { windowRoutesStore } from "@/state/window-routes"
 import { cloudHold, holdCloud } from "./cloud-recovery"
@@ -1364,9 +1362,9 @@ export const actions = {
 
   async startHere(folder?: string) {
     const chosen = folder ?? await chooseWorkspace()
-    if (!chosen || !localProjectPath(chosen, store.get().platform === "win32") || !await openThreadTab(chosen)) return false
-    chooseRunPlace(HERE_PLACE)
-    return true
+    if (!chosen || !localProjectPath(chosen, store.get().platform === "win32")) return false
+    // A separate project draft keeps both the source message and any older draft for this folder intact.
+    return openThreadTab(chosen, { folder: chosen, local: chosen, devices: [] })
   },
 
   /** Only an explicit local choice can prepare a checkout. Opening one still leaves a blank composer. */
