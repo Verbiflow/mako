@@ -39,6 +39,8 @@ const caller = { thread: "one", label: "Test", tier: "full" } as const
 // Exercise both real workers over their private sockets. Only the account
 // link is simulated. Like a desktop relay, the receiver has its own deadline.
 const binding = "remote:cloud:source-host:one"
+let turn: string | null = "active"
+let endWhileSigning = false
 let drop = false
 let forwarded = 0
 let onCancel: (() => void) | undefined
@@ -49,6 +51,11 @@ const remote = new RemoteControl({
   }),
   caller: id => id === "source" ? caller : undefined,
   dataDir: () => root,
+  activeRequest: () => turn,
+  authorize: async () => {
+    if (endWhileSigning) turn = null
+    return undefined
+  },
   call: async (device, channel, args, deadline) => {
     assert.equal(channel, "mako:control-remote")
     assert.equal(device.id, "destination")
@@ -179,6 +186,25 @@ try {
   assert.deepEqual(inputs(), before, "ending the binding interrupted pending browser input")
   assert.equal(browsers.hasBinding(lease), false)
   assert.equal(fixture.targets.size, 0)
+  // The turn ended during signing. No call should reach the account link.
+  endWhileSigning = true
+  const input = { action: "dispatch", target: { kind: "window", pid: 41, window_id: 7 }, operation: { kind: "press-key", key: "Enter" } }
+  await assert.rejects(remote.call("source", "studio", input, signal), /calling turn ended/)
+  assert.equal(forwarded, 3)
+
+  // The receiving switch went off while its worker started.
+  const opening = new RemoteControlHost({
+    running: () => false,
+    start: async () => { await access.set(false) },
+    call: async () => assert.fail("No input should reach the worker"),
+    stop: async () => {},
+  }, () => "studio", { access })
+  try {
+    await assert.rejects(opening.run("cloud:source-host", caller, input, signal), /stopped taking calls/)
+  } finally {
+    opening.close()
+    await access.recent()
+  }
   console.log("Receiving switch and session Stop each blocked delayed input. Remote discovery, task ownership, denied relay and tab cleanup passed")
 } finally {
   remote.close()
