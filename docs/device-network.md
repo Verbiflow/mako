@@ -227,6 +227,15 @@ Each step is the cloud's, in order:
      Session one generation on and records the answer in one transaction (`ThreadStore.claim`). A sender that
      sees the claim can move the Thread on immediately with every repository. A restart after that commit can
      use the receipt without registering the checkout or opening the Sessions again.
+   - sets up a multi-repository mirror before opening a Session. Every slot must match the destination project's
+     complete repository layout and Git worktree registrations. The destination writes its own
+     `.mako-project.json` exclusively and uses its approved recipe and local instructions under the checkout's
+     existing grants. Sender-side project files, home files and files outside the project stay out of the mirror.
+     A conflicting marker or a change to existing instructions stops the move. A carry never overwrites a local file.
+   - records the recipe fingerprint and pending setup before claiming. After a restart, a claimed, pending
+     setup can finish locally after checking ownership, access, the recipe and each checkout again. If placement
+     or opening was interrupted, access changed or a revoked file cannot be removed, the Thread stays on the
+     destination. Check its project there before continuing. Mako does not replay an uncertain operation.
    - then runs the rest in order, each once by its operation's ID. One that fails after the claim leaves the Thread
      the device's, as after a cloud claim. The next message starts it again. Before resuming or retrying an
      operation, the destination checks that it still owns the exact Session generations it claimed. A receipt
