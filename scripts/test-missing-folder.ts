@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, normalize } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -106,6 +106,72 @@ try {
     assert.equal(early, 1, "one that's there is said at once")
   }
   console.log("following: a disk that isn't mounted is named, and a folder is followed by events until it's back")
+
+  // A new tab is placed by Thread, including when two Threads share a
+  // place. Neither its project nor another branch is an interchangeable cwd.
+  {
+    const repo = join(root, "source")
+    mkdirSync(repo)
+    await git.output(repo, ["init", "-q", "-b", "main"])
+    await git.output(repo, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "base"])
+    const database = join(root, "places.sqlite")
+    const places = join(root, "places")
+    const old = new ThreadStore(database, { oneConversation: false })
+    const actor = old.person()
+    const journal = () => ({ conversationId: randomUUID(), createdAt: Date.now(), bindings: [], harness: "codex" })
+    const make = async (name: string) => {
+      const path = join(places, name)
+      await git.output(repo, ["worktree", "add", "-qb", name, path])
+      const owner = old.registerJournal(journal(), actor)
+      old.attachWorktree({ path, thread: owner.thread, repoRoot: repo, project: repo, branch: name, base: await git.output(path, ["rev-parse", "HEAD"]) })
+      return { path, ...owner }
+    }
+    const first = await make("first")
+    const second = await make("second")
+    const tabs = [1, 2].map(() => {
+      const { session } = old.createSession({ operationId: randomUUID(), thread: first.thread, actor })
+      const facts = { ...journal(), session }
+      assert.equal(old.registerJournal(facts, actor).thread, first.thread)
+      return facts
+    })
+    old.close()
+    const store = new ThreadStore(database, { oneConversation: true })
+    const service = new ThreadWorktreeService(git, places, store)
+    writeFileSync(join(first.path, "note"), "local")
+    // Two migrated siblings have independent Sessions, yet both view and
+    // continue in the third Thread's checkout. A new tab inherits that place.
+    const owners = store.worktrees().map((row) => row.thread)
+    assert.equal(owners.length, 2)
+    const seen = new Set()
+    for (const facts of tabs) {
+      const split = store.journalPlacement(facts.conversationId)!
+      assert.equal(split.session, facts.session)
+      assert.equal(owners.includes(split.thread), false)
+      seen.add(split.thread)
+      assert.equal(store.placeOf(split.thread), first.thread)
+      assert.equal(service.ofConversation(facts.conversationId)?.path, first.path)
+      assert.deepEqual(store.registerJournal(facts, actor), split)
+      assert.equal(service.threadCheckout(facts.conversationId)?.path, first.path)
+      const beside = store.createSession({ operationId: randomUUID(), thread: split.thread, actor })
+      assert.equal(store.placeOf(beside.thread), first.thread)
+      await service.checkSessionFolder(beside.session, first.path)
+      await assert.rejects(service.checkSessionFolder(beside.session, second.path), /checkout changed/)
+    }
+    assert.equal(seen.size, 2)
+    await service.checkSessionFolder(first.session, first.path)
+    await service.checkSessionFolder(second.session, second.path)
+    await assert.rejects(service.checkSessionFolder(first.session, second.path), /checkout changed/)
+    await assert.rejects(service.checkSessionFolder(second.session, repo), /checkout changed/)
+    symlinkSync(second.path, join(first.path, "other"), "junction")
+    await assert.rejects(service.checkSessionFolder(first.session, join(first.path, "other")), /checkout changed/)
+    assert.equal(readFileSync(join(first.path, "note"), "utf8"), "local")
+    renameSync(first.path, join(root, "saved"))
+    await assert.rejects(service.checkSessionFolder(first.session, first.path), /Restore/)
+    await git.output(root, ["clone", "-q", repo, first.path])
+    await assert.rejects(service.checkSessionFolder(first.session, first.path), /checkout changed/)
+    await service.checkSessionFolder(second.session, second.path)
+    store.close()
+  }
 
   // ── The worktree ──
   {
@@ -227,7 +293,7 @@ try {
 
   // ── The conversation ──
   {
-    const fixture = (provider: string, deps: Pick<ConstructorParameters<typeof LiveConversations>[0], "restoreWorktree" | "tools"> = {}) => {
+    const fixture = (provider: string, deps: Pick<ConstructorParameters<typeof LiveConversations>[0], "restoreWorktree" | "tools" | "threads" | "checkWebStart" | "publicationOwner" | "projectFolderOfRemoved"> = {}) => {
       const starts: { cwd: string; options: ProviderStartOptions }[] = []
       let owner: LiveConversations | undefined
       const state = (cwd: string, id: string): LiveSessionState => ({ id, nativeId: `native-${provider}`, nativePath: join(root, `${provider}.jsonl`), harness: provider, cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] })
@@ -281,6 +347,58 @@ try {
       await until("asleep", () => made.owner.session(id)?.connection === "hibernated")
       rmSync(folder, { recursive: true })
       return { ...made, id }
+    }
+
+    // A web + can lose its owner while the launch is being checked. Refuse before creating a place or a journal.
+    {
+      const threads = new ThreadStore(join(root, "web-start.sqlite"), { oneConversation: true })
+      const conversation = randomUUID()
+      const placed = threads.registerJournal({ conversationId: conversation, createdAt: Date.now(), harness: "web", bindings: [] }, threads.person(), "account")
+      const generation = threads.execution(placed.session)!.generation
+      const folder = join(root, "web")
+      mkdirSync(folder)
+      let account = "account"
+      let changed = true
+      const web = fixture("web", {
+        threads,
+        publicationOwner: () => account,
+        projectFolderOfRemoved: (cwd) => changed && cwd === folder ? root : undefined,
+        checkWebStart: async (source, cwd, beside) => {
+          assert.equal(cwd, folder)
+          assert.equal(beside, true)
+          assert.equal(source.session, placed.session)
+          if (changed) account = "other"
+        },
+      })
+      const launch = (generation: number) => ({
+        conversationId: randomUUID(), session: randomUUID(),
+        webSource: { ...placed, account: "account", device: "device", conversation, generation, folder },
+        initialRequest: { id: randomUUID(), text: "Hello", attachments: [] },
+      })
+      try {
+        const before = threads.groups()
+        const switched = launch(generation)
+        await assert.rejects(web.owner.start("web", folder, switched), /account changed/)
+        account = "account"
+        changed = false
+        const stale = launch(generation + 1)
+        await assert.rejects(web.owner.start("web", folder, stale), /moved/)
+        assert.deepEqual(threads.groups(), before)
+        assert.equal(web.owner.snapshot(stale.conversationId), null)
+        assert.equal(web.starts.length, 0)
+        const accepted = launch(generation)
+        await web.owner.start("web", folder, accepted)
+        const snapshot = web.owner.snapshot(accepted.conversationId)!
+        assert.equal(snapshot.sessionId, accepted.session)
+        assert.ok(snapshot.threadId && snapshot.threadId !== placed.thread)
+        assert.equal(snapshot.session.cwd, folder)
+        assert.ok(threads.publication("account").sessions.has(accepted.session))
+        await until("web start", () => web.owner.snapshot(accepted.conversationId)?.requests[0]?.status === "completed")
+      } finally {
+        await web.owner.stop()
+        owners.pop()
+        threads.close()
+      }
     }
 
     // A synced project can name another computer's checkout. Nothing should reach an adapter

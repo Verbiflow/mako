@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { SHIVER_WAIT } from "@mako/host/contracts/turn-waits"
-import type { SessionId, ThreadId } from "@mako/host/contracts/thread-identity"
+import { SessionIdSchema, type SessionId, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { splitThreadId } from "@mako/host/threads/thread-split"
 
@@ -83,6 +83,52 @@ function makeApex(store: ThreadStore, thread: ThreadId, name: string): void {
 }
 
 const childrenOf = (store: ThreadStore, thread: ThreadId) => store.edges().children(thread).map((edge) => edge.name).sort()
+
+function rejectedStartsLeaveNoPlaceOrHandover(): void {
+  const store = open("web-start", true)
+  const database = new DatabaseSync(join(root, "web-start.sqlite"), { readOnly: true })
+  const places = () => database.prepare("SELECT thread_id, place_thread FROM thread_places ORDER BY thread_id").all()
+  for (const apex of [false, true]) {
+    const source = store.registerJournal(journal({ harness: "claude", bindings: [] }), store.person(), "account")
+    const child = fin(store, source.thread, source.session, "api")
+    if (apex) makeApex(store, source.thread, "Mobile")
+    const generation = store.execution(source.session)!.generation
+    const before = store.groups()
+    const shared = places()
+    const session = SessionIdSchema.parse(randomUUID())
+    const facts = journal({ harness: "codex", session, bindings: [] })
+    const rejected = () => {
+      assert.equal(store.sessionPlacement(session), undefined)
+      assert.equal(store.journalPlacement(facts.conversationId), undefined)
+      assert.deepEqual(store.groups(), before)
+      assert.deepEqual(places(), shared)
+      assert.equal(store.edges().of(child)?.parentSession, source.session)
+    }
+    assert.throws(() => store.startBeside({ ...source, generation: generation + 1 }, facts, undefined, () => assert.fail()), /moved/)
+    rejected()
+    assert.throws(() => store.startBeside({ ...source, generation }, facts, "other", () => assert.fail()), /account/)
+    rejected()
+    const launch = (commit: () => void) => store.startBeside({ ...source, generation }, facts, "account", commit)
+    assert.throws(() => launch(() => {
+      const placed = store.journalPlacement(facts.conversationId)!
+      assert.equal(placed.session, session)
+      if (apex) assert.equal(store.edges().of(child)?.parentSession, session)
+      else {
+        assert.notEqual(placed.thread, source.thread)
+        assert.equal(store.placeOf(placed.thread), source.thread)
+      }
+      throw new Error("journal unavailable")
+    }), /journal unavailable/)
+    rejected()
+    launch(() => {})
+    assert.equal(store.journalPlacement(facts.conversationId)?.session, session)
+    assert.equal(store.edges().of(child)?.parentSession, apex ? session : source.session)
+    assert.ok(store.publication("account").sessions.has(session))
+    assert.equal(places().length, shared.length + (apex ? 0 : 1))
+  }
+  database.close()
+  store.close()
+}
 
 /** 1. A fork is a plain Thread of its own, with no Fins; the original keeps them, and the fork names it. */
 function forksStartWithNoFins(): void {
@@ -377,7 +423,7 @@ function staleCheckInsEnd(): void {
 }
 
 try {
-  for (const test of [forksStartWithNoFins, plusOnPlainAndApex, plusBesideABesideNamesIt, plainBecomesApex, apexBecomesPlain, migrationOfAnOlderStore, leadFinSplits, besideAFin, splitFinGetsSiblings, staleCheckInsEnd]) {
+  for (const test of [rejectedStartsLeaveNoPlaceOrHandover, forksStartWithNoFins, plusOnPlainAndApex, plusBesideABesideNamesIt, plainBecomesApex, apexBecomesPlain, migrationOfAnOlderStore, leadFinSplits, besideAFin, splitFinGetsSiblings, staleCheckInsEnd]) {
     test()
     console.log(`ok ${test.name}`)
   }

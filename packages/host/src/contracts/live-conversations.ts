@@ -97,6 +97,8 @@ export interface LiveStartOptions {
   device?: string
   /** This device already has the project. Recheck the listed Session before sending there. */
   listedProject?: ListedProjectSource
+  /** A web start is pinned to the owner's listing. With a fresh Session ID it starts beside that row, otherwise in its project. */
+  webSource?: WebStartSource
   /**
    * This new Thread is a child (`contracts/agents.ts`): its edge is written
    * with its Session, before its harness starts, so it's never a row of its
@@ -681,12 +683,17 @@ export interface LiveSummary {
   promptedAt?: number
 }
 
-/**
- * What a Session's owner's rail shows of it besides its state, as the account's list says it (link version 12 on): the
- * project it's filed under and what that project has checked out, the Thread worktree it works on, the agents it ran in
- * before, how many things its ended turn left running, which it waits on, and that another app has it open (link
- * version 14 on).
- */
+export interface WebStartSource {
+  account: string
+  device?: string
+  generation: number
+  session: string
+  thread: string
+  conversation: string
+  folder: string
+  branch?: string
+}
+
 export interface ListedProjectSource {
   account: string
   device: string
@@ -696,6 +703,12 @@ export interface ListedProjectSource {
   conversation: string
 }
 
+/**
+ * What a Session's owner's rail shows of it besides its state, as the account's list says it (link version 12 on): the
+ * project it's filed under and what that project has checked out, the Thread worktree it works on, the agents it ran in
+ * before, how many things its ended turn left running, which it waits on, and that another app has it open (link
+ * version 14 on).
+ */
 export type ListedRail = Pick<ReportedSession, "project" | "worktree" | "lineage" | "background" | "openElsewhere" | "forkOf"> & { source?: ListedProjectSource }
 
 // Live batches carry the Session's cwd. Only the owner's listing says which project and branch that checkout belongs to.
