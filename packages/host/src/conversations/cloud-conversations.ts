@@ -1242,9 +1242,11 @@ export class CloudConversations {
     }
     const row = this.#reading?.current(entry.conversationId)
     if (row) {
-      if (!this.#reading?.authorized(row)) return null
+      if (!this.#reading?.authorized(row))
+        throw new Error("This Session has changed. Open it again from its Thread.")
       const captured = await this.#reading.capture(row, conversation, hostClient())
-      if (this.#reading.current(entry.conversationId) !== row || !this.#reading.authorized(row)) return null
+      if (this.#reading.current(entry.conversationId) !== row || !this.#reading.authorized(row))
+        throw new Error("This Session has changed. Open it again from its Thread.")
       if (captured) return captured
     }
     const device = entry.runtime.slice("d-".length)
@@ -1256,7 +1258,8 @@ export class CloudConversations {
       return page?.header.harness === harness && page.header.nativeId === nativeId ? page : null
     } }
     const page = await source.page(undefined, COPY_PAGE)
-    if (this.#entries.get(entry.conversationId) !== entry || session !== this.#waitingSession(entry)) return null
+    if (this.#entries.get(entry.conversationId) !== entry || session !== this.#waitingSession(entry))
+      throw new Error("This Session has changed. Open it again from its Thread.")
     if (!page && !entry.finOf && !(session && account.waitMessage && account.editWaiting && account.unwaitMessage)) {
       if (this.#reading) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
       return null
