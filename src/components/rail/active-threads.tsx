@@ -7,7 +7,7 @@ import { useThreadMarks } from "@/state/thread-marks"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { attentionLine } from "@mako/host/contracts/notifications"
 import { useTabDrag } from "@/state/tab-drag"
-import { useApexWorkedAt } from "@/state/apex-belonging"
+import { MonitorOffIcon } from "lucide-react"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
@@ -17,7 +17,7 @@ import { purposeWords, titleTone } from "@/lib/rail-marks"
 import { useApexFins, useLeadsFins, useShownApexAsk } from "@/state/fin-pips"
 import { useIsMadeApex } from "@/state/apexes"
 import { archivedLive, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
-import { copyAge, formatRelative, workspaceName } from "@/lib/format"
+import { copyAge, workspaceName } from "@/lib/format"
 import { quietTitle } from "@/lib/quiet-device"
 import {
   foldedThreadState,
@@ -58,14 +58,16 @@ const IDLE: ThreadStatus = { kind: "idle" }
 export const LiveAgentRow = memo(function LiveAgentRow({
   presence,
   folded,
-  projectAt,
+  age,
+  at,
   indent = false,
   detailed = false,
 }: {
   presence: AcpPresence
   /** Set when this row stands for a Thread with several Sessions. */
   folded?: FoldedThread
-  projectAt?: number
+  at?: number
+  age?: string
   indent?: boolean
   /** The rail's minute: the times the row says (when it moved, when its device was last seen) are read again as it turns. */
   now?: number
@@ -90,9 +92,6 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const allOpen = use(ApexesOpen)
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
-  // A row with Fins says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
-  const workedAt = useApexWorkedAt(withFins && projectAt === undefined ? thread : undefined, presence.promptedAt)
-  const rowAt = projectAt ?? (withFins ? workedAt : undefined) ?? presence.movedAt
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
   const viewedMember = useThreads((state) => {
@@ -117,11 +116,10 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const routed = useWindowRoutes((state) => state.routes !== null)
   // A cloud Thread on one of the person's own machines is marked, and named, as that machine.
   const place = presence.placedOn ? runPlace(false, "runtime") : runPlace(presence.elsewhere === CLOUD_WHERE, presence.elsewhereKind)
-  // Its device can't be heard: nothing there is shown at work, and the row says when it was last seen instead; its tip
-  // says what the device is, by what it said as it went ("Studio is asleep").
+  // Device contact belongs to the place mark and its tip. Every Thread keeps its own date.
   const lastSeen = presence.quietSince === undefined ? undefined : `last seen ${copyAge(presence.quietSince)}`
   const placeName = presence.placedOn ?? presence.elsewhere
-  const where = placeName ? (lastSeen ? `${quietTitle(placeName, presence.quietWhy)}, ${lastSeen}` : `on ${placeName}`) : undefined
+  const where = lastSeen ? `${quietTitle(placeName ?? "Device", presence.quietWhy)}, ${lastSeen}` : placeName ? `on ${placeName}` : undefined
   // A Thread the public run API started names the key that started it.
   const via = presence.via ? `via ${presence.via}` : undefined
   const label =
@@ -192,15 +190,10 @@ export const LiveAgentRow = memo(function LiveAgentRow({
 
   const end = (
     <>
-      {presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
-      <RowEnd status={status} updatedAt={rowAt} finsWorking={mark.fins === "beside"} work={work} dot={dot}>
-        {quiet ? (
-          <span data-last-seen title={placeName ? `${quietTitle(placeName, presence.quietWhy)}, ${lastSeen}` : `Last seen ${copyAge(presence.quietSince!)}`} className="tabular text-label text-faint">
-            {/* "seen", so it doesn't read as an idle row's time of its last change. */}
-            seen {formatRelative(presence.quietSince!)}
-          </span>
-        ) : undefined}
-      </RowEnd>
+      {lastSeen ? (
+        <MonitorOffIcon aria-hidden data-offline data-elsewhere={place} className="size-3 shrink-0 text-faint" />
+      ) : presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
+      <RowEnd status={status} updatedAt={at} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
     </>
   )
 
@@ -213,6 +206,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); open() } }}
         aria-label={[
           title,
+          age,
           where,
           via,
           setup ? "setup Thread" : undefined,
@@ -225,6 +219,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         // What the row no longer draws (where it runs, its branch, its Sessions, setup) is its tip.
         data-tip={[
           title,
+          age,
           where ? `${where}${presence.waitingOn ? ` · ${presence.waitingOn}` : ""}` : mark.fins === "dot" ? mark.label : status.kind === "idle" ? undefined : label,
           via,
           fins.label,

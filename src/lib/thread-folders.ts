@@ -17,6 +17,13 @@ export interface ThreadFolderActivity {
 
 export type ProjectRow = ThreadRef | AcpPresence
 
+export interface RailTime {
+  at: number
+  source: "Last message" | "Fin started" | "Listed activity" | "File updated" | "Started"
+}
+
+export type RailTimes = ReadonlyMap<string, RailTime>
+
 export function projectRowKey(row: ProjectRow): string {
   return "path" in row ? row.path : row.key
 }
@@ -477,7 +484,7 @@ export function groupThreadFolders({
   activity?: Record<string, ThreadFolderActivity>
   /** Held recency from `stableThreadRanks`; a thread without one uses its updatedAt. */
   ranks?: RailRanks
-  times?: ReadonlyMap<string, number>
+  times?: RailTimes
   rowTitle?: (row: ProjectRow) => string
   started?: (row: ProjectRow) => number
   sortBy: RailSortBy
@@ -523,7 +530,7 @@ export function groupThreadFolders({
     if (sortBy === "name") return 0
     const time = sortBy === "created"
       ? started?.(row) ?? ("path" in row ? Date.parse(row.startedAt ?? "") : row.createdAt)
-      : times?.get(projectRowKey(row)) ?? ("path" in row ? Date.parse(recency(row)) : row.movedAt ?? row.createdAt)
+      : times?.get(projectRowKey(row))?.at ?? ("path" in row ? Date.parse(recency(row)) : row.movedAt ?? row.createdAt)
     return Number.isFinite(time) && time !== Number.MAX_SAFE_INTEGER ? time : -Infinity
   }
   const normalizedPinnedFolders = pinnedFolders.map((path) => folderPath(path, folderMap))

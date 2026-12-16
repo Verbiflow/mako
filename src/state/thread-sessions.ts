@@ -1,4 +1,4 @@
-import { projectRowKey, type ProjectRow } from "@/lib/thread-folders"
+import { projectRowKey, type ProjectRow, type RailTime, type RailTimes } from "@/lib/thread-folders"
 import { parentWorkedAt, threadRollup } from "@/state/fin-rollup"
 import { railDerived } from "@/state/acp-state"
 import { useEffect, useMemo, useState } from "react"
@@ -377,15 +377,15 @@ export function sessionPromptedAt(state: AcpState, session: string): number | un
 
 /** A journal write can outlive the last message by days. Use the person's clock where known,
  * even if an older owner listed a later write. A native file without one keeps its stable rank. */
-export function projectRowTimes(
+export function railRowTimes(
   state: AcpState,
   shownRefs: readonly ThreadRef[],
   shownLive: readonly AcpPresence[],
   threadOf: Readonly<Record<string, string>>,
   apexThreads: ReadonlySet<string>,
   fold: ThreadFold = EMPTY_FOLD
-): ReadonlyMap<string, number> {
-  const times = new Map<string, number>()
+): RailTimes {
+  const times = new Map<string, RailTime>()
   const prompts = promptsBySession(state)
   const prompt = (row: ProjectRow) => {
     const session = row.sessionId ? prompts.sessions.get(row.sessionId) : undefined
@@ -397,23 +397,36 @@ export function projectRowTimes(
     const thread = rowThread(row, threadOf)
     const folded = fold.byLead.get(key)
     let prompted = folded ? undefined : prompt(row)
-    let at = prompted
+    let latest: RailTime | undefined
     for (const member of folded?.members ?? []) {
       const each = member.kind === "live" ? member.presence : member.ref
       const sent = prompt(each)
       prompted = laterPrompt(prompted, sent)
-      const moved = sent ?? ("path" in each ? Date.parse(each.updatedAt ?? each.startedAt ?? "") : each.movedAt ?? each.createdAt)
-      if (Number.isFinite(moved)) at = laterPrompt(at, moved)
+      const clock = sent === undefined ? sessionActivity(each) : { at: sent, source: "Last message" as const }
+      if (clock && (!latest || clock.at > latest.at)) latest = clock
     }
-    if (thread && (apexThreads.has(thread) || threadRollup(state, thread).total))
-      at = parentWorkedAt(state, thread, prompted)
-    if (at === undefined && "key" in row) at = row.movedAt ?? row.createdAt
-    if (at === undefined && "path" in row && !row.updatedAt && row.startedAt) at = Date.parse(row.startedAt)
-    if (at !== undefined && Number.isFinite(at)) times.set(key, at)
+    if (thread && (apexThreads.has(thread) || threadRollup(state, thread).total)) {
+      const worked = parentWorkedAt(state, thread, prompted) ?? prompted
+      if (worked !== undefined) latest = { at: worked, source: worked === prompted ? "Last message" : "Fin started" }
+    } else if (!folded && prompted !== undefined) {
+      latest = { at: prompted, source: "Last message" }
+    }
+    // A plain file keeps stableThreadRanks for its order, while the row shows the actual file date.
+    if (!latest && ("key" in row || !row.updatedAt)) latest = sessionActivity(row)
+    if (latest && Number.isFinite(latest.at)) times.set(key, latest)
   }
   shownRefs.forEach(add)
   shownLive.forEach(add)
   return times
+}
+
+function sessionActivity(row: ProjectRow): RailTime | undefined {
+  if ("key" in row) {
+    if (row.movedAt !== undefined) return { at: row.movedAt, source: "Listed activity" }
+    return { at: row.createdAt, source: "Started" }
+  }
+  const at = Date.parse(row.updatedAt ?? row.startedAt ?? "")
+  return Number.isFinite(at) ? { at, source: row.updatedAt ? "File updated" : "Started" } : undefined
 }
 
 /** The time, read again each minute: a Session's age moves on while it shows. */

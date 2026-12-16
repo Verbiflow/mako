@@ -579,7 +579,11 @@ device reports a later journal write. A Session without a known message keeps it
 time, or its start if that’s all it has. A folded Thread uses the latest of its Sessions’ times. For a parent
 with quiet Fins, only the person’s latest message or steer across those Sessions and the latest Fin start
 count. A Fin report alone cannot bring an old parent to the top. Pinning a row, paging it back into view or switching
-between By project and Apexes & Threads keeps that age for both catalog and live rows.
+between By project, Apexes & Threads, Show Fins, Recent, Archived and a search keeps that age for both
+catalog and live rows. Recent, Updated and the quiet-week cutoff use the same clock. While Fins work,
+a known message still takes precedence over a journal write. The tip names the source and gives the local
+date and time. A crossed-out monitor replaces the place icon while the device is quiet. Its reason and
+last contact appear separately in the tip and spoken label. Device contact never dates or ranks a Thread.
 A busy row can hold its place until it settles, and the order holds under the pointer. Newest first uses
 the Thread’s first Session. By name uses the displayed title. Opening a row selects it without pinning it.
 

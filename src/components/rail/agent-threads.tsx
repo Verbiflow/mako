@@ -2,7 +2,7 @@ import { useRailProjects, setProjectHidden, togglePinnedProject } from "@/state/
 import { pinnedRowKeys } from "@/state/rail-pins"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { threadName } from "@mako/host/contracts/thread-names"
-import { projectRowTimes } from "@/state/thread-sessions"
+import { railRowTimes } from "@/state/thread-sessions"
 import { folderPage } from "@/lib/folder-page"
 import { nudgeProject, startProjectDrag, useProjectDrag } from "@/components/rail/project-drag"
 import { ProjectDragLayer } from "@/components/rail/project-drag-layer"
@@ -11,7 +11,7 @@ import { WorkGlyph } from "@/components/rail/work-status"
 import { foldedAsDone, useThreadMarks } from "@/state/thread-marks"
 import { rowStarted, rowThread } from "@/state/thread-groups"
 import { JUMP_HINT_MS, jumpHintsStart, jumpRow, railThreadRows } from "@/components/rail/rail-keys"
-import { moreFoldersWords, projectHints, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
+import { moreFoldersWords, projectHints, railAge, RAIL_GROUPING_WORDS } from "@/lib/rail-marks"
 import { archivePicked, clearPicked, markPickedRead, pickableRows, railSelectionStore, togglePicked } from "@/state/rail-selection"
 import { markThreads, markedUnread } from "@/state/thread-marks"
 import { everyWhileShown } from "@/lib/window-shown"
@@ -49,6 +49,7 @@ import {
   workedFolderRanks,
   type FolderRanks,
   type RailRanks,
+  type RailTimes,
   type ThreadFolder,
   type ThreadFolderActivity,
 } from "@/lib/thread-folders"
@@ -193,7 +194,6 @@ type OrganisedRow = { key: string; at: string; thread: string | undefined; creat
 const INITIAL_TIME = Date.now()
 const NO_FOLDERS: ThreadFolder[] = []
 const NO_ROWS: ProjectRow[] = []
-const NO_TIMES = new Map<string, number>()
 const NO_RANKS: FolderRanks = {}
 /** How long what the rail ranks on stays still, once the catalog is ready, before it's saved for the next window. */
 const SAVE_QUIET_MS = 2_000
@@ -299,7 +299,7 @@ export function AgentThreads() {
   // The order caught when the pointer entered the rail; held until it leaves,
   // so nothing can change place under a click.
   // The folders' order is caught only where folders show: one caught under a search holds the rows alone.
-  const [hold, setHold] = useState<{ ranks: RailRanks; times: ReadonlyMap<string, number>; folderRanks: FolderRanks | null } | null>(null)
+  const [hold, setHold] = useState<{ ranks: RailRanks; times: RailTimes; folderRanks: FolderRanks | null } | null>(null)
   const focus = useWorkspaceFocus()
   const listedProject = useRailAcp((state) => focus.elsewhere ? state.conversations[focus.elsewhere]?.rail?.project?.folder ?? focus.cwd : undefined)
   const cwd = listedProject ?? focus.cwd
@@ -510,16 +510,18 @@ export function AgentThreads() {
   }, [byProject, shownRefs, shownLive, pinned])
 
   // The same Thread keeps its age through pinning and grouping. Only the order holds under the pointer.
-  const projectTimes = useRailAcp(useCallback((state: AcpState) => {
-    if (!byProject && !organised) return NO_TIMES
-    return projectRowTimes(state, shownRefs, shownLive, threadOf, apexThreads, fold)
-  }, [byProject, organised, threadOf, apexThreads, shownRefs, shownLive, fold]), (a, b) => {
+  const rowTimes = useRailAcp(useCallback((state: AcpState) => {
+    return railRowTimes(state, shownRefs, shownLive, threadOf, apexThreads, fold)
+  }, [threadOf, apexThreads, shownRefs, shownLive, fold]), (a, b) => {
     if (a === b) return true
     if (a.size !== b.size) return false
-    for (const [key, time] of a) if (time !== b.get(key)) return false
+    for (const [key, time] of a) {
+      const next = b.get(key)
+      if (time.at !== next?.at || time.source !== next.source) return false
+    }
     return true
   })
-  const shownTimes = hold?.times ?? projectTimes
+  const shownTimes = hold?.times ?? rowTimes
   const folderMap = useWorktrees((state) => state.folderMap)
   const grouped = useMemo(
     () =>
@@ -599,25 +601,33 @@ export function AgentThreads() {
     })
     return () => cancelAnimationFrame(frame)
   }, [reveal, revealedShown])
-  const recent = useMemo(() => byProject || organised ? [] : [
-    ...shownRefs.filter((ref) => showsInRecent(ref, threadActivity[ref.path])).map((ref) => ({ kind: "native" as const, key: ref.path, at: shownRanks[ref.path]?.at ?? ref.updatedAt ?? "", ref })),
-    ...shownLive.map((presence) => ({ kind: "live" as const, key: presence.key, at: new Date(presence.movedAt ?? presence.createdAt).toISOString(), presence })),
-  ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 80), [byProject, organised, shownRefs, shownRanks, threadActivity, shownLive])
-  // The organised list: the Apexes, newest worked first, then every other Thread, pinned ones first and the rest in the
-  // order they last moved, which holds while they work (`stableThreadRanks`) so nothing jumps under the pointer.
+  // Every list uses the same clock as a project. Only the order, never the age, holds under the pointer.
+  const ordered = useMemo(() => {
+    if (byProject) return []
+    const rows: OrganisedRow[] = []
+    const date = (key: string, fallback: string) => {
+      const time = shownTimes.get(key) ?? rowTimes.get(key)
+      return time ? new Date(time.at).toISOString() : fallback
+    }
+    for (const ref of shownRefs) {
+      if (!showsInRecent(ref, threadActivity[ref.path])) continue
+      rows.push({ kind: "native", key: ref.path, at: date(ref.path, shownRanks[ref.path]?.at ?? ref.updatedAt ?? ""), ref, thread: rowThread(ref, threadOf), created: threadStarted(ref, fold.byLead.get(ref.path)) })
+    }
+    for (const presence of shownLive) {
+      rows.push({ kind: "live", key: presence.key, at: date(presence.key, ""), presence, thread: rowThread(presence, threadOf), created: threadStarted(presence, fold.byLead.get(presence.key)) })
+    }
+    return rows.sort((a, b) => b.at.localeCompare(a.at) || (a.thread ?? a.key).localeCompare(b.thread ?? b.key))
+  }, [byProject, shownRefs, shownLive, shownRanks, shownTimes, rowTimes, threadActivity, threadOf, fold])
+  const recent = useMemo(() => organised ? [] : ordered.slice(0, 80), [organised, ordered])
   const sections = useMemo(() => {
     if (!organised) return null
     const pinnedAt = new Map(pinned.map((path, index) => [path, index]))
-    const rows: OrganisedRow[] = [
-      ...shownRefs.filter((ref) => showsInRecent(ref, threadActivity[ref.path])).map((ref): OrganisedRow => ({ kind: "native", key: ref.path, at: shownRanks[ref.path]?.at ?? ref.updatedAt ?? "", ref, thread: rowThread(ref, threadOf), created: threadStarted(ref, fold.byLead.get(ref.path)) })),
-      ...shownLive.map((presence): OrganisedRow => ({ kind: "live", key: presence.key, at: new Date(presence.movedAt ?? presence.createdAt).toISOString(), presence, thread: rowThread(presence, threadOf), created: threadStarted(presence, fold.byLead.get(presence.key)) })),
-    ].sort((a, b) => b.at.localeCompare(a.at))
     const apexes: OrganisedRow[] = []
     const others: OrganisedRow[] = []
-    for (const row of rows) (row.thread && (apexThreads.has(row.thread) || foldered.has(row.thread)) ? apexes : others).push(row)
+    for (const row of ordered) (row.thread && (apexThreads.has(row.thread) || foldered.has(row.thread)) ? apexes : others).push(row)
     const pinnedFirst = [...others.filter((row) => pinnedAt.has(row.key)).sort((a, b) => pinnedAt.get(a.key)! - pinnedAt.get(b.key)!), ...others.filter((row) => !pinnedAt.has(row.key))]
     return { apexes, made: apexThreads, others: pinnedFirst, pinned }
-  }, [organised, shownRefs, shownLive, shownRanks, threadActivity, threadOf, apexThreads, foldered, pinned, fold])
+  }, [organised, ordered, apexThreads, foldered, pinned])
   // Threads at rest wait under one "N settled" line at the list's foot: Done for three days, as in a project, or quiet
   // for a week with nothing waiting, unread or given a Status. A pinned one stays.
   const settledKeys = useThreadMarks((state) => {
@@ -687,7 +697,7 @@ export function AgentThreads() {
       hint={hints.get(folder.key)}
       now={now}
       fold={fold}
-      times={projectTimes}
+      times={rowTimes}
       collapsed={collapsed.includes(`ws:${folder.key}`)}
       unsent={unsentIn === folder.key}
       revealed={revealedOpen === folder.key}
@@ -751,7 +761,7 @@ export function AgentThreads() {
       <div className="scroll-fade-scope flex min-h-0 flex-1 flex-col">
         <div
           ref={scroller}
-          onPointerEnter={() => setHold((current) => current ?? { ranks, times: projectTimes, folderRanks: byProject ? folderRanks : null })}
+          onPointerEnter={() => setHold((current) => current ?? { ranks, times: rowTimes, folderRanks: byProject ? folderRanks : null })}
           onPointerLeave={() => setHold(null)}
           data-rail-scroller
           className="rail-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-gutter:stable]"
@@ -787,7 +797,7 @@ export function AgentThreads() {
           ) : organised && sections ? (
             <OrganisedList
               sections={sections}
-              times={projectTimes}
+              times={rowTimes}
               fold={fold}
               now={now}
               finsShown={grouping === "apex-fins"}
@@ -800,9 +810,7 @@ export function AgentThreads() {
           ) : !byProject ? (
             <div className="pt-1">
               {grouping !== "archived" ? <DraftThreads /> : null}
-              {recent.map((row) => row.kind === "native"
-                ? <ThreadRow key={row.key} threadRef={row.ref} folded={fold.byLead.get(row.key)} showFolder />
-                : <LiveAgentRow key={row.key} presence={row.presence} folded={fold.byLead.get(row.key)} now={now} />)}
+              {recent.map((row) => railRow(row.kind === "native" ? row.ref : row.presence, fold, rowTimes, now, "top"))}
               {shownRefs.length + shownLive.length > recent.length ? (
                 <button type="button" onClick={() => setRailSearching(true)} className="pressable h-7 w-full px-2 text-left text-label text-faint hover:text-foreground">Search older threads</button>
               ) : null}
@@ -816,7 +824,7 @@ export function AgentThreads() {
                     <PinIcon className="size-3 fill-current opacity-60" />
                     Pinned
                   </p>
-                  {shownPinned.map((row) => railRow(row, fold, projectTimes, now, "top"))}
+                  {shownPinned.map((row) => railRow(row, fold, rowTimes, now, "top"))}
                   {hiddenPinned > 0 || showAllPinned ? (
                     <button
                       type="button"
@@ -1286,7 +1294,7 @@ interface FolderSectionProps {
   hint?: string
   now: number
   fold: ThreadFold
-  times: ReadonlyMap<string, number>
+  times: RailTimes
   collapsed: boolean
   /** The Thread the person just started here and hasn't sent yet: drawn first, lit (`revealFolder`). */
   unsent?: boolean
@@ -1330,7 +1338,9 @@ function sameFolderSection(before: FolderSectionProps, after: FolderSectionProps
     was.rows.length === is.rows.length &&
     was.rows.every((row, index) => {
       const key = projectRowKey(row)
-      return row === is.rows[index] && before.fold.byLead.get(key) === after.fold.byLead.get(key) && before.times.get(key) === after.times.get(key)
+      const prev = before.times.get(key)
+      const next = after.times.get(key)
+      return row === is.rows[index] && before.fold.byLead.get(key) === after.fold.byLead.get(key) && prev?.at === next?.at && prev?.source === next?.source
     })
   )
 }
@@ -1543,9 +1553,11 @@ function SectionAction({ label, onClick, children }: { label: string; onClick: (
 }
 
 /** A pin changes a row's surroundings. Its folded Sessions and clock stay with the row. */
-function railRow(row: ProjectRow, fold: ThreadFold, times: ReadonlyMap<string, number>, now: number, place: "folder" | "top" | "apex") {
+function railRow(row: ProjectRow, fold: ThreadFold, times: RailTimes, now: number, place: "folder" | "top" | "apex") {
   const key = projectRowKey(row)
-  const props = { folded: fold.byLead.get(key), projectAt: times.get(key), now, indent: place === "folder", detailed: place === "apex" }
+  const time = times.get(key)
+  const age = railAge(time?.source ?? "File updated", time?.at ?? ("path" in row ? row.updatedAt : undefined))
+  const props = { folded: fold.byLead.get(key), at: time?.at, age, now, indent: place === "folder", detailed: place === "apex" }
   return "path" in row
     ? <ThreadRow key={key} threadRef={row} {...props} showFolder={place === "top"} />
     : <LiveAgentRow key={key} presence={row} {...props} />
@@ -1560,7 +1572,7 @@ function railRow(row: ProjectRow, fold: ThreadFold, times: ReadonlyMap<string, n
 function OrganisedList({ sections, fold, times, now, finsShown, settled, showSettled, onShowSettled, pages, onMore }: {
   sections: { apexes: readonly OrganisedRow[]; made: ReadonlySet<string>; others: readonly OrganisedRow[]; pinned: readonly string[] }
   fold: ThreadFold
-  times: ReadonlyMap<string, number>
+  times: RailTimes
   now: number
   finsShown: boolean
   /** The rows Done long enough to rest at the foot, one key a line. */

@@ -222,7 +222,7 @@ test("position never carries status: work starting, a finished turn, a failure o
 
 test("a project sorts the rows it shows before paging, whether a device lists them or owns them", async () => {
   const { folderPage } = await import("../src/lib/folder-page")
-  const { projectRowTimes } = await import("../src/state/thread-sessions")
+  const { railRowTimes } = await import("../src/state/thread-sessions")
   const cwd = "/Users/ana/shop"
   const at = (n: number) => new Date(minute(n)).toISOString()
   // An old parent whose journal changed most recently, a newer message, and a parent
@@ -256,7 +256,7 @@ test("a project sorts the rows it shows before paging, whether a device lists th
         updatedAt: at(row.moved), startedAt: at(row.created), threadId: uuid(400 + i), sessionId: uuid(500 + i),
       }))
       const live = listed.filter((row) => !refs.some((ref) => ref.sessionId === row.sessionId)).reverse()
-      const times = projectRowTimes(state, refs, live, {}, new Set())
+      const times = railRowTimes(state, refs, live, {}, new Set())
       const [folder] = groupThreadFolders({ refs, live, times, pinnedThreads: [], pinnedFolders: [], sortBy })
       const page = folderPage(folder!.rows, 0)
       assert.equal(page.more, 2)
@@ -273,7 +273,7 @@ test("a project sorts the rows it shows before paging, whether a device lists th
 })
 
 test("a listed fork keeps its message time even when a reconnect retains an old owner's misleading activity", async () => {
-  const { projectRowTimes } = await import("../src/state/thread-sessions")
+  const { railRowTimes } = await import("../src/state/thread-sessions")
   const at = (n: number) => new Date(minute(n)).toISOString()
   const cwd = "/Users/someone/shop"
   const fork = listedSummary({
@@ -293,9 +293,9 @@ test("a listed fork keeps its message time even when a reconnect retains an old 
       const listed = live.find((row) => row.key === fork.session.id)!
       assert.equal(listed.forkOf, uuid(704))
       assert.equal(listed.movedAt, minute(99), "the owner stamp survives the refresh")
-      const times = projectRowTimes(state, [], live, {}, new Set())
+      const times = railRowTimes(state, [], live, {}, new Set())
       const [folder] = groupThreadFolders({ refs: [], live, times, pinnedThreads: [], pinnedFolders: [], sortBy: "recent" })
-      assert.deepEqual(folder!.rows.map((row) => "key" in row && [row.key, times.get(row.key)]), [
+      assert.deepEqual(folder!.rows.map((row) => "key" in row && [row.key, times.get(row.key)?.at]), [
         [recent.session.id, minute(70)], [created.session.id, minute(30)], [fork.session.id, minute(10)],
       ])
     }
@@ -305,7 +305,7 @@ test("a listed fork keeps its message time even when a reconnect retains an old 
 })
 
 test("a folded catalog row follows a steer in another Session, with the parent's Fin clock intact", async () => {
-  const { projectRowTimes } = await import("../src/state/thread-sessions")
+  const { railRowTimes } = await import("../src/state/thread-sessions")
   const { foldThreads } = await import("../src/lib/thread-fold")
   const cwd = "/Users/someone/shop"
   const threadId = uuid(800)
@@ -327,9 +327,9 @@ test("a folded catalog row follows a steer in another Session, with the parent's
       const presence = selectAcpPresence(state).find((row) => row.sessionId === second.sessionId)!
       const fold = foldThreads([{ kind: "native", key: ref.path, ref }, { kind: "live", key: presence.key, presence }], {}, {})
       assert.ok(fold.hidden.has(presence.key))
-      const single = projectRowTimes(state, [ref], [], {}, new Set())
-      const folded = projectRowTimes(state, [ref], [], {}, new Set(), fold)
-      return [single.get(ref.path), folded.get(ref.path)]
+      const single = railRowTimes(state, [ref], [], {}, new Set())
+      const folded = railRowTimes(state, [ref], [], {}, new Set(), fold)
+      return [single.get(ref.path)?.at, folded.get(ref.path)?.at]
     }
     assert.deepEqual(read(), [minute(10), minute(20)])
     const bindingId = uuid(805)
@@ -350,7 +350,7 @@ test("a folded catalog row follows a steer in another Session, with the parent's
 })
 
 test("a busy catalog alias keeps its prompt through file writes and leaves native activity, pins and unread marks alone", async () => {
-  const { projectRowTimes } = await import("../src/state/thread-sessions")
+  const { railRowTimes } = await import("../src/state/thread-sessions")
   const { stableThreadRanks } = await import("../src/lib/thread-folders")
   const cwd = "/Users/someone/shop"
   const at = (n: number) => new Date(minute(n)).toISOString()
@@ -367,18 +367,53 @@ test("a busy catalog alias keeps its prompt through file writes and leaves nativ
     const native = ref("other", 65)
     const pinned = ref("pinned", 90)
     const alias = ref("owned", 98)
-    assert.equal(projectRowTimes(state, [alias], [], {}, new Set()).get(alias.path), minute(40))
+    assert.equal(railRowTimes(state, [alias], [], {}, new Set()).get(alias.path)?.at, minute(40))
     const activity = { [owned.path]: { running: true }, [native.path]: { unread: true } }
     const held = stableThreadRanks([owned], activity, {})
     for (const updatedAt of [at(50), at(99)]) {
       const refs = [{ ...owned, updatedAt }, native, pinned]
-      const times = projectRowTimes(state, refs, [], {}, new Set())
+      const times = railRowTimes(state, refs, [], {}, new Set())
       const ranks = stableThreadRanks(refs, activity, held)
       const [folder] = groupThreadFolders({ refs, activity, ranks, times, pinnedThreads: [pinned.path], pinnedFolders: [], sortBy: "recent" })
-      assert.equal(times.get(owned.path), minute(40))
+      assert.equal(times.get(owned.path)?.at, minute(40))
       assert.deepEqual(folder!.rows.map((row) => row.nativeId), ["other", "busy"])
       assert.equal(folder!.unread, 1)
       assert.equal(folder!.running, 1)
+    }
+  } finally {
+    acpStore.set(previous)
+  }
+})
+
+test("a quiet device never sets the ages of its listed Threads, even with a large roster and no project", async () => {
+  const { railRowTimes } = await import("../src/state/thread-sessions")
+  const { formatRelative } = await import("../src/lib/format")
+  const now = Date.now()
+  const hour = 3_600_000
+  const ago = (hours: number) => now - hours * hour
+  const previous = acpStore.get()
+  const rows = [97, 26, 13.2].map((hours, i) => summary(uuid(1200 + i), "", ago(150), {
+    threadId: uuid(1210 + i), sessionId: uuid(1220 + i), elsewhere: "Studio", accountListed: true,
+    promptedAt: i === 2 ? undefined : ago(hours), movedAt: ago(i === 2 ? hours : 1),
+    fins: i ? undefined : Array.from({ length: 127 }, (_, n) => ({
+      thread: uuid(1300 + n), name: "Review " + n, harness: "codex", state: { kind: "idle" as const },
+      startedAt: new Date(ago(n === 126 ? 96.5 : 120)).toISOString(),
+    })),
+  }))
+  try {
+    acpStore.set({ activeKey: null, conversations: {} })
+    for (const quietSince of [undefined, now, ago(0.5), undefined]) {
+      hydrateLiveSummaries(rows.map((row) => ({ ...row, quietSince })), true)
+      const state = acpStore.get()
+      const live = selectAcpPresence(state)
+      const times = railRowTimes(state, [], live, {}, new Set())
+      const [folder] = groupThreadFolders({ refs: [], live, times, pinnedThreads: [], pinnedFolders: [], sortBy: "recent" })
+      assert.equal(folder!.cwd, null)
+      assert.deepEqual(folder!.rows.map((row) => {
+        assert.ok("key" in row)
+        const clock = times.get(row.key)!
+        return [formatRelative(clock.at), clock.source]
+      }), [["13h", "Listed activity"], ["1d", "Last message"], ["4d", "Fin started"]])
     }
   } finally {
     acpStore.set(previous)

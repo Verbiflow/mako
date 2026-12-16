@@ -302,8 +302,7 @@ async function checkWindow() {
   }
 
   {
-    // The Studio went quiet three hours ago: its Thread's row stops saying anything runs or waits there, and says when
-    // the Studio was last seen instead, in the row and in its tip. Heard from again, the row is as it says.
+    // The Studio went quiet three hours ago. Its tip keeps the device time separate.
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 300, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
@@ -316,13 +315,14 @@ async function checkWindow() {
       revision: 0, createdAt: now - minutes * 60_000, elsewhere: "Studio", threadId: studioThread, sessionId, threadTitle: "Retry the webhooks", ...extra,
     })
     const quiet = [
-      studio("2b4d6f81-3a5c-4e7f-9a1b-3c5d7e9f1a21", "3c5e7a92-4b6d-4f8a-8b2c-4d6e8f0a2b31", "claude", "Retry the webhooks with backoff", "ready", 240, { quietSince }),
-      studio("2b4d6f81-3a5c-4e7f-9a1b-3c5d7e9f1a22", "3c5e7a92-4b6d-4f8a-8b2c-4d6e8f0a2b32", "codex", "Add the dead-letter queue", "ready", 200, { quietSince }),
+      studio("2b4d6f81-3a5c-4e7f-9a1b-3c5d7e9f1a21", "3c5e7a92-4b6d-4f8a-8b2c-4d6e8f0a2b31", "claude", "Retry the webhooks with backoff", "ready", 25 * 60, { quietSince, promptedAt: now - 24 * 60 * 60_000 }),
+      studio("2b4d6f81-3a5c-4e7f-9a1b-3c5d7e9f1a22", "3c5e7a92-4b6d-4f8a-8b2c-4d6e8f0a2b32", "codex", "Add the dead-letter queue", "ready", 820, { quietSince, promptedAt: now - 785 * 60_000 }),
     ]
     await hostEvent({ type: "live-listed", summaries: quiet })
     const studioRow = `[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].find(row => row.innerText.includes("Retry the webhooks"))`
-    await until(`Boolean(${studioRow}?.querySelector('[data-last-seen]'))`, "the quiet Studio's row saying when it was last seen")
-    assert.equal(await evaluate(`${studioRow}.querySelector('[data-last-seen]').innerText`), "seen 3h", "in the row's time column, told apart from an idle row's time")
+    await until(`Boolean(${studioRow}?.querySelector('[data-offline]'))`, "the offline device mark")
+    assert.equal(await evaluate(`${studioRow}.querySelector('[data-row-end]').innerText.trim()`), "13h")
+    assert.match(await evaluate(`${studioRow}.getAttribute('data-tip')`), /Last message ·/)
     assert.match(await evaluate(`${studioRow}.getAttribute('aria-label')`), /Studio is asleep or offline, last seen 3 hours ago/, "what it is, by what it said going (nothing, here), and when it was last seen")
     assert.match(await evaluate(`${studioRow}.getAttribute('data-tip')`), /(^|\n)Studio is asleep or offline, last seen 3 hours ago/)
     assert.doesNotMatch(await evaluate(`${studioRow}.getAttribute('aria-label')`), /working|needs your approval/, "nothing there shown at work or asking")
@@ -332,7 +332,7 @@ async function checkWindow() {
 
     // Heard from again: the Studio says one Session is at work, and the row says so, with nothing about when it was seen.
     await hostEvent({ type: "live-listed", summaries: [{ ...quiet[0], session: { ...quiet[0].session, status: "running" }, quietSince: undefined }, { ...quiet[1], quietSince: undefined }] })
-    await until(`!${studioRow}?.querySelector('[data-last-seen]')`, "the row without its last-seen time")
+    await until(`!${studioRow}?.querySelector('[data-offline]')`, "the row without its offline mark")
     assert.doesNotMatch(await evaluate(`${studioRow}.getAttribute('aria-label')`), /last seen/)
     await settle()
     await both("quiet-device-back", [".thread-jump-scope"])
