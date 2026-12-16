@@ -1,4 +1,3 @@
-import { desktopGitSigned } from "@mako/protocol/desktop-git"
 import { DeviceOperations } from "@mako/host/control/device-operations"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -294,8 +293,6 @@ try {
 
   // ── The second device isn't on the list until it pairs; its key is hybrid from the start.
   await linux.trust.refresh()
-  const selection = { device: linux.id, account: ACCOUNT, repository: "acme/shop", githubId: "1001" }
-  assert.equal(await linux.trust.desktopGit(selection), undefined, "an unpaired desktop cannot sign a Git read")
   assert.equal((await linux.trust.view()).key?.listed, false)
   assert.ok(z.object({ mldsa: z.object({ spki: z.string() }) }).safeParse(JSON.parse(readFileSync(join(root, "linux", "devices", "key-linux.json"), "utf8"))).success)
 
@@ -476,11 +473,7 @@ try {
     assert.equal((await mac.trust.act({ kind: "pair-confirm", pairing: pairing.id, code: shown.code })).error, undefined)
     await linux.trust.refresh()
     assert.equal((await linux.trust.view()).key?.listed, true, "the Linux box is a trusted device now")
-    const list = await readKeyList(account.keys, { env: ENV, account: ACCOUNT })
-    const grant = await linux.trust.desktopGit(selection)
-    assert.ok(grant && list.ok && await desktopGitSigned(grant, list.live.get(grant.key)!))
-    assert.equal(await linux.trust.desktopGit({ ...selection, device: mac.id }), undefined)
-    assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }), undefined)
+    assert.equal((await readKeyList(account.keys, { env: ENV, account: ACCOUNT })).ok, true)
   }
 
   // ── A Thread on the Linux box calls the Mac under its own runner: asked once, then granted.

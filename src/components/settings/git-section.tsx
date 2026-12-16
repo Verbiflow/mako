@@ -14,26 +14,17 @@ import { desktopGitHubTokens } from "@/state/github-token"
 import { desktopGitHubAuthorships } from "@/state/github-authorship"
 import { useGitHub } from "@/state/github"
 import { GitHubForCloud } from "./github-for-cloud"
-import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
-import { desktopGitHubCloud, desktopGitHubDevices } from "@/state/github-cloud"
+import { desktopGitHubCloud } from "@/state/github-cloud"
 
 /** Settings › Projects & Git's Git part (GitHub on this Mac is on Accounts): what writes commit messages, who cloud commits and pull requests are from, and worktrees. How Changes looks is its own panel's menu. */
 export function GitSection() {
   // The repository in view, which a new GitHub token is checked against.
   const repository = useGitHub((state) => state.status?.repo)
-  const state = useCloudAccount((store) => store.account?.state)
-  useEffect(() => cloudAccount.load(), [])
-  const signedIn = state?.status === "signed-in" && state.device.kind === "desktop" ? state : undefined
-  const devices = !signedIn?.account.entitlements.includes("cloud")
   return (
     <div className="flex flex-col gap-8">
       <CommitMessages />
       <AgentCommits />
-      {signedIn ? <GitHubForCloud
-        key={JSON.stringify([signedIn.account.id, signedIn.device.id, signedIn.device.createdAt, signedIn.account.githubId, devices])}
-        client={devices ? desktopGitHubDevices : desktopGitHubCloud}
-        desktop={devices ? { account: signedIn.account.id, device: signedIn.device.id, createdAt: signedIn.device.createdAt } : undefined}
-      /> : null}
+      <GitHubForCloud client={desktopGitHubCloud} />
       <PullRequestsAsMe tokens={desktopGitHubTokens} authorships={desktopGitHubAuthorships} repository={repository} />
       <section className="flex flex-col gap-3">
         <h3 className="text-ui font-medium">Worktrees</h3>

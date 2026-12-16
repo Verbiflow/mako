@@ -1,5 +1,3 @@
-import { newKeyPair, softwareSigner } from "@mako/protocol/device-trust"
-import { signDesktopGit, type DesktopGitScope } from "@mako/protocol/desktop-git"
 import type { PreferencesAccount } from "@mako/host/contracts/preferences"
 import type { CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { AccountEvent } from "@mako/protocol/account-events"
@@ -139,9 +137,6 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
   /** The credential each refresh came with, in order. */
   const refreshedWith: string[] = []
   let authorship: CommitAuthor = "you"
-  const github = { id: "1001", login: "ada", source: "linked", linkedAt: new Date().toISOString() }
-  let disconnectStatus = 404
-  let deviceLink: boolean | null | undefined
   let authorshipAnswers: number | undefined
   let authorshipUnreadable = false
   const account = { id: "u1", name: "Ada Lovelace", email: "ada@example.com", image: null, entitlements: ["cloud"] }
@@ -273,19 +268,6 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     if (withdrawal && request.method === "DELETE" && url.pathname === `/v1/accounts/${account.id}/sign-ins/claude/accounts/work`)
       return send(await withdrawal(), "")
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, JSON.stringify({ signIns: [], kept: [] }))
-    if (url.pathname === "/v1/sessions" && request.method === "GET") return send(200, JSON.stringify({ sessions: [], seq: 0 }))
-    if (url.pathname === `/v1/accounts/${account.id}/github-account`) {
-      if (deviceLink !== undefined) return send(200, JSON.stringify({ github: null, deviceLink: deviceLink ?? undefined }))
-      return send(200, JSON.stringify({ github }))
-    }
-    if (url.pathname === `/v1/accounts/${account.id}/github-account/disconnect` && request.method === "POST") {
-      assert.deepEqual(await json(request), { device: caller.id, id: github.id, linkedAt: github.linkedAt })
-      return send(disconnectStatus)
-    }
-    if (url.pathname === `/v1/accounts/${account.id}/github-account/device` && url.search === "?purpose=project-sync" && deviceLink)
-      return send(201, JSON.stringify({ flow: randomUUID(), userCode: "EXAMPLE", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 10000, intervalMs: 5000 }))
-    if (url.pathname.startsWith(`/v1/accounts/${account.id}/github-account/device/`)) return send(request.method === "DELETE" ? 204 : 403)
-    if (url.pathname === `/v1/accounts/${account.id}/github-access/desktop-read`) return send(404)
     // Who the account's cloud commits are authored as, answered as the gateway answers it, with no token saved.
     if (url.pathname === `/v1/accounts/${account.id}/github-authorship`) {
       if (authorshipAnswers !== undefined) return send(authorshipAnswers, JSON.stringify({ title: "No such route" }))
@@ -479,9 +461,6 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     server.close()
   })
   return {
-    github,
-    answerDisconnect: (status: number) => { disconnectStatus = status },
-    offerDeviceLink: (enabled: boolean | null) => { deviceLink = enabled },
     answerAuthorship: (status: number) => { authorshipAnswers = status },
     loseAuthorshipAnswers: (lost: boolean) => { authorshipUnreadable = lost },
     url,
@@ -1597,72 +1576,6 @@ test("the browsers signed in to the account are listed, and signed out one at a 
   assert.equal(await mac.accounts.endBrowserSessions(), 2)
   assert.deepEqual(await mac.accounts.browserSessions(), [])
   assert.equal(mac.accounts.account().state.status, "signed-in", "this Mac stays signed in")
-})
-
-test("a paired desktop without cloud can only begin the GitHub approval flow when the gateway offers it", async () => {
-  const cloud = await fakeCloud()
-  cloud.account.entitlements = []
-  const mac = await signedIn(cloud)
-  cloud.offerDeviceLink(null)
-  await assert.rejects(mac.accounts.githubAccount(), /unavailable|isn't available/)
-  cloud.offerDeviceLink(false)
-  await assert.rejects(mac.accounts.githubAccount(), /unavailable|isn't available/)
-  cloud.offerDeviceLink(true)
-  assert.equal(await mac.accounts.githubAccount(), null)
-  await assert.rejects(mac.accounts.connectGitHub("unused"), /paired desktop/)
-  assert.equal(cloud.calls.some((call) => call.startsWith("PUT") && call.endsWith("/github-account")), false)
-  const { flow } = await mac.accounts.githubDeviceStart()
-  assert.deepEqual(await mac.accounts.githubDevicePoll(flow), { state: "gone" })
-  await mac.accounts.githubDeviceCancel(flow)
-})
-
-test("disconnect checks the enrollment and exact link, and never sends an old gateway an unconditional deletion", async () => {
-  const cloud = await fakeCloud()
-  cloud.account.entitlements = []
-  const mac = await signedIn(cloud)
-  const state = mac.accounts.account().state
-  assert.equal(state.status, "signed-in")
-  const expected = { account: state.account.id, device: state.device.id, createdAt: state.device.createdAt, id: cloud.github.id, linkedAt: cloud.github.linkedAt }
-  const disconnect = mac.accounts.githubDisconnect.bind(mac.accounts)
-  for (const stale of [{ account: "another" }, { device: "other" }, { createdAt: "earlier" }, { id: "1002" }, { linkedAt: "before" }])
-    assert.equal(await disconnect({ ...expected, ...stale }), "changed")
-  cloud.github.source = "sign-in"
-  assert.equal(await disconnect(expected), "changed")
-  assert.equal(cloud.calls.some((call) => call.endsWith("/disconnect")), false)
-  cloud.github.source = "linked"
-  assert.equal(await disconnect(expected), "unavailable")
-  cloud.answerDisconnect(409)
-  assert.equal(await disconnect(expected), "changed")
-  cloud.answerDisconnect(204)
-  assert.equal(await disconnect(expected), "disconnected")
-  assert.equal(cloud.calls.some((call) => call.startsWith("DELETE") && call.includes("/github-account")), false)
-  assert.equal(mac.accounts.account().state.status, "signed-in")
-})
-
-test("a desktop asks only on explicit clone and an old gateway leaves the peer fallback available", async () => {
-  const cloud = await fakeCloud()
-  const mac = await signedIn(cloud)
-  const device = await mac.accounts.deviceId()
-  assert.ok(device)
-  const input = { account: cloud.account.id, device, remote: "https://github.com/acme/shop", folder: join(scratch, randomUUID()), operation: "clone" as const }
-  const key = await softwareSigner(await newKeyPair())
-  const signRead = (scope: DesktopGitScope) => signDesktopGit(scope, cloud.url, key, Date.now())
-  const requests = () => cloud.calls.filter((call) => call.includes("/github-"))
-  await mac.accounts.ready()
-  await mac.accounts.sessionListings()
-  mac.accounts.session().close()
-  assert.deepEqual(requests(), [], "opening the account session and listing Threads ask nothing about GitHub")
-  assert.equal(await mac.accounts.desktopGitRead({ ...input, account: "wrong" }, signRead), false)
-  assert.equal(await mac.accounts.desktopGitRead({ ...input, device: "other" }, signRead), false)
-  assert.deepEqual(requests(), [])
-  assert.equal(await mac.accounts.desktopGitRead(input, signRead), false)
-  assert.deepEqual(requests(), ["GET /v1/accounts/u1/github-account", "POST /v1/accounts/u1/github-access/desktop-read"])
-  assert.equal(existsSync(input.folder), false)
-  assert.equal(await mac.accounts.desktopGitRead(input, async (scope) => {
-    await mac.accounts.signOut()
-    return signRead(scope)
-  }), false)
-  assert.equal(requests().length, 3, "no dispatch on a changed enrollment")
 })
 
 test("who cloud commits are authored as is read and chosen through the account, As you until chosen otherwise", async () => {

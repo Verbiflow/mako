@@ -57,7 +57,6 @@
     "./apex-cloud": "./dist/apex-cloud.js",
     "./device-control": "./dist/device-control.js",
     "./device-trust": "./dist/device-trust.js",
-    "./desktop-git": "./dist/desktop-git.js",
     "./land-lease": "./dist/land-lease.js",
     "./automations-cloud": "./dist/automations-cloud.js",
     "./device-runs": "./dist/device-runs.js",

@@ -45,7 +45,6 @@ import { mockApexes, mockBelonging, mockGathers, mockReleases } from "./mock-ape
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
 import type { ThreadMarkChange, ThreadMarkEntry } from "@mako/host/contracts/thread-marks"
-import type { GitHubCloudAccount } from "@mako/host/contracts/github-sign-in"
 import type { FileWriters, RewindPreview, WorkspaceSnapshot } from "@mako/host/contracts/workspace-snapshots"
 import type { UtilityModelOption, UtilityTask, UtilityTaskState, UtilityWorkChoices, UtilityWorkSettings } from "@mako/host/contracts/utility-work"
 import type { NativeRequestInput, NativeRequest } from "@mako/host/contracts/native-requests"
@@ -307,7 +306,7 @@ function mockContinueCheckpoint(since: number): Pick<ContinueOffer & { offer: tr
   return {}
 }
 /** `?move=access`: whether the fixture's GitHub App has been given the private repository yet. */
-let mockGitHubLinked: GitHubCloudAccount | null = null
+let mockGitHubLinked = false
 let mockDeviceAskedAt = 0
 let mockAccessGranted = false
 const MOCK_PROVIDERS: UtilityProviderInfo[] = [
@@ -405,9 +404,6 @@ async function mockTurnMedia(checks: readonly unknown[]) {
 }
 
 export function installMockBridge() {
-  const params = new URLSearchParams(globalThis.location?.search)
-  if (params.get("github") === "linked")
-    mockGitHubLinked = { id: "9100224", login: "previous", source: "linked", linkedAt: new Date().toISOString() }
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
   const terminalListeners = new Set<(event: TerminalEvent) => void>()
@@ -2119,26 +2115,16 @@ export function installMockBridge() {
     // `?github=cloud-unknown`: an account Mako knows no GitHub account of; Connect GitHub links one through the App's
     // device flow, its code approved a few seconds after it's asked for, and the access is granted from then on.
     githubConnect: async () => ({ connected: false as const, reason: "no-sign-in" as const }),
-    githubAccount: async () => {
-      if (params.get("signin") === "github")
-        return { id: MOCK_GITHUB_USER_ID, login: "you", source: "sign-in" as const }
-      return mockGitHubLinked
-    },
-    githubDisconnect: async (expected) => {
-      if (expected.id !== mockGitHubLinked?.id || expected.linkedAt !== mockGitHubLinked.linkedAt) return "changed" as const
-      mockGitHubLinked = null
-      Object.assign(globalThis, { __mockGitHubLinked: false })
-      return "disconnected" as const
-    },
+    githubAccount: async () => (mockGitHubLinked ? { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked" as const, linkedAt: new Date().toISOString() } : null),
     githubDeviceStart: async () => {
       mockDeviceAskedAt = Date.now()
       return { flow: "6f0c9c46-0d4e-4a43-9d4b-4f1f4f1a2b3c", userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 900_000, intervalMs: 5_000 }
     },
     githubDevicePoll: async () => {
       if (Date.now() - mockDeviceAskedAt < 8_000) return { state: "pending" as const, retryInMs: 5_000 }
-      mockGitHubLinked = { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked", linkedAt: new Date().toISOString() }
+      mockGitHubLinked = true
       Object.assign(globalThis, { __mockGitHubLinked: true })
-      return { state: "linked" as const, github: mockGitHubLinked }
+      return { state: "linked" as const, github: { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked" as const } }
     },
     githubDeviceCancel: async () => {},
     githubStatus: async () => {

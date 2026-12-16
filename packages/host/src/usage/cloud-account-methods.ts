@@ -1,5 +1,3 @@
-import type { GitHubDisconnect } from "../contracts/github-sign-in.js"
-import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
 import type { HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
 import type { WakeFacts } from "@mako/protocol/wake"
 import type { ShareAudience } from "@mako/protocol/shares"
@@ -93,8 +91,6 @@ export interface CloudAccount {
   rules?: { scope(): AccountEventScope | undefined; read(): Promise<AccountRulesAnswer | undefined>; write(rules: AccountRules): Promise<AccountRulesAnswer> }
   /** The person's own instruction files the account keeps for cloud Threads (`@mako/protocol/account-home`). */
   homeInstructions?: { keep(home: AccountHome): Promise<AccountHomeAnswer>; drop(): Promise<AccountHomeAnswer> }
-  /** Read one approved repository into a new checkout on the destination desktop. */
-  desktopGitRead?(input: DesktopGitInput): Promise<boolean>
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Connect GitHub for the cloud: a gh sign-in's token, checked by the account, which keeps only whose it is. */
@@ -445,7 +441,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   watchNetwork?: CloudAccountOptions["watchNetwork"]
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
-  deviceTrust?: () => { heard(revision?: number): void; desktopGit?: DesktopGitSigner } | undefined
+  deviceTrust?: () => { heard(revision?: number): void } | undefined
   secrets: DomainSecrets
   machine: MachineCapability
   emit: (event: HostEvent) => void
@@ -758,7 +754,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:github-access", (repository: string) => cloud.githubAccess(repository))
   // Connect GitHub for the cloud through Mako's GitHub App: the code the person enters on GitHub, and how it stands.
   methods.handle("mako:github-account", () => cloud.githubAccount())
-  methods.handle("mako:github-disconnect", (expected: GitHubDisconnect) => cloud.githubDisconnect(expected))
   methods.handle("mako:github-device-start", () => cloud.githubDeviceStart())
   methods.handle("mako:github-device-poll", (flow: string) => cloud.githubDevicePoll(flow))
   methods.handle("mako:github-device-cancel", (flow: string) => cloud.githubDeviceCancel(flow))
@@ -786,7 +781,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       keep: (home) => cloud.keepHomeInstructions(home),
       drop: () => cloud.dropHomeInstructions(),
     },
-    desktopGitRead: (input) => cloud.desktopGitRead(input, (scope) => deviceTrust?.()?.desktopGit?.(scope) ?? Promise.resolve(undefined)),
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     connectGitHub: (token: string) => cloud.connectGitHub(token),
     githubAuthorship: () => cloud.githubAuthorship(),

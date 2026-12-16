@@ -1,5 +1,3 @@
-import { DESKTOP_GIT_READ, DesktopGitReadSchema } from "@mako/protocol/desktop-git"
-import { desktopGitRead, type DesktopGitInput, type DesktopGitSigner } from "./desktop-git.js"
 import { SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRunBoundAnswerSchema, ApiRunBoundAskSchema, ApiRunHandedAnswerSchema, ApiRunHandedSchema, type ApiRunBoundAnswer, type ApiRunBoundAsk, type ApiRunHanded, type ApiRunHandedAnswer } from "@mako/protocol/device-runs"
@@ -144,7 +142,7 @@ import { directRoutedSession, type DirectRoute, type DirectRoutedSession, type D
 import { Agent as HttpsAgent } from "node:https"
 import type WebSocketClient from "ws"
 import { askDirectRoutes } from "../contracts/direct-routes.js"
-import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDisconnect, type GitHubDisconnectResult, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
+import { GitHubCloudAccountAnswerSchema, GitHubDevicePollSchema, GitHubDeviceStartSchema, type GitHubCloudAccount, type GitHubDevicePoll, type GitHubDeviceStart } from "../contracts/github-sign-in.js"
 
 /** The account's pull request records, each read on its own so one this build can't read is passed over. */
 const PullsPageSchema = z.lazy(() => z.object({ pulls: z.array(z.unknown()) }).loose())
@@ -1415,8 +1413,6 @@ export class CloudAccounts {
    * whose it is (`GitHubCloudAccount`), so Mako's GitHub App gives cloud Threads what that GitHub user can read.
    */
   async connectGitHub(token: string): Promise<GitHubCloudAccount> {
-    if (this.#state.status !== "signed-in" || !this.#state.account.entitlements.includes("cloud"))
-      throw new CloudAccountError("Use Connect GitHub in Projects & Git on a paired desktop.")
     const response = await this.#call("github-account.connect", "PUT", `${this.#accountPath()}/github-account`, { token })
     const github = GitHubCloudAccountAnswerSchema.parse(await response.json()).github
     if (!github) throw new Error(localWords("Mako Cloud didn't link a GitHub account"))
@@ -1424,53 +1420,19 @@ export class CloudAccounts {
   }
 
   /** Who the account's cloud Threads are on GitHub; null when Mako knows no GitHub account of the person's. */
-  async githubAccount(scope?: AccountEventScope): Promise<GitHubCloudAccount | null> {
-    const response = await this.#call("github-account.read", "GET", `${this.#accountPath()}/github-account`, undefined, false, [404], undefined, scope)
-    const answer = response.status === 404 ? undefined : GitHubCloudAccountAnswerSchema.parse(await response.json())
-    // A gateway before desktop linking would send a Free user to a cloud-only flow.
-    if (!scope && !answer?.github && !answer?.deviceLink && this.#state.status === "signed-in" && !this.#state.account.entitlements.includes("cloud"))
-      throw new CloudAccountError("GitHub linking isn't available on this desktop.")
-    return answer?.github ?? null
-  }
-
-  desktopGitRead(input: DesktopGitInput, sign: DesktopGitSigner): Promise<boolean> {
-    const scope = this.#enrollment
-    if (!scope || scope.account !== input.account || scope.device !== input.device) return Promise.resolve(false)
-    return desktopGitRead(input, {
-      current: () => !this.#closed && this.#enrollment === scope && this.#state.status === "signed-in",
-      identity: async () => (await this.githubAccount(scope))?.id,
-      sign,
-      spend: async (grant) => {
-        const response = await this.#call("github-access.desktop-read", "POST", `${this.#accountPath()}${DESKTOP_GIT_READ}`, grant, true, "any", undefined, scope)
-        return response.status === 200 ? DesktopGitReadSchema.safeParse(await response.json()).data : undefined
-      },
-    })
-  }
-
-  /** Never fall back to an unconditional DELETE. A newer link may have replaced the one the person saw. */
-  async githubDisconnect(expected: GitHubDisconnect): Promise<GitHubDisconnectResult> {
-    const scope = this.#enrollment
-    const { account, device, createdAt, id, linkedAt } = expected
-    if (!scope || account !== scope.account || device !== scope.device || createdAt !== scope.createdAt ||
-      this.#state.status !== "signed-in" || this.#state.account.entitlements.includes("cloud")) return "changed"
-    const linked = await this.githubAccount(scope)
-    if (linked?.source !== "linked" || linked.id !== id || linked.linkedAt !== linkedAt) return "changed"
-    const response = await this.#call("github-account.disconnect", "POST", `${this.#accountPath()}/github-account/disconnect`,
-      { device, id, linkedAt }, true, [403, 404, 409], undefined, scope)
-    if (response.status === 204) return "disconnected"
-    return response.status === 409 ? "changed" : "unavailable"
+  async githubAccount(): Promise<GitHubCloudAccount | null> {
+    const response = await this.#call("github-account.read", "GET", `${this.#accountPath()}/github-account`, undefined, false, [404])
+    return response.status === 404 ? null : GitHubCloudAccountAnswerSchema.parse(await response.json()).github
   }
 
   /** Begins Connect GitHub through Mako's GitHub App's device flow: the code the person enters on GitHub. */
   async githubDeviceStart(): Promise<GitHubDeviceStart> {
-    const purpose = this.#state.status === "signed-in" && !this.#state.account.entitlements.includes("cloud") ? "?purpose=project-sync" : ""
-    return GitHubDeviceStartSchema.parse(await (await this.#call("github-account.device", "POST", `${this.#accountPath()}/github-account/device${purpose}`)).json())
+    return GitHubDeviceStartSchema.parse(await (await this.#call("github-account.device", "POST", `${this.#accountPath()}/github-account/device`)).json())
   }
 
   /** How a device flow stands; the account asks GitHub no more often than GitHub said. */
   async githubDevicePoll(flow: string): Promise<GitHubDevicePoll> {
-    const response = await this.#call("github-account.device-poll", "POST", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`, undefined, false, [403, 404])
-    return response.ok ? GitHubDevicePollSchema.parse(await response.json()) : { state: "gone" }
+    return GitHubDevicePollSchema.parse(await (await this.#call("github-account.device-poll", "POST", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`)).json())
   }
 
   async githubDeviceCancel(flow: string): Promise<void> {
@@ -2742,7 +2704,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
+    const checkReply = route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
     const guarded = checkReply || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()

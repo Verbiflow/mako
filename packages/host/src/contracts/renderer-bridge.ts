@@ -120,7 +120,7 @@ import type { CloudTurnOn } from "./cloud-turn-on.js"
 import type { SetupFix, SimulatorSetup } from "./simulator-setup.js"
 import type { SimulatorsActInput, SimulatorsActResult, SimulatorsListed, SimulatorsOpenInput, SimulatorsOpenResult, SimulatorsReleaseInput, SimulatorsReleaseResult, SimulatorsWatchInput, SimulatorsWatchResult } from "./simulators.js"
 import type { CloudSignInHarness, CloudSignInsState } from "./cloud-sign-ins.js"
-import type { GitHubCliInstall, GitHubCloudAccount, GitHubDisconnect, GitHubDisconnectResult, GitHubConnectAnswer, GitHubDevicePoll, GitHubDeviceStart, GitHubSignInEnd, GitHubSignInStart } from "./github-sign-in.js"
+import type { GitHubCliInstall, GitHubCloudAccount, GitHubConnectAnswer, GitHubDevicePoll, GitHubDeviceStart, GitHubSignInEnd, GitHubSignInStart } from "./github-sign-in.js"
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
 import type { GlobalInstructionsView } from "./cloud-global-instructions.js"
@@ -1292,7 +1292,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     githubConnect: () => invokeTrustedHost<GitHubConnectAnswer>("mako:github-connect"),
     /* Connect GitHub through Mako's GitHub App: who the cloud knows, a code to enter on GitHub, and how it stands. */
     githubAccount: () => invokeTrustedHost<GitHubCloudAccount | null>("mako:github-account"),
-    githubDisconnect: (expected: GitHubDisconnect) => invokeTrustedHost<GitHubDisconnectResult>("mako:github-disconnect", expected),
     githubDeviceStart: () => invokeTrustedHost<GitHubDeviceStart>("mako:github-device-start"),
     githubDevicePoll: (flow: string) => invokeTrustedHost<GitHubDevicePoll>("mako:github-device-poll", flow),
     githubDeviceCancel: (flow: string) => invokeTrustedHost<void>("mako:github-device-cancel", flow),
