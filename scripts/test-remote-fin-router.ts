@@ -16,6 +16,8 @@ import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { finLocation } from "@mako/host/conversations/fin-location"
+import type { FinWindow } from "@mako/host/conversations/peer-fin-index"
+import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { CloudAccount } from "@mako/host/usage/cloud-account-methods"
@@ -45,6 +47,10 @@ async function desk(t: TestContext, independent = false) {
   const own = childRow(first)
   const parent = row.conversation
   const calls: string[] = []
+  const operations: { op: string; passive: boolean }[] = []
+  const updates: Parameters<FinWindow["update"]>[0][] = []
+  const removed: string[] = []
+  const state = { missing: false, beforeRead: async () => {}, beforeLookup: async () => {} }
   const events: RuntimeEvent[] = []
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
@@ -58,7 +64,10 @@ async function desk(t: TestContext, independent = false) {
     invoke: async (channel, args) => {
       const id = String(args[0])
       calls.push(channel)
-      if (channel === "mako:live-fin") return encodeRuntimeValue(finLocation(row, agents, String(args[1])))
+      if (channel === "mako:live-fin") {
+        await state.beforeLookup()
+        return encodeRuntimeValue(finLocation(row, agents, String(args[1])))
+      }
       const agent = agents.find((agent) => agent.child.conversation === id)
       const value = id === parent ? snapshot : agent && { ...page(childRow(agent.child)), parent: { thread: row.thread, session: row.session } }
       if (channel === "mako:live-read") return encodeRuntimeValue(await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null))
@@ -75,7 +84,10 @@ async function desk(t: TestContext, independent = false) {
     token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => "account",
     deviceId: async () => windows, cloudBlocked: async () => "no-cloud",
     session: () => ({
-      call: (operation) => client.call(operation), subscribe: (request) => client.subscribe(request),
+      call: (operation) => {
+        operations.push({ op: operation.op, passive: !!operation.passive })
+        return client.call(operation)
+      }, subscribe: (request) => client.subscribe(request),
       watch: (request) => client.watch(request), ssh: (request) => client.ssh(request), close() {}, wake() {}, probe() {},
     }),
     devices: async () => ({ devices: [{ id: mac, name: "Studio" }], current: windows }),
@@ -90,9 +102,12 @@ async function desk(t: TestContext, independent = false) {
   const launch = async () => {
     const router = new CloudConversations({
       account: () => account, file: join(root, "conversations.json"), emit: (event) => events.push(event), repositoryOf: unexpected,
+      peerWindow: { update: (key) => updates.push(key), remove: (key) => removed.push(key.thread) },
       copies: { page: async (device, harness, nativeId) => {
         assert.deepEqual([device, harness], [mac, "claude"])
         copies.push(nativeId)
+        await state.beforeRead()
+        if (state.missing) return null
         return { header: { copy: 1, nativeId, harness, translator: "t-1", stamp: "saved", total: 1, at: 1234 },
           entries: [{ type: "text", text: nativeId, id: "saved" }], start: 0, total: 1 }
       } },
@@ -112,13 +127,15 @@ async function desk(t: TestContext, independent = false) {
     },
     onEvent: () => () => {}, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
   })
-  return { row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
+  const key = { account: "account", device: mac, generation: 1, thread: row.thread, session: row.session, conversation: parent, harness: row.harness }
+  const locations = agents.flatMap(({ child }) => finLocation(row, agents, child.thread) ?? [])
+  return { key, locations, operations, updates, removed, state, row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
     change(event: AccountListHeard["event"]) { hear({ seq: ++seq, event }) },
     restart: async () => { await router.dispose(); router = await launch() },
     off: () => owner.close(),
     back: async () => { owner = await serve(); hear("linked") },
     batch(revision: number) {
-      const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, revision, updates: [], sessionChanges: { status: "running" } } })
+      const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, epoch: "live-owner", revision, updates: [], sessionChanges: { status: "running" } } })
       owner.live(parent, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)), { n: revision })
     },
   }
@@ -140,6 +157,7 @@ test("a followed parent retains its compact roster through 661 batches, relistin
   assert.deepEqual(parent().fins, changed.fins)
   assert.equal(parent().session.status, "running")
   assert.equal(parent().revision, 661)
+  assert.equal(parent().epoch, "live-owner")
   d.change({ type: "sessions-listed", sessions: [changed] })
   d.change({ type: "sessions-listed", sessions: [{ ...d.row, fins: undefined }] })
   assert.equal(parent().children, undefined)
@@ -157,9 +175,7 @@ test("only a matching independent owner can answer the same Fin lookup", async (
 
 test("a cold first click after restart can read the owner's verified roster without live lookup", async (t) => {
   const d = await desk(t)
-  const key = { account: "account", device: d.mac, generation: 1, thread: d.row.thread, session: d.row.session, conversation: d.parent, harness: d.row.harness }
-  const locations = d.agents.flatMap(({ child }) => finLocation(d.row, d.agents, child.thread) ?? [])
-  d.router.finRoster(key, locations)
+  d.router.finRoster(d.key, d.locations, { revision: 1 })
   assert.deepEqual(d.calls, [])
   assert.deepEqual(d.copies, [])
   assert.equal(d.router.summaries().length, 1)
@@ -189,4 +205,68 @@ test("a confirmed live lookup persists independently of whether its native copy 
   d.off()
   assert.equal((await d.bridge.remoteFin(d.parent, d.first.thread))?.session.id, d.first.conversation)
   assert.equal((await d.bridge.liveSnapshot(d.first.conversation))?.copy?.at, 1234)
+})
+
+test("recent work refreshes exactly the changed Fins, even beyond the compact roster", async (t) => {
+  const d = await desk(t)
+  const old = Date.now() - SYNC_WINDOW_MS - 86_400_000
+  const recent = old + SYNC_WINDOW_MS
+  const startedAt = new Date(old).toISOString()
+  const fins = d.row.fins!.map((fin) => ({ ...fin, startedAt }))
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, fins }] })
+  const roster = d.locations.map(({ parent, agent }) => ({ parent, agent: { ...agent, startedAt: old, observedAt: old } }))
+  const record = (revision: number) => d.router.finRoster(d.key, roster, { epoch: "one", revision })
+  record(1)
+  assert.equal(d.updates.length, roster.length)
+  assert.ok(d.updates.every((entry) => entry.activity === old))
+  const first = roster[0]!.agent
+  const overflow = roster.at(-1)!.agent
+  first.observedAt = recent
+  overflow.settledAt = recent
+  const count = d.updates.length
+  record(3)
+  assert.deepEqual(d.updates.slice(count).map((entry) => entry.activity), [recent, recent])
+  first.observedAt++
+  record(4)
+  assert.equal(d.updates.length, count + 3)
+  assert.notEqual(d.updates.at(-1)?.revision, d.updates[count]?.revision)
+  d.router.finRoster(d.key, [], { epoch: "one", revision: 2 })
+  assert.deepEqual(d.removed, [])
+  d.router.finRoster(d.key, [], { epoch: "one", revision: 5 })
+  record(4)
+  assert.equal(d.removed.length, count)
+  assert.equal(d.updates.length, count + 3)
+  assert.deepEqual(d.operations, [])
+})
+
+test("a withdrawn child cannot finish an outstanding owner lookup", async (t) => {
+  const d = await desk(t)
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  d.state.beforeLookup = () => { asked.resolve(); return answer.promise }
+  const open = d.bridge.remoteFin(d.parent, d.first.thread)
+  await asked.promise
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, fins: undefined }] })
+  answer.resolve()
+  assert.equal(await open, null)
+  assert.equal(d.router.has(d.first.conversation), false)
+  assert.deepEqual(d.updates, [])
+})
+
+test("an in-flight offline read cannot survive a new generation", async (t) => {
+  const d = await desk(t)
+  d.router.finRoster(d.key, d.locations, { revision: 1 })
+  d.off()
+  d.change({ type: "device-quiet", deviceId: d.mac, since: d.row.activityAt })
+  await d.bridge.remoteFin(d.parent, d.first.thread)
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  d.state.beforeRead = () => { asked.resolve(); return answer.promise }
+  const read = d.bridge.liveSnapshot(d.first.conversation)
+  await asked.promise
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, generation: 2 }] })
+  answer.resolve()
+  await assert.rejects(read, /Session has changed/)
+  assert.equal(d.router.finAuthorized(d.updates[0]!), false)
+  assert.equal(d.router.has(d.first.conversation), false)
 })

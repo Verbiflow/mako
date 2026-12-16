@@ -526,6 +526,7 @@ export class CloudConversations {
   /** A listed session's capture on its device, in flight or done, by conversation (`#captureListed`). */
   readonly #capturing = new Map<string, Promise<void>>()
   readonly #finIndex: PeerFinIndex
+  readonly #rosters = new WeakMap<Entry, { generation: number; epoch?: string; revision: number }>()
   readonly #opening = new WeakMap<Entry, Map<string, symbol>>()
   #independent = new Set<string>()
   readonly #peers = new Map<string, Peer>()
@@ -753,13 +754,17 @@ export class CloudConversations {
   }
 
   /** An authenticated, complete parent snapshot. Register no conversations and follow no streams here. */
-  finRoster(key: ReadingKey, locations: readonly z.infer<typeof FinLocationSchema>[], stamp?: { epoch?: string; revision: number }): void {
+  finRoster(key: ReadingKey, locations: readonly z.infer<typeof FinLocationSchema>[], stamp: { epoch?: string; revision: number }): void {
     if (this.#closed || key.parent || key.account !== this.#accountId) return
     const row = this.#finParent(key.conversation)
     const scope = row && readingOwner(key.account, row)
-    const held = this.#entries.get(key.conversation)?.summary
-    if (!row || !scope || !sameReading(scope, key) ||
-        (stamp && held?.epoch && (stamp.epoch !== held.epoch || stamp.revision < held.revision))) return
+    const entry = this.#entries.get(key.conversation)
+    if (!entry || !row || !scope || !sameReading(scope, key)) return
+    const held = entry.summary
+    const previous = this.#rosters.get(entry)
+    if (held?.epoch && (stamp.epoch !== held.epoch || stamp.revision < held.revision)) return
+    if (previous?.generation === key.generation && previous.epoch === stamp.epoch && previous.revision >= stamp.revision) return
+    this.#rosters.set(entry, { generation: key.generation, ...stamp })
     this.#finIndex.record(key.account, row, locations.filter(({ agent }) =>
       agent.child && !this.#independent.has(agent.child.thread)), !this.#list.quietSince(key.device))
   }
@@ -787,10 +792,19 @@ export class CloudConversations {
     this.#opening.set(parent, routes)
     const opening = Symbol()
     routes.set(thread, opening)
+    const listed = row?.fins?.find((fin) => fin.thread === thread)
+    const stillListed = () => {
+      const latest = this.#finParent(id)
+      if (!latest || latest.generation !== row?.generation || latest.move || latest.capture ||
+          latest.harness !== row.harness || latest.nativeId !== row.nativeId) return false
+      const fin = latest.fins?.find((item) => item.thread === thread)
+      if (!listed) return latest.listedAt === row.listedAt || !!fin
+      return fin?.harness === listed.harness && fin.startedAt === listed.startedAt && fin.state.kind !== "queued"
+    }
     const current = () => !this.#closed && this.#entries.get(id) === parent && this.#accountId === account &&
       parent.summary?.threadId === source.threadId && parent.summary?.sessionId === source.sessionId &&
       routes.get(thread) === opening && !this.#list.archived().has(parent.threadId) &&
-      (!runtime || this.#finParent(id)?.generation === row?.generation)
+      (!runtime || stillListed())
     const offline = () => {
       if (!runtime || !peer || !current()) return null
       const latest = this.#finParent(id)
@@ -2230,6 +2244,7 @@ export class CloudConversations {
    * a call only the person may repeat, the window hears it as a reconnect, in a cloud Thread's words.
    */
   async #call(entry: Entry, channel: string, args: readonly unknown[], passive?: boolean): Promise<EncodedValue> {
+    if (entry.runtime && entry.finOf && (channel === "mako:live-read" || channel === "mako:live-snapshot")) passive = true
     const connection = await this.#connected()
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
     const ask = async () => {

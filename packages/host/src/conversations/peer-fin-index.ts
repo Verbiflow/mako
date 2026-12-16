@@ -13,7 +13,7 @@ const owner = identity.extend({
 export type ReadingKey = z.infer<typeof owner> & { parent?: z.infer<typeof identity> }
 type Location = z.infer<typeof FinLocationSchema>
 const saved = owner.extend({
-  parent: identity, seen: z.number(), started: z.number(),
+  parent: identity, seen: z.number(), started: z.int().nonnegative(), activity: z.int().nonnegative().optional(),
   // The account's first hundred cannot confirm another child's continued membership after a change.
   overflowAt: z.string().max(64).optional(),
 })
@@ -104,10 +104,13 @@ export class PeerFinIndex {
       sessions.add(child.session)
       conversations.add(child.conversation)
       const fin = row.fins?.find((item) => item.thread === child.thread)
+      const started = agent.startedAt ?? (fin && Date.parse(fin.startedAt))
+      if (started === undefined) continue
+      const activity = Math.max(started, agent.observedAt ?? 0, agent.since ?? 0, agent.settledAt ?? 0)
       const route = saved.safeParse({
         account, device: scope.device, generation: scope.generation, parent: { ...parent, conversation: row.conversation },
         thread: child.thread, session: child.session, conversation: child.conversation, harness: agent.provider,
-        nativeId: child.nativeId, started: agent.startedAt ?? (fin && Date.parse(fin.startedAt)), seen,
+        nativeId: child.nativeId, started, activity, seen,
         ...(!fin && { overflowAt: row.listedAt }),
       }).data
       if (route && permits(route, account, row)) next.set(route.thread, route)
@@ -121,7 +124,18 @@ export class PeerFinIndex {
     for (const route of next.values()) {
       const previous = this.#routes.get(route.thread)
       if (previous && !sameReading(previous, route)) this.forget(previous.parent.conversation, previous.thread)
-      else if (previous && previous.overflowAt === route.overflowAt && previous.started === route.started && seen - previous.seen < 60_000) continue
+      else if (previous) {
+        route.activity = Math.max(previous.activity ?? previous.started, route.activity ?? route.started)
+        if (previous.overflowAt === route.overflowAt && previous.started === route.started && previous.activity === route.activity) {
+          // Renew the evidence sparingly, without renewing its work time or scheduling another read.
+          if (seen - previous.seen >= 60_000) {
+            previous.seen = seen
+            this.#changed()
+          }
+          this.#publish(previous, row, online)
+          continue
+        }
+      }
       this.#routes.delete(route.thread)
       this.#routes.set(route.thread, route)
       if (this.#routes.size > MAX_ROUTES) {
@@ -144,10 +158,11 @@ export class PeerFinIndex {
   #publish(route: Route, row: ListedSession, online: boolean): void {
     if (!this.#window) return
     const fin = row.fins?.find((item) => item.thread === route.thread)
-    const revision = JSON.stringify(fin?.state ?? null)
+    const activity = route.activity ?? route.started
+    const revision = JSON.stringify([activity, fin?.state])
     const last = this.#published.get(route)
     if (last?.online === online && last.revision === revision) return
     this.#published.set(route, { online, revision })
-    this.#window.update({ ...route, online, activity: route.started, revision })
+    this.#window.update({ ...route, online, activity, revision })
   }
 }

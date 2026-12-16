@@ -3,6 +3,8 @@ import { CHILDREN_BINDING, NativeAgentSchema } from "../contracts/native-agents.
 
 // Only the owner supplies these fields. In particular no native paths or instructions cross with a lookup.
 const FinAgent = z.lazy(() => NativeAgentSchema.pick({ bindingId: true, title: true, startedAt: true }).extend({
+  // Keep the owner's work times even for a Fin outside the compact list. Older locations only have startedAt.
+  observedAt: z.number().optional(), settledAt: z.number().optional(), since: z.number().optional(),
   provider: z.string().min(1).max(128),
   child: z.object({
     thread: z.string().uuid(), conversation: z.string().min(1).max(512).optional(),
