@@ -93,7 +93,9 @@ their masked names and basic standing beside their routes. It checks the origina
 membership, listing time, exact owner, grant and seven-day route lifetime before adding them
 to the local Overview. A lookup of one Fin cannot extend this proof. If an older owner omits
 a name or standing, the verified member still counts but gets no invented row. Without a full
-proof the compact listing stands alone. Only the live owner can supply actions. Without a
+proof the compact listing stands alone. If open Fins keep the Thread on its device, the notice
+uses the verified roster to count them and omits the number when details are incomplete.
+Only the live owner can supply actions. Without a
 readable page, a listed Session can still show its account queue. A Fin known only from the
 parent can keep a draft. Both have a null history base until the owner supplies a page.
 Neither waiting messages nor a missing history page can authorize a new route.

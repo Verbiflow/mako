@@ -29,6 +29,7 @@ import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
 import { acpStore } from "../src/state/acp-state"
+import { continueNoticeChoice } from "../src/state/cloud-continues"
 import { overviewChildren } from "../src/state/apex-overview"
 import { apexViewStore, openFinInApex } from "../src/state/apex-fins"
 import { apexOnScreen, overviewSource } from "../src/state/agents-offered"
@@ -300,6 +301,10 @@ test("free desktop opens unread parent, second Session and overflow Fin offline 
   })
   assert.equal(apexOnScreen(acpStore.get(), id), thread)
   assert.deepEqual(source(), { remote: true, rows: 132, action: undefined, capped: false })
+  const parent = acpStore.get().conversations[id]!
+  assert.deepEqual(continueNoticeChoice(parent.cloudContinue!, parent.fins, parent.children?.total),
+    { refusal: "open-fins", tree: { kind: "open-fins", open: 132 } })
+  assert.equal(continueNoticeChoice(parent.cloudContinue!, d.row.fins, 100).tree, undefined)
   const offered = overviewChildren(acpStore.get(), thread)
   const last = offered.at(-1)!
   assert.equal(last.child?.name, "Reader 131")
@@ -354,6 +359,8 @@ test("a mixed roster counts proven missing details without publishing a question
   const summary = d.router.summaries().find(item => item.session.id === d.row.conversation)!
   assert.equal(summary.fins?.length, 101)
   assert.equal(summary.children?.total, 102)
+  assert.deepEqual(continueNoticeChoice(summary.cloudContinue!, summary.fins, summary.children?.total),
+    { refusal: "open-fins", tree: undefined })
   assert.deepEqual(summary.fins?.at(-1)?.state, { kind: "blocked", on: "approval", question: "Waiting for approval" })
   assert.doesNotMatch(JSON.stringify(summary) + await d.routes(), /Private decision|Private report|private\/journal/)
   const offered = () => overviewSource(acpStore.get(), d.row.thread, d.row.conversation)
