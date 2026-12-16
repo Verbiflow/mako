@@ -1,11 +1,11 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { Git } from "@mako/git"
-import { applyMoveCheckpoint, captureMoveCheckpoint, verifyMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
+import { applyMoveCheckpoint, captureMoveCheckpoint, prepareMoveCheckpoint, verifyMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 
 /**
  * A checkout carried to another computer (`move-checkpoint.ts`), on real repositories: a Mac's checkout with commits
@@ -16,7 +16,13 @@ import { applyMoveCheckpoint, captureMoveCheckpoint, verifyMoveCheckpoint } from
  * missing the base, conflicts and a bundle past the limit each say so.
  */
 const root = await mkdtemp(join(tmpdir(), "mako-move-checkpoint-"))
-const git = new Git()
+const git = new class extends Git {
+  before?: (options: Parameters<Git["run"]>[0]) => Promise<void>
+  override async run(options: Parameters<Git["run"]>[0]) {
+    await this.before?.(options)
+    return super.run(options)
+  }
+}()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 
 /** Every file Git doesn't ignore, with its mode and bytes, and the index and HEAD, as one comparable value. */
@@ -159,6 +165,141 @@ try {
     // And put back as it was, from the copy kept first.
     await applyMoveCheckpoint(git, mac, kept.file, kept.checkpoint, { replace: true })
     assert.deepEqual(await reading(mac), macReading, "the Mac's own checkout, exactly as kept")
+  }
+
+  // An ignored file is invisible to both departure checks. Even a HEAD or index path
+  // absent from the final worktree must not take ownership of it.
+  for (const change of ["rules", "tracked", "head", "index", "work", "directory", "parent", "link", "cold", "late", "control"]) {
+    const dest = await mkdtemp(join(root, "local-"))
+    sh(dest, "init", "--quiet")
+    await writeFile(join(dest, ".gitignore"), "local.txt\nbuild/\n")
+    await writeFile(join(dest, "main.txt"), "base")
+    sh(dest, "add", ".")
+    sh(dest, "commit", "-qm", "base")
+    const source = await mkdtemp(join(root, "source-"))
+    sh(root, "clone", "--quiet", dest, source)
+    const before = await captureMoveCheckpoint(git, dest, await mkdtemp(join(root, "before-")))
+    const local = join(dest, "local.txt")
+    const nested = join(dest, "build", "nested", "file.txt")
+    if (change === "link") await symlink("main.txt", local)
+    else if (change !== "cold" && change !== "late") await writeFile(local, "independent-local")
+    if (change === "directory") {
+      await mkdir(join(dest, "build", "nested"), { recursive: true })
+      await writeFile(nested, "independent-local")
+    }
+    await writeFile(join(source, "main.txt"), "incoming")
+    if (change === "rules") sh(source, "rm", "-q", ".gitignore")
+    if (["tracked", "head", "index", "cold", "late"].includes(change)) {
+      await writeFile(join(source, "local.txt"), "incoming")
+      if (change === "tracked" || change === "head") sh(source, "add", "-f", "local.txt")
+    }
+    if (change === "directory") await writeFile(join(source, "build"), "incoming")
+    if (change === "parent" || change === "link") {
+      await mkdir(join(source, "local.txt"))
+      await writeFile(join(source, "local.txt", "child"), "incoming")
+      sh(source, "add", "-f", "local.txt/child")
+    }
+    sh(source, "commit", "-qam", "incoming")
+    if (change === "head") sh(source, "rm", "-q", "local.txt")
+    if (change === "index") {
+      sh(source, "add", "-f", "local.txt")
+      await rm(join(source, "local.txt"))
+    }
+    const ignored = ["cold", "late", "work"].includes(change) ? ["local.txt"] : []
+    if (change === "work") await writeFile(join(source, "local.txt"), "incoming")
+    const incoming = await captureMoveCheckpoint(git, source, again, undefined, undefined, undefined, ignored)
+    const verify = () => captureMoveCheckpoint(git, dest, out, undefined, undefined, { ...before, verifyOnly: true })
+    const original = await reading(dest)
+    const replace = async () => {
+      await verify()
+      const apply = await prepareMoveCheckpoint(git, dest, incoming.file, incoming.checkpoint, { replace: change !== "cold" })
+      if (change === "late") await writeFile(local, "independent-local")
+      await verify()
+      await apply()
+    }
+    if (change === "cold" || change === "control") {
+      await replace()
+      assert.equal(await readFile(join(dest, "main.txt"), "utf8"), "incoming")
+      assert.equal(await readFile(local, "utf8"), change === "cold" ? "incoming" : "independent-local")
+    } else {
+      await assert.rejects(replace(), { kind: "mismatch", message: /local files/ }, change)
+      assert.deepEqual(await reading(dest), original, change)
+      if (change === "link") assert.equal(await readlink(local), "main.txt")
+      else assert.equal(await readFile(local, "utf8"), "independent-local", change)
+      if (change === "directory") assert.equal(await readFile(nested, "utf8"), "independent-local")
+    }
+  }
+
+  // Only the staging area changes. A successful git add must survive. A writer
+  // after the last comparison must see Git's own lock until the new index is live.
+  for (const race of ["before-lock", "publication"]) {
+    const dest = await mkdtemp(join(root, "stage-"))
+    sh(root, "clone", "--quiet", remote, dest)
+    const before = await captureMoveCheckpoint(git, dest, again)
+    const apply = await prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true, before })
+    const path = join(dest, ".gitignore")
+    const original = await readFile(path)
+    let attempted = false
+    git.before = async ({ cwd, args, env }) => {
+      if (cwd !== dest) return
+      const preparing = args.includes("read-tree") && args.includes("--reset")
+      if (preparing) assert.ok(env?.GIT_INDEX_FILE, "no unconditional real-index reset")
+      const publishing = args.includes("symbolic-ref") && args.includes("refs/heads/mako/thread")
+      if (attempted || !(race === "before-lock" ? preparing : publishing)) return
+      attempted = true
+      await writeFile(path, "staged only")
+      const result = spawnSync("git", ["add", ".gitignore"], { cwd: dest, encoding: "utf8" })
+      await writeFile(path, original)
+      if (race === "before-lock") assert.equal(result.status, 0)
+      else {
+        assert.notEqual(result.status, 0)
+        assert.match(result.stderr, /index\.lock/)
+      }
+    }
+    if (race === "before-lock") {
+      await assert.rejects(apply(), { kind: "mismatch", message: /staging area/ })
+      assert.equal(sh(dest, "show", ":.gitignore"), "staged only")
+      assert.equal(sh(dest, "rev-parse", "HEAD"), before.checkpoint.head)
+      assert.equal(await readFile(join(dest, "a.txt"), "utf8"), "one\ntwo\nthree\n")
+    } else {
+      await apply()
+      assert.deepEqual(await reading(dest), macReading)
+    }
+    git.before = undefined
+    assert.ok(attempted)
+    sh(dest, "add", ".gitignore")
+    assert.equal(sh(dest, "show", ":.gitignore"), original.toString().trim(), "lock released")
+  }
+
+  // A writer can beat the last inspection. Git must still refuse instead of
+  // forcing the incoming checkout over a new file.
+  {
+    const dest = await mkdtemp(join(root, "racing-"))
+    sh(root, "clone", "--quiet", remote, dest)
+    const path = join(dest, "b.txt")
+    await writeFile(join(dest, ".git", "info", "exclude"), "b.txt\n")
+    const apply = await prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true })
+    git.before = async ({ args }) => { if (args.includes("checkout")) await writeFile(path, "independent") }
+    await assert.rejects(apply())
+    git.before = undefined
+    assert.equal(await readFile(path, "utf8"), "independent")
+    assert.equal(sh(dest, "rev-parse", "--abbrev-ref", "HEAD"), "main")
+    assert.equal(await readFile(join(dest, "a.txt"), "utf8"), "one\ntwo\nthree\n")
+  }
+
+  // A device rule changes after preparation. A file that just became visible
+  // must not join the set of old files that the replacement can remove.
+  {
+    const dest = await mkdtemp(join(root, "rule-"))
+    sh(root, "clone", "--quiet", remote, dest)
+    const rule = join(dest, ".git", "info", "exclude")
+    await writeFile(rule, "local.txt\n")
+    await writeFile(join(dest, "local.txt"), "independent")
+    const apply = await prepareMoveCheckpoint(git, dest, file, checkpoint, { replace: true })
+    await writeFile(rule, "")
+    await assert.rejects(apply(), { kind: "mismatch", message: /checkout changed/ })
+    assert.equal(await readFile(join(dest, "local.txt"), "utf8"), "independent")
+    assert.equal(sh(dest, "rev-parse", "--abbrev-ref", "HEAD"), "main")
   }
 
   // A detached HEAD arrives detached.

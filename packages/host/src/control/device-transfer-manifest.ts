@@ -1,3 +1,4 @@
+import { checkName, nameKey } from "../base/portable-names.js"
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import { z } from "zod"
@@ -26,16 +27,7 @@ export const EntrySchema = z.lazy(() => z.discriminatedUnion("kind", [
 export type Entry = z.infer<typeof EntrySchema>
 export const EntriesSchema = z.lazy(() => z.array(EntrySchema).max(MANIFEST_PAGE))
 
-/** Refuse aliases before a tree leaves a case-sensitive disk. Windows reserves device names even with extensions. */
-export const nameKey = (name: string) => name.normalize("NFC").toUpperCase().normalize("NFC")
-
-export function checkName(name: string): void {
-  const stem = name.split(".", 1)[0]!.trimEnd()
-  if (!name || /[. ]$|[<>:"/\\|?*]|[\uD800-\uDFFF]/u.test(name) || [...name].some((ch) => ch.charCodeAt(0) < 32)
-    || Buffer.byteLength(name) > 255 || /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])$/i.test(stem)) {
-    throw new Error(`Rename "${name}" to a portable file name before transferring it.`)
-  }
-}
+export { checkName, nameKey }
 
 export function parentOf(path: string): string {
   const parent = posix.dirname(path)
