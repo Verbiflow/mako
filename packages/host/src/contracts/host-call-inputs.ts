@@ -399,18 +399,6 @@ const sharedInput9 = () =>
     z.object({ kind: z.literal("trust"), entryId: z.string() }),
   ])
 const sharedInput10 = () =>
-  z.object({
-    source: z.object({
-      account: z.string(),
-      device: z.string(),
-      generation: z.number(),
-      session: z.string(),
-      thread: z.string(),
-      conversation: z.string(),
-    }),
-    folder: z.string(),
-  })
-const sharedInput11 = () =>
   z.union([
     z.object({
       kind: z.literal("agent"),
@@ -3578,16 +3566,6 @@ const inputs = {
           })
           .optional(),
         device: z.string().optional(),
-        listedProject: z
-          .object({
-            account: z.string(),
-            device: z.string(),
-            generation: z.number(),
-            session: z.string(),
-            thread: z.string(),
-            conversation: z.string(),
-          })
-          .optional(),
         parent: z
           .object({
             op: z.string(),
@@ -4724,19 +4702,6 @@ const inputs = {
   "mako:project-clone-cancel": () => z.tuple([z.string()]),
   "mako:project-create": () =>
     z.tuple([z.object({ path: z.string(), git: z.boolean() })]),
-  "mako:project-here": () =>
-    z.tuple([
-      sharedInput10(),
-      z
-        .object({
-          device: z.string(),
-          repositories: z.array(
-            z.object({ path: z.string(), remote: z.string() })
-          ),
-          github: z.boolean(),
-        })
-        .optional(),
-    ]),
   "mako:project-image": () => z.tuple([z.string()]),
   "mako:project-settings": () => z.tuple([z.string()]),
   "mako:project-settings-save": () =>
@@ -4744,7 +4709,6 @@ const inputs = {
       z.string(),
       z.object({ baseBranch: z.union([z.null(), z.string()]) }),
     ]),
-  "mako:project-source": () => z.tuple([sharedInput10()]),
   "mako:project-variables": () => z.tuple([z.string()]),
   "mako:project-variables-here": () => z.tuple([z.string(), z.boolean()]),
   "mako:project-variables-remove": () =>
@@ -5000,7 +4964,7 @@ const inputs = {
     ]),
   "mako:simulators-act": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5061,10 +5025,10 @@ const inputs = {
         ]),
       }),
     ]),
-  "mako:simulators-list": () => z.tuple([sharedInput11()]),
+  "mako:simulators-list": () => z.tuple([sharedInput10()]),
   "mako:simulators-open": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5073,7 +5037,7 @@ const inputs = {
     ]),
   "mako:simulators-read": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5087,7 +5051,7 @@ const inputs = {
     ]),
   "mako:simulators-record": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5096,12 +5060,12 @@ const inputs = {
     ]),
   "mako:simulators-release": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput10(),
       z.object({ simulator: z.string(), host: z.string() }),
     ]),
   "mako:simulators-shot": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5110,7 +5074,7 @@ const inputs = {
     ]),
   "mako:simulators-watch": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput10(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -6213,11 +6177,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-clone", "workspaces"],
   ["mako:project-clone-cancel", "workspaces"],
   ["mako:project-create", "workspaces"],
-  ["mako:project-here", "conversations"],
   ["mako:project-image", "git"],
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
-  ["mako:project-source", "conversations"],
   ["mako:project-variables", "workspaces"],
   ["mako:project-variables-here", "workspaces"],
   ["mako:project-variables-remove", "workspaces"],

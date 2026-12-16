@@ -95,8 +95,6 @@ export interface LiveStartOptions {
    * Git remote, cloned there when it has none (`mako:place-checkout`), and followed here as that device's.
    */
   device?: string
-  /** This device already has the project. Recheck the listed Session before sending there. */
-  listedProject?: ListedProjectSource
   /**
    * This new Thread is a child (`contracts/agents.ts`): its edge is written
    * with its Session, before its harness starts, so it's never a row of its
@@ -687,21 +685,11 @@ export interface LiveSummary {
  * before, how many things its ended turn left running, which it waits on, and that another app has it open (link
  * version 14 on).
  */
-export interface ListedProjectSource {
-  account: string
-  device: string
-  generation: number
-  session: string
-  thread: string
-  conversation: string
-}
-
-export type ListedRail = Pick<ReportedSession, "project" | "worktree" | "lineage" | "background" | "openElsewhere" | "forkOf"> & { source?: ListedProjectSource }
+export type ListedRail = Pick<ReportedSession, "project" | "worktree" | "lineage" | "background" | "openElsewhere" | "forkOf">
 
 // Live batches carry the Session's cwd. Only the owner's listing says which project and branch that checkout belongs to.
 export function sameListedFolder(left: ListedRail | undefined, right: ListedRail | undefined): boolean {
-  return left?.project?.folder === right?.project?.folder && left?.worktree?.branch === right?.worktree?.branch &&
-    left?.source?.device === right?.source?.device && left?.source?.generation === right?.source?.generation && left?.source?.account === right?.source?.account
+  return left?.project?.folder === right?.project?.folder && left?.worktree?.branch === right?.worktree?.branch
 }
 
 /**

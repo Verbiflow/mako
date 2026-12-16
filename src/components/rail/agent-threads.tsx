@@ -1392,7 +1392,7 @@ const FolderSection = memo(function FolderSection({
     if (press.toggle) toggleFolder(folder)
   }
   const cwd = folder.cwd
-  const onNew = cwd === null ? undefined : () => void actions.newConversationIn(cwd, folder.remote ? "remote" : "rail")
+  const onNew = cwd === null ? undefined : () => void actions.newConversationIn(cwd)
   const onPin = cwd === null ? undefined : () => togglePinnedProject(cwd)
   const head = useCheckoutHead(folder.remote ? undefined : folder.cwd ?? undefined)
   const contentId = `folder-${folder.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`

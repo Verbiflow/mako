@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { AdmissionRefusedError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
@@ -332,49 +331,6 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   assert.equal(deliveryState("start-request"), undefined, "the receipt retired the saved command")
   await restorePendingStart(command)
   assert.equal(reads.length, 0, "a retired command no longer starts recovery")
-}
-// A listed project's first message is either an editable draft there or a pending receipt, never both.
-{
-  const { beginStart, launch } = await import("../src/state/acp-start")
-  const { draftText, projectDraftKey, rememberDraft } = await import("../src/state/drafts")
-  const { listedDraftKey } = await import("../src/state/synced-project")
-  const { pendingMessages } = await import("../src/state/message-outbox")
-  const source = { account: "account", device: "source", generation: 1, session: "s", conversation: "c", thread: "t" }
-  const cwd = "/fixture"
-  const draft = listedDraftKey(source, cwd)
-  const text = "Keep the edited first message"
-  let starts = 0
-  const send = async (failure: Error) => {
-    Object.assign(legacy, { liveStart: async () => { starts++; throw failure } })
-    const starting = beginStart({ cwd, harness: "fixture", blocks: [{ type: "user", text }], hiddenUserPrompt: null })
-    answer = id => snapshot(id, "g1.project.a", 1)
-    return launch(starting, { device: source.device, listedProject: source, tuning: {} }, text)
-  }
-  rememberDraft(projectDraftKey(cwd), "Local work")
-  rememberDraft(draft, text)
-  for (const failure of [new AdmissionRefusedError("Unsupported start on older device"), new OwnerUnavailableError(false)]) {
-    assert.equal(await send(failure), false)
-    assert.equal(draftText(draft), text)
-    assert.equal(draftText(listedDraftKey({ ...source, account: "other" }, cwd)), "")
-    assert.equal(draftText(listedDraftKey({ ...source, device: "other" }, cwd)), "")
-    assert.equal(draftText(projectDraftKey(cwd)), "Local work")
-    assert.equal(pendingMessages().length, 0, "no automatic retry after a refusal")
-  }
-  assert.equal(await send(new OwnerUnavailableError(true)), true)
-  assert.equal(draftText(draft), "")
-  const command = pendingMessages()[0]
-  assert.ok(command?.kind === "start")
-  const request = command.args[2].initialRequest
-  assert.equal(request?.text, text)
-  assert.ok(request)
-  removeAcpConversation(command.args[2].conversationId)
-  await restorePendingStart(command)
-  assert.equal(starts, 3, "an absent receipt does not resend after restart")
-  answer = id => ({ ...snapshot(id, "g1.project.a", 2), requests: [{ ...request, createdAt: 1, status: "completed" }] })
-  await restorePendingStart(command)
-  assert.equal(starts, 3)
-  assert.equal(pendingMessages().length, 0)
-  answer = undefined
 }
 assert.deepEqual(door.strays, [], "nothing went around the door")
 assert.deepEqual(bypassed(), [], "and nothing read around the window's one read")
