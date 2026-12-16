@@ -10,10 +10,11 @@ import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import { LISTED_FINS, type ListedSession } from "@mako/protocol/thread-listing"
 import { finsAsChildren, listedFins } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
+import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveHistoryReadSchema } from "@mako/host/contracts/live-history"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import type { FinWindow } from "@mako/host/conversations/peer-fin-index"
@@ -51,8 +52,11 @@ async function desk(t: TestContext, independent = false) {
   const operations: { op: string; passive: boolean }[] = []
   const updates: Parameters<FinWindow["update"]>[0][] = []
   const removed: string[] = []
-  const state = { missing: false, beforeRead: async () => {}, beforeLookup: async () => {} }
+  const state = { missing: false, afterLookup: async () => {}, beforeRead: async () => {}, beforeLookup: async () => {} }
   const events: RuntimeEvent[] = []
+  const listeners = new Set<(event: HostEvent) => void>()
+  const notify = (event: HostEvent) => { for (const listener of [...listeners]) listener(event) }
+  const lookups: string[] = []
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
     requests: [], permissions: [], base: null, blocks: [{ type: "text", text: "Live history", id: "answer" }],
@@ -102,7 +106,10 @@ async function desk(t: TestContext, independent = false) {
   const copies: string[] = []
   const launch = async () => {
     const router = new CloudConversations({
-      account: () => account, file: join(root, "conversations.json"), emit: (event) => events.push(event), repositoryOf: unexpected,
+      account: () => account, file: join(root, "conversations.json"), emit: (event) => {
+        events.push(event)
+        if (event.type === "live-listed") notify(decodeRuntimeEvent<HostEvent>(event.payload))
+      }, repositoryOf: unexpected,
       peerWindow: { update: (key) => updates.push(key), remove: (key) => removed.push(key.thread) },
       copies: { page: async (device, harness, nativeId) => {
         assert.deepEqual([device, harness], [mac, "claude"])
@@ -121,16 +128,18 @@ async function desk(t: TestContext, independent = false) {
   t.after(async () => { await router.dispose(); await rm(root, { recursive: true, force: true }) })
   const bridge = createMakoBridge({
     async invoke<Result>(channel: string, ...args: unknown[]) {
+      if (channel === "mako:remote-fin") lookups.push(String(args[1]))
       const result = await router.route(channel, args)
+      if (channel === "mako:remote-fin") await state.afterLookup()
       assert.ok(result.handled, channel)
       // SAFETY: the renderer and router pair every call in the desktop through this same bridge.
       return decodeRuntimeValue(result.value) as Result
     },
-    onEvent: () => () => {}, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
+    onEvent: (listen) => { listeners.add(listen); return () => { listeners.delete(listen) } }, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
   })
   const key = { account: "account", device: mac, generation: 1, thread: row.thread, session: row.session, conversation: parent, harness: row.harness }
   const locations = agents.flatMap(({ child }) => finLocation(row, agents, child.thread) ?? [])
-  return { rows, key, locations, operations, updates, removed, state, row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
+  return { listeners, notify, lookups, rows, key, locations, operations, updates, removed, state, row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
     change(event: AccountListHeard["event"]) { hear({ seq: ++seq, event }) },
     restart: async () => { await router.dispose(); router = await launch() },
     off: () => owner.close(),
@@ -272,17 +281,25 @@ test("an in-flight offline read cannot survive a new generation", async (t) => {
   assert.equal(d.router.has(d.first.conversation), false)
 })
 
-test("switching among retained Fins in a mixed roster reuses verified copies without owner calls", async (t) => {
-  const d = await desk(t)
+async function renderer(t: TestContext, d: Awaited<ReturnType<typeof desk>>) {
   const { acpStore } = await import("../src/state/acp-state")
   const { openFinInApex, apexViewStore, threadChildren } = await import("../src/state/apex-fins")
   const { listLive } = await import("../src/state/live-recovery")
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
   Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
   t.after(() => {
     Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
     acpStore.set({ activeKey: null, conversations: {} })
     apexViewStore.set({ open: null })
   })
+  const open = () => openFinInApex(d.row.thread, "Parent", threadChildren(acpStore.get(), d.row.thread)[0]!)
+  return { acpStore, openFinInApex, listLive, threadChildren, open }
+}
+
+test("switching among retained Fins in a mixed roster reuses verified copies without owner calls", async (t) => {
+  const d = await desk(t)
+  const { acpStore, openFinInApex, threadChildren, listLive } = await renderer(t, d)
   d.router.finRoster(d.key, d.locations, { revision: 1 })
   d.off()
   d.change({ type: "device-quiet", deviceId: d.mac, since: d.row.activityAt })
@@ -356,4 +373,50 @@ test("equal parent revisions follow read order through overflow changes and with
   record()
   assert.equal(d.updates.length, count + 1 + lost)
   assert.equal(d.removed.length, count + lost)
+})
+
+test("only the owner returning can retry a pending selection, and leaving cancels it", async (t) => {
+  const d = await desk(t)
+  const { acpStore, listLive, open } = await renderer(t, d)
+  listLive(d.router.summaries())
+  d.off()
+  open()
+  await t.waitFor(() => assert.equal(d.listeners.size, 1))
+  for (let i = 0; i < 40; i++) d.notify({ type: "live-listed", summaries: d.router.summaries() })
+  assert.equal(d.lookups.length, 1)
+  acpStore.set({ activeKey: d.parent })
+  assert.equal(d.listeners.size, 0)
+  open()
+  await t.waitFor(() => assert.equal(d.listeners.size, 1))
+  await d.back()
+  await t.waitFor(() => assert.equal(acpStore.get().conversations[d.first.conversation]?.hydrated, true))
+  assert.equal(d.listeners.size, 0)
+  assert.equal(d.lookups.length, 3)
+  assert.equal(acpStore.get().activeKey, d.first.conversation)
+  assert.deepEqual(d.calls, ["mako:live-state", "mako:live-fin", "mako:live-read"])
+  assert.ok(d.operations.every(({ passive }) => passive))
+})
+
+test("a reconnect during a selection replaces the retained copy", async (t) => {
+  const d = await desk(t)
+  const { acpStore, listLive, open } = await renderer(t, d)
+  d.router.finRoster(d.key, d.locations, { revision: 1 })
+  d.off()
+  d.change({ type: "device-quiet", deviceId: d.mac, since: d.row.activityAt })
+  listLive(d.router.summaries())
+  open()
+  await t.waitFor(() => assert.ok(acpStore.get().conversations[d.first.conversation]?.copy))
+  acpStore.set({ activeKey: null })
+  const requested = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.afterLookup = () => { requested.resolve(); return release.promise }
+  open()
+  await requested.promise
+  await d.back()
+  await t.waitFor(() => assert.ok(d.router.summaries().some((summary) => summary.session.id === d.parent && summary.quietSince === undefined)))
+  listLive(d.router.summaries().filter((summary) => summary.session.id === d.parent))
+  release.resolve()
+  await t.waitFor(() => assert.equal(acpStore.get().conversations[d.first.conversation]?.blocks[0]?.id, "answer"))
+  assert.equal(d.copies.length, 1)
+  assert.equal(acpStore.get().conversations[d.first.conversation]?.copy, undefined)
 })

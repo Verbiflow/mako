@@ -719,8 +719,11 @@ export class CloudConversations {
       }
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
-    // A foreground snapshot can itself prove the new route while the small passive check is still out.
-    if (peer?.off && peer.off.until > Date.now() &&
+    // A failed Fin lookup can be the only reason an unopened parent is waiting. Its first foreground
+    // read can establish a connection just as a direct route can while the passive check is still out.
+    const firstParent = peer?.off?.readers.has(entry) && !entry.finOf && !entry.capture &&
+      !this.#following.has(entry.threadId) && entry.summary?.quietSince === undefined && snapshotRead(channel, args)
+    if (peer?.off && peer.off.until > Date.now() && !firstParent &&
         !(peer.direct && peer.direct !== "removed" && peer.off.checking && !entry.capture && snapshotRead(channel, args)))
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     let heard = peer?.heard
@@ -851,7 +854,7 @@ export class CloudConversations {
       const key = latest && !this.#independent.has(thread) ? this.#finIndex.get(account, latest, thread) : undefined
       if (!key?.parent) {
         // The parent is the only known conversation. The existing device recovery check can relist it.
-        if (!peer.off && this.#following.has(parent.threadId)) this.#deviceOff(parent, peer, path)
+        if (!peer.off) this.#deviceOff(parent, peer, path)
         peer.off?.readers.add(parent)
         throw new Error(`${source.elsewhere ?? "Its computer"} is off. ${FIN_SESSION_UNAVAILABLE}`)
       }
@@ -863,7 +866,7 @@ export class CloudConversations {
       })
       if (!entry) return null
       if (!peer.off || peer.off.until <= Date.now()) this.#deviceOff(entry, peer, path)
-      return entry.summary ?? null
+      return entry.summary ? { ...entry.summary, quietSince: parent.summary?.quietSince } : null
     }
     try {
       if (runtime && peer && (peer.off && peer.off.until > Date.now() || this.#list.quietSince(runtime.slice(2)))) {
@@ -1040,7 +1043,7 @@ export class CloudConversations {
       summaries.push(entry.summary)
     }
     hostLog("cloud-conversations", "another device is back; its conversations are read there again", { runtime, open: summaries.length })
-    if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries }))
+    if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries, ownerBack: true }))
   }
 
   /** A reconnect can leave the list unchanged. Check once on the new link after reconciling its owners. */
@@ -2906,18 +2909,18 @@ export class CloudConversations {
       const heard = this.#heardRows.get(id)
       if (!archived) this.#heardRows.set(id, row)
       const fact = heard && !archived && quietSince === undefined ? attentionFact(heard, row) : undefined
+      // The parent may never have been opened. A Fin alone can be waiting for the device to return.
+      if (runtime && runtime === known?.runtime && known.summary?.quietSince !== undefined && summary.quietSince === undefined) {
+        const peer = this.#peer(runtime)
+        peer.off?.readers.delete(known)
+        this.#deviceBack(runtime, peer)
+      }
       if (known && this.#following.has(known.threadId)) {
         // A window follows it: its batches say the rest, but nothing comes from a device gone quiet, nor says it's back.
         const held = known.summary
         if (!held || held.threadId !== row.thread || held.sessionId !== row.session || known.harness !== row.harness ||
             heard?.generation !== row.generation || heard?.nativeId !== row.nativeId ||
             held.accountListed !== summary.accountListed || held.quietSince !== summary.quietSince || JSON.stringify(held.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
-          // The window reads again on this listing. Don't send it straight back to the copy it just left.
-          if (runtime && runtime === known.runtime && held?.quietSince !== undefined && summary.quietSince === undefined) {
-            const peer = this.#peer(runtime)
-            peer.off?.readers.delete(known)
-            this.#deviceBack(runtime, peer)
-          }
           known.harness = row.harness
           known.nativeId = row.nativeId
           known.summary = summary

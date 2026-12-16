@@ -187,7 +187,8 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
       if (!held) listLive([summary])
       apexViewStore.set({ open: { apex, apexTitle, child: thread, shown: false } })
       // The host just rechecked the exact Session. A retained copy stays on screen until its owner returns.
-      const retained = owner.quietSince !== undefined && held?.hydrated && held.copy
+      const quiet = acpStore.get().conversations[parent]?.quietSince
+      const retained = quiet !== undefined && summary.quietSince === quiet && held?.hydrated && held.copy
       acp.open(summary.session.id, !retained)
     })
     const failed = (error: Error) => {
@@ -201,8 +202,13 @@ export function openFinInApex(apex: string, apexTitle: string, child: NativeAgen
       })
       if (!offline) return
       // Only the last selection may follow its parent's return. A refusal or uncertain answer never retries.
+      let quiet = acpStore.get().conversations[parent]?.quietSince !== undefined
       const stop = getMako().onEvent((event) => {
-        if (event.type !== "live-listed" || !event.summaries.some((item) => item.session.id === parent && item.quietSince === undefined)) return
+        if (event.type !== "live-listed") return
+        const restored = event.summaries.find((item) => item.session.id === parent)
+        if (!restored) return
+        if (restored.quietSince !== undefined) { quiet = true; return }
+        if (!quiet && !event.ownerBack) return
         cancelPending?.()
         if (current()) void resolve().catch(failed)
       })
