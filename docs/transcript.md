@@ -2,6 +2,23 @@
 
 This page holds the session tree, exchanges, and never losing a paragraph. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
+## Edited prompts
+
+The owner answers a prompt version request from the fork index. Each fork made just before a prompt connects that
+prompt to the fork's first request. The host decodes each point once per lookup and follows those connections only
+for prompts with edits or for the first request of an edit. Later follow-ups keep their own identities. Versions
+stay in creation order even when an earlier fork's journal is unloaded.
+
+Mounted prompts share one read and one listener for fork changes per transcript owner. Opening a Fin or
+streaming text doesn't trigger another read. A new fork can change several prompts' version chains. If it
+arrives during a read, the window discards the outdated answer and asks once more for the latest index.
+
+The window keeps answers under the same bounded owner identities as transcript files. A saved copy or
+quiet owner gets no read. Reconnecting or changing the remote account gives mounted prompts a fresh owner
+and a fresh read. A failed read starts no timer. New demand can retry after five seconds, and reopening
+after thirty seconds checks for edits that haven't appeared in this window's list. Text never waits for it.
+`npx tsx --tsconfig tsconfig.app.json scripts/test-prompt-versions.ts` exercises these cases.
+
 ## The built-in runtime's session tree is not a tree
 
 It is a parent-linked chain: every entry is a child of the previous one, so
@@ -68,6 +85,27 @@ The desk, the web client, the phone and a shared page all draw the entries
 the host builds there, so none of them parses a harness's raw records.
 `scripts/test-internal-envelopes.ts` covers it.
 
+For a live answer, the conversation owner resolves file names in batches through
+`mako:resolve-file-references`. The conversation ID is inside the first argument.
+The owner uses its journal, including the answer time for a finished turn, and
+opens files through the existing `mako:read-live-file` access checks. A match
+says where a file is. It grants no access to its contents. A missing conversation
+cannot resolve an absolute path against the viewer's disk. Saved records stay local.
+
+The text and web links draw before those checks return. An explicit path can
+open through its conversation while the check is pending or unsupported.
+A bare name waits for a match. A remote pick among ties stays in the window.
+File matches, previews and media checks are scoped to the conversation and
+owner, so a move, account change or return from a saved copy asks again.
+Activity time alone leaves the open file and its matches intact. Earlier pages
+share a limit of four simultaneous file and media checks with the visible
+answers. Each call releases its own slot. When the visible Thread gets a
+turn ahead of an older page, the oldest waiting batch goes next. Each
+answer keeps its own lookup time.
+For remote media the window sends batches to `mako:live-turn-media` with the
+conversation ID. Only its owner checks them against its records. An older
+owner that cannot answer never sends the viewer to its own disk.
+
 An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
 turns inline code into one when the whole span reads as a path with a known
 extension, alongside the providers' own citation forms. Most of those names
@@ -101,8 +139,11 @@ confirms paths in one call per turn (`mako:resolve-turn-media`,
 `packages/host/src/media/`): a named file counts only when it changed
 while its command ran, each kept file is copied by content hash so the
 turn keeps its own bytes after an overwrite or a `/tmp` cleanup, and the
-answer is stored by call and path, so a reopened conversation reads no
-disk. The turn's record of changes (`LiveRequest.changes`) adds media no
+answer is stored by call and path. On reopen the host checks the copy
+against its recorded SHA-256. After cleanup the original can restore a
+missing copy only if the bytes still match. Another device can read only
+a verified copy named by that conversation's records. The turn's record
+of changes (`LiveRequest.changes`) adds media no
 call names, such as a PNG a script drew (`changedMedia` in
 `src/lib/media-shelf.ts`), but only files the Thread changed for sure
 (`own`): a file only timing names (`maybe`) may be what a pull or another
@@ -211,10 +252,13 @@ turn's end its host reads the turn from the records as the transcript does
 (`turnMedia`, confirmed by `TurnMedia`, never a harness's own shape): images
 a call returned, files a call showed, made or wrote, images the answer
 attached or embedded, files its Fin reports name, and the branch's diff when
-it has commits of its own. Each goes to the account once by its SHA-256,
-then the turn's manifest; past 64 MiB a file, or past 512 MiB and 200 files
-a Thread, is named as skipped with why, never dropped unsaid. Copies go up in
-the background, one turn at a time, every read a stream; on a cloud machine
+it has commits of its own. The host snapshots reported files and media
+with a digest before sending them. A report's SHA-256 identifies the only
+bytes that can fill that entry. A missing file, a link, or different bytes
+at that path are skipped. Uploads and retries use the same snapshot until
+the turn's manifest is recorded. The manifest lists files that exceed
+the file, run or account limits and gives the reason for each skip.
+Copies go up in the background, one turn at a time, every read a stream; on a cloud machine
 they're its work (`ARTIFACTS_WORK`), so it says it's idle, and pauses, only
 once they're kept. Only a Thread that keeps them is read at all: an API
 run's by default, any Thread its person turns it on for

@@ -154,6 +154,18 @@ try {
   assert.equal(repeated.deduped, true)
   assert.deepEqual(await command("start", "claude", "--brief-file", briefFile, "--name", "sidebar", "--key", "same-key"), repeated, "and so does mako agents start, word for word")
 
+  const status = z.object({ fins: z.record(z.string(), z.number()), list: z.array(z.looseObject({ name: z.string() })) })
+  const hostStatus = status.parse(await command("status"))
+  assert.ok(hostStatus.list[0]?.on, "the raw CLI still has model details")
+  for (const client of Object.values(doors)) {
+    const compact = status.parse(await call(client, "agents_status", { detail: false }))
+    const full = status.parse(await call(client, "agents_status", { detail: true }))
+    assert.deepEqual(compact.fins, hostStatus.fins)
+    assert.equal(compact.list[0]?.name, "sidebar")
+    assert.equal(compact.list[0]?.on, undefined)
+    assert.equal(full.list[0]?.on, hostStatus.list[0]?.on)
+  }
+
   const refusal = await call(thread, "agents_start", { brief, place: "cloud", clientKey: "cloud" })
   assert.equal(refusal.refused, "place-unavailable")
   assert.deepEqual(await call(stdio, "agents_start", { brief, place: "cloud", clientKey: "cloud" }), refusal, "a refusal reads the same through every door")
@@ -182,11 +194,18 @@ try {
   assert.match(ReadSchema.parse(reads[0]).text, /the sidebar is reviewed/)
   assert.deepEqual(reads[1], reads[0])
   assert.deepEqual(reads[2], reads[0])
-  const question = await world.agents.report(world.caller(first.conversation), { status: "done", summary: "The review needs a decision.", question: "Route the review?", clientKey: "retained-question" })
+  const sha256 = "ab".repeat(32)
+  const artifacts = [{ kind: "file" as const, ref: "/tmp/review.md", label: "Review notes", sha256 }]
+  const question = await world.agents.report(world.caller(first.conversation), { status: "done", artifacts, summary: "The review needs a decision.", question: "Route the review?", clientKey: "retained-question" })
   assert.ok(!("refused" in question), JSON.stringify(question))
   await world.agents.report(world.caller(first.conversation), { status: "progress", summary: "Additional review evidence.", clientKey: "quiet-progress" })
   const exact = await call(thread, "agents_read", { child: "sidebar", report: question.id })
   assert.match(ReadSchema.parse(exact).text, /The review needs a decision/)
+  assert.ok(ReadSchema.parse(exact).text.includes(`file: /tmp/review.md (Review notes) · reported SHA-256 ${sha256}`))
+  const short = await call(thread, "agents_read", { child: "sidebar", report: question.id, maxChars: 200 })
+  assert.ok(short.truncated && ReadSchema.parse(short).text.length <= 200)
+  assert.ok(ReadSchema.parse(short).text.includes(`#1 reported SHA-256 ${sha256}`))
+  assert.ok(!ReadSchema.parse(short).text.includes("/tmp/"), "no clipped reference beside a hash")
   assert.deepEqual(await call(stdio, "agents_read", { child: "sidebar", report: question.id }), exact, "stdio preserves exact report selection after narration")
   assert.deepEqual(await command("read", "sidebar", "--report", question.id), exact, "the CLI preserves the same selector")
   const decision = { to: "sidebar", ask: question.id, answer: "Park", clientKey: "answer-retained" }

@@ -1,13 +1,12 @@
-import type { JsonValue } from "@mako/host/contracts/json"
-import type { PreferenceValues } from "@mako/host/contracts/preferences"
+import type { PreferenceSnapshot } from "@mako/host/contracts/preferences"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { prefsStore, setPref, type Prefs } from "@/state/prefs"
+import { FOLLOWED, followedDefault, restoreLocalPaths, prefsStore, setPref } from "@/state/prefs"
 import { applyProjectOrder } from "@/state/project-order"
 import { applyProjectIcons } from "@/state/repo-avatars"
 import { applyModelOrder } from "@/state/model-order"
 import { applyUsagePrices } from "@/state/usage-prices"
 import { applyCloudSpend } from "@/state/cloud-spend"
-import { NO_APEX_PLACES } from "@mako/host/contracts/apex-places"
+import { applyHarnessOrder } from "@/state/harness-order"
 import { noteAgentAppearance, undoneAppearance } from "@/state/appearance"
 
 /** Undo of an agent's change of palette: what was in effect before it, as the person's own choice. */
@@ -23,123 +22,52 @@ export function undoAppearance(): void {
  * and the phone's too, and so are the order the rail's projects were dragged to and the Apexes' folders.
  */
 
-/** One preference this window keeps in its own prefs and the account keeps for every device. */
-type Followed = {
-  name: "theme" | "appearance" | "appearance.saved" | "keybindings" | "models.defaults" | "rail.apexes" | AgentSwitch
-  read: () => JsonValue
-  apply: (values: PreferenceValues) => void
-  /** Whether this window's value is the person's to offer the account: an empty one is Mako's defaults. */
-  chosen: () => boolean
-}
-
-/** The person's "Agents may …" switches, each off by default and the account's: a change an agent proposes applies at once while it's on. */
-type AgentSwitch = "agents.addTools" | "agents.addServers" | "agents.editRules" | "agents.editHooks"
-
-function agentSwitch(name: AgentSwitch, key: "agentsAddTools" | "agentsAddServers" | "agentsEditRules" | "agentsEditHooks"): Followed {
-  return {
-    name,
-    read: () => prefsStore.get()[key],
-    apply: (values) => values[name] !== undefined && setIfChanged(key, values[name]),
-    chosen: () => prefsStore.get()[key],
-  }
-}
-
-const FOLLOWED: Followed[] = [
-  {
-    name: "theme",
-    read: () => prefsStore.get().theme,
-    apply: (values) => values.theme !== undefined && setIfChanged("theme", values.theme),
-    chosen: () => true,
-  },
-  {
-    // The palette: an agent's change is said once with Undo (`noteAgentAppearance`), where this window is in sight.
-    name: "appearance",
-    read: () => prefsStore.get().appearance,
-    apply: (values) => {
-      const before = prefsStore.get().appearance
-      const after = values.appearance
-      if (after === undefined) return
-      setIfChanged("appearance", after)
-      noteAgentAppearance(before, after, () => undoAppearance())
-    },
-    chosen: () => prefsStore.get().appearance !== null,
-  },
-  {
-    name: "appearance.saved",
-    read: () => prefsStore.get().savedThemes,
-    apply: (values) => values["appearance.saved"] !== undefined && setIfChanged("savedThemes", values["appearance.saved"]),
-    chosen: () => prefsStore.get().savedThemes.length > 0,
-  },
-  {
-    name: "keybindings",
-    read: () => prefsStore.get().keybindings,
-    apply: (values) => values.keybindings !== undefined && setIfChanged("keybindings", values.keybindings),
-    chosen: () => Object.keys(prefsStore.get().keybindings).length > 0,
-  },
-  {
-    name: "models.defaults",
-    read: () => prefsStore.get().providerSettings,
-    apply: (values) => values["models.defaults"] !== undefined && setIfChanged("providerSettings", values["models.defaults"]),
-    chosen: () => Object.keys(prefsStore.get().providerSettings).length > 0,
-  },
-  {
-    // The rail's Apex folders, their order and the sort: kept here too, so a window reads them before the host answers.
-    name: "rail.apexes",
-    read: () => prefsStore.get().railApexes,
-    apply: (values) => values["rail.apexes"] !== undefined && setIfChanged("railApexes", values["rail.apexes"]),
-    chosen: () => JSON.stringify(prefsStore.get().railApexes) !== JSON.stringify(NO_APEX_PLACES),
-  },
-  agentSwitch("agents.addTools", "agentsAddTools"),
-  agentSwitch("agents.addServers", "agentsAddServers"),
-  agentSwitch("agents.editRules", "agentsEditRules"),
-  agentSwitch("agents.editHooks", "agentsEditHooks"),
-]
-
-/** What the host said last of each, as JSON: a change to prefs that only applies it isn't the person's, and isn't sent. */
-const applied = new Map<string, string>()
 let following = false
+let latest = 0
+let scope: string | undefined
+const last = new Map<string, string>()
 
-function setIfChanged<K extends keyof Prefs>(key: K, value: Prefs[K]): void {
-  if (JSON.stringify(prefsStore.get()[key]) !== JSON.stringify(value)) setPref(key, value)
-}
-
-export function applyPreferences(values: PreferenceValues): void {
-  applyProjectOrder(values["rail.projectOrder"])
+/** Every host answer is a full snapshot. Missing keys revert to defaults without sending them back as edits. */
+export function applyPreferences(values: PreferenceSnapshot): void {
+  latest++
+  scope = values.localScope
   applyProjectIcons(values["rail.projectIcons"])
+  applyHarnessOrder(values.harnessOrder)
   applyModelOrder(values["models.order"])
   applyUsagePrices(values["usage.prices"])
   applyCloudSpend(values["cloud.dailySpendCents"])
-  // One the account holds none of: this window keeps its own until the person chooses one somewhere.
-  for (const followed of FOLLOWED) {
-    if (values[followed.name] === undefined) continue
-    applied.set(followed.name, JSON.stringify(values[followed.name]))
-    followed.apply(values)
-  }
+  const before = prefsStore.get()
+  prefsStore.batch(() => {
+    restoreLocalPaths(scope)
+    const local = prefsStore.get().localProjectOrder
+    applyProjectOrder(local.length ? local : values["rail.projectSlots"] !== undefined ? undefined : values["rail.projectOrder"])
+    for (const [name, key] of FOLLOWED) {
+      const value = values[name] ?? followedDefault(key, scope === "local")
+      const next = JSON.stringify(value)
+      last.set(name, next)
+      if (next !== JSON.stringify(before[key])) setPref(key, value)
+    }
+  })
+  if (values.appearance) noteAgentAppearance(before.appearance, values.appearance, undoAppearance)
 }
 
-/**
- * Reads the host's preferences, after offering it this window's choices once (edited at an unknown time, so the
- * account keeps any the person made anywhere else over them), and from then on sends the person's changes.
- */
 export async function loadPreferences(): Promise<void> {
   if (!hasBridge()) return
   const mako = getMako()
-  // The theme is always offered, so its answer is every preference the account holds.
-  for (const followed of FOLLOWED) if (followed.chosen()) applyPreferences(await mako.offerPreference(followed.name, followed.read(), 0))
-  if (following) return
+  // A reconnect can start another read before the previous host has replied.
+  const at = ++latest
+  const values = await mako.preferences()
+  if (latest === at) applyPreferences(values)
+  if (following || !last.size) return
   following = true
-  const last = new Map(FOLLOWED.map((followed) => [followed.name, JSON.stringify(followed.read())]))
   prefsStore.subscribe(() => {
-    for (const followed of FOLLOWED) {
-      const next = JSON.stringify(followed.read())
-      if (next === last.get(followed.name)) continue
-      last.set(followed.name, next)
-      if (next === applied.get(followed.name)) continue
-      applied.set(followed.name, next)
-      void mako.setPreference(followed.name, followed.read()).then(applyPreferences, () => {
-        // A fixture desk refuses the write, and a host that went away is asked again by the bridge once it's back: the
-        // window shows the choice either way, and the host's next word on the preferences replaces it.
-      })
+    for (const [name, key] of FOLLOWED) {
+      const value = prefsStore.get()[key]
+      const next = JSON.stringify(value)
+      if (next === last.get(name)) continue
+      last.set(name, next)
+      // The host announces changes synchronously. A delayed reply can belong to an earlier enrollment.
+      void getMako().setPreference(name, value, scope).catch(() => {})
     }
   })
 }

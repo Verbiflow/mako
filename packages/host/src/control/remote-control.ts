@@ -1,3 +1,6 @@
+import { ScanOptions as ScratchScan } from "./device-transfer-scratch.js"
+import { ScratchCopy, ScratchList, ScratchPage } from "@mako/control/control"
+import { copyScratch, ScratchEndpoint, type Estimate, type ScratchProgress } from "./device-transfer-copy.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { setTimeout as delay } from "node:timers/promises"
 import { untilStopped } from "../base/host-stopping.js"
@@ -76,7 +79,8 @@ const LOOKS = new Set(["status", "help", "capabilities", "targets", "observe", "
  * commit, a connection's bytes. Each acts only on what its own Thread's call opened (its job, its plan, its tunnel),
  * which that call's access let through, so none asks again.
  */
-const STEPS = new Set(["exec-read", "exec-write", "exec-stop", "xfer-page", "xfer-get", "xfer-entries", "xfer-put", "xfer-commit", "net-read", "net-write", "net-close"])
+const SCRATCH_STEPS = ["xfer-range", "xfer-verify", "xfer-estimate", "xfer-stage"]
+const STEPS = new Set(["exec-read", "exec-write", "exec-stop", "xfer-page", "xfer-get", "xfer-entries", "xfer-put", ...SCRATCH_STEPS, "xfer-commit", "net-read", "net-write", "net-close"])
 
 /** What a call of `action` does here: look, take a step of what its Thread started, or act anew. */
 export function remoteKind(action: string, command: JsonObject): "look" | "step" | "act" {
@@ -180,13 +184,13 @@ const XferPutSchema = z.lazy(() => z.object({ action: z.literal("xfer-put"), pie
 const XferCommitSchema = z.lazy(() => z.object({ action: z.literal("xfer-commit"), id: z.string().min(1).max(64) }).strict())
 
 /** The actions this device's host answers itself, never a control session: commands, transfers, connections. */
-const HOST_ACTIONS = new Set(["wake-peer", "approval", "files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "xfer-commit", "net-open", "net-read", "net-write", "net-close", "secret-cookies", "secret-credential"])
+const HOST_ACTIONS = new Set(["wake-peer", "approval", "files", "exec", "exec-read", "exec-write", "exec-stop", "xfer-manifest", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", ...SCRATCH_STEPS, "xfer-commit", "net-open", "net-read", "net-write", "net-close", "secret-cookies", "secret-credential"])
 
 /**
  * The actions whose every call is written down. The rest are the steps of one the audit already has (a command's
  * reads, a transfer's pieces, a connection's bytes), or only look at Mako itself (`status`, `help`).
  */
-const UNAUDITED = new Set(["status", "help", "exec-read", "exec-write", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", "net-read", "net-write"])
+const UNAUDITED = new Set(["status", "help", "exec-read", "exec-write", "xfer-page", "xfer-get", "xfer-plan", "xfer-entries", "xfer-put", ...SCRATCH_STEPS, "net-read", "net-write"])
 
 /** What of a command its audit line reads; anything else it holds is passed over. */
 const AskedSchema = z.lazy(() => z.object({
@@ -194,6 +198,7 @@ const AskedSchema = z.lazy(() => z.object({
   cmd: z.string().optional().catch(undefined),
   op: z.string().optional().catch(undefined),
   path: z.string().optional().catch(undefined),
+  dest: z.string().optional().catch(undefined),
   host: z.string().optional().catch(undefined),
   port: z.number().optional().catch(undefined),
   kind: z.string().optional().catch(undefined),
@@ -223,6 +228,7 @@ function asked(command: JsonObject): string | undefined {
     case "exec": return said.cmd && maskSecrets(said.cmd)
     case "files": return `${said.op ?? ""} ${said.path ?? ""}`.trim().slice(0, 300)
     case "xfer-manifest": return `read ${said.path ?? ""}`.slice(0, 300)
+    case "xfer-plan": return `write ${said.dest ?? ""}`.slice(0, 300)
     case "xfer-commit": return undefined
     case "net-open": return `${said.host ?? "127.0.0.1"}:${said.port ?? ""}`
     case "secret-cookies": return `copied cookies and local storage of ${said.site ?? "?"}`
@@ -237,6 +243,9 @@ function asked(command: JsonObject): string | undefined {
 }
 
 type Transfer = {
+  scratch?: ScratchEndpoint
+  account?: string
+  tier?: AccessTier
   binding: string
   direction: "read" | "write"
   sizes: Map<string, number>
@@ -320,11 +329,6 @@ export class RemoteControlHost {
     const binding = `remote:${via}:${caller.thread}`
     const kind = remoteKind(action, command)
     const step = kind === "step" && action.startsWith("xfer-")
-    const transfer = step ? this.#ownStep(binding, action, command) : undefined
-    if (step && !transfer) {
-      audit("refused", { why: "not its own" })
-      throw new Error(`That ${action.replace(/-.*/, "")} isn't one ${caller.label} started here.`)
-    }
     const auth = caller.hybrid ?? caller.auth
     const issuer = auth?.cert.issuer
     const cloudTool = deviceTool && from === "cloud"
@@ -369,6 +373,12 @@ export class RemoteControlHost {
         throw new Error(`${this.#device()} refused it (${trusted.refusal}): ${trusted.why}`)
       }
     }
+    const account = (step || opening) && this.#parts.trust?.operationIdentity ? await this.#transferAccount() : undefined
+    const transfer = step ? this.#ownStep(binding, action, command, account, caller.tier) : undefined
+    if (step && !transfer) {
+      audit("refused", { why: "not its own" })
+      throw new Error(`That ${action.replace(/-.*/, "")} isn't one ${caller.label} started here.`)
+    }
     const grant = trusted?.run && trusted.trust !== "would-refuse" ? trusted.grant : undefined
     let shared: Awaited<ReturnType<DeviceMcpShares["resolve"]>>
     if (deviceTool) {
@@ -407,6 +417,7 @@ export class RemoteControlHost {
     // A fresh signature on a step cannot revive a plan opened under a revoked grant.
     const check = async (effect = false) => {
       if (shared) await shared.check(effect)
+      if (account && account !== await this.#transferAccount()) throw new Error("The device account changed.")
       if ((await this.#parts.access?.setting())?.elsewhere === false) throw new Error("This device stopped taking calls from elsewhere.")
       for (const held of [transfer?.grant, grant]) {
         if (held && this.#parts.trust?.operationAllowed?.(held) === false) throw new Error("The device grant expired or was revoked.")
@@ -419,12 +430,14 @@ export class RemoteControlHost {
       const runs = shared ? { ...command, connection: shared.identity } : withoutReason(command)
       const execute = () => {
         if (shared) return shared.run(check)
-        return HOST_ACTIONS.has(action) ? this.#hostAction(binding, action, runs, signal, check, grant) : this.#session(binding, runs, signal)
+        if (transfer?.scratch) return transfer.scratch.run(runs, check)
+        if (opening && runs.scratch) return this.#scratch(binding, runs, check, caller.tier, account, grant)
+        return HOST_ACTIONS.has(action) ? this.#hostAction(binding, action, runs, signal, check, grant, account, caller.tier) : this.#session(binding, runs, signal)
       }
       const value = ticket || action === "device-receipt"
-        ? await this.#operation(via, caller, action, runs, ticket, opening, execute, check, shared)
+        ? await this.#operation(via, caller, action, runs, ticket, opening, execute, check, shared, transfer?.scratch)
         : await execute()
-      if (shared || action === "xfer-get" || action === "exec" || action === "exec-read") await check(cloudTool)
+      if (shared || opening || (step && action !== "xfer-commit") || action === "exec" || action === "exec-read") await check(cloudTool)
       audit("done", { ...(action === "xfer-commit" && { what: this.#transfers.get(String(command.id))?.what }), ...sizeOf(action, value) })
       return value
     } catch (error) {
@@ -435,7 +448,7 @@ export class RemoteControlHost {
     }
   }
 
-  async #operation(via: string, caller: RemoteCaller, action: string, command: JsonObject, ticket: DeviceTicket | undefined, opening: boolean, execute: () => Promise<JsonValue>, check: CheckAccess, shared?: Awaited<ReturnType<DeviceMcpShares["resolve"]>>): Promise<JsonValue> {
+  async #operation(via: string, caller: RemoteCaller, action: string, command: JsonObject, ticket: DeviceTicket | undefined, opening: boolean, execute: () => Promise<JsonValue>, check: CheckAccess, shared?: Awaited<ReturnType<DeviceMcpShares["resolve"]>>, scratch?: ScratchEndpoint): Promise<JsonValue> {
     const operations = this.#parts.operations
     const facts = await this.#parts.trust?.operationIdentity?.()
     if (!operations || !facts || (ticket && ticket.device !== facts.device)) throw new Error("Cannot verify the device for this operation.")
@@ -445,7 +458,7 @@ export class RemoteControlHost {
       const id = DeviceOperationIdSchema.parse(command.id)
       return { state: await operations.receipt(identity, DeviceEffectSchema.parse(command.effect), shared ? await shared.receipt(id) : id) }
     }
-    const plan = action === "xfer-commit" ? this.#parts.store?.takePlan(XferCommitSchema.parse(command).id, check) : undefined
+    const plan = action === "xfer-commit" ? scratch?.take(check) ?? this.#parts.store?.takePlan(XferCommitSchema.parse(command).id, check) : undefined
     const digest = await callDigest(plan?.content ?? command)
     // A local approval may have taken minutes. Check the switch, grant and deadline again before claiming.
     await check(!!shared)
@@ -460,12 +473,32 @@ export class RemoteControlHost {
     return withArtifacts(await this.#sessions.call(binding, command, signal))
   }
 
+  async #transferAccount() {
+    const facts = await this.#parts.trust?.operationIdentity?.()
+    if (!facts) throw new Error("Cannot verify the device account.")
+    return callDigest([facts.env, facts.account, facts.device])
+  }
+
+  async #scratch(binding: string, command: JsonObject, check: CheckAccess, tier: AccessTier, account?: string, grant?: Grant) {
+    const store = this.#parts.store
+    if (!store) throw new Error("This device does not support scratch transfers.")
+    const scratch = new ScratchEndpoint(store, JSON.stringify([account, binding, grant?.id]), tier)
+    const answer = await scratch.run(command, check)
+    const read = command.action === "xfer-manifest"
+    if (read && !ScratchScan.parse(command.scratch).select) return answer
+    this.#keepTransfer(scratch.id, {
+      binding, account, tier, scratch, grant, direction: read ? "read" : "write", at: Date.now(),
+      sizes: new Map(), count: read ? ScratchPage.parse(answer).count : 0, what: asked(command),
+    })
+    return answer
+  }
+
   /**
    * Whether a step goes on with its own Thread's work: a command's and a connection's are kept by the Thread already
    * (`DeviceJobs`, `TunnelEnds`), a transfer's by the ID its read or write was given here.
    */
-  #ownStep(binding: string, action: string, command: JsonObject): Transfer | undefined {
-    const direction = action === "xfer-get" || action === "xfer-page" ? "read" : "write"
+  #ownStep(binding: string, action: string, command: JsonObject, account: string | undefined, tier: AccessTier): Transfer | undefined {
+    const direction = action === "xfer-get" || action === "xfer-page" || action === "xfer-range" ? "read" : "write"
     const now = Date.now()
     const id = StepIdSchema.safeParse(command).data?.id
     const pieces = action === "xfer-put" ? XferPutSchema.parse(command).pieces : undefined
@@ -477,6 +510,7 @@ export class RemoteControlHost {
         continue
       }
       if (transfer.binding !== binding || transfer.direction !== direction) continue
+      if (transfer.account !== account || transfer.tier !== tier || (transfer.scratch && hashes)) continue
       if (hashes ? !hashes.every((hash) => transfer.sizes.has(hash)) : key !== id) continue
       if (transfer.grant && this.#parts.trust?.operationAllowed?.(transfer.grant) === false) {
         revoked = true
@@ -516,7 +550,7 @@ export class RemoteControlHost {
     this.#parts.store?.forget(id)
   }
 
-  async #hostAction(binding: string, action: string, command: JsonObject, signal: AbortSignal, check: CheckAccess, grant?: Grant): Promise<JsonValue> {
+  async #hostAction(binding: string, action: string, command: JsonObject, signal: AbortSignal, check: CheckAccess, grant?: Grant, account?: string, tier?: AccessTier): Promise<JsonValue> {
     switch (action) {
       case "wake-peer": {
         if (!this.#parts.wakePeer) throw new Error("This device cannot send a wake.")
@@ -555,7 +589,7 @@ export class RemoteControlHost {
         const sizes = new Map<string, number>()
         for (const entry of manifest.entries) if (entry.kind === "file") for (const [hash, size] of entry.pieces) sizes.set(hash, size)
         const page = store.page(manifest.id, 0)
-        this.#keepTransfer(manifest.id, { binding, direction: "read", sizes, count: manifest.entries.length, grant, at: Date.now() })
+        this.#keepTransfer(manifest.id, { binding, account, tier, direction: "read", sizes, count: manifest.entries.length, grant, at: Date.now() })
         if (page.next === undefined) store.forget(manifest.id)
         return { id: manifest.id, single: manifest.single, bytes: manifest.bytes, count: manifest.entries.length, entries: page.entries, ...(page.next !== undefined && { next: page.next }) }
       }
@@ -572,7 +606,7 @@ export class RemoteControlHost {
         const asked = XferPlanSchema.parse(command)
         const dest = onDevice(asked.dest)
         const id = await store.plan(dest, { replace: asked.replace ?? false })
-        this.#keepTransfer(id, { binding, direction: "write", sizes: new Map(), count: 0, grant, what: `write ${dest}`, at: Date.now() })
+        this.#keepTransfer(id, { binding, account, tier, direction: "write", sizes: new Map(), count: 0, grant, what: `write ${dest}`, at: Date.now() })
         return { id }
       }
       case "xfer-entries": {
@@ -719,8 +753,8 @@ const TRANSFER_MOST_MS = 6 * 3_600_000
 /** A finished transfer's answer is kept this long for a `transfer` that asks after it. */
 const TRANSFER_KEPT_MS = 30 * 60_000
 /** Where a transfer stands while it runs: its size once its manifest is read, and the bytes that crossed so far. */
-type Progress = { bytes: number; sent: number }
-type HeldTransfer = { owner: string; what: string; began: number; progress: Progress; done: Promise<Moved>; moved?: Moved; failed?: string }
+type Progress = ScratchProgress
+type HeldTransfer = { cancel: AbortController; owner: string; what: string; began: number; progress: Progress; done: Promise<Moved>; moved?: Moved; failed?: string }
 const CookiesAskSchema = z.lazy(() => z.object({ action: z.literal("cookies"), site: SiteSchema, browser: z.string().max(200).optional(), ttlMinutes: z.number().int().positive().optional() }).strict())
 const CredentialAskSchema = z.lazy(() => z.object({ action: z.literal("credential"), aws: z.string().max(64).optional(), gh: z.string().max(253).optional(), ttlMinutes: z.number().int().positive().optional() }).strict()
   .refine((asked) => (asked.aws === undefined) !== (asked.gh === undefined), "Name one credential: {aws: profile} or {gh: host}."))
@@ -730,7 +764,7 @@ const copyMs = (minutes: number | undefined) => {
   const asked = minutes === undefined ? COPY_DEFAULT_MS : minutes * 60_000
   return asked <= COPY_MOST_MS ? asked : COPY_MOST_MS
 }
-const TransferAskSchema = z.lazy(() => z.object({ action: z.literal("transfer"), transfer: z.string().min(1).max(64) }))
+const TransferAskSchema = z.lazy(() => z.object({ action: z.literal("transfer"), transfer: z.string().min(1).max(64), cancel: z.boolean().optional() }))
 /** A command runs at most a day on a device (`JOB_MOST_MS`): one heard running longer ago than that has ended there. */
 const JOB_LEFT_MS = 24 * 3_600_000
 /** A command line as a note names it: its first `max` characters. */
@@ -797,7 +831,7 @@ function batches(pieces: ReadonlyArray<readonly [string, number]>): string[][] {
 }
 
 /** A transfer's account: what it moved, what it didn't need to, and how fast. */
-export type Moved = { path: string; files: number; bytes: number; sent: number; reused: number; written: number; removed: number; ms: number; mbps: number; wireMbps: number }
+export type Moved = { scratch?: Estimate; path: string; files: number; bytes: number; sent: number; reused: number; written: number; removed: number; ms: number; mbps: number; wireMbps: number }
 
 const mbps = (bytes: number, ms: number) => Math.round((bytes * 8) / 1_000_000 / Math.max(ms / 1000, 0.001) * 10) / 10
 
@@ -882,12 +916,15 @@ export class RemoteControl {
     const id = randomUUID()
     const progress: Progress = { bytes: 0, sent: 0 }
     const began = performance.now()
-    const held: HeldTransfer = { owner: conversationId, what, began, progress, done: run(AbortSignal.timeout(TRANSFER_MOST_MS), progress) }
+    const cancel = new AbortController()
+    const held: HeldTransfer = { cancel, owner: conversationId, what, began, progress, done: run(AbortSignal.any([cancel.signal, AbortSignal.timeout(TRANSFER_MOST_MS)]), progress) }
     void (async () => {
       try {
         held.moved = await held.done
       } catch (error) {
-        held.failed = error instanceof Error ? error.message : String(error)
+        const why = error instanceof Error ? error.message : String(error)
+        held.failed = progress.completed === undefined ? why
+          : `${why} Confirmed ${progress.completed} files and ${progress.verified} verified bytes. Preview the selection to check what arrived before continuing.`
       } finally {
         setTimeout(() => this.#transfers.delete(id), TRANSFER_KEPT_MS).unref()
       }
@@ -896,13 +933,22 @@ export class RemoteControl {
     return this.#awaitTransfer(conversationId, id)
   }
 
-  async #awaitTransfer(conversationId: string, id: string): Promise<JsonValue> {
+  async #awaitTransfer(conversationId: string, id: string, cancel = false): Promise<JsonValue> {
     const held = this.#transfers.get(id)
     if (!held || held.owner !== conversationId) throw new Error("No such transfer of this Thread's here: it ended long ago, or never began. Pull or push again; what already arrived won't cross again.")
-    await Promise.race([held.done.catch(() => undefined), new Promise((wait) => setTimeout(wait, this.#deps.transferWaitMs ?? TRANSFER_WAIT_MS).unref())])
+    if (cancel) {
+      held.cancel.abort()
+      return { stopping: !held.moved && !held.failed }
+    }
+    const wait = new AbortController()
+    try {
+      await Promise.race([held.done.catch(() => undefined), delay(this.#deps.transferWaitMs ?? TRANSFER_WAIT_MS, undefined, { signal: wait.signal })])
+    } finally {
+      wait.abort()
+    }
     if (held.failed) throw new Error(held.failed)
     if (held.moved) return held.moved
-    return { running: true, transfer: id, what: held.what, bytes: held.progress.bytes, sent: held.progress.sent, ms: Math.round(performance.now() - held.began) }
+    return { running: true, transfer: id, what: held.what, ...held.progress, ms: Math.round(performance.now() - held.began) }
   }
 
   /** The forwards `conversationId`'s Thread holds here, to any device; `unforward` closes one by its local port. */
@@ -912,6 +958,7 @@ export class RemoteControl {
   }
 
   close(): void {
+    for (const held of this.#transfers.values()) held.cancel.abort()
     this.#forwards.close()
     void this.#deps.vault?.wipe()
   }
@@ -1075,7 +1122,10 @@ export class RemoteControl {
     const caller = this.#deps.caller(conversationId)
     if (!caller) throw new Error("Only a Thread here reaches your other devices.")
     if (command.action === "forwards" || command.action === "unforward") return this.forwards(conversationId, command)
-    if (command.action === "transfer") return this.#awaitTransfer(conversationId, TransferAskSchema.parse(command).transfer)
+    if (command.action === "transfer") {
+      const { transfer, cancel } = TransferAskSchema.parse(command)
+      return this.#awaitTransfer(conversationId, transfer, cancel)
+    }
     // A device's values come only to this host's vault, never into a Thread's program.
     if (String(command.action).startsWith("secret-")) throw new Error("Copy a sign-in with d.cookies(site) or d.credential(...): its values go to this machine's vault, never into a program.")
     if (command.action === "copies") return this.#deps.vault?.list(conversationId) ?? []
@@ -1137,6 +1187,35 @@ export class RemoteControl {
         return result.data
       }
       case "files": return this.#files(conversationId, device, caller, command, signal, delivery)
+      case "scratch-list":
+      case "scratch": {
+        const store = this.#deps.store
+        if (!store) throw new Error("This host does not support scratch transfers.")
+        const local = new ScratchEndpoint(store, JSON.stringify([current, ready.id, caller.thread, conversationId]), caller.tier)
+        const localPath = (path: string) => {
+          if (!isAbsolute(path) && path.split(/[\\/]/).includes("..")) throw new Error("Choose a path inside this Thread’s folder or name an absolute path.")
+          return this.#local(conversationId, path)
+        }
+        const check = async (active: AbortSignal) => {
+          active.throwIfAborted()
+          this.#checkCaller(conversationId, caller, delivery)
+        }
+        const { action, ...options } = command
+        if (action === "scratch-list") {
+          const { direction, path, reason, ...scratch } = ScratchList.parse(options)
+          const request = { action: "xfer-manifest", path, scratch, ...(reason && { reason }) }
+          const page = direction === "pull" ? await send(request) : await local.run({ action: request.action, path: localPath(path), scratch }, () => check(signal))
+          return ScratchPage.parse(page)
+        }
+        const asked = ScratchCopy.parse(options)
+        asked.local = localPath(asked.local)
+        return this.#transfer(conversationId, `scratch ${asked.direction} ${asked.path}`, (active, progress) => {
+          const guard = () => check(active)
+          const here = (each: JsonObject) => local.run(withoutReason(each), guard)
+          const there = (each: JsonObject) => send(each, active)
+          return copyScratch(asked, asked.direction === "pull" ? there : here, asked.direction === "pull" ? here : there, guard, progress)
+        })
+      }
       case "pull": {
         const asked = PullSchema.parse(command)
         return this.#transfer(conversationId, `pull ${asked.path}`, (within, progress) => this.#pull(conversationId, asked, device.platform, (each) => send(each, within), progress, async () => {

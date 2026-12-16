@@ -198,6 +198,31 @@ test("turning a kind off drops what of it was waiting and records no more; both 
   assert.deepEqual(reopened.state(), { usage: false, errors: false }, "the choice survives a restart")
 })
 
+test("a consent change during a flush drops only the withdrawn events", async () => {
+  const pending = Promise.withResolvers<string | undefined>()
+  const { telemetry, cloud } = await open({ token: () => pending.promise })
+  telemetry.record("app.started", started)
+  telemetry.report("native.unknown", { harness: "codex", kind: "item/new", reason: "unknown", count: 1 })
+  const sending = telemetry.flush()
+  await telemetry.choose({ usage: false })
+  pending.resolve(undefined)
+  await sending
+  assert.deepEqual(cloud.names(), ["native.unknown"])
+  assert.deepEqual(cloud.sent[0]?.batch.consent, { product: false, diagnostics: true })
+})
+
+test("a new sign-in cannot send the previous account's waiting batch", async () => {
+  const pending = Promise.withResolvers<string | undefined>()
+  const { telemetry, cloud } = await open({ token: () => pending.promise })
+  telemetry.record("app.started", started)
+  const sending = telemetry.flush()
+  host(telemetry, clock()).host.signedOut()
+  telemetry.record("feature.used", { feature: "cloud.signed-in" })
+  pending.resolve(undefined)
+  await sending
+  assert.deepEqual(cloud.names(), ["feature.used"])
+})
+
 test("DO_NOT_TRACK, MAKO_TELEMETRY=off and a fixture desk send nothing and write nothing", async () => {
   assert.equal(telemetryOff({ DO_NOT_TRACK: "1" }, false), "environment")
   assert.equal(telemetryOff({ MAKO_TELEMETRY: "off" }, false), "environment")

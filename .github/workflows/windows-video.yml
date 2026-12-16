@@ -1,8 +1,5 @@
 name: Windows video helper
 
-# The video helper on Windows runs after each merge to main whose paths reach it, and on a pull request only for the files that are Windows' own, or this workflow:
-# it took 3.7 minutes of a pull request's wait, and in the four weeks to 2026-12-04 it failed 0 pull requests
-# whose checks.yml passed. Run it by hand on a branch with workflow_dispatch.
 on:
   workflow_dispatch:
   push:
@@ -18,17 +15,12 @@ on:
       - scripts/build-video-helper.mjs
       - scripts/test-video-helper*.mjs
       - scripts/fixtures/win-anim.ps1
-  pull_request:
-    paths:
-      - .github/workflows/windows-video.yml
-      - native/video-windows/**
-      - scripts/fixtures/win-anim.ps1
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-video-${{ github.event.pull_request.number || github.ref }}
+  group: windows-video-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

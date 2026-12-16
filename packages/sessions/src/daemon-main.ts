@@ -249,7 +249,10 @@ async function main(): Promise<void> {
       return refs
     })
     // Observe failures while socket ownership and identity are being resolved.
-    void discovery.catch(() => {})
+    void discovery.catch((error) => {
+      console.error("mako-syncd: discovery failed", error)
+      if (onDemand) process.exitCode = 1
+    })
     server = await serveCatalog(catalog, socketPath, claim, {
       catalogIdentity: identity,
       discovery,
@@ -262,12 +265,6 @@ async function main(): Promise<void> {
     })
     // A daemon that retires, or whose discovery failed, ends the pass it started.
     server.once("close", () => passes?.stop())
-    void discovery.catch((error) => {
-      exitReason = "discovery failed"
-      console.error("mako-syncd: discovery failed", error)
-      server.close()
-      void catalog.stop()
-    })
     console.log(
       `mako-syncd: reader available in ${Math.round(performance.now() - started)}ms · ${socketPath}`
     )

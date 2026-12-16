@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { PRIMER_ENTRY } from "./primer-cadence.js"
 import type { TraceLayer, TraceResponse } from "../../contracts/model-trace.js"
 import { deliveredOf, namedLayers, type RecordedTurn, type RecordedTurns } from "../model-trace.js"
 import { detail, eachRecord, maybe, timeOf, usageOf } from "../trace-records.js"
@@ -10,7 +11,6 @@ import { detail, eachRecord, maybe, timeOf, usageOf } from "../trace-records.js"
  * and effort; `token_usage_record` each response's usage; `compacted` what replaced the history.
  */
 
-const MAKO_ENTRY = /^<(mako_\d+)>/
 /** Middle cuts Codex makes in a long output or context entry, saying how many tokens it took out. */
 const CUT = /…(\d+) tokens truncated…/
 
@@ -206,7 +206,7 @@ function contextItem(item: InputItem): TraceLayer[] {
   if (item.type !== "message") return []
   const texts = (item.content ?? []).flatMap((part) => (part.text ? [part.text] : []))
   if (item.role === "developer") return texts.map((text): TraceLayer => {
-    const mako = MAKO_ENTRY.exec(text)
+    const mako = PRIMER_ENTRY.exec(text)
     return mako ? { by: "mako", label: `Mako's entry ${mako[1]}`, slot: "developer", text } : { by: "harness", label: "Developer context", slot: "developer", text }
   })
   if (item.role !== "user") return []

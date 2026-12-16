@@ -1,0 +1,97 @@
+import type { DesktopGitRead, DesktopGitGrant, DesktopGitScope } from "@mako/protocol/desktop-git"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { isAbsolute, join } from "node:path"
+import { resolveExecutable } from "../base/executable.js"
+import { Git } from "@mako/git"
+import { hostSpawn, closeHostChild } from "../base/host-command.js"
+
+export type DesktopGitInput = {
+  account: string
+  device: string
+  remote: string
+  folder: string
+  operation: "clone" | "fetch"
+  commit?: string
+}
+export type DesktopGitSigner = (scope: DesktopGitScope) => Promise<DesktopGitGrant | undefined>
+
+/** Only the host's explicit checkout path supplies these. A grant never leaves the host via a method or event. */
+interface DesktopGitAccess {
+  current(): boolean
+  identity(): Promise<string | undefined>
+  sign: DesktopGitSigner
+  spend(grant: DesktopGitGrant): Promise<DesktopGitRead | undefined>
+}
+
+// Refuse local paths, credentials, query strings, ports and alternate hosts before asking the account anything.
+const REMOTE = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}?)(?:\.git)?\/?$/i
+
+/** A fresh private destination only. An existing checkout can have its own helpers, filters and URL rewrites. */
+export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitAccess): Promise<boolean> {
+  if (input.operation !== "clone" || input.commit !== undefined || !isAbsolute(input.folder) || !access.current()) return false
+  const repository = REMOTE.exec(input.remote)?.[1]?.toLowerCase()
+  if (!repository || repository.endsWith("/.") || repository.endsWith("/..")) return false
+  const git = resolveExecutable("git")
+  if (!git || !isAbsolute(git)) return false
+  const { account, device, folder } = input
+  let made = false
+  let cloned = false
+  try {
+    const githubId = await access.identity()
+    if (!githubId || !access.current()) return false
+    const grant = await access.sign({ account, device, repository, githubId })
+    if (!grant || !access.current()) return false
+    await mkdir(folder, { mode: 0o700 })
+    made = true
+    if (!access.current()) return false
+    const read = await access.spend(grant)
+    if (!read || read.account !== account || read.device !== device || read.githubId !== githubId ||
+      read.nonce !== grant.nonce || read.repository !== repository || Date.parse(read.expiresAt) <= Date.now()) return false
+    try {
+      if (!access.current()) return false
+      await clone(git, folder, repository, read.token)
+    } finally {
+      // Each clone gets its own installation token. GitHub's expiry bounds it if the network has gone away.
+      await fetch("https://api.github.com/installation/token", {
+        method: "DELETE", redirect: "error", signal: AbortSignal.timeout(10_000),
+        headers: { authorization: `Bearer ${read.token}`, "user-agent": "Mako" },
+      }).catch(() => undefined)
+    }
+    // A long clone may outlive a sign-out or a change to the linked GitHub account.
+    cloned = access.current() && await access.identity() === githubId && access.current()
+    return cloned
+  } catch {
+    // A refusal, an older peer or Git's stderr cannot carry a credential into diagnostics.
+    return false
+  } finally {
+    if (made && !cloned) await rm(folder, { recursive: true, force: true })
+  }
+}
+
+async function clone(binary: string, folder: string, repository: string, token: string): Promise<void> {
+  const home = await mkdtemp(join(tmpdir(), "mako-git-"))
+  // Use Git directly. The shared helper and its trace must never see an authorization header.
+  const git = new Git({ resolveExecutable: () => binary, processes: { spawn: hostSpawn, close: closeHostChild } })
+  try {
+    // Start outside the project with no inherited Git configuration. Only this process gets the header.
+    const url = `https://github.com/${repository}.git`
+    await git.run({
+      args: [
+        "-c", "credential.helper=", "-c", "http.followRedirects=false", `--config-env=http.${url}.extraHeader=MAKO_GIT_HEADER`,
+        "clone", "--quiet", "--template=", "--", url, folder,
+      ],
+      cwd: home, timeoutMs: 15 * 60_000,
+      env: {
+        ...Object.fromEntries(Object.keys(git.environment()).map((name) => [name, undefined])),
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: home, TMP: home,
+        HOME: home, USERPROFILE: home, GIT_CEILING_DIRECTORIES: tmpdir(), GIT_CONFIG_NOSYSTEM: "1",
+        GIT_ALLOW_PROTOCOL: "https", GIT_TERMINAL_PROMPT: "0",
+        MAKO_GIT_HEADER: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+      },
+    })
+  } finally {
+    await git.close()
+    await rm(home, { recursive: true, force: true })
+  }
+}

@@ -82,7 +82,7 @@ export const installDevin: ProviderModule = (host, context) => {
     toolEditing: lacks("Native tools are supplied by the runtime; additional tools use MCP"),
     skillEditing: { provider: "devin", route: "skill-registry", operations: ["import", "remove"] },
     mcpEditing: createDevinMcpEditing(),
-    live: createAcpLiveDriver(acp, host, context),
+    live: createAcpLiveDriver(acp, host, context, "launch"),
     decoder: { provider: acp.provider, load: async () => (await import("../acp-decoder-source.js")).acpDecoderSource(acp) },
     profile: devinProfileLoader(context.stores, host.discovery),
     accounts: createDevinAccountCapability(host.accounts.root),

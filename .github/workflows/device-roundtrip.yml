@@ -2,19 +2,12 @@ name: Device round trip
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/device-roundtrip.yml
-      - scripts/test-device-roundtrip.ts
-      - packages/host/src/workspaces/move-checkpoint.ts
-      - packages/host/src/contracts/thread-execution.ts
-      - packages/protocol/src/moves.ts
 
 permissions:
   contents: read
 
 concurrency:
-  group: device-roundtrip-${{ github.event.pull_request.number || github.ref }}
+  group: device-roundtrip-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

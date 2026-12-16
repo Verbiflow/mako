@@ -1,4 +1,7 @@
+import { realpath } from "node:fs/promises"
+import { join } from "node:path"
 import { z } from "zod"
+import { OPENCODE_CALL_PLUGIN_ID } from "./call-plugin.js"
 import type { JsonValue } from "../../contracts/json.js"
 
 /** What OpenCode's server says for the launch's folder, read here as it's parsed; a request it fails throws. */
@@ -13,6 +16,7 @@ export interface OpenCodeAsk {
 
 const PluginList = z.lazy(() => z.object({
   data: z.array(z.object({
+    id: z.string().optional(),
     source: z.union([
       z.object({ type: z.literal("builtin") }).loose(),
       z.object({ type: z.literal("local"), path: z.string() }).loose(),
@@ -32,9 +36,9 @@ const ConfigEntries = z.lazy(() => z.array(z.union([
   z.object({ type: z.literal("directory") }).loose(),
 ])))
 
-/** What Mako itself gave this launch: its plugin, by the file OpenCode names it by, and the MCP servers it added, by name, each a process or not. */
+/** What Mako itself gave this launch: its plugin folder, and the MCP servers it added, by name, each a process or not. */
 export interface OpenCodeLaunch {
-  pluginFiles: readonly string[]
+  pluginFolder: string
   servers: readonly { name: string; process: boolean }[]
 }
 
@@ -62,12 +66,19 @@ function hasHooks(hook: JsonValue | undefined): boolean {
 export async function openCodePersonCodeRuns(ask: OpenCodeAsk, launch: OpenCodeLaunch): Promise<boolean> {
   try {
     const plugins = PluginList.parse(await ask.plugins())
+    let found = false
     for (const plugin of plugins.data) {
       if (plugin.state.status !== "active") return true
       if (plugin.source.type === "builtin") continue
-      if (plugin.source.type === "local" && launch.pluginFiles.includes(plugin.source.path)) continue
-      return true
+      if (found || plugin.source.type !== "local" || plugin.id !== OPENCODE_CALL_PLUGIN_ID) return true
+      // OpenCode 2.5.1 names the folder, older builds its server.js. Accept only this launch's exact
+      // paths, including the resolved spelling (on macOS /var is /private/var).
+      const folders = [launch.pluginFolder, await realpath(launch.pluginFolder)]
+      const { path } = plugin.source
+      if (!folders.some(folder => path === folder || path === join(folder, "server.js"))) return true
+      found = true
     }
+    if (!found) return true
     const config = ConfigEntries.parse(await ask.config())
     if (config.some((entry) => entry.type === "document" && hasHooks(entry.info.experimental?.hook))) return true
     if (launch.servers.some((server) => server.process)) return true

@@ -25,6 +25,15 @@ assert.deepEqual(threads(arrangeApexes(rows, NO_APEX_PLACES).loose), ["a", "b", 
 assert.deepEqual(threads(arrangeApexes(rows, { ...NO_APEX_PLACES, sort: "created" }).loose), ["d", "b", "c", "a"])
 assert.deepEqual(threads(arrangeApexes(rows, { sort: "manual", folders: [], loose: ["c", "a"] }).loose), ["d", "b", "c", "a"])
 
+const tied = ["c", "a", "b"].map((id) => row(id, "", Number.NaN))
+for (const sort of ["manual", "created", "updated"] as const) {
+  const places = { ...NO_APEX_PLACES, sort }
+  assert.deepEqual(threads(arrangeApexes(tied, places).loose), threads(arrangeApexes(tied.toReversed(), places).loose), "equal dates cannot expose the device’s input order")
+}
+const partial = placeApex({ ...NO_APEX_PLACES, sort: "manual", loose: ["a", "b", "c"] }, "c", { folder: null, before: "a" }, { "": ["a", "c"] })
+assert.deepEqual(partial.loose, ["c", "a", "b"], "a hidden Apex stays after its neighbor")
+assert.deepEqual(placeApex({ ...NO_APEX_PLACES, sort: "manual", loose: ["a", "b", "c"] }, "d", { folder: null, before: "c" }, { "": ["a", "c"] }).loose, ["a", "b", "d", "c"], "a partial view preserves other Apexes’ relative order")
+
 // A folder holds its Apexes, ordered by the same sort; the rest stand at the top level.
 const folder: ApexPlaces = { sort: "updated", folders: [{ id: "f", name: "Design", apexes: ["c", "b"] }], loose: [] }
 const arranged = arrangeApexes(rows, folder)
@@ -82,9 +91,10 @@ assert.deepEqual(promoted, { sort: "manual", folders: [{ id: "g", name: "Web", a
 assert.equal(promoteFolder(promoted, "gone", "x"), promoted, "a folder already gone changes nothing")
 
 // Pinned: an Apex the person made stands as a tile above the folders, in pin order (the last pinned first), and leaves
-// its list; unpinned, it's back in its list, in its folder. A Thread filed in a folder, or a row with nothing to draw, stays.
+// its list; unpinned, it's back in its list, in its folder. A Thread filed in a folder stays.
 const slot = (thread: string, made = true) => ({ ...row(thread, "2026-12-01T10:00:00Z", 1), key: `/s/${thread}.jsonl`, made, tileRef: made ? { path: `/s/${thread}.jsonl` } : undefined })
 const slots = [slot("a"), slot("b"), slot("c"), slot("t", false)]
+assert.deepEqual(threads(apexTiles([{ ...slot("a"), tileRef: undefined }], ["/s/a.jsonl"]).tiles), ["a"], "a live-only Apex stands at the top too")
 const pinned = apexTiles(slots, ["/s/b.jsonl", "/s/a.jsonl", "/s/t.jsonl"])
 assert.deepEqual(threads(pinned.tiles), ["b", "a"], "in pin order, newest first")
 assert.deepEqual(threads(pinned.listed), ["c", "t"], "a pinned Apex leaves the list; a Thread that isn't one is never a tile")

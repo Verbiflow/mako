@@ -26,7 +26,8 @@ import { PlanDocumentView } from "@/components/viewer/plan-view"
 import { TranscriptControls } from "@/components/viewer/transcript-controls"
 import { closeWorkbenchPane, engageWorkbenchPane, focusWorkbenchPane } from "@/state/session-panes"
 import { useTabDrag, type DropSide } from "@/state/tab-drag"
-import { desktop } from "@/state/desktop"
+import { TranscriptSourceContext, useOwnedSource } from "@/components/transcript/source-context"
+import { desktop, useCanOpenHere } from "@/state/desktop"
 import { prefsStore } from "@/state/prefs"
 import { store } from "@/state/session"
 import {
@@ -334,6 +335,9 @@ function PaneDropOverlay({ paneId }: { paneId: string }) {
 }
 
 export function DocumentView({ document }: { document: ViewerDocument }) {
+  const source = useOwnedSource(document)
+  const canOpenHere = useCanOpenHere(source, document.path)
+  const stale = document.fileOwner !== undefined && document.fileOwner !== source.owner.generation
   if (document.kind === "plan" && document.plan) return <PlanDocumentView document={document} of={document.plan} />
   const previewable =
     document.kind === "transcript" ||
@@ -395,7 +399,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
             >
               <RefreshCwIcon />
             </IconAction>
-            <IconAction
+            {canOpenHere && !stale ? <IconAction
               label="Open in your editor"
               size="xs"
               onClick={() =>
@@ -406,7 +410,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
               }
             >
               <ExternalLinkIcon />
-            </IconAction>
+            </IconAction> : null}
           </>
         ) : null}
       </div>
@@ -417,7 +421,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
           document.loading && "opacity-60"
         )}
       >
-        {document.error ? (
+        {document.error || stale ? (
           <Unread document={document} />
         ) : document.loading ? (
           <GitLoading kind="diff" label={`Reading ${document.kind === "transcript" ? document.title : document.path}`} />
@@ -426,13 +430,15 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
         ) : (document.kind === "file" || document.kind === "transcript") && document.file ? (
           <LazyBoundary fallback={() => <LazyFailed what="The file" />}>
             <Suspense fallback={<PatientFallback what="the file"><GitLoading kind="diff" label={`Opening ${document.title}`} /></PatientFallback>}>
-              <View
-                file={document.file}
-                line={document.line}
-                mode={document.renderMode}
-                query={document.query}
-                commentPath={document.kind === "file" ? document.path : undefined}
-              />
+              <TranscriptSourceContext value={source}>
+                <View
+                  file={document.file}
+                  line={document.line}
+                  mode={document.renderMode}
+                  query={document.query}
+                  commentPath={document.kind === "file" ? document.path : undefined}
+                />
+              </TranscriptSourceContext>
             </Suspense>
           </LazyBoundary>
         ) : (

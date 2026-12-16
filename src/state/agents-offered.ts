@@ -1,7 +1,8 @@
+import { LISTED_FINS } from "@mako/protocol/thread-listing"
 import { groupWords, rollup, rollupChip, rollupLabel, rosterChildren } from "@mako/host/contracts/children"
 import { isActiveNativeAgent } from "@mako/host/contracts/native-agents"
 import { activeLiveAcp } from "@/state/acp"
-import { conversationWork, useRailAcp, type AcpState } from "@/state/acp-state"
+import { agentAccess, finActionOwner, conversationWork, rosterConversation, threadChildren, useRailAcp, type AcpState } from "@/state/acp-state"
 import { apexViewStore, threadRollup } from "@/state/apex-fins"
 import { isMadeApex } from "@/state/apexes"
 
@@ -11,12 +12,26 @@ import { isMadeApex } from "@/state/apexes"
  * the Agents panel does; an open Fin no longer on screen is no reason to read another Thread's.
  */
 export function rosterOnScreen(state: AcpState, conversation?: string) {
-  const named = conversation ? state.conversations[conversation] : undefined
-  const live = named?.kind === "live" ? named : activeLiveAcp(state)
+  const shown = conversation ? state.conversations[conversation] : activeLiveAcp(state)
+  const live = shown?.kind === "live" ? shown : undefined
   const inPlace = apexViewStore.get().open
   const thread = inPlace && inPlace.child === live?.threadId ? inPlace.apex : live?.threadId
   const counts = thread ? threadRollup(state, thread) : rollup(rosterChildren(live?.nativeAgents))
   return { live, counts, thread }
+}
+
+/** Fin actions belong to the Session supplying the roster. A compact list has neither permissions nor answer IDs. */
+export function overviewSource(state: AcpState, thread?: string, conversation?: string) {
+  const current = conversation ? state.conversations[conversation] : undefined
+  const source = (thread ? rosterConversation(state, thread) : undefined) ?? current
+  const access = agentAccess(source)
+  const listed = access !== "local" && !rosterChildren(source?.nativeAgents).length
+  return {
+    remote: source?.elsewhere !== undefined,
+    action: finActionOwner(state, thread, conversation),
+    rows: thread ? threadChildren(state, thread).length : rosterChildren(source?.nativeAgents).length,
+    capped: listed && source?.fins?.length === LISTED_FINS,
+  }
 }
 
 /**

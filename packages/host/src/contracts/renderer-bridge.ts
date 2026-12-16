@@ -1,3 +1,4 @@
+import type { ProjectHere, ProjectPreview, ProjectRequest } from "./synced-project.js"
 import type { DeviceMcpAct, DeviceMcpRow } from "./device-mcp.js"
 import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
 import type { BackupEntry, BackupRestore } from "./backup-history.js"
@@ -58,7 +59,7 @@ import type { MoveOutcome, WorkspaceMoveAnswer, WorkspaceMoveHold, WorkspaceMove
 import type { PlanBuild, PlanBuildClaim, PlanBuildTarget, PlanBuilds } from "./plan-builds.js"
 import type { AccessChoices } from "./access-choices.js"
 import type { JsonValue } from "./json.js"
-import type { PreferenceName, PreferenceValues } from "./preferences.js"
+import type { PreferenceName, PreferenceSnapshot, PreferenceValues } from "./preferences.js"
 import type { ProjectSettingsChange, ProjectSettingsView } from "./project-settings.js"
 import type { FinChoicesReading, FinPolicy, RoleRules, RunOut } from "./fin-tuning.js"
 import type { CheckoutHeads } from "./checkout-heads.js"
@@ -70,6 +71,7 @@ import type {
   LifecycleState,
   LifecycleCommand,
   UpdateBuildFrom,
+  CheckoutUpdate,
   UpdateInstallation,
 } from "./app-lifecycle.js"
 import type { QueuedPromptEdit } from "./live-queue.js"
@@ -103,7 +105,7 @@ import type { RecordRef } from "@mako/sessions/entries"
 import type { NativeRequest, NativeRequestInput } from "./native-requests.js"
 import type { ForkInput, TransferInput } from "./conversation-control.js"
 import type { HarnessDescriptor, ContextBreakdown, HarnessProfile, LivePermissionResponse, PromptAttachment } from "./providers-acp.js"
-import type { LiveStartOptions, LiveSnapshot, LiveRequest, SignInReadiness, SignInResume, FolderRecovery } from "./live-conversations.js"
+import type { LiveStartOptions, LiveSnapshot, LiveSummary, LiveRequest, SignInReadiness, SignInResume, FolderRecovery } from "./live-conversations.js"
 import type { ConversationSettings } from "./turn-continuation.js"
 import type { KeepAwakeSettings, KeepAwakeState } from "./keep-awake.js"
 import type { LiveHistoryRead, LiveHistoryChunk } from "./live-history.js"
@@ -118,7 +120,7 @@ import type { CloudTurnOn } from "./cloud-turn-on.js"
 import type { SetupFix, SimulatorSetup } from "./simulator-setup.js"
 import type { SimulatorsActInput, SimulatorsActResult, SimulatorsListed, SimulatorsOpenInput, SimulatorsOpenResult, SimulatorsReleaseInput, SimulatorsReleaseResult, SimulatorsWatchInput, SimulatorsWatchResult } from "./simulators.js"
 import type { CloudSignInHarness, CloudSignInsState } from "./cloud-sign-ins.js"
-import type { GitHubCliInstall, GitHubCloudAccount, GitHubConnectAnswer, GitHubDevicePoll, GitHubDeviceStart, GitHubSignInEnd, GitHubSignInStart } from "./github-sign-in.js"
+import type { GitHubCliInstall, GitHubCloudAccount, GitHubDisconnect, GitHubDisconnectResult, GitHubConnectAnswer, GitHubDevicePoll, GitHubDeviceStart, GitHubSignInEnd, GitHubSignInStart } from "./github-sign-in.js"
 import type { SignInHolders } from "./sign-in-holders.js"
 import type { CarriedFilesView } from "./cloud-carried-files.js"
 import type { GlobalInstructionsView } from "./cloud-global-instructions.js"
@@ -322,6 +324,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     resolveFileReferences: (source: FileReferenceSource, spellings: string[]) =>
       invokeTrustedHost<FileResolution[] | null>("mako:resolve-file-references", source, spellings),
     resolveTurnMedia: (checks: MediaChecks) => invokeTrustedHost<MediaConfirmation[]>("mako:resolve-turn-media", checks),
+    liveTurnMedia: (id: string, checks: MediaChecks) => invokeTrustedHost<MediaConfirmation[]>("mako:live-turn-media", id, checks),
     chooseFileReference: (source: FileReferenceSource, spelling: string, path: string) =>
       invokeTrustedHost<void>("mako:choose-file-reference", source, spelling, path),
     lostVersions: (target: { thread: string } | { path: string }) => invokeTrustedHost<LostVersion[]>("mako:lost-versions", target),
@@ -335,13 +338,11 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** A window's own copy from before the host kept them, handed over once: taken only where no choice is made. */
     adoptAccessChoices: (modes: Record<string, string>) => invokeTrustedHost<AccessChoices>("mako:access-adopt", modes),
     /** The preferences that follow the person's account (`contracts/preferences.ts`), as they're in effect now. */
-    preferences: () => invokeTrustedHost<PreferenceValues>("mako:preferences"),
-    /** The file the preferences are kept in (`<user root>/preferences.json`), made when nothing is kept yet: Settings' Open settings file. */
+    preferences: () => invokeTrustedHost<PreferenceSnapshot>("mako:preferences"),
+    /** The file the preferences are kept in for this account, made when nothing is kept yet: Settings' Open settings file. */
     preferencesFile: () => invokeTrustedHost<string>("mako:preferences-file"),
     /** The person changed one here (null: back to Mako's default): in effect at once, and the account's once it takes it. */
-    setPreference: (name: PreferenceName, value: JsonValue | null) => invokeTrustedHost<PreferenceValues>("mako:preference-set", name, value),
-    /** What a window kept before the account kept it, offered once with when it was edited (0: unknown). */
-    offerPreference: (name: PreferenceName, value: JsonValue, at: number) => invokeTrustedHost<PreferenceValues>("mako:preference-offer", name, value, at),
+    setPreference: (name: PreferenceName, value: JsonValue | null, scope?: string) => invokeTrustedHost<PreferenceValues>("mako:preference-set", name, value, ...(scope === undefined ? [] : [scope])),
     /** Every deliberate Apex (`contracts/apexes.ts`), as the rail, the Overview and the addressee picker read them. */
     apexes: () => invokeTrustedHost<ApexEntry[]>("mako:apexes"),
     /** A new Apex, its Thread started in its folder on its harness: from the New Apex form or the palette. */
@@ -595,6 +596,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     liveFilesGrep: (id: string, query: string, options?: FileGrepOptions) => invokeTrustedHost<FileGrepResults>("mako:live-files-grep", id, query, options),
     liveAttach: (path: string) =>
       invokeTrustedHost<LiveSnapshot | null>("mako:live-attach", path),
+    remoteFin: (parent: string, thread: string) =>
+      invokeTrustedHost<LiveSummary | null>("mako:remote-fin", parent, thread),
     liveSnapshot: (id: string) =>
       invokeTrustedHost<LiveSnapshot | null>("mako:live-snapshot", id),
     liveContextBreakdown: (id: string) =>
@@ -606,6 +609,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<import("./prompt-suggestions.js").PromptSuggestion | null>("mako:live-suggest", id),
     liveRead: (id: string, input: LiveHistoryRead) =>
       invokeTrustedHost<LiveHistoryChunk>("mako:live-read", id, input),
+    preparePromptFiles: (id: string, files: PromptAttachment[], attempt: string) => invokeTrustedHost<PromptAttachment[]>("mako:prepare-prompt-files", id, files, attempt),
+    cancelPromptFiles: (attempt: string) => invokeTrustedHost<void>("mako:cancel-prompt-files", attempt),
     liveContinue: (id: string, bindingId: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-continue", id, bindingId, requestId, text, attachments, tuning),
     livePrompt: (
@@ -670,6 +675,7 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<CloudPrepareOutcome>("mako:cloud-prepare", cwd, composingMs, launch),
     /** What a cloud start of `folder` starts from and leaves here, read as Cloud is chosen and again as its Git changes. */
     cloudStartPlan: (folder: string) => invokeTrustedHost<CloudStartPlan>("mako:cloud-start-plan", folder),
+    projectHere: (request: ProjectRequest, approved?: ProjectPreview) => invokeTrustedHost<ProjectHere>("mako:project-here", request, approved),
     folderRemote: (folder: string) => invokeTrustedHost<string | null>("mako:folder-remote", folder),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),
     deviceHarnessInstall: (device: string, harness: string) => invokeTrustedHost<PlaceInstall>("mako:device-harness-install", device, harness),
@@ -740,6 +746,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     checkoutRefreshLog: (folder: string) => invokeTrustedHost<string>("mako:checkout-refresh-log", folder),
     checkoutRefreshRun: (folder: string) => invokeTrustedHost<CheckoutRefreshView>("mako:checkout-refresh-run", folder),
     /* How this device's Sessions stand in the account: what's there, what's catching up, and what failed. */
+    reviewSessions: () => invokeTrustedHost<import("./sync-status.js").SessionReview | null>("mako:review-sessions"),
+    confirmSessions: (choices: string[]) => invokeTrustedHost<boolean>("mako:confirm-sessions", choices),
     syncStatus: () => invokeTrustedHost<SyncStatus>("mako:sync-status"),
     syncReadings: () => invokeTrustedHost<SyncReadings>("mako:sync-readings"),
     /** Reads a Session this Mac couldn't read into its records again, now: whether it was read. */
@@ -904,8 +912,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** What an account's limits hold it to now (`HarnessAccounts.cooldowns`): out until a reset, checking again, or a throttle; per model where one model's. */
     accountCooldowns: (harness: AccountProvider, name: string) =>
       invokeTrustedHost<{ model?: string; reading: CooldownReading }[]>("mako:account-cooldowns", harness, name),
-    useResetCredit: (harness: AccountProvider, name: string, attempt: string) =>
-      invokeTrustedHost<ResetCreditOutcome>("mako:account-reset", harness, name, attempt),
+    useResetCredit: (harness: AccountProvider, name: string, attempt: string, credit?: string) =>
+      invokeTrustedHost<ResetCreditOutcome>("mako:account-reset", harness, name, attempt, credit),
 
     /* Model connections: gateways, local servers and endpoints, kept once and served through OpenCode. */
     modelConnections: () => invokeTrustedHost<ModelConnectionsSnapshot>("mako:model-connections"),
@@ -1284,6 +1292,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     githubConnect: () => invokeTrustedHost<GitHubConnectAnswer>("mako:github-connect"),
     /* Connect GitHub through Mako's GitHub App: who the cloud knows, a code to enter on GitHub, and how it stands. */
     githubAccount: () => invokeTrustedHost<GitHubCloudAccount | null>("mako:github-account"),
+    githubDisconnect: (expected: GitHubDisconnect) => invokeTrustedHost<GitHubDisconnectResult>("mako:github-disconnect", expected),
     githubDeviceStart: () => invokeTrustedHost<GitHubDeviceStart>("mako:github-device-start"),
     githubDevicePoll: (flow: string) => invokeTrustedHost<GitHubDevicePoll>("mako:github-device-poll", flow),
     githubDeviceCancel: (flow: string) => invokeTrustedHost<void>("mako:github-device-cancel", flow),
@@ -1370,6 +1379,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** This window's link to its host, lost: try it again now rather than at its next backoff. Answered by the client. */
     reconnectHost: () => invokeTrustedHost<void>("mako:reconnect-host"),
     /** Quit this client, drafts saved, and open it again: it attaches to its host, or starts one. Answered by the client. */
+    checkoutUpdate: (action: "state" | "build" | "switch") => invokeTrustedHost<CheckoutUpdate>("mako:checkout-update", action),
     restartClient: () => invokeTrustedHost<void>("mako:restart-client"),
     acknowledgeShutdown: (requestId: string) =>
       invokeTrustedHost<void>("mako:shutdown-ack", requestId),

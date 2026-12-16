@@ -3,7 +3,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { z } from "zod"
 import type { Json } from "@mako/protocol"
-import { treeNoticeRefusalText, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer, type TreeNoticeRefusal } from "@mako/protocol/tree-notices"
+import { type TreeEvidenceAsk, type TreeEvidence, treeNoticeRefusalText, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer, type TreeNoticeRefusal } from "@mako/protocol/tree-notices"
 import { ACCESS_TIER_NAMES } from "../contracts/access.js"
 import { finProjectFolders } from "../contracts/fin-source.js"
 import {
@@ -167,6 +167,8 @@ export interface TreeAccount extends NoticePost {
    * then go with it at work or not: the account's link agreed `APEX_TREE_MOVE_LINK_VERSION`.
    */
   carries?(): boolean
+  /** An optional comparison with the original owner's records. */
+  evidence?(ask: TreeEvidenceAsk): Promise<TreeEvidence>
   /** An ask of the account's records, answered; `unserved` from an account that keeps none. */
   edge(ask: TreeEdgeAsk): Promise<TreeEdgeAnswer | "unserved">
 }
@@ -467,10 +469,11 @@ export class AgentPlaces {
     )
     if (notice.edge.remote?.source && !post) return
     if (!post) return void direct()
-    // Admitted before: the account puts the newer standing on the notice it holds, or sends it on to the owner once.
+    // The account can keep a cloud Fin's updated standing even after the parent took the report.
     this.restating += 1
     void this.posted(post, input).then(
       (sent) => {
+        if (this.stopped) return
         // No record of the Fin there, so nothing of its is held there: its Apex's device is told itself.
         if (sent.kind === "unrecorded") return notice.edge.remote?.source ? undefined : direct()
         hostLog("agents", sent.kind === "taken" ? "standing sent" : "standing not sent", { notice: input.id, working: input.standing?.working ?? false, ...(sent.kind === "taken" ? sent.fields : { why: sent.kind === "refused" ? sent.reason : sent.why }) })
@@ -588,11 +591,14 @@ export class AgentPlaces {
       const began = this.now()
       const post = this.way(edge)
       const posted = post ? await this.posted(post, input) : undefined
+      // Disposal closes the store. The next host can settle the same notice by its stable ID.
+      if (this.stopped) return
       // A moved parent has no permanent fallback address. Its Session may already have moved again.
       if (edge.remote.source && (!posted || posted.kind === "unrecorded"))
         return this.wait(device, id, "waiting for the original account to take the Fin’s reports")
       if (posted?.kind === "unrecorded") this.unrecorded(edge.child, id, device, posted.why)
       const sent = !posted || posted.kind === "unrecorded" ? await this.called(device, input) : posted
+      if (this.stopped) return
       if (sent.kind === "waits" && !sent.fin) return this.wait(device, id, sent.why, sent.waitMs)
       if (sent.kind === "waits") {
         held.add(edge.child)

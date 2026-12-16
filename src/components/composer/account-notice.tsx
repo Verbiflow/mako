@@ -21,6 +21,7 @@ import { shallowEqual } from "@/state/store"
 import type { ComposerNotice, ComposerNoticeAction, ComposerNoticeChoice } from "@/extend/notices"
 import type { LimitPlace } from "@mako/host/contracts/agents"
 import { openSettings } from "@/lib/open-settings"
+import { useResetOffer, type ResetOffer } from "@/state/reset-offer"
 
 const NONE: ProviderAccount[] = []
 
@@ -71,7 +72,7 @@ export function useAccountSwitchNotice(): ComposerNotice | null {
  * (`docs/multiple-accounts.md`). The click is the person's; nothing moves by itself, and the message goes at the reset
  * meanwhile. A throttle, which clears in minutes by itself, is said quietly with nothing to press.
  */
-export function limitLineNotice(line: LimitLine, label: string, now = Date.now()): ComposerNotice {
+export function limitLineNotice(line: LimitLine, label: string, now = Date.now(), reset?: ResetOffer | null): ComposerNotice {
   const data = { "data-limit-line": line.throttle ? "throttle" : line.until !== undefined ? "out" : "checking", "data-usage-limit-wait": String(line.at) } as const
   if (line.throttle)
     return {
@@ -92,8 +93,12 @@ export function limitLineNotice(line: LimitLine, label: string, now = Date.now()
   // narrow; its tip and the line's menu say it whole.
   const placeWords = (place: LimitPlace, short = false) => place.why === "harness" ? `Use ${place.label}` : `Continue on ${short && place.why === "account" ? shortAccount(place.label) : place.label}`
   const actions: ComposerNoticeAction[] = []
+  // The account's own reset leads where no other account does: it keeps the Thread where it is.
+  const resetAction = reset && resetNoticeAction(reset, !account)
+  if (resetAction && !account) actions.push(resetAction)
   if (shown)
     actions.push({ label: placeWords(shown, true), primary: shown === account, disabled: line.busy, title: `This Thread continues on ${shown.label} with its whole conversation, and stays there`, onClick: () => line.continueAt(shown.place) })
+  if (resetAction && account) actions.push(resetAction)
   actions.push({ label: "Wait", disabled: line.busy, menu: waitChoices(line, who, now) })
   actions.push({
     label: "More ways to go on",
@@ -148,11 +153,31 @@ function waitChoices(line: LimitLine, who: string, now: number): ComposerNoticeC
   return choices
 }
 
+/** "Use a reset": the account's own reset that refills what it's out on (`useResetOffer`), spent after the person confirms. */
+function resetNoticeAction(reset: ResetOffer, primary: boolean): ComposerNoticeAction {
+  return {
+    label: "Use a reset",
+    primary,
+    disabled: reset.busy,
+    title: `${reset.option.label}: ${reset.option.description ?? "refills this account's limits"} Work waiting here goes on at once.`,
+    onClick: reset.use,
+  }
+}
+
+/** The account a Thread in view runs on: the one it's pinned to, else the harness's account in use. */
+function useThreadAccount(harness: string | undefined): string | undefined {
+  const pinned = useAcp((state) => pinnedAccount(activeLiveAcp(state)))
+  const selected = useAccounts((state) => harness ? state.accounts.find((account) => account.harness === harness && account.active)?.name : undefined)
+  return pinned ?? selected
+}
+
 /** A notice producer (`registerNotice`). */
 export function useLimitContinueNotice(): ComposerNotice | null {
   const line = useLimitLine()
   const label = useAccounts((state) => line ? state.providers.find((provider) => provider.provider === line.harness)?.label : undefined)
-  return line && limitLineNotice(line, label ?? harnessLabel(line.harness))
+  const name = useThreadAccount(line?.harness)
+  const reset = useResetOffer(line && !line.throttle ? line.harness : undefined, name, label ?? (line ? harnessLabel(line.harness) : ""))
+  return line && limitLineNotice(line, label ?? harnessLabel(line.harness), undefined, reset)
 }
 
 /** A Thread a limit moved, once the place it left has room: one line between turns with the way back (`useLimitBack`). */
@@ -177,8 +202,9 @@ export function useLimitBackNotice(): ComposerNotice | null {
  * starts or moves this Thread to an account with room (`agentsAccountRoom`). A new Thread starts pinned there; an idle
  * one moves there and stays. Sending anyway holds the message for the reset.
  */
-export function accountRoomNotice(room: AccountRoomLine, now = Date.now()): ComposerNotice {
+export function accountRoomNotice(room: AccountRoomLine, now = Date.now(), reset?: ResetOffer | null): ComposerNotice {
   const to = room.instead
+  const resetAction = reset ? [resetNoticeAction(reset, !to)] : []
   return {
     id: "account-room",
     tone: "info",
@@ -186,7 +212,10 @@ export function accountRoomNotice(room: AccountRoomLine, now = Date.now()): Comp
     keepTitle: true,
     title: room.until !== null ? `Out until ${limitTime(room.until, now)}` : "Out of usage",
     description: to ? `${room.label} is out of usage` : `${room.label} is out; a message sent now waits for its reset`,
-    actions: to ? [{ label: room.starting ? `Start on ${shortAccount(to.label)}` : `Continue on ${shortAccount(to.label)}`, primary: true, disabled: room.busy, title: room.starting ? "This new Thread starts there and stays there" : "This Thread goes on there with its whole conversation, and stays there", onClick: room.go }] : [],
+    actions: [
+      ...to ? [{ label: room.starting ? `Start on ${shortAccount(to.label)}` : `Continue on ${shortAccount(to.label)}`, primary: true, disabled: room.busy, title: room.starting ? "This new Thread starts there and stays there" : "This Thread goes on there with its whole conversation, and stays there", onClick: room.go }] : [],
+      ...resetAction,
+    ],
     data: { "data-account-room": room.starting ? "new" : "thread" },
   }
 }
@@ -194,7 +223,8 @@ export function accountRoomNotice(room: AccountRoomLine, now = Date.now()): Comp
 /** A notice producer (`registerNotice`). */
 export function useAccountRoomNotice(): ComposerNotice | null {
   const room = useAccountRoom()
-  return room && accountRoomNotice(room)
+  const reset = useResetOffer(room?.harness, room?.account, room?.label ?? "")
+  return room && accountRoomNotice(room, undefined, reset)
 }
 
 /** A notice's words: what holds, then what follows from it. */
@@ -241,6 +271,7 @@ export function useAccountLimitNotice(): ComposerNotice | null {
   const active = pinned ?? selected
   const label = useAccounts((state) => state.providers.find((provider) => provider.provider === harness)?.label)
   const busy = useAccounts((state) => Boolean(state.busy))
+  const reset = useResetOffer(offer?.because === "refused" ? harness : undefined, offer?.from.name, label ?? "")
   // Read with the store, which reads the account again at its reset, so the window's time is checked as that lands.
   const roomBack = useAccounts((state) => {
     const held = harness ? state.limitOffers[harness] : undefined
@@ -266,6 +297,7 @@ export function useAccountLimitNotice(): ComposerNotice | null {
     description: text.description,
     actions: [
       ...(go ? [{ label: `Continue on ${to}`, primary: true, disabled: busy, title: conversation ? "This Thread goes on there with its whole conversation, and stays there" : `New ${label} Threads start on ${to}`, onClick: go }] : []),
+      ...(reset ? [resetNoticeAction(reset, !go)] : []),
       { label: "Not now", onClick: () => accounts.declineOffer(harness) },
     ],
     data: { "data-account-limit": offer.because },

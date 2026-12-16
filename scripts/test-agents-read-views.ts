@@ -10,14 +10,15 @@ import { AgentsWorld, type Script } from "./lib/agents-world.ts"
  * through `thread_history`'s search of its Thread, a page at a time.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-agents-read-views-"))
+const evidence = (letter: string) => [{ kind: "file" as const, ref: "/tmp/cache.txt", sha256: letter.repeat(64) }]
 const script: Script = async (turn) => {
   if (turn.text.includes("Fix the cache")) {
-    await turn.world.agents.report(turn.caller, { status: "done", summary: "Fixed the cache key: it dropped the tenant.", clientKey: "fixed" })
+    await turn.world.agents.report(turn.caller, { status: "done", summary: "Fixed the cache key: it dropped the tenant.", artifacts: evidence("a"), clientKey: "fixed" })
     return "The tenant id now goes into the cache key, so two tenants never share an entry."
   }
   // Its next piece of work: progress reported, the turn still running.
   if (turn.text.includes("Tidy the docs")) {
-    await turn.world.agents.report(turn.caller, { status: "progress", summary: "Now tidying the docs around it.", clientKey: "docs" })
+    await turn.world.agents.report(turn.caller, { status: "progress", summary: "Now tidying the docs around it.", artifacts: evidence("b"), clientKey: "docs" })
     return turn.world.hold(turn.conversation).then(() => "Docs tidied.")
   }
   if (turn.text.includes("Long work")) return turn.world.hold(turn.conversation).then(() => "Held.")
@@ -51,6 +52,10 @@ try {
   assert.ok(!("refused" in outcome), JSON.stringify(outcome))
   assert.ok(outcome.text.startsWith("done:") && outcome.text.includes("dropped the tenant"), `the outcome view is its result: ${outcome.text}`)
   assert.ok(!outcome.text.includes("tidying the docs"), "without the progress after it")
+  assert.ok(report.text.includes("b".repeat(64)) && !report.text.includes("a".repeat(64)))
+  assert.ok(outcome.text.includes("a".repeat(64)) && !outcome.text.includes("b".repeat(64)), "the same path can name distinct versions")
+  const sibling = await world.agents.read(world.caller(slow.conversation), { child: cache.child! })
+  assert.ok("refused" in sibling && !JSON.stringify(sibling).includes("b".repeat(64)), "only the owning tree can read the report")
   const none = await world.agents.read(apex.caller, { child: "slow", view: "outcome" })
   assert.ok(!("refused" in none) && none.text.startsWith("No result yet. It is working"), `a Fin with no result says so: ${JSON.stringify(none)}`)
 

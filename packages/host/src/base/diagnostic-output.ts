@@ -29,7 +29,7 @@ export function scrubRun(raw: string): string {
 
 const GAP = "[…]"
 /** The first or last part of a line. Don't leave an isolated surrogate at a cut. */
-function part(line: string, room: number, last = false): string {
+export function part(line: string, room: number, last = false): string {
   if (line.length <= room) return line
   if (room < 2) return "…"
   return last ? "…" + line.slice(1 - room).replace(/^[\uDC00-\uDFFF]/, "") : line.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/, "") + "…"

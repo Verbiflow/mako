@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { constants, existsSync } from "node:fs"
-import { access, mkdir, rename, rm } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { access, lstat, mkdir, opendir, readlink, rename, rm } from "node:fs/promises"
+import { dirname, join, relative, resolve, sep } from "node:path"
 import { commonDirOf, fileStamp, PARALLEL_CHECKOUT, personalGitConfigFiles, type Git } from "@mako/git"
 import { endChildInput } from "@mako/sessions/child-input"
 import { hostCommand } from "../base/host-command.js"
@@ -64,6 +64,45 @@ export async function reattachWorktree(git: Git, repoRoot: string, folder: strin
     await rm(beside, { recursive: true, force: true })
   }
   if (!(await workingCheckout(git, folder))) throw new Error(`Git couldn't make ${folder} a worktree of ${repoRoot} again.`)
+}
+
+/**
+ * A checkpoint can itself have staged, untracked and ignored files. Compare every entry with its work tree,
+ * including ignored directories, and hash the bytes without Git filters. A conversion that can't be proved
+ * identical keeps the checkout. This runs only on a failed restore.
+ */
+export async function restoredFilesMatch(git: Git, path: string, tree: string): Promise<boolean> {
+  const expected = new Map<string, string>()
+  const entries = await git.readOutput(path, ["ls-tree", "-rtz", tree])
+  for (const entry of entries.split("\0").slice(0, -1)) {
+    const tab = entry.indexOf("\t")
+    expected.set(entry.slice(tab + 1), entry.slice(0, tab))
+  }
+  const files: string[] = []
+  const ids: string[] = []
+  for await (const entry of await opendir(path, { recursive: true })) {
+    const file = relative(path, join(entry.parentPath, entry.name)).split(sep).join("/")
+    if (file === ".git" && entry.isFile()) continue
+    const saved = expected.get(file)
+    if (!saved || file.includes("\n") || file.includes("\r") || file.includes("\uFFFD")) return false
+    expected.delete(file)
+    if (entry.isDirectory()) {
+      if (!saved.startsWith("040000 tree ")) return false
+    } else if (entry.isSymbolicLink()) {
+      const target = await readlink(join(path, file), { encoding: "buffer" })
+      const oid = await git.text({ cwd: path, args: ["hash-object", "--stdin"], input: target, read: true })
+      if (saved !== `120000 blob ${oid}`) return false
+    } else if (entry.isFile()) {
+      const mode = (await lstat(join(path, file))).mode & 0o100 ? "100755" : "100644"
+      if (!saved.startsWith(`${mode} blob `)) return false
+      files.push(`./${file}\n`)
+      ids.push(saved.slice(saved.lastIndexOf(" ") + 1))
+    } else return false
+  }
+  if (expected.size) return false
+  if (!files.length) return true
+  const hashes = await git.run({ cwd: path, args: ["hash-object", "--no-filters", "--stdin-paths"], input: files.join(""), read: true })
+  return !hashes.truncated && hashes.stdout.toString("utf8") === `${ids.join("\n")}\n`
 }
 
 /**

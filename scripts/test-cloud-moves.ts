@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveRecords } from "@mako/host/conversations/live-records"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
+import { syncMemory } from "@mako/host/conversations/live-ledger"
+import { SessionMemory } from "@mako/host/threads/session-memory"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -16,7 +18,7 @@ import { z } from "zod"
 import { Git } from "@mako/git"
 import { decodeOperation, ThreadFileHistorySchema } from "@mako/protocol"
 import type { CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
-import { MoveCarrySchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest } from "@mako/protocol/moves"
+import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest } from "@mako/protocol/moves"
 import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
 import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
@@ -25,6 +27,7 @@ import { HarnessSkewLog, skewText } from "@mako/host/conversations/harness-skew"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { MoveNotQuietError } from "@mako/host/conversations/live-moves"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
 import type { ThreadId } from "@mako/host/contracts/thread-identity"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
@@ -249,7 +252,7 @@ function setup(name: string, options: { threads?: ThreadStore; worktree?: boolea
         work.waiting = work.waiting.filter((prompt) => !requestIds.includes(prompt.id))
       },
     },
-    remembered: () => ({ modeId: "access:full", settings: { model: "gpt-5.5" } }),
+    remembered: () => ({ settings: { model: "gpt-5.5" } }),
     step: (_conversationId, _move, step) => steps.push(step),
     newCloudThread: () => `t-${name.padEnd(16, "0").slice(0, 16).replace(/[^0-9a-f]/g, "a")}`,
     ...options.ready && { ready: { take: async () => options.ready } },
@@ -260,11 +263,9 @@ function setup(name: string, options: { threads?: ThreadStore; worktree?: boolea
 const move = (): MoveId => MoveIdSchema.parse(randomUUID())
 const ArgsSchema = z.array(z.unknown())
 const state = (s: Setup) => s.threads.execution(s.threads.journalPlacement(s.conversation)!.session)
-const PlanSchema = z.object({ phase: z.string(), checkpoint: z.object({ sha256: z.string() }).loose().optional(), carry: z.object({ ref: z.object({ sha256: z.string() }) }).loose().optional() }).loose()
-const plan = (s: Setup, id: string) => PlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", `${id}.json`), "utf8")))
+const plan = (s: Setup, id: string) => MovePlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", `${id}.json`), "utf8")))
 /** A move's arrival as it names its carry, if it does. */
 const CarryArrivalSchema = z.object({ carry: z.object({ sha256: z.string() }).loose().optional() }).loose()
-const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.string() }).loose(), manifest: MoveCarrySchema }).optional() }).loose()
 
 const ReadyFolderSchema = z.object({ folder: z.string() })
 const StagedCheckpointSchema = z.object({ checkpoint: z.object({ sha256: z.string() }) })
@@ -503,14 +504,13 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
     assert.notEqual(final.checkpoint.sha256, parentCheckpoint)
     const arrival = s.gateway.calls.find(call => call.channel === "mako:move-arrive")
     assert.equal(StagedCheckpointSchema.parse(arrival?.args[0]).checkpoint.sha256, final.checkpoint.sha256, "the handover includes the edit made during staging")
-    const saved = (key: string) => MovePlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", key + ".json"), "utf8")))
-    const departed = saved(id).handoff!
+    const departed = plan(s, id).handoff!
     const back = { ...departed, move: move(), source: departed.target, target: departed.source,
       sessions: departed.sessions.map(session => ({ ...session, generation: session.generation + 2 })) }
     s.threads.claim({ handoff: back, actor: s.threads.person(), operationId: randomUUID(), adopt: () => {
       for (const fin of fins) {
         const edge = s.threads.edges().of(fin.child)!
-        const child = saved(namedUuid("mako fin move\0" + id + "\0" + fin.child))
+        const child = plan(s, namedUuid("mako fin move\0" + id + "\0" + fin.child))
         assert.throws(() => s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: result.cloudThread } } }, cloudRuntimeOf), /confirm/)
         s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: child.cloudThread } } }, cloudRuntimeOf)
       }
@@ -552,40 +552,157 @@ try {
     world.say(conversation, "seed the native session")
     await world.settle()
     let live = world.live
-    const s = setup("metadata-plan", { make: (base) => ({ ...base, session: () => {
-      const found = live.session(conversation)
-      return found && { ...found, cwd: base.checkout(conversation)!.path }
-    } }) })
-    let cold: LiveConversations | undefined
-    const planWithoutJournals = async () => {
+    const s = setup("metadata-plan", { make: (base) => ({
+      ...base,
+      session: (id) => {
+        if (id !== conversation) return base.session(id)
+        const found = live.session(id)
+        return found && { ...found, cwd: base.checkout(id)!.path }
+      },
+      live: { ...base.live, pinnedAccount: (id, harness) => id === conversation ? live.pinnedAccount(id, harness, "move") : undefined },
+      devices: { call: async () => { throw new Error("unexpected destination call") }, adopt: async () => {} },
+    }) })
+    const planWithoutJournals = async (path: string, named = false) => {
       const noLoad = mock.method(LiveRecords.prototype, "load", () => { throw new Error("readiness loaded a conversation journal") })
+      const noRead = mock.method(LiveJournal.prototype, "read")
+      const noSliced = mock.method(LiveJournal.prototype, "readSliced")
       const noCommit = mock.method(LiveJournal.prototype, "commit", () => { throw new Error("readiness committed a conversation journal") })
-      try { return await s.moves.readyPlan(s.conversation) }
-      finally { noLoad.mock.restore(); noCommit.mock.restore() }
+      try {
+        assert.deepEqual((await s.moves.readyPlan(s.conversation)).paths, ["/codex/n-1.jsonl", path])
+        if (named) {
+          const check = await s.moves.check(s.conversation, { device: randomUUID() })
+          assert.ok(check.kind === "kept" && /named account/.test(check.reason), JSON.stringify(check))
+        }
+        assert.equal(noRead.mock.callCount() + noSliced.mock.callCount() + noLoad.mock.callCount(), 0)
+      } finally {
+        noLoad.mock.restore()
+        noRead.mock.restore()
+        noSliced.mock.restore()
+        noCommit.mock.restore()
+      }
     }
     try {
       const warm = live.session(conversation)
       assert.ok(warm?.nativeId && warm.nativePath, "the harness started and its native path is indexed")
-      assert.deepEqual((await planWithoutJournals()).paths, [warm.nativePath])
+      s.threads.registerJournal({ conversationId: conversation, createdAt: clock++, harness: warm.harness, bindings: [{ provider: warm.harness, nativeId: warm.nativeId, path: warm.nativePath }], ancestry: { parentId: s.conversation, placement: "parent-thread" } }, s.threads.person())
+      await planWithoutJournals(warm.nativePath)
       await world.close()
-      // A retired binding may name the same native session at its old path. Only the active binding is current.
-      const db = new DatabaseSync(join(world.root, "journals", `${conversation}.sqlite`))
-      try {
-        const row = z.object({ value: z.string() }).parse(db.prepare("SELECT value FROM metadata WHERE id=1").get())
-        const metadata = z.object({ control: z.object({ activeBindingId: z.string(), bindings: z.array(z.object({ id: z.string() }).loose()) }).loose() }).loose().parse(JSON.parse(row.value))
-        const binding = metadata.control.bindings.find((binding) => binding.id === metadata.control.activeBindingId)
-        assert.ok(binding)
-        metadata.control.bindings.unshift({ ...binding, id: randomUUID(), path: "/retired-binding/path" })
-        db.prepare("UPDATE metadata SET value=? WHERE id=1").run(JSON.stringify(metadata))
-      } finally { db.close() }
-      cold = new LiveConversations({ root: join(world.root, "journals"), appPath: world.root, driver: () => undefined, history: async () => null, emit: () => {} })
-      live = cold
-      assert.equal(live.held(conversation), undefined, "the journal is cold after reopening")
-      assert.deepEqual((await planWithoutJournals()).paths, [warm.nativePath], "the recovered listing still validates and carries the tab")
-      assert.equal(live.held(conversation), undefined, "planning left it cold")
+      const journals = join(world.root, "journals")
+      for (const account of ["work", "default", undefined, "invalid"] as const) {
+        const db = new DatabaseSync(join(journals, `${conversation}.sqlite`))
+        try {
+          const row = z.object({ value: z.string() }).parse(db.prepare("SELECT value FROM metadata WHERE id=1").get())
+          const metadata = z.object({ control: z.object({ activeBindingId: z.string(), bindings: z.array(z.object({ id: z.string() }).loose()) }).loose() }).loose().parse(JSON.parse(row.value))
+          const control = metadata.control
+          const binding = control.bindings.find((binding) => binding.id === control.activeBindingId)
+          assert.ok(binding)
+          control.bindings = [{ ...binding, id: randomUUID(), path: "/retired-binding/path", account: "obsolete" }, { ...binding, account }]
+          if (account === "invalid") control.activeBindingId = randomUUID()
+          db.prepare("UPDATE metadata SET value=? WHERE id=1").run(JSON.stringify(metadata))
+        } finally { db.close() }
+        live = new LiveConversations({ root: journals, appPath: world.root, driver: () => undefined, history: async () => null, emit: () => {} })
+        try {
+          assert.equal(live.held(conversation), undefined, "the secondary journal is cold after reopening")
+          if (account === "invalid") {
+            await assert.rejects(s.moves.readyPlan(s.conversation), /verify/)
+          } else {
+            assert.equal(live.pinnedAccount(conversation, warm.harness), account)
+            assert.doesNotMatch(JSON.stringify(live.listed()), /obsolete|nativeBindings|"pin":/)
+            await planWithoutJournals(warm.nativePath, account === "work")
+            assert.equal(live.held(conversation), undefined, "planning left it cold")
+            assert.ok(live.snapshot(conversation))
+            assert.equal(live.pinnedAccount(conversation, warm.harness), account)
+            assert.ok(live.letGo(conversation))
+            assert.equal(live.pinnedAccount(conversation, warm.harness), account, "eviction kept the active pin")
+          }
+        } finally { await live.stop() }
+      }
     } finally {
-      if (cold) await cold.stop()
-      else await world.close()
+      if (live === world.live) await world.close()
+      s.threads.close()
+    }
+  }
+  for (const change of ["account", "model", "effort"] as const) {
+    const settings = { model: change === "effort" ? undefined : "running", options: { effort: "high" } }
+    let pin: string | undefined = "default"
+    const s = setup("late-" + change, { make: (base) => ({
+      ...base,
+      session: (id) => {
+        const session = base.session(id)
+        return session && { ...session, settings }
+      },
+      live: { ...base.live, pinnedAccount: () => pin },
+      moves: { ...base.moves, release: async (input) => {
+        if (change === "account") pin = undefined
+        else if (change === "model") settings.model = "other"
+        else settings.options.effort = "low"
+        return base.moves.release(input)
+      } },
+    }) })
+    s.gateway.readyAnswer = { folder: s.checkout, carry: true, account: true }
+    const result = await s.moves.move(s.conversation, move())
+    assert.ok(result.kind === "kept-here" && /tuning/.test(result.reason), JSON.stringify(result))
+    assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
+    assert.equal(s.gateway.handOvers.size, 0)
+    s.threads.close()
+  }
+  // Losing the ledger write must never let a remembered grant override a restriction, whether
+  // it happened before planning, during preparation or while recovering a saved plan.
+  for (const when of ["before", "release", "restart"] as const) {
+    const ledger = new SessionMemory(join(root, `mode-${when}.sqlite`), { pid: process.pid, startedAt: Date.now(), label: "move fixture" })
+    ledger.remember("codex", "n-1", { modeId: "access:full" })
+    const failed = mock.method(ledger, "remember", () => { throw new Error("ledger write failed") })
+    const id = move()
+    let saved: string | undefined
+    let currentMode = "access:full"
+    const restrict = () => {
+      const before: LiveSnapshot["session"] = {
+        id: s.conversation, harness: "codex", nativeId: "n-1", cwd: s.checkout, connection: "connected",
+        status: "ready", modes: [], configOptions: [], currentMode,
+      }
+      currentMode = "access:ask"
+      syncMemory(ledger, before, { ...before, currentMode })
+    }
+    const s: Setup = setup("mode-" + when, { make: (base) => ({
+      ...base,
+      remembered: (harness, nativeId) => ledger.recall(harness, nativeId),
+      session: (key) => {
+        const session = base.session(key)
+        return session && { ...session, currentMode }
+      },
+      step: (conversation, moveId, step) => {
+        if (when === "restart" && step.kind === "packing" && !saved) {
+          saved = readFileSync(join(s.folder, "moves", id + ".json"), "utf8")
+          throw new Error("Stopped before preparation")
+        }
+        base.step(conversation, moveId, step)
+      },
+      moves: { ...base.moves, release: async (input) => {
+        if (when === "release") restrict()
+        return base.moves.release(input)
+      } },
+    }) })
+    try {
+      if (when === "before") restrict()
+      const first = await s.moves.move(s.conversation, id)
+      if (when === "restart") {
+        assert.ok(saved && first.kind === "kept-here" && /Stopped before preparation/.test(first.reason))
+        assert.equal(s.gateway.made.length, 0)
+        assert.equal(MovePlanSchema.parse(JSON.parse(saved)).sessions[0]?.currentMode, currentMode)
+        writeFileSync(join(s.folder, "moves", id + ".json"), saved)
+        restrict()
+        await s.fresh().settle()
+      }
+      assert.equal(failed.mock.callCount(), 1)
+      assert.equal(ledger.recall("codex", "n-1")?.modeId, "access:full")
+      if (when === "before") {
+        assert.ok(first.kind === "kept-here" && /choose its access level/.test(first.reason), JSON.stringify(first))
+        assert.equal(s.gateway.made.length, 0)
+      } else assert.match(plan(s, id).reason ?? "", /permissions changed/)
+      assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
+      assert.equal(s.gateway.handOvers.size, 0)
+    } finally {
+      ledger.close()
       s.threads.close()
     }
   }
@@ -608,9 +725,9 @@ try {
     const sent = plan(s, id)
     assert.equal(sent.phase, "started")
     // As the wire carries it: JSON, where an unset field is absent.
-    assert.deepEqual(z.json().parse(JSON.parse(JSON.stringify(arrive?.args))), z.json().parse(JSON.parse(JSON.stringify([{ move: id, folder: s.checkout, checkpoint: plan(s, id).checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", holdings: { "codex:sessions/n-1.jsonl": 2 }, open: { conversationId: s.conversation, modeId: "access:full", tuning: { model: "gpt-5.5" } } }], handoff: plan(s, id).handoff }]))), "the machine is told what the last send held, to hold at least that, to file the Thread under this Mac's IDs, and to open the session as it ran here before the claim")
+    assert.deepEqual(z.json().parse(JSON.parse(JSON.stringify(arrive?.args))), z.json().parse(JSON.parse(JSON.stringify([{ move: id, folder: s.checkout, checkpoint: plan(s, id).checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", holdings: { "codex:sessions/n-1.jsonl": 2 }, open: { conversationId: s.conversation, modeId: "access:auto", tuning: { model: "gpt-5.5" } } }], handoff: plan(s, id).handoff }]))), "the machine is told what the last send held, to hold at least that, to file the Thread under this Mac's IDs, and to open the session as it ran here before the claim")
     const start = s.gateway.calls.find((call) => call.channel === "mako:live-start")
-    assert.deepEqual(start?.args, ["codex", s.checkout, { conversationId: s.conversation, resume: "n-1", modeId: "access:full", tuning: { model: "gpt-5.5" } }], "resumed natively, with the settings it ran with")
+    assert.deepEqual(start?.args, ["codex", s.checkout, { conversationId: s.conversation, resume: "n-1", modeId: "access:auto", tuning: { model: "gpt-5.5" } }], "resumed natively, with the settings it ran with")
     assert.ok(s.gateway.calls.findIndex((call) => call.channel === "mako:move-arrive") < s.gateway.calls.findIndex((call) => call.channel === "mako:live-start"), "nothing starts before the arrival")
     assert.deepEqual(s.gateway.calls.find((call) => call.channel === "mako:move-ready")?.args, [{ folder: s.checkout, harnesses: ["codex"], launches: [{ harness: "codex", tuning: { model: "gpt-5.5" } }] }], "each session's launch settings read ahead, with the settings it runs with")
     assert.deepEqual(s.gateway.calls.find((call) => call.channel === "mako:move-ready")?.options, { refuseUnstarted: true }, "never queued: a cloud that can't start it says so at once")
@@ -803,7 +920,7 @@ try {
       assert.equal(asks, route === "old" ? 0 : 1)
       if (route === "ready") {
         assert.equal(result.kind, "moved")
-        assert.equal(CarryPlanSchema.parse(plan(moving, id)).carry?.manifest.tree, true, "the final capture includes the newly registered routes")
+        assert.equal(plan(moving, id).carry?.manifest.tree, true, "the final capture includes the newly registered routes")
       } else {
         assert.equal(result.kind, "kept-here")
         assert.equal(moving.work.running, "running")
@@ -1192,18 +1309,26 @@ try {
   }
 
   // A host that stopped after the release: the next one settles the move from its plan.
-  {
-    const s = setup("restart")
+  for (const stale of [false, true]) {
+    const s = setup("restart-" + stale)
     const id = move()
     s.gateway.handOverDown = new Error("the host stopped")
     s.gateway.unreachable = 1
     await s.moves.move(s.conversation, id)
     assert.equal(plan(s, id).phase, "released")
     s.gateway.handOverDown = undefined
-    // A new host: only the plan on disk and the stores it shares with the last one.
+    // An older host could have released under a different saved grant. It has no live observation on disk.
+    if (stale) {
+      const saved = plan(s, id)
+      delete saved.sessions[0]!.currentMode
+      saved.sessions[0]!.modeId = "access:full"
+      writeFileSync(join(s.folder, "moves", id + ".json"), JSON.stringify(saved))
+    }
     await s.fresh().settle()
-    assert.equal(plan(s, id).phase, "started")
-    assert.equal(state(s)?.state, "elsewhere")
+    assert.equal(plan(s, id).phase, stale ? "kept-here" : "started")
+    assert.equal(state(s)?.state, stale ? "here" : "elsewhere")
+    assert.equal(s.gateway.handOvers.size, stale ? 0 : 1)
+    s.threads.close()
   }
 
   // A Thread in the main checkout stays here and says why; so does one this Mac isn't signed in for.
@@ -1261,7 +1386,7 @@ try {
     assert.ok(file?.path)
     if (failure === "missing") rmSync(file.path)
     if (failure === "changed") writeFileSync(file.path, "other")
-    if (failure === "oversized") truncateSync(file.path, 21 * 1024 * 1024)
+    if (failure === "oversized") truncateSync(file.path, 256 * 1024 * 1024 + 1)
     const prompt = { id: randomUUID(), text: "after", assets, attachments: [{ ...file, data: undefined }] }
     s.work.waiting.push(prompt)
     const turn = randomUUID()
@@ -1687,7 +1812,7 @@ try {
     s.gateway.readyAnswer = { folder: s.checkout, carry: true }
     const id = move()
     assert.equal((await s.moves.move(s.conversation, id)).kind, "moved")
-    const carry = CarryPlanSchema.parse(plan(s, id)).carry
+    const carry = plan(s, id).carry
     const arrival = CarryArrivalSchema.parse(ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === "mako:move-arrive")?.args)[0])
     assert.equal(arrival.carry?.sha256, carry?.ref.sha256, "the arrival names the carry")
     assert.deepEqual(carry?.manifest.outside.map((entry) => entry.path), [join(tmp, "notes.md")])
@@ -1728,7 +1853,7 @@ try {
     assert.equal(s.gateway.made[0]?.folder, s.checkout, "made at the first repository's worktree")
     const ready = z.object({ repositories: z.array(z.object({ path: z.string(), url: z.string() })).optional() }).loose().parse(ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === "mako:move-ready")?.args)[0])
     assert.deepEqual(ready.repositories, [{ path: api, url: "https://github.com/octocat/Hello-World" }], "the machine clones the other as it gets ready")
-    const carry = CarryPlanSchema.parse(plan(s, id)).carry
+    const carry = plan(s, id).carry
     assert.deepEqual(carry?.manifest.repositories.map((repository) => repository.path), [s.checkout, api])
     assert.equal(carry?.manifest.folder, project)
     const arrival = z.object({ sessions: z.array(z.object({ open: z.object({ cwd: z.string().optional() }).loose().optional() }).loose()) }).loose().parse(ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === "mako:move-arrive")?.args)[0])

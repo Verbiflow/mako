@@ -1,8 +1,9 @@
 import { useCallback, useState, type ReactNode } from "react"
 import { CodePiece } from "@/components/ui/code-piece"
 import { chunk, readOnIdle } from "@/lib/code-chunk"
-import { acp, acpStore, useAcp } from "@/state/acp"
-import { stopCounts, stoppableChildren, threadChildren } from "@/state/apex-fins"
+import { acpStore, finActionOwner, useAcp, useRailAcp } from "@/state/acp-state"
+import { stopFins } from "@/state/live-stop"
+import { stopCounts, threadChildren } from "@/state/apex-fins"
 
 /**
  * Stop in an Apex's composer. While any of its Fins works, Stop asks first,
@@ -25,11 +26,13 @@ interface ApexStop {
 
 export function useApexStop({ conversationKey, onStopApex, phone }: { conversationKey: string | undefined; onStopApex: () => void; phone?: boolean }): ApexStop {
   const thread = useAcp((state) => (conversationKey ? state.conversations[conversationKey]?.threadId : undefined))
-  const [open, setOpen] = useState(false)
-  const close = useCallback(() => setOpen(false), [])
+  const owner = useRailAcp(state => finActionOwner(state, thread))
+  const [confirming, setConfirming] = useState<string>()
+  const open = Boolean(owner && owner === confirming)
+  const close = useCallback(() => setConfirming(undefined), [])
   const press = () => {
     if (open) close()
-    else if (stopCounts(threadChildren(acpStore.get(), thread)).working > 0) setOpen(true)
+    else if (owner && stopCounts(threadChildren(acpStore.get(), thread)).working > 0) setConfirming(owner)
     else onStopApex()
   }
   const stopApex = () => {
@@ -38,11 +41,9 @@ export function useApexStop({ conversationKey, onStopApex, phone }: { conversati
   }
   const stopAll = () => {
     close()
+    if (!owner || finActionOwner(acpStore.get(), thread) !== owner) return
     onStopApex()
-    const key = conversationKey
-    if (!key) return
-    const children = stoppableChildren(threadChildren(acpStore.get(), thread))
-    for (const child of children) void acp.stopAgent(key, child.nativeId)
+    stopFins(owner)
   }
   return {
     press,

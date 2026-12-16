@@ -1,3 +1,4 @@
+import { windowsPath } from "@mako/host/contracts/worktree-paths"
 export { formatTokens, formatUsd } from "@mako/sessions/amounts"
 
 const time = new Intl.DateTimeFormat(undefined, {
@@ -122,7 +123,8 @@ export function formatRate(perMillion: number) {
 
 export function workspaceName(cwd?: string) {
   if (!cwd) return "Workspace"
-  return cwd.split("/").filter(Boolean).at(-1) ?? cwd
+  const path = windowsPath(cwd) ? cwd.replaceAll("\\", "/") : cwd
+  return path.split("/").filter(Boolean).at(-1) ?? cwd
 }
 
 export function fileName(path: string) {

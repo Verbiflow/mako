@@ -102,9 +102,8 @@ export interface IgnoredInMain {
  * What the move into this Thread's worktree left for its agent to check, as
  * the card above the composer shows it to the person: files that came on
  * timing alone (`tookOnTiming`), which worktree_bring `putBack` returns, and
- * changes that stayed in the main checkout because they might be this
- * Thread's or nobody can be named for them, which worktree_bring `stayed`
- * brings. Absent once there's nothing left to check.
+ * changes left in the main checkout. `stayed` brings the ones that might
+ * be this Thread's. Those with no attribution need explicit `entries`. Absent once there's nothing left to check.
  */
 export interface AfterMove {
   tookOnTiming?: ChangeCount & { paths: string[] }
@@ -265,12 +264,17 @@ function named(checkout: Pick<ThreadCheckout, "path">, worktree: Pick<ThreadWork
   return relative(checkout.path, worktree.path) || basename(worktree.path)
 }
 
+async function existingPlacement(current: ThreadCheckout | undefined, cwd: string): Promise<string | undefined> {
+  if (current && (await within(current.path, cwd)))
+    return `Continue here. This Session already edits in this Thread's worktree, ${current.path}, on ${current.branch}.`
+}
+
 /** The same folder's project root and uncommitted files, for a move's request. */
 export async function moveablePlace(git: Git, worktrees: Worktrees | null, conversationId: string, cwd: string) {
   if (!worktrees) return { refused: "Worktrees need the Thread store, which didn't open." }
   const current = worktrees.threadCheckout(conversationId)
-  if (current && (await within(current.path, cwd)))
-    return { refused: `This Session already edits in this Thread's worktree, ${current.path}, on ${current.branch}.` }
+  const refused = await existingPlacement(current, cwd)
+  if (refused) return { refused }
   const linked = (await locateCheckout(cwd))?.linked
   // Another Thread's worktree (a Fin started in its Apex's) is a checkout it moves out of, taking only its own changes,
   // as a Fin started with a workspace is made from it. Only one Mako didn't make is the agent's own to keep.
@@ -447,7 +451,11 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
     async move(conversationId, wanted = {}) {
       if (wanted.branch || wanted.base) {
         if (!deps.worktrees) throw new Error("Worktrees aren't available here.")
-        await deps.worktrees.wantBranch(conversationId, cwdOf(conversationId), wanted)
+        // A Session already there needs no branch validated or remembered for a later move.
+        const cwd = cwdOf(conversationId)
+        const refused = await existingPlacement(deps.worktrees.threadCheckout(conversationId), cwd)
+        if (refused) throw new Error(refused)
+        await deps.worktrees.wantBranch(conversationId, cwd, wanted)
       }
       const asked = await deps.moves.ask(conversationId)
       const named = [wanted.branch && `on ${wanted.branch}`, wanted.base && `from ${wanted.base}`].filter(Boolean).join(" ")
@@ -637,7 +645,7 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_status",
     {
       description:
-        "Call when you're unsure which checkout your edits land in, and before moving, bringing files, updating, merging or removing. Says whether this Session edits in the main checkout, this Thread's worktree, another Thread's (a Fin in its Apex's) or one made outside Mako; the folder, branch and uncommitted files, and in the main checkout whose those changes are: this Thread's, other Threads', the user's, or unknown. In this Thread's worktree: its commits, how far behind its base it is, whether its work landed, and its pull request's checks in a word. Also where a move you asked for stands (afterMove).",
+        "Call before changing checkouts or using another worktree tool. Use editsIn to identify the current checkout. Check branch, uncommitted files and, in main, who changed them. In this Thread's worktree, check afterMove, commits, distance behind base, landing and PR checks.",
       inputSchema: z.object({ ignored: z.boolean().optional().describe("true: list the main checkout's ignored paths.") }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -646,10 +654,10 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
   server.registerTool(
     "worktree_bring",
     {
-      description: "Bring files from the originating main checkout into this Thread's worktree: after a move (worktree_status's afterMove), stayed: true for what it left that might be this Thread's, putBack for what it took that isn't; and ignored files, when the recipe's carry changed, this Thread needs a one-off local file, or a linked entry must become this worktree's own. Reads no file values; refuses outside paths and Python virtual environments.",
+      description: "Bring files from main into this worktree. Choose one per call. Use entries for ignored paths or selected changes from worktree_status afterMove, stayed: true for all mightBeThisThread changes, or putBack for files moved by mistake. Inspect notAttributed files before selecting any in entries. Omit all three for the recipe's carry.",
       inputSchema: z.object({
-        entries: z.array(z.object({ path: checkoutPattern, link: z.boolean().optional().describe("true: share it with the main checkout; copied by default.") }).strict()).max(20).optional().describe("Ignored files: leave out for the recipe's carry, or name paths or patterns. After stayed's read: each change it left that is this Thread's."),
-        stayed: z.literal(true).optional().describe("After a move: bring the changes it left that might be this Thread's, once you've read them, naming each in entries."),
+        entries: z.array(z.object({ path: checkoutPattern, link: z.boolean().optional().describe("true: share it with the main checkout; copied by default.") }).strict()).max(20).optional().describe("Ignored paths or patterns, or exact paths of changes the move left. Bring only changes you verified belong to this Thread."),
+        stayed: z.literal(true).optional().describe("Bring all mightBeThisThread changes together. Inspect notAttributed paths before selecting any in a separate entries call."),
         putBack: z.array(z.string().min(1).max(1_000)).min(1).max(1_000).optional().describe("After a move: files it took that aren't this Thread's, to return."),
       }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -665,10 +673,10 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_move",
     {
       description:
-        "Call when the user asks for this work on its own branch or in a worktree, or when you'd otherwise make a worktree or copy the checkout. Moves this Thread into its own worktree on a new branch (for a project folder holding several repositories, one per repository), so its edits stay out of the main checkout. Use this instead of `git worktree add`, `git checkout -b`, a copy or a worktree tool of your own: Mako, its Changes panel and the recipe's checks see only this Thread's checkouts. branch names it (Mako names one when left out); base starts it from another commit, branch or tag. It brings only this Thread's own uncommitted changes, so others' work in the checkout is no reason not to move; what might be this Thread's stays, for worktree_bring. This Session and the Thread's other Sessions in this checkout move together. Returns at once with what will come and stay; the move happens once your turn ends, and the message you get in the worktree lists the outcome. It goes without asking, as your own work, except on a read-only access, where it's refused.",
+        "Call when you need a new branch instead of `git worktree add`. Check worktree_status first. Stay in this Thread's worktree. You can move out of another Thread's worktree, but not one made outside Mako. With several repositories omit base. Only this Thread's edits follow. Check afterMove for worktree_bring. This Session and the Thread's other Sessions in this checkout move together when your turn ends. It goes without asking, as your own work, except on a read-only access, where it's refused.",
       inputSchema: z.object({
         branch: z.string().min(1).max(200).optional().describe("The new branch's name; it must not exist yet."),
-        base: z.string().min(1).max(200).optional().describe("The commit, branch or tag to start it from; the checkout's own commit when left out."),
+        base: z.string().min(1).max(200).optional().describe("One repository only. Start from this commit, branch or tag. Defaults to the checkout's commit."),
       }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -678,7 +686,7 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_update",
     {
       description:
-        "Call when the user asks to update this branch from main, when your work needs what main has now, or before a pull request when worktree_status says the branch is behind. Fetches and merges main (or origin/main, or this Thread's target) into this Thread's worktree branch, as the Git sidebar's Update does. base: the branch this work goes into from now on (a release branch, a branch it's stacked on), kept for Update, pull_request_open and the Changes diff; main's name clears it. Never rebases or force-pushes. Refused with uncommitted tracked changes, during another merge or rebase, or off the branch. Conflicts leave the merge in progress, with the files and how to finish. A project folder updates each repository on its own.",
+        "Call when asked to update or when behind before a PR. Fetches and merges main or this Thread's target into its worktree branch. Set base to change the target for updates, PRs and diffs, or name main to clear it. Commit tracked edits first. Each repository updates separately. Resolve conflicts in the pending merge. Never rebases or force-pushes.",
       inputSchema: z.object({ base: z.string().min(1).max(200).optional().describe("The branch this Thread's work goes into from now on.") }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -688,7 +696,7 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_merge",
     {
       description:
-        "Call when the user asks to merge this Thread's work, or on full access when merging is the next step of its work. Merges the branch of this Thread's worktree into the branch the main checkout has out. Mako merges only when it's safe (everything on the branch committed, the main checkout clean and idle, no conflicts); otherwise it says what's in the way and changes nothing. A project folder holding several repositories merges every repository with commits together: each is checked first, and one that can't merge keeps all of them from merging. This merges on this computer; a pull request merges on GitHub with pull_request_merge. The branch and the worktree stay.",
+        "Call when asked to merge locally or as the next step on full access. Merges into the main checkout's current branch. Commit first. All repositories must pass checks for conflicts and a clean, idle main checkout. Keeps the branch and worktree. For GitHub use pull_request_merge.",
       inputSchema: none,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -698,7 +706,7 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_remove",
     {
       description:
-        "Call when the user asks to clean up this Thread's worktree or to go back to the main checkout. Removes its folder. Called from inside the worktree, it removes it once your turn ends, and this Thread's conversations there go on in the same folder of the main checkout. Refused while anything else runs in it or anything in it is uncommitted. The branch stays with everything committed on it.",
+        "Call when asked to remove this worktree or go back to the main checkout. Refused while other work runs here or files remain uncommitted. Removal from inside waits for your turn to end. Sessions resume in main. The branch stays.",
       inputSchema: none,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },

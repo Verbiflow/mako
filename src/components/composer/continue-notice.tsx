@@ -8,7 +8,7 @@ import type { ComposerNotice } from "@/extend/notices"
 import { harnessLabel } from "@/lib/harness-label"
 import { copyAge } from "@/lib/format"
 import { activeAcp, useAcp } from "@/state/acp"
-import { askContinueOffer, continueInCloud, dismissContinue, useCloudContinues } from "@/state/cloud-continues"
+import { askContinueOffer, continueInCloud, continueNoticeChoice, dismissContinue, useCloudContinues } from "@/state/cloud-continues"
 import { confirmAction } from "@/state/confirm"
 import { shallowEqual } from "@/state/store"
 import { MoveSteps as Steps } from "./move-steps"
@@ -23,13 +23,14 @@ import { localWords } from "@mako/protocol/computer-words"
 export function useContinueNotice(): ComposerNotice | null {
   const copy = useAcp((state) => {
     const active = activeAcp(state)
-    return active?.kind === "live" && active.copy && active.cloudContinue ? { key: active.key, device: active.elsewhere ?? "Its computer", choice: active.cloudContinue } : undefined
+    if (active?.kind !== "live" || !active.copy || !active.cloudContinue) return
+    return { key: active.key, device: active.elsewhere ?? "Its computer", choice: active.cloudContinue, fins: active.fins, total: active.children?.total }
   }, shallowEqual)
   const pressed = useCloudContinues((state) => (copy ? state.continuing[copy.key] : undefined))
   if (!copy) return null
   const { key, device, choice } = copy
   if (pressed) return pressedNotice(key, device, pressed.step, choice)
-  return listedNotice(key, device, choice)
+  return listedNotice(key, device, continueNoticeChoice(choice, copy.fins, copy.total))
 }
 
 /** A continue pressed in this window, as the host carries it. */

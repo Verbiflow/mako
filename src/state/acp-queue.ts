@@ -1,6 +1,8 @@
+import { separatePromptFiles } from "@mako/host/contracts/prompt-attachments"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { CloudRecoveryError, hostInterruption, recoveryHold } from "@mako/host/contracts/host-connection"
 import { updateLive } from "./acp-live"
+import { cloudAccountStore } from "@/state/cloud-account"
 import { cloudMovesStore, moveInFlight } from "@/state/cloud-moves"
 import { continueTurnPrompt, type PendingPrompt } from "@/state/prompt-delivery"
 import type { InterruptionReason } from "@/lib/types"
@@ -9,7 +11,7 @@ import { threadsStore } from "@/state/thread-store"
 import { hydrateLive, readLive } from "@/state/live-recovery"
 import { stagePrompt, removePendingPrompt } from "@/state/acp-pending"
 import { liveSettingsTarget, settingsForSend } from "@/state/composer-settings"
-import { revealWorkedProject } from "@/state/prefs"
+import { revealWorkedProject } from "@/state/rail-projects"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { LiveActionInput, PromptAttachment } from "@/lib/types"
 import { readLiveSnapshot } from "@/state/live-history"
@@ -25,18 +27,52 @@ import { modeSettled, refusedNarrowing } from "@/state/live-mode"
 import { DeliveryWaitError, WAITING_FOR_MAKO, quietTimer, waitsFor, withinPatience } from "@/state/delivery-policy"
 import { beginDelivery, commandId, deliveryState, durableAttachments, pendingMessages, refusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
 
+/** A conversation ID alone cannot authorize an unsent message after another sign-in or a change of owner. */
+export function remoteDestination(id: string): string | undefined {
+  const live = acpStore.get().conversations[id]
+  if (live?.kind !== "live" || !live.elsewhere) return
+  const state = cloudAccountStore.get().account?.state
+  const sender = state?.status === "signed-in" ? [state.account.id, state.device.id] : undefined
+  return JSON.stringify([sender, live.threadId, live.sessionId, live.elsewhere])
+}
+
+const CHANGED_DESTINATION = "The destination changed. Check the conversation before sending your message."
+
 // The timer changes what the person sees. The durable record, set before the bridge is called, stays
 // until a receipt or a definite refusal, even if the answer comes after the timer or this desk closes.
 const dispatched = new Set<string>()
-async function dispatch<T>(id: string, requestId: string, kind: "prompt" | "steer", send: () => Promise<T>): Promise<T> {
-  if (!await beginDelivery(requestId)) throw new DeliveryWaitError()
-  // An earlier command in the same lane, or a wake during mode selection, can have learned of a hold.
-  if (cloudHold(id)) {
-    refusedDelivery(requestId, kind, true)
-    throw new CloudRecoveryError(false, id)
-  }
+const preparing = new Map<string, string>()
+async function dispatch<T>(id: string, requestId: string, kind: "prompt" | "steer", destination: string | undefined, files: PromptAttachment[], send: (prepared: PromptAttachment[]) => Promise<T>): Promise<T> {
   dispatched.add(requestId)
-  const answer = send().catch((error: Error) => {
+  const deliver = async () => {
+    if (destination !== remoteDestination(id)) throw new Error(CHANGED_DESTINATION)
+    // A restarted desk can resume transferring bytes. Only the following admission needs a receipt.
+    // Only the host knows the current owner. A restored window can still be missing the account listing.
+    if ((separatePromptFiles(files) || files.some(file => file.size === undefined)) &&
+        files.every(file => file.path && file.data === undefined) && deliveryState(requestId) === "ready" && !cloudHold(id)) {
+      const attempt = crypto.randomUUID()
+      preparing.set(requestId, attempt)
+      try {
+        files = await getMako().preparePromptFiles(id, files, attempt)
+      } catch (error) {
+        if (!deliveryState(requestId)) throw new DeliveryWaitError()
+        if (!deliveries.has(requestId) && error instanceof Error && !waitsFor(error)) {
+          refusedDelivery(requestId, kind, true)
+          markWaiting(id, requestId, "This message wasn’t sent")
+          toast.error(error.message)
+        }
+        throw error
+      } finally { preparing.delete(requestId) }
+    }
+    if (!await beginDelivery(requestId)) throw new DeliveryWaitError()
+    if (destination !== remoteDestination(id)) throw new Error(CHANGED_DESTINATION)
+    // An earlier command in the same lane, or a wake during mode selection, can have learned of a hold.
+    if (cloudHold(id)) throw new CloudRecoveryError(false, id)
+    if (!deliveries.has(requestId)) markWaiting(id, requestId, WAITING_FOR_MAKO)
+    return send(files)
+  }
+  const answer = deliver().catch((error: Error) => {
+    if (error instanceof DeliveryWaitError) throw error
     const held = holdCloud(id, { error }, true)
     if (held) {
       if (!held.unconfirmed) {
@@ -139,7 +175,8 @@ export function sendTo(
   if (dispatched.has(requestId) || deliveryState(requestId) === "checking") return Promise.resolve(true)
   const current = acpStore.get().conversations[id]
   if (current?.kind === "live") stagePrompt(id, { id: requestId, text, attachments: durableAttachments(attachments), bindingId })
-  const delivery = inLane(id, () => attemptSend(id, text, attachments, requestId, bindingId))
+  const destination = remoteDestination(id)
+  const delivery = inLane(id, () => attemptSend(id, text, attachments, requestId, bindingId, destination))
     .finally(() => deliveries.delete(requestId))
   deliveries.set(requestId, delivery)
   return delivery
@@ -148,9 +185,10 @@ export function sendTo(
 async function attemptSend(
   id: string,
   text: string,
-  attachments: PromptAttachment[] = [],
-  requestId: string = crypto.randomUUID(),
-  bindingId?: string
+  attachments: PromptAttachment[],
+  requestId: string,
+  bindingId: string | undefined,
+  destination: string | undefined
 ): Promise<boolean> {
   const current = acpStore.get().conversations[id]
   if (!current || current.kind !== "live" || !hasBridge()) return false
@@ -172,7 +210,8 @@ async function attemptSend(
     updateAcpConversation(id, (conversation) => ({ ...conversation,
       pendingPrompts: conversation.pendingPrompts?.map((prompt) => prompt.id === requestId ? { ...prompt, delivery: { tuning } } : prompt),
     }))
-    saveMessage({ kind: "prompt", conversationId: id, requestId, text, attachments, bindingId, tuning })
+    if (destination !== remoteDestination(id)) throw new Error(CHANGED_DESTINATION)
+    saveMessage({ kind: "prompt", destination, conversationId: id, requestId, text, attachments, bindingId, tuning })
     const held = holdsBack(id, requestId)
     if (held) {
       markWaiting(id, requestId, held)
@@ -181,9 +220,9 @@ async function attemptSend(
     // An access change on its way settles first: no turn starts under the level the person just left (`live-mode.ts`).
     const refusal = refusedNarrowing(id, await modeSettled(id))
     if (refusal) throw new Error(refusal)
-    await dispatch(id, requestId, "prompt", async () => {
-      if (bindingId) await getMako().liveContinue(id, bindingId, requestId, text, attachments, tuning)
-      else await getMako().livePrompt(id, requestId, text, attachments, tuning)
+    await dispatch(id, requestId, "prompt", destination, attachments, async prepared => {
+      if (bindingId) await getMako().liveContinue(id, bindingId, requestId, text, prepared, tuning)
+      else await getMako().livePrompt(id, requestId, text, prepared, tuning)
       settleMessage(requestId)
       updateAcpConversation(id, (conversation) => ({ ...conversation, pendingPrompts: conversation.pendingPrompts?.map((prompt) =>
         prompt.id === requestId ? { ...prompt, unconfirmed: false, checking: false, waiting: undefined } : prompt) }))
@@ -206,6 +245,13 @@ async function attemptSend(
     if (snapshot?.requests.some(request => request.id === requestId) ||
         snapshot?.control?.transfers.some(transfer => transfer.input.id === requestId)) {
       settleMessage(requestId)
+      return true
+    }
+    // A restored message no longer has a composer to put its words and files back into.
+    if (current.pendingPrompts?.some(prompt => prompt.id === requestId && prompt.unconfirmed)) {
+      refusedDelivery(requestId, "prompt", true)
+      markWaiting(id, requestId, "This message wasn’t sent")
+      toast.error(error instanceof Error ? error.message : String(error))
       return true
     }
     settleMessage(requestId)
@@ -237,18 +283,19 @@ export function steerTo(id: string, text: string, attachments: PromptAttachment[
   if (dispatched.has(requestId) || deliveryState(requestId) === "checking") return Promise.resolve(true)
   const current = acpStore.get().conversations[id]
   if (current?.kind === "live") stagePrompt(id, { id: requestId, text, attachments: durableAttachments(attachments), steering: true })
-  const delivery = inLane(id, () => attemptSteer(id, text, attachments, requestId)).finally(() => deliveries.delete(requestId))
+  const destination = remoteDestination(id)
+  const delivery = inLane(id, () => attemptSteer(id, text, attachments, requestId, destination)).finally(() => deliveries.delete(requestId))
   deliveries.set(requestId, delivery)
   return delivery
 }
 
-async function attemptSteer(id: string, text: string, attachments: PromptAttachment[], requestId: string): Promise<boolean> {
+async function attemptSteer(id: string, text: string, attachments: PromptAttachment[], requestId: string, destination: string | undefined): Promise<boolean> {
   const current = acpStore.get().conversations[id]
   if (current?.kind !== "live" || !hasBridge()) return false
   attachments = durableAttachments(attachments)
   const turn = current.session.status === "running" ? current.requests?.find((request) => request.status === "dispatching") : undefined
-  if (!turn) return attemptSend(id, text, attachments, requestId, current.replyBindingId)
-  saveMessage({ kind: "steer", conversationId: id, requestId, text, attachments })
+  if (!turn || destination !== remoteDestination(id)) return attemptSend(id, text, attachments, requestId, current.replyBindingId, destination)
+  saveMessage({ kind: "steer", destination, conversationId: id, requestId, text, attachments })
   stagePrompt(id, { id: requestId, text, attachments, steering: true })
   const held = holdsBack(id, requestId)
   if (held) {
@@ -264,7 +311,7 @@ async function attemptSteer(id: string, text: string, attachments: PromptAttachm
     toast.error(refusal)
     return false
   }
-  let steered = await steerOnce(id, input)
+  let steered = await steerOnce(id, input, destination)
   const by = Date.now() + 2_000
   for (const delay of STEER_DELAYS) {
     if (steered === "steered" || steered === "held" || !("busy" in steered) || Date.now() + delay > by) break
@@ -272,7 +319,7 @@ async function attemptSteer(id: string, text: string, attachments: PromptAttachm
     const live = acpStore.get().conversations[id]
     if (live?.kind !== "live" || live.session.status !== "running" || live.epoch !== current.epoch ||
         !live.requests?.some(request => request.id === turn.id && request.status === "dispatching")) break
-    steered = await steerOnce(id, input)
+    steered = await steerOnce(id, input, destination)
   }
   if (steered === "held" && current.pendingPrompts?.find(prompt => prompt.id === requestId)?.unconfirmed) {
     markWaiting(id, requestId, "This message wasn’t sent")
@@ -290,13 +337,13 @@ async function attemptSteer(id: string, text: string, attachments: PromptAttachm
     return true
   }
   if (steered.refused) toast(steered.refused)
-  return attemptSend(id, text, attachments, requestId, current.replyBindingId)
+  return attemptSend(id, text, attachments, requestId, current.replyBindingId, destination)
 }
 
-async function steerOnce(id: string, input: Extract<LiveActionInput, { kind: "steer" }>): Promise<Steered | { busy: string; refused: string | undefined }> {
+async function steerOnce(id: string, input: Extract<LiveActionInput, { kind: "steer" }>, destination: string | undefined): Promise<Steered | { busy: string; refused: string | undefined }> {
   try {
-    const action = await dispatch(id, input.id, "steer", async () => {
-      const result = await getMako().liveAction(id, input)
+    const action = await dispatch(id, input.id, "steer", destination, input.attachments, async attachments => {
+      const result = await getMako().liveAction(id, { ...input, attachments })
       if (result.state.kind === "not-accepted") refusedDelivery(input.id, "steer")
       else if (result.state.kind !== "dispatching") {
         settleMessage(input.id)
@@ -388,6 +435,12 @@ export async function resumeMessage(command: Extract<OutboxCommand, { kind: "ste
   if (current?.kind !== "live" || dispatched.has(requestId) || deliveries.has(requestId)) return
   const delivery = deliveryState(requestId)
   if (!delivery) return
+  if (command.destination !== remoteDestination(id)) {
+    // Keep the words in the original outbox. Never show them to a different account or retry an uncertain send.
+    if (delivery === "ready") refusedDelivery(requestId, command.kind, true)
+    markWaiting(id, requestId, CHANGED_DESTINATION)
+    return
+  }
   const action = current.control?.actions?.find(each => each.input.id === requestId)
   if (current.requests?.some(request => request.id === requestId) ||
       current.control?.transfers.some(transfer => transfer.input.id === requestId) ||
@@ -457,9 +510,18 @@ export function sendWaitingNow(conversation: string, requestId?: string): Promis
  * reached it: then the host's queue shows it, where it can be removed too.
  */
 export function discardWaiting(conversation: string, requestId: string): boolean {
-  if (deliveries.has(requestId)) return false
+  // Removing a preparing row prevents beginDelivery from taking it, even if the upload finishes later.
+  const attempt = preparing.get(requestId)
+  if ((deliveries.has(requestId) || dispatched.has(requestId)) && !(attempt && deliveryState(requestId) === "ready")) return false
   settleMessage(requestId)
+  if (attempt) {
+    // Removing the row is authoritative even if the local host has already gone away.
+    void getMako().cancelPromptFiles(attempt).catch(() => undefined)
+    updateLive(conversation, live => ({ ...live, sending: false }))
+  }
   removePendingPrompt(conversation, requestId)
+  // A receipt-only row may already have exhausted its automatic checks. Resume the rows behind it now.
+  void sendWaitingNow(conversation)
   return true
 }
 

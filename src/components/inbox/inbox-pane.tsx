@@ -19,7 +19,7 @@ import { loadApexSuggestions, loadClusters, useRouting } from "@/state/routing"
 import { LeadSuggestionRow, SplitSuggestionRow } from "@/components/inbox/apex-suggestion-rows"
 import { markThreadReviewed, setThreadAttention } from "@/state/threads"
 import { useThreads } from "@/state/thread-store"
-import { threadTitle } from "@/state/thread-titles"
+import { useThreadTitleLookup } from "@/state/thread-titles"
 
 /** The fields an agent's ask for values takes, drawn over the composer from this chunk too (`VariablesAskSlot`). */
 export { VariablesAsk } from "@/components/composer/variables-ask"
@@ -76,6 +76,7 @@ type TodayItem = ReadInboxItem & { path: string; entry: ReadEntry }
 
 /** Today's reads as rows, each its Thread as the catalog has it, past what's still to read. */
 function useReadToday(toRead: readonly ReadInboxItem[], now: number): TodayItem[] {
+  const titleOf = useThreadTitleLookup()
   const entries = useInboxRead((state) => state.entries)
   const refs = useThreads((state) => state.threads)
   return useMemo(() => {
@@ -84,9 +85,9 @@ function useReadToday(toRead: readonly ReadInboxItem[], now: number): TodayItem[
     return readToday(entries, now).flatMap((entry): TodayItem[] => {
       const ref = byPath.get(entry.path)
       if (!ref || pending.has(`read:${entry.path}`)) return []
-      return [{ kind: entry.kind, key: `today:${entry.path}`, path: entry.path, entry, title: threadName(threadTitle(ref.threadId), ref, harnessLabel), harness: ref.harness, at: entry.readAt, ...(entry.detail && { detail: entry.detail }), open: { kind: "ref", ref } }]
+      return [{ kind: entry.kind, key: `today:${entry.path}`, path: entry.path, entry, title: threadName(titleOf(ref.threadId, ref.path), ref, harnessLabel), harness: ref.harness, at: entry.readAt, ...(entry.detail && { detail: entry.detail }), open: { kind: "ref", ref } }]
     })
-  }, [entries, refs, toRead, now])
+  }, [entries, refs, toRead, now, titleOf])
 }
 
 function summary(asks: number, toRead: number): string {

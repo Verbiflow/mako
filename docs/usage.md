@@ -117,7 +117,8 @@ what's left, its reset, where an even pace would leave it, what its next reset
 gives back, a kept reading's age, and Manage accounts. Nothing in a pool
 switches accounts; the one switch is the person's ("Continue on …"). Under the
 pool each account keeps its row with what isn't a window: in use, its plan,
-balances, reset credits, a reading's age, and an error with its fix. ⌘U opens
+balances, reset credits with "Use a reset" (`docs/multiple-accounts.md`, Reset
+credits), a reading's age, and an error with its fix. ⌘U opens
 Settings › Usage (`view.usage`, on the desk and in a laptop's browser), and the
 palette finds Usage by that command, its key beside it.
 
@@ -155,7 +156,7 @@ last reading is older than that). And a harness whose plan is spent
 where Mako can't see it (`usedElsewhere`: Claude on the web and the phone,
 Codex in ChatGPT and its own CLI) has its account in use read every five
 minutes while any window listens. What a cheaper read can't say (the plan's
-name, Codex's reset credits) stands from the last full reading. `test-account-usage.ts`
+name, Claude's and Codex's reset credits) stands from the last full reading. `test-account-usage.ts`
 holds both.
 
 The phone's and the browser's Settings › Usage say the same word to every Mac
@@ -188,3 +189,46 @@ larger input total, preferring the more detailed cache split on a tie. The
 ledger stores revisions and reported zeroes separately so older builds can
 still write records. It keeps file cursors and historical events. Records
 already merged by an older version cannot always be reconstructed.
+
+### Where a call counts
+
+The host that ran a call counts it. A paired device viewing the Thread uses the
+owner’s session. A move can put the same native record in two harness stores.
+The usage worker reads the local Thread store’s confirmed handoffs for the
+ledger window and matches their Sessions to native bindings and journals
+(`moved-sessions.ts`). Session generations order the releases. A call through
+the release time belongs to the sender. On a return, the receiving device
+keeps its own earlier calls and skips the interval it spent away. A refused
+move changes nothing. This is applied when summing, so a late claim corrects
+the next summary even if the file has since gone. It needs no history download.
+
+The local Spend view covers this computer’s calls, including work before
+sign-in. A device sends the account only calls and plan readings since this
+enrollment began. The worker cuts calls before summing hours, so changing
+accounts partway through an hour keeps earlier work local. The host pins the
+upload to that enrollment through a token renewal. Signing out drops pending
+work. A failed upload during a disconnect prompts one fresh summary when the
+link returns while the host is running. A clean reconnect reads nothing.
+A cloud machine publishes under its own machine identity. Viewing another
+device’s Thread adds no spend to the viewer.
+
+The account holds snapshots by place. The desk’s Across your account and
+the browser’s Spend read the same rows. Adding a local summary to those rows
+would count that device twice. The desk reads them on opening. The browser
+also refreshes while visible. The account has no individual call IDs, model
+breakdown, paths or file changes in these digests. Live context and the
+Thread’s own turn totals follow the Session. A plan reading describes the
+provider login, including activity outside Mako, and is never added to spend.
+Product analytics and diagnostics have separate local consent settings
+(`Telemetry`). Neither supplies usage figures. Signing out discards their
+unsent events. A batch waiting for a connection checks which events are
+still allowed before sending (`scripts/test-telemetry.ts`).
+
+A timestamp absent from a provider record may come from a file clock. Clock
+skew near a release or enrollment can misattribute those calls. A manually
+copied store, a fork that changes the native ID, or a move without a matching
+handoff and binding cannot always be recognized. Existing account snapshots
+change when the place next publishes. A digest alone cannot reconstruct an
+expired ledger or correct copies on a device that never reports again.
+`scripts/test-account-usage-places.ts` checks a device round trip, reopening
+after the native file disappears, a same-hour account switch and reconnect.

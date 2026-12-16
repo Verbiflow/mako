@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { renderToStaticMarkup } from "react-dom/server"
+import { GitSection } from "../src/components/settings/git-section"
+import { desktopGitHubDevices, desktopGitHubCloud } from "../src/state/github-cloud"
 import { IdentityRow } from "../src/components/identity/identity-row"
 import { IdentityMenu } from "../src/components/identity/identity-menu"
 import { cloudAccountStore } from "../src/state/cloud-account"
@@ -37,6 +39,17 @@ const githubPicture = "data:image/png;base64,github"
 const makoPicture = "https://example.com/ada.png"
 const footer = () => renderToStaticMarkup(<IdentityRow />)
 const menu = () => renderToStaticMarkup(<IdentityMenu />)
+
+// A desktop can connect a GitHub identity for project sync without importing a local CLI sign-in.
+const settings = () => renderToStaticMarkup(<GitSection />)
+assert.doesNotMatch(settings(), /GitHub for project sync/)
+cloudAccountStore.set({ account: signedIn("connected", null, { signedInWith: "google", githubId: null }) })
+assert.match(settings(), /GitHub for project sync/)
+assert.doesNotMatch(settings(), /GitHub for cloud Threads/)
+assert.equal(desktopGitHubDevices.connectHere, undefined)
+cloudAccountStore.set({ account: signedIn("connected", null, { entitlements: ["cloud"] }) })
+assert.match(settings(), /GitHub for cloud Threads/)
+assert.ok(desktopGitHubCloud.connectHere)
 
 // Signed in to Mako: the account is the face, with GitHub's picture when the account has none.
 githubStore.set({ status: gh, userAvatar: githubPicture })

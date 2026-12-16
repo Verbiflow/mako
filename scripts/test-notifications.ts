@@ -31,7 +31,7 @@ import {
   type NotificationItem,
   type NotificationSubject,
 } from "../src/state/notifications.ts"
-import { applyThreadTitles, loadThreadTitles } from "../src/state/thread-titles.ts"
+import { applyThreadTitles, loadThreadTitles, threadTitle } from "../src/state/thread-titles.ts"
 import { notificationTitle } from "../src/state/notification-title.ts"
 import { threadSubject } from "../src/state/thread-status.ts"
 import { lastReplyText, liveSubject, noteListedOutcome, syncThreadStatus } from "../src/state/acp-live.ts"
@@ -496,6 +496,20 @@ for (const { provider } of harnessDescriptors) {
   syncThreadStatus(liveConversation({ threadId: thread }), "running")
   await fake.advance(BURST_SETTLE_MS)
   assert.equal(fake.log.desktop[0]?.title, "Original", "a reload replays renames in order even if the last restores the first name")
+  const boot = Promise.withResolvers<{ thread: string; title: string }[]>()
+  let first = true
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
+    threadTitles: () => first ? boot.promise : Promise.resolve([{ thread, title: "Reconnected" }]),
+  } } })
+  const stale = loadThreadTitles()
+  first = false
+  const reconnect = loadThreadTitles()
+  Reflect.deleteProperty(globalThis, "window")
+  applyThreadTitles([{ thread, title: "Live rename" }])
+  await reconnect
+  boot.resolve([{ thread, title: "Old name" }])
+  await stale
+  assert.equal(threadTitle(thread), "Live rename", "a late boot list cannot undo a rename received during reconnect")
   applyThreadTitles([{ thread, title: null }])
   uninstall()
 }

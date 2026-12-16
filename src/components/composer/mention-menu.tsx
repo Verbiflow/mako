@@ -45,6 +45,7 @@ import { useComposerAppView } from "@/state/project-setup"
 import { useProviders } from "@/state/providers"
 import { useSession } from "@/state/session"
 import { skills, useSkills } from "@/state/skills"
+import { useThreadTitleLookup } from "@/state/thread-titles"
 import { useThreads } from "@/state/threads"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useWorktrees } from "@/state/worktrees"
@@ -160,6 +161,7 @@ export function MentionMenu({
     mcp.ensure(workspaceCwd)
   }, [capabilities, workspaceCwd])
 
+  const titleOf = useThreadTitleLookup()
   const threads = useThreads((state) => state.threads)
   const threadOf = useThreadGroups((state) => state.threadOf)
   const folderMap = useWorktrees((state) => state.folderMap)
@@ -239,16 +241,17 @@ export function MentionMenu({
         // A typed handle finds its Thread by its word and code, last in the key, and the row then says the handle
         // where its folder's name stood: the pick writes the token any mention of it does.
         const id = rowThread(thread, threadOf)
+        const title = titleOf(id, thread.path) ?? thread.title
         const project = handleProject(thread, folderMap)
         const named = id !== undefined && typed !== undefined && codeOfThread(id).startsWith(typed)
         return {
           value: threadToken(thread.harness, threadReferenceId(thread)),
-          title: thread.title ?? "Untitled conversation",
+          title: title ?? "Untitled conversation",
           hint: [harnessTitle(thread.harness), named ? handleOfThread(id, project) : thread.cwd ? workspaceName(thread.cwd) : null]
             .filter(Boolean)
             .join(" · "),
           icon: <HarnessIcon harness={thread.harness} className="size-3.5" />,
-          key: `${thread.title ?? ""} ${thread.cwd ?? ""} ${thread.harness} ${thread.model ?? ""}${id === undefined ? "" : ` ${handleSearchKey(id, project)}`}`,
+          key: `${title ?? ""} ${thread.cwd ?? ""} ${thread.harness} ${thread.model ?? ""}${id === undefined ? "" : ` ${handleSearchKey(id, project)}`}`,
         }
       }),
       ...files.map((file) => ({
@@ -279,7 +282,7 @@ export function MentionMenu({
     if (kind === "#") return []
     const rows = rankReferences(candidates, query)
     return rows.length ? [{ label: "Context", rows }] : []
-  }, [appView, blockedPull, capabilities, files, folderMap, folders, git, kind, pull, query, threadOf, threads, typed])
+  }, [appView, blockedPull, capabilities, files, folderMap, folders, git, kind, pull, query, threadOf, threads, titleOf, typed])
 
   // `#` names a pull request, any of the repository's, open, closed or merged, or an issue, open or closed.
   const pullSearch = usePullRequestSearch(kind === "#" ? query : null)

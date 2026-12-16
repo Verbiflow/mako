@@ -1,6 +1,7 @@
 import { accountNaming, type AccountNaming, type AccountUsage, type UsageWindow } from "./accounts.js"
 import { scopeCovers } from "./limit-cooldown.js"
 import { limitWindowName } from "./limit-window.js"
+import { prepaidRoom } from "./reset-credits.js"
 
 /**
  * The window that stops the account first: the most spent one. A Codex
@@ -58,10 +59,12 @@ export function limitResetAt(usage: AccountUsage | undefined, now: number, model
 /**
  * Whether the account is at a limit now, and until when (`limitResetAt`): undefined while no window is spent, `until`
  * null when a spent one names no reset. A window scoped to a model stops only that model: with `model` absent, only
- * the account's own windows count, since a turn on another model has room (`scopeCovers`).
+ * the account's own windows count, since a turn on another model has room (`scopeCovers`). Prepaid credits its
+ * harness spends past the windows keep it in room while any are left (`prepaidRoom`); once they run out the harness
+ * refuses, and that refusal's cooldown holds the account as any limit's does.
  */
 export function spentUntil(usage: AccountUsage | undefined, now: number, model?: string): { until: number | null } | undefined {
-  if (usage?.status !== "ok") return undefined
+  if (usage?.status !== "ok" || prepaidRoom(usage)) return undefined
   const spent = usage.windows.some((window) => window.usedPercent >= 100 && (window.resetsAt === null || window.resetsAt > now) && scopeCovers(window.scope, model))
   return spent ? { until: limitResetAt(usage, now, model) } : undefined
 }

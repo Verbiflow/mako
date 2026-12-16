@@ -8,11 +8,12 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { NeedsRow, SettledLine, ShiverCard, ShiverLineRow } from "@/components/viewer/shiver-card"
 import { FinReports } from "@/components/transcript/fin-report"
 import { TranscriptSourceContext } from "@/components/transcript/source-context"
-import { APEX_CONVERSATION, APEX_THREAD, APEX_TITLE, apexFin, apexFins, apexSummaries, benchApexes } from "@/dev/mock-apex-thread"
+import { APEX_CONVERSATION, APEX_THREAD, APEX_TITLE, apexFin, apexFins, apexSnapshot, apexSummaries, benchApexes } from "@/dev/mock-apex-thread"
 import { buildRows } from "@/lib/shiver-rows"
+import { stopFins } from "@/state/live-stop"
 import { acpStore, threadChildren } from "@/state/acp-state"
 import { answerFin, personAsks } from "@/state/fin-asks"
-import { applyLiveBatch, listLive } from "@/state/live-recovery"
+import { applyLiveBatch, applyLiveSnapshot, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
 
 /**
  * The Shiver card (`shiver-card.tsx`) at the end of an Apex's transcript, and the Shiver update a wake of reports
@@ -208,6 +209,45 @@ const escalated = update()
 assert.match(escalated.words, /Pull to refresh finished · needs you/, `an escalated decision stays open, as the person's: ${escalated.words}`)
 assert.equal(escalated.words.match(/asks you|needs you/g)?.length, 2, "two read as needing the person")
 assert.match(escalated.fold, /^4 Fins finished/)
+
+// A remote roster is still readable after disconnect. An answer rendered before it
+// disconnected, or before another Session took over, must make no call.
+{
+  acpStore.set({ activeKey: null, conversations: {}, threadSessions: {} })
+  const snapshot = { ...apexSnapshot(), elsewhere: "Studio", order: 1 }
+  applyLiveSnapshot(snapshot)
+  const ask = personAsks(threadChildren(acpStore.get(), APEX_THREAD))[0]!
+  const remote = () => draw(<ShiverCard thread={APEX_THREAD} />)
+  assert.match(remote(), /data-stop-all/)
+  const calls = said.length
+  const stopped: string[] = []
+  const liveStopAgent = async (key: string) => { stopped.push(key); return true }
+  Object.assign(globalThis, { window: { mako: { ...bridge.mako, liveStopAgent } } })
+  try {
+    markLiveOwnerDisconnected([APEX_CONVERSATION])
+    assert.doesNotMatch(remote(), /data-stop-all|Discuss &amp; review/)
+    assert.match(remote(), /data-shiver="12"/)
+    stopFins(APEX_CONVERSATION)
+    assert.equal(await answerFin(APEX_CONVERSATION, ask, { allow: true }), false)
+    applyLiveSnapshot(snapshot)
+    const newer = { ...snapshot, order: 2, sessionId: "next", session: { ...snapshot.session, id: "new-owner" } }
+    applyLiveSnapshot(newer)
+    assert.equal(await answerFin(APEX_CONVERSATION, ask, { allow: true }), false)
+    stopFins(APEX_CONVERSATION)
+    assert.deepEqual(stopped, [])
+    assert.equal(said.length, calls)
+    stopFins(newer.session.id)
+    assert.equal(stopped.length, 9)
+    assert.ok(stopped.every(key => key === newer.session.id))
+    assert.equal(await answerFin(newer.session.id, ask, { allow: true }), true)
+    assert.equal(said.at(-1)?.conversation, newer.session.id)
+    unlistLive([newer.session.id])
+    assert.equal(await answerFin(newer.session.id, ask, { allow: true }), false)
+    assert.equal(said.length, calls + 1)
+  } finally {
+    Reflect.deleteProperty(globalThis, "window")
+  }
+}
 
 console.log("Shiver card: every Fin counted and reachable, needs-you first, rows that say their turn and who they ask, quiet Fins, answers through the host, and one Shiver update per wake")
 

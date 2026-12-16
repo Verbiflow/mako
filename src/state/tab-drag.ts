@@ -1,6 +1,6 @@
 import { createHook, createStore } from "@/state/store"
 import { apexesStore, confirmMoveIn, moveIntoApex } from "@/state/apexes"
-import { threadTitlesStore } from "@/state/thread-titles"
+import { threadTitle } from "@/state/thread-titles"
 import { windowRoutesStore } from "@/state/window-routes"
 import { onScreenSession, openInPane, openTabInPane, tabFor } from "@/state/session-panes"
 import type { SessionTab } from "@/state/thread-sessions"
@@ -108,7 +108,7 @@ function moveInto(drag: TabDrag, apex: string): void {
   const shown = drag.shown ? tabFor(drag.shown) : undefined
   const pane = viewerStore.get().focusedPaneId
   if (drag.shown && shown && pane) openTabInPane(pane, drag.shown.thread, shown)
-  const name = apexesStore.get().byThread[apex]?.name ?? threadTitlesStore.get().byThread[apex]?.title
+  const name = apexesStore.get().byThread[apex]?.name ?? threadTitle(apex)
     ?? document.querySelector(`[data-apex-drop="${CSS.escape(apex)}"] [data-row-title]`)?.textContent ?? "the Apex"
   void moveIntoApex({ thread: apex, name }, [drag.thread], confirmMoveIn)
 }

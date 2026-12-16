@@ -1,9 +1,10 @@
 import "./lib/scratch-git.mjs"
+import { mock } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, rmdir, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { Git } from "@mako/git"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
@@ -125,8 +126,144 @@ try {
     assert.equal(await git.succeeds(repos.api, ["rev-parse", "--verify", "--quiet", retiredRef(thread)]), false, "and the ref keeping its commit")
     assert.equal(await service.restoreRetired(checkout), undefined, "made again once")
 
-    // A repository gone: nothing is half made, the record waits.
     await service.remove(members.app, "finished")
+    // A second host wins the last add after we checked the folder. The failed restore owns neither its files nor the surrounding folder.
+    const output = git.output.bind(git)
+    let winner = ""
+    let added = 0
+    const race = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      if (args[0] === "worktree" && args[1] === "add" && ++added === 2) {
+        winner = cwd === repos.app ? members.app : members.api
+        await output(cwd, ["worktree", "add", "-q", "--detach", winner])
+        await writeFile(join(winner, "local.txt"), "keep")
+        await writeFile(join(checkout, "outside.txt"), "keep")
+      }
+      return output(cwd, args, background)
+    })
+    const raced = await service.restoreRetired(checkout)
+    race.mock.restore()
+    assert.equal(raced?.kind, "failed")
+    assert.ok(winner)
+    assert.equal(await readFile(join(winner, "local.txt"), "utf8"), "keep")
+    assert.equal(await readFile(join(checkout, "outside.txt"), "utf8"), "keep")
+    assert.equal(world.store.retiredWorktrees().length, 1)
+    await git.output(winner === members.app ? repos.app : repos.api, ["worktree", "remove", "--force", winner])
+    await rm(join(checkout, "outside.txt"))
+
+    // A clean ordinary status overlooks ignored work written while a later member is being restored.
+    const failedAdd = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      if (cwd === repos.api && args[0] === "worktree" && args[1] === "add") {
+        await writeFile(join(members.app, "notes.md"), "new ignored work")
+        throw new Error("second add interrupted")
+      }
+      return output(cwd, args, background)
+    })
+    const interrupted = await service.restoreRetired(checkout)
+    failedAdd.mock.restore()
+    assert.ok(interrupted?.kind === "failed" && interrupted.why.includes(members.app))
+    assert.equal(await readFile(join(members.app, "notes.md"), "utf8"), "new ignored work")
+    assert.equal(world.store.retiredWorktrees().length, 1)
+    await output(repos.app, ["worktree", "remove", "--force", members.app])
+
+    // Capture a genuinely dirty checkout. The first repository's original edits are reproducible, later edits aren't.
+    assert.equal((await service.restoreRetired(checkout))?.kind, "restored")
+    await writeFile(join(members.app, "staged.md"), "checkpoint stage")
+    await output(members.app, ["add", "staged.md"])
+    await mkdir(join(members.app, "nested"))
+    await writeFile(join(members.app, "nested", "draft file.md"), "checkpoint untracked")
+    if (process.platform !== "win32") await symlink("draft file.md", join(members.app, "nested", "link"))
+    await writeFile(join(members.app, "notes.md"), "checkpoint ignored")
+    const capture = async (path: string) => service.coldCapture(world.store.worktrees().find((row) => row.path === path)!, await mkdtemp(join(root, "capture-")))
+    const app = await capture(members.app), api = await capture(members.api)
+    const checkpoints = new Map([[members.app, app.checkpoint], [members.api, api.checkpoint]])
+    await service.remove(members.app, "finished", checkpoints)
+    const coldRecord = world.store.retiredWorktrees()
+    for (const file of ["README.md", "new.txt", "notes.md", "staged.md"]) {
+      service.followColdCheckpoints(async (hash, target) => {
+        if (hash === app.checkpoint.sha256) return copyFile(app.file, target)
+        await writeFile(join(members.app, file), "new work")
+        if (file === "staged.md") {
+          await output(members.app, ["add", file])
+          await writeFile(join(members.app, file), "checkpoint stage")
+        }
+        throw new Error("second checkpoint interrupted")
+      })
+      const result = await service.restoreRetired(checkout)
+      assert.ok(result?.kind === "failed" && result.why.includes(members.app), JSON.stringify(result))
+      assert.equal(file === "staged.md" ? await output(members.app, ["show", ":staged.md"]) : await readFile(join(members.app, file), "utf8"), "new work")
+      assert.equal(existsSync(members.api), false, "the failed read had left just the clean checkout")
+      assert.deepEqual(world.store.retiredWorktrees(), coldRecord)
+      await output(repos.app, ["worktree", "remove", "--force", members.app])
+    }
+
+    // A fill can fail before writing the index or any files. The empty add is safe to undo.
+    const empty = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      if (cwd === members.app && args.includes("reset")) throw new Error("fill never started")
+      return output(cwd, args, background)
+    })
+    assert.equal((await service.restoreRetired(checkout))?.kind, "failed")
+    empty.mock.restore()
+    assert.equal(existsSync(checkout), false)
+
+    // An interrupted fill can leave new files in the very member that failed.
+    const fill = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      const result = await output(cwd, args, background)
+      if (cwd === members.app && args.includes("reset")) {
+        await writeFile(join(members.app, "during-fill"), "new")
+        throw new Error("fill stopped")
+      }
+      return result
+    })
+    assert.equal((await service.restoreRetired(checkout))?.kind, "failed")
+    fill.mock.restore()
+    assert.equal(await readFile(join(members.app, "during-fill"), "utf8"), "new")
+    await output(repos.app, ["worktree", "remove", "--force", members.app])
+
+    // A move with an unknown outcome must keep the files and identify their location.
+    service.followColdCheckpoints(async (hash, target) => {
+      if (hash === app.checkpoint.sha256) return copyFile(app.file, target)
+      throw new Error("second checkpoint interrupted")
+    })
+    let aside = ""
+    const uncertain = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      const result = await output(cwd, args, background)
+      if (cwd === repos.app && args[0] === "worktree" && args[1] === "move") {
+        aside = args[3]!
+        throw new Error("lost the result of the move")
+      }
+      return result
+    })
+    const unknown = await service.restoreRetired(checkout)
+    uncertain.mock.restore()
+    assert.ok(aside && unknown?.kind === "failed" && unknown.why.includes(aside))
+    assert.equal(await readFile(join(aside, "notes.md"), "utf8"), "checkpoint ignored")
+    assert.deepEqual(world.store.retiredWorktrees(), coldRecord)
+    await output(repos.app, ["worktree", "remove", "--force", aside])
+    await rmdir(dirname(aside))
+
+    // A late writer recreates the original path just as the verified checkout is removed.
+    const late = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      if (cwd === repos.app && args[0] === "worktree" && args[1] === "remove") {
+        await mkdir(members.app, { recursive: true })
+        await writeFile(join(members.app, "late"), "keep")
+      }
+      return output(cwd, args, background)
+    })
+    assert.equal((await service.restoreRetired(checkout))?.kind, "failed")
+    late.mock.restore()
+    assert.equal(await readFile(join(members.app, "late"), "utf8"), "keep")
+    await rm(members.app, { recursive: true })
+    assert.equal((await service.restoreRetired(checkout))?.kind, "failed")
+    assert.equal(existsSync(checkout), false, "an unchanged checkpoint and clean failed read leave no partial checkout")
+    assert.deepEqual(world.store.retiredWorktrees(), coldRecord)
+    service.followColdCheckpoints((hash, target) => copyFile(hash === app.checkpoint.sha256 ? app.file : api.file, target))
+    assert.equal((await service.restoreRetired(checkout))?.kind, "restored")
+    assert.equal(await readFile(join(members.app, "notes.md"), "utf8"), "checkpoint ignored")
+    assert.equal(await readFile(join(members.app, "nested", "draft file.md"), "utf8"), "checkpoint untracked")
+    assert.equal(await output(members.app, ["show", ":staged.md"]), "checkpoint stage")
+    await service.remove(members.app, "finished", checkpoints)
+
+    // A repository gone: nothing is half made, the record waits.
     await rm(repos.api, { recursive: true })
     const failed = await service.restoreRetired(checkout)
     assert.ok(failed?.kind === "failed" && /isn't a repository on this Mac anymore/.test(failed.why), JSON.stringify(failed))

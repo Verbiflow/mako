@@ -13,6 +13,23 @@ ids or branch on all known providers. Provider-specific wire syntax and paths
 belong under that provider's directory. A new provider adds one module to
 `packages/host/src/harnesses/harness-host.ts`; it does not add switches to shared consumers.
 
+On a start, resume or transfer, the driver names the harness that needs MCP discovery.
+If its account setup fails, the launch fails. If another harness can't prepare its
+account, the registry reports that harness as unavailable and retries on the next
+start. It reads neither that harness's default profile nor a cached listing in its
+place. Healthy sources still contribute their portable servers. To keep a known
+conflict from becoming a new launch permission, the registry remembers server
+names and fingerprints for the last 64 folders in this host. These can block a
+conflicting definition but can never supply a server. Full discovery and account
+sync still require every route, since a partial list could look like a removal.
+`scripts/test-mcp-startup.ts` exercises both launch and recovery.
+
+OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
+`nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
+still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that
+list when the turn runs. An explicit reasoning level still goes through `HarnessProfiles.resolveLaunch`
+for validation against the catalog, and a headless run still reads the defaults it needs.
+
 Every harness's launch, and so every command its agent runs, starts from the person's login shell's `PATH`
 (`base/login-path.ts`, `HarnessAccounts.launchOnLoginPath`). An app opened from the Finder has launchd's `PATH`, and
 agy, OpenCode and Claude Code ran their agents' commands on it: no Homebrew, no `~/.local/bin`, no nvm, and a model
@@ -104,6 +121,11 @@ its start and end flush at once. `npm run test:background-work` replays
 Claude's captured messages and covers the state, the ranking and the
 conflation; Settings > Diagnostics lists each session's background work with
 its sources.
+
+If the Codex app-server exits during Stop, its disconnect reaches the host
+immediately. Cleanup can no longer confirm how the turn ended. The session
+shows the failure so the next message can resume the same thread without
+repeating the interrupted request.
 
 Work Mako runs for a turn that nothing wakes its agent from is named once
 (`UnwaitedWork`, `conversations/unwaited-work.ts`): a turn that ends with its
@@ -318,7 +340,18 @@ costs there, its light cores and memory outside builds, learned per harness
 on that machine (`FinCostModel`, 75th percentiles moving over days, priors
 from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). That is 17 on
 a 14-core, 36 GB Mac, 2 on a 2 vCPU 8 GB box, and at most `DEVICE_CEILING`
-(64). `CapacityGovernor` lowers it only under pressure that holds (memory
+(64). When memory or swap runs short or disk falls below the worktree
+reserve, admission immediately limits this device to one Fin and one
+managed build. The same holds when sampled build processes inside
+harnesses exceed the memory reserved for builds. A lower user limit still holds. A healthy reading opens at
+most one more place per ten seconds. A restarting host reads pressure
+before releasing local Fins. Their exit and crash continuations reacquire
+a place, one per room reading while busy, or immediately when idle.
+Stop and closure still win, and ordinary Threads need no Fin place.
+When the account replays changes to cloud Fin limits, all changes during
+one pending read share a single follow-up. The earlier answer stays out of
+the cache. Signing out cancels the follow-up.
+The slower `CapacityGovernor` also responds to sustained pressure (memory
 pressure or swap, heat, the person's own work, disk; a 5-minute average,
 held 3 minutes, then a Fin a minute, never below half) and brings it back
 after relief holds 5 minutes; running Fins are never touched. A machine's
@@ -326,8 +359,9 @@ work is CPU time really spent since the last reading (`coresBusy`), never the
 load average, and the person's own work, the busy cores the Fins' own
 processes weren't measured to take, presses only while it leaves fewer idle
 cores than their reserve: on 2026-11-05 six short `git status` at a time
-held this 14-core Mac's load at 18 with 5 cores idle. Every check run holds
-one of the builds capacity keeps room for (`BuildSlots`). What's shared (the
+held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
+one of the builds capacity keeps room for (`BuildSlots`). A suite started
+directly by a harness shell runs outside those slots. What's shared (the
 device's room for Fins, its build slots, a base to land on) speaks one
 vocabulary (`contracts/leases.ts`): a holder, a hold limit, release when the
 work ends, and a line served by priority class, then round robin across
@@ -827,7 +861,7 @@ itself (`roleRule`), and one with no role, or a role with none, goes to
 separate routing switch). It keeps words an older build shows and its Apexes
 follow (`ROLE_RULE_WHEN`), its edge says `rule` as its source, and a placed
 lead carries the rules for roles for its own Fins there (`PlacedRules.roleRules`).
-`agents_status` sums spend by role too (`spend.byRole`). Beside
+`agents_status` with `detail: true` sums spend by role too (`spend.byRole`). Beside
 them the person keeps standing rules in their own words for every Fin and
 every Apex (`forFins`, `forApexes`, at most `ROLE_RULES_CHARS`; empty is
 none, and then briefs and notes are byte for byte as before). Each is saved
@@ -1083,7 +1117,11 @@ repeat is `deduped`, a stale owner's is refused) and wakes the Apex through
 the same digest as a Fin's here (`noticeOf`). One that isn't taken is tried
 again after 5 s, doubling to 5 minutes, on a job that runs only while one
 waits; it never expires, so a device away for weeks takes them when it's
-back. The Apex's device tells its places it's back when its runtime's link
+back. If the sending host shuts down while a notice is in flight, a late reply
+leaves the stored report alone. The next host sends it with the same notice ID
+so the recipient can recognize a repeat.
+
+The Apex's device tells its places it's back when its runtime's link
 opens and when its host starts (`knock`), and a place that hears from it
 sends at once; it asks each how its Fins stand then too, which no notice
 says of a Fin with nothing to report. A Fin on a cloud machine has no device's sign-in to call its
@@ -1176,9 +1214,29 @@ report it made itself, or the person sent it on there) says its last report
 again with how it stands now (`restate`). This includes progress that told
 the parent about a wait, handoff or answer. Quiet progress stays local.
 The machine counts that final post as work until the request settles.
-When the parent already took the original notice, the account forwards the
-new standing once if the parent is connected. A parent that disconnected
-in between can miss it.
+After a parent takes a cloud Fin's report, an account with a receipt for
+that exact report can hold its newer standing under the same notice number.
+The parent can then learn that work ended while it was disconnected, even
+if the machine has since gone to sleep. Taking the same report again
+neither wakes the parent a second time nor closes an outstanding question.
+Older accounts and device senders can still miss that update.
+
+An account upgrade can split the acknowledgement and the final update.
+The optional `POST /v1/tree/evidence` read compares the original device's
+record and report digest without sending report text. A saved Session
+release identifies a journal. It grants no access and says nothing about
+whether the work ended. An older gateway answers 404, so neither the
+runtime link nor its version changes.
+
+On reconnect, if a passive list cannot confirm a working cloud Fin,
+the original parent can compare the last report it kept with the update.
+The parent's mark may have advanced since the report through a passive
+list. It must be at least the mark on the report and still older than
+the idle update from the same writer on that turn.
+A conflicting listing, changed owner, revoked device or missing
+report leaves the work unconfirmed. A verified idle update changes the
+cached standing once. It cannot answer a question, replay a brief or
+start queued work.
 
 Each place is also asked how the tree's Fins stand (`listAway`) before
 any start in that tree is admitted,
@@ -1187,14 +1245,26 @@ device never sent counts against the running budget before admission.
 A device answers for its Fins together. Each open cloud Thread answers for
 its own Fin. Lists and reads from a device use passive calls, so a sleeping
 machine stays asleep. If the owner cannot confirm a reading, `unconfirmed`
-explains why the state is the last one held here. Regaining confirmation
-counts as a change for a list's `since` mark.
+explains why the state is the last one held here. A failed check of a
+working cloud Fin stays unconfirmed across a restart and still counts
+against the budget. Only one direct row for that Fin with a newer mark
+can confirm the list. Regaining confirmation counts as a change for a
+list's `since` mark.
 
 A replacement opened from a save without its parent record cannot prove
 the relationship. The parent can still read a result it already received.
 The replacement grants no transcript access on that basis. Only a newer
 standing from the matching owner can reconcile the cached work after a
 missed notice. Never replay a start to reconstruct a missing relationship.
+
+For an old save, call `agents_read` with the exact child Thread ID and
+`view` set to `saved` from the original parent Session. This also works
+offline. The parent reads its original objective and boundaries, saved
+reports, pending decisions and follow-ups. Pass a stored report ID in
+`report` to put that report first. A passive account check can confirm
+the journal and release even if the replacement lost its parent record.
+This view cannot direct the child. Agree with the person on any new
+work after reviewing outstanding decisions and uncertain effects.
 
 Where it runs, a placed Fin is a Thread of its own in the rail, and the device
 running it writes its row to the account's list (`listedUnderApex`), since
@@ -1353,16 +1423,20 @@ check-in). A finished Fin's digest line
 (`finishedLine`) is its report's first paragraph past any heading, on one
 line, at most `FINISHED_CHARS`, with how many more characters the
 report holds (`agents_read` gives them), and every artifact by its ref with
-its label beside it.
+its label beside it. A supplied SHA-256 accompanies the file in the wake
+and in `agents_read`. Paths refer to the host that reported them. Verify
+the bytes of an independently authorized copy against the reported hash.
+A report grants no access to a file. If the references would crowd out the
+report, a short read gives whole hashes by artifact position. Increase
+`maxChars` for more detail.
 `agents_status` is an Apex's work in one read (`AgentsStatus`, `Agents.status`,
 `conversations/agent-status.ts`), so it paces itself on numbers, not on a
 list it reads row by row: its Fins counted as every surface counts them
 (`rollup`), except that one waiting out its harness's usage limit is queued,
 and why each queued one waits (`StatusWait`: a slot, the limit, its device,
 Fins it starts after, or a start held for it to decide); the Fins that aren't
-idle or done named, at most `STATUS_LISTED`, each with its harness and model,
-where it runs, age, last report and open pull requests (`detail` names every
-one, with what each spent and its pull requests' links); its tree's running
+idle or done named, at most `STATUS_LISTED`, with location, age, quiet time,
+questions and failures. It includes its tree's running
 budget and this device's Fins at once; once Fins may start in the cloud, the
 account's machines running of how many its plan and spend ceiling allow, as
 the account's last reading says (`room.machines`, `CloudFinLimits.running`);
@@ -1371,9 +1445,18 @@ billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
 reset and how old the reading is; and its own context left.
 
+Both MCP servers leave account labels out of status. The default skips
+routine progress and completion reports, PRs, per-Fin models and spend by
+role. Pass `detail: true` for those fields, every Fin, each Fin's spend
+and PR links. For one report use `agents_read` with the Fin's name.
+The host result and `mako agents status --json` keep their original fields.
+
 Status makes no call to a Fin. It counts a cloud Fin as `unconfirmed`
 when its cached working flag conflicts with a reading of zero running
-machines or a check could not reach its owner. The row keeps its last report.
+machines or a check could not reach its owner. When several listed Fins
+share that same explanation and no listed unconfirmed Fin differs, compact
+MCP status gives it once in `unconfirmedWhy`. Otherwise each has its own
+`why`. Detailed status keeps each reason and last report on its row.
 A report can arrive before its turn ends, and a machine count identifies
 no particular turn. Neither releases a slot in `room.tree`. A passive
 `agents_list` can confirm work or its end once the owner is available.
@@ -1537,7 +1620,7 @@ goes (`ThreadStore.releaseEdge`), so it's a Thread of its own in every device's 
 child, `childThread`, and the Apex's row its Fin), its Apex hears it left (`releasedNote`) and its turns no longer
 reach it; the router doesn't offer it as Part of that Apex again, and the toast's Undo moves it back.
 `test-apexes.ts` holds the rules, and `prove-apex-adopt.ts` all of it on a real host in a scratch home, OpenCode answered by the scripted model.
-Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (`<user root>/rule-layers.json`),
+Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (the current [rule file](agent-abilities.md#5-rules-and-memory-follow-the-account)),
 the Apex's own and its Fins' (a Fin reads its Apex's Fin rules each turn, never the Apex's own); the person's rules
 for every Fin, every Thread that starts Fins and every Apex stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,
 merged in `Agents.ruleLines`), said whole once and again only when it changes, within `RULES_BUDGET_CHARS`, the most
@@ -2614,6 +2697,58 @@ numbers them (`ColdJournal.turnOpeners`); what it left is named as a `turns`
 range that reaches it. It gives way to the host every 64 turns and between
 Sessions. On 420 turns (4.6M characters) the newest took 45 ms, the loop held
 15 ms at most, nothing read in (`test-history-search-cold.ts`).
+
+A conversation chip or a Fin's `context` may travel to another computer.
+Each names the reference to pass as `thread` to `thread_history`. Use
+`turns` to see the Sessions available there and `export` to request a bundle
+there. The preparing host's absolute bundle path stays out of the item.
+The composer resolves a draft against the catalog again when it sends.
+An old prefetch cannot attach a record that disappeared or resolve a
+prefix that has become ambiguous.
+
+At read time `thread_history` checks the exact reference against the catalog
+past the rail's limit and the conversations' current and earlier bindings.
+A provider's distinct store identity takes precedence over a bare native ID.
+Conflicting Sessions, a missing tab and a record replaced at the same path
+do not select another history. A resume path alone grants no history.
+
+A live tool input or output may end in a marker naming an attachment.
+`thread_history` pages just the retained preview, labels it partial and
+points to the surrounding turn. A marker and a filename cannot prove
+ownership of the original bytes. A shortened native page can still be
+expanded by the catalog when the record, entry and output head agree.
+
+A transcript note gives the Session's position among the Thread's tabs
+when known. The preparing host checks its own store even when it reuses
+the same transcript file. It reports its record of the owner, whether it
+has a worktree registered for the Thread, and up to three completed
+handoffs that included that Session, in generation order. A host may have
+seen only part of the moves. Those facts neither place an individual turn
+nor establish that a checkout, a retained artifact or scratch still exists.
+The latest working directory is omitted from the handoff transcript header.
+
+For newer requests, `thread_history read` can also show the dispatch host.
+At the driver’s send gate the journal records the executing host’s kind
+and system alongside the delivery attempt’s Session and owner generation.
+Submission proves only that the host reached that gate. Acceptance is a
+separate receipt. Neither identifies the producer of a file. A fresh attempt
+gets its own evidence. Steers share the opening turn’s heading.
+
+A read joins a unique prompt to its retained block and request in that
+Session, including blocks merged into a native checkpoint. Inherited turns,
+older journals and arrivals carrying native records alone have unknown
+dispatch. Explicitly reading one accepted device turn can match this
+signed-in device using a Session-scoped digest. For a different device
+the host checks only matching file grants through the project history
+permission reader, under the caller’s Thread or Apex. It drops the hint
+if pairing, account, trust or caller ownership changes during the check.
+The hint identifies a possible place to investigate. It grants no file
+access. The lookup never lists, contacts or wakes devices. Default reads,
+ranges, searches and turns without a verifiable reference skip the check.
+
+The optional journal field `nativeDelivery.origin` needs no protocol version
+change. Older readers can discard it and new readers tolerate its absence.
+The move protocol still carries no dispatch history with native records.
 
 Mako never writes a session a harness didn't. A conversation goes on in
 another harness as a new real session of that harness, whose first turn

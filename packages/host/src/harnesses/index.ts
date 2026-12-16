@@ -34,6 +34,7 @@ import { PlaceSignInInputSchema, PlaceSignInWaitSchema, type PlaceSignInInput, t
 
 export type { PrefetchOutcome } from "./start-prefetch.js"
 export { createHarnessHost, detachedHarnessContext } from "./harness-host.js"
+export { ToolDelivery } from "./tool-delivery.js"
 export { conversationGateAnswer, PendingNotes } from "./call-gate.js"
 export { heldSubmission, WriteHolds } from "./write-holds.js"
 export { CallNotes } from "./call-notes.js"
@@ -46,14 +47,15 @@ export { HostWarmer, warmPieces } from "./host-warmup.js"
 export { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, PinnedBuilds, pinnedBuildsRoot } from "./pinned-builds.js"
 export type { VerifiedSignIn } from "./account-sign-ins.js"
 export { noteTurnEnd } from "./account-cooldowns.js"
+export { followAutoResets } from "./auto-reset.js"
 export { MissingWorkingDirectoryError } from "./provider-process.js"
-export { HandoffRefused, TurnInProgressError } from "./prompt-dispatch.js"
+export { HandoffRefused, TurnInProgressError, preparePromptAsync } from "./prompt-dispatch.js"
 export type { AccountHold } from "./account-holds.js"
 export type { AccountSessions } from "./account-removal-sessions.js"
 export { HarnessProfiles } from "./harness-profiles.js"
 export { harnessCloud, harnessLabel } from "./harness-descriptors.js"
 export { AccessChoiceStore, declareAccessChoiceMethods, type AccessChoicesAccount } from "./access-choices.js"
-export { PreferenceStore, declarePreferenceMethods, type PreferencesAccount } from "./preferences.js"
+export { PreferenceStore, declarePreferenceMethods } from "./preferences.js"
 export { machinePreferences, machinePreferencesPath } from "./machine-preferences.js"
 export { MachineRules, machineRulesPath } from "./machine-rules.js"
 export { FinDefaultsStore, declareFinDefaultMethods } from "./fin-defaults.js"
@@ -246,7 +248,7 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
   // while any does, the accounts in use are read again each minute and every window hears them (`UsageViewers`).
   methods.handle("mako:usage-shown", (shown: boolean) => harnesses.usageViewers.set(hostClient(), shown))
   methods.handle("mako:account-cooldowns", (harness: AccountProvider, name: string) => accounts.cooldowns.readings(harness, name))
-  methods.handle("mako:account-reset", (harness: AccountProvider, name: string, attempt: string) => accounts.usage.useResetCredit(harness, name, attempt))
+  methods.handle("mako:account-reset", (harness: AccountProvider, name: string, attempt: string, credit?: string) => accounts.useResetCredit(harness, name, attempt, credit))
 
   /* Model connections: gateways, local servers and endpoints, served through OpenCode. */
   const connections = host.modelConnections

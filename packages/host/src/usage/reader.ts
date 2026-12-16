@@ -4,6 +4,7 @@ import { UsageWorkerReplySchema, type UsageRead, type UsageWorkerData } from "./
 import type { OwnPrices } from "../contracts/own-prices.js"
 
 interface Pending {
+  digestSince?: number
   promise: Promise<UsageSummary>
   resolve(summary: UsageSummary): void
   reject(error: Error): void
@@ -28,10 +29,14 @@ export class UsageReader {
   }
 
   /** Concurrent views share one read; the next read resumes the durable ledger's cursors. `prices` are the person's own. */
-  read(prices?: OwnPrices): Promise<UsageSummary> {
+  read(prices?: OwnPrices, digestSince?: number): Promise<UsageSummary> {
     if (this.closed) return Promise.reject(new Error("Usage history reader is closed"))
-    if (this.pending) return this.pending.promise
-    if (this.stopping) return this.stopping.then(() => this.read(prices))
+    if (this.pending) {
+      // Local views only use the windows. An upload needs hours cut at its own enrollment, even mid-hour.
+      if (digestSince === undefined || digestSince === this.pending.digestSince) return this.pending.promise
+      return this.pending.promise.then(() => this.read(prices, digestSince))
+    }
+    if (this.stopping) return this.stopping.then(() => this.read(prices, digestSince))
     clearTimeout(this.idle)
     let reader: StoppableWorker
     try {
@@ -44,8 +49,8 @@ export class UsageReader {
     let reject!: Pending["reject"]
     const promise = new Promise<UsageSummary>((yes, no) => { resolve = yes; reject = no })
     const timer = setTimeout(() => this.stop(reader, new Error("Usage history could not be read in time")), 120_000)
-    this.pending = { promise, resolve, reject, timer }
-    const request: UsageRead = { type: "read", ...prices && { prices } }
+    this.pending = { promise, resolve, reject, timer, digestSince }
+    const request: UsageRead = { type: "read", digestSince, ...prices && { prices } }
     try { reader.postMessage(request) }
     catch (error) { void this.stop(reader, error instanceof Error ? error : new Error(String(error))) }
     return promise

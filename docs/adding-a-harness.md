@@ -226,7 +226,7 @@ Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(rea
 | Missed calls | none | none | none | none | yes | none | none |
 | Spend by tool | none | none | none | none | none | none | none |
 | Spend outside Mako | yes | yes | yes | yes | yes | yes | yes |
-| Reset credits | none | yes | none | none | none | none | **gap** |
+| Reset credits | yes | yes | none | none | none | none | **gap** |
 | Balance | yes | yes | yes | none | **gap** | yes | **gap** |
 | Switching at a limit | yes | yes | yes | none | yes | yes | yes |
 

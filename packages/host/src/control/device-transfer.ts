@@ -1,3 +1,5 @@
+import { ScratchReceiver, type Capacity } from "./device-transfer-receive.js"
+import { digest, ScratchSource, type Check, type Receive } from "./device-transfer-scratch.js"
 import { createHash, randomUUID } from "node:crypto"
 import type { Stats } from "node:fs"
 import { lstat, mkdir, open, readdir, readlink, rename, rm, stat, writeFile } from "node:fs/promises"
@@ -25,6 +27,7 @@ const READ_BYTES = 1024 * 1024
 const STORE_BYTES = 4 * 1024 ** 3
 /** A manifest or a transfer under way is forgotten after this long unused. */
 const KEPT_MS = 30 * 60_000
+const LISTING_MS = 10 * 60_000
 
 /** The gear table: one fixed pseudo-random word per byte value, so both ends cut the same content in the same places. */
 const GEAR = (() => {
@@ -126,8 +129,51 @@ export class TransferStore {
   readonly #plans = new Map<string, Plan>()
   #trimming: Promise<void> | undefined
 
-  constructor(root: string) {
+  readonly #listings = new Map<string, { source: ScratchSource; count: number; expires: number; timer: NodeJS.Timeout }>()
+  readonly #writers = new Set<string>()
+  readonly #capacity?: Capacity
+
+  constructor(root: string, capacity?: Capacity) {
     this.#root = root
+    this.#capacity = capacity
+  }
+
+  #dropListing(key: string) {
+    clearTimeout(this.#listings.get(key)?.timer)
+    this.#listings.delete(key)
+  }
+
+  /** Only unselected metadata is cached. Copy opens a fresh source and verifies its revision. */
+  async listScratch(root: string, scope: string, options: { cursor?: number; revision?: string }, check: Check) {
+    const key = (revision: string) => digest(JSON.stringify([scope, root, revision]))
+    for (const [id, held] of this.#listings) if (held.expires <= Date.now()) this.#dropListing(id)
+    if (options.cursor) {
+      const held = options.revision && this.#listings.get(key(options.revision))
+      if (!held) throw new Error("The scratch listing expired or belongs to another scope. List the folder again.")
+      await held.source.checkRoot()
+      await check()
+      return held.source.page(options.cursor)
+    }
+    const source = new ScratchSource(root)
+    const page = await source.scan(options, check)
+    if (page.next !== undefined) {
+      const id = key(page.revision)
+      this.#dropListing(id)
+      let count = page.count
+      for (const held of this.#listings.values()) count += held.count
+      for (const [old, held] of this.#listings) {
+        if (count <= MAX_ENTRIES && this.#listings.size < 8) break
+        this.#dropListing(old)
+        count -= held.count
+      }
+      const timer = setTimeout(() => this.#listings.delete(id), LISTING_MS).unref()
+      this.#listings.set(id, { source, count: page.count, expires: Date.now() + LISTING_MS, timer })
+    }
+    return page
+  }
+
+  receive(dest: string, scope: string, options: Receive) {
+    return new ScratchReceiver(dest, join(this.#root, "resume", digest(scope)), options, this.#writers, this.#capacity)
   }
 
   #piecePath(hash: string): string {
