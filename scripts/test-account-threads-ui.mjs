@@ -127,7 +127,7 @@ async function checkWindow() {
     const left = `document.querySelector('${more}')?.dataset.folderMore`
     await until(left, "the project's first page")
     for (let count = await evaluate(left); count; count = await evaluate(left)) {
-      await click(more)
+      await evaluate(`document.querySelector('${more}').click()`)
       await until(`${left} !== '${count}'`, "the next page of the project")
     }
   }
@@ -341,6 +341,7 @@ async function checkWindow() {
     await showApiRows()
     const studioRow = `[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].find(row => row.innerText.includes("Retry the webhooks"))`
     await until(`Boolean(${studioRow}?.querySelector('[data-offline]'))`, "the offline device mark")
+    await evaluate(`${studioRow}.scrollIntoView({ block: "center" })`)
     assert.equal(await evaluate(`${studioRow}.querySelector('[data-row-end]').innerText.trim()`), "13h")
     assert.match(await evaluate(`${studioRow}.getAttribute('data-tip')`), /Last message ·/)
     assert.match(await evaluate(`${studioRow}.getAttribute('aria-label')`), /Studio is asleep or offline, last seen 3 hours ago/, "what it is, by what it said going (nothing, here), and when it was last seen")
