@@ -1578,7 +1578,7 @@ export function installMockBridge() {
       // A tab opened in a folder is a new Thread there, as the host opens it: nothing said yet.
       return {
         ...tab,
-        session: { meta: { ...meta, cwd, sessionName: undefined }, messages: [], tree: [] },
+        session: { meta: { ...meta, cwd, sessionId: tab.id, sessionFile: undefined, sessionName: undefined, leafId: null }, messages: [], tree: [] },
         git: { ...GIT, cwd, root: cwd },
       }
     },
@@ -2890,7 +2890,7 @@ export function installMockBridge() {
         const device = listed?.devices.find((each) => each.id === options.device)
         if (!device) throw new Error("That device isn't on your account.")
         mockDeviceStarts.push({ device: device.id, harness, cwd, worktree: options.worktree === true, cloud: options.cloud !== undefined, tuning: options.tuning, ...(options.account && { account: options.account }) })
-        const folder = device.kind === "runtime" ? `/home/ada/projects/${cwd.split("/").filter(Boolean).at(-1) ?? "project"}` : cwd
+        const folder = !options.listedProject && device.kind === "runtime" ? `/home/ada/projects/${cwd.split("/").filter(Boolean).at(-1) ?? "project"}` : cwd
         const there: LiveSnapshot = { ...snapshot, session: { ...snapshot.session, cwd: folder }, elsewhere: device.name, elsewhereKind: device.kind }
         acpSessions.set(session.id, there.session)
         liveSnapshots.set(session.id, there)
@@ -4288,7 +4288,7 @@ export function installMockBridge() {
     },
     // Where the fixture's project moved to, for the way back and for a message waiting on its folder alike.
     projectHere: async (_request, approved) => approved ? { folder: "/Users/someone/store" } : { preview: {
-      device: "d1", github: false, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
+      device: "d1", github: true, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
     } },
     pickFolder: async () => (mockReturnScene.value === "project-gone" || [...liveSnapshots.values()].some((snapshot) => snapshot.requests.some((request) => request.folder)) ? MOCK_MOVED_PROJECT : null),
     ...projects,

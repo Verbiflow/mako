@@ -1433,11 +1433,11 @@ export class CloudAccounts {
     return answer?.github ?? null
   }
 
-  desktopGitRead(input: DesktopGitInput, sign: DesktopGitSigner): Promise<boolean> {
+  desktopGitRead(input: DesktopGitInput, sign: DesktopGitSigner, allowed: () => Promise<boolean>): Promise<boolean> {
     const scope = this.#enrollment
     if (!scope || scope.account !== input.account || scope.device !== input.device) return Promise.resolve(false)
     return desktopGitRead(input, {
-      current: () => !this.#closed && this.#enrollment === scope && this.#state.status === "signed-in",
+      current: async () => await allowed() && !this.#closed && this.#enrollment === scope && this.#state.status === "signed-in",
       identity: async () => (await this.githubAccount(scope))?.id,
       sign,
       spend: async (grant) => {

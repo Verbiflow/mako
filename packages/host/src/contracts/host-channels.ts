@@ -441,6 +441,7 @@ export const HOST_CHANNELS = [
   "mako:model-trace",
   "mako:move-answer",
   "mako:move-arrive",
+  "mako:move-bytes",
   "mako:move-depart",
   "mako:move-follow",
   "mako:move-hand-over",

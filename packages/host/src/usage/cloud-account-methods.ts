@@ -94,7 +94,7 @@ export interface CloudAccount {
   /** The person's own instruction files the account keeps for cloud Threads (`@mako/protocol/account-home`). */
   homeInstructions?: { keep(home: AccountHome): Promise<AccountHomeAnswer>; drop(): Promise<AccountHomeAnswer> }
   /** Read one approved repository into a new checkout on the destination desktop. */
-  desktopGitRead?(input: DesktopGitInput): Promise<boolean>
+  desktopGitRead?(input: DesktopGitInput, allowed: () => Promise<boolean>): Promise<boolean>
   /** The person's GitHub token, for this Mac's own gh and Git; null when the account keeps none this device can take. */
   githubTokenForDevice?(): Promise<{ token: string; login: string } | null>
   /** Connect GitHub for the cloud: a gh sign-in's token, checked by the account, which keeps only whose it is. */
@@ -786,7 +786,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       keep: (home) => cloud.keepHomeInstructions(home),
       drop: () => cloud.dropHomeInstructions(),
     },
-    desktopGitRead: (input) => cloud.desktopGitRead(input, (scope) => deviceTrust?.()?.desktopGit?.(scope) ?? Promise.resolve(undefined)),
+    desktopGitRead: (input, allowed) => cloud.desktopGitRead(input, (scope) => deviceTrust?.()?.desktopGit?.(scope) ?? Promise.resolve(undefined), allowed),
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     connectGitHub: (token: string) => cloud.connectGitHub(token),
     githubAuthorship: () => cloud.githubAuthorship(),
