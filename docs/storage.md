@@ -87,7 +87,9 @@ Conversation journals stay on the Mac for now; opening a cold Thread reads them 
 A desktop `+` tab reserves an empty Session before the first send. Mako records the account at reservation
 only when the source Thread already belongs to it and runs here. The reservation survives a restart. The first
 fresh launch must still use that account and the same empty local Session in its original Thread. A replay,
-a native resume or a later sign-in cannot grant that proof. The reservation alone publishes nothing.
+a native resume or a later sign-in cannot grant that proof. Empty reservations publish nothing and leave
+proven siblings available to their account, even when another tab sends first. A successful first send
+replaces the reservation with journal ownership. A mismatched journal still withholds the whole group.
 
 Work from before ownership was recorded, work started signed out, conflicting identities and unverified imports stay on disk pending review. The host sends only attributable changes while evidence is incomplete. It withholds replacement lists that could remove earlier entries from other devices. This does not assign old work to anyone or remove existing backups. There is no automatic import.
 
