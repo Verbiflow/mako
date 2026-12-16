@@ -401,6 +401,24 @@ test("a remote checkout stays under its owner's project when focused, even when 
   assert.deepEqual(folders.filter((f) => f.current).map((f) => f.key), [workspace])
 })
 
+test("a new worktree and its listed sibling share one device project without merging other roots by name", () => {
+  const workspace = "/home/example/store"
+  const elsewhere = "build-box"
+  const listed = presence("first", "/home/example/worktrees/payments", "ready", 1, { workspace, elsewhere })
+  const started = presence("second", "/home/example/worktrees/refund", "running", 2, { workspace, elsewhere })
+  const other = presence("third", "/srv/other/store", "ready", 3, { elsewhere })
+  const local = row("local", 4, "/Users/someone/store")
+  const folders = groupThreadFolders({
+    refs: [local], live: [listed, started, other], currentCwd: started.cwd, listedProject: workspace,
+    pinnedThreads: [], pinnedFolders: [], sortBy: "recent",
+  })
+  assert.deepEqual(folders.map(folder => folder.key).sort(), [workspace, other.cwd, local.cwd].sort())
+  const current = folders.find(folder => folder.current)!
+  assert.equal(current.key, workspace)
+  assert.equal(current.remote, elsewhere)
+  assert.deepEqual(current.rows, [started, listed])
+})
+
 test("a project checkout on another OS is found by its full path in both the list and its index", () => {
   const root = "D:\\Dev\\Suite"
   const parent = "C:\\Trees\\Parent"

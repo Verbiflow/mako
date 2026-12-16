@@ -58,7 +58,8 @@ import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import { finsAsChildren } from "@mako/host/contracts/children"
-import type { LiveBatch, LiveSummary, LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { declareConversationMethods } from "@mako/host/conversations/index"
+import type { LiveBatch, LiveSummary, LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { unwatchedWork } from "@mako/host/base/event-loop"
@@ -603,6 +604,32 @@ test("a new Thread started here on another device starts in that device's checko
   const box = "7c1e3a5b-2d4f-4a6b-8c0d-1e2f3a4b5c6d"
   const calls: Array<{ channel: string; args: unknown[] }> = []
   const watched: string[][] = []
+  const listeners = new Set<(heard: AccountListHeard | "account-changed") => void>()
+  let duringStart: ((snapshot: LiveSnapshot) => Promise<void>) | undefined
+  type OwnerStart = (harness: string, cwd: string, options: LiveStartOptions) => Promise<LiveSnapshot>
+  let startOnOwner: OwnerStart
+  const table = { handle(channel: string, handler: OwnerStart) {
+    if (channel === "mako:live-start") startOnOwner = handler
+  } }
+  let snapshot: LiveSnapshot | undefined
+  const live = {
+    startFolder: (_harness: string, folder: string) => folder,
+    snapshot: (id: string) => snapshot?.session.id === id ? snapshot : null,
+    start: async (harness: string, cwd: string, options: LiveStartOptions) => {
+      // SAFETY: the gateway and its viewer read the running Session identity, folder and revision.
+      snapshot = { session: { id: options.conversationId, harness, cwd, status: "running" }, threadId: randomUUID(), sessionId: randomUUID(), revision: 1, createdAt: 1, requests: [] } as never
+    },
+  }
+  const worktrees = {
+    prepare: async () => ({ cwd: "/home/ana/worktrees/second", branch: "retry" }),
+    unlessSkipped: (_id: string, made: Promise<unknown>) => made,
+    attach: async () => {},
+  }
+  // SAFETY: this fixture calls only the owner's fresh live-start handler, using a disposable worktree and driver.
+  declareConversationMethods(table as never, {
+    conversations: { live, native: {}, runs: {}, history: {}, continuation: {} }, profiles: { resolveLaunch: async () => undefined },
+    threads: { catalog: {} }, workspaces: { worktrees }, movers: {}, lifecycle: {}, telemetry: { threadCreated() {} }, files: {}, emit() {},
+  } as never)
   let checkoutAnswer: PlaceCheckout = { folder: "/home/ana/projects/app" }
   const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
     runtimeId: `d-${box}`,
@@ -612,6 +639,13 @@ test("a new Thread started here on another device starts in that device's checko
       if (channel === "mako:place-checkout") return JSON.stringify(checkoutAnswer)
       if (channel === "mako:live-start") {
         const [harness, cwd, options] = DeviceStartSchema.parse(args)
+        if (cwd === listed.project?.folder) {
+          const answer = await withHostClient("gateway:desktop:viewer", () => startOnOwner(harness, cwd, {
+            conversationId: options.conversationId, worktree: options.worktree === true,
+          }))
+          await duringStart?.(answer)
+          return JSON.stringify(answer)
+        }
         return JSON.stringify({ session: { id: options.conversationId, harness, cwd, status: "running" }, revision: 1, createdAt: 1, requests: [] })
       }
       return JSON.stringify({ channel })
@@ -628,7 +662,10 @@ test("a new Thread started here on another device starts in that device's checko
   machine.account.cloudBlocked = async () => "no-cloud"
   machine.account.sessionListings = async () => ({ sessions: [listed], seq: 1 })
   machine.account.devices = async () => ({ devices: [{ id: box, name: "build-box", kind: "runtime" }], current: (await machine.account.deviceId())! })
-  machine.account.onThreadListings = () => () => {}
+  machine.account.onThreadListings = listener => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
   const remotes = new Map<string, string>([["/Users/ana/app", "git@github.com:ana/app.git"]])
   const { router, events } = conversations(machine.account, join(scratch, "started-on", "conversations.json"), undefined, undefined, undefined, { folderRemote: async (folder) => remotes.get(folder) })
   await router.start()
@@ -676,10 +713,33 @@ test("a new Thread started here on another device starts in that device's checko
   for (const changed of [{ generation: 1 }, { session: randomUUID() }, { thread: randomUUID() }, { device: randomUUID() }, { account: "previous" }])
     await assert.rejects(there(root, changed), /project or its device changed/)
   assert.equal(calls.length, 0)
-  assert.ok((await there(root)).handled)
+  const direct = await there(root)
+  assert.ok(direct.handled)
+  assert.equal(StartedThereSchema.parse(decodeRuntimeValue(direct.value)).session.cwd, root, "a listed project already names the folder on its owner")
   assert.deepEqual(calls.map(call => call.channel), ["mako:live-start"])
   assert.equal(calls[0]!.args[1], root)
   assert.equal("listedProject" in SentStartSchema.parse(calls[0]!.args)[2], false)
+  const startWorktree = async () => {
+    const conversationId = randomUUID()
+    const started = await router.route("mako:live-start", ["codex", root, { conversationId, device: box, worktree: true, listedProject: source }])
+    assert.ok(started.handled)
+    const shown = router.summaries().find(row => row.session.id === conversationId)!
+    assert.equal(shown.session.cwd, "/home/ana/worktrees/second")
+    assert.deepEqual(StartedThereSchema.parse(decodeRuntimeValue(started.value)).rail, shown.rail)
+    return shown
+  }
+  const fresh = await startWorktree()
+  assert.deepEqual(fresh.rail, { project: { folder: root }, worktree: { branch: "retry" } }, "the owner names the worktree project before the first listing")
+  duringStart = async reply => {
+    const row = { ...listed, conversation: reply.session.id, thread: reply.threadId!, session: reply.sessionId!, folder: reply.session.cwd,
+      project: { folder: "/home/ana/renamed" }, worktree: { branch: "updated" } }
+    for (const listener of listeners) listener({ seq: 2, event: { type: "sessions-listed", sessions: [row] } })
+    await until("the account listing before the start answer", () => router.summaries().some(item => item.session.id === row.conversation && !!item.rail?.source))
+  }
+  const corrected = await startWorktree()
+  assert.equal(corrected.rail?.project?.folder, "/home/ana/renamed")
+  assert.equal(corrected.rail?.source?.conversation, corrected.session.id)
+  assert.deepEqual(calls.map(call => call.channel), Array(3).fill("mako:live-start"))
 })
 
 for (const matches of [true, false])

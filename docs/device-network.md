@@ -30,6 +30,10 @@ button. A new Thread on the original device starts in the project the account li
 remote. The desk waits for the owner to confirm its checkout before displaying the workspace. It checks the
 account, device, Thread, Session, generation and project again at send. An offline device leaves the local folder
 choice available. Only **Choose a local folder** opens the system picker.
+A new worktree’s owner includes its project and branch with the start reply so the rail can group it with the
+existing Thread immediately. If the account has already listed that Session, the listing takes precedence.
+Only a listing supplies a source for another project start. Equal folder names alone never group Threads.
+
 A definite refusal keeps the first message editable for that account, device and project. If the reply was
 lost, the desktop checks the original receipt, including after restart, before offering another send.
 

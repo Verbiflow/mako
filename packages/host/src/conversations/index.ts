@@ -1263,7 +1263,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (worktree)
       void worktrees?.attach(options.conversationId).catch((error) =>
         hostWarn("threads", "a worktree could not be recorded against its Thread; the next list attaches it", { conversation: options.conversationId, error: error instanceof Error ? error.message : String(error) }))
-    return live.snapshot(options.conversationId)
+    const snapshot = live.snapshot(options.conversationId)
+    // The first listing can arrive after this answer. Only the owner knows which worktree was actually made.
+    if (worktree && !opened && !options.parent && snapshot?.session.cwd === worktree.cwd && hostClient().startsWith("gateway:desktop:"))
+      return { ...snapshot, rail: { project: { folder: cwd }, worktree: { branch: worktree.branch } } }
+    return snapshot
   })
   methods.handle("mako:native-receipt", (id: string) => native.receipt(id) ?? null)
   methods.handle("mako:native-dismiss", (id: string) => native.dismiss(id))
