@@ -1,3 +1,4 @@
+import { SYNC_WINDOW_MS } from "@mako/host/contracts/sync-window"
 import type { CloudAccount, ThreadRef } from "@/lib/types"
 import type { ListedProjectSource } from "@mako/host/contracts/live-conversations"
 import { projectFolder, worktreePathKey } from "@mako/host/contracts/worktree-paths"
@@ -45,13 +46,14 @@ export function availableProject(choice: ProjectDevice, state: AcpState, account
 
 interface Group {
   at: number
+  busy: boolean
   listed: boolean
   local?: string
   devices: Map<string, ProjectDevice>
 }
 
 function group(): Group {
-  return { at: 0, listed: false, devices: new Map() }
+  return { at: 0, busy: false, listed: false, devices: new Map() }
 }
 
 /** Both a cold click and the idle pass include every owner, even those with older Threads. */
@@ -65,7 +67,11 @@ function include(target: Group, key: string, row: AcpConversation, account?: Acc
   } else if (row.kind === "live" && row.session.nativeId && worktreePathKey(row.cwd) === key) {
     target.local = row.cwd
   } else return
-  target.at = Math.max(target.at, row.movedAt ?? row.activityAt ?? row.createdAt)
+  // A fresh snapshot or prompt may already be ahead of the account's last listing.
+  target.at = Math.max(target.at, row.createdAt, row.movedAt ?? 0, row.activityAt ?? 0, row.promptedAt ?? 0)
+  if (row.kind === "live" && !row.quietSince &&
+      (row.session.status === "running" || row.session.status === "starting" || row.permission))
+    target.busy = true
 }
 
 function location(folder: string, target: Group): SyncedProject | undefined {
@@ -77,7 +83,6 @@ function nativeRoot(thread: ThreadRef) {
   return projectFolder(thread.worktrees, path) ?? path
 }
 
-const week = 7 * 24 * 60 * 60 * 1000
 interface Entry {
   key: string
   until: number
@@ -106,13 +111,13 @@ function* recentProjects(rows: AcpState["conversations"], account: Account, thre
     if (root) {
       const target = get(worktreePathKey(root))
       target.local ??= root
-      target.at = Math.max(target.at, Date.parse(thread.updatedAt ?? "") || 0)
+      target.at = Math.max(target.at, Date.parse(thread.updatedAt ?? thread.startedAt ?? "") || 0)
     }
     if (++count % 256 === 0) yield
   }
-  const recent = [...groups].filter(([, item]) => item.at >= now - week)
-  for (const [key, item] of recent.sort(([, a], [, b]) => b.at - a.at))
-    yield { key, until: Math.min(item.at, now) + week, project: location(key, item) }
+  const recent = [...groups].filter(([, item]) => item.busy || item.at >= now - SYNC_WINDOW_MS)
+  for (const [key, item] of recent.sort(([, a], [, b]) => Number(b.busy) - Number(a.busy) || b.at - a.at))
+    yield { key, until: item.busy ? Infinity : Math.min(item.at, now) + SYNC_WINDOW_MS, project: location(key, item) }
 }
 
 const warm = new Map<string, Entry>()
@@ -163,7 +168,7 @@ export function prepareRecentProjects() {
         }
         if (entry.value) {
           warm.set(entry.value.key, entry.value)
-          ordered.push(entry.value)
+          if (Number.isFinite(entry.value.until)) ordered.push(entry.value)
         }
       } while (deadline.timeRemaining() > 1 && performance.now() - start < 4)
       pending = requestIdleCallback(prepare)

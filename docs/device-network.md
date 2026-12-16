@@ -30,8 +30,9 @@ The destination under the message starts on this computer for a local project. F
 another device, the composer selects that device. Several possible owners leave the choice open until the
 person picks one. A disconnected owner keeps its place. Selecting a different device is explicit.
 
-While the desk is idle it indexes projects active in the last seven days, newest first, from the rail and
-local catalog already in memory. Each entry expires just after its latest activity passes seven days. Expiry
+While the desk is idle it indexes the rail and local catalog already in memory. It prepares projects at
+work first, then those active in the last seven days, newest first. A newer prompt or snapshot counts
+even when the last listing is older. Once work stops, the entry expires just after seven days of inactivity. Expiry
 only clears that shortcut. All folders, files and drafts stay where they are. Changes to the listing,
 account or local catalog discard the index. A click can always read the current listing directly. This step
 never contacts another computer, runs Git, or copies files. A listed project and a local checkout with the

@@ -23,7 +23,8 @@ import { composerDraftKey, runPlaceStore, showTabPlace } from "../src/state/run-
 import { startNewThread } from "../src/state/new-thread-start"
 import { availableProject, listedProject, prepareRecentProjects } from "../src/state/synced-project"
 import { cloudAccountStore } from "../src/state/cloud-account"
-import { acpStore } from "../src/state/acp-state"
+import { acpStore, type AcpState } from "../src/state/acp-state"
+import { SYNC_WINDOW_MS } from "@mako/host/contracts/sync-window"
 import { changeWithAgent } from "../src/state/recipe-change"
 import { startThreadFromIssue } from "../src/components/pulls/start-from-issue"
 import { chatFoldersStore } from "../src/state/chat-folders"
@@ -252,14 +253,18 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   const second = { ...first, key: "second", cwd: "/worktrees/b", threadId: "b", sessionId: "b1", rail: { ...first.rail, source: { ...source, conversation: "second", thread: "b", session: "b1" } } }
   acpStore.set({ conversations: { remote: first, second } })
   const now = Date.now()
-  const week = 7 * 86_400_000
+  const week = SYNC_WINDOW_MS
+  assert.equal(week, 7 * 86_400_000)
   const listed = (index: number, age: number, folder: string) => ({
     ...first, key: String(index), movedAt: now - age, rail: { project: { folder }, source: { ...source, conversation: String(index) } },
   })
-  const rows = Object.fromEntries(Array.from({ length: 10000 }, (_, i) => [String(i), listed(i, i, "/project/" + (i % 500))]))
+  const rows: AcpState["conversations"] = Object.fromEntries(Array.from({ length: 10000 }, (_, i) => [String(i), listed(i, i, "/project/" + (i % 500))]))
   rows.boundary = listed(10001, week, "/boundary")
   rows.old = listed(10002, week + 1, "/old")
   rows.older = listed(10003, week + 1, "/project/0")
+  rows.newer = { ...listed(10004, week + 1, "/newer"), activityAt: now }
+  // SAFETY: the index reads the listed source and live status without a transcript.
+  rows.busy = { ...listed(10005, week + 1, "/busy"), kind: "live", session: { status: "running" } } as never
   const signedIn = cloudAccountStore.get().account!
   let idle: IdleRequestCallback | undefined
   const step = (time: number) => {
@@ -269,7 +274,11 @@ console.log("PASS: recent projects are the folders worked in, newest first")
     work({ didTimeout: false, timeRemaining: () => time })
   }
   // Warm locations reuse the prepared device list. A cold lookup still resolves from the current rail.
-  const prepared = (path: string) => listedProject(path)?.devices === listedProject(path)?.devices
+  const prepared = (path: string) => {
+    const cold = listedProject(path)
+    assert.ok(cold)
+    return cold.devices === listedProject(path)?.devices
+  }
   mock.timers.enable({ apis: ["Date", "setTimeout"], now })
   globalThis.requestIdleCallback = work => { idle = work; return 1 }
   globalThis.cancelIdleCallback = () => { idle = undefined }
@@ -278,11 +287,19 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(listedProject("/project/0")?.devices.length, 1, "foreground choice does not wait for the idle callback")
   step(0)
   assert.equal(prepared("/project/0"), false, "a long rail yields during discovery")
-  const began = performance.now()
-  for (let i = 0; i < 39; i++) step(0)
-  console.log("Recent project discovery, 10k rows", (performance.now() - began).toFixed(1), "ms")
+  let elapsed = 0
+  while (!prepared("/busy")) {
+    const began = performance.now()
+    step(0)
+    elapsed += performance.now() - began
+  }
+  console.log("Recent project discovery, 10k rows", elapsed.toFixed(1), "ms")
+  assert.equal(prepared("/project/0"), false, "ongoing work comes first even with an old timestamp")
+  step(0)
   assert.ok(prepared("/project/0"))
-  assert.equal(prepared("/project/1"), false, "only the newest project has been prepared")
+  step(0)
+  assert.ok(prepared("/newer"), "a newer owner snapshot outranks an older listing")
+  assert.equal(prepared("/project/1"), false)
   while (idle) step(20)
   assert.ok(prepared("/project/499"), "all projects within the window are prepared")
   assert.equal(prepared("/old"), false)
@@ -291,6 +308,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(prepared("/boundary"), false, "the entry expires without a rail change")
   assert.ok(prepared("/project/0"), "an older Thread cannot age out a recent sibling")
   assert.equal(idle, undefined, "no periodic rescan")
+  assert.ok(prepared("/busy"))
   const warmStart = performance.now()
   for (let i = 0; i < 1000; i++) assert.equal(listedProject("/project/0")?.devices.length, 1)
   console.log("Warm 1000 selections", (performance.now() - warmStart).toFixed(1), "ms")
