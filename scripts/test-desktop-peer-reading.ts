@@ -113,7 +113,6 @@ async function pair(t: TestContext, count = 1) {
   let router = await launch(windows)
   t.after(async () => {
     owner.close()
-    client.close()
     await Promise.all([home.dispose(), router.dispose()])
     await rm(root, { recursive: true, force: true })
   })

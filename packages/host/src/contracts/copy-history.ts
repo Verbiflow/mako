@@ -189,6 +189,7 @@ export class CopyHistory {
 
   /** A conversation's views let go: its device is back, and windows read it there. */
   released(id: string): void {
+    this.#records.released(id)
     for (const [token, view] of this.#views) if (view.id === id) this.#views.delete(token)
   }
 

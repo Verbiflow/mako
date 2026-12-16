@@ -1717,6 +1717,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         readings: syncReadings,
         liveLag: (heard) => telemetry.liveLag(heard),
         file: join(environment.dataRoot, "cloud", "conversations.json"),
+        peerFolder: join(environment.dataRoot, "cloud"),
         emit: (event) => {
           if (!shell.closing()) web()?.conversationEvent(event)
         },
@@ -4699,6 +4700,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       workspaceMovers.outputHints?.reconcile()
       shell.terminals.current()?.release(client)
       remoteTerminals?.released(client)
+      cloudConversations?.disconnected(client)
       void workspaceClients.release(client)
     },
     // The desktop app attaching is a use of control, whose channel answers it: the request waits for the load.
