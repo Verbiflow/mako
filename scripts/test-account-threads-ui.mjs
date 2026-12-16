@@ -114,6 +114,23 @@ async function checkWindow() {
   }
   /** An event as this Mac's host sends it, through the window's own event path. */
   const hostEvent = (event) => evaluate(`(globalThis.makoMockHost.emit(${JSON.stringify(event)}), true)`)
+  const projectRail = async (width) => {
+    await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
+    // A late account snapshot replaces window-only choices. Set the view on the fixture host too.
+    await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => getMako().setPreference('rail.grouping', 'project'))`)
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: ${width}, theme: 'dark'}))`)
+    await until(`Boolean(document.querySelector('[data-project-section]'))`, "By project applied")
+  }
+  // Older Sessions belong on later project pages. Reveal them before checking where they are filed.
+  const showApiRows = async () => {
+    const more = '[data-project-section="/Users/you/api"] [data-folder-more]'
+    const left = `document.querySelector('${more}')?.dataset.folderMore`
+    await until(left, "the project's first page")
+    for (let count = await evaluate(left); count; count = await evaluate(left)) {
+      await click(more)
+      await until(`${left} !== '${count}'`, "the next page of the project")
+    }
+  }
   const ID = "4d2f8e61-3c7a-4b9e-8f10-6a5b2c9d7e31"
   const title = "Reproduce the flaky upload on Linux"
   const listed = (status) => ({
@@ -126,8 +143,7 @@ async function checkWindow() {
 
   {
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events`)
-    await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
+    await projectRail(264)
     assert.equal(await evaluate(`Boolean(${row})`), false, "not listed before the account says so")
     // The fixture desk's own toast (its deliberately broken plugin) isn't what's shown here.
     await until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the fixture's toasts closed")
@@ -167,6 +183,7 @@ async function checkWindow() {
     await until(`Boolean(${studioRow}?.closest('[data-project-section]'))`, "the project group restored after search")
 
 
+    await showApiRows()
     // 1c. The Studio is off: opened here, its conversation reads from the copy the Studio keeps in the account, and the
     // window says what it's reading, how old it is, and that a message waits for the Studio.
     await evaluate(`(() => { ${studioRow}.setAttribute('data-studio-row', ''); return true })()`)
@@ -253,8 +270,7 @@ async function checkWindow() {
     // The sidebar lists Threads, wherever they run: this Mac's Thread with two Sessions, another Mac's with three and a
     // cloud machine's with two are one row each, its Sessions folded under it, saying where it runs.
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 300, theme: 'dark'}))`)
-    await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
+    await projectRail(300)
     await until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the fixture's toasts closed")
     const now = Date.now()
     const session = (id, harness, title, status, minutes, extra) => ({
@@ -274,6 +290,7 @@ async function checkWindow() {
       inCloud("8f0e2a14-1c3b-4d5e-8f7a-9b0c1d2e3f44", "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c54", "claude", "Review the migration before it ships", "ready", 20),
       inCloud("8f0e2a14-1c3b-4d5e-8f7a-9b0c1d2e3f43", "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c53", "codex", "Migrate the billing tables to the ledger", "running", 70),
     ] })
+    await showApiRows()
     const rowsSaying = (text) => `[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].filter(row => row.innerText.includes(${JSON.stringify(text)}))`
     await until(`${rowsSaying("Flaky upload on Linux")}.length > 0 && ${rowsSaying("Migrate the billing tables")}.length > 0`, "the listed Threads in the rail")
     await settle()
@@ -307,8 +324,7 @@ async function checkWindow() {
   {
     // The Studio went quiet three hours ago. Its tip keeps the device time separate.
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 300, theme: 'dark'}))`)
-    await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
+    await projectRail(300)
     await until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the fixture's toasts closed")
     const now = Date.now()
     const quietSince = now - 3 * 60 * 60_000 - 5 * 60_000
@@ -322,6 +338,7 @@ async function checkWindow() {
       studio("2b4d6f81-3a5c-4e7f-9a1b-3c5d7e9f1a22", "3c5e7a92-4b6d-4f8a-8b2c-4d6e8f0a2b32", "codex", "Add the dead-letter queue", "ready", 820, { quietSince, promptedAt: now - 785 * 60_000 }),
     ]
     await hostEvent({ type: "live-listed", summaries: quiet })
+    await showApiRows()
     const studioRow = `[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].find(row => row.innerText.includes("Retry the webhooks"))`
     await until(`Boolean(${studioRow}?.querySelector('[data-offline]'))`, "the offline device mark")
     assert.equal(await evaluate(`${studioRow}.querySelector('[data-row-end]').innerText.trim()`), "13h")
