@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { finsAsChildren } from "@mako/host/contracts/children"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import { readHistoryParts, type LiveHistoryRead, type LiveHistorySnapshot, type LiveHistoryPage } from "@mako/host/contracts/live-history"
+import { HISTORY_VIEW_EXPIRED, readHistoryParts, type LiveHistoryRead, type LiveHistorySnapshot, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 
@@ -27,6 +27,9 @@ for (const cold of [false, true]) test(`two readers follow roster changes withou
     const journal = new LiveJournal(root, id)
     journal.commit(snapshot)
     journal.close()
+  } else {
+    snapshot.base = { ref: { harness: "codex", nativeId: "history", path: "fixture" },
+      start: 0, total: 1, hasEarlier: false, entries: [{ type: "text", id: "prefix", text: "From the base" }] }
   }
   t.after(async () => {
     reader.released(id)
@@ -35,7 +38,7 @@ for (const cold of [false, true]) test(`two readers follow roster changes withou
   let nativeAgents: LiveSnapshot["nativeAgents"] = { agents: [agent], limited: false }
   const read = <T>(input: LiveHistoryRead) => readHistoryParts<T>(input, (part) => reader.read(id, part, async () => {
     assert.ok(!cold)
-    return { ...snapshot, nativeAgents }
+    return { ...snapshot, base: snapshot.base && { ...snapshot.base }, blocks: [...snapshot.blocks], nativeAgents }
   }, cold ? async () => {
     const journal = ColdJournal.open(root, id)!
     assert.ok(journal)
@@ -77,5 +80,14 @@ for (const cold of [false, true]) test(`two readers follow roster changes withou
   assert.equal(reader.viewsOf(id)[0]?.blocks, pinned.blocks)
   assert.equal(reader.viewsOf(id)[0]?.base, pinned.base)
   assert.equal(reader.viewsOf(id).length, 1)
-  assert.equal(reader.holds(join(root, id + ".sqlite")), cold)
+  const file = join(await realpath(root), id + ".sqlite")
+  assert.equal(reader.holds(file), cold)
+  for (let i = 0; i < 12; i++) {
+    nativeAgents = { agents: [{ ...agent, observedAt: i }], limited: false }
+    await newest()
+  }
+  assert.equal(reader.viewsOf(id).length, 1)
+  await assert.rejects(earlier(), { message: HISTORY_VIEW_EXPIRED })
+  reader.released(id)
+  assert.equal(reader.holds(file), false)
 })

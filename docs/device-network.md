@@ -64,6 +64,13 @@ child again. An incomplete snapshot cannot establish or withdraw membership. A p
 can stand still while children change. For equal revisions in one epoch, only a later issued read
 can replace the roster. Each Fin’s own work times and state determine its refresh.
 
+On the owner, a history token confirms the roster as well as the transcript. A roster change
+rotates the token even when the transcript revision stays the same. A second viewer with the old
+token receives the new roster too. The three previous tokens can still page through the same
+pinned history. This keeps one copy of the blocks, base and any open journal for that revision.
+A Fin’s own journal names the parent Session that started it. A lookup names the Session whose
+roster the person opened. Two tabs in one Thread can legitimately give different parent Sessions.
+
 If identity is missing, the desk offers a retry. A verified Fin without history can keep a draft. An outstanding selection follows
 the owner’s return until the person navigates away. An ordinary roster update cannot trigger a retry.
 The desktop’s existing listing event can mark that return with `ownerBack`. Older windows ignore
@@ -74,7 +81,7 @@ link. This is additive. Only an owner that explicitly reports the new call missi
 read of the parent’s newest history page. An empty answer, a refusal or a dropped connection never triggers
 that larger read.
 
-Run `npx tsx --test scripts/test-remote-fin-open.ts scripts/test-remote-fin-router.ts` for synthetic
+Run `npx tsx --test scripts/test-remote-fin-{open,router}.ts scripts/test-fin-history-roster.ts` for synthetic
 owner, gateway and reader checks. The switch test measures selection through the next event loop turn
 in memory. It requires zero owner calls and zero repeated copy reads across 128 retained selections.
 
