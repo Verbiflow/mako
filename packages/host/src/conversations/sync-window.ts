@@ -24,3 +24,9 @@ export function syncTier(threadActivityAt: number, busy: boolean, now: number): 
 export function windowStart(now: number): string {
   return new Date(now - SYNC_WINDOW_MS).toISOString()
 }
+
+/** The first millisecond outside the current tier. The owner's list only needs the end of the week. */
+export function syncChangeAt(activity: number, now: number, tiers: boolean): number {
+  if (tiers && activity + DAY_MS >= now) return activity + DAY_MS + 1
+  return activity + SYNC_WINDOW_MS >= now ? activity + SYNC_WINDOW_MS + 1 : Infinity
+}

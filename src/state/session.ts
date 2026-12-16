@@ -505,7 +505,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "live-listed") {
-    listLive(event.summaries)
+    listLive(event.summaries, "ownerBack" in event && event.ownerBack === true)
     return
   }
   if (event.type === "live-unlisted") {

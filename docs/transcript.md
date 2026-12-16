@@ -9,6 +9,16 @@ prompt to the fork's first request. The host decodes each point once per lookup 
 for prompts with edits or for the first request of an edit. Later follow-ups keep their own identities. Versions
 stay in creation order even when an earlier fork's journal is unloaded.
 
+Mounted prompts share one read and one listener for fork changes per transcript owner. Opening a Fin or
+streaming text doesn't trigger another read. A new fork can change several prompts' version chains. If it
+arrives during a read, the window discards the outdated answer and asks once more for the latest index.
+
+The window keeps answers under the same bounded owner identities as transcript files. A saved copy or
+quiet owner gets no read. Reconnecting or changing the remote account gives mounted prompts a fresh owner
+and a fresh read. A failed read starts no timer. New demand can retry after five seconds, and reopening
+after thirty seconds checks for edits that haven't appeared in this window's list. Text never waits for it.
+`npx tsx --tsconfig tsconfig.app.json scripts/test-prompt-versions.ts` exercises these cases.
+
 ## The built-in runtime's session tree is not a tree
 
 It is a parent-linked chain: every entry is a child of the previous one, so

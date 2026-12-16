@@ -29,6 +29,9 @@ export const CLOUD_CALL_UNCONFIRMED_MESSAGE = `${CLOUD_RECONNECTING_MESSAGE} Che
 export const HOST_OUTAGE_MESSAGE =
   "Reconnecting to the shared Mako host. Messages and agent commands sent meanwhile are delivered once it is back; commits, pushes and shell input are not repeated."
 
+/** The parent can supply the missing Session identity once its device is back. */
+export const FIN_SESSION_UNAVAILABLE = "This device has no verified copy of this Fin yet."
+
 export function isHostReconnectingError(error: Error): boolean {
   const issue = hostInterruption(error)
   if (issue) return issue.interruption !== "timeout"

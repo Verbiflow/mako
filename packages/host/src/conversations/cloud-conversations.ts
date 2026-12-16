@@ -14,20 +14,21 @@ import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
-import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
+import { LISTED_FINS, type ArchivedThread, type ListedSession } from "@mako/protocol/thread-listing"
 import { attentionFact } from "@mako/protocol/attention"
 import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt, listedSummary, listedApexOf } from "../contracts/listed-conversations.js"
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
-import { hostClient, hostHistoryPaging, withHostClient } from "../base/host-client.js"
+import { hostClient, hostCorrelation, hostHistoryPaging, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
-import { AdmissionRefusedError, OwnerUnavailableError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, FIN_SESSION_UNAVAILABLE, OwnerUnavailableError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
 import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
-import type { WaitingMessage } from "@mako/protocol/waiting"
+import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
+import { IntakeFull, WaitingIntake, type PendingIntake } from "./waiting-intake.js"
 import type { ListedContinue } from "@mako/protocol/continues"
 import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLine, type EncodedValue, type RuntimeEvent } from "../contracts/runtime-value.js"
 import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
@@ -47,6 +48,8 @@ import { conversationCallId } from "../contracts/conversation-calls.js"
 import type { ConversationRoutingResult } from "./shared-conversations.js"
 import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
+import { DesktopPeerReading } from "./desktop-peer-reading.js"
+import { PeerFinIndex, SavedFinRoutes, readingOwner, sameReading, type FinWindow, type ReadingKey } from "./peer-fin-index.js"
 import { finLocation, FinLocationSchema, LegacyFinPage } from "./fin-location.js"
 import { COPY_PAGE, CopyHistory, copyRefusals, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
@@ -182,11 +185,7 @@ const EntrySchema = z.lazy(() => z.object({
 
 // A Fin resolved from its parent's roster lives only as long as that owner. Never persist it as a cloud Thread.
 type Entry = z.infer<typeof EntrySchema> & { finOf?: Entry; readerClosed?: true }
-
-/** Each open supersedes older lookups. Only a confirmed route can be used for the next offline read. */
-interface FinRoute {
-  last?: Entry
-}
+type RosterStamp = { epoch?: string; revision: number; read?: number }
 
 /** What a look's answer says of the app, read leniently: a view of any kind names its project. */
 const LookedAppSchema = z.lazy(() => z.object({
@@ -242,7 +241,7 @@ type Prepared = {
  */
 type StartedAhead = { conversationId: string; key: string; starting: Promise<boolean> }
 
-const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema) }))
+const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema), finRoutes: SavedFinRoutes.optional().catch(undefined) }))
 
 
 const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema }))
@@ -306,6 +305,8 @@ export type CloudConversationsOptions = {
   returning?(cloudThread: string): Promise<void> | undefined
   /** The copies other devices keep of their Sessions in the account, read while a device is off. */
   copies?: CloudCopies
+  peerWindow?: FinWindow
+  peerFolder?: string
   /** How long a device found off is read from its copy before it's asked again (`ASLEEP_MS`); a test's is short. */
   asleepMs?: number
   /**
@@ -315,7 +316,7 @@ export type CloudConversationsOptions = {
    * moved; its owner takes it), `later` when the host can't take one yet, `refused` when the account gave it to no one
    * here: none of those runs it.
    */
-  takeWaiting?(message: WaitingMessage, claim: () => Promise<boolean>): Promise<"taken" | "not-mine" | "later" | "refused">
+  takeWaiting?(message: WaitingMessage, claim: () => Promise<boolean>, guard: { recovering: boolean; current(): boolean; thread: string; generation: number }): Promise<"taken" | "recorded" | "not-mine" | "later" | "refused">
   /**
    * One of this Mac's Sessions that the account continued in the cloud while this Mac was off, still run here: this
    * Mac joins the continue as a move (`CloudMoves.joinContinue`), so it never runs here again until it's brought back.
@@ -393,10 +394,17 @@ function snapshotRead(channel: string, args: unknown[]): boolean {
   return channel === "mako:live-snapshot" || (channel === "mako:live-read" && LiveHistoryReadSchema.parse(args[1]).kind === "snapshot")
 }
 
-type Connection = { deviceId: string; session: ClientSessionOverSockets }
+type Connection = { deviceId: string; session: ClientSessionOverSockets; forwardedReads: Set<string> }
+
+const ROUTE_CONFLICT = "The devices disagree about where this conversation runs."
+
+function desktopRead(channel: string, runtime?: string): boolean {
+  return (channel === "mako:live-prompt-versions" || channel === "mako:live-read") &&
+    !!runtime?.startsWith("d-") && hostClient().startsWith("gateway:desktop:")
+}
 
 // Only reads of the same immutable answer can share it. Watches renew a lease, and calls that change work never join.
-const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state"])
+const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state", "mako:live-prompt-versions"])
 
 /** The calls whose answer is a file its owner read, with the URLs it signed. */
 const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:read-file"])
@@ -514,6 +522,8 @@ export class CloudConversations {
   readonly #askedNames = new Set<string>()
   #unlisten: (() => void) | undefined
   #listing: Promise<void> | undefined
+  #repairThrough = 0
+  #completeListing = false
   /** The archived cloud Threads last told of (`archivedChanged`), by their account and IDs. */
   #archivedKey: string | undefined
   /** The account whose list was read last: its archived Threads are the ones told of. */
@@ -528,11 +538,19 @@ export class CloudConversations {
   readonly #fromHead = new Set<string>()
   /** A listed session's capture on its device, in flight or done, by conversation (`#captureListed`). */
   readonly #capturing = new Map<string, Promise<void>>()
-  /** Only the most recent owner answer for this parent and Fin can identify a device copy. */
-  readonly #finRoutes = new WeakMap<Entry, Map<string, FinRoute>>()
+  readonly #reading?: DesktopPeerReading
+  readonly #finIndex: PeerFinIndex
+  readonly #expanded = new Map<string, { until: number; timer: NodeJS.Timeout }>()
+  readonly #rosters = new WeakMap<Entry, RosterStamp & { generation: number }>()
+  readonly #opening = new WeakMap<Entry, Map<string, symbol>>()
+  readonly #listedConversations = new Set<string>()
+  readonly #pendingCatalog = new Map<string, ReadingKey>()
+  readonly #finOwners = new Map<string, string | null>()
   readonly #peers = new Map<string, Peer>()
   /** The next look at whether a device found off is back, while a window has one of its conversations open. */
   #waking: ReturnType<typeof setTimeout> | undefined
+  // A successful HTTP change can arrive before the account event. The stream wins if it moved meanwhile.
+  readonly #waitingReplies = new WeakMap<Entry, { revision: number; messages: readonly WaitingMessage[] }>()
   /**
    * How many times each Session's waiting messages changed here: a copy's revision moves with them, so a window, and
    * the history reader's views, take its snapshot anew rather than one from before.
@@ -540,12 +558,12 @@ export class CloudConversations {
   readonly #waitingChanges = new Map<string, number>()
   /** Waiting messages being taken here now, by ID: a list heard twice meanwhile takes each once. */
   readonly #taking = new Map<string, { relisted: boolean }>()
-  /**
-   * Waiting messages claimed here and not settled yet, by ID: the claim went unanswered (the network, the cloud
-   * failing), or was granted and the message didn't run. Retried while its Session is here even if the message left the list, as a grant
-   * removes it. Admission always uses the same ID.
-   */
-  readonly #unsettled = new Map<string, WaitingMessage>()
+  readonly #intake: WaitingIntake
+  readonly #unsettled = new Map<string, string>()
+  #reloadIntake = false
+  readonly #deferred = new Map<string, { session: string; thread: string; generation: number }>()
+  #available = 0
+  #resume?: ReturnType<typeof setImmediate>
   #takeAgain: ReturnType<typeof setTimeout> | undefined
   /**
    * Conversations this Mac started on another device (`#startOn`), by when, until the account's list names them: a
@@ -561,6 +579,37 @@ export class CloudConversations {
 
   constructor(options: CloudConversationsOptions) {
     this.#options = options
+    this.#intake = new WaitingIntake(join(dirname(options.file), "waiting-intake.sqlite"), count => {
+      this.#unsettled.clear()
+      this.#reloadIntake = true
+      this.#room(count)
+    })
+    if (options.peerFolder) this.#reading = DesktopPeerReading.open({
+      folder: options.peerFolder,
+      account: options.account,
+      connected: () => this.#connected(),
+      authorized: key => {
+        if (key.parent) return this.finAuthorized(key)
+        const row = this.#finParent(key.conversation)
+        const owner = row && this.#accountId && readingOwner(this.#accountId, row)
+        return !this.#closed && !!owner && sameReading(owner, key)
+      },
+      roster: (key, locations, stamp) => this.finRoster(key, locations, stamp),
+      released: id => {
+        this.#copyHistory.released(id)
+        const entry = this.#entries.get(id)
+        if (entry) {
+          this.#lookups.delete(entry)
+          if (entry.runtime) this.#peers.get(entry.runtime)?.off?.readers.delete(entry)
+        }
+      },
+    })
+    this.#finIndex = new PeerFinIndex(() => this.#saveSoon(), (key) => {
+      const entry = this.#entries.get(key.conversation)
+      if (!entry?.finOf || entry.finOf.conversationId !== key.parent?.conversation) return
+      this.#forget(entry)
+      this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids: [key.conversation] }))
+    }, this.#reading ?? options.peerWindow)
     this.#ownerCheck = new OwnerCheck({
       ended: (outcome) => { options.account()?.checkAccountWaiting?.(); options.ownerChecked?.(outcome) },
       ...options.ownerCheckMs && { checkMs: options.ownerCheckMs.check, mostMs: options.ownerCheckMs.most },
@@ -583,6 +632,15 @@ export class CloudConversations {
     options.readings?.listFrom(() => this.#list.sessions().values())
   }
 
+  revoked(device: string): void {
+    if (this.#closed) return
+    this.#routeChanged("d-" + device, { via: "gateway", why: "removed", failures: 0 })
+  }
+
+  disconnected(client: string): void {
+    this.#reading?.disconnected(client)
+  }
+
   /** Reads what this Mac remembers and follows each open conversation's Thread. */
   start(): Promise<void> {
     this.#loading ??= this.#load().then(() => this.#watchList())
@@ -596,7 +654,51 @@ export class CloudConversations {
 
   /** The remembered conversations, as the host's own live conversations are listed at boot. */
   summaries(): LiveSummary[] {
-    return [...this.#entries.values()].flatMap((entry) => (entry.summary ? [entry.summary] : []))
+    return [...this.#entries.values()].flatMap((entry) => (entry.summary ? [this.#overview(entry.summary)] : []))
+  }
+
+  /** Only the local, quiet desktop view can exceed the compact account limit. */
+  #overview(summary: LiveSummary, publish = false): LiveSummary {
+    const id = summary.session.id
+    const row = summary.quietSince && summary.fins?.length === LISTED_FINS && this.#finParent(id)
+    const reading = this.#reading
+    const extra = row && reading && this.#accountId && this.#finIndex.overview(this.#accountId, row, key => reading.authorized(key))
+    if (publish) {
+      const held = this.#expanded.get(id)
+      if (held && (!extra || held.until !== extra.until)) {
+        clearTimeout(held.timer)
+        this.#expanded.delete(id)
+      }
+      if (extra && !this.#expanded.has(id)) {
+        const { until } = extra
+        const timer = setTimeout(() => {
+          this.#reconcileFins()
+          this.#publishListings()
+        }, until - Date.now()).unref()
+        this.#expanded.set(id, { timer, until })
+      }
+    }
+    return extra ? { ...summary, fins: extra.fins, children: extra.children } : summary
+  }
+
+  /** A grant, a gap or expiry can change what the window may show without changing the compact list. */
+  #publishListings(listed: LiveSummary[] = [], restore = false): void {
+    const changes = listed.map(summary => this.#overview(summary, true))
+    const check = restore ? this.#finIndex.overviewParents() : new Set<string>()
+    for (const id of this.#expanded.keys()) check.add(id)
+    for (const summary of changes) check.delete(summary.session.id)
+    for (const id of check) {
+      const summary = this.#entries.get(id)?.summary
+      if (!summary) {
+        clearTimeout(this.#expanded.get(id)?.timer)
+        this.#expanded.delete(id)
+        continue
+      }
+      const wasExpanded = this.#expanded.has(id)
+      const next = this.#overview(summary, true)
+      if (wasExpanded !== this.#expanded.has(id)) changes.push(next)
+    }
+    if (changes.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: changes }))
   }
 
   /** A call this router answers: a cloud start, or a call naming one of its conversations. */
@@ -668,20 +770,49 @@ export class CloudConversations {
     await this.start()
     const entry = await this.#current(id)
     if (!entry) return { handled: false }
+    // Sending the read straight back to its caller cannot resolve a move or prove either device offline.
+    if (desktopRead(channel, entry.runtime) && hostClient() === `gateway:desktop:${entry.runtime?.slice("d-".length)}`)
+      throw new AdmissionRefusedError(ROUTE_CONFLICT)
     // A focus heartbeat is a lease renewal, never a reason to capture a Session, open a stream or wake a machine.
+    if (channel === "mako:live-close" || (channel === "mako:thread-watched" && !args[1])) this.#reading?.release(id, hostClient())
     if (channel === "mako:thread-watched") {
       if (!entry.capture && !(entry.runtime && (this.#peers.get(entry.runtime)?.off?.until ?? 0) > Date.now()))
         await this.#call(entry, channel, args, true)
       return { handled: true, value: undefined }
     }
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
+    // A refusal for the former owner never authorizes a queue write to a new destination.
+    const writing = peer && (channel === "mako:live-prompt" || channel === "mako:live-edit-queued")
+    const destination = writing && this.#waitingSession(entry)
+    const generation = destination && this.#list.sessions().get(destination)?.generation
+    const sameDestination = () => !writing || (destination && this.#waitingSession(entry) === destination &&
+      this.#list.sessions().get(destination)?.generation === generation)
     // Closing a window can race a refusal or a copy still being read. A relist must not reopen that conversation.
     if (peer && channel === "mako:live-close") {
       entry.readerClosed = true
       peer.off?.readers.delete(entry)
     } else if (entry.readerClosed && snapshotRead(channel, args)) delete entry.readerClosed
-    // A foreground snapshot can itself prove the new route while the small passive check is still out.
-    if (peer?.off && peer.off.until > Date.now() &&
+    if (this.#reading && entry.runtime && (writing || channel === "mako:live-read" || channel === "mako:live-snapshot")) {
+      const member = this.#reading.member(entry.runtime.slice(2))
+      if (peer?.direct === "removed" || member === false)
+        throw new Error("This device has left the account. Open the Thread on its current device.")
+      if (!member) throw new Error("Waiting for the account’s device list. Reopen this Thread once connected.")
+    }
+    if (peer && entry.runtime && this.#reading?.current(id) && this.#list.quietSince(entry.runtime.slice(2)) &&
+        !peer.direct && (writing || channel === "mako:live-read" || channel === "mako:live-snapshot")) {
+      if (!peer.off) {
+        await this.#connected()
+        if (this.#peers.get(entry.runtime) !== peer || this.#entries.get(id) !== entry || !sameDestination())
+          throw new Error("This Session has changed. Open it again from its Thread.")
+        this.#deviceOff(entry, peer, peer.path)
+      }
+      return { handled: true, value: await this.#offCall(entry, channel, args) }
+    }
+    // A failed Fin lookup can be the only reason an unopened parent is waiting. Its first foreground
+    // read can establish a connection just as a direct route can while the passive check is still out.
+    const firstParent = peer?.off?.readers.has(entry) && !entry.finOf && !entry.capture &&
+      !this.#following.has(entry.threadId) && entry.summary?.quietSince === undefined && snapshotRead(channel, args)
+    if (peer?.off && peer.off.until > Date.now() && !firstParent &&
         !(peer.direct && peer.direct !== "removed" && peer.off.checking && !entry.capture && snapshotRead(channel, args)))
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     let heard = peer?.heard
@@ -716,64 +847,199 @@ export class CloudConversations {
       // Its device is off (the cloud refused the call unapplied): read from its copy for a while, and say so.
       if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !entry.runtime || !peer ||
           this.#peers.get(entry.runtime) !== peer || this.#entries.get(id) !== entry) throw error
+      if (!sameDestination()) throw error
       if (peer.heard === heard) this.#deviceOff(entry, peer, path)
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
   }
 
-  /**
-   * A Fin on its parent's host has no account row. Resolve it only on a click, from the owner's roster, never
-   * from a conversation ID or a native path supplied by a window. The usual history reader then follows just
-   * that Fin's stream on a device, or the existing Thread stream on a machine.
-   */
+  // A row for another Session on this same device can coexist with the Session the parent selected.
+  // An independently listed Session or conversation always keeps its own route.
+  #independent(child: { thread: string; session?: string; conversation?: string }, runtime?: string): boolean {
+    const owner = this.#finOwners.get(child.thread)
+    return (owner !== undefined && owner !== runtime) || !child.session || !child.conversation ||
+      this.#list.sessions().has(child.session) || this.#listedConversations.has(child.conversation)
+  }
+
+  /** A copy may only use the exact route confirmed by the parent in this account and generation. */
+  finAuthorized(key: ReadingKey): boolean {
+    if (!key.parent || this.#closed || key.account !== this.#accountId || this.#independent(key, `d-${key.device}`)) return false
+    const row = this.#finParent(key.parent.conversation)
+    const saved = row && this.#finIndex.get(key.account, row, key.thread)
+    return !!saved && sameReading(saved, key)
+  }
+
+  finKey(id: string): ReadingKey | undefined {
+    const entry = this.#entries.get(id)
+    const thread = entry?.summary?.threadId
+    if (!entry?.finOf || !thread || !this.#accountId) return
+    const row = this.#finParent(entry.finOf.conversationId)
+    const key = row && this.#finIndex.get(this.#accountId, row, thread)
+    if (key && key.conversation === id && key.session === entry.summary?.sessionId &&
+        key.nativeId === entry.nativeId && key.harness === entry.harness && !this.#independent(key, entry.runtime)) return key
+    return undefined
+  }
+
+  #finParent(id: string): ListedSession | undefined {
+    const entry = this.#entries.get(id)
+    const row = entry?.summary?.sessionId && this.#list.sessions().get(entry.summary.sessionId)
+    if (!row || row.conversation !== id || row.thread !== entry?.summary?.threadId || row.runsOn.kind !== "device" ||
+        entry.runtime !== `d-${row.runsOn.deviceId}`) return
+    return this.#sharedParent(row)
+  }
+
+  #sharedParent(row: ListedSession): ListedSession | undefined {
+    if (row.runsOn.kind !== "device" || row.state === "moving" || row.capture || row.move ||
+        this.#list.archived().has(row.thread)) return
+    const device = row.runsOn.deviceId
+    if ((!this.#reading || this.#reading.member(device)) && this.#list.quietWhy(device) !== "sign-out" &&
+        this.#peers.get("d-" + device)?.direct !== "removed") return row
+  }
+
+  /** An authenticated, complete parent snapshot. Register no conversations and follow no streams here. */
+  finRoster(key: ReadingKey, locations: readonly z.infer<typeof FinLocationSchema>[], stamp: RosterStamp): void {
+    if (this.#closed || key.parent || key.account !== this.#accountId) return
+    const row = this.#finParent(key.conversation)
+    const scope = row && readingOwner(key.account, row)
+    const entry = this.#entries.get(key.conversation)
+    if (!entry || !row || !scope || !sameReading(scope, key)) return
+    const held = entry.summary
+    const previous = this.#rosters.get(entry)
+    if (held?.epoch && (stamp.epoch !== held.epoch || stamp.revision < held.revision)) return
+    if (previous?.generation === key.generation) {
+      const later = stamp.read !== undefined && previous.read !== undefined && stamp.read > previous.read
+      // Child work can change while the parent's transcript stands still. Compare when the reads began.
+      if (stamp.epoch === previous.epoch) {
+        if (stamp.revision < previous.revision || (stamp.revision === previous.revision && !later)) return
+      } else if (!held?.epoch && !later) return
+    }
+    this.#rosters.set(entry, { generation: key.generation, ...stamp })
+    this.#finIndex.record(key.account, row, locations.filter(({ agent }) =>
+      agent.child && !this.#independent(agent.child, entry.runtime)), !this.#list.quietSince(key.device))
+  }
+
+  #reconcileFins(): void {
+    if (this.#accountId && this.#reading && !this.#reading.known) return
+    this.#finIndex.reconcile(this.#accountId, key => {
+      if (!key.parent || this.#independent(key, "d-" + key.device)) return
+      if (!this.#pendingCatalog.has(key.parent.conversation)) return this.#finParent(key.parent.conversation)
+      const row = this.#list.sessions().get(key.parent.session)
+      return row && this.#sharedParent(row)
+    }, device => !this.#list.quietSince(device), this.#pendingCatalog)
+  }
+
+  /** A compact roster names a Thread but cannot choose a Session. Recheck it on an explicit open while online. */
   async #remoteFin(id: string, thread: string): Promise<LiveSummary | null> {
     const parent = await this.#current(id)
     if (!parent || parent.capture || this.#list.archived().has(parent.threadId)) return null
     const account = this.#accountId
     if (!account) return null
-    const peer = parent.runtime ? this.#peer(parent.runtime) : undefined
+    const runtime = parent.runtime
+    const peer = runtime ? this.#peer(runtime) : undefined
+    const row = runtime ? this.#finParent(id) : undefined
+    if (runtime && (!row || row.move)) return null
     const heard = peer?.heard
     const path = peer?.path
     const source = parent.summary
     if (!source?.threadId || !source.sessionId || thread === source.threadId) return null
-    const routes = this.#finRoutes.get(parent) ?? new Map<string, FinRoute>()
-    this.#finRoutes.set(parent, routes)
-    const previous = routes.get(thread)?.last
-    const opening: FinRoute = {}
+    const routes = this.#opening.get(parent) ?? new Map<string, symbol>()
+    this.#opening.set(parent, routes)
+    const opening = Symbol()
     routes.set(thread, opening)
+    const roster = this.#rosters.get(parent)
+    const listed = row?.fins?.find((fin) => fin.thread === thread)
+    const stillListed = () => {
+      const latest = this.#finParent(id)
+      if (!latest || latest.generation !== row?.generation || latest.move || latest.capture ||
+          latest.harness !== row.harness || latest.nativeId !== row.nativeId) return false
+      const fin = latest.fins?.find((item) => item.thread === thread)
+      if (!listed) return latest.listedAt === row.listedAt || !!fin
+      return fin?.harness === listed.harness && fin.startedAt === listed.startedAt && fin.state.kind !== "queued"
+    }
     const current = () => !this.#closed && this.#entries.get(id) === parent && this.#accountId === account &&
       parent.summary?.threadId === source.threadId && parent.summary?.sessionId === source.sessionId &&
-      routes.get(thread) === opening && !this.#list.archived().has(parent.threadId)
-    try {
-      const location = await this.#finLocation(parent, thread, current)
-      if (!current() || !location || location.parent.thread !== source.threadId || location.parent.session !== source.sessionId) return null
-      const entry = this.#registerFin(parent, source, thread, location)
+      routes.get(thread) === opening && !this.#list.archived().has(parent.threadId) &&
+      (!runtime || stillListed())
+    const offline = () => {
+      if (!runtime || !peer || !current()) return null
+      const latest = this.#finParent(id)
+      const key = latest && this.#finIndex.get(account, latest, thread)
+      if (!key?.parent || this.#independent(key, runtime)) {
+        // The parent is the only known conversation. The existing device recovery check can relist it.
+        if (!peer.off) this.#deviceOff(parent, peer, path)
+        peer.off?.readers.add(parent)
+        throw new Error(`${source.elsewhere ?? "Its computer"} is off. ${FIN_SESSION_UNAVAILABLE}`)
+      }
+      const fin = latest?.fins?.find((item) => item.thread === thread)
+      const entry = this.#registerFin(parent, source, thread, {
+        parent: { thread: key.parent.thread, session: key.parent.session },
+        agent: { bindingId: CHILDREN_BINDING, provider: key.harness, title: fin?.title ?? fin?.name ?? "Fin",
+          child: { thread, conversation: key.conversation, session: key.session, nativeId: key.nativeId } },
+      })
       if (!entry) return null
-      opening.last = entry
-      if (parent.runtime && peer && peer.direct !== "removed" && peer.path === path && peer.heard === heard)
-        this.#deviceBack(parent.runtime, peer)
+      if (!peer.off || peer.off.until <= Date.now()) this.#deviceOff(entry, peer, path)
+      return entry.summary ? { ...entry.summary, quietSince: parent.summary?.quietSince } : null
+    }
+    try {
+      if (runtime && peer && (peer.off && peer.off.until > Date.now() || this.#list.quietSince(runtime.slice(2)))) {
+        await this.#connected()
+        return offline()
+      }
+      const location = await this.#finLocation(parent, thread, current)
+      if (!current()) return null
+      const latest = this.#finParent(id)
+      // A newer complete parent page can retire this selection before its narrow lookup returns.
+      // Unrelated sibling updates must still allow the matching answer through.
+      if (roster !== this.#rosters.get(parent)) {
+        const proof = latest && this.#finIndex.get(account, latest, thread)
+        const child = location?.agent.child
+        if (!proof || !child || child.conversation !== proof.conversation || child.session !== proof.session ||
+            child.nativeId !== proof.nativeId || location?.agent.provider !== proof.harness) return null
+      }
+      if (!location || location.parent.thread !== source.threadId || location.parent.session !== source.sessionId ||
+          !location.agent.child?.session || location.agent.child.thread !== thread) {
+        this.#finIndex.forget(id, thread)
+        return null
+      }
+      if (latest && !this.#independent(location.agent.child, runtime)) this.#finIndex.record(account, latest, [location], true, thread)
+      const entry = this.#registerFin(parent, source, thread, location)
+      if (!entry) {
+        this.#finIndex.forget(id, thread)
+        return null
+      }
+      if (runtime && peer && peer.direct !== "removed" && peer.path === path && peer.heard === heard)
+        this.#deviceBack(runtime, peer)
       return entry.summary ?? null
     } catch (error) {
-      // The account still lists this Fin and the gateway confirms the device is off. The ordinary copy reader
-      // handles its history. A refusal, a withdrawn Fin or an uncertain answer cannot select an older Session.
-      if (!current() || !parent.runtime || !(error instanceof OwnerUnavailableError) || error.unconfirmed ||
-          previous?.finOf !== parent || this.#entries.get(previous.conversationId) !== previous ||
-          !this.#heardRows.get(id)?.fins?.some((fin) => fin.thread === thread)) throw error
-      opening.last = previous
-      if (peer && this.#peers.get(parent.runtime) === peer && peer.heard === heard) this.#deviceOff(previous, peer, path)
-      return previous.summary ?? null
+      if (!current() || !runtime || !peer) throw error
+      if (error instanceof OwnerUnavailableError && !error.unconfirmed && peer.heard === heard) return offline()
+      if (roster === this.#rosters.get(parent)) this.#finIndex.forget(id, thread)
+      throw error
     } finally {
-      if (!opening.last && routes.get(thread) === opening) routes.delete(thread)
+      if (routes.get(thread) === opening) routes.delete(thread)
     }
   }
 
   #registerFin(parent: Entry, source: LiveSummary, thread: string, location: z.infer<typeof FinLocationSchema>): Entry | null {
     const { agent } = location
     const child = agent.child
-    if (agent.bindingId !== CHILDREN_BINDING || child?.thread !== thread || !child.conversation || child.place) return null
+    if (agent.bindingId !== CHILDREN_BINDING || child?.thread !== thread || !child.conversation || child.place !== undefined) return null
     const conversationId = child.conversation
     const known = this.#entries.get(conversationId)
-    if (known) return known.finOf === parent && known.summary?.threadId === thread && known.summary.sessionId === child.session ? known : null
+    if (known) {
+      const held = known.summary
+      if (known.runtime !== parent.runtime || (!parent.runtime && known.threadId !== parent.threadId) ||
+          known.capture || held?.threadId !== thread || held.sessionId !== child.session ||
+          known.harness !== agent.provider || (known.nativeId && child.nativeId && known.nativeId !== child.nativeId)) return null
+      if (known.finOf) {
+        if (known.finOf !== parent) return null
+        known.nativeId = child.nativeId
+        return known
+      }
+      // The Fin may already have its own account row. Never demote it to a route through the parent.
+      return held.accountListed && held.parent?.thread === source.threadId && held.parent?.session === source.sessionId ? known : null
+    }
+    if (this.#independent(child, parent.runtime) || this.#options.threads?.()?.journalPlacement(conversationId)) return null
     const summary: LiveSummary = {
       session: { id: conversationId, harness: agent.provider, title: agent.title, cwd: "", status: "ready",
         connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
@@ -843,6 +1109,12 @@ export class CloudConversations {
     const direct = route.via === "direct" ? route : route.why === "removed" ? "removed" : undefined
     if (peer.direct === direct || peer.direct === "removed") return
     peer.direct = direct
+    if (direct === "removed") {
+      this.#reading?.revoke(runtime.slice(2))
+      peer.off?.readers.clear()
+      if (this.#list.known) this.#reconcileFins()
+      this.#publishListings()
+    } else if (direct) this.#reading?.reconnect(runtime.slice(2))
     peer.path++
     peer.off?.checking?.abort()
     if (route.via === "direct" && peer.off) void this.#checkOwner(runtime, peer)
@@ -882,16 +1154,18 @@ export class CloudConversations {
     const off = peer.off
     if (!off) return
     peer.off = undefined
+    this.#reading?.reconnect(runtime.slice(2))
     off.checking?.abort()
     const summaries: LiveSummary[] = []
     for (const entry of off.readers) {
       if (this.#entries.get(entry.conversationId) !== entry || !entry.summary || entry.summary.session.status === "closed") continue
       this.#lookups.delete(entry)
+      this.#reading?.release(entry.conversationId)
       this.#copyHistory.released(entry.conversationId)
       summaries.push(entry.summary)
     }
     hostLog("cloud-conversations", "another device is back; its conversations are read there again", { runtime, open: summaries.length })
-    if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries }))
+    if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries, ownerBack: true }))
   }
 
   /** A reconnect can leave the list unchanged. Check once on the new link after reconciling its owners. */
@@ -960,7 +1234,19 @@ export class CloudConversations {
   /** A call for a conversation whose device is off: answered from its copy in the account, as every client answers it (`CopyHistory`). */
   async #offCall(entry: Entry, channel: string, args: unknown[]): Promise<EncodedValue> {
     if (entry.runtime && !entry.readerClosed && (channel === "mako:live-read" || channel === "mako:live-snapshot")) this.#peers.get(entry.runtime)?.off?.readers.add(entry)
-    return encodeRuntimeValue(await this.#copyHistory.call(channel, args, this.#copyCall(entry)))
+    const key = entry.finOf ? this.finKey(entry.conversationId) : undefined
+    if (entry.finOf && !key) throw new Error("This Fin’s Session has changed. Open it again from its Thread.")
+    const row = this.#reading?.current(entry.conversationId)
+    const valid = () => !this.#closed && this.#entries.get(entry.conversationId) === entry && (!key || this.finAuthorized(key)) &&
+      (!this.#reading || !!entry.runtime && this.#reading.member(entry.runtime.slice(2))) &&
+      (!row || this.#reading?.authorized(row) && this.#reading.current(entry.conversationId) === row)
+    if (!valid()) throw new Error("This Session has changed. Open it again from its Thread.")
+    const answer = await this.#copyHistory.call(channel, args, this.#copyCall(entry))
+    if (!valid()) {
+      this.#copyHistory.released(entry.conversationId)
+      throw new Error("This Session has changed. Open it again from its Thread.")
+    }
+    return encodeRuntimeValue(answer)
   }
 
   /**
@@ -968,129 +1254,233 @@ export class CloudConversations {
    * and a message to it kept by the account until that device takes it, under the request's own ID.
    */
   #copyCall(entry: Entry): CopyCall {
-    const session = entry.finOf ? undefined : entry.summary?.sessionId
+    const session = this.#waitingSession(entry)
     const account = this.#account()
     const { waitMessage, editWaiting, unwaitMessage } = account
+    const revision = session ? this.#waitingChanges.get(session) : undefined
+    const generation = session && this.#list.sessions().get(session)?.generation
+    let answer: readonly WaitingMessage[] | undefined
     return {
       conversationId: entry.conversationId,
       where: entry.summary?.elsewhere ?? "Its computer",
-      capture: async () => {
-        const copy = await this.#copyCapture(entry)
-        if (!copy && entry.finOf) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
-        return copy
-      },
+      capture: () => this.#copyCapture(entry),
       ...session && waitMessage && editWaiting && unwaitMessage && {
         waiting: {
           wait: async (requestId, text) => {
-            await waitMessage.call(account, session, requestId, { conversation: entry.conversationId, text })
+            answer = await waitMessage.call(account, session, requestId, { conversation: entry.conversationId, text })
             hostLog("cloud-conversations", "a message waits in the account for another device that's off", { conversationId: entry.conversationId, session, requestId })
           },
           edit: async (requestId, expectedText, text) => {
-            await editWaiting.call(account, session, requestId, expectedText, text)
+            answer = await editWaiting.call(account, session, requestId, expectedText, text)
           },
           remove: async (requestId) => {
-            await unwaitMessage.call(account, session, requestId)
+            answer = await unwaitMessage.call(account, session, requestId)
           },
         },
       },
-      retold: () => this.#retold(entry),
+      retold: () => {
+        if (!answer || !session || this.#waitingSession(entry) !== session ||
+            this.#list.sessions().get(session)?.generation !== generation || this.#waitingChanges.get(session) !== revision) return
+        this.#waitingReplies.set(entry, { revision: (revision ?? 0) + 1, messages: answer })
+        this.#retold(entry)
+      },
     }
   }
 
-  /** The conversation's copy as this Mac reads it now: its newest page, and earlier ones by the page. */
-  async #copyCapture(entry: Entry): Promise<CopyCapture | null> {
-    const copies = this.#options.copies
-    const nativeId = entry.nativeId
-    if (!copies || !entry.runtime || !nativeId) return null
-    const device = entry.runtime.slice("d-".length)
-    const source: CopySource = { page: (before, limit) => copies.page(device, entry.harness, nativeId, before, limit) }
-    const page = await source.page(undefined, COPY_PAGE)
-    if (!page) return null
+  /** A compact roster or a reading copy alone never authorizes a write. */
+  #waitingSession(entry: Entry): string | undefined {
+    const runtime = entry.runtime
     const session = entry.summary?.sessionId
+    if (!runtime || !session || entry.finOf || !this.#accountId || this.#closed ||
+        (this.#reading && !this.#reading.member(runtime.slice(2))) ||
+        this.#entries.get(entry.conversationId) !== entry || this.#peers.get(runtime)?.direct === "removed") return
+    const row = this.#list.sessions().get(session)
+    if (row?.runsOn.kind === "device" && `d-${row.runsOn.deviceId}` === runtime && row.conversation === entry.conversationId &&
+        row.thread === entry.summary?.threadId && !row.move && row.state !== "moving" &&
+        (!row.continued || row.continued.phase === "failed") && !this.#list.archived().has(row.thread)) return session
+  }
+
+  /** A listed queue is usable even before its device has saved the first page of history. */
+  async #copyCapture(entry: Entry): Promise<CopyCapture | null> {
+    if (!entry.runtime) return null
+    const session = this.#waitingSession(entry)
+    const account = this.#account()
+    const revision = session ? this.#waitingChanges.get(session) ?? 0 : 0
+    const reply = this.#waitingReplies.get(entry)
     const conversation: CopyConversation = {
-      conversationId: entry.conversationId,
-      harness: entry.harness,
-      createdAt: entry.createdAt,
-      waiting: session ? this.#list.waiting(session) : [],
-      waitingChanges: session ? (this.#waitingChanges.get(session) ?? 0) : 0,
-      ...entry.summary && { listed: entry.summary },
+      conversationId: entry.conversationId, harness: entry.harness, createdAt: entry.createdAt,
+      waiting: session ? (reply?.revision === revision ? reply.messages : this.#list.waiting(session)) : [],
+      waitingChanges: revision,
+      ...entry.summary && { listed: this.#overview(entry.summary) },
     }
-    return { snapshot: copySnapshot(conversation, copyThreadPage(page, `copy:${entry.conversationId}`)), source }
+    const row = this.#reading?.current(entry.conversationId)
+    if (row) {
+      if (!this.#reading?.authorized(row))
+        throw new Error("This Session has changed. Open it again from its Thread.")
+      const captured = await this.#reading.capture(row, conversation, hostClient())
+      if (this.#reading.current(entry.conversationId) !== row || !this.#reading.authorized(row))
+        throw new Error("This Session has changed. Open it again from its Thread.")
+      if (captured) return captured
+    }
+    const device = entry.runtime.slice("d-".length)
+    const { nativeId, harness } = entry
+    const source: CopySource = { page: async (before, limit) => {
+      const copies = this.#options.copies
+      if (row?.rosterOnly || !copies || !nativeId || (this.#reading && !this.#continuable)) return null
+      const page = await copies.page(device, harness, nativeId, before, limit)
+      return page?.header.harness === harness && page.header.nativeId === nativeId ? page : null
+    } }
+    const page = await source.page(undefined, COPY_PAGE)
+    if (this.#entries.get(entry.conversationId) !== entry || session !== this.#waitingSession(entry))
+      throw new Error("This Session has changed. Open it again from its Thread.")
+    if (!page && !entry.finOf && !(session && account.waitMessage && account.editWaiting && account.unwaitMessage)) {
+      if (this.#reading) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
+      return null
+    }
+    return { snapshot: copySnapshot(conversation, page ? copyThreadPage(page, `copy:${entry.conversationId}`) : null), source }
   }
 
   /** Another device changed a Session's waiting messages: a window reading one of its conversations from its copy reads it again. */
   #retoldWaiting(session: string): void {
-    this.#waitingChanges.set(session, (this.#waitingChanges.get(session) ?? 0) + 1)
-    for (const entry of this.#entries.values())
-      if (entry.summary?.sessionId === session && entry.runtime && (this.#peers.get(entry.runtime)?.off?.until ?? 0) > Date.now()) this.#retold(entry)
+    const row = this.#list.sessions().get(session)
+    const entry = row && this.#entries.get(row.conversation)
+    if (!entry || entry.summary?.sessionId !== session) return
+    this.#waitingReplies.delete(entry)
+    if (entry.runtime && (this.#peers.get(entry.runtime)?.off?.until ?? 0) > Date.now()) this.#retold(entry)
+    else this.#waitingChanges.set(session, (this.#waitingChanges.get(session) ?? 0) + 1)
   }
 
   /** Windows read a conversation of a device that's off again: its waiting messages changed. */
   #retold(entry: Entry): void {
     const session = entry.summary?.sessionId
     if (session) this.#waitingChanges.set(session, (this.#waitingChanges.get(session) ?? 0) + 1)
-    if (entry.summary) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [entry.summary] }))
+    if (entry.summary) this.#publishListings([entry.summary])
   }
 
-  /**
-   * Takes the messages waiting for this Mac's own Sessions, each claimed from the account before it runs here: the
-   * account's take is the one claim on a message (its Session's owner alone, while it waits, by its ID), so a list
-   * heard late or replayed, which may still hold a message the cloud took with a continue or the person took back,
-   * never runs it. Granted, it's admitted here under its own ID, which settles a message taken twice as one. Heard on
-   * the account's list, read whole when this Mac comes back and changed on its stream while it's on; what the list
-   * says of the Session only spares asking for one that's plainly another's.
-   */
+  /** A fresh listing also restores claims removed from the account before this host stopped. */
   #takeWaiting(changed?: ReadonlySet<string>): void {
-    if (!this.#options.takeWaiting || !this.#options.account()?.claimWaiting || !this.#device || this.#closed) return
+    if (!this.#options.takeWaiting || !this.#options.account()?.claimWaiting || !this.#device || !this.#accountId || this.#closed) return
     const here = (session: string) => (!changed || changed.has(session)) && this.#takesHere(session)
-    for (const [session, messages] of this.#list.allWaiting()) {
-      if (here(session)) for (const message of messages) this.#claimAndTake(message)
+    // Keep only IDs and Sessions in memory. A long-lived desk must not keep expired input alive.
+    if (!changed || this.#reloadIntake || [...this.#unsettled].some(([id, session]) => changed.has(session) && !this.#taking.has(id))) {
+      const pending = this.#intake.pending({ account: this.#accountId, device: this.#device })
+      this.#reloadIntake = false
+      this.#unsettled.clear()
+      for (const record of pending) {
+        this.#unsettled.set(record.message.id, record.message.session)
+        if (here(record.message.session)) this.#claimAndTake(record.message, record)
+      }
     }
-    for (const message of this.#unsettled.values()) if (here(message.session)) this.#claimAndTake(message)
+    for (const [id, item] of this.#deferred) {
+      if ((!changed || changed.has(item.session)) && !this.#list.waiting(item.session).some(message => message.id === id)) this.#deferred.delete(id)
+    }
+    for (const [session, messages] of this.#list.allWaiting()) {
+      if (here(session)) for (const message of messages) {
+        if (!this.#unsettled.has(message.id) && !this.#deferred.has(message.id)) this.#claimAndTake(message)
+      }
+    }
+  }
+
+  #resetDeferred(): void {
+    clearImmediate(this.#resume)
+    this.#resume = undefined
+    this.#available = 0
+    this.#deferred.clear()
+  }
+
+  /** Coalesce settlements in one turn. Only requests refused locally before a claim can use a released slot. */
+  #room(count: number): void {
+    if (this.#closed || !this.#deferred.size) return
+    this.#available += count
+    this.#resume ??= setImmediate(() => {
+      this.#resume = undefined
+      let slots = this.#available
+      this.#available = 0
+      // A large message may still exceed the byte limit and put itself at the back of the queue.
+      let remaining = this.#deferred.size
+      for (const [id, item] of this.#deferred) {
+        if (!remaining--) break
+        this.#deferred.delete(id)
+        const row = this.#list.sessions().get(item.session)
+        if (!this.#list.known || !this.#takesHere(item.session) || row?.thread !== item.thread || row.generation !== item.generation) continue
+        const message = this.#list.waiting(item.session).find(queued => queued.id === id)
+        if (!message || this.#unsettled.has(id)) continue
+        this.#claimAndTake(message)
+        if (--slots === 0) break
+      }
+    })
   }
 
   #takesHere(session: string): boolean {
     const row = this.#list.sessions().get(session)
-    return row?.runsOn.kind === "device" && row.runsOn.deviceId === this.#device && (!row.continued || row.continued.phase === "failed")
+    return row?.runsOn.kind === "device" && row.runsOn.deviceId === this.#device && !row.move && row.state !== "moving" &&
+      !this.#list.archived().has(row.thread) && (!row.continued || row.continued.phase === "failed")
   }
 
-  /** One waiting message claimed, then run here if the account granted it (`#takeWaiting`). Once at a time. */
-  #claimAndTake(message: WaitingMessage): void {
+  /** An outstanding claim authorizes a receipt check alone, even if an older list still shows it waiting. */
+  #claimAndTake(message: WaitingMessage, recovery?: PendingIntake): void {
     const take = this.#options.takeWaiting
     const account = this.#options.account()
-    if (!take || !account?.claimWaiting || this.#taking.has(message.id)) return
+    if (!take || !account?.claimWaiting || !this.#device || !this.#accountId || this.#taking.has(message.id)) return
+    const listed = this.#list.sessions().get(message.session)
+    if (!listed || listed.conversation !== message.conversation ||
+        (recovery && (recovery.thread !== listed.thread || recovery.generation !== listed.generation))) return
+    const source = { account: this.#accountId, device: this.#device }
     const attempt = { relisted: false }
     this.#taking.set(message.id, attempt)
-    const current = () => !this.#closed && this.#taking.get(message.id) === attempt
-    const fields = { session: message.session, requestId: message.id, from: message.from }
-    let granted = false
+    const current = () => !this.#closed && this.#taking.get(message.id) === attempt &&
+      this.#device === source.device && this.#accountId === source.account
+    const owns = () => {
+      const row = this.#list.sessions().get(message.session)
+      return current() && this.#takesHere(message.session) && row?.conversation === message.conversation &&
+        row.thread === listed.thread && row.generation === listed.generation
+    }
+    const fields = { session: message.session, requestId: message.id }
+    let held = recovery
+    const settle = () => {
+      if (!held) return
+      if (this.#intake.settle(source, held)) this.#room(1)
+      this.#unsettled.delete(message.id)
+      held = undefined
+    }
     const claim = async () => {
-      if (!current() || !this.#takesHere(message.session)) return false
-      this.#unsettled.set(message.id, message)
+      if (held || !owns()) return false
+      const queued = this.#list.waiting(message.session).find(item => item.id === message.id)
+      if (!queued || queued.from !== message.from || queued.at !== message.at || !sameWaiting(queued, message)) return false
+      try {
+        held = this.#intake.begin(source, listed.thread, listed.generation, message)
+      } catch (error) {
+        if (!(error instanceof IntakeFull)) throw error
+        this.#deferred.set(message.id, { session: message.session, thread: listed.thread, generation: listed.generation })
+        return false
+      }
+      this.#unsettled.set(message.id, message.session)
       const claimed = await account.claimWaiting!(message.session, message.id)
       if (!current()) return false
-      if (claimed.granted && !this.#takesHere(message.session)) throw new Error("The Session moved while its message was being claimed.")
-      if (!claimed.granted) hostLog("cloud-conversations", "the account refused this Mac a message that waited for it; it doesn't run here", { ...fields, status: claimed.status, why: claimed.why })
-      granted = claimed.granted
-      return granted
+      if (!claimed.granted) {
+        settle()
+        return false
+      }
+      const latest = this.#list.waiting(message.session).find(item => item.id === message.id)
+      if (!owns() || (latest && (latest.from !== message.from || latest.at !== message.at || !sameWaiting(latest, message))))
+        throw new Error("The waiting message or its owner changed during the claim.")
+      return true
     }
-    void take(message, claim)
-      .then((outcome) => {
+    void take(message, claim, { recovering: !!recovery, current: owns, thread: listed.thread, generation: listed.generation })
+      .then(outcome => {
         if (!current()) return
-        if (outcome !== "later") this.#unsettled.delete(message.id)
-        if (outcome === "taken") hostLog("cloud-conversations", "a message that waited for this Mac was claimed and taken", fields)
+        if (outcome === "taken" || outcome === "recorded") settle()
         else if (outcome === "later") this.#takeLater()
       })
-      .catch((error: Error) => {
+      .catch(() => {
         if (!current()) return
-        hostWarn("cloud-conversations", "a message that waited for this Mac couldn't be taken yet", { ...fields, granted, error: error.message })
-        this.#takeLater()
+        hostWarn("cloud-conversations", "a waiting message needs a receipt before it can be settled", fields)
+        if (held && !recovery) attempt.relisted = true
       })
       .finally(() => {
         if (!current()) return
         this.#taking.delete(message.id)
-        // A re-list can race the lost answer. Consume that one wake only if this claim is still outstanding.
-        if (attempt.relisted && this.#unsettled.has(message.id) && this.#takesHere(message.session)) this.#claimAndTake(message)
+        if (attempt.relisted && held && !recovery && this.#takesHere(message.session)) this.#claimAndTake(message, held)
       })
   }
 
@@ -1339,6 +1729,11 @@ export class CloudConversations {
    */
   dispose(): Promise<void> {
     this.#closed = true
+    this.#intake.dispose()
+    this.#resetDeferred()
+    for (const { timer } of this.#expanded.values()) clearTimeout(timer)
+    this.#expanded.clear()
+    this.#reading?.close()
     this.#ownerCheck.close()
     this.#options.account()?.checkAccountWaiting?.()
     this.#forgetPeers()
@@ -1839,6 +2234,8 @@ export class CloudConversations {
 
   /** No longer answered here, and its Thread no longer followed once none of its conversations is. */
   #forget(entry: Entry): void {
+    const row = this.#reading?.current(entry.conversationId)
+    if (row) this.#reading?.remove(row)
     this.#entries.delete(entry.conversationId)
     for (const child of this.#entries.values()) if (child.finOf === entry) this.#forget(child)
     this.#copyHistory.released(entry.conversationId)
@@ -2130,13 +2527,22 @@ export class CloudConversations {
    * a call only the person may repeat, the window hears it as a reconnect, in a cloud Thread's words.
    */
   async #call(entry: Entry, channel: string, args: readonly unknown[], passive?: boolean): Promise<EncodedValue> {
+    if (entry.runtime && entry.finOf && (channel === "mako:live-read" || channel === "mako:live-snapshot")) passive = true
     const connection = await this.#connected()
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
+    const correlationId = desktopRead(channel, entry.runtime) ? hostCorrelation() : undefined
     const ask = async () => {
       const path = peer?.path
       const off = peer?.off
       const { conversationId, runtime, threadId } = entry
-      const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, ...passive && { passive } }, connection)
+      const reading = runtime && (channel === "mako:live-read" || channel === "mako:live-snapshot") ? this.#reading : undefined
+      const row = reading?.current(conversationId)
+      if (row && !reading?.authorized(row)) throw new Error("This Session has changed. Open it again from its Thread.")
+      const observe = reading?.foreground(conversationId, channel, args)
+      const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, correlationId, ...passive && { passive } }, connection)
+      if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row)))
+        throw new Error("This Session has changed. Open it again from its Thread.")
+      observe?.(value)
       // A move could have changed owners. A deferred close can be answered by the gateway itself.
       if (runtime && peer && peer.direct !== "removed" && peer.path === path && peer.off === off &&
           this.#session === connection && this.#entries.get(conversationId) === entry &&
@@ -2144,6 +2550,15 @@ export class CloudConversations {
           (channel !== "mako:live-state" || LooseObjectSchema.safeParse(decodeRuntimeValue(value)).data?.id === conversationId))
         this.#deviceBack(runtime, peer)
       return value
+    }
+    if (correlationId) {
+      // A previous owner can forward a read after a move. Joining another request here can make
+      // simultaneous readers wait on each other. Refuse only a return along the same incoming edge.
+      const key = JSON.stringify([hostClient(), entry.runtime, correlationId, channel, hostHistoryPaging(), args])
+      if (connection.forwardedReads.has(key)) throw new AdmissionRefusedError(ROUTE_CONFLICT)
+      connection.forwardedReads.add(key)
+      try { return await ask() }
+      finally { connection.forwardedReads.delete(key) }
     }
     if (SHARED_LOOKUPS.has(channel)) {
       // A move replaces the entry. A batch, a write (on either side of it), a wake or a new session ends sharing.
@@ -2168,7 +2583,7 @@ export class CloudConversations {
   }
 
   /** `#call` to a Thread by its ID, for its conversation when it has one, or made ahead of a person's message. */
-  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean; signal?: AbortSignal }, connection?: Connection): Promise<EncodedValue> {
+  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; correlationId?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean; signal?: AbortSignal }, connection?: Connection): Promise<EncodedValue> {
     const { session, deviceId } = connection ?? await this.#connected()
     const actor: Actor = { kind: "client", client: "desktop", deviceId }
     // Another device's conversation is answered by that device's runtime, through the cloud.
@@ -2195,7 +2610,7 @@ export class CloudConversations {
       return encodeRuntimeValue(files.map((file, index) => ({ ...file, path: staged[index]?.path })))
     }
     const outgoing = await remotePromptArgs(this.#inputs, channel, args, this.#options.staged, upload)
-    const send = gateway.call(channel, outgoing)
+    const send = gateway.call(channel, outgoing, how.correlationId)
     // A call kept for the machine's next wake (a close) neither wakes it nor, answered by the cloud, says it's awake.
     const wakes = !deferredWhenAsleep.has(channel)
     const ended = wakes && !how.passive ? this.#calling(threadId) : undefined
@@ -2239,7 +2654,7 @@ export class CloudConversations {
       const session = account.session((runtime, route) => {
         if (this.#session?.session === session) this.#routeChanged(runtime, route)
       })
-      this.#session = { deviceId, session }
+      this.#session = { deviceId, session, forwardedReads: new Set() }
     }
     return this.#session
   }
@@ -2347,6 +2762,7 @@ export class CloudConversations {
 
   /** The relay's summary may trail the window or already be current. Neither tells us the next owner revision. */
   #reread(entry: Entry): void {
+    this.#reading?.gap(entry.conversationId)
     this.#lookups.delete(entry)
     hostLog("cloud-conversations", "a watched conversation's stream can't be picked up where it was; its windows read it again", { conversation: entry.conversationId })
     this.#options.emit(encodeRuntimeEvent({ type: "live-stream-gap", id: entry.conversationId }))
@@ -2404,6 +2820,7 @@ export class CloudConversations {
       const promptedAt = promptedAfter(summary.promptedAt, batch)
       if (promptedAt !== undefined) summary.promptedAt = promptedAt
       target.summary = summaryOf(summary)
+      this.#reading?.live(target.conversationId, batch.epoch, batch.revision)
     }
     // A turn ended there: a request of its reached its end in this batch, or the session stopped running with no
     // request's end heard since it began (a turn the harness began itself). The first holds however the batches fell (a
@@ -2493,11 +2910,25 @@ export class CloudConversations {
     if (!account?.onThreadListings) return this.#ownerCheck.none()
     this.#unlisten = account.onThreadListings((heard) => {
       if (heard === "account-changed") {
+        const current = account.currentDevice?.()
+        // An entitlement change refreshes the hosted choices but leaves personal device access intact.
+        if (current && this.#reading?.sameProfile(current.account, current.device)) {
+          this.#continuable = false
+          return this.#gatewayBack("linked")
+        }
         this.#session?.session.close()
         this.#session = undefined
         this.#forgetPeers()
         this.#accountId = undefined
+        this.#repairThrough = 0
+        this.#completeListing = false
+        this.#waitingChanges.clear()
+        this.#reading?.account(current?.account, current?.device)
+        this.#askedNames.clear()
+        this.#deviceNames.clear()
+        this.#deviceKinds.clear()
         this.#taking.clear()
+        this.#resetDeferred()
         this.#unsettled.clear()
         clearTimeout(this.#takeAgain)
         this.#takeAgain = undefined
@@ -2512,6 +2943,10 @@ export class CloudConversations {
       // The stream skipped a number: the list is read whole again, replacing what's held in one step.
       if ("gap" in heard) {
         this.#options.readings?.listGap(heard.gap)
+        if (this.#reading) this.#repairThrough = Math.max(this.#repairThrough, heard.gap.seq)
+        this.#completeListing = false
+        this.#reading?.gap()
+        this.#publishListings()
         this.#ownerCheck.away("gap")
         return void this.#readList()
       }
@@ -2523,13 +2958,19 @@ export class CloudConversations {
       if (this.#list.heard(heard)) {
         // Only the rows the change names are looked at again: one Session's state, while hundreds are listed.
         this.#reconcile(named)
+        if (event.type === "device-quiet" && event.since === null) {
+          this.#reading?.reconnect(event.deviceId)
+          const runtime = "d-" + event.deviceId
+          const peer = this.#peers.get(runtime)
+          if (peer?.off) void this.#checkOwner(runtime, peer)
+        }
         if (event.type === "messages-waiting") {
           this.#takeWaiting(new Set([event.session]))
           this.#retoldWaiting(event.session)
         } else if (returning?.size) {
-          for (const [id, message] of this.#unsettled) {
+          for (const [id, session] of this.#unsettled) {
             const taking = this.#taking.get(id)
-            if (taking && returning.has(message.session) && this.#takesHere(message.session)) taking.relisted = true
+            if (taking && returning.has(session) && this.#takesHere(session)) taking.relisted = true
           }
           this.#takeWaiting(returning)
         }
@@ -2574,21 +3015,51 @@ export class CloudConversations {
         const accountId = account?.sessionListings ? await account.id() : undefined
         if (this.#closed) return
         if (this.#ownerCheck.behind(generation)) continue
-        if (!account?.sessionListings || !accountId) return this.#ownerCheck.none()
+        if (!account?.sessionListings || !accountId) {
+          if (account && !accountId) this.#reading?.account(undefined)
+          return this.#ownerCheck.none()
+        }
         account.checkAccountWaiting?.()
         try {
           const deviceId = await account.deviceId()
           const [listings, devices, blocked] = await Promise.all([account.sessionListings(), account.devices?.().catch(() => undefined), account.cloudBlocked?.()])
           // A sign-in can change while the old account's response is in flight. Never restore its routes.
           if (this.#ownerCheck.behind(generation)) continue
+          if (this.#closed) return
+          if (this.#device !== deviceId || this.#accountId !== accountId) this.#resetDeferred()
+          // A stale full snapshot cannot account for missing per-key events. Keep the affected
+          // views paused until a later link supplies the missing range.
+          if (listings.seq < this.#repairThrough) return
+          this.#repairThrough = 0
           this.#device = deviceId
+          this.#reading?.account(accountId, deviceId)
+          if (devices) {
+            for (const removed of this.#reading?.devices(devices) ?? []) this.revoked(removed)
+          }
           for (const device of devices?.devices ?? []) this.#heardDevice(device)
           this.#accountId = accountId
           this.#continuable = blocked === undefined
-          if (this.#list.listed(listings)) this.#reconcile()
+          const previous = new Set(this.#list.allWaiting().keys())
+          const firstList = !this.#list.known
+          if (this.#list.listed(listings) || firstList || this.#reading) {
+            this.#completeListing = !!devices && devices.current === deviceId && devices.devices.every(device => !!device.kind) &&
+              this.#list.seq === listings.seq
+            this.#reconcile()
+          }
           else this.#archivedNow()
+          for (const peer of this.#peers.values()) for (const entry of peer.off?.readers ?? []) {
+            const session = entry.summary?.sessionId
+            if (session && (previous.has(session) || this.#list.allWaiting().has(session) || this.#waitingReplies.has(entry))) {
+              this.#waitingReplies.delete(entry)
+              this.#retold(entry)
+            }
+          }
           this.#takeWaiting()
           this.#ownerCheck.read(generation, this.#heldQuiet())
+          if (devices && devices.current === deviceId) {
+            this.#reading?.reconnect()
+            this.#publishListings([], true)
+          }
           // No changed row to prompt an open window. Ask once per unreachable owner, never per listing.
           for (const [runtime, peer] of this.#peers) {
             if (peer.off && !peer.direct && !this.#list.quietSince(runtime.slice("d-".length))) void this.#checkOwner(runtime, peer)
@@ -2616,7 +3087,7 @@ export class CloudConversations {
    * cloud conversations this Mac started or moved, are never touched, and one a window opened goes on from its own
    * batches, which say more and sooner, but for whether its device is quiet (a quiet device sends no batches) and its
    * Thread's name (no batch carries it): those are the list's to say of every conversation, followed or not. Windows hear what changed and list it as they list a
-   * conversation at boot: nothing wakes a machine or reaches a Mac until one opens.
+   * conversation at boot. Personal desktops can refresh display pages passively. This never wakes a machine.
    *
    * `only` limits it to those conversations, as when the sessions this Mac keeps changed (`nativeChanged`). A row whose
    * keeping this Mac can't say yet (its catalog isn't read, or is being read again) is left as it is, listed or not:
@@ -2650,7 +3121,7 @@ export class CloudConversations {
         const owner = listedOwner(row)
         if (owner.kind !== "device") continue
         const name = this.#deviceNames.get(owner.deviceId)
-        if (name === undefined) this.#nameDevice(owner.deviceId)
+        if (name === undefined && (!this.#reading || this.#reading.known)) this.#nameDevice(owner.deviceId)
         wanted.set(row.conversation, { row, threadId: owner.stream, runtime: owner.runtimeId, where: name ?? "another computer", quietSince: this.#list.quietSince(owner.deviceId) })
       } else if (!this.#options.returning?.(row.runsOn.threadId)) wanted.set(row.conversation, { row, threadId: row.runsOn.threadId, where: CLOUD_FOLDER_WHERE, quietSince: undefined })
     }
@@ -2712,45 +3183,80 @@ export class CloudConversations {
       const heard = this.#heardRows.get(id)
       if (!archived) this.#heardRows.set(id, row)
       const fact = heard && !archived && quietSince === undefined ? attentionFact(heard, row) : undefined
+      // The parent may never have been opened. A Fin alone can be waiting for the device to return.
+      if (runtime && runtime === known?.runtime && known.summary?.quietSince !== undefined && summary.quietSince === undefined) {
+        const peer = this.#peer(runtime)
+        peer.off?.readers.delete(known)
+        this.#reading?.release(id)
+        this.#deviceBack(runtime, peer)
+      }
       if (known && this.#following.has(known.threadId)) {
         // A window follows it: its batches say the rest, but nothing comes from a device gone quiet, nor says it's back.
         const held = known.summary
-        if (held?.accountListed !== summary.accountListed || held?.quietSince !== summary.quietSince || JSON.stringify(held?.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
-          // The window reads again on this listing. Don't send it straight back to the copy it just left.
-          if (runtime && runtime === known.runtime && held?.quietSince !== undefined && summary.quietSince === undefined) {
-            const peer = this.#peer(runtime)
-            peer.off?.checking?.abort()
-            peer.off = undefined
-            peer.heard++
-          }
+        if (!held || held.threadId !== row.thread || held.sessionId !== row.session || known.harness !== row.harness ||
+            heard?.generation !== row.generation || heard?.nativeId !== row.nativeId ||
+            held.accountListed !== summary.accountListed || held.quietSince !== summary.quietSince || JSON.stringify(held.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
+          known.harness = row.harness
+          known.nativeId = row.nativeId
           known.summary = summary
           listed.push(summary)
           continue
         }
-        // Only the account lists its Thread's name and the project its checkout stands for, even while followed.
-        if (!held || (held.threadTitle === summary.threadTitle && sameListedFolder(held.rail, summary.rail))) continue
-        const named: LiveSummary = { ...held, rail: summary.rail }
+        // A new window may have only the compact roster. It follows the account even when a different
+        // window follows the live stream. A roster change must keep that stream's status and revision.
+        if (held.threadTitle === summary.threadTitle && sameListedFolder(held.rail, summary.rail) &&
+            (summary.order === undefined || summary.order === held.order) &&
+            (held.fins === summary.fins || JSON.stringify(held.fins) === JSON.stringify(summary.fins))) continue
+        const named: LiveSummary = { ...held, rail: summary.rail, children: summary.children, fins: summary.fins }
+        if (summary.order !== undefined) named.order = summary.order
         if (summary.threadTitle === undefined) delete named.threadTitle
         else named.threadTitle = summary.threadTitle
         known.summary = named
         listed.push(named)
         continue
       }
-      if (known?.summary && JSON.stringify(known.summary) === JSON.stringify(summary)) continue
+      if (known?.summary && known.nativeId === row.nativeId && JSON.stringify(known.summary) === JSON.stringify(summary)) continue
       const entry: Entry = known ?? { conversationId: id, threadId, harness: row.harness, createdAt: summary.createdAt, created: true, seq: 0, listed: true }
       if (runtime) entry.runtime = runtime
       if (row.capture && runtime) entry.capture = row.capture.path
       else delete entry.capture
-      if (row.nativeId) entry.nativeId = row.nativeId
+      entry.harness = row.harness
+      entry.nativeId = row.nativeId
       entry.summary = summary
       this.#entries.set(id, entry)
       // Said on this listing alone: a later one (a rename) carries no fact, so a window reloaded since never hears it again.
       listed.push(fact ? { ...summary, attention: { kind: fact.kind, key: fact.key } } : summary)
     }
+    this.#listedConversations.clear()
+    this.#finOwners.clear()
+    for (const row of everyRow) {
+      this.#listedConversations.add(row.conversation)
+      const owner = row.runsOn.kind === "device" && !row.capture && !row.move ? `d-${row.runsOn.deviceId}` : null
+      const previous = this.#finOwners.get(row.thread)
+      this.#finOwners.set(row.thread, previous === undefined || previous === owner ? owner : null)
+    }
+    // A cold catalog can still recognize a Session kept here. Until it answers there is no
+    // entry to open. Keep the prior placement only while all its other evidence agrees.
+    if (this.#reading && this.#accountId) {
+      for (const [id, old] of this.#pendingCatalog) {
+        if (!picked(id)) continue
+        const row = this.#list.sessions().get(old.session)
+        const owner = row && this.#sharedParent(row) && readingOwner(this.#accountId, row)
+        if (!owner || !sameReading(old, owner) || !(undecided.has(id) || wanted.has(id))) this.#reading.remove(old)
+        this.#pendingCatalog.delete(id)
+      }
+      for (const row of rows) if (undecided.has(row.conversation) && !this.#entries.has(row.conversation)) {
+        const owner = this.#sharedParent(row) && readingOwner(this.#accountId, row)
+        if (owner) this.#pendingCatalog.set(row.conversation, owner)
+      }
+    } else this.#pendingCatalog.clear()
+    this.#reading?.listed(everyRow, only, device => !!this.#list.quietSince(device))
+    this.#reconcileFins()
+    if (this.#list.known) this.#reading?.restored(everyRow, this.#completeListing && !this.#pendingCatalog.size && !undecided.size)
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))
     const gone = unlisted.filter((id) => !relisted.has(id))
-    if (listed.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: listed }))
+    this.#publishListings(listed)
     if (gone.length) this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids: gone }))
     if (listed.length || gone.length) hostLog("cloud-conversations", "the account's list changed what's listed here", { listed: listed.length, unlisted: gone.length, moved: unlisted.length - gone.length })
   }
@@ -2822,12 +3328,16 @@ export class CloudConversations {
    */
   #nameDevice(device: string): void {
     const account = this.#options.account()
+    const enrollment = account?.sessionEnrollment?.()
+    const revision = account?.currentDevice?.()?.revision
     if (this.#askedNames.has(device) || !account?.devices) return
     this.#askedNames.add(device)
     void account.devices().then((devices) => {
+      if (this.#closed || account.sessionEnrollment?.() !== enrollment || revision !== account.currentDevice?.()?.revision) return
+      for (const removed of this.#reading?.devices(devices) ?? []) this.revoked(removed)
       const unheard = devices.devices.filter((known) => this.#deviceNames.get(known.id) !== known.name)
       for (const known of devices.devices) this.#heardDevice(known)
-      if (unheard.length && !this.#closed) this.#reconcile()
+      if (unheard.length) this.#reconcile()
     }, () => {})
   }
 
@@ -2922,6 +3432,7 @@ export class CloudConversations {
     if (text !== undefined) {
       const stored = StoredSchema.safeParse(JSON.parse(text))
       if (!stored.success) hostWarn("cloud-conversations", "the remembered cloud conversations couldn't be read; starting from none", { file: this.#options.file })
+      this.#finIndex.restore(stored.data?.finRoutes)
       for (const entry of stored.data?.conversations ?? []) this.#entries.set(entry.conversationId, entry)
     }
     for (const entry of this.#entries.values()) if (entry.created && entry.summary?.session.status !== "closed") this.#follow(entry)
@@ -2944,7 +3455,7 @@ export class CloudConversations {
         this.#entries.delete(entry.conversationId)
         this.controlPreviews.forget(entry.conversationId)
       }
-    const text = JSON.stringify({ conversations: kept })
+    const text = JSON.stringify({ conversations: kept, finRoutes: this.#finIndex.stored() })
     const file = this.#options.file
     const write = this.#writing.then(async () => {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
@@ -2972,9 +3483,12 @@ const nativeKey = (harness: string, nativeId: string) => `${harness}\n${nativeId
 function summaryOf(snapshot: LiveSummary): LiveSummary {
   const summary: LiveSummary = { session: snapshot.session, revision: snapshot.revision, createdAt: snapshot.createdAt, elsewhere: snapshot.elsewhere ?? CLOUD_FOLDER_WHERE }
   if (snapshot.accountListed) summary.accountListed = true
+  if (snapshot.order !== undefined) summary.order = snapshot.order
   if (snapshot.elsewhereKind) summary.elsewhereKind = snapshot.elsewhereKind
   // A Thread moved from this Mac has the same IDs in both stores: a window places its tabs by them.
   if (snapshot.parent) summary.parent = snapshot.parent
+  if (snapshot.fins) summary.fins = snapshot.fins
+  if (snapshot.children) summary.children = snapshot.children
   if (snapshot.threadId) summary.threadId = snapshot.threadId
   if (snapshot.sessionId) summary.sessionId = snapshot.sessionId
   if (snapshot.threadTitle) summary.threadTitle = snapshot.threadTitle

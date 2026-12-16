@@ -54,6 +54,23 @@ rule too. A reload, a timeout, an owner reconnect and a snapshot missing the mes
 dispatch. An older outbox entry without proof of non-delivery needs a receipt as well. The transport follows this
 rule even when the operation carries a stable ID.
 
+### Waiting for another device
+
+A new text prompt can wait in the account once the other device is known to be offline and the call is known
+to be unapplied. A Session listed independently for that device can hold up to 20 messages of 100,000 characters
+each. The queue needs no compute plan. A reading copy supplies history when available. A Fin known only through
+its parent’s roster can keep a draft here until it reconnects. When only recent messages are available, the
+composer names the device that has the earlier history. Attachments, steering and continuations need the
+owner. A saved remote send stays put if the sender, Session or destination changes.
+
+The account confirms a queue entry by returning the same request ID, sender, Session, conversation and words.
+A missing reply leaves the desk checking for a receipt. A message leaving the list proves neither delivery nor
+withdrawal. The owner claims a waiting ID before admitting it and records its progress under that ID.
+
+Editing an offline message takes no lock. The account checks the original ID and words. A save can keep the ID
+or return a replacement in the refreshed list. Another open editor keeps its draft if its ID disappears. It never
+selects a replacement by position, time or matching words.
+
 ### Attachments sent to another owner
 
 A desktop draft and its outbox keep references to the sender’s staged files. A preview of a pending attachment

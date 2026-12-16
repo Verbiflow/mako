@@ -74,6 +74,18 @@ threadsStore.set({ ...threadsStore.get(), opening: { kind: "loading", ref: { ...
 assert.match(renderToStaticMarkup(<WorkspaceChoice />), /data-workspace="project-folder"/, "a cd leaves it in the project folder")
 threadsStore.set({ ...threadsStore.get(), opening: null })
 
+// The owner's folder can have the exact same path as a worktree here.
+const { acpStore } = await import("@/state/acp-state")
+const { applyLiveSnapshot, unlistLive } = await import("@/state/live-recovery")
+const { apexSnapshot } = await import("@/dev/mock-apex-thread")
+const snapshot = apexSnapshot()
+const session = { ...snapshot.session, cwd: linked.path }
+applyLiveSnapshot({ ...snapshot, session, elsewhere: "Studio" })
+acpStore.set({ activeKey: session.id })
+assert.equal(renderToStaticMarkup(<WorkspaceChoice />), "", "a remote Thread cannot move a local checkout")
+unlistLive([session.id])
+acpStore.set({ activeKey: null })
+
 applyCheckoutHeads({ [linked.path]: { kind: "detached", commit: "0123456789abcdef0123456789abcdef01234567", linked } })
 applyCheckoutHeads({ [`${linked.path}/web`]: { kind: "detached", commit: "0123456789abcdef0123456789abcdef01234567", linked } })
 assert.equal(worktreeAt(worktreesStore.get().outside, linked.path)?.worktree.branch, undefined, "detached, it has no branch to show")

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import type { SyncRecorder } from "../contracts/sync-readings.js"
 import { join } from "node:path"
-import type { ListedFin, ReportedSession } from "@mako/protocol/thread-listing"
+import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { BACKFILL_PROGRESS, BackfillProgressSchema } from "@mako/sessions/record-backfill"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { SYNC_TIERS, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope, type SyncTier } from "@mako/sessions/scoped-uploads"
@@ -10,7 +10,8 @@ import { LogFold } from "../base/log-fold.js"
 import type { MethodTable } from "../base/methods.js"
 import type { PowerReading } from "../base/power.js"
 import type { SyncStatus } from "../contracts/sync-status.js"
-import { busyRow, finTier, syncOrder, threadActivity } from "./session-report.js"
+import { finActivity, hasOwnerRoster, type FinActivity } from "./fin-window.js"
+import { busyRow, nextSyncChange, syncOrder, threadActivity } from "./session-report.js"
 import { syncTier } from "./sync-window.js"
 
 /** Catching up waits below this battery percentage, and in Low Power Mode; a Session at work goes up as it's written regardless. */
@@ -80,12 +81,14 @@ export function uploadScope(
   const seen = new Set<string>()
   const sessions: SyncScope["sessions"] = []
   // The roster may be on a different Session than the parent's first eligible copy.
-  const rosters = new Map<string, readonly ListedFin[]>()
-  for (const row of rows) if (row.fins) rosters.set(row.thread, row.fins)
+  const rosters = new Map<string, ReportedSession>()
+  for (const row of rows) if (row.fins || hasOwnerRoster(row)) rosters.set(row.thread, row)
   const children = (thread: string, parentTier?: SyncTier) => {
     const agentsHere = agents.get(thread)
     if (!agentsHere) return
-    const fins = new Map<string, ListedFin>((rosters.get(thread) ?? []).map(fin => [fin.thread, fin]))
+    const roster = rosters.get(thread)
+    const complete = roster && hasOwnerRoster(roster)
+    const fins = new Map<string, FinActivity>((roster ? finActivity(roster) ?? [] : []).map(fin => [fin.thread, fin]))
     rosters.delete(thread)
     for (const { harness, nativeId } of agentsHere) {
       if (!nativeId) continue
@@ -95,7 +98,8 @@ export function uploadScope(
       const path = finOf ? ref?.path : pathOf(harness, nativeId)
       if (!path) continue
       const fin = ref && fins.get(ref.threadId)
-      const own = fin ? finTier(fin, now) : undefined
+      if (!fin && complete) continue
+      const own = fin ? syncTier(fin.at, fin.busy, now) : undefined
       const tier = own === "now" ? own : parentTier ?? own
       if (!tier) continue
       seen.add(key)
@@ -143,7 +147,7 @@ export class SessionUploads {
   /** The catalog's status as it last answered: a read that fails, as one the catalog's process is too busy to answer in time, shows and hides nothing. */
   #catalog: CatalogSyncStatus | null = null
   /** The scope as last worked out, with what it was made from. */
-  #looked: { scope: SyncScope; rows: readonly ReportedSession[]; power: PowerReading; version: string } | undefined
+  #looked: { at: number; until: number; scope: SyncScope; rows: readonly ReportedSession[]; power: PowerReading; version: string } | undefined
   /**
    * Failures already logged, by when they began and what: the catalog keeps each Session's newest until it's pushed,
    * and one tried again keeps when it began (`since`), so it's logged once rather than at every try.
@@ -228,15 +232,16 @@ export class SessionUploads {
 
   /**
    * The scope, worked out again only when something it's made from moved. It's all known here: the rows, the power,
-   * read afresh each minute, which is as late as a tier's edge is seen, and `scopeVersion` for the rest.
+   * read afresh each minute, the next tier change and `scopeVersion` for the rest.
    */
   async #scope(rows: readonly ReportedSession[], links: Extract<UploadLinks, { state: "on" }>, current: () => boolean): Promise<SyncScope | undefined> {
     const power = await this.#reading()
     if (!current()) return
     const version = this.#sources.scopeVersion?.()
     const looked = this.#looked
-    if (looked && version !== undefined && looked.rows === rows && looked.power === power && looked.version === version) return looked.scope
-    const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), this.#sources.now(), this.#sources.agents?.(), this.#sources.fins?.())
+    const now = this.#sources.now()
+    if (looked && now >= looked.at && now < looked.until && version !== undefined && looked.rows === rows && looked.power === power && looked.version === version) return looked.scope
+    const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), now, this.#sources.agents?.(), this.#sources.fins?.())
     const natives = this.#sources.natives?.()
     if (natives) {
       // An older reader that ignores this field must never see an unrestricted history request.
@@ -254,7 +259,7 @@ export class SessionUploads {
         hostLog("sync", scope.paused ? "catching up waits: on a low battery or in Low Power Mode" : "catching up goes on", { sessions: scope.sessions.length })
       }
     }
-    this.#looked = version === undefined ? undefined : { scope, rows, power, version }
+    this.#looked = version === undefined ? undefined : { at: now, until: nextSyncChange(rows, now, true), scope, rows, power, version }
     return scope
   }
 
@@ -313,7 +318,7 @@ export class SessionUploads {
 
   async #reading(): Promise<PowerReading> {
     const now = this.#sources.now()
-    if (!this.#power || now - this.#power.at >= POWER_EVERY_MS) this.#power = { reading: await this.#sources.power(), at: now }
+    if (!this.#power || now < this.#power.at || now - this.#power.at >= POWER_EVERY_MS) this.#power = { reading: await this.#sources.power(), at: now }
     return this.#power.reading
   }
 }

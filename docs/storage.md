@@ -121,16 +121,45 @@ Its local copies can go once the account holds them all:
 - **Records:** every session's newest capture was pushed whole (`remote_pushed` ≥ the session's newest capture), and the account, asked just before, holds each unit at the store's version and every chunk of its content (`verifyHeld`).
 - **Worktree:** clean and pushed or landed. Otherwise a Git bundle of its unpushed commits and changes (the moves checkpoint) is in the account, verified by its SHA-256.
 
-A device lists a Thread through seven days after its last eligible activity
-(`SYNC_WINDOW_MS`), including its older Sessions up to the owner limit.
-A journal or native edit checks all eligible Sessions in that Thread together,
-even when the Thread has already aged off the list. A Session at work stays
-listed regardless of age. Paired devices share this list without a cloud plan.
+A device lists a Thread through exactly 168 elapsed hours after its latest
+eligible Session activity (`SYNC_WINDOW_MS`). The next millisecond is outside
+the window, even across daylight saving changes. The owner compares its wall
+clock to `activityAt`. A timestamp ahead of that clock counts as recent until
+the clock catches up and the week passes. A native Session uses the catalog's
+`updatedAt`, which may come from a file timestamp when the harness has no
+better record. A journal takes precedence over its native capture. An archive
+takes effect even while the catalog refreshes. A journal or native edit
+checks all eligible Sessions in the Thread together, including older siblings of a Thread that had aged out.
+A Session working, waiting or moving stays eligible on its own. A deliberate
+Apex stays listed. Busy Sessions go first, then the most recent Threads.
+The limit of 2,000 Sessions per owner can split a Thread. Paired devices
+share this list without a cloud plan.
 
-The cloud plan also keeps reading copies for the sync window. A listed local Fin
-that is at work or started within the window qualifies even if its parent
-is older or lacks a readable path. Only that Fin's eligible Sessions go with
-it. The device still checks catalog paths, archives and account ownership.
+While connected, one timer covers the next expiry and a five-minute
+reconciliation. Nearby expiries share a one-second reporting budget.
+Foreground work, sleep, a busy owner or a lost connection can delay delivery.
+A new link and the hourly reconciliation declare the current inventory again.
+During ownership review the device only withdraws previously announced rows
+it can still attribute to this enrollment. After a restart that partial
+inventory cannot identify every previous announcement. Leaving the list
+does not delete a journal, queued message or native history.
+
+For a Mako conversation, the owner uses the latest of creation, the person's
+last message or steer, and work recorded in its journal. Live output can move
+that time without moving the person's last message. A checkpoint, file stamp,
+history import, restore or revision change alone leaves the time alone. For
+older journals the owner looks back from the log tail for a host work event.
+Output without a recorded time cannot be dated retrospectively.
+
+The cloud plan also keeps reading copies for the sync window. A local Fin
+working now or active this week qualifies even if its parent is older or
+lacks a readable path. The owner checks the whole roster before selecting
+up to 100 entries to show. Details supporting a queued state stay with the
+owner. It uses the Fin's own start, journal activity,
+observed work and recorded result, leaving the parent's own time unchanged.
+A pending decision for the person keeps the parent listed. That decision alone
+does not qualify a copy. A Fin whose parent runs elsewhere has its own row.
+The device still checks catalog paths, archives and account ownership.
 Older originals catch up separately while plugged in and out of Low Power Mode.
 A Thread about to go cold is pushed first, whatever its age.
 

@@ -344,6 +344,25 @@ after(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
+scenario("a recovered waiting claim checks its durable receipt and never dispatches missing words", async () => {
+  const w = await world("waiting-claim")
+  const message = { id: randomUUID(), from: phone, at: new Date().toISOString(), session: w.row().session, conversation: w.id, text: "Check the draft" }
+  const before = w.fx.prompts.length
+  const owner = w.crash()
+  assert.equal(owner.waitingReceipt(message, false), "missing")
+  assert.equal(owner.waitingReceipt(message, true), "recorded")
+  assert.equal(owner.waitingReceipt({ ...message, text: "Other" }, true), "conflict")
+  const next = w.crash()
+  assert.equal(next.waitingReceipt(message, true), "recorded")
+  assert.deepEqual(next.snapshot(w.id)?.requests.filter(r => r.id === message.id).map(r => r.status), ["uncertain"])
+  assert.equal(w.fx.prompts.length, before)
+  const accepted = { ...message, id: randomUUID(), text: "Review the test" }
+  next.submit(w.id, accepted.id, accepted.text, [])
+  await until(() => w.request(accepted.id)?.status === "completed", "owner receipt")
+  assert.equal(w.crash().waitingReceipt(accepted, true), "recorded")
+  assert.equal(w.fx.prompts.length, before + 1)
+})
+
 scenario("only the bytes retained at admission travel after a restart", async () => {
   const source = await world("files-here")
   const path = join(root, "transfer-note.txt")

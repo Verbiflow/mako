@@ -207,6 +207,12 @@ console.log("PASS: with nothing typed, needs you and working Threads lead, then 
   assert.equal(listed?.more, 22, "and how many more")
   assert.equal(searchPalette({ items: many, query: "gateway", category: "all", now: NOW })[0]?.rows.length, 12, "twelve when Threads are all that matched")
   assert.equal(searchPalette({ items: many, query: "gateway", category: "threads", now: NOW })[0]?.rows.length, 30, "all of them in Threads")
+  const large = Array.from({ length: 127 }, (_, i) => thread(`review-${i}`, "Review", "site", "codex", i))
+  for (const [pages, count] of [[0, 60], [1, 120], [2, 127]] as const) {
+    const [page] = searchPalette({ items: large, query: "review", category: "threads", now: NOW, pages: { threads: pages } })
+    assert.equal(page?.rows.length, count)
+    assert.equal(page?.more, 127 - count)
+  }
   const scoped = searchPalette({ items: ITEMS, query: "", category: "all", scope: { kind: "project", path: "/Users/you/mako", name: "mako" }, now: NOW })
   assert.ok(flatRows(scoped).every((row) => row.item.project === "/Users/you/mako"), "a project's scope lists only its rows")
 }

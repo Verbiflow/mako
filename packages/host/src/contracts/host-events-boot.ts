@@ -181,7 +181,7 @@ export type HostEventBody =
    * Conversations the account lists that this host doesn't run (another device's in the cloud): each listed as one is
    * at boot, unopened, or listed again as it changed. Opening one reads it where it runs.
    */
-  | { type: "live-listed"; summaries: LiveSummary[] }
+  | { type: "live-listed"; summaries: LiveSummary[]; ownerBack?: true }
   /** Conversations the account no longer lists here: gone from every window. */
   | { type: "live-unlisted"; ids: string[] }
   /** The device stream lost its place. Only the owner can say which revision is current. */

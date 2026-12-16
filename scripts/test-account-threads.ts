@@ -1,3 +1,4 @@
+import { journalActivity } from "@mako/host/conversations/last-moved"
 import type { ThreadRef } from "@mako/sessions"
 import type { CloudAccountState } from "@mako/host/contracts/cloud-account"
 import type { SessionReview } from "@mako/host/contracts/sync-status"
@@ -2241,4 +2242,221 @@ test("review confirms exactly the selected local launches for one enrollment, on
     store.close()
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test("the last work in a legacy journal survives a later checkpoint or import", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    db.exec("CREATE TABLE log (seq INTEGER PRIMARY KEY, at INTEGER, origin TEXT, kind TEXT)")
+    const append = db.prepare("INSERT INTO log (at,origin,kind) VALUES (?,?,?)")
+    const old = NOW - SYNC_WINDOW_MS - 1
+    append.run(old, "host", "request.completed")
+    append.run(NOW, "host", "binding.changed")
+    assert.deepEqual(journalActivity(db), { at: old, ready: false })
+    append.run(NOW, "journal", "request.completed")
+    assert.equal(journalActivity(db).at, old)
+    db.exec("CREATE TABLE activity (id INTEGER PRIMARY KEY, at INTEGER, through INTEGER)")
+    db.prepare("INSERT INTO activity VALUES (1,?,3)").run(old)
+    append.run(NOW, "host", "action.sent")
+    append.run(NOW + 1, "host", "control.changed")
+    assert.equal(journalActivity(db).at, NOW)
+  } finally {
+    db.close()
+  }
+})
+
+test("a recent result beyond the compact Fin roster keeps only its own copies eligible", () => {
+  const old = NOW - SYNC_WINDOW_MS - 10_000
+  const state: ChildState = { kind: "ended", outcome: "done" }
+  const agents = Array.from({ length: 128 }, (_, index): NativeAgent => ({
+    nativeId: `mako-child:${index}`, title: `fin-${index}`, work: "agent", background: true, state: entryState(state),
+    bindingId: CHILDREN_BINDING, provider: "claude", observedAt: old, startedAt: old + index, settledAt: index === 127 ? NOW : old + index,
+    child: { thread: ThreadIdSchema.parse(uuid(201 + index)), name: `fin-${index}`, origin: "started", state },
+  }))
+  const sources = { ...host([summary("c-1", old)]), roster: () => agents, fins: () => listedFins(agents) }
+  const rows = ownedSessions(sources)
+  assert.equal(rows.length, 1)
+  const parent = ReportedSessionSchema.parse(rows[0])
+  assert.equal(parent.fins?.length, LISTED_FINS)
+  assert.equal(parent.activityAt, new Date(old).toISOString())
+  assert.equal(parent.fins?.find(fin => fin.thread === uuid(328))?.startedAt, new Date(old + 127).toISOString())
+  const refs = agents.map((_, index) => nativeRow(index + 1, old))
+  const window = new ReportWindow(refs)
+  const scope = (now: number) => uploadScope(rows, { onBattery: false, lowPower: false, percent: undefined }, () => undefined, now,
+    new Map([[parent.thread, refs]]), window.fins(new Set(), () => parent.thread))
+  assert.deepEqual(scope(NOW + SYNC_WINDOW_MS).sessions.map(item => item.nativeId), ["native-128"])
+  assert.equal(scope(NOW + SYNC_WINDOW_MS + 1).sessions.length, 0)
+  assert.deepEqual(ownedSessions({ ...sources, now: () => NOW + SYNC_WINDOW_MS + 1 }), [])
+})
+
+test("a hidden or differently attributed Fin cannot supply its parent's eligibility or a path", () => {
+  const old = NOW - SYNC_WINDOW_MS - 100
+  const state: ChildState = { kind: "idle" }
+  const agents = Array.from({ length: 130 }, (_, index): NativeAgent => ({
+    nativeId: `mako-child:${index}`, title: `fin-${index}`, work: "agent", background: true, state: entryState(state),
+    bindingId: CHILDREN_BINDING, provider: "claude", observedAt: old, startedAt: old,
+    child: { thread: ThreadIdSchema.parse(uuid(201 + index)), name: `fin-${index}`, origin: "started", state, conversation: `fin-${index}` },
+  }))
+  const sources = {
+    ...host([summary("c-1", old)]), roster: () => agents,
+    lastMoved: (id: string) => id.startsWith("fin-") ? NOW : old,
+  }
+  const rows = ownedSessions(sources)
+  const refs = agents.map((_, index) => nativeRow(index + 1, old))
+  const window = new ReportWindow(refs)
+  const scope = uploadScope(rows, { onBattery: false, percent: 100, lowPower: false }, () => undefined, NOW,
+    new Map([[uuid(100), refs]]), window.fins(new Set(), child => child === uuid(202) ? uuid(101) : uuid(100)))
+  assert.equal(rows[0]?.fins?.length, LISTED_FINS)
+  assert.equal(scope.sessions.length, 129, "eligibility includes the complete roster, except the child that moved")
+  const allowed = { conversations: new Set(["c-1"]), sessions: new Set([uuid(1)]), threads: new Set([uuid(100), uuid(330)]), review: true, natives: new Map<string, string>() }
+  assert.deepEqual(ownedSessions({ ...sources, publication: allowed })[0]?.fins?.map(fin => fin.thread), [uuid(330)])
+  assert.deepEqual(ownedSessions({ ...sources, publication: allowed, hidden: () => new Set(["live:fin-129"]) }), [])
+  const asked = ownedSessions({ ...host([summary("c-1", old), summary("c-2", old)]), asked: id => id === "c-1" ? { for: "question", line: "Ready?" } : undefined })
+  assert.deepEqual(asked.map(row => [row.conversation, row.state]), [["c-1", "waiting"]])
+})
+
+test("a partial inventory withdraws known expired rows after reconnect, without claiming the rest", async () => {
+  const sent: SessionsReport[] = []
+  let now = NOW
+  const served = { version: 28, live: () => true, ephemeral: () => true, sessions: (report: SessionsReport) => { sent.push(report); return true } }
+  const publication = { review: true, sessions: new Set([uuid(1), uuid(2)]), threads: new Set([uuid(100)]), conversations: new Set(["c-1", "c-2"]), natives: new Map<string, string>() }
+  const summaries = [summary("c-1", NOW), summary("c-2", NOW - SYNC_WINDOW_MS - 1)]
+  const publisher = new SessionPublisher({
+    now: () => now, publication: () => publication,
+    rows: () => ownedSessions({ ...host(summaries), publication, now: () => now }),
+  })
+  publisher.report({ link: await newLink(), served })
+  assert.equal(sent[0]?.listed.length, 2)
+  publisher.report(undefined)
+  now += SYNC_WINDOW_MS + 1
+  const current = { link: await newLink(), served }
+  publisher.report(current)
+  assert.deepEqual(sent.at(-1)?.gone.map(row => row.session), [uuid(1), uuid(2)])
+  assert.equal(sent.at(-1)?.owned, undefined)
+  now = NOW
+  publisher.report(current)
+  assert.equal(sent.at(-1)?.listed.length, 2, "a backward clock step cannot stall the publisher")
+  publisher.close()
+})
+
+test("an unchanged power object cannot keep a cached upload scope past a tier change", async () => {
+  const power = { onBattery: false, percent: 100, lowPower: false }
+  const rows = [{ ...row(1), nativeId: "native" }]
+  const scopes: SyncScope[] = []
+  let now = NOW
+  const link = { id: "fixture", base: "https://example.com", authorization: randomUUID() }
+  const uploads = new SessionUploads({
+    rows: () => rows, path: () => "/fixture", scopeVersion: () => "1",
+    links: async () => ({ state: "on", copies: link, originals: link }), power: async () => power,
+    scope: async scope => { scopes.push(scope) }, copies: async () => {}, originals: async () => {},
+    status: async () => null, backfill: async () => undefined, now: () => now,
+  })
+  for (const at of [0, 86_400_000, 86_400_001, SYNC_WINDOW_MS, SYNC_WINDOW_MS + 1, 0]) {
+    now = NOW + at
+    await uploads.tick()
+  }
+  assert.deepEqual(scopes.map(scope => scope.sessions.map(session => session.tier)), [["day"], ["week"], [], ["day"]])
+  assert.ok(scopes.every(scope => scope.history === "on"))
+})
+
+test("a busy row losing its priority at the cap makes room for the newest previously excluded Session", async () => {
+  let busy = true
+  const sessions = Array.from({ length: LISTED_PER_OWNER + 1 }, (_, i) => summary(`c-${i + 1}`, NOW - i))
+  const last = sessions.at(-1)!
+  const threads = Object.fromEntries(sessions.map((item, i) => [item.session.id, i + 1]))
+  const sources = (items: LiveSummary[]) => host(items, { threads, work: busy ? [work(last.session.id, "running")] : [] })
+  const publisher = new SessionPublisher({
+    rows: () => ownedSessions(sources(sessions)), now: () => NOW,
+    rowsOf: () => ({ rows: ownedSessions(sources([last])), threads: new Set([uuid(sessions.length)]) }),
+  })
+  const sent: SessionsReport[] = []
+  const current = { link: await newLink(), served: { version: 28, sessions: (report: SessionsReport) => { sent.push(report); return true }, live: () => true, ephemeral: () => false } }
+  publisher.report(current)
+  assert.equal(publisher.listed()?.[0]?.conversation, last.session.id)
+  busy = false
+  publisher.conversationMoved(last.session.id)
+  publisher.report(current)
+  assert.deepEqual(sent.at(-1)?.gone.map(row => row.session), [uuid(sessions.length)])
+  assert.deepEqual(sent.at(-1)?.listed.map(row => row.session), [uuid(LISTED_PER_OWNER)])
+  publisher.close()
+})
+
+test("an edit to one Thread does not strand another Thread's expiry or its quiet sibling", async () => {
+  const edge = NOW - SYNC_WINDOW_MS
+  let now = NOW
+  const sessions = [summary("c-1", edge), summary("c-2", edge - 1), summary("c-3", NOW)]
+  const options = { threads: { "c-3": 103 } }
+  const sources = (items: LiveSummary[]) => ({ ...host(items, options), now: () => now })
+  const publisher = new SessionPublisher({
+    now: () => now, rows: () => ownedSessions(sources(sessions)),
+    rowsOf: () => ({ rows: ownedSessions(sources(sessions.slice(2))), threads: new Set([uuid(103)]) }),
+  })
+  const sent: SessionsReport[] = []
+  const current = { link: await newLink(), served: { version: 28, sessions: (report: SessionsReport) => { sent.push(report); return true }, live: () => true, ephemeral: () => false } }
+  publisher.report(current)
+  assert.equal(publisher.listed()?.length, 3)
+  now++
+  publisher.conversationMoved("c-3")
+  publisher.report(current)
+  assert.deepEqual(sent.at(-1)?.gone.map(row => row.session), [uuid(1), uuid(2)])
+  publisher.close()
+})
+
+test("the next sweep publishes the last sub-minute activity and an older correction goes at once", async () => {
+  const sent: SessionsReport[] = []
+  let now = NOW
+  let activity = NOW
+  const publisher = new SessionPublisher({
+    now: () => now,
+    rows: () => [{ ...row(1), activityAt: new Date(activity).toISOString() }],
+  })
+  const current = { link: await newLink(), served: { version: 28, sessions: (report: SessionsReport) => { sent.push(report); return true }, live: () => true, ephemeral: () => false } }
+  publisher.report(current)
+  now += 1_000
+  activity = now
+  publisher.conversationMoved("c-1")
+  publisher.report(current)
+  assert.equal(sent.length, 1)
+  now += SWEEP_MS
+  publisher.report(current)
+  assert.equal(sent.at(-1)?.listed[0]?.activityAt, new Date(activity).toISOString())
+  activity = NOW - 1
+  publisher.conversationMoved("c-1")
+  publisher.report(current)
+  assert.equal(sent.at(-1)?.listed[0]?.activityAt, new Date(activity).toISOString())
+  publisher.close()
+})
+
+test("local queue evidence cannot invalidate the parent on the strict listing wire", () => {
+  const old = NOW - SYNC_WINDOW_MS - 1
+  const state: ChildState = { kind: "queued", reason: "place-full", ahead: 2, evidence: "local detail" }
+  const agent: NativeAgent = {
+    nativeId: "queued", title: "queued", work: "agent", background: true, state: entryState(state), bindingId: CHILDREN_BINDING,
+    provider: "fixture", observedAt: old, startedAt: old,
+    child: { thread: ThreadIdSchema.parse(uuid(201)), name: "queued", origin: "started", state },
+  }
+  const rows = ownedSessions({ ...host([summary("c-1", old)]), roster: () => [agent] })
+  assert.equal(rows.length, 1)
+  assert.deepEqual(ReportedSessionSchema.parse(rows[0]).fins?.[0]?.state, { kind: "queued", reason: "place-full", ahead: 2 })
+  assert.equal(state.evidence, "local detail")
+})
+
+test("a native clock change only revives a listable standalone record, never a capture of an old journal", () => {
+  const old = NOW - SYNC_WINDOW_MS - 1
+  const journal = summary("c-1", old, { harness: "claude", nativeId: "native-1" })
+  const ref = nativeRow(1, NOW, { threadId: uuid(100) })
+  const secondary = nativeRow(2, NOW)
+  const read = (at: number) => ownedSessions({
+    ...host([journal], { native: [ref, secondary, nativeRow(3, NOW, { copyOnly: true }), nativeRow(4, at)] }),
+    hidden: () => new Set([threadArchiveKey({ kind: "file", path: secondary.path })]),
+  })
+  assert.deepEqual(read(old), [])
+  assert.deepEqual(read(NOW).map(row => row.nativeId), ["native-4"])
+  const window = ReportWindow.read({ recent: (_, paths) => {
+    paths?.set("claude\nnative-1", ref.path)
+    return [nativeRow(3, old, { copyOnly: true })]
+  } }, new Date(NOW - SYNC_WINDOW_MS).toISOString())
+  assert.equal(window.path("claude", "native-1"), ref.path)
+  assert.equal(window.path("claude", "native-3"), undefined)
+  assert.equal(window.hasPath(ref.path), false)
 })

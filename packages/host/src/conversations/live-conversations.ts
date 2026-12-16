@@ -1,5 +1,6 @@
 import { PROMPT_FILE_BYTES, type PromptUpload } from "../contracts/prompt-attachments.js"
 import { bindAttachments } from "./prompt-chips.js"
+import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
@@ -94,7 +95,7 @@ import { LiveForks } from "./live-forks.js"
 import { LiveGoals, turnReply, type TurnReply } from "./live-goals.js"
 import { LiveSideQuestions } from "./live-side-questions.js"
 import { LiveHibernation } from "./live-hibernation.js"
-import { JournalWriteError, LiveRequestSchema, promptFile, type ColdJournal } from "./live-journal.js"
+import { JournalWriteError, LiveRequestSchema, promptFile, storedRequest, type ColdJournal } from "./live-journal.js"
 import { JournalReclaims } from "./journal-reclaim.js"
 import { LiveLaunches, nativeStart } from "./live-launches.js"
 import { syncMemory } from "./live-ledger.js"
@@ -635,6 +636,40 @@ export class LiveConversations {
   /** The first message the conversation sent that wasn't taken back, never reading the conversation in. */
   firstRequest(id: string): LiveRequest | undefined {
     return this.records.firstRequest(id)
+  }
+
+  /** A recovered claim is evidence of a possible delivery, never permission to start work. */
+  waitingReceipt(message: WaitingMessage, recovering: boolean): "missing" | "recorded" | "conflict" {
+    const { conversation, id, text } = message
+    const actor = this.threads.actor()
+    const read = () => storedRequest(this.dependencies.root, conversation, id)
+    const matches = (request: LiveRequest) => request.id === id && request.text === text && !request.attachments.length &&
+      request.displayText === message.displayText && !request.targetBindingId && request.actor?.kind === "person" &&
+      actor?.kind === "person" && request.actor.principal === actor.principal
+    const saved = read()
+    if (saved) return matches(saved) ? "recorded" : "conflict"
+    const resident = this.records.require(conversation)
+    const before = resident.snapshot
+    if (before.requests.some(request => request.id === id) ||
+        before.control?.transfers.some(transfer => transfer.input.id === id) ||
+        before.control?.actions?.some(action => action.input.id === id)) return "conflict"
+    if (!recovering) return "missing"
+    this.admission.assert()
+    this.moves.assertAdmits(resident)
+    // Use the same non-executable result and recovery controls as an interrupted admission. No dispatch or restart.
+    const request: LiveRequest = {
+      id, text, displayText: message.displayText, attachments: [], actor, createdAt: Date.parse(message.at), status: "uncertain",
+      error: "Delivery was interrupted. Check this conversation before sending another message.",
+    }
+    resident.snapshot = { ...before, requests: [...before.requests, request] }
+    try {
+      this.flush(resident)
+    } catch (error) {
+      resident.snapshot = before
+      throw error
+    }
+    const receipt = read()
+    return receipt && matches(receipt) ? "recorded" : "conflict"
   }
 
   /** What memory holds of the conversation now; `undefined` for one only on disk, which this never reads in. */

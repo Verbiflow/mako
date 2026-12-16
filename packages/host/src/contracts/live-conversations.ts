@@ -633,10 +633,10 @@ export interface LiveSummary {
    */
   cloudContinue?: ListedContinueChoice
   /**
-   * Read from the account's copy, its device being off: when that device wrote it. Nothing in it runs or answers until
-   * the device is back; a window says so and how old it is.
+   * When the newest page of this offline copy was saved. A partial copy starts after the owner's
+   * earliest entry, even when the window has read every page available here.
    */
-  copy?: { at: number }
+  copy?: { at: number; partial?: true }
   createdAt: number
   /** The soonest a held request here sends itself (`LiveRequest.wake`). */
   wakeAt?: number

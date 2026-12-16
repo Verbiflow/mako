@@ -133,6 +133,7 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
     pageIndex,
     Math.max(0, Math.ceil(delivery.length / 20) - 1)
   )
+  const confirmed = waitsFor && delivery.every(request => request.status === "queued")
   const shown = expanded
     ? delivery.slice(page * 20, (page + 1) * 20)
     : delivery.slice(0, 2)
@@ -144,13 +145,13 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
     >
       <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-label text-faint">
         {waitsFor ? <ClockIcon className="size-3.5" /> : <CornerDownRightIcon className="size-3.5" />}
-        <span className="min-w-0 truncate font-medium text-muted-foreground">{waitsFor ? `Waiting for ${waitsFor}` : "Up next"}</span>
+        <span className="min-w-0 truncate font-medium text-muted-foreground">{confirmed ? `Waiting for ${waitsFor}` : waitsFor ? "Messages" : "Up next"}</span>
         <span className="shrink-0 whitespace-nowrap">
           {delivery.length} {delivery.length === 1 ? "message" : "messages"}
         </span>
         <span className="ml-auto truncate" data-queue-when>
           {limit ? null : waitsFor
-            ? "Runs there once it's back"
+            ? confirmed ? "Queued in your account" : undefined
             : delivery[0] && "signIn" in delivery[0] && delivery[0].signIn
               ? "Sends after Resume"
               : delivery[0] && "folder" in delivery[0] && delivery[0].folder

@@ -588,6 +588,35 @@ try {
     "stop does not start another reader"
   )
 
+  // A journal can become recent without writing its older native siblings or Fin.
+  {
+    const store = new ThreadStore(join(root, "report-window.sqlite"))
+    const actor = { kind: "service", name: "catalog" }
+    const at = Date.parse("2026-11-08T02:30:00Z")
+    const ref = (id, time) => ({ harness: "fixture", nativeId: id, path: `/fixture/${id}`, cwd: "/fixture/project", updatedAt: new Date(time).toISOString() })
+    const older = ref("older", at - 1)
+    const child = ref("child", at - 1)
+    const single = ref("single", at - 1)
+    const sameInstant = { ...ref("offset", at), updatedAt: "2026-11-07T18:30:00-08:00" }
+    const parent = store.place(older, actor)
+    store.createSession({ operationId: randomUUID(), thread: parent.thread, actor })
+    const fin = store.place(child, actor)
+    store.keepEdge({ child: fin.thread, parent: parent.thread, parentSession: parent.session, name: "child", role: "worker", origin: "started", asked: { brief: { objective: "Fixture" } }, op: randomUUID(), startedBy: actor, createdAt: 1 })
+    const service = threadCatalog({ ...deps, threadStore: store })
+    state.list = deferred()
+    service.start()
+    await tick()
+    state.list.resolve([older, child, single, sameInstant])
+    await tick()
+    try {
+      const paths = new Map()
+      const selected = service.recent(new Date(at).toISOString(), paths)
+      assert.deepEqual(selected.map(item => item.nativeId).sort(), ["child", "offset", "older"])
+      assert.equal(paths.get("fixture\nsingle"), single.path, "an old native path is usable when its journal moves")
+      assert.equal(service.list().length, 4)
+    } finally { service.stop(); store.close(); state.list = null }
+  }
+
   // Raw native history remains available to lifecycle/read owners, while
   // known internal reviews never become ordinary rows, even with an older
   // originless cached ref. Worker titles/roles and unknown origins remain.

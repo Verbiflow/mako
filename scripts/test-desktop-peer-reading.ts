@@ -1,0 +1,1049 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { test, type TestContext } from "node:test"
+import { createFakeGateway } from "@mako/protocol/fake-gateway"
+import type { AccountListHeard } from "@mako/protocol/account-sessions"
+import type { WaitingMessage } from "@mako/protocol/waiting"
+import { LISTED_PER_OWNER, type ListedSession } from "@mako/protocol/thread-listing"
+import { finsAsChildren } from "@mako/host/contracts/children"
+import { listedSummary } from "@mako/host/contracts/listed-conversations"
+import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { withHostClient } from "@mako/host/base/host-client"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
+import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
+import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
+import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
+import { finLocation } from "@mako/host/conversations/fin-location"
+import { ownedSessions, withThreadNames } from "@mako/host/conversations/session-report"
+import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
+import { SessionIdSchema, ThreadIdSchema, type SessionId } from "@mako/host/contracts/thread-identity"
+import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { serveHostThroughGateway } from "@mako/host/transport/gateway"
+import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
+import { acpStore } from "../src/state/acp-state"
+import { continueNoticeChoice } from "../src/state/cloud-continues"
+import { overviewChildren } from "../src/state/apex-overview"
+import { apexViewStore, openFinInApex } from "../src/state/apex-fins"
+import { apexOnScreen, overviewSource } from "../src/state/agents-offered"
+import { applyLiveSnapshot, listLive, unlistLive } from "../src/state/live-recovery"
+
+const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
+
+async function pair(t: TestContext, count = 1, options: {
+  olderRoster?: boolean
+  mixed?: boolean; old?: boolean; busy?: boolean | "waiting"; oldChildren?: boolean; native?: boolean; long?: boolean; queue?: boolean
+} = {}) {
+  const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
+  const mac = randomUUID()
+  const windows = randomUUID()
+  const now = Date.now()
+  const at = new Date(now - 1000).toISOString()
+  const gateway = createFakeGateway({ lingerMs: 0 })
+  const client = await gateway.connectClient({ kind: "client", client: "desktop", deviceId: windows })
+  const last = Date.parse(at)
+  const created = last - 2 * SYNC_WINDOW_MS
+  const agents = finsAsChildren(Array.from({ length: count }, (_, i) => ({
+    thread: randomUUID(), name: "Reader " + i, harness: "claude", startedAt: options.oldChildren ? new Date(created).toISOString() : at,
+    state: options.oldChildren && i === 0 ? { kind: "working" as const }
+      : options.oldChildren && i === 1 ? { kind: "blocked" as const, on: "person" as const, question: "Keep going?" }
+      : { kind: "idle" as const },
+  }))).map((agent, i) => ({
+    ...agent, child: { ...agent.child!, conversation: randomUUID(), session: randomUUID(), nativeId: "native-" + i },
+  }))
+  const parent = randomUUID()
+  const older = randomUUID()
+  const thread = ThreadIdSchema.parse(randomUUID())
+  const sessions = new Map<string, SessionId>([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
+  const publish = (clock: number, working: boolean | "waiting" = false) => withThreadNames(ownedSessions({
+    summaries: () => [parent, older].map(id => ({
+      session: { id, ...options.native && id === parent && { nativeId: "listed-parent" }, status: id === parent && working ? "running" : "ready", harness: "codex", cwd: "",
+        connection: "connected", modes: [], currentMode: null, configOptions: [] },
+      createdAt: created, revision: 1,
+    })),
+    roster: id => id === parent ? agents : undefined,
+    work: () => working === "waiting" ? [{
+      id: parent, token: "ask", title: "Review", provider: "codex", cwd: "", status: "waiting", stoppable: true,
+    }] : [],
+    native: () => [], activity: () => undefined, waitingOn: () => undefined, hidden: () => new Set(),
+    placement: id => ({ thread, session: sessions.get(id)! }), titles: () => new Map(), executions: () => new Map(),
+    lastMoved: id => id === parent && !options.old ? last : created, sessionOrder: p => p.session === sessions.get(parent) ? 1 : 0, now: () => clock,
+  }), harness => harness).map((report): ListedSession => ({
+    ...report, listedAt: at, runsOn: { kind: "device", deviceId: mac },
+  }))
+  const rows = publish(now, options.busy)
+  if (options.olderRoster) {
+    const waiting = agents.at(-2)!
+    waiting.child.state = { kind: "blocked", question: "Private decision", on: "approval" }
+    waiting.title = "Private report"
+    waiting.child.path = "/private/journal"
+    delete agents.at(-1)!.child.state
+  }
+  const row = rows.find(item => item.conversation === parent)!
+  const sibling = rows.find(item => item.conversation === older)!
+  assert.ok(row && sibling)
+  const catalog = new Map([["listed-parent", false]])
+  const state = {
+    catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
+    enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
+    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
+  }
+  const hidden = new Set<string>()
+  const calls: string[] = []
+  const ids: string[] = []
+  const events: RuntimeEvent[] = []
+  const operations: { op: string; passive: boolean }[] = []
+  const eventsFor = new Map<string, (notice: AccountListNotice) => void>()
+  const page = (listed: ListedSession): LiveSnapshot => ({
+    ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
+    epoch: "owner", revision: state.revision, requests: [], permissions: [], base: null,
+    blocks: options.long && listed.conversation === parent
+      ? Array.from({ length: 161 }, (_, index) => ({ type: "text", text: "part-" + index, id: "reply-" + index }))
+      : [{ type: "text", text: state.text + listed.conversation, id: "answer" }],
+  })
+  const reader = new LiveHistoryReader()
+  const watched = new Set<string>()
+  const account = (local: string): CloudAccount => ({
+    token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => state.enrolled ? "a" : undefined,
+    accountId: () => state.enrolled ? "a" : undefined, sessionEnrollment: () => state.enrolled ? local : undefined,
+    currentDevice: () => state.enrolled ? { account: "a", device: local, origin: "https://example.com", revision: 1 } : undefined,
+    deviceId: async () => state.enrolled ? local : undefined, cloudBlocked: async () => "no-cloud",
+    session: () => ({
+      call: async (operation, signal) => {
+        assert.equal(local, windows)
+        assert.deepEqual(operation.target, { kind: "runtime", runtimeId: "d-" + mac })
+        operations.push({ op: operation.op, passive: !!operation.passive })
+        const response = await client.call(operation, signal)
+        if (!response.ok) state.failures++
+        state.bytes += Buffer.byteLength(JSON.stringify(response))
+        return response
+      }, subscribe: (request) => client.subscribe(request),
+      watch: (request) => client.watch(request), ssh: (request) => client.ssh(request), close() {}, wake() {}, probe() {},
+    }),
+    devices: async () => {
+      if (state.devicesUnavailable) throw new Error("Membership unknown")
+      return { devices: state.allowed ? [{ id: mac, name: "Studio", kind: "desktop" }] : [], current: local }
+    },
+    ...options.queue && {
+      waitMessage: async (session, id, input) => {
+        assert.equal(local, windows)
+        state.waiting = [...state.waiting, { ...input, id, session, from: windows, at }]
+        return state.waiting
+      },
+      editWaiting: async (session, id, expected, text) => {
+        assert.ok(state.waiting.some(item => item.session === session && item.id === id && item.text === expected))
+        state.waiting = state.waiting.map(item => item.id === id ? { ...item, id: randomUUID(), text } : item)
+        return state.waiting
+      },
+      unwaitMessage: async (session, id) => {
+        state.waiting = state.waiting.filter(item => item.session !== session || item.id !== id)
+        return state.waiting
+      },
+    },
+    sessionListings: async () => {
+      const snapshot = { sessions: state.rows, waiting: state.waiting, seq: state.seq, quiet: state.quiet ? [{ deviceId: mac, since: at }] : [] }
+      await state.beforeList()
+      return snapshot
+    },
+    onThreadListings: (listen) => { eventsFor.set(local, listen); return () => { eventsFor.delete(local) } },
+    createThread: unexpected, askBases: unexpected, sendCheckpoint: unexpected, handOverMove: unexpected,
+    refuseMove: unexpected, moveAnswer: unexpected, threadRecords: unexpected, deviceRecords: unexpected, deviceOriginals: unexpected,
+    readCheckpoint: unexpected, beginReturn: unexpected, releaseReturn: unexpected, cancelReturn: unexpected, giveBackReturn: unexpected,
+    finishReturn: unexpected, archiveReturn: unexpected, returnState: unexpected, wake() {}, stop() {},
+  })
+  const launch = async (local: string) => {
+    const cloud = account(local)
+    const router = new CloudConversations({
+      account: () => cloud, file: join(root, local, "conversations.json"), emit: (event) => events.push(event),
+      keepsNative: (_harness, id) => catalog.get(id), nativeChangedMs: 0,
+      repositoryOf: unexpected, peerFolder: join(root, local), copies: { page: unexpected },
+    })
+    await router.start()
+    return router
+  }
+  const home = await launch(mac)
+  const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
+    runtimeId: "d-" + mac, build: "test", watch: (ids) => { for (const id of ids) watched.add(id) },
+    invoke: async (channel, args, caller = "web", history) => withHostClient(caller, async () => {
+      const id = String(args[0])
+      calls.push(channel)
+      ids.push(id)
+      if (channel === "mako:live-fin") {
+        const location = finLocation(row, agents, String(args[1]))
+        const child = location?.agent.child
+        if (!child?.session || !child.conversation) return encodeRuntimeValue(null)
+        const summary = page({ ...row, thread: child.thread, session: child.session, conversation: child.conversation, harness: "claude" })
+        summary.session.nativeId = child.nativeId
+        const access = (): PeerHistoryAccess | undefined => state.enrolled ? {
+          enrollment: mac, hidden, summary: target => target === id ? page(row) : summary,
+          store: {
+            journalPlacement: target => target === id ? { thread, session: sessions.get(parent)! }
+              : { thread: ThreadIdSchema.parse(child.thread), session: SessionIdSchema.parse(child.session) },
+            execution: () => undefined,
+          },
+          published: {
+            conversations: new Set([id, summary.session.id]), threads: new Set([thread, child.thread]),
+            sessions: new Set([row.session, summary.sessionId!]),
+            natives: new Map([["claude\n" + child.nativeId, summary.sessionId!]]), review: false,
+          },
+        } : undefined
+        return encodeRuntimeValue(peerLocation(access, id, location))
+      }
+      assert.equal((await home.route(channel, args)).handled, false, "the owner reads its own journal")
+      const listed = state.rows.find(item => item.conversation === id)
+      const agent = agents.find((agent) => agent.child.conversation === id)
+      const value = id === row.conversation ? { ...page(row), nativeAgents: { agents: [...agents], limited: false } }
+        : listed ? page(listed)
+        : agent && { ...page({ ...row, thread: agent.child.thread, session: agent.child.session, conversation: id, harness: "claude" }), parent: { thread: row.thread, session: row.session } }
+      if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
+      if (channel === "mako:live-read") {
+        if (state.mixed) return encodeRuntimeValue({ old: true })
+        const access = (): PeerHistoryAccess | undefined => value && state.enrolled ? {
+          enrollment: mac, hidden, summary: () => value,
+          store: { journalPlacement: () => ({ thread: ThreadIdSchema.parse(value.threadId), session: SessionIdSchema.parse(value.sessionId) }),
+            execution: () => undefined },
+          published: { conversations: new Set([id]), threads: new Set([value.threadId!]), sessions: new Set([value.sessionId!]),
+            natives: new Map(), review: false },
+        } : undefined
+        const cold = async () => {
+          if (!state.cold || !value || id !== parent) return
+          const folder = join(root, mac)
+          if (!state.coldReads++) {
+            const writer = new LiveJournal(folder, id)
+            try { writer.commit(value) } finally { writer.close() }
+          }
+          const journal = ColdJournal.open(folder, id)
+          assert.ok(journal)
+          return { journal, snapshot: { ...value, blocks: [] }, still: () => true }
+        }
+        return readPeerHistory(access, id, async () => {
+          const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null, cold)
+          await state.before(id)
+          return encodeRuntimeValue(chunk)
+        })
+      }
+      return unexpected()
+    }, history),
+  })
+  let owner = await serve()
+  let router = await launch(windows)
+  t.after(async () => {
+    owner.close()
+    reader.released(parent)
+    await Promise.all([home.dispose(), router.dispose()])
+    await rm(root, { recursive: true, force: true })
+  })
+  await t.waitFor(() => assert.ok(router.has(row.conversation)))
+  const bridge = createMakoBridge({
+    async invoke<Result>(channel: string, ...args: unknown[]) {
+      const result = await router.route(channel, args)
+      assert.ok(result.handled, channel)
+      // SAFETY: the same renderer bridge decodes each routed desktop call.
+      return decodeRuntimeValue(result.value) as Result
+    },
+    onEvent: () => () => {}, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
+  })
+  const notice = (notice: AccountListNotice) => eventsFor.get(windows)!(notice)
+  const change = (event: AccountListHeard["event"]) => notice({ seq: ++state.seq, event })
+  const saved = () => {
+    const db = new DatabaseSync(join(root, windows, "peer-reading.db"), { readOnly: true })
+    try { return db.prepare("SELECT body FROM pages JOIN copies USING(id) WHERE retired=0").all().map(row => String(row.body)) }
+    finally { db.close() }
+  }
+  const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
+  return { state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+    listedFins: () => events.flatMap(event => event.type === "live-listed" ?
+      decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
+      .filter(item => item.session.id === row.conversation).at(-1)?.fins?.length,
+    routes: () => readFile(join(root, windows, "conversations.json"), "utf8"),
+    offline: async (ready?: string) => {
+      owner.close()
+      state.quiet = true
+      await router.dispose()
+      router = await launch(windows)
+      await t.waitFor(() => assert.ok(router.has(ready ?? (catalog.has("listed-parent") ? row.conversation : sibling.conversation))))
+    },
+    online: async () => {
+      owner = await serve()
+      state.quiet = false
+      change({ type: "device-quiet", deviceId: mac, since: null })
+    },
+  }
+}
+
+test("free desktop opens unread parent, second Session and overflow Fin offline after restart", async (t) => {
+  const d = await pair(t, 132)
+  const end = d.agents.at(-1)!.child
+  await d.filled()
+  assert.ok(d.operations.every(op => op.passive))
+  assert.deepEqual([...new Set(d.calls)], ["mako:live-read"])
+  assert.equal(d.watched.size, 0)
+  t.diagnostic(JSON.stringify({ elapsed: Date.now() - d.now, calls: d.calls.length, bytes: d.state.bytes, failures: d.state.failures }))
+  await d.offline()
+  const id = d.row.conversation
+  const thread = d.row.thread
+  const source = () => overviewSource(acpStore.get(), thread, id)
+  listLive(d.router.summaries())
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+    apexViewStore.set({ open: null })
+    unlistLive([id, d.sibling.conversation, end.conversation])
+  })
+  assert.equal(apexOnScreen(acpStore.get(), id), thread)
+  assert.deepEqual(source(), { remote: true, rows: 132, action: undefined, capped: false })
+  const parent = acpStore.get().conversations[id]!
+  assert.deepEqual(continueNoticeChoice(parent.cloudContinue!, parent.fins, parent.children?.total),
+    { refusal: "open-fins", tree: { kind: "open-fins", open: 132 } })
+  assert.equal(continueNoticeChoice(parent.cloudContinue!, d.row.fins, 100).tree, undefined)
+  const offered = overviewChildren(acpStore.get(), thread)
+  const last = offered.at(-1)!
+  assert.equal(last.child?.name, "Reader 131")
+  assert.equal(last.child?.conversation, undefined)
+  assert.ok(!last.stoppable)
+  openFinInApex(thread, "Parent", last)
+  await t.waitFor(() => assert.ok(acpStore.get().conversations[end.conversation]?.copy))
+  assert.equal(acpStore.get().activeKey, end.conversation)
+  assert.equal(acpStore.get().conversations[end.conversation]?.sessionId, end.session)
+  apexViewStore.set({ open: null })
+  for (const id of [d.row.conversation, d.sibling.conversation, end.conversation]) {
+    const snapshot = await d.bridge.liveSnapshot(id)
+    assert.ok(snapshot?.copy)
+    if (id === end.conversation) assert.deepEqual(snapshot.parent, { thread: d.row.thread, session: d.row.session })
+    if (id === d.sibling.conversation) assert.equal(snapshot.order, 0)
+    if (id === d.row.conversation) {
+      assert.deepEqual(snapshot.fins?.slice(0, 100), d.row.fins)
+      assert.equal(snapshot.children?.total, 132)
+      assert.equal(snapshot.session.cwd, "")
+      applyLiveSnapshot(snapshot, undefined, undefined, true)
+      assert.equal(apexOnScreen(acpStore.get(), id), thread)
+      assert.deepEqual(source(), { remote: true, rows: 132, action: undefined, capped: false })
+    }
+    assert.equal(snapshot.base?.entries[0]?.id, "answer")
+    assert.ok(JSON.stringify(snapshot.base?.entries).includes("first" + id))
+  }
+  assert.equal(d.operations.length, 134)
+  const samples = []
+  for (let i = 0; i < 100; i++) {
+    const begin = performance.now()
+    const child = d.agents[i % 2 ? 0 : 131]!.child
+    assert.equal((await d.bridge.remoteFin(d.row.conversation, child.thread))?.sessionId, child.session)
+    assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+    samples.push(performance.now() - begin)
+  }
+  samples.sort((a, b) => a - b)
+  t.diagnostic(JSON.stringify({ switches: samples.length, p50: samples[49], p95: samples[94], additionalCalls: d.operations.length - 134 }))
+  assert.equal(d.operations.length, 134)
+  assert.equal(d.state.failures, 0)
+  await d.online()
+  const live = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  assert.equal(live.nativeAgents?.agents.length, 132)
+  applyLiveSnapshot(live, undefined, undefined, true)
+  assert.deepEqual(source(), { remote: true, rows: 132, action: id, capped: false })
+  assert.equal(d.calls.filter(channel => channel === "mako:live-fin").length, 0)
+})
+
+test("a mixed roster counts proven missing details without publishing a question, report, path or action", async t => {
+  const d = await pair(t, 102, { olderRoster: true })
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
+  await d.offline()
+  const summary = d.router.summaries().find(item => item.session.id === d.row.conversation)!
+  assert.equal(summary.fins?.length, 101)
+  assert.equal(summary.children?.total, 102)
+  assert.deepEqual(continueNoticeChoice(summary.cloudContinue!, summary.fins, summary.children?.total),
+    { refusal: "open-fins", tree: undefined })
+  assert.deepEqual(summary.fins?.at(-1)?.state, { kind: "blocked", on: "approval", question: "Waiting for approval" })
+  assert.doesNotMatch(JSON.stringify(summary) + await d.routes(), /Private decision|Private report|private\/journal/)
+  const offered = () => overviewSource(acpStore.get(), d.row.thread, d.row.conversation)
+  listLive([summary])
+  t.after(() => unlistLive([d.row.conversation]))
+  assert.deepEqual(offered(), { remote: true, rows: 101, action: undefined, capped: false })
+  assert.equal(d.calls.includes("mako:live-fin"), false)
+})
+
+test("the quiet Overview retires overflow on a gap and same-clock replacement", async t => {
+  const d = await pair(t, 103)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
+  await d.offline()
+  const rows = () => d.router.summaries().find(item => item.session.id === d.row.conversation)?.fins?.length
+  const listed = d.listedFins
+  assert.equal(rows(), 103)
+  assert.equal(listed(), 103)
+  const pause = Promise.withResolvers<void>()
+  d.state.beforeList = () => pause.promise
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  try {
+    assert.equal(rows(), 100)
+    assert.equal(listed(), 100)
+  } finally { pause.resolve() }
+  await t.waitFor(() => assert.equal(listed(), 103))
+  const changed = { ...d.row, fins: d.row.fins!.map((fin, i) => i ? fin : { ...fin, thread: ThreadIdSchema.parse(randomUUID()) }) }
+  d.change({ type: "sessions-listed", sessions: [changed] })
+  assert.equal(rows(), 100)
+  assert.equal(listed(), 100)
+  d.change({ type: "sessions-listed", sessions: [d.row] })
+  assert.equal(rows(), 100)
+  assert.equal(d.calls.includes("mako:live-fin"), false)
+})
+
+test("a cold missing grant withholds overflow until membership returns and revocation removes it again", async t => {
+  const d = await pair(t, 101)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
+  d.state.devicesUnavailable = true
+  await d.offline()
+  const calls = d.calls.length
+  const last = d.listedFins
+  assert.equal(last(), 100)
+  d.state.devicesUnavailable = false
+  d.notice("linked")
+  await t.waitFor(() => assert.equal(last(), 101))
+  d.router.revoked(d.mac)
+  assert.equal(last(), 100)
+  assert.equal(d.calls.length, calls)
+})
+
+test("route age hides offline overflow on the quiet desktop even without another listing", async t => {
+  const d = await pair(t, 102)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
+  await d.offline()
+  const rows = () => d.router.summaries().find(item => item.session.id === d.row.conversation)?.fins?.length
+  assert.equal(rows(), 102)
+  t.mock.timers.tick(SYNC_WINDOW_MS + 1)
+  assert.equal(d.listedFins(), 100)
+  assert.equal(rows(), 100)
+  await d.offline()
+  assert.equal(rows(), 100)
+})
+
+test("a desktop starts a passive head without a foreground open", async (t) => {
+  const d = await pair(t)
+  await t.waitFor(() => assert.equal(d.operations[0]?.passive, true))
+})
+
+test("a foreground selection and joined callers bypass backfill, and the head is reused", async t => {
+  const d = await pair(t, 132)
+  const selected = d.agents.at(-1)!.child
+  const blocked = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const selectedRead = Promise.withResolvers<void>()
+  const foreground = Promise.withResolvers<void>()
+  d.state.before = async id => {
+    if (id === d.sibling.conversation) {
+      blocked.resolve()
+      await resume.promise
+    } else if (id === selected.conversation) {
+      selectedRead.resolve()
+      await foreground.promise
+    }
+  }
+  await blocked.promise
+  const start = performance.now()
+  try {
+    assert.equal((await d.bridge.remoteFin(d.row.conversation, selected.thread))?.sessionId, selected.session)
+    const open = () => d.bridge.liveRead(selected.conversation, { kind: "snapshot" })
+    const joined = Promise.all([open(), open()])
+    await selectedRead.promise
+    foreground.resolve()
+    const [one, two] = await joined
+
+    assert.deepEqual(one, two)
+    assert.equal(d.ids.filter(id => id === selected.conversation).length, 1)
+    t.diagnostic(JSON.stringify({ foregroundMs: performance.now() - start, calls: d.calls.length }))
+    await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(selected.conversation))))
+    assert.deepEqual(d.calls, ["mako:live-read", "mako:live-read", "mako:live-fin", "mako:live-read"])
+  } finally {
+    resume.resolve()
+    foreground.resolve()
+  }
+})
+
+test("owner return refreshes an offline Fin even when the parent has never been opened", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const child = d.agents[0]!.child
+  const older = { ...d.sibling, thread: child.thread, session: randomUUID(), conversation: randomUUID(), harness: "claude" }
+  d.change({ type: "sessions-listed", sessions: [older] })
+  assert.equal((await d.bridge.remoteFin(d.row.conversation, child.thread))?.sessionId, child.session)
+  const first = await d.bridge.liveSnapshot(child.conversation)
+  assert.ok(first?.copy)
+  d.state.revision++
+  d.state.text = "online"
+  const start = d.events.length
+  await d.online()
+  const returned = d.events.slice(start).flatMap(event => {
+    if (event.type !== "live-listed") return []
+    const listed = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload)
+    return listed.ownerBack ? listed.summaries.map(item => item.session.id) : []
+  })
+  assert.deepEqual(returned, [child.conversation])
+  assert.ok((await d.bridge.liveRead(child.conversation, { kind: "snapshot" })).data.includes("online"))
+})
+
+test("the last window releases copy details and revocation closes even a retained view", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const one = await withHostClient("one", () => d.bridge.liveSnapshot(id))
+  const two = await withHostClient("two", () => d.bridge.liveSnapshot(id))
+  assert.ok(one?.history && two?.history)
+  const token = one.history.token
+  const detail = () => d.bridge.liveRead(id, { kind: "detail", token, at: { kind: "base", id: "answer" } })
+  d.router.disconnected("one")
+  const part = await detail()
+  assert.ok(part.data.includes("first"))
+  await withHostClient("two", () => d.bridge.threadWatched(id, false))
+  await assert.rejects(detail(), /expired/)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "part", record: part.record, offset: 0 }), /expired/)
+  const child = d.agents[0]!.child
+  await d.bridge.remoteFin(id, child.thread)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  d.router.revoked(d.mac)
+  assert.equal(d.router.has(child.conversation), false)
+  await assert.rejects(d.bridge.liveSnapshot(id), /left the account/)
+  await assert.rejects(detail(), /left the account/)
+  assert.deepEqual(d.saved(), [])
+})
+
+test("withdrawal and sign-out retire open copies on disk and in memory", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  await d.bridge.remoteFin(id, child.thread)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  assert.equal(d.router.has(id), false)
+  assert.equal(d.router.has(child.conversation), false)
+  assert.equal(d.saved().length, 1)
+  d.state.enrolled = false
+  d.notice("account-changed")
+  assert.equal(d.router.has(d.sibling.conversation), false)
+  assert.deepEqual(d.saved(), [])
+})
+
+test("a full repair applies missed rows without restoring a later withdrawal", async t => {
+  const d = await pair(t)
+  await d.filled()
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const restored = { ...d.sibling, activityAt: d.row.activityAt, session: randomUUID(), conversation: randomUUID() }
+  d.state.rows = [d.row, d.sibling, restored]
+  d.state.beforeList = async () => { sent.resolve(); await release.promise }
+  d.notice({ gap: { after: 1, seq: ++d.state.seq, why: "skipped" } })
+  await sent.promise
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  release.resolve()
+  await t.waitFor(() => assert.ok(d.router.has(restored.conversation)))
+  assert.equal(d.router.has(d.row.conversation), false)
+  await d.filled(2)
+  assert.equal(d.saved().some(body => body.includes(d.row.conversation)), false)
+})
+
+test("a shared foreground reply cannot restore a withdrawn and reinstated route", async t => {
+  const d = await pair(t)
+  await d.filled()
+  const id = d.row.conversation
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.before = async () => { sent.resolve(); await release.promise }
+  d.state.text = "withdrawn"
+  d.state.revision++
+  const read = () => d.bridge.liveRead(id, { kind: "snapshot" })
+  const pending = Promise.allSettled([read(), read()])
+  await sent.promise
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  d.change({ type: "sessions-listed", sessions: [d.row] })
+  d.state.before = async () => {}
+  d.state.text = "reinstated"
+  d.state.revision++
+  assert.ok((await read()).data.includes("reinstated"))
+  release.resolve()
+  assert.ok((await pending).every(result => result.status === "rejected"))
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("reinstated"))))
+  assert.ok(d.saved().every(body => !body.includes("withdrawn")))
+})
+
+test("a mixed owner with no paged answer never produces an empty complete offline conversation", async t => {
+  const d = await pair(t, 2, { mixed: true })
+  await t.waitFor(() => assert.equal(d.calls.length, 2))
+  await d.offline()
+  assert.deepEqual(d.saved(), [])
+  await assert.rejects(d.bridge.liveRead(d.row.conversation, { kind: "snapshot" }), /no copy/)
+  await assert.rejects(d.bridge.remoteFin(d.row.conversation, d.agents[0]!.child.thread), /is off/)
+  assert.deepEqual(d.calls, ["mako:live-read", "mako:live-read"])
+})
+
+test("the offline parent updates its compact listing even when the conditional transcript revision matches", async t => {
+  const d = await pair(t, 2)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const snapshot = await d.bridge.liveSnapshot(id)
+  assert.equal(snapshot?.children?.total, 2)
+  assert.ok(snapshot?.history)
+  const { epoch, history, revision } = snapshot
+  const { token } = history
+  const input = { kind: "snapshot" as const, epoch, ifCurrent: { token, revision } }
+  assert.match((await d.bridge.liveRead(id, input)).data, /"unchanged"/)
+  const changed = { ...d.row, fins: d.row.fins!.slice(1), order: 0 }
+  d.change({ type: "sessions-listed", sessions: [changed] })
+  const result = await readHistoryParts<LiveSnapshot>(input, part => d.bridge.liveRead(id, part))
+  assert.deepEqual(result.fins, changed.fins)
+  assert.equal(result.children?.total, 1)
+  assert.equal(result.order, 0)
+})
+
+test("the real owner keeps an old sibling through exactly 168 hours and the selected copy expires on release", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  await d.offline()
+  const cutoff = Date.parse(d.row.activityAt) + SYNC_WINDOW_MS
+  assert.equal(d.publish(cutoff).length, 2)
+  assert.equal(d.publish(cutoff + 1).length, 0)
+  t.mock.timers.enable({ apis: ["Date"], now: cutoff })
+  const id = d.sibling.conversation
+  const kept = await d.bridge.liveSnapshot(id)
+  assert.equal(kept?.order, 0)
+  assert.ok(kept?.copy)
+  t.mock.timers.tick(1)
+  await assert.rejects(d.bridge.liveRead(d.row.conversation, { kind: "snapshot" }), /no copy/)
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  await d.bridge.threadWatched(id, false)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /no copy/)
+})
+
+for (const cold of [false, true]) test(`a ${cold ? "cold" : "warm"} owner's changed roster wins over joined older answers at the same revision`, async t => {
+  const d = await pair(t, 2)
+  d.state.cold = cold
+  await d.filled()
+  const id = d.row.conversation
+  const open = () => d.bridge.liveRead(id, { kind: "snapshot" })
+  const snapshot = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  assert.ok(snapshot.history)
+  const { epoch, revision, history: { token } } = snapshot
+  const check = { kind: "snapshot" as const, epoch, ifCurrent: { token, revision } }
+  assert.match((await d.bridge.liveRead(id, check)).data, /"unchanged"/)
+
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const start = d.calls.length
+  d.state.before = async () => { sent.resolve(); await release.promise }
+  const pending = Promise.all([open(), open()])
+  try {
+    await sent.promise
+    d.state.before = async () => {}
+    const removed = d.agents.pop()!.child
+    const next = await readHistoryParts<LiveSnapshot>(check, part => d.bridge.liveRead(id, part))
+    assert.equal(next.nativeAgents?.agents.length, 1)
+    assert.equal(next.revision, revision)
+    assert.equal(d.calls.length - start, 2)
+    release.resolve()
+    const [one, two] = await pending
+    assert.deepEqual(one, two)
+    assert.ok(one.data.includes(removed.conversation))
+    if (cold) assert.ok(d.state.coldReads >= 4)
+    await d.filled(3)
+    assert.ok(!d.saved().some(body => body.includes(removed.conversation)))
+    await d.offline()
+    await assert.rejects(d.bridge.remoteFin(id, removed.thread), /is off/)
+    assert.equal((await d.bridge.remoteFin(id, d.agents[0]!.child.thread))?.sessionId, d.agents[0]!.child.session)
+  } finally {
+    release.resolve()
+    await pending
+  }
+})
+
+test("a compute entitlement change preserves offline access and owner sign-out withdraws it", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const kept = await d.bridge.liveSnapshot(id)
+  assert.ok(kept?.history)
+  const refreshed = Promise.withResolvers<void>()
+  d.state.beforeList = async () => refreshed.resolve()
+  d.notice("account-changed")
+  await refreshed.promise
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  assert.equal(d.saved().length, 3)
+  d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sign-out" })
+  assert.deepEqual(d.saved(), [])
+  await assert.rejects(d.bridge.liveRead(id, { kind: "detail", token: kept.history.token, at: { kind: "base", id: "answer" } }))
+})
+
+test("repair refuses stale detail handles while offline and revokes an owner missing from the device list", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const kept = await d.bridge.liveSnapshot(id)
+  assert.ok(kept?.history)
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.allowed = false
+  d.state.beforeList = async () => { sent.resolve(); await release.promise }
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await sent.promise
+  const token = kept.history.token
+  const detail = () => d.bridge.liveRead(id, { kind: "detail", token, at: { kind: "base", id: "answer" } })
+  try { await assert.rejects(detail(), /Session has changed/) } finally { release.resolve() }
+  await t.waitFor(() => assert.deepEqual(d.saved(), []))
+  await assert.rejects(detail(), /left the account/)
+})
+
+test("cold restore retires withdrawn Sessions and rejects a device removed while the viewer was closed", async t => {
+  const d = await pair(t)
+  await d.filled()
+  const id = d.row.conversation
+  d.state.rows = [d.row]
+  await d.offline()
+  assert.ok(!d.router.has(d.sibling.conversation))
+  assert.ok(!d.saved().some(body => body.includes(d.sibling.conversation)))
+  const child = d.agents[0]!.child
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.base)
+  d.state.allowed = false
+  await d.offline()
+  assert.deepEqual(d.saved(), [])
+  await assert.rejects(d.bridge.liveSnapshot(id), /left the account/)
+  assert.equal(await d.bridge.remoteFin(id, child.thread), null)
+  assert.equal(d.calls.length, 3)
+})
+
+test("partial device authority preserves dormant pages and restores Fin access only after a complete listing", async t => {
+  const d = await pair(t)
+  await d.filled()
+  d.state.devicesUnavailable = true
+  await d.offline()
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  assert.equal(d.saved().length, 3)
+  await assert.rejects(d.bridge.liveSnapshot(id), /device list/)
+  assert.equal(await d.bridge.remoteFin(id, child.thread), null)
+  d.state.devicesUnavailable = false
+  d.notice("linked")
+  await t.waitFor(() => assert.equal(d.router.summaries().find(row => row.session.id === id)?.elsewhere, "Studio"))
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.base)
+  assert.equal(d.calls.length, 3)
+})
+
+for (const outcome of ["remote", "local", "withdrawn", "replaced", "revoked"] as const)
+  test(`cold Fin routes stay dormant while the catalog is undecided, then resolve as ${outcome}`, async t => {
+    const d = await pair(t, 1, { native: true })
+    await d.filled()
+    const id = d.row.conversation
+    const child = d.agents[0]!.child
+    d.state.catalog.delete("listed-parent")
+    await d.offline()
+    assert.equal(d.router.has(id), false)
+    assert.equal(d.router.has(child.conversation), false)
+    assert.equal(d.saved().length, 3)
+    if (outcome === "withdrawn") d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+    if (outcome === "replaced") d.change({ type: "sessions-listed", sessions: [{ ...d.row, generation: 2 }] })
+    if (outcome === "revoked") d.router.revoked(d.mac)
+    if (outcome === "withdrawn" || outcome === "replaced" || outcome === "revoked")
+      assert.ok(!d.saved().some(body => body.includes(child.conversation)))
+    d.state.catalog.set("listed-parent", outcome === "local")
+    d.router.nativeChanged()
+    if (outcome === "remote") {
+      await t.waitFor(() => assert.ok(d.router.has(id)))
+      assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+      assert.ok((await d.bridge.liveSnapshot(child.conversation))?.base)
+    } else {
+      await t.waitFor(() => assert.ok(!d.saved().some(body => body.includes(child.conversation) || body.includes(id))))
+      assert.equal(d.router.has(child.conversation), false)
+    }
+    assert.equal(d.calls.length, 3)
+  })
+
+test("a partial cold listing waits for the catalog before retiring an unrelated withdrawn page", async t => {
+  const d = await pair(t, 1, { native: true })
+  await d.filled()
+  const replacement = { ...d.sibling, conversation: randomUUID(), session: randomUUID() }
+  d.state.rows = [d.row, replacement]
+  d.state.catalog.delete("listed-parent")
+  await d.offline(replacement.conversation)
+  assert.equal(d.saved().length, 3)
+  d.state.catalog.set("listed-parent", false)
+  d.router.nativeChanged([{ harness: d.row.harness, nativeId: d.row.nativeId! }])
+  await t.waitFor(() => assert.ok(d.router.has(d.row.conversation)))
+  assert.equal(d.saved().length, 2)
+  assert.ok(!d.saved().some(body => body.includes(d.sibling.conversation)))
+  assert.equal(d.calls.length, 3)
+})
+
+test("a capped owner report cannot withdraw dormant pages before an uncapped refresh", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  d.state.rows = [d.row, ...Array.from({ length: LISTED_PER_OWNER - 1 }, () => ({
+    ...d.sibling, conversation: randomUUID(), thread: randomUUID(), session: randomUUID(),
+  }))]
+  await d.offline()
+  assert.equal(d.saved().length, 2)
+  assert.ok(!d.router.has(d.sibling.conversation))
+  d.state.rows = [d.row]
+  d.state.seq++
+  d.notice("linked")
+  await t.waitFor(() => assert.equal(d.saved().length, 1))
+  assert.ok(d.saved()[0]?.includes(d.row.conversation))
+  assert.equal(d.calls.length, 2)
+})
+
+test("a full answer behind a reported gap cannot remove a copy or resume reading", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const fetched = Promise.withResolvers<void>()
+  d.state.beforeList = async () => fetched.resolve()
+  d.state.rows = [d.sibling]
+  d.notice({ gap: { after: 1, seq: 3, why: "skipped" } })
+  await fetched.promise
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.ok(d.router.has(id))
+  assert.equal(d.saved().length, 3)
+  await assert.rejects(d.bridge.liveSnapshot(id), /Session has changed/)
+  d.state.seq = 3
+  d.state.rows = [d.row]
+  d.notice("linked")
+  await t.waitFor(() => assert.ok(!d.router.has(d.sibling.conversation)))
+  assert.ok((await d.bridge.liveSnapshot(id))?.base)
+  assert.equal(d.saved().length, 2)
+})
+
+test("a joined multipart foreground edit replaces the saved page without another owner read", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  d.state.revision++
+  d.state.text = "edited-" + "x".repeat(300_000)
+  const start = d.operations.length
+  const first = await d.bridge.liveRead(id, { kind: "snapshot" })
+  assert.ok(first.next)
+  const part = { kind: "part" as const, record: first.record, offset: first.next }
+  const [one, two] = await Promise.all([d.bridge.liveRead(id, part), d.bridge.liveRead(id, part)])
+  assert.deepEqual(one, two)
+  assert.equal(one.next, null)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("edited-"))))
+  await d.offline()
+  const snapshot = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  assert.ok(snapshot.copy)
+  assert.ok(JSON.stringify(snapshot.base).includes(d.state.text))
+  assert.equal(d.operations.length - start, 2)
+})
+
+test("a narrow desktop lookup cannot reopen a hidden child or its hidden parent", async t => {
+  const d = await pair(t)
+  await d.filled()
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  for (const target of [child.conversation, id]) {
+    d.hidden.add(threadArchiveKey({ kind: "live", id: target }))
+    assert.equal(await d.bridge.remoteFin(id, child.thread), null)
+    d.hidden.clear()
+  }
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+})
+
+test("a hidden owner journal cannot finish a foreground read or serve the next part", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.text = "private"
+  d.state.revision++
+  d.state.before = async () => { sent.resolve(); await release.promise }
+  const read = d.bridge.liveRead(id, { kind: "snapshot" })
+  await sent.promise
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  release.resolve()
+  await assert.rejects(read, /no longer shared/)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "part", record: randomUUID(), offset: 0 }), /no longer shared/)
+  assert.ok(d.saved().every(body => !body.includes("private")))
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  assert.ok(d.saved().every(body => !body.includes(id)))
+})
+
+test("a quiet week expires unread pages without consuming queued work or losing the listing on restart", async t => {
+  const d = await pair(t, 1)
+  await d.filled()
+  await d.offline()
+  const { session, conversation } = d.row
+  const message = { id: randomUUID(), session, conversation, from: randomUUID(), at: d.row.listedAt, text: "keep waiting" }
+  d.state.waiting.push(message)
+  d.change({ type: "messages-waiting", session, messages: [message] })
+  const calls = d.calls.length
+  t.mock.timers.enable({ apis: ["Date"], now: d.now + SYNC_WINDOW_MS + 60_000 })
+  await assert.rejects(d.bridge.liveRead(conversation, { kind: "snapshot" }), /no copy/)
+  assert.equal(d.router.listedWaiting(session), 1)
+  assert.ok(d.router.has(conversation))
+  assert.ok(d.router.has(d.sibling.conversation))
+  await d.offline()
+  await t.waitFor(() => assert.deepEqual(d.saved(), []))
+  assert.equal(d.router.listedWaiting(session), 1)
+  assert.ok(d.router.has(conversation))
+  await assert.rejects(d.bridge.liveRead(conversation, { kind: "snapshot" }), /no copy/)
+  await assert.rejects(d.bridge.remoteFin(conversation, d.agents[0]!.child.thread), /is off/)
+  assert.equal(d.calls.length, calls)
+})
+
+test("a recently active Fin can be discovered through an old parent without dating its transcript anew", async t => {
+  const d = await pair(t, 1, { old: true })
+  assert.ok(Date.parse(d.row.activityAt) < d.now - SYNC_WINDOW_MS)
+  const child = d.agents[0]!.child
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(child.conversation))))
+  assert.equal(d.saved().length, 1)
+  assert.deepEqual(d.ids, [d.row.conversation, child.conversation])
+  const linked = Promise.withResolvers<void>()
+  d.state.beforeList = async () => linked.resolve()
+  d.router.wake()
+  await linked.promise
+  const added = { ...d.sibling, thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), activityAt: d.row.listedAt, fins: undefined }
+  d.state.rows = [...d.state.rows, added]
+  d.change({ type: "sessions-listed", sessions: d.state.rows })
+  await d.filled(2)
+  assert.deepEqual(d.ids, [d.row.conversation, child.conversation, added.conversation])
+  await d.offline()
+  assert.equal((await d.bridge.remoteFin(d.row.conversation, child.thread))?.sessionId, child.session)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+  await assert.rejects(d.bridge.liveSnapshot(d.row.conversation), /no copy/)
+})
+
+test("long-running work can refresh an older Session without extending its quiet sibling", async t => {
+  const d = await pair(t, 1, { old: true, busy: true })
+  const id = d.row.conversation
+  assert.equal(d.row.state, "working")
+  assert.ok(Date.parse(d.row.activityAt) < d.now - SYNC_WINDOW_MS)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(id))))
+  assert.ok(!d.saved().some(body => body.includes(d.sibling.conversation)))
+  const settled = d.publish(d.now).find(row => row.conversation === id)!
+  assert.equal(settled.activityAt, d.row.activityAt)
+  d.change({ type: "sessions-listed", sessions: [settled] })
+  await t.waitFor(() => assert.ok(!d.saved().some(body => body.includes(id))))
+})
+
+test("settlement downgrades an open waiting parent to roster only, invalidating its retained handles", async t => {
+  const d = await pair(t, 1, { old: true, busy: "waiting" })
+  assert.equal(d.row.state, "waiting")
+  await d.filled(2)
+  await d.offline()
+  const id = d.row.conversation
+  const snapshot = await d.bridge.liveSnapshot(id)
+  assert.ok(snapshot?.history && snapshot.copy)
+  const token = snapshot.history.token
+  const detail = () => d.bridge.liveRead(id, { kind: "detail", token, at: { kind: "base", id: "answer" } })
+  const part = await detail()
+  const settled = d.publish(d.now)
+  d.state.rows = settled
+  d.change({ type: "sessions-listed", sessions: settled })
+  await assert.rejects(detail(), /expired/)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "part", record: part.record, offset: 0 }), /expired/)
+  await assert.rejects(d.bridge.liveSnapshot(id), /no copy/)
+  await d.filled(1)
+  const child = d.agents[0]!.child
+  assert.ok(d.saved()[0]?.includes(child.conversation))
+  await d.offline()
+  await assert.rejects(d.bridge.liveSnapshot(id), /no copy/)
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+  assert.equal(d.calls.length, 2)
+})
+
+test("old working and waiting Fins survive a cold open until settlement without renewing their idle sibling", async t => {
+  const d = await pair(t, 3, { oldChildren: true })
+  await d.filled(4)
+  const id = d.row.conversation
+  const busy = d.agents.filter(agent => agent.child.state?.kind !== "idle")
+  assert.equal(busy.length, 2)
+  assert.ok(busy.every(agent => d.saved().some(body => body.includes(agent.child.conversation))))
+  await d.offline()
+  for (const { child } of busy) {
+    assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+    assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+    await d.bridge.threadWatched(child.conversation, false)
+  }
+  d.state.rows = d.state.rows.map(row => ({ ...row, fins: row.fins?.map(fin => ({ ...fin, state: { kind: "idle" as const } })) }))
+  d.change({ type: "sessions-listed", sessions: d.state.rows })
+  await d.filled(2)
+  await d.offline()
+  for (const { child } of busy) {
+    assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+    const snapshot = await d.bridge.liveSnapshot(child.conversation)
+    assert.equal(snapshot?.base, null)
+    assert.deepEqual(snapshot?.blocks, [])
+    assert.match(snapshot?.epoch ?? "", /^waiting-/)
+  }
+  assert.equal(d.calls.length, 4)
+})
+
+test("an unchanged listing after wake does not generate more reads for completed pages", async t => {
+  const d = await pair(t, 3)
+  await d.filled()
+  const linked = Promise.withResolvers<void>()
+  d.state.beforeList = async () => linked.resolve()
+  d.router.wake()
+  await linked.promise
+  const added = { ...d.sibling, activityAt: d.row.activityAt, thread: randomUUID(), session: randomUUID(), conversation: randomUUID() }
+  d.state.rows = [...d.state.rows, added]
+  d.change({ type: "sessions-listed", sessions: [...d.state.rows] })
+  await d.filled(6)
+  assert.equal(d.calls.length, 6)
+  assert.equal(d.ids.at(-1), added.conversation)
+  assert.equal(d.watched.size, 0)
+})
+
+test("a cold Free sender can queue, edit by replacement ID and withdraw without history or a live send", async t => {
+  const d = await pair(t, 0, { queue: true, mixed: true })
+  await d.offline()
+  const { conversation: id, session } = d.row
+  const start = d.calls.length
+  const requestId = randomUUID()
+  const receipt = await d.bridge.livePrompt(id, requestId, "Review", [])
+  assert.equal(receipt.status, "queued")
+  assert.equal(d.state.waiting[0]?.session, session)
+  const waiting = await d.bridge.liveSnapshot(id)
+  assert.ok(waiting?.copy)
+  assert.equal(waiting.base, null)
+  assert.match(waiting.epoch!, /^waiting-/)
+  assert.equal(waiting.requests[0]?.id, requestId)
+  const edited = await d.bridge.liveEditQueued(id, { requestId, expectedText: "Review", change: { kind: "edit", text: "Revise" } })
+  const replacement = edited.requests[0]!
+  assert.notEqual(replacement.id, requestId)
+  assert.equal(replacement.text, "Revise")
+  const removed = await d.bridge.liveEditQueued(id, { requestId: replacement.id, expectedText: "Revise", change: { kind: "remove" } })
+  assert.deepEqual(removed.requests, [])
+  assert.deepEqual(d.state.waiting, [])
+  assert.equal(d.calls.length, start)
+})
+
+test("a partial local suffix stays marked and a roster-only Fin can only hold a draft", async t => {
+  const d = await pair(t, 1, { queue: true, long: true })
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  await d.filled()
+  await d.offline()
+  const partial = await d.bridge.liveSnapshot(id)
+  assert.ok(partial?.copy?.partial)
+  assert.ok(JSON.stringify(partial.base).includes("part-160"))
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+  const start = d.calls.length
+  await assert.rejects(d.bridge.livePrompt(child.conversation, randomUUID(), "Draft", []), /is off/)
+  assert.deepEqual(d.state.waiting, [])
+  assert.equal(d.calls.length, start)
+})

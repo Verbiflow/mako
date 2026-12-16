@@ -1,5 +1,4 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { useApexWorkedAt } from "@/state/apex-belonging"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { useApexes, useIsMadeApex } from "@/state/apexes"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
@@ -36,7 +35,7 @@ import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
 import { loadOrigin, ORIGIN_WORDS, useKnownThreadOrigin, useThreadName } from "@/state/thread-origins"
 import { renameThreadTitle, useThreadTitle } from "@/state/thread-titles"
-import { openFoldedThread, sessionPromptedAt } from "@/state/thread-sessions"
+import { openFoldedThread } from "@/state/thread-sessions"
 import { onScreenSession } from "@/state/session-panes"
 import { pressTab, useTabDrag } from "@/state/tab-drag"
 import { pressApex } from "@/components/rail/apex-drag"
@@ -199,7 +198,8 @@ function shownPath(state: ThreadsState): string | undefined {
 export const ThreadRow = memo(function ThreadRow({
   threadRef: ref,
   folded,
-  projectAt,
+  age,
+  at,
   indent,
   showFolder,
   detailed,
@@ -207,7 +207,8 @@ export const ThreadRow = memo(function ThreadRow({
   threadRef: ThreadRef
   /** Set when this row stands for a Thread with several Sessions. */
   folded?: FoldedThread
-  projectAt?: number
+  at?: number
+  age?: string
   /** Read the age again on each minute of the project list. */
   now?: number
   indent?: boolean
@@ -254,10 +255,6 @@ export const ThreadRow = memo(function ThreadRow({
   const allOpen = use(ApexesOpen)
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
-  // A row with Fins says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
-  const parent = withFins && projectAt === undefined ? thread : undefined
-  const promptedAt = useRailAcp((state) => (parent && ref.sessionId ? sessionPromptedAt(state, ref.sessionId) : undefined))
-  const workedAt = useApexWorkedAt(parent, promptedAt)
   // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
   const health = useApexes((state) => (thread ? state.byThread[thread]?.health : undefined))
   // An Apex takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
@@ -297,7 +294,9 @@ export const ThreadRow = memo(function ThreadRow({
     return folded ? folded.members.some((member) => member.kind === "native" && member.ref.path === path) : path === ref.path
   })
   const liveFocus = useRailAcp((state) => {
-    const path = activeAcp(state)?.threadPath
+    const current = activeAcp(state)
+    if (current?.elsewhere) return "other"
+    const path = current?.threadPath
     return path ? (path === ref.path ? "this" : "other") : "none"
   })
   const liveProvider = useRailAcp((state) => acpForThread(state, ref)?.harness)
@@ -379,7 +378,7 @@ export const ThreadRow = memo(function ThreadRow({
   const end = (
     <>
       {health ? <HealthMarks health={health} /> : null}
-      <RowEnd status={status} updatedAt={projectAt ?? workedAt ?? ref.updatedAt} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
+      <RowEnd status={status} updatedAt={at ?? ref.updatedAt} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
     </>
   )
 
@@ -427,6 +426,7 @@ export const ThreadRow = memo(function ThreadRow({
         // arrive late or not at all. What the row no longer draws (the branch, its Sessions, an app, setup) is here.
         data-tip={threadRowTip({
           title,
+          age,
           ...(originLine && { origin: originLine }),
           mark,
           quiet,

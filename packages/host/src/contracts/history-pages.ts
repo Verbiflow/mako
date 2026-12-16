@@ -433,6 +433,10 @@ export class HistoryRecords {
     return this.#part(key, record, offset)
   }
 
+  released(id: string): void {
+    for (const [key, record] of this.#records) if (record.id === id) this.#records.delete(key)
+  }
+
   prune(): void {
     const now = Date.now()
     for (const [key, value] of this.#records) if (now - value.used > IDLE_MS) this.#records.delete(key)

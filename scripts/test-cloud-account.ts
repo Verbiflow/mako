@@ -58,7 +58,7 @@ import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_REASON_MAX, MoveHandOverRequestSchema, MoveRefuseRequestSchema } from "@mako/protocol/moves"
-import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
+import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import { HandoffSchema, type Handoff } from "@mako/host/contracts/thread-execution"
 import { accountEventClock, FileAccountEventCursors, memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
@@ -158,6 +158,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     const device = claims && devices.get(claims.did)
     return device && !device.removed && !options.refuseTokens ? device : undefined
   }
+  const waits: Array<() => Promise<{ status: number; messages?: unknown[] }>> = []
   const publicDevice = ({ credential: _credential, removed: _removed, successor: _successor, retired: _retired, ...device }: FakeDevice): CloudDevice => device
   const json = async (request: IncomingMessage) => {
     let text = ""
@@ -220,6 +221,10 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     }
     const caller = verify(bearer)
     if (!caller) return send(401, JSON.stringify({ title: "The connection token isn't valid here" }))
+    if (url.pathname.includes("/waiting/")) {
+      const answer = await waits.shift()?.()
+      return send(answer?.status ?? 404, JSON.stringify({ messages: answer?.messages }))
+    }
     if (url.pathname === "/v1/preferences" && preferences) {
       const status = await preferences(caller.id)
       return send(status, JSON.stringify({ revision: 0, preferences: {} }))
@@ -462,6 +467,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     moves,
     moveProblems,
     browsers,
+    waits,
     calls,
     borrowReaders,
     correlations,
@@ -2468,6 +2474,45 @@ test("replayed Fin changes share one follow-up read and publish only the new ans
   assert.equal(reads, 2)
   assert.equal(pushes, before + 1)
   assert.deepEqual(mac.accounts.heldCloudFinLimits(), status)
+})
+
+test("a Free device needs a matching waiting receipt and never repeats a send on a new sign-in", async () => {
+  const cloud = await fakeCloud()
+  cloud.account.entitlements = []
+  const mac = await signedIn(cloud)
+  const session = randomUUID()
+  const id = randomUUID()
+  const input = { conversation: randomUUID(), text: "Review" }
+  const message = { id, session, ...input, from: await mac.accounts.deviceId(), at: new Date().toISOString() }
+  const send = () => mac.accounts.waitMessage(session, id, input)
+  cloud.waits.push(async () => ({ status: 200, messages: [message] }))
+  assert.deepEqual(await send(), [message])
+  for (const messages of [[], [{ ...message, from: randomUUID() }], [{ ...message, session: randomUUID() }], [{ ...message, conversation: randomUUID() }], [{ ...message, text: "Changed" }], undefined]) {
+    cloud.waits.push(async () => ({ status: 200, messages }))
+    await assert.rejects(send(), error => error instanceof OwnerUnavailableError && error.unconfirmed)
+  }
+  for (const messages of [undefined, [message], [{ ...message, id: randomUUID(), session: randomUUID() }]]) {
+    cloud.waits.push(async () => ({ status: 200, messages }))
+    await assert.rejects(mac.accounts.claimWaiting(session, id), "a malformed claim reply cannot authorize admission")
+  }
+  cloud.waits.push(async () => ({ status: 200, messages: [] }))
+  assert.deepEqual(await mac.accounts.claimWaiting(session, id), { granted: true })
+  cloud.waits.push(async () => ({ status: 503 }), async () => ({ status: 404 }))
+  await assert.rejects(send(), error => error instanceof OwnerUnavailableError && error.unconfirmed)
+  await assert.rejects(send(), AdmissionRefusedError)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<{ status: number }>()
+  cloud.waits.push(() => { entered.resolve(); return release.promise })
+  const pending = send()
+  await entered.promise
+  await mac.accounts.signOut()
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1)!)
+  await mac.until(connected, "re-enrolled")
+  const before = cloud.calls.length
+  release.resolve({ status: 401 })
+  await assert.rejects(pending, error => error instanceof OwnerUnavailableError && error.unconfirmed)
+  assert.equal(cloud.calls.slice(before).some(call => call.includes("/waiting/")), false)
 })
 
 test("preferences use the enrolled device without a cloud plan and a 401 never retries on its successor", async () => {

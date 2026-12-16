@@ -41,9 +41,10 @@ export type GatewayHostCalls = {
    * One host call, ready for `invokeWithRecovery`: every attempt is the same operation, with one
    * id, one correlation ID and one encoding of its arguments, so the gateway answers a repeat
    * with the first answer and the host's log shows the repeat beside the first try. Its value
-   * comes as the host encoded it, for the caller to decode or forward.
+   * comes as the host encoded it, for the caller to decode or forward. A forward can carry the
+   * original correlation ID while starting a separate operation.
    */
-  call(channel: string, args: readonly unknown[]): SendAttempt
+  call(channel: string, args: readonly unknown[], correlationId?: string): SendAttempt
 }
 
 /**
@@ -56,9 +57,9 @@ export function gatewayHostCalls(session: ClientSession, options: GatewayHostCal
     ? { kind: "thread" as const, threadId: options.threadId }
     : { kind: "runtime" as const, runtimeId: options.runtimeId }
   return {
-    call(channel, args) {
+    call(channel, args, inherited) {
       const id = crypto.randomUUID()
-      const correlationId = crypto.randomUUID()
+      const correlationId = inherited ?? crypto.randomUUID()
       let input: Payload | undefined
       return async (attempt, signal) => {
         const started = Date.now()

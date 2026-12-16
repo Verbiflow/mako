@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { setImmediate as turn } from "node:timers/promises"
 import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 
@@ -15,7 +16,8 @@ import type { LiveBatch, LiveSnapshot, LiveSummary } from "@mako/host/contracts/
 const reads: ((snapshot: LiveSnapshot) => void)[] = []
 let answer: ((id: string) => LiveSnapshot) | undefined
 const read = (id: string) => answer ? Promise.resolve(answer(id)) : new Promise<LiveSnapshot>((done) => reads.push(done))
-const legacy = { liveSnapshot: read, livePermission: async () => {}, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
+let approvalCalls = 0
+const legacy = { liveSnapshot: read, livePermission: async () => { approvalCalls++ }, liveEarlier: (id: string) => read(id), liveTransfer: (id: string) => read(id), liveAcknowledgeAction: async () => {}, answerAgentAsk: async (id: string, ask: string, allow: boolean) => { const want = held(id)?.control?.asks?.find(each => each.id === ask)?.want; return want ? { outcome: "answered", ask, allow, want } : { outcome: "missing", ask } },
   // A rewind answers with the fork it makes; a capture, with the conversation that holds its session, which may be one
   // already there.
   liveRewind: (_id: string, input: { id: string }) => read(input.id), liveCapture: (id: string) => read(id),
@@ -93,6 +95,33 @@ async function through(what: string, id: string, act: () => void | Promise<void>
   assert.deepEqual(bypassed(), [], "and through it, isn't")
   answer = undefined
   letGoLive(id, () => removeAcpConversation(id))
+}
+
+// A stale approval button can outlive its owner. A copy has no permission and never sends a choice.
+{
+  const id = "remote-copy", epoch = "g1.doorroot0.a"
+  const listed = summary(id, epoch, 1, { elsewhere: "Studio" })
+  const live = { ...snapshot(id, epoch, 1, [approval("active")]), elsewhere: listed.elsewhere }
+  const copy = copySnapshot({ listed, conversationId: id, harness: "codex", createdAt: 1, waiting: [], waitingChanges: 0 }, {
+    ref: { path: "/copy", harness: "codex", nativeId: id }, entries: [], start: 0, total: 0, hasEarlier: false,
+  })
+  assert.deepEqual(copy.permissions, [])
+  answer = () => live
+  recovery.applyLiveSnapshot(live)
+  const respond = () => answerLiveApproval(id, "active", { kind: "choice", optionId: "allow" })
+  assert.equal(await respond(), true)
+  recovery.markLiveOwnerDisconnected([id])
+  assert.equal(await respond(), false)
+  recovery.applyLiveSnapshot(copy, undefined, undefined, true)
+  assert.ok(held(id)?.copy)
+  assert.equal(await respond(), false)
+  recovery.applyLiveBatch(batch(id, copy.epoch!, copy.revision + 1, { permissions: live.permissions }))
+  const shown = held(id)
+  assert.ok(shown?.kind === "live" && !shown.permission)
+  recovery.unlistLive([id])
+  assert.equal(await respond(), false)
+  assert.equal(approvalCalls, 1)
+  answer = undefined
 }
 
 // Every way in.

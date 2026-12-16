@@ -119,6 +119,8 @@ export interface SearchInput {
   category: PaletteCategory
   scope?: PaletteScope
   now: number
+  /** Extra pages requested within the current search only. */
+  pages?: Partial<Record<PaletteGroup, number>>
   /** The palette's memory of picks and opens, 0…1 for a row and the folded query. */
   boost?: (id: string, query: string) => number
 }
@@ -172,7 +174,7 @@ function inScope(item: PaletteItem, scope: PaletteScope | undefined): boolean {
  * tier, then score with their boost, then their source's order; groups by their best row's tier (a coarse class, so
  * one more letter seldom reorders them), ties in the declared order.
  */
-export function searchPalette({ items, query, category, scope, now, boost }: SearchInput): PaletteSection[] {
+export function searchPalette({ items, query, category, scope, now, boost, pages }: SearchInput): PaletteSection[] {
   const { prefix, rest } = splitPrefix(query)
   const allowed = new Set(groupsFor(category, prefix, scope))
   const parsed = parseQuery(rest)
@@ -187,7 +189,7 @@ export function searchPalette({ items, query, category, scope, now, boost }: Sea
       list.push({ item, tier: 0, score: emptyScore(item, boost), order, match: { score: 0, tier: 0, field: 0, indices: [] } })
       byGroup.set(item.group, list)
     })
-    return lay(byGroup, (group) => (scope || category !== "all" ? TAB_LIMIT : (EMPTY_LIMIT.get(group) ?? ALL_DEFAULT)), scope?.kind === "project" ? "scoped" : "empty")
+    return lay(byGroup, (group) => (scope || category !== "all" ? TAB_LIMIT : (EMPTY_LIMIT.get(group) ?? ALL_DEFAULT)), scope?.kind === "project" ? "scoped" : "empty", pages)
   }
 
   items.forEach((item, order) => {
@@ -201,7 +203,7 @@ export function searchPalette({ items, query, category, scope, now, boost }: Sea
   })
   // Under All a group shows a few, so several fit; when only one or two matched, they have the room.
   const roomy = byGroup.size <= 2
-  return lay(byGroup, (group) => (!limited ? TAB_LIMIT : roomy ? Math.max(FEW_GROUPS_LIMIT, ALL_LIMIT.get(group) ?? 0) : (ALL_LIMIT.get(group) ?? ALL_DEFAULT)), "query")
+  return lay(byGroup, (group) => (!limited ? TAB_LIMIT : roomy ? Math.max(FEW_GROUPS_LIMIT, ALL_LIMIT.get(group) ?? 0) : (ALL_LIMIT.get(group) ?? ALL_DEFAULT)), "query", pages)
 }
 
 /** The tier a match is classed by: secondary fields' halved tiers fall to the class below their primary tier. */
@@ -219,13 +221,13 @@ function emptyScore(item: PaletteItem, boost: SearchInput["boost"]): number {
   return item.at ?? -(item.suggested ?? 0)
 }
 
-function lay(byGroup: Map<PaletteGroup, Array<Ranked<PaletteItem>>>, limit: (group: PaletteGroup) => number, laid: "empty" | "scoped" | "query"): PaletteSection[] {
+function lay(byGroup: Map<PaletteGroup, Array<Ranked<PaletteItem>>>, limit: (group: PaletteGroup) => number, laid: "empty" | "scoped" | "query", pages: SearchInput["pages"]): PaletteSection[] {
   const mode = laid === "scoped" ? "empty" : laid
   const sections: Array<PaletteSection & { best: number }> = []
   for (const [group, list] of byGroup) {
     if (!list.length) continue
     list.sort(mode === "empty" ? (left, right) => right.score - left.score || left.order - right.order : byRank)
-    const shown = list.slice(0, limit(group))
+    const shown = list.slice(0, limit(group) + TAB_LIMIT * (pages?.[group] ?? 0))
     sections.push({
       group,
       label: GROUP_LABEL.get(group) ?? group,

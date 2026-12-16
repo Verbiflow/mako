@@ -370,10 +370,10 @@ export interface ThreadCatalog {
    */
   evictCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]>
   /**
-   * The catalogued rows the sync window may take: each moved at or after `since`, and each other Session of a Thread
-   * one of those is in, placed in their Threads and Sessions; never cut to the rail's length.
+   * Candidates for the owner list, including older siblings and local Fins. A journal can also need an older
+   * singleton's path even though its native row doesn't qualify. Index those paths in the same pass.
    */
-  recent(since: string): ThreadRef[]
+  recent(since: string, paths?: Map<string, string>): ThreadRef[]
   /** A page of the copy another device keeps of a Session, at its records in the account (`SessionCatalog.copyPage`). */
   copyPage(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null>
   /** Sends the sessions at `paths` to a remote store now and through to their newest, as a move hands them on (`SessionCatalog.sendRecords`). */
@@ -1605,16 +1605,28 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return outcomes
   }
 
-  function recentThreads(since: string): ThreadRef[] {
-    const refs = catalogRefs({})
-    const listed = annotateAll(refs.filter((ref) => (ref.updatedAt ?? "") >= since))
-    if (!threadStore || refs.length <= listed.length) return listed
-    // Each other Session of a Thread in the window: the window takes a Thread whole.
-    const missing = unlistedThreadSessions(listed, threadStore.groups())
-    if (!missing.size) return listed
-    const paths = new Set(listed.map((ref) => ref.path))
-    const companions = withThreadPlacements(refs.filter((ref) => !paths.has(ref.path) && (ref.updatedAt ?? "") < since))
-      .filter((ref) => ref.sessionId !== undefined && missing.has(ref.sessionId))
+  function recentThreads(since: string, paths?: Map<string, string>): ThreadRef[] {
+    const cutoff = Date.parse(since)
+    const recent: ThreadRef[] = []
+    const older: ThreadRef[] = []
+    for (const ref of catalogRefs({})) {
+      const status = emittedActivity.get(ref.path)?.status
+      if (Date.parse(ref.updatedAt ?? "") >= cutoff || status === "active" || status === "needs-input") recent.push(ref)
+      else older.push(ref)
+    }
+    const listed = annotateAll(recent)
+    if (!threadStore || !older.length) return listed
+    // Keep the index usable when only a journal moves. Placing a large cold catalog waits for the rail's slices.
+    const groups = new Set<string>(threadStore.groups().map(group => group.id))
+    const edges = threadEdges()
+    const companions: ThreadRef[] = []
+    for (const ref of withPlacedThreads(older)) {
+      if (ref.threadId && (groups.has(ref.threadId) || edges?.of(ref.threadId))) companions.push(ref)
+      else if (paths && !ref.archived && !ref.copyOnly && !ref.nativeArchived && !internalReviewSession(ref)) {
+        const key = `${ref.harness}\n${ref.nativeId}`
+        if (!paths.has(key)) paths.set(key, ref.path)
+      }
+    }
     return [...listed, ...annotateAll(companions)]
   }
 

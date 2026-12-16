@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { setImmediate as tick, setTimeout as sleep } from "node:timers/promises"
 import { toast } from "sonner"
-import { finsAsChildren } from "@mako/host/contracts/children"
+import { finsAsChildren, listedFins, rollup } from "@mako/host/contracts/children"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
@@ -245,6 +245,94 @@ const window = (id: string) => {
   await sleep(150)
   assert.equal(window(id).revision, revision, `the window caught up with the stream (${window(id).revision} of ${revision}, ${reads} reads)`)
   console.log(`PASS: a stream needing snapshots keeps up (${reads} reads for 40 batches)`)
+}
+{
+  // An account roster can catch up with a followed parent's stream. A device waking or the queue
+  // changing can repeat that very summary to make the window refresh its history.
+  const reader = new LiveHistoryReader()
+  const owner = { ...conversation(12, 1), threadId: auditId(900), sessionId: auditId(901), elsewhere: "Studio" }
+  const id = owner.session.id
+  const agents = [...finsAsChildren(Array.from({ length: 130 }, (_, index) => ({
+    thread: auditId(1000 + index), name: `reader-${index}`, harness: "codex", startedAt: new Date(index).toISOString(), state: { kind: "working" as const },
+  })))]
+  owner.nativeAgents = { agents, limited: false }
+  const summary = { session: owner.session, threadId: owner.threadId, sessionId: owner.sessionId, createdAt: owner.createdAt,
+    elsewhere: owner.elsewhere, accountListed: true as const, epoch: owner.epoch, revision: owner.revision }
+  const calls: string[] = []
+  let selectedOwner: LiveSnapshot = owner
+  mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
+    calls.push(asked)
+    return reader.read(asked, input, async () => selectedOwner)
+  })
+  listLive([summary])
+  acpStore.set({ activeKey: id })
+  assert.ok(await hydrateLive(id))
+  for (let n = 0; n < 661; n++) applyLiveBatch({ id, epoch: owner.epoch, revision: ++owner.revision, updates: [] })
+  const before = window(id)
+  assert.equal(before.revision, owner.revision)
+  const fins = listedFins(agents.slice(-100))
+  const update = { ...summary, revision: owner.revision, fins, children: rollup(finsAsChildren(fins)) }
+  listLive([update])
+  await tick()
+  assert.deepEqual(calls, [id], "no history or child reads to admit the 100 compact rows")
+  assert.equal(window(id).nativeAgents?.agents.length, 130)
+  assert.equal(window(id).blocks, before.blocks)
+  assert.deepEqual(window(id).fins, fins)
+  const delayed = { ...update, fins: fins?.map(fin => ({ ...fin, state: { kind: "ended" as const, outcome: "done" as const } })) }
+  listLive([delayed])
+  assert.equal(window(id).nativeAgents?.agents.length, 130, "delayed compact statuses cannot replace full live details")
+  owner.requests.push({ id: auditId(1500), text: "Next step", status: "queued", attachments: [] })
+  owner.revision++
+  listLive([structuredClone(delayed)])
+  await tick()
+  assert.deepEqual(calls, [id, id], "a repeated summary still refreshes the queue")
+  assert.equal(window(id).queued[0]?.text, "Next step")
+  const changed = { ...summary, revision: owner.revision, fins: fins?.slice(0, 1) }
+  hydrateLiveSummaries([changed], true)
+  await tick()
+  assert.deepEqual(calls, [id, id, id], "a reconnect refreshes even with a different roster")
+  applyLiveSnapshot({ ...owner, copy: { at: 1 }, nativeAgents: undefined })
+  assert.ok(acpStore.get().conversations[id]?.copy)
+  listLive([{ ...update, revision: owner.revision }])
+  await tick()
+  assert.equal(calls.length, 4)
+  assert.equal(window(id).copy, undefined, "the device returning replaces its copy")
+  assert.equal(window(id).nativeAgents?.agents.length, 130)
+  applyLiveSnapshot({ ...owner, historyFailure: "Incomplete" })
+  listLive([changed])
+  await tick()
+  assert.equal(calls.length, 5)
+  assert.equal(window(id).historyFailure, undefined, "a partial read still refreshes")
+  listLive([{ ...update, revision: owner.revision }], true)
+  await tick()
+  assert.equal(calls.length, 6, "the owner's return refreshes even if its roster changed at the same revision")
+  owner.epoch = "g2.viewhost.b"
+  owner.revision = 1
+  listLive([{ ...update, epoch: undefined, revision: 0 }])
+  assert.equal(acpStore.get().conversations[id]?.nativeAgents, undefined, "an unstamped account replacement retires live access immediately")
+  await tick()
+  assert.equal(window(id).epoch, owner.epoch)
+  assert.equal(window(id).nativeAgents?.agents.length, 130)
+  // An unopened parent can return in the same event as a Fin opened from a copy.
+  const child = { ...conversation(13, 1), threadId: agents[0]!.child!.thread, sessionId: auditId(902),
+    parent: { thread: owner.threadId, session: owner.sessionId }, elsewhere: owner.elsewhere }
+  const selected = child.session.id
+  const parent = { ...update, epoch: owner.epoch, revision: owner.revision }
+  acpStore.set({ activeKey: null })
+  unlistLive([id])
+  listLive([parent])
+  applyLiveSnapshot({ ...child, copy: { at: 1 } })
+  acpStore.set({ activeKey: selected })
+  const reads = calls.length
+  selectedOwner = child
+  listLive([parent, child], true)
+  await tick()
+  assert.deepEqual(calls.slice(reads), [selected])
+  assert.equal(window(selected).copy, undefined)
+  assert.equal(acpStore.get().conversations[id]?.hydrated, false)
+  assert.equal(acpStore.get().conversations[id]?.fins?.length, 100)
+  console.log("PASS: 661 batches and a compact roster need no extra read, while waiting messages, reconnects and copies refresh")
+  acpStore.set({ activeKey: null })
 }
 {
   // Only the owner knows what a gap covered. A retained view may be current or missing the end of a wait.

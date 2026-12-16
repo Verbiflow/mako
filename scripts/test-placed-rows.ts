@@ -3,12 +3,16 @@ import { test } from "node:test"
 import type { ListedFin, ListedSession } from "@mako/protocol/thread-listing"
 import { listedApexOf, listedSummary } from "@mako/host/contracts/listed-conversations"
 import { childEntry, type ThreadParent } from "@mako/host/contracts/agents"
-import { childStateOf } from "@mako/host/contracts/children"
+import { childStateOf, listedFins, rollup, rosterChildren } from "@mako/host/contracts/children"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { apexViewStore, finOpening, openFinInApex, threadChildren } from "../src/state/apex-fins"
 import { acpStore, conversationRoster, conversationWork, threadChildren as sharedThreadChildren } from "../src/state/acp-state"
-import { listLive } from "../src/state/live-recovery"
+import { agentsOffered, apexOnScreen, agentsRowReading, overviewSource } from "../src/state/agents-offered"
+import { threadRollup } from "../src/state/fin-rollup"
+import { overviewSection } from "../src/state/apex-overview"
+import { apexPips } from "../src/state/fin-pips"
+import { applyLiveBatch, applyLiveSnapshot, hydrateLiveSummaries, listLive, markLiveOwnerDisconnected, unlistLive } from "../src/state/live-recovery"
 import { foldThreads, placedUnder, threadById } from "../src/web-client/threads"
 import { waitingThreads, webInboxCount } from "../src/web-client/inbox"
 
@@ -237,3 +241,77 @@ for (const kind of ["approval", "question", "needs-you"] as const) {
     }
   })
 }
+
+test("a remote Overview follows the newest Session from the account row through a copy, a live roster and a withdrawal", () => {
+  acpStore.set({ activeKey: null, conversations: {}, threadSessions: {} })
+  const agents = Array.from({ length: 130 }, (_, index): NativeAgent => ({
+    ...placedChild(),
+    nativeId: `mako-child:${uuid(1000 + index)}`,
+    child: { thread: uuid(1000 + index), name: `worker-${index}`, origin: "started", state: index % 2 ? { kind: "working" } : { kind: "ended", outcome: "done" } },
+  }))
+  const nativeAgents = { agents, limited: false }
+  const full = rollup(rosterChildren(nativeAgents))
+  const old = listedSummary({ ...apexRow, conversation: "older", session: uuid(8), order: 1 }, "Studio", undefined)
+  const compact = listedSummary({ ...apexRow, order: 2, fins: listedFins(agents) }, "Studio", at(-10))
+  const id = compact.session.id
+  const snapshot = { session: compact.session, createdAt: compact.createdAt, revision: 1, base: null, requests: [], permissions: [], blocks: [] }
+  assert.equal(compact.fins?.length, 100)
+  listLive([old, { ...compact, children: full }])
+  const counts = () => threadRollup(acpStore.get(), APEX_THREAD)
+  const source = () => overviewSource(acpStore.get(), APEX_THREAD, "older")
+  assert.deepEqual(counts(), full, "a compact list cannot lower the owner's total")
+  assert.equal(apexPips(acpStore.get(), APEX_THREAD).length, full.total)
+  applyLiveSnapshot({ ...snapshot, copy: { at: compact.quietSince! } })
+  assert.deepEqual(counts(), full)
+  assert.deepEqual(source(), { remote: true, action: undefined, rows: 100, capped: true })
+  assert.equal(apexOnScreen(acpStore.get(), "older"), APEX_THREAD)
+  assert.equal(overviewSection(acpStore.get(), APEX_THREAD, "needs").length, 0, "the older Session's question is gone")
+  assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 100)
+  applyLiveSnapshot({ ...snapshot, nativeAgents })
+  assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 130)
+  assert.equal(agentsRowReading(acpStore.get(), id).needs, 0)
+  assert.equal(source().action, id, "actions target the roster owner, even from the older Session")
+  markLiveOwnerDisconnected([id])
+  assert.equal(source().action, undefined)
+  assert.equal(counts().total, 130)
+  applyLiveSnapshot({ ...snapshot, nativeAgents })
+  assert.equal(source().action, id)
+  hydrateLiveSummaries([{ ...structuredClone(compact), quietSince: undefined }])
+  assert.equal(counts().total, 130, "an equivalent compact relist leaves the full roster in place")
+  // The publishing owner reserves space for busy Fins, then the most recent results. Its
+  // 100 rows need not be the first 100 in the live roster's display order.
+  const recent = listedFins(agents.slice(-100))
+  assert.notDeepEqual(recent, compact.fins)
+  hydrateLiveSummaries([{ ...compact, quietSince: undefined, fins: recent }])
+  assert.equal(counts().total, 130, "a different capped subset leaves the full live roster intact")
+  assert.equal(source().action, id)
+  const changed = listedFins([placedChild(), ...agents.slice(-99)])
+  hydrateLiveSummaries([{ ...compact, quietSince: undefined, fins: changed }])
+  assert.equal(counts().total, 100, "an incompatible listing still has its own details")
+  assert.equal(source().action, undefined, "the old owner's controls leave with its roster")
+  assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 100)
+  applyLiveBatch({ id, revision: 2, updates: [], nativeAgents: { agents: agents.slice(0, 3), limited: false } })
+  assert.equal(counts().total, 3, "even a smaller full roster wins")
+  applyLiveBatch({ id, revision: 3, updates: [], nativeAgents: { agents: [], limited: false } })
+  assert.equal(agentsOffered(acpStore.get(), id), false, "no stale rows or counts after the last Fin leaves")
+  applyLiveBatch({ id, revision: 4, updates: [], nativeAgents })
+  listLive([{ ...compact, elsewhere: "Laptop", epoch: "g2.test.restart", quietSince: undefined }])
+  assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 100, "a replacement owner supersedes the old roster")
+  assert.equal(source().action, undefined)
+  listLive([{ ...compact, elsewhere: "Laptop", epoch: "g2.test.restart", quietSince: undefined, fins: undefined, children: undefined }])
+  assert.equal(counts().total, 0, "withdrawing the list must not expose an earlier Session's stale questions")
+  unlistLive([id, "older"])
+  assert.equal(counts().total, 0)
+})
+
+test("counts alone reach a hydrated remote parent, including when the owner clears them", () => {
+  acpStore.set({ activeKey: "unrelated", conversations: {}, threadSessions: {} })
+  const summary = listedSummary(apexRow, "Studio", undefined)
+  const empty = { ...summary, fins: undefined, children: undefined }
+  listLive([empty])
+  applyLiveSnapshot({ ...empty, base: null, requests: [], permissions: [], blocks: [] })
+  hydrateLiveSummaries([{ ...empty, children: summary.children }])
+  assert.equal(agentsRowReading(acpStore.get(), empty.session.id).needs, 1)
+  hydrateLiveSummaries([empty])
+  assert.equal(agentsOffered(acpStore.get(), empty.session.id), false)
+})

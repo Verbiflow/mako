@@ -1,0 +1,127 @@
+# Reading a personal device's recent conversations
+
+`PeerReadingWindow` keeps local display pages for the rolling seven days since the owner's
+last activity, including the instant exactly seven days later. Personal desktops can read each
+other's Threads and Fins without a compute plan.
+The owner index decides which device, Sessions and Fin routes this account may read. The cache
+cannot grant access. It has no machine route, archive client, provider, credential or file reader.
+
+## What the desktop supplies
+
+- Open one window per profile and call `account(id)` when the account is known. Restore the owner's
+  verified rows with `update(row)`, including offline rows. Use the owner device ID, placement
+  generation, Thread, Session, conversation, harness and native ID when known. A same-device
+  Fin also names its parent Thread, Session and conversation. Each tuple has its own disk key.
+- After a fully authoritative restore of the account, devices and Fin routes, call `retain(keys)`
+  once with every retained identity, including offline ones. Omit withdrawn and opted-out rows.
+  An empty set retires everything. Skip this step if any part of the listing is uncertain or
+  incomplete. The store compares hashes in one transaction, bounded by the existing disk index.
+  Missing reads are cancelled and their copies become inaccessible before incremental reclamation.
+  Use the individual removal methods for subsequent changes.
+- Supply the latest authoritative activity in milliseconds and an opaque content revision.
+  Carry live epoch and revision when known. A changed revision queues one newest read. A repaired
+  stream gap that invalidates a previously complete revision needs a changed revision as well.
+  Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
+  interrupted reads. Reserve `read = beginRead()` just before a foreground newest request and
+  pass `observe(row, snapshot, read)` the same number and the original row on completion.
+  Background reads use the same local counter. It stays off the wire. A Fin withdrawal can
+  share the previous transcript revision, so only a later issued read at that revision can
+  replace it. Background synchronization never holds up a foreground answer.
+- Set `busy: true` only for an owner-confirmed working or waiting row. Keep its actual activity
+  timestamp through restarts and clear the flag on settlement. The ordinary seven-day limit then
+  applies immediately, including the usual hold for an open reader.
+- For a still-listed expired parent needed to locate recent Fins, set `rosterOnly: true`.
+  This permits one bounded newest-page validation per revision while listed. It cannot open,
+  store or backfill a parent body. Switching to this scope invalidates existing parent reads.
+  Release the corresponding `CopyHistory` view and remove the row when the need or permission ends.
+  Supply a new revision when the parent's Fin evidence changes.
+- The injected reader sends only passive `mako:live-read` requests to the specified device. Use
+  the supplied abort signal. The caller's `authorized` check must cover current membership, device
+  trust, opt-outs, ownership and verified parentage. Never supply a local, machine or unverified row.
+- A matching newest page may prove the parent's same-device Fin roster in one read. Only a
+  complete explicit roster can yield an empty set. The index receives its epoch and revision
+  before the body is written, even if the page is too large for the store.
+  Absent, limited, stale, ambiguous or unparseable
+  evidence has no authority. The index reconciles the result against current withdrawals and
+  independently listed rows, persists accepted routes and submits their deltas. A compact Fin name
+  alone cannot identify a Session. An older owner without a matching paged view needs the ordinary
+  foreground route.
+- `capture(key, conversation)` returns a local `CopyCapture` or a miss. Only the contiguous part
+  already saved is offered. While earlier owner entries remain, `copy.partial` stays true even at
+  the oldest local page. Backfill and restart preserve `copy.at`, the time the newest page was saved.
+  Waiting messages come from the caller each time. Gate every copy call,
+  including part and detail reads, and release the corresponding `CopyHistory` view when access
+  ends. Call `release(key)` when the last window stops reading. An active reader delays ordinary
+  expiry. Call `remove(key)` for withdrawal, opt-out or ownership change, including affected children,
+  and `revoke(device)` for a lost device grant. Confirmed sign-out uses `account(undefined)`.
+  These retire copies immediately even for active readers. Shutdown uses `close()` to preserve them.
+
+## Bounds and failure behavior
+
+The scheduler admits 8,192 rows. It starts at most four pages per second, with two reads in
+flight and at most one per device. Received payload bytes delay subsequent pages at 512 KiB/s.
+A page can burst up to eight frames and 2 MiB of accepted JSON. A continuously changing conversation
+gets a newest read at most every ten seconds. After 32 newest reads an older page gets a turn.
+A disconnected device waits for a link event. An expired older cursor can reacquire the newest
+page once. Restart resumes a partial copy only when the epoch, revision and newest page still match.
+
+The separate SQLite file is capped at 512 MiB, plus SQLite's temporary rollback journal. Older
+reads stop at half capacity to reserve room for newest pages. A copy holds at most 64 pages and
+4 MiB of display data, with 512 KiB per page. Excess history stays with the owner. No unexpired
+copy is evicted to make space. The store retains message text, plans and display markers.
+Original records, raw tool inputs and outputs, media, attachments, queued requests, controls and
+routing proofs stay out of the file. Pruning reclaims at most one copy per event loop turn.
+
+Run `npx tsx scripts/test-peer-reading-window.ts` for the synthetic history reader, scheduler,
+disk restart and offline paging checks.
+
+## Desktop integration
+
+Each personal desktop host opens one window under its profile. After a restart it waits for the
+account’s device list and current Session placements. A sleeping owner can stay offline. An unknown
+device, a signed-out profile or a compact Fin name on its own cannot authorize a page. Before and
+after a desktop history read, the owner checks that the journal still belongs to the current
+account, stays published at the same placement and remains visible. This includes parts and
+details of an open view. An explicit Fin lookup checks both journal placements and their
+publication before returning the Session identity. A device removed from the account loses
+its copies, and changing compute entitlement leaves device access alone.
+
+An offline copy keeps the parent, Session order and current compact Fin listing so Overview
+can show it without a project checkout. When the account lists 100 Fins, a complete parent
+page can also prove additional members up to the native roster limit. The desktop keeps only
+their masked names and basic standing beside their routes. It checks the original compact
+membership, listing time, exact owner, grant and seven-day route lifetime before adding them
+to the local Overview. A lookup of one Fin cannot extend this proof. If an older owner omits
+a name or standing, the verified member still counts but gets no invented row. Without a full
+proof the compact listing stands alone. If open Fins keep the Thread on its device, the notice
+uses the verified roster to count them and omits the number when details are incomplete.
+Only the live owner can supply actions. Without a
+readable page, a listed Session can still show its account queue. A Fin known only from the
+parent can keep a draft. Both have a null history base until the owner supplies a page.
+Neither waiting messages nor a missing history page can authorize a new route.
+
+The desktop compares the newest activity in a Thread with the current time. Listing, opening,
+and pinning the Thread never renew its history. A working or waiting Session keeps its own
+exception until it settles. If several old Sessions list the same Fins, the desktop uses a
+busy Session for discovery or checks the newest listed Session with a roster once. A change
+to roster evidence can trigger another check. The Fin's own activity and work state determine
+whether it has a readable copy. When a parent becomes eligible only for roster discovery,
+the desktop releases its open history handles as well.
+
+On restart, confirmed rows can resume before the catalog finishes checking other Sessions.
+The desktop retires absent disk pages once a complete device list, uncapped Session listing and
+the local catalog agree. It checks every confirmed identity before applying the job limit.
+While the catalog checks a placement, the desktop keeps its unchanged Fin routes dormant.
+Withdrawal, revocation, a new owner or a conflicting placement still invalidates them.
+
+The account stream updates placements and the latest activity across sibling Sessions. A gap
+pauses access while a full read reconciles the list with newer changes. A new link resumes
+interrupted work. A foreground newest read goes directly to the owner even during backfill.
+Callers sharing that request and its parts share one issue number. A validated response can fill
+the local copy while the foreground reader continues. Closing the last reader releases its
+history handles. A returning device refreshes the selected conversation, including a Fin whose
+parent has never been opened.
+
+Run `npx tsx --tsconfig tsconfig.app.json scripts/test-desktop-peer-reading.ts` after building the
+workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
+calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.

@@ -7,7 +7,7 @@ import { agentsChipReading } from "@/state/agents-offered"
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { ChevronDownIcon, GitBranchIcon, HourglassIcon, SquareIcon } from "lucide-react"
 import { acp, useAcp } from "@/state/acp"
-import { stopLabel, useAcpConversation, useRailAcp, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
+import { agentAccess, stopLabel, useAcpConversation, useRailAcp, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
 import { toggleAgentsPanel } from "@/state/window-routes"
 import { shallowEqual } from "@/state/store"
 import { useThreads } from "@/state/threads"
@@ -105,11 +105,12 @@ function ordered(agents: readonly NativeAgent[]): NativeAgent[] {
 export function AgentsPanel() {
   const focus = useWorkspaceFocus()
   // The rail's store throughout: who's on screen, a roster, a status and a title are facts it says, and a token moves none.
-  const key = useRailAcp((state) => (focus.identity === `live:${state.activeKey}` ? state.activeKey : undefined))
+  // A listed conversation may have no folder, in which case the workspace has no live identity.
+  const key = useRailAcp((state) => (focus.identity.startsWith("thread:") ? undefined : state.activeKey))
   // A Fin open in its Apex's Thread keeps the Apex's panel, the Fin's row lit.
   const open = useApexView((state) => state.open)
   const apex = useRailAcp((state) => (open && key && state.conversations[key]?.threadId === open.child ? apexConversation(state, open.apex)?.key : undefined))
-  return <ConversationAgents key={apex ?? focus.identity} conversation={apex ?? key ?? undefined} litChild={apex ? open?.child : undefined} />
+  return <ConversationAgents key={apex ?? key ?? focus.identity} conversation={apex ?? key ?? undefined} litChild={apex ? open?.child : undefined} />
 }
 
 function liveConversation(state: AcpState, conversation: string | undefined): LiveAcpConversation | undefined {
@@ -135,6 +136,7 @@ export function ConversationAgents({
   /** Where a Fin's row opens it: in place in its Apex's Thread on the desk (`openFinInApex`). */
   onOpenChild?: (agent: NativeAgent, apex: { thread: string; title: string }) => void
 }) {
+  const access = useRailAcp((state) => agentAccess(liveConversation(state, conversation)))
   const roster = useRailAcp((state) => liveConversation(state, conversation)?.nativeAgents)
   const provider = useRailAcp((state) => liveConversation(state, conversation)?.harness)
   const thread = useRailAcp((state) => liveConversation(state, conversation)?.threadId)
@@ -170,7 +172,8 @@ export function ConversationAgents({
       apex={apex}
       thread={thread}
       provider={provider}
-      transcripts={transcripts}
+      transcripts={transcripts && access === "local"}
+      readOnly={access === "read-only"}
       apexTitle={apexTitle}
       litChild={litChild}
       onOpenChild={thread ? openChild : undefined}
@@ -194,6 +197,7 @@ function AgentRoster({
   thread,
   provider,
   transcripts,
+  readOnly,
   waiting,
   unnamed,
   stopping,
@@ -212,6 +216,7 @@ function AgentRoster({
   provider?: string
   /** Whether a child's row opens its transcript, which only the desk can show. */
   transcripts: boolean
+  readOnly: boolean
   /** What the session waits on between turns, in words; absent while a turn runs or nothing does. */
   waiting?: string
   /** Work the provider counts without naming it. */
@@ -253,7 +258,7 @@ function AgentRoster({
         <span className="tabular text-muted-foreground">{running} running</span>
       ) : null}
       {finished > 0 ? <span className="tabular">{finished} finished</span> : null}
-      {waiting && conversation ? (
+      {waiting && conversation && !readOnly ? (
         <button
           type="button"
           disabled={!!stopping}
@@ -275,7 +280,7 @@ function AgentRoster({
         </p>
       ) : null}
       {shown.map((agent) => (
-        <AgentRow key={`${agent.bindingId}:${agent.nativeId}`} agent={agent} conversation={conversation} transcript={transcripts} />
+        <AgentRow key={`${agent.bindingId}:${agent.nativeId}`} agent={agent} conversation={readOnly ? undefined : conversation} transcript={transcripts} />
       ))}
       {apex && agents.length > OVERVIEW_SHOWN ? <OverviewMore rest={agents.length - OVERVIEW_SHOWN} opened={opened} onToggle={() => toggleOverviewOpened(foldedKey)} /> : null}
       {roster?.limited ? (

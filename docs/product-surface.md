@@ -552,7 +552,7 @@ the Inbox's in the attention hue; Pull requests and Automations say theirs in th
 last run failed since Automations was opened counts in the Inbox (`failedAutomationRuns`), as a proposal does
 through its agent's ask. Customize sidebar (`prefs.railNav`, Setup hidden at first) is in the rail header's
 `⋯` and a right-click on the top rows. The header names the view in use ("Apexes & Threads", "By project", …), and its
-Filter, `+` and `⋯` show under the pointer.
+Search, Filter, `+` and `⋯` show under the pointer.
 
 The chosen view, density, sort, folder scope, harness filter and Customize sidebar choices follow the account
 independently. “This folder only” uses each window’s current folder. Focus, search, scroll and panel sizes stay local.
@@ -567,7 +567,11 @@ partition, so both ends need the update for those protections.
 For a Thread running on another computer, the owner lists its project separately from its working directory.
 The rail uses that project for grouping, search and the focused folder, including when the Thread opens from an
 offline copy. The working directory still names the actual checkout. An older listing without a project falls back
-to that directory. A worktree on the reading computer with the same path says nothing about the remote project.
+to that directory. When neither is known, the Thread stays in Other sessions. A group listed only by other
+computers names its device or says “Other devices”. Other sessions ranks with the projects when it
+includes a listed Thread, even if the same group holds local scratch work. Local scratch alone stays last.
+The desk skips local checkout and avatar lookups for those folders. A matching path or harness ID on another
+computer cannot hide a different Session. Shared Sessions still fold by Session ID.
 
 Thread pins follow the Thread ID, including when the visible Session changes or the other computer has only a live
 row. A pinned Apex without a catalog entry takes a full row above the folders. Older path pins and native rows
@@ -579,9 +583,24 @@ device reports a later journal write. A Session without a known message keeps it
 time, or its start if that’s all it has. A folded Thread uses the latest of its Sessions’ times. For a parent
 with quiet Fins, only the person’s latest message or steer across those Sessions and the latest Fin start
 count. A Fin report alone cannot bring an old parent to the top. Pinning a row, paging it back into view or switching
-between By project and Apexes & Threads keeps that age for both catalog and live rows.
+between By project, Apexes & Threads, Show Fins, Recent, Archived and a search keeps that age for both
+catalog and live rows. Recent, Updated and the quiet-week cutoff use the same clock. While Fins work,
+a known message still takes precedence over a journal write. The tip names the source and gives the local
+date and time. A crossed-out monitor replaces the place icon while the device is quiet. Its reason and
+last contact appear separately in the tip and spoken label. Device contact never dates or ranks a Thread.
 A busy row can hold its place until it settles, and the order holds under the pointer. Newest first uses
-the Thread’s first Session. By name uses the displayed title. Opening a row selects it without pinning it.
+the Thread’s first Session. By name uses the displayed title. These orders also apply to the Threads list
+and search results. Apexes keep their own sort. Opening a row selects it without pinning it.
+
+Search this list (Ctrl or Command + Shift + L) looks across folders and agents on the current shelf, including
+hidden, collapsed and settled rows and Sessions whose folder is missing. Archived has its own search.
+It matches the Thread name, each Session’s title, folder and agent, the device name and the Thread, Session
+or live conversation ID. It keeps the full Thread together. Esc restores the previous view. Reset in Filter
+and sort leaves grouping alone. Recent, Archived and rail searches start at 80 results and page by 80.
+The command palette also searches Session titles and Thread IDs. Its Recent rows rank by urgency and then
+age, and typed results by match quality with recency and prior picks as boosts. Its more button adds 60
+matches for that group. Desktop Thread ages use the rail clock there too. The palette shows the project name
+and device, keeping the other computer’s full path out of the result.
 
 Only duplicate project headings add a short parent folder label. If those parents repeat or could show a
 home directory, a number distinguishes the rows instead. The hint is only for display.
@@ -589,8 +608,8 @@ home directory, a number distinguishes the rows instead. The hint is only for di
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
 `https://github.com/<owner>.png` once and keeps it under `<dataRoot>/avatars`), else a monogram on one of eight hues
-hashed from the folder (`.rail-hue-*`). Folded, a project shows only a 6 px attention dot. Projects order as worked
-in (`rail-ranks`), and a project the person dragged (`project-drag.ts`, or Move up/down in its menu) holds the place
+hashed from the folder (`.rail-hue-*`). Folded, a project shows only a 6 px attention dot. The latest message or steer in any Session ranks
+the folder, with each Session’s start as its fallback (`rail-ranks`). A project the person dragged (`project-drag.ts`, or Move up/down in its menu) holds the place
 it was dropped at while the rest go on moving around it. `rail.projectSlots` lists those places from the top,
 with `:` for each open place. A drag preserves the slots of projects the window doesn’t show. An old
 `rail.projectOrder` stays readable until a portable drag. The desk never writes a path back to it.

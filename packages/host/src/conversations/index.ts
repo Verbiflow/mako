@@ -51,6 +51,7 @@ import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type Works
 import { priceEstimate } from "../usage/index.js"
 import type { OwnPrices } from "../contracts/own-prices.js"
 import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
+import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
@@ -1060,6 +1061,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 export interface ConversationMethodsDeps {
+  /** The current account's publication on a personal device. */
+  peerHistory?(): PeerHistoryAccess | undefined
   /** Where the `mako` command's refused calls are kept, beside those of the `mako` server (`mako:tool-told`). */
   toolRefusals?: Pick<ToolRefusals, "heard">
   /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
@@ -1354,9 +1357,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:remote-fin", noRemoteFin)
   methods.handle("mako:live-fin", (parent: string, thread: string) => {
     const placement = threads.store?.journalPlacement(parent)
-    return placement && conversations.agents ? finLocation(placement, conversations.agents.roster(parent), thread) : null
+    const location = placement && conversations.agents ? finLocation(placement, conversations.agents.roster(parent), thread) : null
+    return peerLocation(deps.peerHistory, parent, location)
   })
-  methods.handle("mako:live-snapshot", (id: string) => live.refreshedSnapshot(id))
+  methods.handle("mako:live-snapshot", (id: string) => readPeerHistory(deps.peerHistory, id, () => live.refreshedSnapshot(id)))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
   // What the model saw in a turn: this computer's desk alone may ask (`LOCAL_ONLY` in `transport/callers.ts`).
   // Its readers load on the first trace asked for: few ask, and every start would carry them.
@@ -1371,7 +1375,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   // A window showing the Thread asks once its turn settles; one turn is asked about once, whoever asks.
   methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
   methods.handle("mako:live-read", (id: string, input: LiveHistoryRead) =>
-    history.read(id, LiveHistoryReadSchema.parse(input), () => live.windowSnapshot(id), () => live.coldView(id))
+    readPeerHistory(deps.peerHistory, id, () =>
+      history.read(id, LiveHistoryReadSchema.parse(input), () => live.windowSnapshot(id), () => live.coldView(id)))
   )
   methods.handle("mako:live-state", (id: string) => live.session(id) ?? null)
   methods.handle("mako:live-continue", async (id: string, bindingId: string,

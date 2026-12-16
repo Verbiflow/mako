@@ -985,6 +985,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     fileEvents.woke()
     web()?.terminal({ type: "wake" })
     late.cloud?.wake()
+    late.sessions?.showsChanged()
+    late.uploadsLook?.()
     late.cloudConversations?.wake()
     late.awayNotes?.back("wake")
     late.conversations?.agents?.woke()
@@ -1029,7 +1031,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // otherwise, and a session being written (a terminal's at work) changes its own row in place rather than every row
   // being read again.
   let windowRows: ReportWindow | undefined
-  const reportWindow = () => (windowRows ??= new ReportWindow(catalog.recent(windowStart(Date.now()))))
+  const reportWindow = () => (windowRows ??= ReportWindow.read(catalog, windowStart(Date.now())))
   /** Moves with everything the catalog says, so what reads its paths knows they may have. */
   let catalogMoves = 0
   // The Threads moving to the cloud from here, said on their rows from the move's first step.
@@ -1117,7 +1119,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       background: heldWork,
       asking: (id) => finAsking(late.conversations?.agents?.personAsk(id)),
       asked: (id) => live.askWaiting(id),
-      fins: (id) => listedFins(late.conversations?.agents?.roster(id)),
+      roster: (id) => late.conversations?.agents?.roster(id),
       apex: (thread, id) => late.conversations?.apexes?.listed(thread, id),
       now: Date.now,
     }, only || config.machineAgentFd !== undefined ? undefined : (quiet) => {
@@ -1180,7 +1182,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       sessions.changed()
     }
     // A session written or gone quiet: its own row, as `activity` says it.
-    else if (event.type === "thread-activity") sessions.nativeChanged(event.path)
+    else if (event.type === "thread-activity") {
+      if (!windowRows?.hasPath(event.path)) windowRows = undefined
+      sessions.nativeChanged(event.path)
+    }
   })
   late.sessions = sessions
   // A Thread's worktree added, moved home or forgotten: its rows say the project and worktree they're in, and every row
@@ -1230,7 +1235,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       rows: () => sessions.listed(),
       enrollment,
       natives: () => publication().natives,
-      path: (harness, nativeId) => reportWindow().native(harness, nativeId)?.path,
+      path: (harness, nativeId) => reportWindow().path(harness, nativeId),
       agents: () => threads.store?.childSessions() ?? new Map(),
       fins: () => {
         const edges = threads.store?.edges()
@@ -1551,6 +1556,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       watchNetwork: (changed, signal) => watchNetwork(() => sleepWatchHelper(environment), changed, signal),
     }),
     // A machine this Mac set up over SSH leaves with its device: Mako comes off it too (`MachineSetups.uninstall`).
+    peerRemoved: (deviceId) => late.cloudConversations?.revoked(deviceId),
     removed: (deviceId) => void late.machineSetups?.uninstall(deviceId).catch(() => undefined),
     liveVersions: () => late.deviceFollow?.versions(),
     banners: () => readMacBanners(environment),
@@ -1717,6 +1723,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         readings: syncReadings,
         liveLag: (heard) => telemetry.liveLag(heard),
         file: join(environment.dataRoot, "cloud", "conversations.json"),
+        peerFolder: join(environment.dataRoot, "cloud"),
         emit: (event) => {
           if (!shell.closing()) web()?.conversationEvent(event)
         },
@@ -1767,22 +1774,43 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           // Turns paused as this Mac went off, for a Thread still here, go on now (`CloudMoves.unpark`).
           void late.cloudMoves?.unpark().catch((error: Error) => hostWarn("moves", "turns paused as this Mac went off couldn't go on yet", { error: error.message }))
         },
-        takeWaiting: async (message, claim) => {
+        takeWaiting: async (message, claim, guard) => {
           const store = threads.store
           const live = late.conversations?.live
           if (!store || !live || !catalog.ready()) return "later"
           const session = SessionIdSchema.safeParse(message.session)
           if (!session.success) return "not-mine"
-          const execution = store.execution(session.data)
-          if (execution && execution.state !== "here") return "not-mine"
-          // A session a terminal ran, which Mako here hasn't opened: opened as the conversation the list named.
-          const opened = live.listedOne(message.conversation) !== undefined
-          const ref = opened ? undefined : reportWindow().rows.find((row) => row.sessionId === message.session)
-          if (!opened && !ref) return "not-mine"
+          const owns = () => {
+            const execution = store.execution(session.data)
+            const place = store.journalPlacement(message.conversation)
+            return guard.current() && execution?.state === "here" && execution.generation === guard.generation &&
+              place?.session === session.data && place.thread === guard.thread
+          }
+          // Materialize a terminal Session before claiming, so even a lost grant has a local journal to check.
+          if (!live.listedOne(message.conversation)) {
+            if (guard.recovering || !guard.current()) return "not-mine"
+            const ref = reportWindow().rows.find(row => row.sessionId === message.session)
+            if (!ref) return "not-mine"
+            await methods.invoke("mako:live-capture", [message.conversation, ref.path])
+          }
+          if (!owns()) return "not-mine"
+          const receipt = live.waitingReceipt(message, guard.recovering)
+          if (receipt === "recorded") return "recorded"
+          if (receipt !== "missing" || guard.recovering) return "not-mine"
           if (!(await claim())) return "refused"
-          if (ref) await methods.invoke("mako:live-capture", [message.conversation, ref.path])
-          await methods.invoke("mako:live-prompt", [message.conversation, message.id, message.text, [], undefined])
-          return "taken"
+          if (!owns()) return "not-mine"
+          const target = live.session(message.conversation)
+          if (!target) return "not-mine"
+          // Recheck placement in the admission turn, after launch settings and any earlier sends have settled.
+          return live.admitInOrder(message.conversation, harnesses.profiles.resolveLaunch(target.harness, target.cwd, undefined), tuning => {
+            if (!owns()) return "not-mine" as const
+            const existing = live.waitingReceipt(message, false)
+            if (existing === "recorded") return "recorded" as const
+            if (existing === "conflict") return "not-mine" as const
+            live.submit(message.conversation, message.id, message.text, [], tuning, undefined, message.displayText)
+            if (live.waitingReceipt(message, false) !== "recorded") throw new Error("The waiting message needs a journal receipt.")
+            return "taken" as const
+          })
         },
         // Another device's Session while that device is off: read from the copy it keeps in the account.
         copies: {
@@ -4253,6 +4281,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   void late.runArtifacts.restore().catch((error: Error) => hostWarn("artifacts", "the turns left to copy weren't read back", { error: errorMessage({ error }) }))
   declareConversationMethods(methods, {
     toolRefusals,
+    ...deviceInventory && {
+      peerHistory: () => {
+        const store = threads.store
+        const current = enrollment()
+        if (!store || !current || !publicationOwner()) return
+        return { store, enrollment: current, published: publication(), hidden: threads.archives.hidden(), summary: id => live.listedOne(id) }
+      },
+    },
     heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
     ...(deviceTrust && {
@@ -4699,6 +4735,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       workspaceMovers.outputHints?.reconcile()
       shell.terminals.current()?.release(client)
       remoteTerminals?.released(client)
+      cloudConversations?.disconnected(client)
       void workspaceClients.release(client)
     },
     // The desktop app attaching is a use of control, whose channel answers it: the request waits for the load.
