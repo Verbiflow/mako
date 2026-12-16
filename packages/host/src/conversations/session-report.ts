@@ -3,8 +3,9 @@ import type { RemoteAppHint } from "../contracts/remote-app.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { LISTED_ASK_OPTIONS, LISTED_LINEAGE, LISTED_PER_FRAME, LISTED_PER_OWNER, ReportedSessionSchema, rowsForLink, sameApex, sameHead, type ListedAsking, type ListedHead, type ListedMove, type ListedState, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
 import type { ThreadRef } from "@mako/sessions"
+import { listedUnderApex } from "../contracts/agents.js"
 import { finAskWaiting } from "../contracts/children.js"
-import type { FinAsk } from "../contracts/native-agents.js"
+import type { FinAsk, NativeAgent } from "../contracts/native-agents.js"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { CheckoutHead } from "../contracts/checkout-heads.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
@@ -26,6 +27,7 @@ import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
 import { namedUuid } from "./cloud-moves.js"
+import { keepsParent, ownerFins, rememberFins } from "./fin-window.js"
 import { syncTier } from "./sync-window.js"
 import { asks, needsYouWaiting, type Waiting } from "@mako/protocol/attention"
 
@@ -100,6 +102,8 @@ export type ReportSources = {
   asking?(conversationId: string): FinAsking | undefined
   /** What a conversation's agent asked through Mako's tools, which its row waits on (`LiveConversations.askWaiting`). */
   asked?(conversationId: string): Waiting | undefined
+  /** The complete roster, before limiting what the link carries. */
+  roster?(conversationId: string): readonly NativeAgent[] | undefined
   /** A conversation's Fins, as its roster lists them for every other device (`listedFins`). */
   fins?(conversationId: string): ReportedSession["fins"]
   /** The deliberate Apex a conversation is the Apex's own conversation of, as its row lists it (`Apexes.listed`). */
@@ -316,6 +320,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     return found?.title ? line(found.title) : undefined
   }
 
+  const families = new Map<string, ReturnType<typeof ownerFins>>()
   const bySession = new Map<string, ReportedSession>()
   const add = (row: ReportedSession) => {
     const allowed = sources.publication
@@ -328,6 +333,8 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
         if (!row.fins.length) delete row.fins
       }
     }
+    const family = families.get(row.thread)
+    if (family) rememberFins(row, family.work)
     const held = bySession.get(row.session)
     bySession.set(row.session, held ? preferred(held, row) : row)
   }
@@ -335,7 +342,10 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     const { session } = summary
     const execution = executions.get(placed.session)
     if (execution?.state === "elsewhere") continue
-    const shown = conversationShown({ session, working: work.get(session.id), execution, waitingOn: sources.waitingOn, background: sources.background?.(session.id), promptedAt: summary.promptedAt, asking: sources.asking, fins: sources.fins })
+    const roster = sources.roster?.(session.id)
+    if (roster?.length && !families.has(placed.thread))
+      families.set(placed.thread, ownerFins(roster, sources.publication?.threads, hidden, sources.lastMoved))
+    const shown = conversationShown({ session, working: work.get(session.id), execution, waitingOn: sources.waitingOn, background: sources.background?.(session.id), promptedAt: summary.promptedAt, asked: sources.asked, asking: sources.asking, fins: sources.roster ? () => families.get(placed.thread)?.listed : sources.fins })
     const movedAt = Math.max(summary.createdAt, sources.lastMoved(session.id) ?? 0)
     const row: ReportedSession = {
       session: placed.session,
@@ -415,8 +425,8 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   const threads = threadActivity(rows)
   // An Apex is long-lived: quiet past the window, it stays on every device's list with its Fins, as it stays on this
   // Mac's rail, never gone from the phone a week after its last turn. A Thread that only started Fins stays while one
-  // of them is at work or started within the window: ended weeks ago, they kept it listed, and uploaded, for good.
-  const apexes = new Set(rows.flatMap((row) => (row.apex || row.fins?.some((fin) => finKeeps(fin, now)) ? [row.thread] : [])))
+  // of them is at work, moved within the window or awaits a decision from the person.
+  const apexes = new Set(rows.flatMap((row) => (keepsParent(row, now) ? [row.thread] : [])))
   const tiered = rows.filter((row) => apexes.has(row.thread) || syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now) !== undefined)
   const recent = tiered.sort((left, right) => syncOrder(left, right, threads)).slice(0, LISTED_PER_OWNER)
   if (quiet) {
@@ -425,20 +435,6 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     quiet(rows.filter(row => !listed.has(row.session) && !row.move && row.state !== "moving" && !!row.nativeId && !!row.project))
   }
   return recent
-}
-
-/**
- * Whether a Fin keeps its Apex's Thread listed past the window: it's at work, it waits on an answer (a question, or the
- * decision its finished work leaves the person, which every Inbox reads off this row), or it started within the window.
- */
-function finKeeps(fin: NonNullable<ReportedSession["fins"]>[number], now: number): boolean {
-  return (fin.state.kind === "ended" && fin.state.decision?.on === "person") || finTier(fin, now) !== undefined
-}
-
-/** A pending decision keeps a finished Fin visible, but only its work or start time qualifies its copies. */
-export function finTier(fin: NonNullable<ReportedSession["fins"]>[number], now: number) {
-  const busy = fin.state.kind === "queued" || fin.state.kind === "starting" || fin.state.kind === "working" || fin.state.kind === "blocked"
-  return syncTier(Date.parse(fin.startedAt), busy, now)
 }
 
 /**
@@ -651,6 +647,10 @@ export class ReportWindow {
     return true
   }
 
+  hasPath(path: string): boolean {
+    return this.#paths.has(path)
+  }
+
   native(harness: string, nativeId: string): ThreadRef | undefined {
     const index = this.#natives.get(`${harness}\n${nativeId}`)
     return index === undefined ? undefined : this.rows[index]
@@ -667,7 +667,7 @@ export class ReportWindow {
   }
 
   /** Use the same journals and native rows as a full report, even for a Thread that aged off the list. */
-  affected(conversations: ReadonlySet<string>, paths: ReadonlySet<string>, store: Pick<ThreadStore, "journalPlacement" | "threadConversations">) {
+  affected(conversations: ReadonlySet<string>, paths: ReadonlySet<string>, store: Pick<ThreadStore, "journalPlacement" | "threadConversations"> & Partial<Pick<ThreadStore, "edges">>) {
     const threads = new Set<string>()
     for (const id of conversations) {
       const placed = store.journalPlacement(id)
@@ -678,6 +678,12 @@ export class ReportWindow {
       const thread = index === undefined ? undefined : this.rows[index]?.threadId
       if (!thread) return undefined
       threads.add(thread)
+    }
+    // A local Fin has no independent row. Even a parent currently off the list needs to see its return to work.
+    const edges = store.edges?.()
+    for (const thread of threads) {
+      const edge = edges?.of(thread)
+      if (listedUnderApex(edge)) threads.add(edge.parent)
     }
     const only = new Set(conversations)
     for (const sessions of store.threadConversations(threads).values())

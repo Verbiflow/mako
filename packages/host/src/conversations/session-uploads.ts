@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import type { SyncRecorder } from "../contracts/sync-readings.js"
 import { join } from "node:path"
-import type { ListedFin, ReportedSession } from "@mako/protocol/thread-listing"
+import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { BACKFILL_PROGRESS, BackfillProgressSchema } from "@mako/sessions/record-backfill"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { SYNC_TIERS, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope, type SyncTier } from "@mako/sessions/scoped-uploads"
@@ -10,7 +10,8 @@ import { LogFold } from "../base/log-fold.js"
 import type { MethodTable } from "../base/methods.js"
 import type { PowerReading } from "../base/power.js"
 import type { SyncStatus } from "../contracts/sync-status.js"
-import { busyRow, finTier, syncOrder, threadActivity } from "./session-report.js"
+import { finActivity, hasOwnerRoster, type FinActivity } from "./fin-window.js"
+import { busyRow, syncOrder, threadActivity } from "./session-report.js"
 import { syncTier } from "./sync-window.js"
 
 /** Catching up waits below this battery percentage, and in Low Power Mode; a Session at work goes up as it's written regardless. */
@@ -80,12 +81,17 @@ export function uploadScope(
   const seen = new Set<string>()
   const sessions: SyncScope["sessions"] = []
   // The roster may be on a different Session than the parent's first eligible copy.
-  const rosters = new Map<string, readonly ListedFin[]>()
-  for (const row of rows) if (row.fins) rosters.set(row.thread, row.fins)
+  const complete = new Set<string>()
+  const rosters = new Map<string, readonly FinActivity[]>()
+  for (const row of rows) {
+    if (hasOwnerRoster(row)) complete.add(row.thread)
+    const fins = finActivity(row)
+    if (fins) rosters.set(row.thread, fins)
+  }
   const children = (thread: string, parentTier?: SyncTier) => {
     const agentsHere = agents.get(thread)
     if (!agentsHere) return
-    const fins = new Map<string, ListedFin>((rosters.get(thread) ?? []).map(fin => [fin.thread, fin]))
+    const fins = new Map<string, FinActivity>((rosters.get(thread) ?? []).map(fin => [fin.thread, fin]))
     rosters.delete(thread)
     for (const { harness, nativeId } of agentsHere) {
       if (!nativeId) continue
@@ -95,7 +101,8 @@ export function uploadScope(
       const path = finOf ? ref?.path : pathOf(harness, nativeId)
       if (!path) continue
       const fin = ref && fins.get(ref.threadId)
-      const own = fin ? finTier(fin, now) : undefined
+      if (!fin && complete.has(thread)) continue
+      const own = fin ? syncTier(fin.at, fin.busy, now) : undefined
       const tier = own === "now" ? own : parentTier ?? own
       if (!tier) continue
       seen.add(key)

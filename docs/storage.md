@@ -134,10 +134,14 @@ history import, restore or revision change alone leaves the time alone. For
 older journals the owner looks back from the log tail for a host work event.
 Output without a recorded time cannot be dated retrospectively.
 
-The cloud plan also keeps reading copies for the sync window. A listed local Fin
-that is at work or started within the window qualifies even if its parent
-is older or lacks a readable path. Only that Fin's eligible Sessions go with
-it. The device still checks catalog paths, archives and account ownership.
+The cloud plan also keeps reading copies for the sync window. A local Fin
+working now or active this week qualifies even if its parent is older or
+lacks a readable path. The owner checks the whole roster before selecting
+up to 100 entries to show. It uses the Fin's own start, journal activity,
+observed work and recorded result, leaving the parent's own time unchanged.
+A pending decision for the person keeps the parent listed. That decision alone
+does not qualify a copy. A Fin whose parent runs elsewhere has its own row.
+The device still checks catalog paths, archives and account ownership.
 Older originals catch up separately while plugged in and out of Low Power Mode.
 A Thread about to go cold is pushed first, whatever its age.
 

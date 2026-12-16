@@ -2264,3 +2264,53 @@ test("the last work in a legacy journal survives a later checkpoint or import", 
     db.close()
   }
 })
+
+test("a recent result beyond the compact Fin roster keeps only its own copies eligible", () => {
+  const old = NOW - SYNC_WINDOW_MS - 10_000
+  const state: ChildState = { kind: "ended", outcome: "done" }
+  const agents = Array.from({ length: 128 }, (_, index): NativeAgent => ({
+    nativeId: `mako-child:${index}`, title: `fin-${index}`, work: "agent", background: true, state: entryState(state),
+    bindingId: CHILDREN_BINDING, provider: "claude", observedAt: old, startedAt: old + index, settledAt: index === 127 ? NOW : old + index,
+    child: { thread: ThreadIdSchema.parse(uuid(201 + index)), name: `fin-${index}`, origin: "started", state },
+  }))
+  const sources = { ...host([summary("c-1", old)]), roster: () => agents, fins: () => listedFins(agents) }
+  const rows = ownedSessions(sources)
+  assert.equal(rows.length, 1)
+  const parent = ReportedSessionSchema.parse(rows[0])
+  assert.equal(parent.fins?.length, LISTED_FINS)
+  assert.equal(parent.activityAt, new Date(old).toISOString())
+  assert.equal(parent.fins?.find(fin => fin.thread === uuid(328))?.startedAt, new Date(old + 127).toISOString())
+  const refs = agents.map((_, index) => nativeRow(index + 1, old))
+  const window = new ReportWindow(refs)
+  const scope = (now: number) => uploadScope(rows, { onBattery: false, lowPower: false, percent: undefined }, () => undefined, now,
+    new Map([[parent.thread, refs]]), window.fins(new Set(), () => parent.thread))
+  assert.deepEqual(scope(NOW + SYNC_WINDOW_MS).sessions.map(item => item.nativeId), ["native-128"])
+  assert.equal(scope(NOW + SYNC_WINDOW_MS + 1).sessions.length, 0)
+  assert.deepEqual(ownedSessions({ ...sources, now: () => NOW + SYNC_WINDOW_MS + 1 }), [])
+})
+
+test("a hidden or differently attributed Fin cannot supply its parent's eligibility or a path", () => {
+  const old = NOW - SYNC_WINDOW_MS - 100
+  const state: ChildState = { kind: "idle" }
+  const agents = Array.from({ length: 130 }, (_, index): NativeAgent => ({
+    nativeId: `mako-child:${index}`, work: "agent", background: true, state: entryState(state),
+    bindingId: CHILDREN_BINDING, provider: "claude", observedAt: old, startedAt: old,
+    child: { thread: ThreadIdSchema.parse(uuid(201 + index)), name: `fin-${index}`, origin: "started", state, conversation: `fin-${index}` },
+  }))
+  const sources = {
+    ...host([summary("c-1", old)]), roster: () => agents,
+    lastMoved: (id: string) => id.startsWith("fin-") ? NOW : old,
+  }
+  const rows = ownedSessions(sources)
+  const refs = agents.map((_, index) => nativeRow(index + 1, old))
+  const window = new ReportWindow(refs)
+  const scope = uploadScope(rows, { onBattery: false, percent: 100, lowPower: false }, () => undefined, NOW,
+    new Map([[uuid(100), refs]]), window.fins(new Set(), child => child === uuid(202) ? uuid(101) : uuid(100)))
+  assert.equal(rows[0]?.fins?.length, LISTED_FINS)
+  assert.equal(scope.sessions.length, 129, "eligibility includes the complete roster, except the child that moved")
+  const allowed = { conversations: new Set(["c-1"]), sessions: new Set([uuid(1)]), threads: new Set([uuid(100), uuid(330)]), review: true, natives: new Map<string, string>() }
+  assert.deepEqual(ownedSessions({ ...sources, publication: allowed })[0]?.fins?.map(fin => fin.thread), [uuid(330)])
+  assert.deepEqual(ownedSessions({ ...sources, publication: allowed, hidden: () => new Set(["live:fin-129"]) }), [])
+  const asked = ownedSessions({ ...host([summary("c-1", old), summary("c-2", old)]), asked: id => id === "c-1" ? { for: "question", line: "Ready?" } : undefined })
+  assert.deepEqual(asked.map(row => [row.conversation, row.state]), [["c-1", "waiting"]])
+})
