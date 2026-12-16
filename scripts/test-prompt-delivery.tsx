@@ -20,6 +20,7 @@ import { ProducedNotice } from "../src/components/composer/composer-notices"
 import { useLimitContinueNotice, useAccountLimitNotice } from "../src/components/composer/account-notice"
 import { useFailureNotice } from "../src/components/viewer/failure-notice"
 import { FailureRow } from "../src/components/transcript/failure-row"
+import { useCopyLine } from "../src/components/composer/copy-notice"
 import { PromptQueue } from "../src/components/composer/prompt-queue"
 import { draftsStore } from "../src/state/drafts"
 import { editStanding, queuedBody, queuedEditKey } from "../src/state/queued-edit"
@@ -64,6 +65,26 @@ function current() {
 }
 acpStore.set({ activeKey: id })
 applyLiveSnapshot(snapshot)
+{
+  const previous = acpStore.get().conversations
+  const live = current()
+  const now = Date.now()
+  function Notice() {
+    const copy = useCopyLine()
+    return <span>{copy?.line.description} {copy?.line.fix}</span>
+  }
+  const notice = (partial: boolean, draftOnly = false) => {
+    const copy = partial ? { at: now - 180 * 60_000, partial: true as const } : { at: now }
+    acpStore.set({ conversations: { ...previous, [id]: { ...live, elsewhere: "Studio", sessionId: draftOnly ? undefined : "session",
+      copy, quietSince: now - 5 * 60_000, movedAt: now, quietWhy: "quit" } } })
+    return renderToStaticMarkup(<Notice />)
+  }
+  assert.match(notice(true), /Earlier messages are on Studio.*seen 5m ago.*copy from 3h ago.*Open Mako on Studio/)
+  assert.match(notice(true, true), /Earlier messages are on Studio.*Keep a draft/)
+  assert.match(notice(false), /History is unavailable here.*queue text.*seen 5m ago/)
+  assert.doesNotMatch(notice(false, true), /queue text|copy from/)
+  acpStore.set({ conversations: previous })
+}
 stagePrompt(id, request)
 const optimistic = current().projection?.messages[0]
 assert.equal(

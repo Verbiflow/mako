@@ -59,7 +59,8 @@ rule even when the operation carries a stable ID.
 A new text prompt can wait in the account once the other device is known to be offline and the call is known
 to be unapplied. A Session listed independently for that device can hold up to 20 messages of 100,000 characters
 each. The queue needs no compute plan. A reading copy supplies history when available. A Fin known only through
-its parent’s roster can keep a draft here until it reconnects. Attachments, steering and continuations need the
+its parent’s roster can keep a draft here until it reconnects. When only recent messages are available, the
+composer names the device that has the earlier history. Attachments, steering and continuations need the
 owner. A saved remote send stays put if the sender, Session or destination changes.
 
 The account confirms a queue entry by returning the same request ID, sender, Session, conversation and words.
