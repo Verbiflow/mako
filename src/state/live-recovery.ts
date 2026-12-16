@@ -1,5 +1,7 @@
 import { cloudHold, cloudRecovery, releaseCloud } from "./cloud-recovery"
 import { isHostReadTimeout } from "@/lib/quiet-retry"
+import { listedFins, rosterChildren } from "@mako/host/contracts/children"
+import { sameFins } from "@mako/protocol/thread-listing"
 import { reconcileRoster } from "@/lib/native-roster"
 import { acknowledgeComposerSettings } from "@/state/composer-settings"
 import { playFeedback } from "@/state/feedback"
@@ -344,7 +346,9 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     threadId: snapshot.threadId ?? existing?.threadId,
     sessionId: snapshot.sessionId ?? existing?.sessionId,
     parent: snapshot.parent ?? existing?.parent,
-    // An Apex listed from another device keeps its row's Fins once opened, until its own roster says them.
+    // A copy has no roster. Its account row still gives the Session's place, Fins and possibly a fuller count.
+    order: snapshot.order ?? existing?.order,
+    children: snapshot.children ?? existing?.children,
     fins: snapshot.fins ?? existing?.fins,
     createdAt: snapshot.createdAt,
     updatedAt: Date.now(),
@@ -676,6 +680,15 @@ export function unloadLive(id: string): boolean {
   return true
 }
 
+// A whole roster, including the last Fin leaving, supersedes the account row. An explicit empty list
+// keeps an older Session's copy from taking over until the owner lists this Session again.
+function batchRoster(batch: LiveBatch, current: LiveAcpConversation) {
+  if (!batch.nativeAgents) return {}
+  const nativeAgents = reconcileRoster(current.nativeAgents, batch.nativeAgents)
+  if (current.elsewhere === undefined || rosterChildren(nativeAgents).length) return { nativeAgents }
+  return { nativeAgents, children: undefined, fins: current.fins?.length === 0 ? current.fins : [] }
+}
+
 function batchNativeActivity(batch: LiveBatch, current: { nativeActivity?: LiveSnapshot["nativeActivity"] }): LiveSnapshot["nativeActivity"] {
   return batch.nativeActivity === undefined ? current.nativeActivity : (batch.nativeActivity ?? undefined)
 }
@@ -819,7 +832,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
             binding.path ? [binding.path] : []
           )
         : current.nativePaths,
-      nativeAgents: batch.nativeAgents ? reconcileRoster(current.nativeAgents, batch.nativeAgents) : current.nativeAgents,
+      ...batchRoster(batch, current),
       goal: batchGoal(batch, current),
       side: batchSide(batch, current),
       turnWait: batchTurnWait(batch, current),
@@ -922,7 +935,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   replaceAcpConversation(batch.id, {
     ...current,
     control: batch.control ?? current.control,
-    nativeAgents: batch.nativeAgents ? reconcileRoster(current.nativeAgents, batch.nativeAgents) : current.nativeAgents,
+    ...batchRoster(batch, current),
     goal: batchGoal(batch, current),
     side: batchSide(batch, current),
     turnWait: batchTurnWait(batch, current),
@@ -1080,13 +1093,30 @@ function admitLiveSummaries(summaries: LiveSummary[], reconnect: boolean): void 
   }))
 }
 
+/** Relisting a followed Session must not trade a current roster for its capped account row. A new owner,
+ * a quiet device or withdrawn membership retires the old roster and everything it allowed the person to do. */
+function relistedRoster(previous: LiveAcpConversation, summary: LiveSummary) {
+  if (summary.elsewhere === undefined) return previous.nativeAgents
+  if (summary.elsewhere !== previous.elsewhere || summary.sessionId !== previous.sessionId || summary.threadId !== previous.threadId ||
+      summary.accountListed !== previous.accountListed || summary.quietSince !== undefined || !sameEpoch(previous, summary)) return undefined
+  const live = rosterChildren(previous.nativeAgents)
+  if (!live.length || (summary.fins && (sameFins(previous.fins, summary.fins) || sameFins(listedFins(live), summary.fins)))) return previous.nativeAgents
+  return undefined
+}
+
 /** One summary of the host's, listed (`admitLiveSummaries`). */
 function admitSummary(summary: LiveSummary, reconnect: boolean): void {
   const previous = acpStore.get().conversations[summary.session.id]
-  if (previous?.hydrated && !reconnect) {
+  if (previous?.hydrated && !reconnect && (summary.elsewhere === undefined || (previous.elsewhere === summary.elsewhere && sameEpoch(previous, summary)))) {
     // Opening it doesn't move the project or its Fins onto the live stream. Keep taking those from the owner's list.
-    if (previous.kind === "live" && summary.elsewhere !== undefined && (previous.accountListed !== summary.accountListed || previous.fins !== summary.fins || !sameListedFolder(previous.rail, summary.rail)))
-      replaceAcpConversation(summary.session.id, { ...previous, accountListed: summary.accountListed, rail: summary.rail, fins: summary.fins, children: summary.children ?? previous.children })
+    if (previous.kind === "live" && summary.elsewhere !== undefined &&
+        (previous.accountListed !== summary.accountListed || previous.fins !== summary.fins || previous.children !== summary.children ||
+          previous.order !== summary.order || previous.quietSince !== summary.quietSince || !sameListedFolder(previous.rail, summary.rail))) {
+      replaceAcpConversation(summary.session.id, {
+        ...previous, accountListed: summary.accountListed, rail: summary.rail, quietSince: summary.quietSince,
+        order: summary.order ?? previous.order, nativeAgents: relistedRoster(previous, summary), fins: summary.fins, children: summary.children,
+      })
+    }
     return
   }
   if (reconnect && previous?.kind === "live") {
@@ -1117,6 +1147,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
       parent: summary.parent ?? previous.parent,
       children: summary.children,
       fins: summary.fins,
+      nativeAgents: relistedRoster(previous, summary),
       // A summary carries no permission. Another device's asks come with its listing; this host's stays as this window
       // held it, and is read again below, since only a batch or a snapshot says whether it's still asked.
       permission: summary.elsewhere === undefined ? previous.permission : null,

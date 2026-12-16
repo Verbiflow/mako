@@ -474,12 +474,11 @@ export function acpForThread(
 }
 
 const NO_CHILDREN: readonly NativeAgent[] = []
-// The three indexes below are of what the conversations say of their Threads' Fins (`sayings`): each is kept by the
+// The indexes below are of what the conversations say of their Threads' Fins (`sayings`): each is kept by the
 // conversations object it was built from, and follows a change that says nothing new (`replaceAcpConversation`).
 const finByThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, FinSource> }>()
-interface ThreadRoster { children: readonly NativeAgent[]; key: string }
-const byThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, ThreadRoster>; owners: Map<string, string> }>()
-const listedByThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, Rollup> }>()
+interface ThreadRoster { children: readonly NativeAgent[]; key: string; counts?: Rollup }
+const byThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, ThreadRoster>; owners: Map<string, string>; counts: Map<string, Rollup> }>()
 
 const NOTHING_SAID: readonly unknown[] = []
 
@@ -501,7 +500,7 @@ function saysTheSame(before: AcpConversation | undefined, after: AcpConversation
 
 derived.push(
   { carry: () => {}, drop: (conversations) => { threadIndexes.delete(conversations); listedNames.delete(conversations) } },
-  { carry: () => {}, drop: (conversations) => { finByThread.delete(conversations); byThread.delete(conversations); listedByThread.delete(conversations) } }
+  { carry: () => {}, drop: (conversations) => { finByThread.delete(conversations); byThread.delete(conversations) } }
 )
 
 /**
@@ -590,14 +589,9 @@ export function finSources(state: AcpState): Map<string, FinSource> {
   return held.index
 }
 
-/** Each Thread's Fins counted, as its host listed them (`LiveSummary.children`), by its newest Session (`newestSaid`). */
+/** Only counts that add information to the winning Session's rows. A full roster always counts itself. */
 export function listedCounts(state: AcpState): Map<string, Rollup> {
-  let held = listedByThread.get(state.conversations)
-  if (!held || held.order !== state.threadSessions) {
-    held = { order: state.threadSessions, index: newestSaid(state, (conversation) => (conversation.children ? [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: conversation.children, fullness: 0 }] : [])) }
-    listedByThread.set(state.conversations, held)
-  }
-  return held.index
+  return rosters(state).counts
 }
 
 /**
@@ -627,18 +621,21 @@ function rosters(state: AcpState) {
   if (!held || held.order !== state.threadSessions) {
     const index = newestSaid<ThreadRoster>(state, (conversation) => {
       const live = rosterChildren(conversation.nativeAgents)
-      if (!live.length && !conversation.fins) return []
+      if (!live.length && !conversation.fins && !conversation.children) return []
       const children = live.length ? live : finsAsChildren(conversation.fins)
-      return [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: { children, key: conversation.key }, fullness: live.length ? 1 : 0 }]
+      const value = { children, key: conversation.key, counts: live.length ? undefined : conversation.children }
+      return [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value, fullness: live.length ? 2 : children.length ? 1 : 0 }]
     })
     const sources = finSources(state)
     const owners = new Map<string, string>()
-    for (const roster of index.values()) {
+    const counts = new Map<string, Rollup>()
+    for (const [thread, roster] of index) {
+      if (roster.counts && roster.counts.total > roster.children.length) counts.set(thread, roster.counts)
       roster.children = fromSources(roster.children, sources)
       if (state.conversations[roster.key]?.elsewhere === undefined) continue
       for (const agent of roster.children) if (agent.child) owners.set(agent.child.thread, roster.key)
     }
-    held = { order: state.threadSessions, index, owners }
+    held = { order: state.threadSessions, index, owners, counts }
     byThread.set(state.conversations, held)
   }
   return held
@@ -830,7 +827,6 @@ export function replaceAcpConversation(
 function carrySayings(before: Conversations, after: Conversations): void {
   carried(finByThread, before, after)
   carried(byThread, before, after)
-  carried(listedByThread, before, after)
 }
 
 export function updateAcpConversation(
