@@ -95,12 +95,19 @@ Work from before ownership was recorded, work started signed out, conflicting id
 
 On a connected desktop, Settings › Devices & sync › Local Sessions opens a local review. Nothing starts selected.
 An inactive local launch needs one journal, one undisputed native record and no owner. A separate Thread
-started with `+` can qualify. A parent and its Fins are separate choices. Add the parent first, then reopen
+started with `+` can qualify once its original Thread belongs to this account. Review checks the allocation
+receipt and the first binding. A native path recorded after launch is expected. A resume or transfer stays
+local. Adding the original does not add a tab created earlier. Reopen review to select it separately.
+A parent and its Fins are separate choices. Add the parent first, then reopen
 Review for its eligible local Fins. The exact parent Session must already belong to this account. A change to
 the relationship invalidates the selection. Private Fins stay off the account roster, including their questions.
 Grouped Sessions, forks, linked or remote Fins, moved, archived, imported, incomplete and conflicting work stay
-local. Review checks the existing catalog beyond the rail limit and the Thread store only when opened and
-confirmed. Closing it before confirmation changes nothing.
+local. Review checks the existing catalog beyond the rail limit, the Thread store and the journal metadata.
+It asks the harness reader for the current record when review opens and again for the selected records
+on confirmation. A database entry needs its own identity and revision. Review also checks the physical files
+the reader follows, including write logs. A missing or ambiguous record stays local. If an observed file
+changes, even for another Session in a shared database, reopen review before confirming. Closing review
+before confirmation changes nothing.
 
 The person confirms the selected Sessions for the named account, including future updates. This permanently
 attributes them on this computer. The normal account and sync checks still govern metadata, reading copies,

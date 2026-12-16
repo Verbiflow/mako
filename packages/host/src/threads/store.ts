@@ -209,6 +209,10 @@ interface OperationContent {
   marks?: string
 }
 
+function operationDigest(kind: string, content: OperationContent, actor: Actor): string {
+  return createHash("sha256").update(JSON.stringify({ kind, content, actor })).digest("hex")
+}
+
 /** A store whose `reads` is newer than this build: it's left as it is, and the error names the Mako that reads it. */
 export class ThreadStoreVersionError extends NewerStoreError {
   constructor(format: StoreFormat, build = THREAD_STORE_SCHEMA) {
@@ -325,6 +329,7 @@ const ReviewCandidateSchema = z.lazy(() => z.object({
   origin: z.enum(["started", "new"]), harness: z.string(), native: z.string(), revision: z.number(), title: z.string().nullable(), path: z.string().nullable(),
 }))
 type ReviewCandidate = z.infer<typeof ReviewCandidateSchema> & {
+  source?: ThreadId
   parent?: { thread: ThreadId; session: SessionId }
   relations: string[]
 }
@@ -1417,7 +1422,22 @@ export class ThreadStore {
       const edge = edges.of(row.thread)
       if (edge && (!allowed.sessions.has(edge.parentSession) || this.sessionPlacement(edge.parentSession)?.thread !== edge.parent ||
         this.executionState(edge.parentSession).state !== "here")) continue
-      candidates.push({ ...row, relations: relations.get(row.thread) ?? [],
+      let source: ThreadId | undefined
+      if (row.origin === "new") {
+        // A tab is a separate decision. Require the exact source of its allocation, never the shared place.
+        const place = this.sql(`SELECT p.from_thread, o.digest FROM thread_places p
+          JOIN operations o ON o.kind='create-session' AND json_extract(o.result,'$.session')=?
+            AND json_extract(o.result,'$.thread')=p.thread_id
+          WHERE p.thread_id=? AND p.why='new' AND p.from_thread IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM thread_splits WHERE thread_id=p.thread_id)
+            AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id IN (p.thread_id,p.from_thread))
+          GROUP BY p.thread_id HAVING count(*)=1`).get(row.session, row.thread)
+        if (!place) continue
+        source = ThreadIdSchema.parse(place.from_thread)
+        if (!allowed.threads.has(source) || blocked.has(source) ||
+          place.digest !== operationDigest("create-session", { thread: source }, this.person())) continue
+      }
+      candidates.push({ ...row, source, relations: relations.get(row.thread) ?? [],
         ...edge && { parent: { thread: edge.parent, session: edge.parentSession } } })
     }
     return candidates
@@ -5063,7 +5083,7 @@ export class ThreadStore {
   private receipt<T>(id: string, kind: string, content: OperationContent, actor: Actor, work: () => T, schema: z.ZodType<T>): T {
     z.string().uuid().parse(id)
     ActorSchema.parse(actor)
-    const digest = createHash("sha256").update(JSON.stringify({ kind, content, actor })).digest("hex")
+    const digest = operationDigest(kind, content, actor)
     const found = this.sql("SELECT kind, digest, result FROM operations WHERE id = ?").get(id)
     if (found) {
       const row = OperationRowSchema.parse(found)

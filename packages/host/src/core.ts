@@ -75,7 +75,7 @@ import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js
 import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { makoRecords, streamsRoot } from "@mako/sessions/record-streams"
-import { makoViews, type ThreadRef } from "@mako/sessions"
+import { keptOutputsIn, makoViews, type ThreadRef } from "@mako/sessions"
 import { threadToken } from "@mako/sessions/thread-references"
 import { unreadCounts } from "@mako/sessions/unread-index"
 import { watchNetwork } from "./base/network-watch.js"
@@ -1295,6 +1295,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
   }
   declareSessionReview(methods, {
+    place: { home: homedir(), userRoot: environment.userRoot, kept: keptOutputsIn(environment.userRoot) },
+    journalRoot: join(environment.dataRoot, "conversations"),
     account: () => late.cloud?.sessionAccount?.(),
     owner: publicationOwner,
     enrollment,
