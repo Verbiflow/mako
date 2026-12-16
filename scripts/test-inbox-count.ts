@@ -54,6 +54,13 @@ const apex: ApexEntry = { thread: "0b9c7f1e-4a3d-4c55-9a51-7d2f3e8c1a20", name: 
     const ids = Array.from({ length: after ? 20 : 60 }, (_, i) => String(i + (after ? 41 : 1))).sort()
     assert.equal(inboxCount(desk, []), ids.length)
     assert.equal(webInboxCount([], phone, [], []), ids.length)
+    const latest = { ...parent, key: "latest", order: 2, elsewhere: "Studio", hydrated: true }
+    const both = { ...acp, conversations: { review: parent, latest } }
+    assert.equal(inboxModel(both).asks.find(row => row.kind === "fin")?.apex.conversation, "latest")
+    assert.equal(webFinAsks(both)[0]?.apex.conversation, "latest")
+    const offline = { ...acp, conversations: { review: parent, latest: { ...latest, copy: { at: 1 } } } }
+    assert.equal(inboxModel(offline).asks.some(row => row.kind === "fin"), false)
+    assert.equal(webFinAsks(offline).length, 0)
     assert.deepEqual(desk.asks.flatMap(row => row.kind === "fin" ? [row.ask.ask.id] : []).sort(), ids)
     assert.deepEqual(phone.map(row => row.ask.ask.id).sort(), ids)
     assert.deepEqual(composer.map(row => row.ask.id).sort(), ids)
