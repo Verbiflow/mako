@@ -117,9 +117,11 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
   // An older owner's raw folder could be a worktree. Only use its answer for the same set of legacy rows.
   const legacy = !adding && online && routedDevice ? list.rows.filter((row) =>
     row.runsOn.kind === "device" && row.runsOn.deviceId === routedDevice && !row.project && row.folder && !row.move && row.state !== "moving") : []
-  const lookup = legacy.length ? JSON.stringify([routedDevice, ...legacy.map((row) => [row.session, row.generation, row.folder])]) : undefined
-  const [answer, setAnswer] = useState<{ lookup: string; trees?: ThreadWorktrees }>()
+  const lookupKey = legacy.length ? JSON.stringify([routedDevice, ...legacy.map((row) => [row.session, row.generation, row.folder])]) : undefined
   const [retry, setRetry] = useState(0)
+  // A reconnect or retry asks again, even when exactly the same paths reappear.
+  const lookup = useMemo(() => lookupKey ? { key: lookupKey, retry } : undefined, [lookupKey, retry])
+  const [answer, setAnswer] = useState<{ lookup: NonNullable<typeof lookup>; trees?: ThreadWorktrees }>()
   const known = useMemo(() => routedDevice && answer?.trees && answer.lookup === lookup ? new Map([[routedDevice, answer.trees]]) : undefined, [routedDevice, answer, lookup])
   const [index] = useState(() => new DeviceProjects())
   const locations = useMemo(() => index.read(list.rows, known), [index, list.rows, known])
@@ -170,7 +172,6 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
   }, [client])
 
   useEffect(() => {
-    setAnswer(undefined)
     if (!lookup || !routedDevice) return
     let current = true
     void macWorktrees(client.gateway, client.deviceId, routedDevice).then(
@@ -178,7 +179,7 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
       () => current && setAnswer({ lookup })
     )
     return () => { current = false }
-  }, [client, lookup, routedDevice, retry])
+  }, [client, lookup, routedDevice])
 
   // Live project updates don't restart the harness reads.
   const asked = useRef({ place, all, adding })

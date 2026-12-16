@@ -99,6 +99,9 @@ import type { CopyAnswer } from "@mako/host/contracts/copy-history"
 
 /** A call to the Mac as the gateway carries it: its arguments, each a runtime value. */
 const MacCallArgsSchema = z.object({ args: z.array(z.object({ value: z.unknown() })) })
+const WebSessionStartSchema = z.object({ session: z.string().uuid(), webSource: z.object({
+  account: z.string(), device: z.string(), thread: z.string(), session: z.string(), conversation: z.string(), generation: z.number(), folder: z.string(), branch: z.string()
+}) })
 /** What an install on another device asks for. */
 const InstallAskSchema = z.object({ action: z.string(), harness: z.string() })
 /** A move's ID. */
@@ -425,9 +428,7 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
     else if (operation.op === "host.live-snapshot" || operation.op === "host.live-prompt") calls.push(args[0]?.value)
     else {
       assert.equal(operation.op, "host.live-start")
-      const { session, webSource } = z.object({ session: z.string().uuid(), webSource: z.object({
-        account: z.string(), device: z.string(), thread: z.string(), session: z.string(), conversation: z.string(), generation: z.number(), folder: z.string(), branch: z.string()
-      }) }).parse(args[2]?.value)
+      const { session, webSource } = WebSessionStartSchema.parse(args[2]?.value)
       const row = rows.find((each) => each.session === webSource.session)!
       assert.notEqual(session, row.session)
       assert.deepEqual(webSource, { account: account.id, device: STUDIO, session: row.session, thread: row.thread, conversation: row.conversation, generation: 1, folder: row.folder, branch: row.worktree?.branch })
