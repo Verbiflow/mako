@@ -68,7 +68,9 @@ The compact list names at most 100 Fins. A child beyond the cap needs explicit o
 the current listing. After that listing changes, another owner answer must establish the omitted
 child again. An incomplete snapshot cannot establish or withdraw membership. A parent’s revision
 can stand still while children change. For equal revisions in one epoch, only a later issued read
-can replace the roster. Each Fin’s own work times and state determine its refresh.
+can replace the roster. Each Fin’s own work times and state determine its refresh. Working and
+waiting Fins stay eligible even when their last activity predates the week. A plain idle or settled
+Fin ages from its last work. Reading the parent never advances that clock.
 
 On the owner, a history token confirms the roster as well as the transcript. A roster change
 rotates the token even when the transcript revision stays the same. A second viewer with the old

@@ -539,3 +539,33 @@ test("a delayed selection cannot open after another Session takes over the same 
   assert.equal(acpStore.get().activeKey, null)
   assert.deepEqual(d.calls, ["mako:live-fin"])
 })
+
+test("verified work and waits survive a week without making old or settled Fins recent", async (t) => {
+  const d = await desk(t)
+  const old = Date.now() - SYNC_WINDOW_MS - 1000
+  const startedAt = new Date(old).toISOString()
+  const fins = d.row.fins!.map((fin, i) => ({ ...fin, startedAt, state: i ? fin.state : { kind: "working" as const } }))
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, fins }] })
+  const roster = d.locations.map(({ parent, agent }) => ({ parent, agent: { ...agent, startedAt: old, observedAt: old } }))
+  const child = d.agents[124]!
+  const waiting = finLocation(d.row, [{ ...child, child: { ...child.child, state: {
+    kind: "blocked", question: "Approve this change?", on: "person",
+  } } }], child.child.thread)!
+  assert.equal(waiting.agent.busy, true)
+  assert.ok(!JSON.stringify(waiting).includes("Approve this change?"))
+  const overflow = roster.find((item) => item.agent.child?.thread === child.child.thread)!
+  overflow.agent.busy = waiting.agent.busy
+  d.router.finRoster(d.key, roster, { revision: 1, read: 1 })
+  assert.deepEqual(d.updates.filter((row) => row.busy).map((row) => row.thread), [d.first.thread, child.child.thread])
+  const before = d.updates.length
+  const settled = { ...fins[0]!, state: { kind: "ended" as const, outcome: "done" as const } }
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, fins: [settled, ...fins.slice(1)] }] })
+  overflow.agent.busy = false
+  d.router.finRoster(d.key, roster, { revision: 1, read: 3 })
+  assert.deepEqual(d.updates.slice(before).map((row) => row.busy), [undefined, undefined])
+  overflow.agent.busy = true
+  d.router.finRoster(d.key, roster, { revision: 1, read: 2 })
+  d.router.finRoster({ ...d.key, device: randomUUID() }, roster, { revision: 2, read: 4 })
+  assert.equal(d.updates.length, before + 2)
+  assert.ok(d.updates.every((row) => row.activity === old))
+})

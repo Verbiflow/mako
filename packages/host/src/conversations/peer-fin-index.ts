@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { LISTED_FINS, type ListedSession } from "@mako/protocol/thread-listing"
 import { CHILDREN_BINDING, NATIVE_AGENT_LIMIT } from "../contracts/native-agents.js"
-import type { FinLocationSchema } from "./fin-location.js"
+import { busyFin, type FinLocationSchema } from "./fin-location.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 
 const MAX_ROUTES = 2048
@@ -15,13 +15,14 @@ type Location = z.infer<typeof FinLocationSchema>
 const saved = owner.extend({
   parent: identity, parentHarness: id, parentNativeId: id.optional(), seen: z.number(), started: z.int().nonnegative(), activity: z.int().nonnegative().optional(),
   // The account's first hundred cannot confirm another child's continued membership after a change.
+  rosterBusy: z.boolean().optional(),
   overflowAt: z.string().max(64).optional(),
 })
 type Route = z.infer<typeof saved>
 export const SavedFinRoutes = z.lazy(() => z.object({ version: z.literal(1), routes: z.array(saved).max(MAX_ROUTES) }))
 
 export interface FinWindow {
-  update(row: ReadingKey & { activity: number; revision: string; online: boolean }): void
+  update(row: ReadingKey & { activity: number; revision: string; online: boolean; busy?: true }): void
   remove(key: ReadingKey): void
 }
 
@@ -111,6 +112,7 @@ export class PeerFinIndex {
         account, parentHarness: scope.harness, parentNativeId: scope.nativeId, device: scope.device, generation: scope.generation, parent: { ...parent, conversation: row.conversation },
         thread: child.thread, session: child.session, conversation: child.conversation, harness: agent.provider,
         nativeId: child.nativeId, started, activity, seen,
+        ...(!fin && agent.busy && agent.settledAt === undefined && { rosterBusy: true }),
         ...(!fin && { overflowAt: row.listedAt }),
       }).data
       if (route && permits(route, account, row)) next.set(route.thread, route)
@@ -126,7 +128,8 @@ export class PeerFinIndex {
       if (previous && !sameReading(previous, route)) this.forget(previous.parent.conversation, previous.thread)
       else if (previous) {
         route.activity = Math.max(previous.activity ?? previous.started, route.activity ?? route.started)
-        if (previous.overflowAt === route.overflowAt && previous.started === route.started && previous.activity === route.activity) {
+        if (previous.overflowAt === route.overflowAt && previous.started === route.started && previous.activity === route.activity &&
+            previous.rosterBusy === route.rosterBusy) {
           // Renew the evidence sparingly, without renewing its work time or scheduling another read.
           if (seen - previous.seen >= 60_000) {
             previous.seen = seen
@@ -159,10 +162,11 @@ export class PeerFinIndex {
     if (!this.#window) return
     const fin = row.fins?.find((item) => item.thread === route.thread)
     const activity = route.activity ?? route.started
-    const revision = JSON.stringify([activity, fin?.state])
+    const busy = fin ? busyFin(fin.state) : !!route.rosterBusy
+    const revision = JSON.stringify([activity, fin?.state, busy])
     const last = this.#published.get(route)
     if (last?.online === online && last.revision === revision) return
     this.#published.set(route, { online, revision })
-    this.#window.update({ ...route, online, activity, revision })
+    this.#window.update({ ...route, online, activity, revision, ...(busy && { busy: true }) })
   }
 }
