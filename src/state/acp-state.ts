@@ -331,6 +331,11 @@ export function railDerived<Value>(derive: (state: AcpState, last: Value | undef
   }
 }
 
+/** A relist can clear the outage before the live transcript arrives. Until it does, keep the draft here. */
+export function refreshingCopy(live: LiveAcpConversation): boolean {
+  return !!live.copy && live.hydrated === false && live.quietSince === undefined
+}
+
 export function activeAcp(state: AcpState): AcpConversation | null {
   return state.activeKey ? (state.conversations[state.activeKey] ?? null) : null
 }

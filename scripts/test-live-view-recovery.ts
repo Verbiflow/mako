@@ -468,4 +468,48 @@ const window = (id: string) => {
     "the oldest batch gets the next turn and each retired batch finishes bookkeeping exactly once")
   console.log("PASS: each free slot serves the visible viewer while slow file and media checks overlap")
 }
+{
+  const { bindThreadWatched } = await import("../src/state/thread-watched")
+  const { THREAD_WATCHED_MS } = await import("@mako/host/contracts/children")
+  const owner = { ...conversation(11, 1), elsewhere: "Studio" }
+  const id = owner.session.id
+  listLive([owner])
+  applyLiveSnapshot({ ...owner, copy: { at: 1 } })
+  acpStore.set({ activeKey: id })
+  let focused = true
+  const events = new EventTarget()
+  Object.assign(globalThis.window, {
+    addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
+  })
+  const desk = Object.assign(new EventTarget(), { visibilityState: "visible", hasFocus: () => focused })
+  Object.defineProperty(globalThis, "document", { value: desk, configurable: true })
+  const watches: boolean[] = []
+  mock.method(getMako(), "threadWatched", async (_: string, watched: boolean) => { watches.push(watched) })
+  const reads: string[] = []
+  mock.method(getMako(), "liveRead", async (asked: string) => {
+    reads.push(asked)
+    const data = JSON.stringify(owner)
+    return { record: crypto.randomUUID(), offset: 0, total: data.length, data, next: null }
+  })
+  mock.timers.enable({ apis: ["setInterval"] })
+  const stop = bindThreadWatched()
+  try {
+    mock.timers.tick(THREAD_WATCHED_MS)
+    assert.deepEqual(reads, [], "renewing a lease never reads history")
+    focused = false
+    events.dispatchEvent(new Event("blur"))
+    focused = true
+    events.dispatchEvent(new Event("focus"))
+    desk.dispatchEvent(new Event("visibilitychange"))
+    await tick()
+    assert.deepEqual(watches, [true, true, false, true])
+    assert.deepEqual(reads, [id], "focus reacquires the released copy once")
+    assert.equal(acpStore.get().conversations[id]?.copy, undefined)
+  } finally {
+    stop()
+    mock.timers.reset()
+    Reflect.deleteProperty(globalThis, "document")
+  }
+  console.log("PASS: returning to a copy refreshes it once without polling on focus renewals")
+}
 process.exit(0)

@@ -129,6 +129,17 @@ the local copy while the foreground reader continues. Closing the last reader re
 history handles. A returning device refreshes the selected conversation, including a Fin whose
 parent has never been opened.
 
+A device can answer before the account clears its quiet notice. One passive Session check per
+unreachable owner can resume reads for that connection and that notice. A newer quiet event or
+a route change retires the answer. It gives no permission to send or repeat a message. Focus
+renewals alone cannot prove the owner is back. Desktops refuse focus and history lookups that
+come back to their sender when their listings disagree.
+
+Leaving the window releases its copy handles. Returning to a copy reads the selected Session
+once. While the owner is back but its transcript has yet to arrive, Refresh retries the read
+and the composer keeps a draft. A confirmed outage still offers the usual account queue where
+the Session supports it.
+
 Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-desktop-peer-reading.ts` after building the
 workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
 calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.

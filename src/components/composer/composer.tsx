@@ -109,7 +109,7 @@ import { draftHistory, draftStepKind, historyKey, type DraftSelection, type Draf
 import type { PromptAttachment } from "@/lib/types"
 import { promptAttachment } from "@/lib/attachment-staging"
 import { cn } from "@/lib/utils"
-import { stopLabel } from "@/state/acp-state"
+import { refreshingCopy, stopLabel } from "@/state/acp-state"
 import { cloudHold, useCloudHold } from "@/state/cloud-recovery"
 import { acp, acpStore, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import { RecipeApprovalCard } from "@/components/composer/recipe-approval-slot"
@@ -1438,9 +1438,10 @@ export function Composer() {
   const apexStop = useApexStop({ conversationKey: liveKey, onStopApex: () => void stopCurrentTurn() })
   // Another device's conversation read from its copy while that device is off: a message waits for it, words alone.
   const copyOn = useReadingCopy()
-  const draftOnlyHere = useAcp(state => {
+  const draftPlaceholder = useAcp(state => {
     const live = activeLiveAcp(state)
-    return live && draftOnlyCopy(live)
+    if (!live || !draftOnlyCopy(live)) return null
+    return refreshingCopy(live) ? "Draft a message while this Thread refreshes" : `Draft a message until ${live.elsewhere ?? "its computer"} reconnects`
   })
   const steeringKind = useThreads((state) => {
     const steering = descriptorFor(state, liveHarness)?.capabilities.steering
@@ -1614,7 +1615,7 @@ export function Composer() {
         : `Draft a reply — moves this conversation to ${harnessTitle(newHarness)} once it loads`
     : liveOwnsComposer && liveHarness
       ? copyOn
-        ? draftOnlyHere ? `Draft a message until ${copyOn} reconnects` : WAITING_PLACEHOLDER
+        ? draftPlaceholder ?? WAITING_PLACEHOLDER
         : liveStarting
         ? `Queue for ${harnessTitle(liveHarness)}`
         : liveRunning
@@ -1941,7 +1942,7 @@ export function Composer() {
                 action={primaryAction}
                 resumeLabel={resume?.resume.label}
                 onResume={() => void resume?.run()}
-                ready={hasContent && !held && hostConnected && !recovery && !(liveOwnsComposer && draftOnlyHere) && editStand?.kind !== "missing"}
+                ready={hasContent && !held && hostConnected && !recovery && !(liveOwnsComposer && draftPlaceholder) && editStand?.kind !== "missing"}
                 waiting={sendWaitingWords(held, confirmingRoute)}
                 stopping={recovery ? "This Thread needs recovery" : liveOwnsComposer ? stopping : undefined}
                 steerTitle={steerTitle}
