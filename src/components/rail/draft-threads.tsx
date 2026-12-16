@@ -1,7 +1,4 @@
 import { PencilLineIcon } from "lucide-react"
-import { draftView } from "@/lib/draft-view"
-import { threadLabelMap } from "@/lib/thread-references"
-import { useReferenceLabelKey } from "@/state/reference-names"
 import { workspaceName } from "@/lib/format"
 import { projectDraftKey, useDrafts, type SessionDraft } from "@/state/drafts"
 import { activeAcp } from "@/state/acp"
@@ -52,34 +49,22 @@ export function DraftThreads() {
         Drafts
       </p>
       {rows.slice(0, 4).map(({ draft, tab, project }) => (
-        <DraftRow
+        <button
           key={draft.key}
-          draft={draft}
-          project={project}
-          open={() => void (tab ? actions.switchTab(tab.id) : actions.newConversationIn(project))}
-        />
+          type="button"
+          onClick={() => void (tab ? actions.switchTab(tab.id) : actions.newConversationIn(project))}
+          data-tip={draft.text}
+          className="group flex h-7 w-full items-center gap-2 px-1.5 text-left transition-colors duration-100 hover:bg-fill-hover"
+        >
+          <PencilLineIcon className="size-3 shrink-0 text-faint" />
+          <span className="min-w-0 flex-1 truncate text-ui text-foreground/85">
+            {draft.text.split("\n", 1)[0]}
+          </span>
+          <span className="max-w-20 shrink-0 truncate text-label text-faint/70">
+            {workspaceName(project)}
+          </span>
+        </button>
       ))}
     </section>
-  )
-}
-
-function DraftRow({ draft, project, open }: { draft: SessionDraft; project: string; open: () => void }) {
-  const names = useReferenceLabelKey(draft.text)
-  const text = names ? draftView(draft.text, threadLabelMap(names)).text : draft.text
-  return (
-    <button
-      type="button"
-      onClick={open}
-      data-tip={text}
-      className="group flex h-7 w-full items-center gap-2 px-1.5 text-left transition-colors duration-100 hover:bg-fill-hover"
-    >
-      <PencilLineIcon className="size-3 shrink-0 text-faint" />
-      <span className="min-w-0 flex-1 truncate text-ui text-foreground/85">
-        {text.split("\n", 1)[0]}
-      </span>
-      <span className="max-w-20 shrink-0 truncate text-label text-faint/70">
-        {workspaceName(project)}
-      </span>
-    </button>
   )
 }

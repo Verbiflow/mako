@@ -8,7 +8,7 @@ import {
   UNIVERSAL_SKILL_PROVIDER,
   skillDelivery,
 } from "@mako/host/contracts/skill-reach"
-import { mentionMatcher } from "./fuzzy"
+import { fuzzy } from "./fuzzy"
 import type {
   McpRegistrySnapshot,
   McpServerRecord,
@@ -66,7 +66,7 @@ export interface CapabilityGroup {
 }
 
 export interface CapabilityCatalog {
-  search: (query: string) => CapabilityGroup[]
+  groups: CapabilityGroup[]
   /** Skills another provider owns that this one would be handed; a hint towards installing them. */
   foreign: number
 }
@@ -220,13 +220,12 @@ function rank(
   query: string,
   limit: number
 ): ScoredMatch[] {
-  if (!query.trim()) return items.slice(0, limit).map((item) => ({ item, indices: [], score: 0 }))
+  if (!query) return items.slice(0, limit).map((item) => ({ item, indices: [], score: 0 }))
   const top: ScoredMatch[] = []
-  const match = mentionMatcher(query)
   for (const item of items) {
-    const onName = match(item.name)
+    const onName = fuzzy(query, item.name)
     // A description hit keeps the row reachable but never outranks a name hit.
-    const onText = onName ? null : match(item.description)
+    const onText = onName ? null : fuzzy(query, item.description)
     if (!onName && !onText) continue
     const score = onName ? onName.score + 500 : (onText?.score ?? 0)
     const entry = { item, indices: onName?.indices ?? [], score }
@@ -246,26 +245,24 @@ export function capabilityCatalog(
   servers: McpRegistrySnapshot | null,
   harness: string,
   transports: readonly McpTransport[],
+  query: string
 ): CapabilityCatalog {
-  const found = skillItems(skills, harness)
-  const reachable = mcpItems(servers, harness, transports)
-  return { foreign: found.foreign, search: (query) => groupsFor(found.items, reachable, query) }
-}
-
-function groupsFor(skills: CapabilityItem[], reachable: CapabilityItem[], query: string): CapabilityGroup[] {
   const typed = query.trim()
   const serversOnly = MCP_QUERY.test(typed)
-  const term = serversOnly ? query.trimStart().replace(MCP_QUERY, "") : query
+  const term = serversOnly ? typed.replace(MCP_QUERY, "") : typed
   const limits = typed ? LIMITS.search : LIMITS.browse
+  const found = skillItems(skills, harness)
+  const reachable = mcpItems(servers, harness, transports)
   const ranked = [
-    { kind: "skill" as const, label: "Skills", matches: serversOnly ? [] : rank(skills, term, limits.skill), total: skills.length },
+    { kind: "skill" as const, label: "Skills", matches: serversOnly ? [] : rank(found.items, term, limits.skill), total: found.items.length },
     { kind: "mcp" as const, label: "MCP servers", matches: rank(reachable, term, limits.mcp), total: reachable.length },
   ].filter((group) => group.matches.length > 0)
   // While typing, the group holding the best hit leads; a name hit on a
   // server should not sit under skills that only matched in a description.
   if (term) ranked.sort((left, right) => (right.matches[0]?.score ?? 0) - (left.matches[0]?.score ?? 0))
-  return ranked.map((group) => ({
+  const groups: CapabilityGroup[] = ranked.map((group) => ({
     ...group,
     matches: group.matches.map(({ item, indices }) => ({ item, indices })),
   }))
+  return { groups, foreign: found.foreign }
 }

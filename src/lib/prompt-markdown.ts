@@ -1,5 +1,4 @@
 import type { PhrasingContent, Root } from "mdast"
-import type { Processor } from "unified"
 import { visit } from "unist-util-visit"
 import type { Attachment } from "./attachments"
 import { MARKER } from "./context/wire"
@@ -61,47 +60,15 @@ function promptSegments(text: string, sent: SentProse): PromptSegment[] {
   return segments
 }
 
-const AT = "@".charCodeAt(0)
-const QUOTE = '"'.charCodeAt(0)
-const BACKSLASH = "\\".charCodeAt(0)
-
 const OPEN_MARKER = /\[[A-Z][A-Za-z ]* \d+: [^\]\n]*$/
 
-export function remarkPromptReferences(this: Processor, {
+export function remarkPromptReferences({
   sent,
   references,
 }: {
   sent: SentProse
   references: Map<string, PromptReference>
 }) {
-  // Keep a quoted workspace name as a single literal. Otherwise Markdown
-  // consumes JSON escapes and can turn parts of the name into links or chips.
-  const data = this.data()
-  const extensions = (data.micromarkExtensions ??= [])
-  extensions.push({ text: { [AT]: {
-    tokenize(effects, ok, fail) {
-      let escaped = false
-      const inside: typeof ok = (code) => {
-        if (code === null || code < 0) return fail(code)
-        effects.consume(code)
-        if (!escaped && code === QUOTE) {
-          effects.exit("data")
-          return ok
-        }
-        escaped = !escaped && code === BACKSLASH
-        return inside
-      }
-      return (at) => {
-        effects.enter("data")
-        effects.consume(at)
-        return (quote) => {
-          if (quote !== QUOTE) return fail(quote)
-          effects.consume(quote)
-          return inside
-        }
-      }
-    },
-  } } })
   return (tree: Root) => {
     // An address in a chip's label (`[File 2: notes@team.md]`) is autolinked
     // by Markdown, splitting the marker; it goes back to being words.

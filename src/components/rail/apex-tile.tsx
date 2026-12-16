@@ -23,8 +23,7 @@ import { archivedThread, nativeThreadTarget, useThreadArchives, type ThreadTarge
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadMarks } from "@/state/thread-marks"
 import { openFoldedThread } from "@/state/thread-sessions"
-import { ThreadNameInput } from "@/components/rail/thread-name-input"
-import { useThreadTitle } from "@/state/thread-titles"
+import { renameThreadTitle, useThreadTitle } from "@/state/thread-titles"
 import { threadLiveKey } from "@/state/thread-status"
 import { sameThreadStatus, threadStatus, threads, useThreads } from "@/state/threads"
 import { useWorktrees } from "@/state/worktrees"
@@ -112,11 +111,20 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
       >
         <ApexAvatar project={project} size={34} />
         {editing !== null ? (
-          <ThreadNameInput
-            thread={thread}
-            row={ref}
-            shown={editing}
-            close={() => setEditing(null)}
+          <input
+            autoFocus
+            value={editing}
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => setEditing(event.target.value)}
+            onKeyDown={(event) => {
+              event.stopPropagation()
+              if (event.key === "Enter") {
+                void renameThreadTitle({ thread, path: ref.path, title: editing, shown: title, native: ref.title })
+                setEditing(null)
+              }
+              if (event.key === "Escape") setEditing(null)
+            }}
+            onBlur={() => setEditing(null)}
             className="w-full min-w-0 bg-raised px-1 text-center text-label text-foreground ring-1 ring-hairline focus:outline-none"
           />
         ) : (

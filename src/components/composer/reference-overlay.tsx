@@ -95,13 +95,12 @@ export const ReferenceOverlay = memo(function ReferenceOverlay({
           )
         if (segment.kind === "file") {
           // A folder (`@src/lib/`) reads by its own name, slash and all.
-          const spelling = segment.raw.slice(1)
-          const slash = spelling.slice(0, spelling.endsWith('"') ? -2 : -1).lastIndexOf("/") + 1
+          const slash = segment.path.slice(0, -1).lastIndexOf("/") + 1
           return (
             <span key={index} className="ref-token" title={segment.path}>
               <span className="ref-sigil">@</span>
-              <span className="text-muted-foreground">{spelling.slice(0, slash)}</span>
-              {spelling.slice(slash)}
+              <span className="text-muted-foreground">{segment.path.slice(0, slash)}</span>
+              {segment.path.slice(slash)}
             </span>
           )
         }

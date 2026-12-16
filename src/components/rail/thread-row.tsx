@@ -34,8 +34,7 @@ import { finNeedsYou } from "@/lib/rail-marks"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
 import { loadOrigin, ORIGIN_WORDS, useKnownThreadOrigin, useThreadName } from "@/state/thread-origins"
-import { ThreadNameInput } from "@/components/rail/thread-name-input"
-import { useThreadTitle } from "@/state/thread-titles"
+import { renameThreadTitle, useThreadTitle } from "@/state/thread-titles"
 import { openFoldedThread } from "@/state/thread-sessions"
 import { onScreenSession } from "@/state/session-panes"
 import { pressTab, useTabDrag } from "@/state/tab-drag"
@@ -482,11 +481,20 @@ export const ThreadRow = memo(function ThreadRow({
       >
         {lead}
         {editing !== null ? (
-          <ThreadNameInput
-            thread={thread}
-            row={ref}
-            shown={editing}
-            close={() => setEditing(null)}
+          <input
+            autoFocus
+            value={editing}
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => setEditing(event.target.value)}
+            onKeyDown={(event) => {
+              event.stopPropagation()
+              if (event.key === "Enter") {
+                void renameThreadTitle({ thread, path: ref.path, title: editing, shown: named ?? ref.title ?? "", native: ref.title })
+                setEditing(null)
+              }
+              if (event.key === "Escape") setEditing(null)
+            }}
+            onBlur={() => setEditing(null)}
             className="min-w-0 flex-1 bg-raised px-1 text-ui text-foreground ring-1 ring-hairline focus:outline-none"
           />
         ) : (

@@ -1,8 +1,7 @@
-import { capabilityToken, fileToken, threadToken } from "@/lib/mentions"
+import { capabilityToken, threadToken } from "@/lib/mentions"
 import { isMakoServerName } from "@/lib/composer-capabilities"
 import { fileName } from "@/lib/format"
 import { skillChipTitle, skillSourceLabel, type SkillAppendixEntry } from "@/lib/skill-references"
-import { useReferenceName } from "@/state/reference-names"
 import { findThreadReference } from "@/lib/thread-references"
 import type { SkillDelivery } from "@/lib/types"
 import { UNIVERSAL_SKILL_PROVIDER } from "@mako/host/contracts/skill-reach"
@@ -52,7 +51,7 @@ export function FileChip({
   const [open, setOpen] = useState(false)
   if (!interactive) {
     return (
-      <span className={chip} title={path} data-copy-file={path} data-copy-record={recordId} data-copy-reference={fileToken(path)}>
+      <span className={chip} title={path} data-copy-file={path} data-copy-record={recordId} data-copy-reference={`@${path}`}>
         {body}
       </span>
     )
@@ -65,7 +64,7 @@ export function FileChip({
           title={`Preview ${body}`}
           data-copy-file={path}
           data-copy-record={recordId}
-          data-copy-reference={fileToken(path)}
+          data-copy-reference={`@${path}`}
           className={cn(chip, "pressable leading-[1.25]")}
         >
           {recordId ? <ContextGlyph mimeType={mimeType} /> : null}
@@ -105,15 +104,15 @@ export function ThreadChip({
   const thread = useThreads((state) =>
     harness && id ? findThreadReference(state.threads, harness, id) : undefined
   )
-  const label = useReferenceName(thread) ?? title
+  const label = thread?.title ?? title ?? "Referenced conversation"
   return (
     <span
-      title={label ?? `${harness ?? "referenced"} conversation`}
+      title={thread?.title ?? title ?? `${harness ?? "referenced"} conversation`}
       data-copy-reference={harness && id ? threadToken(harness, id) : undefined}
       className={chip}
     >
       {harness ? <HarnessIcon harness={harness} className="size-3.5 shrink-0" /> : null}
-      {label ?? "Referenced conversation"}
+      {label}
     </span>
   )
 }
