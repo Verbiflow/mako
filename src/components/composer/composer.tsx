@@ -16,6 +16,7 @@ import { PULL_REQUEST_CONTEXT } from "@/lib/pull-request-context"
 import { pullRequestAttachment } from "@/state/github"
 import { APP_SETUP_CONTEXT } from "@/lib/app-setup-context"
 import { appSetupAttachment } from "@/state/project-setup"
+import { PinNotes } from "./pin-notes"
 import { AttachmentStrip } from "./attachments"
 import { useComposerClipboard } from "./composer-clipboard"
 import {
@@ -23,6 +24,8 @@ import {
   settleSendingDraft,
   interruptSendingDraft,
 } from "@/state/send-recovery"
+import { identifyMessage } from "@/state/message-outbox"
+import { feedbackInFlight, finishFeedback, followFeedbackReceipts, recoverFeedback, revisePin, sameFeedbackDraft } from "@/state/feedback-delivery"
 import { PromptQueue } from "./prompt-queue"
 import { QueuedEditBar } from "./queued-edit-bar"
 import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedEditKey, queuedEditOf, saveQueuedEdit, useEditStanding, useQueuedEdit, type QueuedEdit } from "@/state/queued-edit"
@@ -128,6 +131,7 @@ import { readSideLine, sendSideLine } from "@/state/side-questions"
 import { isReviewLine, openReviewPicker, REVIEW_COMMAND } from "@/state/reviews"
 import {
   draftText,
+  draftsStore,
   projectDraftKey,
   rememberDraft,
   clearCapturedDraft,
@@ -317,6 +321,7 @@ export function Composer() {
     state.drafts.find((entry) => entry.key === draftKey)
   )
   const attachments = useAttachments(draftKey)
+  useEffect(followFeedbackReceipts, [])
   const restoredMessages = useRef(new Set<string>())
   const { reattach, paste: pasteAttachments } = attachments
   const storedDraft = savedDraft?.text ?? ""
@@ -684,8 +689,11 @@ export function Composer() {
     }
     // A kept copy of a send goes after whatever is being typed, never over it.
     const restoreUnsent = (event: RestoreUnsentEvent) => {
-      appendRecoveredDraft(activeAttachmentDraft.current, event.detail)
-      reattach(event.detail.attachments)
+      const feedback = event.detail.attachments.some(item => item.feedback)
+      if (feedback && event.detail.key !== activeAttachmentDraft.current) return
+      const recovered = feedback ? recoverFeedback(event.detail, attachments.items) : event.detail
+      appendRecoveredDraft(activeAttachmentDraft.current, recovered)
+      reattach(recovered.attachments)
       setMention(null)
       textarea.current?.focus()
     }
@@ -701,7 +709,7 @@ export function Composer() {
       window.removeEventListener("mako:restore-saved-message", restoreSaved)
       window.removeEventListener("mako:restore-unsent", restoreUnsent)
     }
-  }, [reattach, pasteAttachments])
+  }, [reattach, pasteAttachments, attachments.items])
 
   // Something on screen asked for a chip (`addContext`): a comment on lines,
   // a picked element, a quote, a pull request. It goes where the person
@@ -711,6 +719,7 @@ export function Composer() {
     const add = (event: WindowEventMap["mako:add-context"]) => {
       // A chip about one conversation is that conversation's composer's alone.
       if (event.conversation !== undefined && event.conversation !== activeAcp(acpStore.get())?.key) return
+      if (event.defaultPrevented || (event.detail.feedback && feedbackInFlight(event.detail.feedback))) return
       const anchor = addRecord(event.detail)
       if (!anchor) return
       event.preventDefault()
@@ -795,6 +804,11 @@ export function Composer() {
       // A message to a live conversation waits in this device's outbox while the host is away (`sendTo`); a start needs the host.
       const awayLive = activeLiveAcp(acpStore.get())
       const destination = awayLive && remoteDestination(awayLive.key)
+      const feedback = attachments.items.some(item => item.feedback)
+      const approval = awayLive?.permission?.id
+      const route = feedback ? currentOnScreen() : undefined
+      const selectedHarness = threadsStore.get().composerHarness
+      const addressed = apexAddresseeStore.get().to[draftKey]
       const awayViewed = threadsStore.get().viewing?.ref
       if (awayLive && (!awayViewed || awayViewed.path === awayLive.threadPath) && cloudHold(awayLive.key)) return
       if (!deliver && awayLive && draftOnlyCopy(awayLive) && (!awayViewed || awayViewed.path === awayLive.threadPath)) return
@@ -893,6 +907,10 @@ export function Composer() {
         return
       }
       const staged = settledItems
+      if (staged.some(item => item.feedback?.kind === "pin" && (item.detail?.kind !== "element" || !item.detail.comment?.trim()))) {
+        toast("Add a note to each pin or remove the empty pins.")
+        return
+      }
       // Skills: the provider that answers decides what each `/skill` needs,
       // and a body already carried into this conversation is pointed at, not
       // repeated. "This conversation" follows the routing below exactly: a
@@ -944,13 +962,36 @@ export function Composer() {
         if (selected?.key !== awayLive.key || destination !== remoteDestination(selected.key) ||
             selected.replyBindingId !== awayLive.replyBindingId || draftOnlyCopy(selected)) return
       }
+      if (feedback || staged.some(item => item.feedback) || attachments.current().some(item => item.feedback)) {
+        const here = currentOnScreen()
+        const selected = activeLiveAcp(acpStore.get())
+        const saved = draftsStore.get().drafts.find(entry => entry.key === submittedDraftKey)
+        if (addressee || addressed || apexAddresseeStore.get().to[submittedDraftKey] ||
+            (awayLive && addresseeStore.get().to[awayLive.key])) {
+          toast("Remove the recipient to send feedback in this Thread.")
+          return
+        }
+        if (!route || activeAttachmentDraft.current !== submittedDraftKey ||
+            here.thread !== route.thread || here.session !== route.session || here.cwd !== route.cwd ||
+            here.elsewhere !== route.elsewhere || (selected && destination !== remoteDestination(selected.key)) ||
+            selected?.key !== awayLive?.key || selected?.permission?.id !== approval ||
+            selected?.replyBindingId !== awayLive?.replyBindingId || selectedHarness !== threadsStore.get().composerHarness ||
+            (saved?.text ?? "") !== storedDraft || saved?.plans !== draftPlans ||
+            !sameFeedbackDraft(attachments.items, staged) || !sameFeedbackDraft(staged, attachments.current()) ||
+            staged.some(item => item.feedback && feedbackInFlight(item.feedback))) {
+          toast("Review the feedback in the original draft before sending.")
+          return
+        }
+      }
       const recoveryId = preserveSendingDraft({
+        conversation: feedback && waitsInOutbox ? awayLive?.key : undefined,
         key: submittedDraftKey,
         text: draft,
         plans: draftPlans,
         attachments: staged,
       })
       if (!recoveryId) return
+      if (feedback) identifyMessage(acpAttachments, recoveryId)
       const restorableDraft: RestorableDraft = {
         text: draft,
         plans: draftPlans,
@@ -1054,7 +1095,8 @@ export function Composer() {
           )
         }
       }
-      settleSendingDraft(recoveryId)
+      if (feedback && ok) await finishFeedback(recoveryId)
+      else settleSendingDraft(recoveryId)
       return
     },
     [attachments, draft, storedDraft, draftKey, draftPlans, cwd]
@@ -1492,7 +1534,9 @@ export function Composer() {
   // An element pick can outlive a render, a draft or a Thread. Bind to this mount and
   // recheck the stores as well, since navigation can precede the next layout effect.
   const draftOnly = useRef(false)
+  const deciding = useRef(false)
   useLayoutEffect(() => {
+    deciding.current = Boolean(planDecision)
     draftOnly.current = Boolean(hasContent || draftPlans?.length || queuedEdit || apexAddressee || addressee || planDecision)
   }, [hasContent, draftPlans, queuedEdit, apexAddressee, addressee, planDecision])
   const pendingPick = useRef<PickGuard | null>(null)
@@ -1503,6 +1547,7 @@ export function Composer() {
       conversation: liveKey,
       text: () => draftText(draftKey),
       draftOnly: () => draftOnly.current,
+      approval: () => activeLiveAcp(acpStore.get())?.permission?.id,
       current() {
         const here = currentOnScreen()
         const live = activeAcp(acpStore.get())
@@ -1517,7 +1562,7 @@ export function Composer() {
           (liveKey ? addresseeStore.get().to[liveKey] : undefined) === addressee
       },
       send(guard) {
-        pendingPick.current = guard
+        pendingPick.current = { ...guard, current: () => !deciding.current && guard.current() }
         setPickNumber((number) => number + 1)
       },
     })
@@ -1745,6 +1790,16 @@ export function Composer() {
             plans={draftPlans ?? []}
             onRemove={(plan) => removeDraftPlan(draftKey, plan)}
           />
+          <PinNotes key={draftKey} draftKey={draftKey} items={attachments.items} edit={(item, text) => {
+            if (activeAttachmentDraft.current !== draftKey) return
+            const inDraft = attachments.items.includes(item)
+            const revised = revisePin(item, text, inDraft)
+            if (inDraft) attachments.replaceRecord(revised)
+            else {
+              reattach([revised])
+              update([draft, attachmentReference(revised)].filter(Boolean).join(" "))
+            }
+          }} />
           <AttachmentStrip
             items={stripItems}
             onRemove={removeAttachmentTile}

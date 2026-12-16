@@ -1,3 +1,4 @@
+import type { PinTarget } from "@/lib/frozen-pins"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
 import { mockModelTrace } from "./mock-model-trace"
 import type { ProposalKind } from "@mako/host/contracts/config-proposals"
@@ -1940,7 +1941,9 @@ export function installMockBridge() {
       canvas.height = 600
       const ctx = canvas.getContext("2d")
       if (!ctx) throw new Error("No fixture canvas")
-      const targets = [{ x: 60, y: 68, width: 530, height: 62, tag: "h1" }]
+      const targets: PinTarget[] = [
+        { x: 60, y: 68, width: 530, height: 62, tag: "h1", role: "heading", component: "Pricing", source: { file: "src/Pricing.tsx", line: 12 } },
+      ]
       const box = (x: number, y: number, width: number, height: number, fill: string) => {
         ctx.fillStyle = fill
         ctx.beginPath()

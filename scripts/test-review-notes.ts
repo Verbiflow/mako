@@ -1,11 +1,9 @@
 import assert from "node:assert/strict"
+import type { Attachment } from "../src/lib/attachments.ts"
 import type { ContextInput } from "../src/lib/context-detail.ts"
 import { CommentDetailSchema } from "../src/lib/context-detail.ts"
 
-// Diff notes leave the diff as chips in the message, one per note, beside
-// what is already written: `reviewContext` makes them and
-// `addReviewToMessage` adds them and takes them off the diff. Nothing
-// replaces the draft any more.
+// Chips belong to the draft. Only its receipt can retire the saved notes.
 const target = new EventTarget()
 Object.assign(globalThis, { window: target })
 const added: ContextInput[] = []
@@ -18,7 +16,7 @@ target.addEventListener("mako:add-context", (event) => {
   event.preventDefault()
 })
 
-const { addReviewToMessage, loadComments, noteToSend, review, reviewContext, reviewStore } = await import("../src/state/review.ts")
+const { acceptReviewNotes, addReviewToMessage, loadComments, noteToSend, review, reviewContext, reviewStore } = await import("../src/state/review.ts")
 
 const start = (path: string, line: number, side: "additions" | "deletions", body: string, base?: string, workspace = "/work/mako") => {
   const draft = review.start({ owner: { folder: workspace }, workspace, path, line, side, code: `code ${line}`, ...base !== undefined && { base } }, workspace, "fixture")
@@ -40,7 +38,9 @@ assert.equal(comments[0]?.base, "HEAD", "a note keeps what its diff compared aga
 const chips = reviewContext(comments.filter((comment) => comment.workspace === "/work/mako"), "/work/mako")
 assert.deepEqual(chips.map((chip) => chip.label), ["b.ts:12", "a.ts:3", "a.ts:3", "a.ts:40"], "grouped by file, then by line, the old side first")
 for (const chip of chips) CommentDetailSchema.parse(chip.detail)
+const removed = comments.find(comment => comment.body === "removed one")!
 assert.deepEqual(chips[1], {
+  feedback: { kind: "diff", owner: removed.owner, id: removed.id, editId: undefined },
   label: "a.ts:3",
   detail: { kind: "comment", path: "src/a.ts", startLine: 3, endLine: 3, side: "old", source: "diff", base: "HEAD", code: "code 3", comment: "removed one" },
 })
@@ -54,17 +54,42 @@ assert.equal(chips[2]?.detail.kind === "comment" ? chips[2].detail.side : undefi
   assert.deepEqual(chip?.detail, { kind: "comment", path: "x.ts", startLine: 2, endLine: 2, side: "new", source: "diff", code: "", comment: "no code" }, "a note without its line or base still makes a chip")
 }
 
-// One note to the message: its chip goes in, the note leaves the diff.
+const records = (chips: ContextInput[]): Attachment[] => chips.map(({ feedback, label, detail }, index) => ({
+  id: crypto.randomUUID(), index: index + 1, name: label, mimeType: "text/plain", kind: "text", feedback, detail,
+}))
+
+// A staged chip leaves the original available to edit.
 const one = comments.find((comment) => comment.path === "src/b.ts")
 assert.ok(one)
 addReviewToMessage([one], "/work/mako")
 assert.deepEqual(added.map((chip) => chip.label), ["b.ts:12"])
+assert.ok(reviewStore.get().comments.includes(one))
+const typing = review.edit(one, "view", "fixture")
+typing.field.set({ text: "Still typing", start: 5, end: 5 })
+await acceptReviewNotes(records(added))
+const continuation = reviewStore.get().drafts.find(draft => draft.field === typing.field)
+assert.ok(continuation && !continuation.edit)
+assert.equal(continuation.field.get().start, 5)
+review.save(continuation)
+const continued = reviewStore.get().comments.find(note => note.body === "Still typing")
+assert.ok(continued)
+review.remove(continued)
 assert.equal(reviewStore.get().comments.some((comment) => comment.id === one.id), false)
 
 // Every note of a workspace: one chip each, in order, and none left behind.
 addReviewToMessage(reviewStore.get().comments.filter((comment) => comment.workspace === "/work/mako"), "/work/mako")
 assert.deepEqual(added.map((chip) => chip.label), ["b.ts:12", "a.ts:3", "a.ts:3", "a.ts:40"], "chips accumulate; nothing is replaced")
-assert.deepEqual(reviewStore.get().comments.map((comment) => comment.workspace), ["/other"], "another workspace's notes stay")
+const batch = records(added.slice(1))
+assert.equal(new Set(batch.map(item => item.feedback?.id)).size, 3)
+const original = reviewStore.get().comments.find(comment => comment.id === batch[1]?.feedback?.id)!
+const concurrent = review.edit(original, "view", "fixture")
+concurrent.field.set({ text: "New words while sending" })
+review.save(concurrent)
+await acceptReviewNotes(batch)
+assert.deepEqual(reviewStore.get().comments.map(comment => comment.body), ["New words while sending", "another repository"])
+await acceptReviewNotes(batch)
+assert.equal(reviewStore.get().comments.length, 2)
+review.remove(original)
 
 // Editing keeps the base.
 const other = reviewStore.get().comments[0]
@@ -81,7 +106,7 @@ withBaseDraft.field.set({ text: "with base, edited" })
 review.save(withBaseDraft)
 assert.equal(reviewStore.get().comments.find((comment) => comment.path === "src/c.ts")?.base, "main")
 
-console.log("Review notes: each note becomes a chip with its side, base and line, ordered by file and line, and leaves the diff once added")
+console.log("Review notes: each note becomes a chip with its side, base and line, ordered by file and line, and leaves the diff only on its own receipt")
 
 // A review of one Session's turn names that Session: its notes go only into that Session's composer, and a note no
 // composer took stays on the diff.
@@ -95,6 +120,8 @@ console.log("Review notes: each note becomes a chip with its side, base and line
   assert.equal(reviewStore.get().comments.some((comment) => comment.id === note.id), true, "kept, to add once it is")
   addReviewToMessage([note], "/work/mako", ON_SCREEN)
   assert.equal(added.at(-1)?.label, "c.ts:5")
+  assert.ok(reviewStore.get().comments.includes(note))
+  await acceptReviewNotes(records(added.slice(before)))
   assert.equal(reviewStore.get().comments.some((comment) => comment.id === note.id), false)
 }
 

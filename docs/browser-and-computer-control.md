@@ -791,9 +791,16 @@ its number to edit it, or remove it to renumber the remaining notes.
 Review shows each PNG and its note, tag, position in the original page
 and size in CSS pixels. The message pairs these through numbered element
 chips and identifies the frozen viewport size. It contains no page URL,
-selector, markup, styles or whole frame. Pins use at most 60% of the
+markup, styles or whole frame. The built-in capture supplies the tag and
+bounds. If the frozen target also carries a role, component, simple selector
+or relative source location, the person can preview and include those
+details for that pin. Regions carry none. The desk never looks the element
+up again on the live page. Pins use at most 60% of the
 frame in total, up to ten per review. A draft with content accepts pins
 for later sending. An empty draft can also send the reviewed pins once.
+Edit pin notes changes a staged pin. While a message is waiting for its
+receipt, editing a pin puts just its new revision in the next draft. A
+refusal keeps the original message available alongside newer edits.
 Escape or Cancel discards the review. It expires after ten minutes.
 Connecting to the tab and capturing the picture have separate deadlines
 of 15 and 12 seconds. Once the picture is ready, each source check has

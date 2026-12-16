@@ -3,7 +3,7 @@ import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
 import type { WorktreeStart } from "@mako/host/contracts/thread-worktrees"
 import type { TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "@mako/host/contracts/turn-review"
-import { durableAttachments, saveMessage, settleMessage } from "@/state/message-outbox"
+import { durableAttachments, messageRequestId, saveMessage, settleMessage } from "@/state/message-outbox"
 import { stagePrompt } from "@/state/acp-pending"
 import { autoContinuePending } from "@/state/prompt-delivery"
 import { projectAcp } from "@/state/live-projection"
@@ -803,7 +803,7 @@ export const acp = {
   ): Promise<boolean> {
     const current = activeLiveAcp(acpStore.get())
     if (!current || !hasBridge()) return false
-    const id = crypto.randomUUID()
+    const id = messageRequestId(attachments)
     try {
       const state = threadsStore.get()
       const modes = providerAccessModes(state, harness)
@@ -830,7 +830,7 @@ export const acp = {
     const current = activeAcp(acpStore.get())
     if (!current) return Promise.resolve(false)
     if (current.kind === "starting") {
-      const requestId = crypto.randomUUID()
+      const requestId = messageRequestId(attachments)
       attachments = durableAttachments(attachments)
       const tuning = current.deviceTuning ?? await settingsForSend(current.settingsTarget)
       const deliver = (promoted: LiveAcpConversation) => {

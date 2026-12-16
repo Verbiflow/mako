@@ -2,6 +2,7 @@ import { cloudHold, holdCloud, releaseCloud } from "./cloud-recovery"
 import { MARKER, readMessage } from "@/lib/context/wire"
 import { takeStartAccount } from "@/state/start-account"
 import { readLiveSnapshot } from "@/state/live-history"
+import { sendRecoveryStore } from "./send-recovery"
 import { stagePrompt } from "@/state/acp-pending"
 import { revealWorkedProject } from "@/state/rail-projects"
 import { chosenAccessModes } from "@/state/access-choices"
@@ -33,7 +34,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { listedDraftKey } from "@/state/synced-project"
 import { draftText, projectDraftKey, rememberDraft } from "@/state/drafts"
 import { restorePendingPlan, takePendingPlan, withNativePlan } from "@/state/plan-choice"
-import { beginDelivery, commandId, deliveryState, durableAttachments, pendingMessages, refusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
+import { beginDelivery, commandId, deliveryState, durableAttachments, messageRequestId, pendingMessages, refusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
 
 export type AcpStartOptions = Omit<
   NonNullable<Parameters<ReturnType<typeof getMako>["liveStart"]>[2]>,
@@ -199,7 +200,7 @@ export async function launch(
   prompt?: string,
   attachments: PromptAttachment[] = []
 ): Promise<boolean> {
-  const requestId = crypto.randomUUID()
+  const requestId = messageRequestId(attachments)
   attachments = durableAttachments(attachments)
   if (prompt !== undefined) {
     const blocks = starting.blocks.map((block) =>
@@ -403,6 +404,13 @@ function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOp
   settleMessage(input.initialRequest?.id ?? input.conversationId)
   failStart(starting.key)
   restorePendingPlan(starting.settingsTarget, starting.key)
+  // The composer can restore the original chips. A second copy of their expanded prompt would duplicate the notes.
+  const request = input.initialRequest?.id
+  if (request) {
+    const { pending, interrupted } = sendRecoveryStore.get()
+    const original = pending.get(request) ?? interrupted.find(draft => draft.id === request)
+    if (original?.attachments.some(item => item.feedback)) return false
+  }
   // The person's message goes back where they wrote it, unless they've written something there since.
   const text = input.initialRequest?.text
   const draft = input.listedProject ? listedDraftKey(input.listedProject, starting.cwd) : projectDraftKey(starting.cwd)

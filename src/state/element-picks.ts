@@ -161,6 +161,7 @@ interface PickComposer {
   current(): boolean
   text(): string
   draftOnly?(): boolean
+  approval?(): string | undefined
   send(guard: PickGuard): void
 }
 
@@ -232,10 +233,10 @@ async function follow(id: string, first: ElementPickState, destination: PickComp
 }
 
 function frozenReview(
-  frame: FrozenFrame, place: string, original: string, destination: PickComposer, current: () => boolean
+  frame: FrozenFrame, place: string, original: string, approval: string | undefined, destination: PickComposer, current: () => boolean
 ): FrozenReview {
   const id = frame.id
-  const hasDraft = Boolean(original.trim() || destination.draftOnly?.())
+  const hasDraft = Boolean(original.trim() || approval || destination.draftOnly?.())
   let sending = false
   const check = async (): Promise<FreezeStatus> => {
     if (!current()) return "gone"
@@ -257,10 +258,20 @@ function frozenReview(
         sending = false
         return current() ? status : "gone"
       }
-      // Consume once before posting the first event. A late response cannot re-open the editor.
-      elementPicksStore.set({ frozen: undefined })
-      const untouched = destination.text() === original && !destination.draftOnly?.()
-      if (!inputs.every((input) => current() && addContext(input, destination.conversation))) {
+      const untouched = destination.text() === original && !destination.draftOnly?.() && destination.approval?.() === approval
+      // Keep the editor if the composer declined the batch. Once it owns any chips, never post them twice.
+      let added = 0
+      for (const input of inputs) {
+        if (!current() || !addContext(input, destination.conversation)) break
+        added++
+      }
+      if (!added && current()) {
+        sending = false
+        toast("Return to the original draft and try adding the pins again.")
+        return status
+      }
+      if (latest === id) elementPicksStore.set({ frozen: undefined })
+      if (added !== inputs.length) {
         finish()
         toast("Some pins couldn’t be added. Check the draft before sending.")
         return "gone"
@@ -272,7 +283,7 @@ function frozenReview(
       }
       const text = destination.text()
       destination.send({
-        current: () => current() && destination.text() === text,
+        current: () => current() && destination.text() === text && destination.approval?.() === approval,
         async verify() {
           if (await check() === reviewed) return true
           toast("The source changed. Review the frozen feedback in your draft before sending.")
@@ -293,6 +304,7 @@ export const elementPicks = {
     const id = crypto.randomUUID()
     latest = id
     const original = destination.text()
+    const approval = destination.approval?.()
     const current = () => latest === id && unchanged(target, destination)
     const expiry = setTimeout(() => {
       if (latest !== id) return
@@ -315,7 +327,7 @@ export const elementPicks = {
         elementPicks.cancel()
         return
       }
-      elementPicksStore.set({ freezing: undefined, frozen: frozenReview(frame, place, original, destination, current) })
+      elementPicksStore.set({ freezing: undefined, frozen: frozenReview(frame, place, original, approval, destination, current) })
     } catch {
       if (latest !== id) return
       elementPicks.cancel()

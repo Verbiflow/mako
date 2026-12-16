@@ -24,7 +24,7 @@ export interface ReviewDraft {
   /** The review on screen can be a Thread editing a folder note. Keep both identities. */
   view: string
   revision: string
-  edit?: { id: string; original: string }
+  edit?: { id: string; original: string; editId?: string }
   field: DraftField
 }
 

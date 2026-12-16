@@ -1,4 +1,5 @@
 import type { ComposerNotice, ComposerNoticeProps } from "@/extend/notices"
+import { deliveryState } from "@/state/message-outbox"
 import { takeRejectedDraft, useDrafts } from "@/state/drafts"
 import { takeInterruptedSend, useSendRecovery } from "@/state/send-recovery"
 import { restoreUnsent } from "@/lib/saved-message-draft"
@@ -13,8 +14,11 @@ const plural = (count: number) => (count === 1 ? "1 message" : `${count} message
  * draft; the rest, each with its own Restore and Dismiss, are in its detail.
  * They are recovery copies, never an outbox: nothing here sends.
  */
-export function useInterruptedSendsNotice(): ComposerNotice | null {
-  const drafts = useSendRecovery((state) => state.interrupted)
+export function useInterruptedSendsNotice({ draftKey }: ComposerNoticeProps): ComposerNotice | null {
+  const all = useSendRecovery((state) => state.interrupted)
+  // Feedback belongs to its original draft. The outbox already shows how to check an outstanding request.
+  const drafts = all.filter(item => !item.attachments.some(record => record.feedback) ||
+    (item.key === draftKey && !deliveryState(item.id)))
   if (!drafts.length) return null
   const newest = drafts.at(-1)!
   return {

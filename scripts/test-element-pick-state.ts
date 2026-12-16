@@ -125,7 +125,8 @@ const preview = (source: string) => controlPreviewStore.set({ previews: {
   c1: { pickSource: source, frame: null, activity: { conversationId: "c1", kind: "browser", operation: "read", target: "tab", status: "observed", updatedAt: 1 } },
 } })
 preview("a")
-const destination = { conversation: "c1", current: () => true, text: () => text, send: (guard: PickGuard) => sends.push(guard) }
+let approval: string | undefined
+const destination = { conversation: "c1", approval: () => approval, current: () => true, text: () => text, send: (guard: PickGuard) => sends.push(guard) }
 const leave = bindPickComposer(destination)
 const tab = { browser: "chrome", tab: "b" }
 const source = { conversation: "c1", source: "a" }
@@ -276,9 +277,27 @@ assert.match(pinProblem(frame, { ...button, x: 0, width: 70, height: 90 }, [])!,
 assert.match(pinProblem(frame, button, pins)!, /already/)
 assert.match(pinProblem(frame, button, Array(5).fill(pins).flat())!, /Remove/)
 await assert.rejects(review.deliver([{ ...pins[0]!, frame: "wrong" }], "same", true))
+const evidence = { ...button, component: "Cart", role: "button", source: { file: "src/Cart.tsx", line: 12, extra: "private" },
+  selector: "button.save", html: "private", styles: "private", name: "private", url: "private" }
+const captured = { ...frame, targets: [evidence] }
+const chosen = { ...pins[0]!, target: evidence }
+assert.equal(pinInputs(captured, [chosen])[0]!.detail.source, undefined)
+const detailed = pinInputs(captured, [{ ...chosen, includeDetails: true }])[0]!
+assert.deepEqual(detailed.detail.source, { file: "src/Cart.tsx", line: 12 })
+assert.equal(detailed.detail.selector, "button.save")
+assert.doesNotMatch(JSON.stringify(detailed.detail), /private/)
+assert.throws(() => pinInputs(frame, [chosen]), /frozen view/)
+assert.throws(() => pinInputs(frame, [pins[0]!, { ...pins[1]!, id: pins[0]!.id }]))
+const unsafe = { ...evidence, selector: "a".repeat(201), source: { file: "../private.ts" }, component: "x".repeat(81) }
+const limited = pinInputs({ ...frame, targets: [unsafe] }, [{ ...chosen, target: unsafe, includeDetails: true }])[0]!
+assert.equal(limited.detail.component, undefined)
+assert.equal(limited.detail.selector, null)
+assert.equal(limited.detail.source, undefined)
 const inputs = pinInputs(frame, pins)
+assert.deepEqual(inputs[0]!.feedback, { kind: "pin", id: "0", frame: frame.id })
 assert.deepEqual(inputs[0]!.detail.box, { x: 10, y: 110, width: 20, height: 20 })
-const records = inputs.map(({ detail, image, label }, i) => ({
+const records = inputs.map(({ detail, image, label, feedback }, i) => ({
+  feedback,
   id: String(i), index: i + 1, name: image.name, mimeType: image.type, detail, contextLabel: label,
   kind: "image" as const, stagedPath: "/tmp/" + image.name,
 }))
@@ -287,10 +306,33 @@ assert.deepEqual(message.files.map((file) => file.name), ["pin-1.png", "pin-2.pn
 assert.match(message.text, /pin-1.png.*Raise this.*pin-2.png.*Lower this/s)
 assert.doesNotMatch(message.text, /FRAME_BYTES|selector|https?:/)
 assert.ok(!message.text.includes(frame.id))
+const { revisePin, recoverFeedback, sameFeedbackDraft } = await import("../src/state/feedback-delivery")
+const { savedAttachment } = await import("../src/lib/draft-persistence")
+const { promptClipboard, parsePromptClipboard } = await import("../src/lib/prompt-clipboard")
+const first = records[0]!
+const changed = revisePin({ ...first, preview: "blob:expired" }, "Make it wider", false)
+assert.equal(changed.feedback?.id, first.feedback?.id)
+assert.notEqual(changed.feedback?.editId, first.feedback?.editId)
+assert.notEqual(changed.id, first.id)
+assert.equal(changed.stagedPath, first.stagedPath)
+assert.equal(changed.preview, undefined)
+assert.equal(first.detail.comment, "Raise this")
+assert.deepEqual(savedAttachment(changed).feedback, changed.feedback)
+assert.ok(!sameFeedbackDraft(records, [changed, records[1]!]))
+const rejected = recoverFeedback({ id: "refused", key: "c1", text: "Original words " + records.map(attachmentReference).join(" "), attachments: records }, [changed])
+assert.equal(rejected.text, "Original words " + attachmentReference(records[1]!))
+assert.deepEqual(rejected.attachments, [records[1]])
+const copied = promptClipboard(attachmentReference(changed), [changed])
+assert.ok(!copied.html.includes(frame.id))
+assert.equal(parsePromptClipboard(copied.text, copied.html)?.attachments[0]?.feedback, undefined)
 const count = added.length
 frameStatus = "changed"
 assert.equal(await review.deliver(pins, "same", true), "changed")
 assert.equal(added.length, count, "a late change needs explicit review")
+accept = false
+assert.equal(await review.deliver(pins, "changed", true), "changed")
+assert.equal(elementPicksStore.get().frozen, review, "if the composer declines the chips, the pins stay editable")
+accept = true
 await Promise.all([review.deliver(pins, "changed", true), review.deliver(pins, "changed", true)])
 assert.equal(elementPicksStore.get().frozen, undefined)
 assert.equal(sends.length, 5)
@@ -300,6 +342,9 @@ for (const [i, chip] of added.slice(count).entries()) {
   assert.deepEqual(await chip.image!.arrayBuffer(), await inputs[i]!.image.arrayBuffer())
 }
 assert.ok(await sends[4].verify())
+approval = "plan-decision"
+assert.equal(sends[4].current(), false, "an approval arriving during staging stops the automatic send")
+approval = undefined
 preview("b")
 assert.equal(await sends[4].verify(), false, "source changed during staging")
 sends[4].finish?.()

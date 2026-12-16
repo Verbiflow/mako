@@ -2796,7 +2796,22 @@ const inputs = {
           }),
           body: z.string(),
         }),
-        z.object({ op: z.literal("edit"), id: z.string(), body: z.string() }),
+        z.object({
+          op: z.literal("edit"),
+          id: z.string(),
+          body: z.string(),
+          editId: z.string().optional(),
+        }),
+        z.object({
+          op: z.literal("delivered"),
+          notes: z.array(
+            z.object({
+              id: z.string(),
+              editId: z.string().optional(),
+              body: z.string(),
+            })
+          ),
+        }),
         z.object({ op: z.literal("remove"), ids: z.array(z.string()) }),
         z.object({
           op: z.literal("resolve"),
