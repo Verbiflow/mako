@@ -24,7 +24,7 @@ export interface ReaderExit {
  * started it writes how it ended into `host.log` whenever that is, and hands
  * it to `onExit`; its own log (`syncd.log`) says the rest.
  */
-export async function connectOnDemandCatalog(signal: AbortSignal, { script, identity, start = true, writer, onExit }: { script: string; identity: string; start?: boolean; writer?: string | undefined; onExit?: (exit: ReaderExit) => void }): Promise<DaemonClient | null> {
+export async function connectOnDemandCatalog(signal: AbortSignal, { script, identity, start = true, writer, onStart, onExit }: { script: string; identity: string; start?: boolean; writer?: string | undefined; onStart?: () => void; onExit?: (exit: ReaderExit) => void }): Promise<DaemonClient | null> {
   const { socket } = onDemandCatalogPaths(identity)
   const connect = async () => {
     const client = await connectDaemon(socket, 500).catch(() => null)
@@ -60,6 +60,7 @@ export async function connectOnDemandCatalog(signal: AbortSignal, { script, iden
     onExit?.(exit)
   })
   child.unref()
+  onStart?.()
   // Do not kill this process on cancellation: another host may already use it.
   // An unclaimed reader exits, and a claimed one with no clients expires itself.
   const deadline = Date.now() + 10_000
