@@ -252,7 +252,9 @@ activate that access. An older device keeps its original checkout path.
 
 If Git cannot reach the remote, a device can start with an empty repository. The move sends the
 screened history the recipient lacks, the staged tree and the working tree including untracked files.
-No branch is pushed. Non-Git folders, conflicting names and submodules require a different checkout.
+No branch is pushed. A large number of source files cannot make a directory optional. An untracked
+source file larger than the 8 MiB screening limit stops the move until it is handled separately.
+Non-Git folders, conflicting names and submodules require a different checkout.
 The destination checks every repository, ignored-file collision and project instruction before writing
 the first checkout. It verifies the resulting trees, ownership and access again before claiming the
 Thread. Another Thread sharing the checkout prevents a move. If the host stops during a write, only

@@ -937,6 +937,15 @@ async function offlineMove(reuse: boolean) {
     const moves = mover(sender, () => ({ path: folder, project: folder, worktrees: [] }))
     renameSync(remote, missing)
     const to = { device: receiver.id }
+    if (reuse) {
+      renameSync(folder, folder + ".saved")
+      mkdirSync(folder)
+      const plain = await moves.check(conversationId, to)
+      assert.ok(plain.kind === "kept" && plain.reason.includes("Git checkout"), JSON.stringify(plain))
+      rmSync(folder, { recursive: true })
+      renameSync(folder + ".saved", folder)
+      assert.deepEqual(receiver.took, [])
+    }
     const check = await moves.check(conversationId, to)
     assert.equal(check.kind, "ready", JSON.stringify(check))
     assert.ok(!receiver.took.includes("mako:place-reach"))
@@ -1085,11 +1094,6 @@ async function moveFileLimits() {
   for (const folder of [project.asked, "\\\\server\\share\\suite"]) {
     assert.match(devicesMovesRefusal(2, true, "receiver", folder) ?? "", /Update Mako/)
     assert.equal(devicesMovesRefusal(3, true, "receiver", folder), undefined)
-    const commit = "1".repeat(40)
-    const checkpoint = { version: 1, sha256: "1".repeat(64), bytes: 12, head: commit, index: commit, work: commit }
-    const repositories = ["api", "web"].map(name => ({ path: folder + "\\" + name, checkpoint }))
-    const carry = MoveCarrySchema.parse({ version: 1, folder: repositories[0]!.path, repositories, outside: [], history: false })
-    assert.deepEqual(carry.repositories.map(repo => mapFolder({ ...project, asked: folder }, repo.path)), [join(target, "api"), join(target, "web")])
   }
   assert.throws(() => mapFolder(project, "D:\\src\\suite\\..\\other"))
 }

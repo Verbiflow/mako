@@ -2254,7 +2254,7 @@ export class CloudMoves {
           const origin = await this.#options.repositoryOf(path)
           if (!sameFolder(path, root) || origin.url !== (other?.url ?? plan.repository.url))
             throw new Error("A project repository changed. Check the Thread's worktrees before moving again.")
-          const work = await checkoutWork(git, path)
+          const work = await checkoutWork(git, path, true)
           const base = plan.bases?.[at]
           if (base === undefined) throw new Error("The receiver did not confirm every repository.")
           const head = await git.output(path, ["rev-parse", "--verify", "HEAD"])
@@ -2299,6 +2299,12 @@ export class CloudMoves {
       const notes = this.#options.notes?.(plan.thread)
       // A project folder of several repositories: the instruction files it keeps beside them, which no checkpoint holds.
       const project = plan.project ? await readProjectFiles(plan.project, repositories.map((each) => each.path)) : undefined
+      if (plan.transfer && project) for (const [path, text] of Object.entries(project)) {
+        if (this.#scan.holds(Buffer.from(text))) {
+          delete project[path]
+          left.push({ path: join(plan.project!, path), why: "secret" })
+        }
+      }
       const home = plan.transfer ? undefined : await this.#options.globalInstructions?.()
       // What the carry would hold, by hash: the same as the one that went ahead stands, with no bundle made again.
       const key = carryKey({ folder: plan.project ?? plan.folder, repositories, outside: read, left, history, tree, notes, project, home })

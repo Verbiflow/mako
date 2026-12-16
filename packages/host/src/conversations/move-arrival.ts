@@ -742,7 +742,7 @@ async function applyRepositories(
     }
     const prepare = async () => {
       const bundle = await timed("checkpointRead", () => readCheckpoint(deps, link, checkpoint, file))
-      return prepareMoveCheckpoint(deps.git, path, bundle, checkpoint, { before, ...deps.bundle && { fetchMissing: false }, replace: !!before || at !== 0 || staged })
+      return prepareMoveCheckpoint(deps.git, path, bundle, checkpoint, { before, peer: !!deps.bundle, replace: !!before || at !== 0 || staged })
     }
     const apply = at === 0 ? await prepare() : await part("One of the project's other repositories couldn't be prepared (" + path + ")", prepare)
     pending.set(path, apply)

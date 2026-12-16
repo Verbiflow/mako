@@ -313,8 +313,7 @@ async function verifyCreatedCheckout(created: CreatedCheckout, index: string): P
     throw new MoveCheckpointError("mismatch", "The worktree was replaced. Keep your local changes and try again.")
 }
 
-type Replacement = { before?: BeforeReplacement }
-type ApplyOptions = Replacement & { replace?: boolean; fetchMissing?: boolean }
+type ApplyOptions = { before?: BeforeReplacement; replace?: boolean; peer?: boolean }
 
 async function checkpointTrees(git: Git, checkout: string, checkpoint: CheckoutState): Promise<CheckpointTrees> {
   const [index, work] = (await run(git, { cwd: checkout, args: ["rev-parse", checkpoint.index + "^{tree}", checkpoint.work + "^{tree}"] })).split("\n")
@@ -354,7 +353,7 @@ export async function checkMoveBundle(git: Git, checkout: string, file: string, 
  * before downloading the next and wait for every import to succeed before applying the first.
  */
 export async function prepareMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: ApplyOptions = {}): Promise<PreparedCheckpoint> {
-  await checkMoveBundle(git, checkout, file, checkpoint, options.fetchMissing ?? options.replace)
+  await checkMoveBundle(git, checkout, file, checkpoint, !options.peer && options.replace)
   const refs = (await run(git, { cwd: checkout, args: ["bundle", "unbundle", file] })).split("\n")
   // A HEAD already on the remote can be excluded by the sender. The two synthetic commits must be present.
   if (!refs.includes(checkpoint.index + " " + REFS.index) || !refs.includes(checkpoint.work + " " + REFS.work))
@@ -364,7 +363,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
     throw new MoveCheckpointError("mismatch", "The bundle's index and files aren't based on the expected HEAD.")
   if (checkpoint.branch && await run(git, { cwd: checkout, args: ["check-ref-format", "--branch", checkpoint.branch] }) !== checkpoint.branch)
     throw new MoveCheckpointError("mismatch", "The checkpoint must name its branch directly.")
-  if (options.fetchMissing === false) for (const tree of [checkpoint.index, checkpoint.work]) await portableTree(git, checkout, tree)
+  if (options.peer) for (const tree of [checkpoint.index, checkpoint.work]) await portableTree(git, checkout, tree)
   const before = options.before
   const trees = before && (before.trees ?? await checkpointTrees(git, checkout, before.checkpoint))
   const like = before?.like ?? (before?.trees ? undefined : before?.checkpoint)
