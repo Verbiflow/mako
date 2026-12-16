@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import fs from "node:fs/promises"
@@ -51,7 +51,13 @@ import { z } from "zod"
 /** What the machine is asked to pack: the conversations going back. */
 const DepartAskSchema = z.object({ conversations: z.array(z.string()) }).loose()
 const root = mkdtempSync(join(tmpdir(), "mako-cloud-returns-"))
-const git = new Git()
+const git = new class extends Git {
+  before?: (path: string, args: readonly string[]) => void
+  override run(options: Parameters<Git["run"]>[0]) {
+    this.before?.(options.cwd, options.args)
+    return super.run(options)
+  }
+}()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
 
@@ -104,7 +110,7 @@ const REPOSITORY = "https://github.com/octocat/Hello-World"
  * the remote for it. Otherwise the checkout is a clone of its own. `branch`: the worktree's branch is named so, on the
  * remote's `main`, and the machine stays on `main`, as a continue's machine clones the branch pushed by its remote's name.
  */
-function setup(name: string, options: { worktree?: boolean; branch?: string } = {}) {
+function setup(name: string, options: { worktree?: boolean; branch?: string; ignoreLocal?: boolean } = {}) {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const project = join(folder, "Users", "ada", "project")
@@ -114,9 +120,12 @@ function setup(name: string, options: { worktree?: boolean; branch?: string } = 
   const main = options.worktree ? project : checkout
   sh(root, "clone", "--quiet", remote, main)
   writeFileSync(join(main, "a.txt"), "one\n")
+  if (options.ignoreLocal) writeFileSync(join(main, ".gitignore"), "local.txt\n")
   sh(main, "add", ".")
   sh(main, "commit", "--quiet", "-m", "base")
   sh(main, "push", "--quiet", "origin", "main")
+  sh(main, "remote", "set-url", "origin", REPOSITORY)
+  if (!options.worktree) sh(main, "config", `url.${remote}.insteadOf`, REPOSITORY)
   const branch = options.branch ?? "mako/fix"
   if (options.worktree) sh(project, "worktree", "add", "--quiet", "-b", branch, checkout)
   if (options.branch) sh(checkout, "branch", "--quiet", "--set-upstream-to=origin/main")
@@ -178,7 +187,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string } = 
   }
   const unused = () => Promise.reject(new Error("not in this test"))
   /** The one owner of the worktree's writes, as the host makes it: the way back's and the follow's. */
-  const owner = new CloudWorktrees()
+  const owner = new CloudWorktrees(() => threads.worktrees())
   /** The machine, through its Thread: it packs, takes the Thread back, and says what it runs. */
   const callThread = async (_threadId: string, channel: string, args: readonly unknown[]): Promise<EncodedValue> => {
     cloud.calls.push({ channel, args })
@@ -423,6 +432,136 @@ try {
     assert.deepEqual(readdirSync(join(s.folder, "returns")).filter((name) => !name.endsWith(".json")), [], "no copy left once it's back")
   }
 
+  // The last copy is already on disk when Git imports the bundle. Never accept
+  // a new state at that point just because a second inspection sees the same thing.
+  for (const change of ["tracked", "untracked", "branch", "head", "index"]) {
+    const s = setup("during-import-" + change, { ignoreLocal: true })
+    await s.sentNow()
+    let edited = false, writes = 0
+    const evidence = () => [sh(s.checkout, "symbolic-ref", "HEAD"), sh(s.checkout, "rev-parse", "HEAD"), sh(s.checkout, "write-tree"), ...s.files()]
+    let expected = evidence()
+    git.before = (path, args) => {
+      if (path !== s.checkout) return
+      if (args.includes("checkout")) writes++
+      if (!args.includes("unbundle") || edited) return
+      edited = true
+      if (change === "branch") sh(path, "switch", "-qc", "local")
+      else if (change === "head") sh(path, "commit", "--allow-empty", "-qm", "local")
+      else if (change === "index") sh(path, "add", "a.txt")
+      else writeFileSync(join(path, change === "tracked" ? "a.txt" : "new.txt"), "local edit")
+      expected = evidence()
+    }
+    const id = move()
+    const result = await s.returns.bringBack(s.conversation, id)
+    git.before = undefined
+    assert.ok(edited)
+    assert.match(result.kind === "stayed" ? result.reason : "", /checkout changed/, change)
+    assert.equal(s.cloud.records.get(id)?.phase, "given-back")
+    assert.equal(writes, 0)
+    assert.deepEqual(evidence(), expected)
+    if (change === "untracked") assert.equal(readFileSync(join(s.checkout, "new.txt"), "utf8"), "local edit")
+  }
+
+  // An edit in the second member before or during the first write must survive.
+  for (const when of ["second-import", "first-checkout", "missing", "redirected"]) {
+    const s = setup(when)
+    await s.sentNow()
+    const lib = join(s.folder, "lib")
+    sh(root, "clone", "--quiet", s.remote, lib)
+    sh(lib, "remote", "set-url", "origin", REPOSITORY)
+    sh(lib, "config", `url.${s.remote}.insteadOf`, REPOSITORY)
+    const base = await captureMoveCheckpoint(git, lib, mkdtempSync(join(s.folder, "base-")))
+    s.cloud.checkpoints.set(base.checkpoint.sha256, base.file)
+    s.forward((plan) => ({ ...plan, takesCarry: true, others: [{ path: lib, url: REPOSITORY, checkpoint: base.checkpoint }] }))
+    const packs = s.cloud.depart
+    s.cloud.depart = async () => {
+      const departure = await packs()
+      if (when === "missing") return departure
+      const carry = await captureCarry(git, {
+        folder: s.checkout, repositories: [{ path: s.checkout, checkpoint: departure.checkpoint }, { path: lib, url: REPOSITORY, checkpoint: departure.checkpoint }],
+        outside: [], left: [], gone: [],
+      }, mkdtempSync(join(s.folder, "carry-")))
+      s.cloud.checkpoints.set(carry.ref.sha256, carry.file)
+      return { ...departure, carry: carry.ref }
+    }
+    const original = s.files()
+    let writes = 0
+    git.before = (path, args) => {
+      if (args.includes("checkout")) writes++
+      if (when === "redirected" && path === s.checkout && args.includes("unbundle"))
+        sh(lib, "remote", "set-url", "origin", "https://github.com/example/other")
+      if (when === "second-import" ? path === lib && args.includes("unbundle") : path === s.checkout && args.includes("checkout"))
+        writeFileSync(join(lib, "new.txt"), "local edit")
+    }
+    const id = move()
+    const result = await s.returns.bringBack(s.conversation, id)
+    git.before = undefined
+    const reason = result.kind === "stayed" ? result.reason : ""
+    if (when === "missing" || when === "redirected") {
+      assert.match(reason, when === "missing" ? /missing part/ : /original worktree/)
+      assert.equal(writes, 0)
+      assert.deepEqual(s.files(), original)
+      assert.equal(s.cloud.records.get(id)?.phase, "given-back")
+      continue
+    }
+    if (when === "second-import") {
+      assert.match(reason, /checkout changed/)
+      assert.equal(writes, 0)
+      assert.deepEqual(s.files(), original)
+    } else {
+      assert.equal(writes, 1)
+      assert.equal(s.files()[0], "one, changed in the cloud\n")
+      assert.match(reason, /part of the project/)
+      assert.equal(reason.match(/Save your local changes/g)?.length, 1)
+      const plan = JSON.parse(readFileSync(join(s.folder, "returns", id + ".json"), "utf8"))
+      assert.ok(existsSync(plan.kept.file) && existsSync(plan.kept.others[0].file))
+    }
+    assert.equal(readFileSync(join(lib, "new.txt"), "utf8"), "local edit")
+    assert.equal(existsSync(join(lib, "b.txt")), false)
+  }
+
+  // The checkout can finish with an unrelated new file present. Neither verification
+  // failure, record failure nor a restart authorizes cleaning it up to restore a backup.
+  for (const when of ["checkout", "rollback", "restart", "legacy"]) {
+    const s = setup("late-" + when, { ignoreLocal: true })
+    await s.sentNow()
+    const local = join(s.checkout, "new.txt")
+    const edit = () => writeFileSync(local, "independent")
+    const id = move()
+    let imports = 0, writes = 0
+    git.before = (path, args) => {
+      if (path !== s.checkout) return
+      if (args.includes("checkout") && ++writes === 1 && when === "checkout") edit()
+      if (args.includes("unbundle") && ++imports === 2 && when === "rollback") edit()
+    }
+    if (when === "restart" || when === "legacy") {
+      const receiving = Promise.withResolvers<void>()
+      s.hangReceive(receiving.resolve)
+      void s.returns.bringBack(s.conversation, id)
+      await receiving.promise
+      if (when === "legacy") {
+        // The earlier journal named the path but could not prove what was applied.
+        const journal = join(s.folder, "returns", id + ".json")
+        const saved = JSON.parse(readFileSync(journal, "utf8"))
+        writeFileSync(journal, JSON.stringify({ ...saved, laying: [s.checkout] }))
+      } else edit()
+      s.hangReceive(undefined)
+      await s.fresh().settle()
+    } else {
+      if (when === "rollback") s.failReceive(new Error("record failure"))
+      assert.equal((await s.returns.bringBack(s.conversation, id)).kind, "stayed")
+    }
+    git.before = undefined
+    assert.equal(writes, 1, "never repeat an uncertain checkout")
+    assert.equal(s.cloud.records.get(id)?.phase, "given-back")
+    if (when !== "legacy") assert.equal(readFileSync(local, "utf8"), "independent")
+    assert.equal(s.files()[0], "one, changed in the cloud\n")
+    const plan = JSON.parse(readFileSync(join(s.folder, "returns", id + ".json"), "utf8"))
+    assert.ok(existsSync(plan.kept.file))
+    assert.equal(plan.laying[0].path, s.checkout)
+    assert.match(plan.reason, /kept the original/)
+  }
+
   // A host that stops after laying the machine's checkout, before it's recorded taken: the next one takes the worktree
   // up from the copy kept before, never keeping again what's partly the cloud's as the person's.
   {
@@ -436,7 +575,11 @@ try {
     void s.returns.bringBack(s.conversation, id)
     await receiving
     s.hangReceive(undefined)
+    git.before = (path, args) => {
+      if (path === s.checkout) assert.ok(!args.includes("checkout"), "a verified merge is not applied again")
+    }
     await s.fresh().settle()
+    git.before = undefined
     assert.equal(s.cloud.records.get(id)?.phase, "returned")
     const landed = z.object({ landed: z.object({ merged: z.array(z.string()), mine: z.string().optional() }) }).parse(JSON.parse(readFileSync(join(s.folder, "returns", `${id}.json`), "utf8"))).landed
     assert.deepEqual(landed, { merged: ["c.txt"] }, "only the person's edit is theirs, and no branch of the cloud's commits as theirs")
@@ -555,6 +698,8 @@ try {
     const s = setup("several-stay")
     const lib = join(s.folder, "Users", "ada", "worktrees", "lib")
     sh(root, "clone", "--quiet", s.remote, lib)
+    sh(lib, "remote", "set-url", "origin", REPOSITORY)
+    sh(lib, "config", `url.${s.remote}.insteadOf`, REPOSITORY)
     s.forward((plan) => ({ ...plan, others: [{ path: lib, url: REPOSITORY }] }))
     s.cloud.depart = async () => { throw new Error("A Thread goes back between turns: Codex is running a turn.") }
     assert.equal((await s.returns.bringBack(s.conversation, move())).kind, "stayed")
@@ -702,6 +847,33 @@ try {
     assert.deepEqual(s.files(), before, "this Mac's worktree exactly as it was")
   }
 
+  // The cloud accepted the give-back but its answer was lost. A new host must
+  // only reconcile ownership, even when the worktree changes after rollback.
+  {
+    const s = setup("give-back-lost")
+    await s.sentNow()
+    writeFileSync(join(s.checkout, "local.txt"), "kept before merge")
+    const before = s.files()
+    s.failReceive(new Error("record failure"))
+    const giveBack = s.account.giveBackReturn
+    s.account.giveBackReturn = async (...args) => {
+      await giveBack(...args)
+      throw new Error("lost answer")
+    }
+    const id = move()
+    assert.equal((await s.returns.bringBack(s.conversation, id)).kind, "unsettled")
+    assert.deepEqual(s.files(), before, "the verified merge was rolled back")
+    assert.equal(readFileSync(join(s.checkout, "local.txt"), "utf8"), "kept before merge")
+    writeFileSync(join(s.checkout, "a.txt"), "edited after rollback")
+    git.before = (path, args) => {
+      if (path === s.checkout) assert.ok(!args.includes("checkout"), "no repeat after an unheard give-back")
+    }
+    await s.fresh().settle()
+    git.before = undefined
+    assert.equal(s.files()[0], "edited after rollback")
+    assert.equal((await s.fresh().bringBack(s.conversation, id)).kind, "stayed")
+  }
+
   // The release unheard: unsettled, nothing taken; the next host hears it and finishes.
   {
     const s = setup("unheard")
@@ -837,6 +1009,58 @@ try {
     assert.equal(sh(s.project, "symbolic-ref", "--short", "HEAD"), "main", "the project's folder still on its own")
   }
 
+  // A copied checkout can have identical files, index, branch, HEAD and origin.
+  // Neither that clone nor a linked checkout with another backlink is the Thread's.
+  for (const when of ["clone", "backlink", "restart", "origin"]) {
+    const s = setup("identity-" + when, { worktree: true })
+    const id = move()
+    const redirect = () => {
+      const dir = sh(s.checkout, "rev-parse", "--absolute-git-dir")
+      if (when === "backlink") writeFileSync(join(dir, "gitdir"), join(s.folder, "elsewhere", ".git"))
+      else if (when === "origin") sh(s.project, "remote", "set-url", "origin", "https://github.com/example/another")
+      else {
+        const before = s.files()
+        renameSync(s.checkout, s.checkout + "-original")
+        sh(root, "clone", "-q", "--branch", "mako/fix", s.project, s.checkout)
+        sh(s.checkout, "remote", "set-url", "origin", REPOSITORY)
+        for (const file of ["a.txt", "b.txt"]) {
+          const from = join(s.checkout + "-original", file)
+          if (existsSync(from)) copyFileSync(from, join(s.checkout, file))
+        }
+        assert.deepEqual(s.files(), before)
+      }
+    }
+    if (when === "restart") {
+      const receiving = Promise.withResolvers<void>()
+      s.hangReceive(receiving.resolve)
+      void s.returns.bringBack(s.conversation, id)
+      await receiving.promise
+      redirect()
+      s.hangReceive(undefined)
+      await s.fresh().settle()
+      assert.equal(s.cloud.records.get(id)?.phase, "given-back")
+      assert.equal(s.files()[0], "one, changed in the cloud\n")
+      const plan = JSON.parse(readFileSync(join(s.folder, "returns", id + ".json"), "utf8"))
+      assert.ok(existsSync(plan.kept.file))
+    } else {
+      await s.sentNow()
+      redirect()
+      const before = s.files()
+      const follow = new CloudFollow({
+        folder: join(s.folder, "follow"), moves: join(s.folder, "moves"), git, worktrees: s.owner,
+        readCheckpoint: async () => assert.fail("no download for a different checkout"),
+        callThread: async () => assert.fail("no follow request for a different checkout"),
+        returning: () => false, stopped: () => assert.fail("identity changed"),
+      })
+      await assert.rejects(follow.follow(s.cloudThread), /original worktree/)
+      const result = await s.returns.bringBack(s.conversation, id)
+      assert.equal(result.kind, "stayed")
+      assert.equal(s.cloud.records.size, 0)
+      assert.deepEqual(s.files(), before)
+    }
+    assert.equal(s.state()?.state, "elsewhere")
+  }
+
   // The project the worktree was made from is gone (deleted, or moved away): refused before the cloud is asked
   // anything, the project named for the window, the Thread running in the cloud as it was.
   {
@@ -894,10 +1118,43 @@ try {
   // comes back into it.
   {
     const s = setup("folder-gone", { worktree: true })
+    sh(s.checkout, "restore", "a.txt")
+    await s.sentNow()
+    const dir = sh(s.checkout, "rev-parse", "--absolute-git-dir")
+    writeFileSync(join(s.checkout, "staged.txt"), "kept in the original index")
+    sh(s.checkout, "add", "staged.txt")
     rmSync(s.checkout, { recursive: true, force: true })
-    assert.deepEqual(await s.returns.bringBack(s.conversation, move()), { kind: "back" })
+    const result = await s.returns.bringBack(s.conversation, move())
+    assert.deepEqual(result.kind === "back" && result.landed?.merged, ["staged.txt"])
     assert.equal(s.files()[0], "one, changed in the cloud\n")
     assert.equal(sh(s.checkout, "symbolic-ref", "--short", "HEAD"), "mako/fix")
+    assert.equal(sh(s.checkout, "rev-parse", "--absolute-git-dir"), dir)
+    assert.equal(readFileSync(join(s.checkout, "staged.txt"), "utf8"), "kept in the original index")
+  }
+
+  // Even a valid sibling of the right repository is not the missing worktree.
+  {
+    const s = setup("redirected-folder", { worktree: true })
+    const sibling = join(s.folder, "sibling")
+    sh(s.project, "worktree", "add", "--quiet", "--detach", sibling)
+    rmSync(s.checkout, { recursive: true, force: true })
+    symlinkSync(sibling, s.checkout, "junction")
+    const before = s.files()
+    assert.equal((await s.returns.bringBack(s.conversation, move())).kind, "stayed")
+    assert.equal(s.cloud.records.size, 0)
+    assert.deepEqual(s.files(), before)
+  }
+
+  // Losing the worktree does not authorize substituting the project's HEAD.
+  {
+    const s = setup("missing-branch", { worktree: true })
+    sh(s.project, "worktree", "remove", "--force", s.checkout)
+    sh(s.project, "branch", "-D", "mako/fix")
+    const head = sh(s.project, "rev-parse", "HEAD")
+    assert.equal((await s.returns.bringBack(s.conversation, move())).kind, "stayed")
+    assert.equal(s.cloud.records.size, 0)
+    assert.equal(existsSync(s.checkout), false)
+    assert.equal(sh(s.project, "rev-parse", "HEAD"), head)
   }
 
   // A return an earlier version left released, its worktree never kept, whose project went (the six Threads a proof
