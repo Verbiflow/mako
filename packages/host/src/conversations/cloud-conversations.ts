@@ -728,6 +728,8 @@ export class CloudConversations {
     if (channel === "mako:live-start") {
       // SAFETY: the dispatcher parsed this call's arguments with `mako:live-start`'s schema before routing it.
       const [harness, cwd, options] = args as [string, string, LiveStartOptions]
+      if (options.listedProject && (!options.device || options.cloud || options.session || options.resume || options.threadPath))
+        throw new Error("Open the project again to start a new Thread on its device.")
       if (options.cloud) return { handled: true, value: await this.#start(harness, cwd, options) }
       if (options.device !== undefined) return { handled: true, value: await this.#startOn(options.device, harness, cwd, options) }
       const away = options.session === undefined ? undefined : await this.#awayThread(SessionIdSchema.parse(options.session))
@@ -1588,8 +1590,6 @@ export class CloudConversations {
     if (!this.#deviceNames.has(device)) for (const known of (await this.#options.account()?.devices?.().catch(() => undefined))?.devices ?? []) this.#heardDevice(known)
     const name = this.#deviceNames.get(device) ?? "That device"
     const kind = this.#deviceKinds.get(device)
-    const remote = await this.#options.folderRemote?.(folder)
-    if (!remote) throw new Error(`${noRemoteLine(name)}.`)
     const runtime = `d-${device}`
     const id = options.conversationId
     const how = { conversationId: id, runtime }
@@ -1597,7 +1597,24 @@ export class CloudConversations {
     const began = performance.now()
     let checkout
     try {
-      checkout = PlaceCheckoutSchema.parse(decodeRuntimeValue(await this.#callThread(stream, "mako:place-checkout", [{ remote }], how)))
+      if (options.listedProject) {
+        // Already there. Its project root can be a folder of repositories, or have no Git remote at all.
+        const source = options.listedProject
+        const account = this.#options.account()
+        const current = await account?.id()
+        const row = this.#list.sessions().get(source.session)
+        if (this.#closed || !current || current !== source.account || current !== this.#accountId || this.#options.account() !== account ||
+            source.device !== device || row?.runsOn.kind !== "device" || row.runsOn.deviceId !== device ||
+            row.thread !== source.thread || row.conversation !== source.conversation || row.generation !== source.generation ||
+            row.project?.folder !== folder || row.state === "moving" || row.move || this.#list.quietSince(device) ||
+            !this.#entries.get(row.conversation)?.summary?.rail?.source || (this.#reading && !this.#reading.member(device)))
+          throw new Error("The project or its device changed. Reopen the project and choose where to start.")
+        checkout = { folder: row.project.folder }
+      } else {
+        const remote = await this.#options.folderRemote?.(folder)
+        if (!remote) throw new Error(`${noRemoteLine(name)}.`)
+        checkout = PlaceCheckoutSchema.parse(decodeRuntimeValue(await this.#callThread(stream, "mako:place-checkout", [{ remote }], how)))
+      }
     } catch (error) {
       if (error instanceof OwnerUnavailableError) throw new Error(`${name} is asleep or off, so the Thread didn't start there. Start it here or on another place.`, { cause: error })
       throw error
@@ -1611,7 +1628,7 @@ export class CloudConversations {
     this.#follow(entry)
     // The device's own start, in its folder: nothing of this Mac's Thread store, worktree choice or cloud goes with it.
     const start: LiveStartOptions = { ...options }
-    for (const key of ["cloud", "device", "session", "threadPath", "worktreeStart"] as const) delete start[key]
+    for (const key of ["cloud", "device", "listedProject", "session", "threadPath", "worktreeStart"] as const) delete start[key]
     let value: EncodedValue
     try {
       value = await this.#callThread(stream, "mako:live-start", [harness, checkout.folder, start], how)
@@ -3174,6 +3191,9 @@ export class CloudConversations {
         continue
       }
       const summary = listedSummary(row, where, quietSince, row.runsOn.kind === "device" ? this.#deviceKinds.get(row.runsOn.deviceId) : undefined, listedApexOf(row, everyRow), this.#placedName(row))
+      if (this.#accountId && row.runsOn.kind === "device" && row.project && summary.rail && !archived && !row.move && row.state !== "moving") {
+        summary.rail.source = { account: this.#accountId, device: row.runsOn.deviceId, session: row.session, generation: row.generation, conversation: row.conversation, thread: row.thread }
+      }
       if (quietSince !== undefined) summary.cloudContinue = listedContinueChoice(row, everyRow, quiet, this.#runsInCloud)
       const quietWhy = quietSince !== undefined && row.runsOn.kind === "device" ? this.#list.quietWhy(row.runsOn.deviceId) : undefined
       if (quietWhy) summary.quietWhy = quietWhy

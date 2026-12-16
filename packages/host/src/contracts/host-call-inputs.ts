@@ -3566,6 +3566,16 @@ const inputs = {
           })
           .optional(),
         device: z.string().optional(),
+        listedProject: z
+          .object({
+            account: z.string(),
+            device: z.string(),
+            generation: z.number(),
+            session: z.string(),
+            thread: z.string(),
+            conversation: z.string(),
+          })
+          .optional(),
         parent: z
           .object({
             op: z.string(),

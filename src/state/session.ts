@@ -1,3 +1,4 @@
+import { listedProject, syncedProjectStore } from "./synced-project"
 import { windowRoutesStore } from "@/state/window-routes"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { deviceTrust } from "@/state/device-trust"
@@ -975,18 +976,6 @@ async function loadWorktrees() {
   await quietly("worktrees", refreshWorktrees).catch((error) => unread("worktrees", { error }))
 }
 
-/** A listing alone can't vouch for a local checkout, even if its path looks local. */
-function listedOnlyElsewhere(folder: string): boolean {
-  const key = worktreePathKey(folder)
-  let listed = false
-  for (const session of Object.values(acpStore.get().conversations)) {
-    if (worktreePathKey(session.cwd) !== key && (!session.rail?.project || worktreePathKey(session.rail.project.folder) !== key)) continue
-    if (session.elsewhere) listed = true
-    else if (session.kind === "live" && session.session.nativeId) return false
-  }
-  return listed && !threadsStore.get().threads.some((thread) => thread.cwd && worktreePathKey(thread.cwd) === key)
-}
-
 async function chooseWorkspace(defaultPath?: string) {
   const { machine, platform } = store.get()
   if (!machine.chooseFolder) {
@@ -1322,7 +1311,13 @@ export const actions = {
     }
     const { platform } = store.get()
     const project = folder && folder !== "/" && folder !== chatFoldersStore.get().root
-    if (project && platform !== "unknown" && (!localProjectPath(folder, platform === "win32") || listedOnlyElsewhere(folder))) {
+    const listed = project && listedProject(folder)
+    const foreign = platform !== "unknown" && !localProjectPath(folder, platform === "win32")
+    if (listed && (foreign || !threadsStore.get().threads.some(thread => thread.cwd && worktreePathKey(thread.cwd) === worktreePathKey(folder)))) {
+      syncedProjectStore.set({ project: listed })
+      return false
+    }
+    if (project && foreign) {
       const chosen = await chooseWorkspace()
       // A different folder gets a blank Thread, never the requested project's recipe, issue or setup.
       return chosen ? await openLocalThread(chosen) && chosen === folder : false

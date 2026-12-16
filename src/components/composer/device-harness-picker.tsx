@@ -215,7 +215,7 @@ export function DeviceHarnessLine() {
   return device ? <DeviceHarnessLineOn device={device} /> : null
 }
 
-function DeviceHarnessLineOn({ device }: { device: string }) {
+export function DeviceHarnessLineOn({ device }: { device: string }) {
   const harness = useThreads((state) => state.composerHarness)
   const catalog = useDeviceHarnesses((state) => state.byDevice[device])
   const installing = useDeviceHarnesses((state) => state.installing[chosenKey(device, harness)] === true)

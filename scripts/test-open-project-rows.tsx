@@ -17,6 +17,8 @@ import {
   type CloneView,
   type RecentProject,
 } from "../src/state/open-project"
+import { syncedProjectStore, listedProject } from "../src/state/synced-project"
+import { cloudAccountStore } from "../src/state/cloud-account"
 import { acpStore } from "../src/state/acp-state"
 import { changeWithAgent } from "../src/state/recipe-change"
 import { startThreadFromIssue } from "../src/components/pulls/start-from-issue"
@@ -231,9 +233,28 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   }
   acpStore.set({ conversations: { remote } })
   assert.equal(await actions.newConversationIn("c:/other/simulator"), false)
-  assert.equal(tabs.at(-1), picked)
+  assert.equal(choices, 4, "a listed project never opens a picker on its own")
+  assert.deepEqual(syncedProjectStore.get().project?.devices, [], "a device name is not a route")
+  const account = cloudAccountStore.get().account
+  // SAFETY: account fields used by the new Thread destination choice.
+  cloudAccountStore.set({ account: { state: { status: "signed-in", account: { id: "person" }, device: { id: "here" }, connection: "connected" } } as never })
+  const source = { account: "person", device: "there", generation: 1, conversation: remote.key, thread: "a", session: "a1" }
+  const first = { ...remote, cwd: "/worktrees/a", threadId: "a", sessionId: "a1", rail: { source, project: { folder: foreign } } }
+  const second = { ...first, key: "second", cwd: "/worktrees/b", threadId: "b", sessionId: "b1", rail: { ...first.rail, source: { ...source, conversation: "second", thread: "b", session: "b1" } } }
+  acpStore.set({ conversations: { remote: first, second } })
+  assert.equal(await actions.newConversationIn(foreign), false)
+  assert.equal(syncedProjectStore.get().project?.devices.length, 1)
+  assert.equal(syncedProjectStore.get().project?.devices[0]?.folder, foreign)
+  assert.equal(choices, 4)
+  assert.equal(listedProject(first.cwd)?.devices.length, 0, "a worktree cannot stand in for its project")
+  acpStore.set({ conversations: { second: { ...second, quietSince: 1 } } })
+  assert.equal(listedProject(foreign)?.devices[0]?.offline, true)
+  cloudAccountStore.set({ account })
+  assert.equal(listedProject(foreign)?.devices.length, 0, "a route from a previous account cannot be used")
+  syncedProjectStore.set({ project: null })
+  acpStore.set({ conversations: { remote } })
   picked = cwd
-  assert.equal(await actions.newConversationIn(cwd), true, "an exact choice confirms the requested folder")
+  assert.equal(await actions.pickWorkspace(), true, "an explicit local choice opens a local draft")
   picked = null
   const local = recent[0]!.latest!
   threadsStore.set({ threads: [{ ...local, cwd }] })
@@ -246,7 +267,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(tabs.at(-1), chat)
   assert.equal(await actions.newConversationIn("/"), true)
   assert.equal(await actions.newConversationIn(""), true)
-  assert.equal(choices, 6)
+  assert.equal(choices, 5)
   const project = "C:/local/simulator"
   await recipe(project)
   await issue(project)

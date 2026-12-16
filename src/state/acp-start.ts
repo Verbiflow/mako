@@ -397,6 +397,8 @@ function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOp
   restorePendingPlan(starting.settingsTarget, starting.key)
   // The person's message goes back where they wrote it, unless they've written something there since.
   const text = input.initialRequest?.text
+  // A synced project keeps its text in its own dialog. The same path here can be an unrelated project.
+  if (input.listedProject) return false
   const draft = projectDraftKey(starting.cwd)
   if (text?.trim() && !draftText(draft).trim()) rememberDraft(draft, text)
   return false

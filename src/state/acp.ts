@@ -492,7 +492,8 @@ export const acp = {
     /** Run it on a cloud machine, in a clone of `cwd`'s GitHub repository; only a new Thread asks. */
     cloud = false,
     /** Run it on another of the account's devices, by its ID, in its checkout of `cwd`'s remote; only a new Thread asks. */
-    device?: string
+    device?: string,
+    listedProject?: AcpStartOptions["listedProject"]
   ): Promise<boolean> {
     if (!hasBridge()) return false
     const existing = threadPath
@@ -503,7 +504,7 @@ export const acp = {
       return acp.send(prompt, attachments)
     }
     const loadout = device ? await (await import("@/components/composer/start-elsewhere-code")).deviceStartLoadout(device, harness) : undefined
-    if (device && (!loadout || runPlaceStore.get().device !== device)) return false
+    if (device && (!loadout || (listedProject ? listedProject.device !== device : runPlaceStore.get().device !== device))) return false
     // Named from the first prompt, the way every other thread is; the
     // provider's own title replaces it once the session file reports one.
     // The start says the title is only that, so the harness still writes its own.
@@ -515,6 +516,7 @@ export const acp = {
       threadPath,
       placement,
       deviceTuning: loadout?.tuning,
+      ...listedProject && { settingsTarget: { kind: "new" as const, harness, cwd } },
       blocks: displayPrompt ? [{ type: "user", text: displayPrompt }] : [],
       hiddenUserPrompt: displayPrompt === prompt ? null : prompt,
       worktree,
@@ -525,6 +527,7 @@ export const acp = {
     if (worktree && worktreeStart) options.worktreeStart = worktreeStart
     if (cloud) options.cloud = runPlaceStore.get().bring ? { bring: true } : {}
     if (loadout) Object.assign(options, loadout)
+    if (listedProject) options.listedProject = listedProject
     const sent = await launch(starting, options, prompt, attachments)
     if (sent && worktree) void refreshWorktrees().catch(() => {})
     return sent
