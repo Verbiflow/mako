@@ -225,6 +225,25 @@ export class PeerReadingWindow {
     this.#schedule()
   }
 
+  output(row: PeerReadingRow, enrollment: string, path: string, current: (id: string) => PeerReadingRow | undefined, value?: string) {
+    const job = this.#jobs.get(readingId(row))
+    if (!job || job.row.rosterOnly || !this.#allowed(job) || readingRevision(row) !== readingRevision(job.row)) return
+    // The listing can name a Fin whose device journal has since stopped being shared.
+    const producer = (id: string) => {
+      const child = this.#jobs.get(id)
+      if (!child || !this.#allowed(child) || child.row.rosterOnly || child.row.device !== row.device ||
+          child.row.parent?.conversation !== row.conversation || child.row.parent.session !== row.session ||
+          child.row.parent.thread !== row.thread) return
+      return child.row
+    }
+    if (value) {
+      this.#prune = Math.min(this.#prune, expiresAt(Date.now()))
+      this.#schedule(this.#prune)
+    }
+    try { return this.#store.output(row, enrollment, path, { current, producer }, value) }
+    catch { /* A missing or full local store must never fail a foreground open. */ }
+  }
+
   /** Only contiguous saved pages are advertised. Never consult a transport, including on a miss. */
   async capture(key: PeerReadingKey, conversation: CopyConversation): Promise<CopyCapture | null> {
     const id = readingId(key)

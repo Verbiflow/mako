@@ -69,8 +69,8 @@ The separate SQLite file is capped at 512 MiB, plus SQLite's temporary rollback 
 reads stop at half capacity to reserve room for newest pages. A copy holds at most 64 pages and
 4 MiB of display data, with 512 KiB per page. Excess history stays with the owner. No unexpired
 copy is evicted to make space. The store retains message text, plans and display markers.
-Original records, raw tool inputs and outputs, media, attachments, queued requests, controls and
-routing proofs stay out of the file. Pruning reclaims at most one copy per event loop turn.
+Original records, raw tool inputs and outputs, attachments, queued requests, controls and
+routing proofs stay out of display pages. Pruning reclaims at most one copy per event loop turn.
 
 Run `npx tsx scripts/test-peer-reading-window.ts` for the synthetic history reader, scheduler,
 disk restart and offline paging checks.
@@ -125,3 +125,31 @@ parent has never been opened.
 Run `npx tsx --tsconfig tsconfig.app.json scripts/test-desktop-peer-reading.ts` after building the
 workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
 calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.
+
+## Opening files generated on another desktop
+
+An absolute link can point outside a project, including to a temporary file the owner has removed.
+A personal desktop first checks the usual folder and attachment permissions. If those fail, the
+owner can answer from an exact `show` copy or a completed whole-document write in the conversation.
+It checks publication and placement again after the read. Commands, prose, observed edits and
+ambiguous versions grant nothing. The displayed content can therefore be the original output even
+when the path now contains something else. A page opens in a sandbox with only inline assets. A Markdown report cannot open local files or load images beside it.
+
+A parent can also open a local Fin’s reported document, screenshot or PDF when both conversations
+are still shared. The recorded notice must match the Session in the parent’s current roster.
+The file must be in the Fin’s own evidence directory and match the notice’s SHA-256. A link or a
+hash alone cannot read a file. The owner refuses symlinks and hard links for this read.
+
+An explicit open can keep a document, raster image or PDF up to 256 KiB in the desktop’s existing
+reading database. It holds up to 64 references, at most 16 MiB of file bodies within the overall
+database limit. One account and SHA-256 pair stores the verified bytes once across filenames and
+Threads. Each reference requires its own enrollment, device, placement, conversation and exact
+path hash. A Fin report also requires its producer’s current route and reading copy. Losing either
+page removes the reference. Deleting the last reference frees the bytes. Both the activity window
+and the copy’s own age limit offline use to seven days. A local hit checks the digest again.
+
+The compact listing has no verified output manifest. Listing or backfilling history never requests
+a file. The owner must be reachable for a first open. A missing or expired copy waits for another
+explicit open online. Larger retained binaries use the existing signed media route on demand.
+No signed URL is saved in the reading database. An older owner can still answer ordinary file
+reads without the optional output identity. These reads cannot seed an offline file copy.

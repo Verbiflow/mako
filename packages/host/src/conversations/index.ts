@@ -51,6 +51,7 @@ import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type Works
 import { priceEstimate } from "../usage/index.js"
 import type { OwnPrices } from "../contracts/own-prices.js"
 import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
+import { PeerArtifacts } from "./peer-artifacts.js"
 import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
@@ -1069,6 +1070,7 @@ export interface ConversationMethodsDeps {
   agentCallTrust?: AgentCallTrust
   /** The values this host holds or held, hidden in what an agent writes through Mako's tools (`redactHeld`). */
   heldRedaction?(): HeldRedaction | null
+  shownFile?: import("../media/index.js").TurnMedia["shownFile"]
   /** Whether a resolved path is a copy Mako kept of a file this conversation's records name (`ConversationMedia.kept`). */
   keptMedia?: (conversation: string, real: string) => Promise<boolean>
   conversations: Conversations
@@ -1334,6 +1336,19 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-folder-choose", (id: string, folder: string) => live.folderChoose(id, folder))
   methods.handle("mako:live-earlier", (id: string) => live.earlier(id))
   methods.handle("mako:live-bind", (id: string, path: string) => live.bind(id, path))
+  const localFin = (parent: string, thread: string) => {
+    const placement = threads.store?.journalPlacement(parent)
+    const location = placement && conversations.agents ? finLocation(placement, conversations.agents.roster(parent), thread) : null
+    return peerLocation(deps.peerHistory, parent, location)
+  }
+  const artifacts = new PeerArtifacts({
+    fin: localFin,
+    access: deps.peerHistory,
+    shown: deps.shownFile,
+    snapshot: id => live.historySnapshot(id),
+    data: thread => deps.workspaces.threadData?.path(thread),
+    hide: text => redactHeld(text, deps.heldRedaction?.()),
+  })
   methods.handle("mako:read-live-file", (id: string, path: string, purpose?: FileReadPurpose) => {
     const session = live.session(id)
     if (!session) throw new Error("That conversation is unavailable")
@@ -1341,7 +1356,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     // Another device reads through the gateway: only the Thread's folders, never a path anywhere on this Mac.
     const kept = deps.keptMedia
     return files.read(session.cwd, path, dataDir, purpose, hostClient().startsWith(GATEWAY_CLIENT), async real =>
-      live.keptPrompt(id, real) ?? Boolean(await kept?.(id, real)))
+      live.keptPrompt(id, real) ?? Boolean(await kept?.(id, real)), artifacts.lookup(id, path, purpose))
   })
   /** A conversation's folder, browsed from wherever its window is: another device's Files view. */
   const folderIndex = (id: string) => {
@@ -1355,11 +1370,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   // Only the desk's router can resolve a Fin on another host.
   const noRemoteFin: (parent: string, thread: string) => null = () => null
   methods.handle("mako:remote-fin", noRemoteFin)
-  methods.handle("mako:live-fin", (parent: string, thread: string) => {
-    const placement = threads.store?.journalPlacement(parent)
-    const location = placement && conversations.agents ? finLocation(placement, conversations.agents.roster(parent), thread) : null
-    return peerLocation(deps.peerHistory, parent, location)
-  })
+  methods.handle("mako:live-fin", localFin)
   methods.handle("mako:live-snapshot", (id: string) => readPeerHistory(deps.peerHistory, id, () => live.refreshedSnapshot(id)))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
   // What the model saw in a turn: this computer's desk alone may ask (`LOCAL_ONLY` in `transport/callers.ts`).
