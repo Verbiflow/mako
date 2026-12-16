@@ -12,6 +12,12 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   verified rows with `update(row)`, including offline rows. Use the owner device ID, placement
   generation, Thread, Session, conversation, harness and native ID when known. A same-device
   Fin also names its parent Thread, Session and conversation. Each tuple has its own disk key.
+- After a fully authoritative restore of the account, devices and Fin routes, call `retain(keys)`
+  once with every retained identity, including offline ones. Omit withdrawn and opted-out rows.
+  An empty set retires everything. Skip this step if any part of the listing is uncertain or
+  incomplete. The store compares hashes in one transaction, bounded by the existing disk index.
+  Missing reads are cancelled and their copies become inaccessible before incremental reclamation.
+  Use the individual removal methods for subsequent changes.
 - Supply the latest authoritative activity in milliseconds and an opaque content revision.
   Carry live epoch and revision when known. A changed revision queues one newest read. A repaired
   stream gap that invalidates a previously complete revision needs a changed revision as well.

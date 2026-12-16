@@ -840,3 +840,95 @@ test("switching to roster only discards the old body and fences outstanding page
   assert.equal(store.head(readingId(row)), undefined)
   store.close()
 })
+
+test("only explicit authoritative restore retires missing identities across offline restarts", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const parent = listed()
+  const keep = { ...listed(), parent, nativeId: "kept" }
+  const moved = { ...listed(), parent, nativeId: "moved" }
+  const optedOut = { ...listed(), device: "opted-out" }
+  const owner = new LiveHistoryReader()
+  const options: Omit<PeerReadingOptions, "folder"> = { authorized: () => true, read: async () => undefined }
+  const first = open(t, path, options)
+  for (const row of [keep, moved, optedOut]) {
+    first.update(row)
+    first.observe(row, owner.capture(snapshot(row)), first.beginRead())
+    await advance()
+    assert.ok(await capture(first, row))
+  }
+  first.close()
+
+  const partial = open(t, path, options)
+  partial.update({ ...keep, online: false })
+  await advance()
+  partial.close()
+  const disk = new PeerReadingStore(path)
+  t.after(() => disk.close())
+  assert.ok(disk.head(readingId(moved)))
+  assert.ok(disk.head(readingId(optedOut)))
+
+  const restored = open(t, path, options)
+  function* authorized() {
+    yield { ...moved, parent: { ...parent, session: randomUUID() } }
+    yield { ...moved, nativeId: "other" }
+    yield { ...moved, generation: 2 }
+    yield { ...optedOut, account: "other" }
+    for (let generation = 2; generation < 8300; generation++) yield { ...keep, generation }
+    yield keep
+  }
+  function* interrupted() {
+    yield keep
+    throw new Error("incomplete")
+  }
+  assert.throws(() => restored.retain(interrupted()), /incomplete/)
+  assert.ok(disk.head(readingId(moved)))
+  restored.retain(authorized())
+  restored.close() // No maintenance turn before shutdown.
+  assert.ok(disk.head(readingId(keep)))
+  assert.equal(disk.head(readingId(moved)), undefined)
+  assert.equal(disk.head(readingId(optedOut)), undefined)
+  const offline = open(t, path, options)
+  offline.update({ ...keep, online: false })
+  const held = await capture(offline, keep)
+  assert.ok(held)
+  offline.retain([])
+  assert.equal(await held.source.page(undefined, 1), null)
+  assert.equal(await capture(offline, keep), null)
+  assert.equal(disk.head(readingId(keep)), undefined)
+})
+
+test("restore fences pending observations and a delayed owner answer even after readmission", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = listed()
+  const other = listed()
+  const owner = new LiveHistoryReader()
+  const pending = Promise.withResolvers<void>()
+  let signal: AbortSignal | undefined
+  let rosters = 0
+  const cache = open(t, path, {
+    authorized: () => true,
+    roster: () => { rosters++ },
+    read: async (_, input, abort) => {
+      signal = abort
+      await pending.promise
+      return owner.read(row.conversation, input, async () => ({
+        ...snapshot(row), nativeAgents: { limited: false, agents: [] },
+      }))
+    },
+  })
+  cache.update(row)
+  await advance()
+  assert.ok(signal)
+  cache.update(other)
+  cache.observe(other, owner.capture(snapshot(other)), cache.beginRead())
+  cache.retain([])
+  assert.ok(signal.aborted)
+  for (const key of [row, other]) cache.update({ ...key, online: false })
+  pending.resolve()
+  await advance(1000)
+  assert.equal(rosters, 0)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await capture(cache, other), null)
+})

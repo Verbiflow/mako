@@ -97,6 +97,25 @@ export class PeerReadingWindow {
     this.#schedule()
   }
 
+  /** Only after a complete, authoritative restore. A partial listing must never imply withdrawal. */
+  retain(keys: Iterable<PeerReadingKey>): void {
+    const account = this.#account
+    if (this.#closed || !account) return
+    const missing = new Map(this.#jobs)
+    function* retained() {
+      for (const key of keys) {
+        if (key.account !== account) continue
+        const id = readingId(key)
+        missing.delete(id)
+        yield id
+      }
+    }
+    this.#store.retain(retained())
+    for (const job of missing.values()) this.#forget(job)
+    this.#prune = 0
+    this.#schedule()
+  }
+
   update(row: PeerReadingRow): void {
     if (this.#closed || !this.#account || row.account !== this.#account || !Number.isSafeInteger(row.activity)) return
     const id = readingId(row)

@@ -84,6 +84,22 @@ export class PeerReadingStore {
     this.#db.prepare("UPDATE copies SET retired=1 WHERE id=?").run(id)
   }
 
+  /** Bound the temporary index by the copies on disk, even for a much larger owner listing. */
+  retain(ids: Iterable<string>): void {
+    this.#write(() => {
+      this.#db.exec(`
+        CREATE TEMP TABLE missing (id TEXT PRIMARY KEY) WITHOUT ROWID;
+        INSERT INTO missing SELECT id FROM copies WHERE retired=0;
+      `)
+      const keep = this.#db.prepare("DELETE FROM missing WHERE id=?")
+      for (const id of ids) keep.run(id)
+      this.#db.exec(`
+        UPDATE copies SET retired=1 WHERE id IN (SELECT id FROM missing);
+        DROP TABLE missing;
+      `)
+    })
+  }
+
   /** Drain at most one copy per turn. Work and open readers delay expiry. Withdrawal never waits. */
   prune(cutoff: number, held: ReadonlySet<string>, working: ReadonlySet<string>): number | undefined {
     const retired = this.#db.prepare("SELECT id FROM copies WHERE retired=1 LIMIT 1").get()
