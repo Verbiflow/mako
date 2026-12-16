@@ -8,7 +8,6 @@ import { LiveRecords } from "@mako/host/conversations/live-records"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { syncMemory } from "@mako/host/conversations/live-ledger"
 import { SessionMemory } from "@mako/host/threads/session-memory"
-import { finAdmissionFailure } from "./lib/fin-admission-failure.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -269,7 +268,6 @@ const plan = (s: Setup, id: string) => MovePlanSchema.parse(JSON.parse(readFileS
 const CarryArrivalSchema = z.object({ carry: z.object({ sha256: z.string() }).loose().optional() }).loose()
 
 const ReadyFolderSchema = z.object({ folder: z.string() })
-const StagedCheckpointSchema = z.object({ checkpoint: z.object({ sha256: z.string() }) })
 
 const GroupLaunchSchema = z.object({ conversationId: z.string(), account: z.string() })
 const GroupArrivalSchema = z.object({ sessions: z.tuple([z.object({ open: GroupLaunchSchema })]) })
@@ -287,43 +285,20 @@ const groupBindings = {
   changed: ["default", "default"],
 } as const
 
-const admissionFailures = ["reserve-disconnect", "start-disconnect", "reserve-timeout", "start-timeout", "reserve-truncated", "start-truncated"] as const
-
-async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindings | typeof admissionFailures[number] | "all" | "four" | "old" | "limit" | "partial" | "lost" | "race" | "price" | "version" | "sign-in" | "stage-failed" | "slow-stage") {
+async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindings | "all" | "old" | "limit" | "partial" | "lost" | "race" | "price" | "version" | "sign-in") {
   const device = randomUUID()
   const fins: Array<{ conversation: string; child: ThreadId; name: string; op: string; cwd: string }> = []
   const paused: string[] = []
   const cancelled: string[] = []
   const placed: string[] = []
-  const requested: string[] = []
-  const reserveFailure = scenario.startsWith("reserve-")
-  const startFailure = scenario.startsWith("start-")
-  let inFlight = 0
-  let cancelledEarly = false
-  let interrupted: string | undefined
-  const staged = new Set<string>()
-  const wave = Promise.withResolvers<void>()
-  let firstWave = 0
-  let parentCheckpoint: string | undefined
-  const limits: CloudFinStatus = { moves: true, at: clock, day: "2026-01-01", runningSandboxes: 0, reservedTodayCents: 0, planSandboxes: 6, sandboxCentsPerHour: 4, dailySpendCents: 500, spentTodayCents: 0 }
+  const limits: CloudFinStatus = { moves: true, at: clock, day: "2026-01-01", runningSandboxes: 0, reservedTodayCents: 0, planSandboxes: 5, sandboxCentsPerHour: 4, dailySpendCents: 500, spentTodayCents: 0 }
   const held = (start: CloudFinStart, phase: "reserved" | "running" | "cancelled") => ({
     ...start, by: device, phase, cancel: phase === "cancelled", at: clock, generation: 1, planRevision: 1, leaseUntil: clock + 1000, retireUntil: 0, reservedCents: 1,
   })
   let lost = scenario === "lost"
+  let reserves = 0
   let listings = 0
   const bindings = new Map<string, string>()
-  const failure = scenario.endsWith("-timeout") ? "timeout" : scenario.endsWith("-disconnect") ? "disconnect" : "truncated"
-  let admission: Awaited<ReturnType<typeof finAdmissionFailure>> | undefined
-  const attempt = async <T extends { ok: boolean }>(thread: string, call: Promise<T>) => {
-    assert.ok(admission)
-    interrupted ??= JSON.stringify(plan(s, id))
-    inFlight++
-    try {
-      return await admission.race(thread, call)
-    } finally {
-      inFlight--
-    }
-  }
   const s = setup("group-" + scenario, { threads: world.store, make: base => {
     const account = base.account()!
     return {
@@ -337,25 +312,17 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
             savedAt: new Date(0).toISOString(), expiresAt: scenario === "expired" ? new Date(1).toISOString() : null }]
         },
         reserveCloudFin: async start => {
-          requested.push(start.thread)
-          if (reserveFailure && admission && requested.length <= 2) return attempt(start.thread, admission.cloud.reserveCloudFin(start))
-          return scenario === "limit" && requested.length === 2
+          reserves++
+          return scenario === "limit" && reserves === 2
             ? { ok: false, reason: "slots", limits } : { ok: true, reservation: held(start, "reserved"), limits }
         },
         startCloudFin: async start => {
           placed.push(start.thread)
-          if (startFailure && admission && placed.length <= 2) return attempt(start.thread, admission.cloud.startCloudFin(start))
-          if (scenario === "stage-failed") {
-            inFlight++
-            await new Promise(resolve => setImmediate(resolve))
-            inFlight--
-          }
           // Dropping an explicit default would let a launch follow a later account selection.
           if (scenario === "changed") bindings.delete(fins[0]!.conversation)
           return { ok: true, reservation: held(start, "running"), thread: start.thread, machine: "m-0000000000000001", folder: start.folder! }
         },
         cancelCloudFin: async start => {
-          if (inFlight) cancelledEarly = true
           cancelled.push(start.thread)
           return { ok: true, reservation: held(start, "cancelled"), limits }
         },
@@ -376,32 +343,12 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
       },
       sendRecords: async (link, paths) => (await base.sendRecords(link, paths)).map((record, i) => ({ ...record, nativeId: paths[i]!.split("/").at(-1)!.split(".")[0]! })),
       cloud: { ...base.cloud, callThread: async (thread, channel, args, id, options) => {
-        if (channel === "mako:move-stage") {
-          if (thread === s.gateway.made[0]?.threadId) {
-            // Only work started alongside this call can have reached the gateway by the next turn.
-            await new Promise(resolve => setImmediate(resolve))
-            firstWave = placed.length
-            if (scenario === "slow-stage") {
-              assert.equal(firstWave, 1)
-              await wave.promise
-              await new Promise(resolve => setImmediate(resolve))
-            }
-            if (scenario === "stage-failed" || scenario === "slow-stage") throw new Error("Parent staging failed.")
-            if (scenario === "all") {
-              parentCheckpoint = StagedCheckpointSchema.parse(args[0]).checkpoint.sha256
-              writeFileSync(join(s.checkout, "a.txt"), "An edit during staging\n")
-            }
-          }
-          staged.add(thread)
-          if (staged.size === 1) wave.resolve()
-        }
         if (channel !== "mako:move-ready") return base.cloud.callThread(thread, channel, args, id, options)
         const { folder } = ReadyFolderSchema.parse(args[0])
         return encodeRuntimeValue({ folder, tree: true, carry: true, promptActor: true, promptHold: true, account: true,
           ...(scenario === "sign-in" || scenario === "missing-default" || scenario === "named") && { missingSignIns: ["codex"] }, ...scenario !== "old" && { nativeGroup: { codex: scenario === "version" ? "2" : "1" } } })
       } },
       live: { ...base.live, pinnedAccount: id => bindings.get(id), handOff: async id => {
-        assert.equal(staged.size, fins.length + 1, "every machine must finish staging before the first pause")
         paused.push(id)
         return { requestId: randomUUID(), stopped: [] }
       } },
@@ -421,65 +368,23 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
   const parent = s.threads.journalPlacement(s.conversation)!
   const pins = Object.entries(groupBindings).find(([name]) => name === scenario)?.[1]
   if (pins) bindings.set(s.conversation, pins[0])
-  // Leave a batch queued behind the disconnect races to catch any later dispatch.
-  const four = ["stage-failed", "slow-stage", "four", "reserve-disconnect"].includes(scenario)
-  const count = pins ? 1 : four ? 4 : scenario === "start-disconnect" ? 5 : reserveFailure || startFailure ? 2 : 3
-  for (const name of ["one", "two", "three", "four", "five"].slice(0, count)) {
+  for (const name of pins ? ["one"] : ["one", "two", "three"]) {
     const conversation = randomUUID()
     const { thread: child } = s.threads.registerJournal({ conversationId: conversation, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: name, path: "/codex/" + name + ".jsonl" }] }, s.threads.person())
     const cwd = join(s.folder, name)
-    sh(s.checkout, "worktree", "add", "--quiet", "-b", "mako/" + name, cwd, "main")
+    sh(root, "clone", "--quiet", join(s.folder, "remote.git"), cwd)
+    sh(cwd, "checkout", "--quiet", "-b", "mako/" + name)
     const op = "start:" + parent.session + ":" + name
     s.threads.keepEdge({ parent: parent.thread, parentSession: parent.session, child, op, name, role: "worker", origin: "started", asked: { brief: { objective: name } }, createdAt: clock++, startedBy: { kind: "agent", session: parent.session } })
     if (pins) bindings.set(conversation, pins[1])
     fins.push({ conversation, child, op, name, cwd })
   }
   const id = move()
-  if (reserveFailure || startFailure) admission = await finAdmissionFailure(device, limits, failure)
   const before = performance.now()
   const cpu = process.cpuUsage()
-  const result = await s.moves.move(s.conversation, id, { why: "asked" }, { to: { cloud: true, withFins: fins.map(fin => fin.child), centsPerHour: scenario === "price" ? 3 : 4 } }).finally(() => admission?.close(reserveFailure))
+  const result = await s.moves.move(s.conversation, id, { why: "asked" }, { to: { cloud: true, withFins: fins.map(fin => fin.child), centsPerHour: scenario === "price" ? 3 : 4 } })
   const usage = process.cpuUsage(cpu)
   console.log("group", scenario, Math.round(performance.now() - before), "ms", Math.round((usage.user + usage.system) / 1000), "ms CPU")
-  if (admission) {
-    assert.ok(result.kind === "kept-here" && /recover this move/.test(result.reason), JSON.stringify(result))
-    assert.equal(plan(s, id).cleanupPending, undefined)
-    const fresh = s.fresh()
-    await fresh.settle()
-    assert.deepEqual(await fresh.move(s.conversation, id), result)
-    assert.equal(cancelledEarly, false)
-    assert.deepEqual(cancelled, reserveFailure ? requested.slice(1) : requested, "cancel each outstanding intent exactly once")
-    assert.deepEqual(paused, [])
-    assert.equal(s.gateway.answers.size, 0, "a lost answer precludes an automatic refusal")
-    assert.equal(s.gateway.handOvers.size, 0)
-    // Independently reopen the last durable plan as if the host stopped before either reply arrived.
-    assert.ok(interrupted)
-    writeFileSync(join(s.folder, "moves", id + ".json"), interrupted)
-    cancelled.length = 0
-    const restarted = s.fresh()
-    await restarted.settle()
-    assert.deepEqual(await restarted.move(s.conversation, id), result)
-    assert.deepEqual(cancelled, requested)
-    assert.equal(s.gateway.answers.size, 0)
-    assert.equal(s.gateway.handOvers.size, 0)
-    assert.equal(requested.length, reserveFailure ? Math.min(3, count) : count)
-    assert.deepEqual(placed, reserveFailure ? [] : requested.slice(0, 2))
-    assert.equal(state(s)?.state, "here")
-    for (const fin of fins) {
-      const session = s.threads.journalPlacement(fin.conversation)!.session
-      assert.equal(s.threads.execution(session)?.state, "here")
-    }
-    return
-  }
-  if (scenario === "stage-failed" || scenario === "slow-stage") {
-    assert.ok(result.kind === "kept-here" && /Parent staging failed/.test(result.reason), JSON.stringify(result))
-    assert.equal(placed.length, 1, "a failed stage stops the next wave of starts")
-    assert.equal(cancelledEarly, false)
-    assert.equal(cancelled.length, 4)
-    assert.deepEqual(paused, [])
-    assert.equal(s.gateway.handOvers.size, 0)
-    return
-  }
   if (pins) {
     if (["missing-name", "wrong-name", "wrong-harness", "expired", "missing-default", "changed"].includes(scenario)) {
       assert.equal(result.kind, "kept-here", JSON.stringify(result))
@@ -489,13 +394,12 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
       else if (scenario === "changed") assert.match(result.reason, /permissions changed/)
       else {
         assert.match(result.reason, /Reconnect the selected/)
-        assert.equal(requested.length, 0)
+        assert.equal(reserves, 0)
         assert.equal(s.gateway.made.length, 0)
         assert.equal(placed.length, 0)
       }
     } else {
       assert.equal(result.kind, "moved", JSON.stringify(result))
-      assert.equal(firstWave, 1)
       assert.equal(result.fins?.[0]?.at, "destination")
       for (const channel of ["mako:move-arrive", "mako:live-start"]) {
         const opened = s.gateway.calls.filter(call => call.channel === channel).map(call => {
@@ -517,19 +421,12 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
     return
   }
   assert.ok(result.kind === "moved", JSON.stringify(result))
-  assert.equal(new Set(placed).size, count)
-  if (scenario === "four") assert.equal(firstWave, 1)
+  assert.equal(new Set(placed).size, 3)
   assert.equal(s.gateway.made.length, 1, "only the parent needs a separate create")
   assert.deepEqual(result.fins?.map(fin => fin.at), scenario === "lost" ? ["unconfirmed", "source", "source"] :
-    scenario === "partial" ? ["destination", "source", "destination"] : fins.map(() => "destination"), JSON.stringify(result))
+    scenario === "partial" ? ["destination", "source", "destination"] : ["destination", "destination", "destination"], JSON.stringify(result))
   assert.equal(cancelled.length, scenario === "lost" ? 2 : scenario === "partial" ? 1 : 0)
   if (scenario === "all") {
-    assert.equal(firstWave, 3)
-    assert.ok(parentCheckpoint)
-    const final = await captureMoveCheckpoint(git, s.checkout, mkdtempSync(join(root, "final-")))
-    assert.notEqual(final.checkpoint.sha256, parentCheckpoint)
-    const arrival = s.gateway.calls.find(call => call.channel === "mako:move-arrive")
-    assert.equal(StagedCheckpointSchema.parse(arrival?.args[0]).checkpoint.sha256, final.checkpoint.sha256, "the handover includes the edit made during staging")
     const departed = plan(s, id).handoff!
     const back = { ...departed, move: move(), source: departed.target, target: departed.source,
       sessions: departed.sessions.map(session => ({ ...session, generation: session.generation + 2 })) }
@@ -554,8 +451,8 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
 }
 
 try {
-  for (const scenario of [...admissionFailures, "default", "missing-default", "named", "mixed", "missing-name", "wrong-name", "wrong-harness", "expired", "changed",
-    "all", "four", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in", "stage-failed", "slow-stage"] as const) {
+  for (const scenario of ["default", "missing-default", "named", "mixed", "missing-name", "wrong-name", "wrong-harness", "expired", "changed",
+    "all", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in"] as const) {
     const world = new AgentsWorld({ root: join(root, "group-world-" + scenario), noRoomWatch: true, script: () => "Done." })
     try {
       await cloudGroup(world, scenario)

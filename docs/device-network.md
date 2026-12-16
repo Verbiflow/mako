@@ -323,19 +323,6 @@ harness and has not expired. Sessions using the default login rely on the destin
 The source keeps each Session’s exact account binding through launch, including an explicit default.
 Changing that binding during preparation stops the move.
 
-Once the parent’s machine passes its readiness checks and receives the checkout and Session records,
-it can apply them while up to three selected Fins prepare on their own machines. Only the first
-batch can start before the parent finishes staging. A partial batch goes first, so for four Fins
-only one machine starts early. Time on those machines can count even if the parent fails. All
-machines must finish staging before the first pause. Each Thread sends its final changes after
-its own release.
-
-The source records each reservation intent before dispatch and waits for outstanding transfers
-before cancelling unused reservations. A timeout, disconnect or incomplete answer after a reserve
-or start can leave the outcome unknown even when another Fin was refused first. If that happens,
-or the host stops during admission, the move stays here for recovery. The source cancels outstanding
-reservations by ID without repeating a reserve or start or automatically refusing the parent.
-
 For another device the selection goes in `MoveTarget.withFins`. Without it, moving a parent leaves the Fins running where they are. Each selected
 worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
 checks the whole selection and confirms every report route. It transfers up to three Fin worktrees at
