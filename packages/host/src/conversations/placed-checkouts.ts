@@ -18,8 +18,8 @@ const LOOKUP_LIMIT = 3
 
 type DesktopRead = Omit<Parameters<NonNullable<CloudAccount["desktopGitRead"]>>[0], "account" | "device">
 export interface DesktopGitAccess {
-  current?(): Promise<boolean>
-  read(input: DesktopRead): Promise<boolean>
+  current(): Promise<boolean>
+  read?(input: DesktopRead): Promise<boolean>
 }
 
 type Found = { folder: string } | { refused: string }
@@ -134,7 +134,7 @@ export class PlacedCheckouts {
       const current = async () => await allowed() && this.canRead(request.source.account) === github
       if (!await current()) return { refused: "The project changed. Reopen it and check its repositories." }
       const grant = github ? this.explicit(repositories.map(row => row.remote), async id => id === preview.device && await current()) : undefined
-      const access = grant ?? { current, read: async () => false }
+      const access = grant ?? { current }
       const first = repositories[0]!
       return first.path ? this.findProject(name, repositories, access) : this.find(first.remote, access)
     })
@@ -283,9 +283,14 @@ export class PlacedCheckouts {
 
   /** Independent requests may share a display name. Each builds privately until every member is complete. */
   private async clone(name: string, members: readonly Member[], access: DesktopGitAccess | undefined, peer: boolean, sources?: ReadonlyMap<string, string>): Promise<Found> {
+    const check = async () => {
+      if (access && !await access.current()) throw new Error("The project changed. Reopen it and check its repositories.")
+    }
     const began = performance.now()
     const base = name.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^\.+$/, "") || "project"
     try {
+      // A slow lookup can outlast the placement that approved it.
+      await check()
       await mkdir(this.deps.projects, { recursive: true })
       const privateDir = await mkdtemp(join(this.deps.projects, ".cloning-"))
       const making = join(privateDir, "project")
@@ -297,8 +302,10 @@ export class PlacedCheckouts {
           // A previous clone may have taken minutes. Recheck this source before using its objects.
           const key = remoteKey(remote)
           const held = sources?.get(key)
-          if (held && await this.matches(held, key)) {
-            await this.deps.git.run({ cwd: privateDir, args: ["clone", "--quiet", "--no-hardlinks", "--", held, path], timeoutMs: CLONE_MS })
+          const local = held && await this.matches(held, key) ? held : undefined
+          await check()
+          if (local) {
+            await this.deps.git.run({ cwd: privateDir, args: ["clone", "--quiet", "--no-hardlinks", "--", local, path], timeoutMs: CLONE_MS })
             await this.deps.git.output(path, ["remote", "set-url", "origin", remote])
             return
           }
@@ -307,8 +314,9 @@ export class PlacedCheckouts {
           } catch (error) {
             if (checkoutSpaceFailure(errorMessage({ error }))) throw error
             await rm(path, { recursive: true, force: true })
-            if (await access?.read({ operation: "clone", remote, folder: path })) return
+            if (await access?.read?.({ operation: "clone", remote, folder: path })) return
             if (!peer) throw error
+            await check()
             // Only a move has a verified peer bundle to populate an initially unborn repository.
             await rm(path, { recursive: true, force: true })
             await this.deps.git.output(privateDir, ["init", "--quiet", "--", path])
@@ -317,7 +325,7 @@ export class PlacedCheckouts {
         })
         let folder = join(this.deps.projects, base)
         for (let n = 2; await stat(folder).then(() => true, () => false); n += 1) folder = join(this.deps.projects, `${base}-${n}`)
-        if (access?.current && !await access.current()) return { refused: "The project changed. Reopen it and check its repositories." }
+        await check()
         await rename(making, folder)
         hostLog("agents", "cloned a project", { repositories: members.length, folder, ms: Math.round(performance.now() - began) })
         return { folder }

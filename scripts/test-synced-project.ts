@@ -1,6 +1,6 @@
 import { dirtyCheckout, init, localGit, LocalGit, source } from "./lib/synced-project.js"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
@@ -59,20 +59,44 @@ try {
   verifyWork()
   console.log(`Two local repositories. Preview ${Math.round(reviewed - start)} ms, revalidate and reuse ${Math.round(opened - reviewed)} ms.`)
 
-  // Losing placement after ordinary Git finishes must also discard the private checkout.
-  let current = true
-  const ordinary = new class extends Git {
+  // A stale selection must not even start a clone after looking at a mismatched checkout.
+  const stale = join(scratch, "stale")
+  const mismatch = join(scratch, "mismatch")
+  init(mismatch, "api")
+  const other = init(mismatch, "web", "other")
+  let selected = true
+  const scanning = new class extends LocalGit {
     override async run(options: RunOptions) {
-      if (options.args[0] !== "clone") return super.run(options)
-      const member = preview.repositories.find(row => row.remote === options.args.at(-2))!
-      if (member.path === "web") current = false
-      return super.run({ ...options, args: ["clone", "-q", join(request.folder, member.path), options.args.at(-1)!] })
+      const result = await super.run(options)
+      if (options.cwd === other && options.args[0] === "remote") selected = false
+      return result
     }
   }()
-  const staging = join(scratch, "ordinary")
-  const alone = new PlacedCheckouts({ git: ordinary, projects: staging, known: () => [] })
-  await assert.rejects(projectHere(git, alone, request, preview, async () => current ? "here" : "elsewhere", read), /Git couldn’t open/)
-  assert.deepEqual(readdirSync(staging), [])
+  const withdrawn = new PlacedCheckouts({ git: scanning, projects: stale, known: () => [mismatch] })
+  await assert.rejects(projectHere(git, withdrawn, request, preview, async () => selected ? "here" : "elsewhere", read), /Git couldn’t open/)
+  assert.equal(selected, false)
+  assert.deepEqual(scanning.blocked, [])
+  assert.ok(!existsSync(stale))
+
+  // Losing placement during an ordinary clone stops later members and discards the private checkout.
+  for (const stop of ["api", "web"]) {
+    let current = true
+    const started: string[] = []
+    const ordinary = new class extends Git {
+      override async run(options: RunOptions) {
+        if (options.args[0] !== "clone") return super.run(options)
+        const member = preview.repositories.find(row => row.remote === options.args.at(-2))!
+        started.push(member.path)
+        if (member.path === stop) current = false
+        return super.run({ ...options, args: ["clone", "-q", join(request.folder, member.path), options.args.at(-1)!] })
+      }
+    }()
+    const staging = join(scratch, "ordinary")
+    const alone = new PlacedCheckouts({ git: ordinary, projects: staging, known: () => [] })
+    await assert.rejects(projectHere(git, alone, request, preview, async () => current ? "here" : "elsewhere", read), /Git couldn’t open/)
+    assert.deepEqual(started, stop === "api" ? ["api"] : ["api", "web"])
+    assert.deepEqual(readdirSync(staging), [])
+  }
 
   const approved: string[] = []
   const projects = join(scratch, "approved")
@@ -120,9 +144,11 @@ try {
     account = source.account
   }
   afterRead = undefined
+  git.blocked.length = 0
   desktop.deviceId = async () => "changed"
   await assert.rejects(check(expected), /Git couldn’t open/)
   assert.deepEqual(approved, [])
+  assert.deepEqual(git.blocked, [])
   desktop.deviceId = device
   const copies = await Promise.all([check(expected), check(expected)])
   assert.deepEqual(copies, Array(2).fill({ folder: join(projects, "source") }))

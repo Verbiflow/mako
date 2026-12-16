@@ -45,9 +45,10 @@ its worktree. The blank local tab drops the previous device’s workspace when t
 Thread. Opening a row or listing projects never asks Git to prepare a checkout.
 
 Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.
-A desktop read is available only to the matching account on this device. The host checks the placement again
-before spending a grant and before publishing the clone. A move can use a grant for a fresh clone. If an
-existing checkout lacks a commit its own Git cannot fetch, the sending device supplies the missing history.
+A desktop read is available only to the matching account on this device. The host checks the placement after
+looking for a local checkout, before each clone or signed read and again before publishing the project.
+A move can use a grant for a fresh clone. If an existing checkout lacks a commit its own Git cannot fetch,
+the sending device supplies the missing history.
 
 The desk-only `mako:project-here` and peer read `mako:project-source` use the existing host-call envelope.
 An older owner can still take the ordinary start. An unsupported preview leaves the folder choice available.
