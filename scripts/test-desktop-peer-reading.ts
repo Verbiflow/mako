@@ -3,16 +3,19 @@ import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { finsAsChildren, listedFins } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
+import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { withHostClient } from "@mako/host/base/host-client"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveHistoryReadSchema } from "@mako/host/contracts/live-history"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import { decodeRuntimeValue, encodeRuntimeValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
@@ -41,15 +44,16 @@ async function pair(t: TestContext, count = 1) {
   const sibling = { ...row, session: randomUUID(), conversation: randomUUID(), fins: undefined, order: 0 }
   const state = {
     seq: 1, rows: [row, sibling], quiet: false, enrolled: true, allowed: true, text: "first",
-    before: async (_id: string) => {}, bytes: 0, failures: 0,
+    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: false,
   }
   const calls: string[] = []
+  const ids: string[] = []
   const events: RuntimeEvent[] = []
   const operations: { op: string; passive: boolean }[] = []
   const eventsFor = new Map<string, (notice: AccountListNotice) => void>()
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
-    epoch: "owner", revision: 1, requests: [], permissions: [], base: null,
+    epoch: "owner", revision: state.revision, requests: [], permissions: [], base: null,
     blocks: [{ type: "text", text: state.text + listed.conversation, id: "answer" }],
   })
   const reader = new LiveHistoryReader()
@@ -72,7 +76,11 @@ async function pair(t: TestContext, count = 1) {
       watch: (request) => client.watch(request), ssh: (request) => client.ssh(request), close() {}, wake() {}, probe() {},
     }),
     devices: async () => ({ devices: state.allowed ? [{ id: mac, name: "Studio", kind: "desktop" }] : [], current: local }),
-    sessionListings: async () => ({ sessions: state.rows, seq: state.seq, quiet: state.quiet ? [{ deviceId: mac, since: at }] : [] }),
+    sessionListings: async () => {
+      const snapshot = { sessions: state.rows, seq: state.seq, quiet: state.quiet ? [{ deviceId: mac, since: at }] : [] }
+      await state.beforeList()
+      return snapshot
+    },
     onThreadListings: (listen) => { eventsFor.set(local, listen); return () => { eventsFor.delete(local) } },
     createThread: unexpected, askBases: unexpected, sendCheckpoint: unexpected, handOverMove: unexpected,
     refuseMove: unexpected, moveAnswer: unexpected, threadRecords: unexpected, deviceRecords: unexpected, deviceOriginals: unexpected,
@@ -94,14 +102,17 @@ async function pair(t: TestContext, count = 1) {
     invoke: async (channel, args) => {
       const id = String(args[0])
       calls.push(channel)
+      ids.push(id)
       if (channel === "mako:live-fin") return encodeRuntimeValue(finLocation(row, agents, String(args[1])))
       assert.equal((await home.route(channel, args)).handled, false, "the owner reads its own journal")
+      const listed = state.rows.find(item => item.conversation === id)
       const agent = agents.find((agent) => agent.child.conversation === id)
       const value = id === row.conversation ? { ...page(row), nativeAgents: { agents, limited: false } }
-        : id === sibling.conversation ? page(sibling)
+        : listed ? page(listed)
         : agent && { ...page({ ...row, ...agent.child, harness: "claude" }), parent: { thread: row.thread, session: row.session } }
       if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
       if (channel === "mako:live-read") {
+        if (state.mixed) return encodeRuntimeValue({ old: true })
         const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null)
         await state.before(id)
         return encodeRuntimeValue(chunk)
@@ -128,7 +139,13 @@ async function pair(t: TestContext, count = 1) {
   })
   const notice = (notice: AccountListNotice) => eventsFor.get(windows)!(notice)
   const change = (event: AccountListHeard["event"]) => notice({ seq: ++state.seq, event })
-  return { state, row, sibling, mac, agents, calls, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  const saved = () => {
+    const db = new DatabaseSync(join(root, windows, "peer-reading.db"), { readOnly: true })
+    try { return db.prepare("SELECT body FROM pages JOIN copies USING(id) WHERE retired=0").all().map(row => String(row.body)) }
+    finally { db.close() }
+  }
+  const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 50_000 })
+  return { state, row, sibling, mac, agents, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     offline: async () => {
       owner.close()
       state.quiet = true
@@ -147,7 +164,7 @@ async function pair(t: TestContext, count = 1) {
 test("free desktop opens unread parent, second Session and overflow Fin offline after restart", async (t) => {
   const d = await pair(t, 132)
   const end = d.agents.at(-1)!.child
-  await t.waitFor(() => assert.equal(d.calls.length, 134), { timeout: 50_000 })
+  await d.filled()
   assert.ok(d.operations.every(op => op.passive))
   assert.deepEqual([...new Set(d.calls)], ["mako:live-read"])
   assert.equal(d.watched.size, 0)
@@ -162,10 +179,168 @@ test("free desktop opens unread parent, second Session and overflow Fin offline 
     assert.ok(JSON.stringify(snapshot.base?.entries).includes("first" + id))
   }
   assert.equal(d.operations.length, 134)
+  const samples = []
+  for (let i = 0; i < 100; i++) {
+    const begin = performance.now()
+    const child = d.agents[i % 2 ? 0 : 131]!.child
+    assert.equal((await d.bridge.remoteFin(d.row.conversation, child.thread))?.sessionId, child.session)
+    assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+    samples.push(performance.now() - begin)
+  }
+  samples.sort((a, b) => a - b)
+  t.diagnostic(JSON.stringify({ switches: samples.length, p50: samples[49], p95: samples[94], additionalCalls: d.operations.length - 134 }))
+  assert.equal(d.operations.length, 134)
   assert.equal(d.state.failures, 0)
 })
 
 test("a desktop starts a passive head without a foreground open", async (t) => {
   const d = await pair(t)
   await t.waitFor(() => assert.equal(d.operations[0]?.passive, true))
+})
+
+test("a foreground selection and joined callers bypass backfill, and the head is reused", async t => {
+  const d = await pair(t, 132)
+  const selected = d.agents.at(-1)!.child
+  const blocked = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const selectedRead = Promise.withResolvers<void>()
+  const foreground = Promise.withResolvers<void>()
+  d.state.before = async id => {
+    if (id === d.sibling.conversation) {
+      blocked.resolve()
+      await resume.promise
+    } else if (id === selected.conversation) {
+      selectedRead.resolve()
+      await foreground.promise
+    }
+  }
+  await blocked.promise
+  const start = performance.now()
+  try {
+    assert.equal((await d.bridge.remoteFin(d.row.conversation, selected.thread))?.sessionId, selected.session)
+    const open = () => d.bridge.liveRead(selected.conversation, { kind: "snapshot" })
+    const joined = Promise.all([open(), open()])
+    await selectedRead.promise
+    foreground.resolve()
+    const [one, two] = await joined
+
+    assert.deepEqual(one, two)
+    assert.equal(d.ids.filter(id => id === selected.conversation).length, 1)
+    t.diagnostic(JSON.stringify({ foregroundMs: performance.now() - start, calls: d.calls.length }))
+    await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(selected.conversation))))
+    assert.deepEqual(d.calls, ["mako:live-read", "mako:live-read", "mako:live-fin", "mako:live-read"])
+  } finally {
+    resume.resolve()
+    foreground.resolve()
+  }
+})
+
+test("owner return refreshes an offline Fin even when the parent has never been opened", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const child = d.agents[0]!.child
+  const older = { ...d.sibling, thread: child.thread, session: randomUUID(), conversation: randomUUID(), harness: "claude" }
+  d.change({ type: "sessions-listed", sessions: [older] })
+  assert.equal((await d.bridge.remoteFin(d.row.conversation, child.thread))?.sessionId, child.session)
+  const first = await d.bridge.liveSnapshot(child.conversation)
+  assert.ok(first?.copy)
+  d.state.revision++
+  d.state.text = "online"
+  const start = d.events.length
+  await d.online()
+  const returned = d.events.slice(start).flatMap(event => {
+    if (event.type !== "live-listed") return []
+    const listed = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload)
+    return listed.ownerBack ? listed.summaries.map(item => item.session.id) : []
+  })
+  assert.deepEqual(returned, [child.conversation])
+  assert.ok((await d.bridge.liveRead(child.conversation, { kind: "snapshot" })).data.includes("online"))
+})
+
+test("the last window releases copy details and revocation closes even a retained view", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const one = await withHostClient("one", () => d.bridge.liveSnapshot(id))
+  const two = await withHostClient("two", () => d.bridge.liveSnapshot(id))
+  assert.ok(one?.history && two?.history)
+  const token = one.history.token
+  const detail = () => d.bridge.liveRead(id, { kind: "detail", token, at: { kind: "base", id: "answer" } })
+  d.router.disconnected("one")
+  const part = await detail()
+  assert.ok(part.data.includes("first"))
+  await withHostClient("two", () => d.bridge.threadWatched(id, false))
+  await assert.rejects(detail(), /expired/)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "part", record: part.record, offset: 0 }), /expired/)
+  const child = d.agents[0]!.child
+  await d.bridge.remoteFin(id, child.thread)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  d.router.revoked(d.mac)
+  assert.equal(d.router.has(child.conversation), false)
+  await assert.rejects(d.bridge.liveSnapshot(id), /left the account/)
+  await assert.rejects(detail(), /left the account/)
+  assert.deepEqual(d.saved(), [])
+})
+
+test("withdrawal and sign-out retire open copies on disk and in memory", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  await d.bridge.remoteFin(id, child.thread)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  assert.equal(d.router.has(id), false)
+  assert.equal(d.router.has(child.conversation), false)
+  assert.equal(d.saved().length, 1)
+  d.state.enrolled = false
+  d.notice("account-changed")
+  assert.equal(d.router.has(d.sibling.conversation), false)
+  assert.deepEqual(d.saved(), [])
+})
+
+test("a full repair applies missed rows without restoring a later withdrawal", async t => {
+  const d = await pair(t)
+  await d.filled()
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const restored = { ...d.sibling, session: randomUUID(), conversation: randomUUID() }
+  d.state.rows = [d.row, d.sibling, restored]
+  d.state.beforeList = async () => { sent.resolve(); await release.promise }
+  d.notice({ gap: { after: 1, seq: ++d.state.seq, why: "skipped" } })
+  await sent.promise
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  release.resolve()
+  await t.waitFor(() => assert.ok(d.router.has(restored.conversation)))
+  assert.equal(d.router.has(d.row.conversation), false)
+  await d.filled(2)
+  assert.equal(d.saved().some(body => body.includes(d.row.conversation)), false)
+})
+
+test("a shared foreground reply cannot restore a withdrawn and reinstated route", async t => {
+  const d = await pair(t)
+  await d.filled()
+  const id = d.row.conversation
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.before = async () => { sent.resolve(); await release.promise }
+  d.state.text = "withdrawn"
+  d.state.revision++
+  const read = () => d.bridge.liveRead(id, { kind: "snapshot" })
+  const pending = Promise.allSettled([read(), read()])
+  await sent.promise
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  d.change({ type: "sessions-listed", sessions: [d.row] })
+  d.state.before = async () => {}
+  d.state.text = "reinstated"
+  d.state.revision++
+  assert.ok((await read()).data.includes("reinstated"))
+  release.resolve()
+  assert.ok((await pending).every(result => result.status === "rejected"))
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("reinstated"))))
+  assert.ok(d.saved().every(body => !body.includes("withdrawn")))
 })

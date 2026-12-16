@@ -722,7 +722,7 @@ export class CloudConversations {
       entry.readerClosed = true
       peer.off?.readers.delete(entry)
     } else if (entry.readerClosed && snapshotRead(channel, args)) delete entry.readerClosed
-    if (peer?.direct === "removed" && (channel === "mako:live-read" || channel === "mako:live-snapshot"))
+    if (this.#reading && peer?.direct === "removed" && (channel === "mako:live-read" || channel === "mako:live-snapshot"))
       throw new Error("This device has left the account. Open the Thread on its current device.")
     if (peer && entry.runtime && this.#reading?.current(id) && this.#list.quietSince(entry.runtime.slice(2)) &&
         !peer.direct && (channel === "mako:live-read" || channel === "mako:live-snapshot")) {
@@ -2334,7 +2334,7 @@ export class CloudConversations {
       const path = peer?.path
       const off = peer?.off
       const { conversationId, runtime, threadId } = entry
-      const reading = runtime && !passive && (channel === "mako:live-read" || channel === "mako:live-snapshot") ? this.#reading : undefined
+      const reading = runtime && (channel === "mako:live-read" || channel === "mako:live-snapshot") ? this.#reading : undefined
       const row = reading?.current(conversationId)
       const observe = reading?.foreground(conversationId, channel, args)
       const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, ...passive && { passive } }, connection)
