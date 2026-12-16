@@ -20,6 +20,14 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   Background reads use the same local counter. It stays off the wire. A Fin withdrawal can
   share the previous transcript revision, so only a later issued read at that revision can
   replace it. Background synchronization never holds up a foreground answer.
+- Set `busy: true` only for an owner-confirmed working or waiting row. Keep its actual activity
+  timestamp through restarts and clear the flag on settlement. The ordinary seven-day limit then
+  applies immediately, including the usual hold for an open reader.
+- For a still-listed expired parent needed to locate recent Fins, set `rosterOnly: true`.
+  This permits one bounded newest-page validation per revision while listed. It cannot open,
+  store or backfill a parent body. Switching to this scope invalidates existing parent reads.
+  Release the corresponding `CopyHistory` view and remove the row when the need or permission ends.
+  Supply a new revision when the parent's Fin evidence changes.
 - The injected reader sends only passive `mako:live-read` requests to the specified device. Use
   the supplied abort signal. The caller's `authorized` check must cover current membership, device
   trust, opt-outs, ownership and verified parentage. Never supply a local, machine or unverified row.

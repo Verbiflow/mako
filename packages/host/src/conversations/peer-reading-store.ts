@@ -84,15 +84,15 @@ export class PeerReadingStore {
     this.#db.prepare("UPDATE copies SET retired=1 WHERE id=?").run(id)
   }
 
-  /** Drain at most one copy per turn. Expiry waits for an open reader, withdrawal never does. */
-  prune(cutoff: number, held: ReadonlySet<string>): number | undefined {
+  /** Drain at most one copy per turn. Work and open readers delay expiry. Withdrawal never waits. */
+  prune(cutoff: number, held: ReadonlySet<string>, working: ReadonlySet<string>): number | undefined {
     const retired = this.#db.prepare("SELECT id FROM copies WHERE retired=1 LIMIT 1").get()
     if (retired) {
       this.#db.prepare("DELETE FROM copies WHERE id=?").run(retired.id)
       return 0
     }
     const first = this.#db.prepare("SELECT id,activity FROM copies WHERE retired=0 ORDER BY activity LIMIT ?")
-      .all(held.size + 1).find(({ id }) => !held.has(String(id)))
+      .all(held.size + working.size + 1).find(({ id }) => !held.has(String(id)) && !working.has(String(id)))
     if (!first) return
     if (Number(first.activity) >= cutoff) return Number(first.activity)
     this.#db.prepare("DELETE FROM copies WHERE id=?").run(first.id)

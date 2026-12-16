@@ -14,6 +14,11 @@ function expiresAt(activity: number): number {
   return activity + SYNC_WINDOW_MS + 1
 }
 
+// These exceptions last only as long as the owner index reports them. Neither moves the disk clock.
+function due(row: PeerReadingRow): number {
+  return row.busy || row.rosterOnly ? Infinity : expiresAt(row.activity)
+}
+
 const ROWS = 8192
 const REFRESH_MS = 10_000
 const PAGE_INTERVAL = 250
@@ -48,10 +53,11 @@ interface Job {
   recheck?: boolean
   reopened?: boolean
   latest?: Stamp
+  rosterRevision?: string
 }
 
 /**
- * The owner index feeds deltas. A listing does no disk or network work on its caller's stack.
+ * The owner index feeds deltas. Only a change of scope retires existing pages synchronously.
  * A reader can open yesterday's pages while the owner's newest revision is still on the wire.
  */
 export class PeerReadingWindow {
@@ -62,6 +68,7 @@ export class PeerReadingWindow {
   readonly #older = new Set<Job>()
   readonly #foreground = new Map<Job, Observation>()
   readonly #held = new Set<string>()
+  readonly #working = new Set<string>()
   readonly #activity = new Map<string, number>()
   readonly #paused = new Set<string>()
   readonly #busy = new Set<string>()
@@ -95,20 +102,33 @@ export class PeerReadingWindow {
     const id = readingId(row)
     const now = Date.now()
     const existing = this.#jobs.get(id)
-    if (expiresAt(row.activity) <= now && !this.#held.has(id)) {
+    const live = existing?.row.live
+    if (live && row.live?.epoch === live.epoch && row.live.revision < live.revision) return
+    if (due(row) <= now && !this.#held.has(id)) {
       if (existing) this.#forget(existing)
       this.#prune = 0
       if (this.#activity.size < ROWS) this.#activity.set(id, row.activity)
       return this.#schedule()
     }
     if (!existing && this.#jobs.size >= ROWS) return
-    const live = existing?.row.live
-    if (live && row.live?.epoch === live.epoch && row.live.revision < live.revision) return
-    if (existing && existing.row.online === row.online && existing.row.activity === row.activity &&
-        readingRevision(existing.row) === readingRevision(row)) return
-    const job = existing ?? { id, row, since: this.#issued }
-    if ((!existing || existing.row.activity !== row.activity) && this.#activity.size < ROWS) this.#activity.set(id, row.activity)
-    this.#expiry = Math.min(this.#expiry, expiresAt(row.activity))
+    const changedScope = existing && existing.row.rosterOnly !== row.rosterOnly
+    if (existing && !changedScope && existing.row.busy === row.busy && existing.row.online === row.online &&
+        existing.row.activity === row.activity && readingRevision(existing.row) === readingRevision(row)) return
+    // An old reader or a delayed foreground answer must not cross a change of scope.
+    if (changedScope) {
+      this.#forget(existing)
+      this.#store.remove(id)
+      this.#prune = 0
+    }
+    const job: Job = existing && !changedScope ? existing :
+      { id, row, since: this.#issued, latest: existing?.latest, started: existing?.started }
+    if (row.busy && !row.rosterOnly) this.#working.add(id)
+    else if (this.#working.delete(id)) this.#prune = 0
+    if ((!existing || existing.row.activity !== row.activity) && this.#activity.size < ROWS) {
+      this.#activity.set(id, row.activity)
+      if (row.rosterOnly) this.#prune = 0
+    }
+    this.#expiry = Math.min(this.#expiry, due(row))
     job.reopened = false
     job.row = row
     job.earlier = undefined
@@ -131,7 +151,7 @@ export class PeerReadingWindow {
   /** A decoded newest page already obtained by a foreground read. Keep at most two pending references. */
   observe(row: PeerReadingRow, snapshot: PeerSnapshot, read?: number): void {
     const job = this.#jobs.get(readingId(row))
-    if (!job || !job.row.online || readingRevision(row) !== readingRevision(job.row)) return
+    if (!job || !job.row.online || job.row.rosterOnly !== row.rosterOnly || job.row.busy !== row.busy || readingRevision(row) !== readingRevision(job.row)) return
     if (read !== undefined && (!Number.isSafeInteger(read) || read <= job.since || read > this.#issued)) return
     if (read !== undefined && job.latest?.read !== undefined && read <= job.latest.read) return
     const pending = this.#foreground.get(job)
@@ -190,7 +210,7 @@ export class PeerReadingWindow {
   async capture(key: PeerReadingKey, conversation: CopyConversation): Promise<CopyCapture | null> {
     const id = readingId(key)
     const job = this.#jobs.get(id)
-    if (!job || !this.#allowed(job) || conversation.conversationId !== key.conversation || conversation.harness !== key.harness) return null
+    if (!job || job.row.rosterOnly || !this.#allowed(job) || conversation.conversationId !== key.conversation || conversation.harness !== key.harness) return null
     const head = this.#store.head(id)
     if (!head) return null
     const first = this.#store.page(id, key, head, head.total, COPY_PAGE)
@@ -232,13 +252,14 @@ export class PeerReadingWindow {
     this.#heads.delete(job)
     this.#older.delete(job)
     this.#held.delete(job.id)
+    this.#working.delete(job.id)
     this.#foreground.delete(job)
     this.#activity.delete(job.id)
     job.running?.abort()
   }
 
   #allowed(job: Job): boolean {
-    return this.#jobs.get(job.id) === job && (expiresAt(job.row.activity) > Date.now() || this.#held.has(job.id)) &&
+    return this.#jobs.get(job.id) === job && (due(job.row) > Date.now() || this.#held.has(job.id)) &&
       this.#options.authorized(job.row)
   }
 
@@ -273,7 +294,7 @@ export class PeerReadingWindow {
     if (now >= this.#expiry) {
       this.#expiry = Infinity
       for (const job of this.#jobs.values()) {
-        const expires = expiresAt(job.row.activity)
+        const expires = due(job.row)
         if (expires > now) this.#expiry = Math.min(this.#expiry, expires)
         else if (!this.#held.has(job.id)) this.#forget(job)
         else this.#heads.delete(job)
@@ -281,7 +302,7 @@ export class PeerReadingWindow {
       this.#prune = 0
     }
     if (now >= this.#prune && !this.#activity.size) {
-      const first = this.#store.prune(now - SYNC_WINDOW_MS, this.#held)
+      const first = this.#store.prune(now - SYNC_WINDOW_MS, this.#held, this.#working)
       this.#prune = first === undefined ? Infinity : first === 0 ? 0 : expiresAt(first)
     }
     this.#schedule(Math.min(this.#expiry, this.#prune))
@@ -306,10 +327,14 @@ export class PeerReadingWindow {
         }
         if (++examined > 32) return this.#schedule()
         queue.delete(job)
-        if (!this.#allowed(job) || expiresAt(job.row.activity) <= now) continue
-        const held = this.#store.head(job.id)
-        if (!job.earlier && !job.recheck && held?.complete && held.revision === readingRevision(job.row)) continue
-        if ((job.earlier || !this.#options.roster || job.row.parent) && !this.#store.room(!!job.earlier)) continue
+        if (!this.#allowed(job) || due(job.row) <= now) continue
+        if (job.row.rosterOnly) {
+          if (!this.#options.roster || job.row.parent || job.rosterRevision === readingRevision(job.row)) continue
+        } else {
+          const held = this.#store.head(job.id)
+          if (!job.earlier && !job.recheck && held?.complete && held.revision === readingRevision(job.row)) continue
+          if ((job.earlier || !this.#options.roster || job.row.parent) && !this.#store.room(!!job.earlier)) continue
+        }
         this.#headsRead = job.earlier ? 0 : this.#headsRead + 1
         this.#busy.add(device)
         this.#next = now + PAGE_INTERVAL
@@ -402,6 +427,10 @@ export class PeerReadingWindow {
       if (job.row !== row || !this.#allowed(job)) return
     }
     job.failed = false
+    if (row.rosterOnly) {
+      job.rosterRevision = readingRevision(row)
+      return
+    }
     let saved
     try { saved = this.#store.save(id, row, page, Date.now(), job.earlier?.stamp) }
     catch {

@@ -722,3 +722,121 @@ test("the page cap stops work, while remaining owner coordinates distinguish a s
   const copy = await capture(cache, row)
   assert.deepEqual(copy?.snapshot.copy, { at, partial: true })
 })
+
+test("busy Fins keep their real activity through restart and lose the exception when they settle", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const parent = listed()
+  const row: PeerReadingRow = { ...listed(), parent, activity: Date.now() - 8 * 86_400_000 }
+  const reader = new LiveHistoryReader()
+  const options: Omit<PeerReadingOptions, "folder"> = {
+    authorized: () => true,
+    read: async (_, input) => reader.read(row.conversation, input, async () => snapshot(row, 81)),
+  }
+  const first = open(t, path, options)
+  first.update({ ...row, busy: true })
+  await advance()
+  await advance(500)
+  assert.equal((await capture(first, row))?.snapshot.base?.total, 81)
+  first.close()
+  const again = open(t, path, options)
+  const offline = { ...row, online: false }
+  again.update({ ...offline, busy: true })
+  await advance()
+  const held = await capture(again, row)
+  assert.ok(held)
+  again.release(row)
+  await advance()
+  const disk = new DatabaseSync(join(path, "peer-reading.db"))
+  t.after(() => disk.close())
+  assert.equal(disk.prepare("SELECT activity FROM copies").get()?.activity, row.activity)
+  again.update(offline)
+  assert.equal(await held.source.page(undefined, 1), null)
+  assert.equal(await capture(again, row), null)
+  await advance()
+  assert.equal(disk.prepare("SELECT activity FROM copies").get(), undefined)
+})
+
+test("an expired parent validates its roster once per revision without persisting or backfilling a body", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row: PeerReadingRow = { ...listed(), activity: Date.now() - 8 * 86_400_000, rosterOnly: true }
+  const child = listed()
+  const owner = new LiveHistoryReader()
+  const calls: string[] = []
+  const rosters: number[] = []
+  const cache = open(t, path, {
+    authorized: () => true,
+    roster: (_, locations) => rosters.push(locations.length),
+    read: async (_, input) => {
+      calls.push(input.kind)
+      return owner.read(row.conversation, input, async () => ({
+        ...snapshot(row, 161), nativeAgents: { limited: false, agents: finAgents([child]) },
+      }))
+    },
+  })
+  cache.update(row)
+  await advance()
+  for (let i = 0; i < 4; i++) {
+    cache.update({ ...row, online: false })
+    cache.update({ ...row })
+    cache.reconnect(row.device)
+    await advance(11_000)
+  }
+  assert.deepEqual(rosters, [1])
+  cache.update({ ...row, revision: "two" })
+  await advance()
+  await advance(11_000)
+  assert.deepEqual(calls, ["snapshot", "snapshot"])
+  assert.deepEqual(rosters, [1, 1])
+  assert.equal(await capture(cache, row), null)
+  cache.close()
+  const store = new PeerReadingStore(path)
+  assert.equal(store.head(readingId(row)), undefined)
+  store.close()
+})
+
+test("switching to roster only discards the old body and fences outstanding pages and proof", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = listed()
+  const parent: PeerReadingRow = { ...row, activity: Date.now() - 8 * 86_400_000, rosterOnly: true }
+  const owner = new LiveHistoryReader()
+  const snapshotWithFins = { ...snapshot(row, 161), nativeAgents: { limited: false, agents: finAgents([listed()]) } }
+  const older = Promise.withResolvers<void>()
+  const proof = Promise.withResolvers<void>()
+  let allowed = true
+  const calls: string[] = []
+  let rosters = 0
+  const cache = open(t, path, {
+    authorized: () => allowed,
+    roster: () => { rosters++ },
+    read: async (_, input) => {
+      calls.push(input.kind)
+      await (input.kind === "earlier" ? older : proof).promise
+      return owner.read(row.conversation, input, async () => snapshotWithFins)
+    },
+  })
+  cache.update(row)
+  cache.observe(row, owner.capture(snapshotWithFins), cache.beginRead())
+  await advance()
+  await advance()
+  const held = await capture(cache, row)
+  assert.ok(held)
+  assert.deepEqual(calls, ["earlier"])
+  cache.update(parent)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await held.source.page(undefined, 1), null)
+  older.resolve()
+  await turn()
+  await advance(11_000)
+  assert.deepEqual(calls, ["earlier", "snapshot"])
+  allowed = false
+  proof.resolve()
+  await turn()
+  await advance(11_000)
+  assert.equal(rosters, 1)
+  const store = new PeerReadingStore(path)
+  assert.equal(store.head(readingId(row)), undefined)
+  store.close()
+})

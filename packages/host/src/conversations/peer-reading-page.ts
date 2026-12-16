@@ -26,6 +26,10 @@ export interface PeerReadingRow extends PeerReadingKey {
   activity: number
   revision: string
   online: boolean
+  /** The owner still reports work or a wait. The original activity time stands. */
+  busy?: true
+  /** Only the parent's roster is needed to locate its recent Fins. */
+  rosterOnly?: true
   live?: { epoch: string; revision: number }
 }
 
@@ -128,8 +132,8 @@ export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?:
   const count = base?.entries.length ?? 0
   if (blockStart + blocks.length !== blockEnd || blocks.length + count > PAGE_ITEMS ||
       (before && (before.blocks !== blockStart || before.base !== start || !blocks.length && !count))) return
-  const entries = [...base?.entries ?? [], ...blocks].map(readingEntry)
-  const next: Earlier | undefined = before ? { kind: "earlier", token, before } : undefined
+  const entries = row.rosterOnly ? [] : [...base?.entries ?? [], ...blocks].map(readingEntry)
+  const next: Earlier | undefined = before && !row.rosterOnly ? { kind: "earlier", token, before } : undefined
   if (earlier) {
     if (token !== earlier.token || blockEnd !== earlier.before.blocks || start + count !== earlier.before.base) return
     return { entries, next }
