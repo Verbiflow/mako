@@ -30,6 +30,12 @@ list keeps supplying status and attention for an unopened Session. Opening the c
 its live stream. Switching away releases the focus lease used for Fin results while the stream keeps
 delivering background updates.
 
+Overview reads the newest Session’s roster even when you open an older Session or select a Fin in place.
+It stays available on an offline copy without opening the project folder. The account lists up to 100 Fins.
+When the owner supplies a larger count, Overview shows that total and says how many rows have details.
+A full roster replaces the compact list, including questions and answer choices. A copy keeps the last
+reported questions readable. Answers and stops need the live owner.
+
 A Fin running beside its parent appears in the parent's roster. Listing that roster reads no transcripts.
 When you select the Fin on another desktop, the desk sends its parent’s conversation ID and the Fin’s
 Thread ID. The owner looks up that one Fin in its roster and returns its current Session and conversation,

@@ -1,6 +1,8 @@
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { childStateOf, endedUnfinished } from "@mako/host/contracts/children"
 import { RowActions } from "@/components/ui/row-actions"
+import { agentAccess } from "@/state/agents-offered"
+import { useRailAcp } from "@/state/acp-state"
 import { acp } from "@/state/acp"
 import { address, addresseeOf } from "@/state/apex-fins"
 import { doThisFirst } from "@/state/pause-all"
@@ -18,13 +20,15 @@ export function FinRowActions({ agent, conversation, always = false }: {
   conversation: string | undefined
   always?: boolean
 }) {
+  const access = useRailAcp((state) => agentAccess(conversation ? state.conversations[conversation] : undefined))
+  if (access === "read-only") return null
   const addressee = addresseeOf(agent)
   const state = childStateOf(agent)
   const message = endedUnfinished(state) ? "Continue" : state.kind === "ended" && state.outcome === "failed" ? "Retry" : state.kind === "ended" && state.outcome === "stopped" ? "Resume" : "Message"
   const canMessage = Boolean(conversation && addressee)
   const canStop = Boolean(conversation && agent.stoppable)
   // "Do this first": the person's alone, for a Fin that waits for room or works now (design §21).
-  const canFirst = offersDoFirst(agent, conversation)
+  const canFirst = access === "local" && offersDoFirst(agent, conversation)
   if (!canMessage && !canStop && !canFirst) return null
   const hint = message === "Message" ? `Write to ${agent.title} from this composer` : `Write to ${agent.title}: your message ${message === "Retry" ? "tries again from where it failed" : message === "Continue" ? "sends it on from where it ended" : "resumes it"}`
   return (

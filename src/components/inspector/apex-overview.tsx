@@ -3,7 +3,7 @@ import { useExit } from "@/components/ui/exit-motion"
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING, withoutNew } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
-import { openPromoteApex, useApex, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
+import { openPromoteApex, useApex, useApexElsewhere, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
 import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
 import { askWords, childStateOf, childWord, finGroup, finLine, personQuestions, rollup, rollupLabel, rollupLine, sameRollup, type OpenAsk } from "@mako/host/contracts/children"
@@ -25,6 +25,8 @@ import { waitsOutside } from "@/lib/shiver-rows"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import { acp } from "@/state/acp"
+import { overviewSource } from "@/state/agents-offered"
+import { threadRollup } from "@/state/fin-rollup"
 import { railAcpStore, useRailAcp } from "@/state/acp-state"
 import {
   checksWords,
@@ -82,24 +84,28 @@ export function ApexOverview({
   open?: string
   onOpen?: (agent: NativeAgent) => void
 }) {
-  const deliberate = useApex(thread)
+  const source = useRailAcp((state) => overviewSource(state, thread, conversation), shallowEqual)
+  // Only a locally held Apex or one explicitly listed with its account plan has notes here.
+  const listed = useApexElsewhere(thread)
+  const notes = !source.remote || listed
+  const deliberate = useApex(notes ? thread : undefined)
   const promotable = usePromoteOffered()
-  const counts = useRailAcp((state) => rollup(overviewChildren(state, thread, conversation)), sameRollup)
+  const counts = useRailAcp((state) => thread ? threadRollup(state, thread) : rollup(overviewChildren(state, thread, conversation)), sameRollup)
   const stoppable = useRailAcp((state) => overviewChildren(state, thread, conversation).filter((agent) => agent.stoppable).length)
   // Whoever keeps a plan: an Apex, or this Thread once it leads Fins.
-  const keeper = notesKeeper(deliberate, thread, counts.total, apexTitle)
+  const keeper = notes ? notesKeeper(deliberate, thread, counts.total, apexTitle) : undefined
   const planNeedsCount = usePlanNeedsCount(keeper)
   const news = useApexNews(deliberate)
   const stopAll = () => {
-    if (!conversation) return
-    for (const agent of overviewChildren(railAcpStore.get(), thread, conversation)) if (agent.stoppable) void acp.stopAgent(conversation, agent.nativeId)
+    if (!source.action) return
+    for (const agent of overviewChildren(railAcpStore.get(), thread, conversation)) if (agent.stoppable) void acp.stopAgent(source.action, agent.nativeId)
   }
   return (
     <section data-apex-fins={counts.total} data-fin-counts={rollupLabel(counts)} data-deliberate-apex={deliberate ? "" : undefined} aria-label={`${apexTitle}'s ${FIN_WORD}s`} className="mb-1">
       {deliberate ? <ApexHeader apex={deliberate} /> : null}
       <div data-apex-counts className="flex h-7 items-center gap-1.5 px-2 text-label text-faint">
         <span className="tabular min-w-0 shrink truncate">{finsWord(counts.total)} · {rollupLine(counts)}</span>
-        {stoppable && conversation ? (
+        {stoppable && source.action ? (
           <button
             type="button"
             onClick={stopAll}
@@ -110,6 +116,11 @@ export function ApexOverview({
           </button>
         ) : null}
       </div>
+      {source.rows < counts.total || source.capped ? (
+        <p className="px-2 pb-1 text-label text-faint">
+          {!source.rows ? "Only Fin counts are available." : source.rows < counts.total ? `Details available for ${source.rows} of ${counts.total} Fins.` : `The device lists up to ${source.rows} Fins.`}
+        </p>
+      ) : null}
       <OverviewQuiet thread={thread} conversation={conversation} name={deliberate?.name ?? apexTitle} />
       {OVERVIEW_SECTIONS.map((section) => (
         <Fragment key={section}>
@@ -117,6 +128,7 @@ export function ApexOverview({
             section={section}
             thread={thread}
             conversation={conversation}
+            action={source.action}
             apexTitle={apexTitle}
             scroller={scroller}
             open={open}
@@ -129,7 +141,7 @@ export function ApexOverview({
         </Fragment>
       ))}
       <PullsSection thread={thread} conversation={conversation} apexTitle={apexTitle} />
-      {!deliberate && conversation && counts.total > 0 && promotable ? <PromoteLine conversation={conversation} title={apexTitle} /> : null}
+      {!source.remote && !deliberate && conversation && counts.total > 0 && promotable ? <PromoteLine conversation={conversation} title={apexTitle} /> : null}
       {deliberate ? <BetweenSection apex={deliberate} /> : null}
       {/* A Thread that leads Fins keeps a plan and rules too, from its first Fin (`Apexes.keeperOf`). */}
       {keeper ? <PlanSection apex={keeper} /> : null}
@@ -218,6 +230,7 @@ export function OverviewMore({ rest, opened, onToggle }: { rest: number; opened:
 
 const FinSection = memo(function FinSection({
   section,
+  action,
   thread,
   conversation,
   apexTitle,
@@ -228,6 +241,7 @@ const FinSection = memo(function FinSection({
   omit,
 }: {
   section: OverviewSection
+  action: string | undefined
   thread: string | undefined
   conversation: string | undefined
   apexTitle: string
@@ -246,8 +260,8 @@ const FinSection = memo(function FinSection({
   const opened = useOverviewFolds((state) => Boolean(state.opened[key]))
   const shown = useMemo(() => (opened || fins.length <= OVERVIEW_SHOWN ? fins : fins.slice(0, OVERVIEW_SHOWN)), [fins, opened])
   const row = useCallback(
-    (agent: NativeAgent) => <FinRow key={agent.nativeId} agent={agent} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} lit={agent.child?.thread === open} />,
-    [conversation, apexTitle, onOpen, open]
+    (agent: NativeAgent) => <FinRow key={agent.nativeId} agent={agent} conversation={action} apexTitle={apexTitle} onOpen={onOpen} lit={agent.child?.thread === open} />,
+    [action, apexTitle, onOpen, open]
   )
   if (!fins.length) return null
   return (

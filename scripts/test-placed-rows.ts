@@ -8,11 +8,11 @@ import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-ide
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { apexViewStore, finOpening, openFinInApex, threadChildren } from "../src/state/apex-fins"
 import { acpStore, conversationRoster, conversationWork, threadChildren as sharedThreadChildren } from "../src/state/acp-state"
-import { agentsOffered, apexOnScreen, agentsRowReading } from "../src/state/agents-offered"
+import { agentsOffered, apexOnScreen, agentsRowReading, overviewSource } from "../src/state/agents-offered"
 import { threadRollup } from "../src/state/fin-rollup"
 import { overviewSection } from "../src/state/apex-overview"
 import { apexPips } from "../src/state/fin-pips"
-import { applyLiveBatch, applyLiveSnapshot, hydrateLiveSummaries, listLive, unlistLive } from "../src/state/live-recovery"
+import { applyLiveBatch, applyLiveSnapshot, hydrateLiveSummaries, listLive, markLiveOwnerDisconnected, unlistLive } from "../src/state/live-recovery"
 import { foldThreads, placedUnder, threadById } from "../src/web-client/threads"
 import { waitingThreads, webInboxCount } from "../src/web-client/inbox"
 
@@ -258,16 +258,24 @@ test("a remote Overview follows the newest Session from the account row through 
   assert.equal(compact.fins?.length, 100)
   listLive([old, { ...compact, children: full }])
   const counts = () => threadRollup(acpStore.get(), APEX_THREAD)
+  const source = () => overviewSource(acpStore.get(), APEX_THREAD, "older")
   assert.deepEqual(counts(), full, "a compact list cannot lower the owner's total")
   assert.equal(apexPips(acpStore.get(), APEX_THREAD).length, full.total)
   applyLiveSnapshot({ ...snapshot, copy: { at: compact.quietSince! } })
   assert.deepEqual(counts(), full)
+  assert.deepEqual(source(), { remote: true, action: undefined, rows: 100, capped: true })
   assert.equal(apexOnScreen(acpStore.get(), "older"), APEX_THREAD)
   assert.equal(overviewSection(acpStore.get(), APEX_THREAD, "needs").length, 0, "the older Session's question is gone")
   assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 100)
   applyLiveSnapshot({ ...snapshot, nativeAgents })
   assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 130)
   assert.equal(agentsRowReading(acpStore.get(), id).needs, 0)
+  assert.equal(source().action, id, "actions target the roster owner, even from the older Session")
+  markLiveOwnerDisconnected([id])
+  assert.equal(source().action, undefined)
+  assert.equal(counts().total, 130)
+  applyLiveSnapshot({ ...snapshot, nativeAgents })
+  assert.equal(source().action, id)
   hydrateLiveSummaries([{ ...structuredClone(compact), quietSince: undefined }])
   assert.equal(counts().total, 130, "an equivalent compact relist leaves the full roster in place")
   applyLiveBatch({ id, revision: 2, updates: [], nativeAgents: { agents: agents.slice(0, 3), limited: false } })
@@ -277,6 +285,7 @@ test("a remote Overview follows the newest Session from the account row through 
   applyLiveBatch({ id, revision: 4, updates: [], nativeAgents })
   listLive([{ ...compact, elsewhere: "Laptop", epoch: "g2.test.restart", quietSince: undefined }])
   assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 100, "a replacement owner supersedes the old roster")
+  assert.equal(source().action, undefined)
   unlistLive([id, "older"])
   assert.equal(counts().total, 0)
 })
