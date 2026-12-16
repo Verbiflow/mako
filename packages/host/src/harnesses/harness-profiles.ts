@@ -322,11 +322,10 @@ export class HarnessProfiles {
    * A selection made on another harness, as this one lists it: its model by this catalog's own identity (another
    * harness's encoding of it, `claude-opus-5-5[context=1m,fast=false]`, by the model it names), with only the options
    * that model has and values it takes. A model this catalog doesn't list goes as nothing, so the harness runs its
-   * own default rather than refusing every send. With no catalog to hold it to, only a model another harness encoded
-   * is dropped. Undefined in, undefined out.
+   * own default rather than refusing every send. Options need a known target model to validate them.
    */
   async carried(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined): Promise<SessionSettings | undefined> {
-    if (!tuning?.model) return tuning
+    if (!tuning?.model) return undefined
     const profile = await this.forSend(harness, cwd).catch(() => undefined)
     const fit = carriedTuning(profile?.available ? profile.models : undefined, tuning)
     if (fit?.model !== tuning.model)

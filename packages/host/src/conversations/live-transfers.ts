@@ -475,6 +475,7 @@ export class LiveTransfers {
       // as fresh input. An ordinary reconnect needs none because its native conversation already has it.
       const crashed = transfer.continues?.auto && transfer.continues.reason === "host-crashed"
       const manifest = await prepareLiveContext({
+        handoff: true,
         snapshot: source,
         root: join(this.host.dependencies.root, "context"),
         fromBlock: reconnect && !crashed ? source.blocks.length : prior?.coveredBlocks ?? 0,
@@ -501,13 +502,7 @@ export class LiveTransfers {
           modeId &&
           modeId !== connection.session.currentMode
         ) {
-          if (
-            connection.session.modes.length > 0 &&
-            !connection.session.modes.some((mode) => mode.id === modeId)
-          )
-            throw new Error(
-              "The requested agent mode is unavailable for this provider"
-            )
+          requireMode(connection.session.modes, modeId)
           await connection.driver.setMode(bindingId, modeId)
           prepared = {
             ...connection,
@@ -518,6 +513,7 @@ export class LiveTransfers {
           }
         }
       } else {
+        if (!prior && modeId) requireMode(driver.modes, modeId)
         preparedId = bindingId
         this.host.bindingOwners.set(bindingId, source.session.id)
         resident.transferOpening = { bindingId, said: [] }
@@ -584,13 +580,7 @@ export class LiveTransfers {
           held = session.nativeId
         }
         const mode = modeId ?? null
-        if (
-          reconnect &&
-          mode &&
-          session.modes.length > 0 &&
-          !session.modes.some((item) => item.id === mode)
-        )
-          throw new Error("The requested agent mode is unavailable after reconnecting")
+        if (mode) requireMode(session.modes, mode)
         if (mode && mode !== session.currentMode) {
           await driver.setMode(bindingId, mode)
           prepared.session = { ...session, currentMode: mode }
@@ -1031,6 +1021,12 @@ function undoSwitch(current: LiveSnapshot, control: ConversationControl, before:
       }),
     },
   }
+}
+
+/** Check the declared selection before launch and the modes actually offered before a switch commits. */
+function requireMode(modes: readonly LiveSessionMode[] | undefined, id: string): void {
+  if (modes?.length && !modes.some(mode => mode.id === id))
+    throw new Error("The requested agent mode is unavailable for this provider")
 }
 
 /**

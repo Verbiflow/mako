@@ -201,6 +201,10 @@ try {
   await owner.start("alpha", root, { conversationId: id })
   await until(() => owner.snapshot(id)?.session.status === "ready")
   owner.submit(id, randomUUID(), "Original task")
+  await until(() => sent.length === 1)
+  owner.observe({ type: "live-update", id, update: {
+    kind: "tool", id: "check", title: "Check", name: "Check", status: "completed", output: "海".repeat(32_000) + " parser passed",
+  } })
   await finish(id, "Original answer with the decision: keep the parser")
   const request = command("beta", "Review the implementation")
   request.modeId = "plan"
@@ -265,10 +269,11 @@ try {
   assert.equal(firstTransfer?.state.kind, "accepted")
   if (firstTransfer?.state.kind !== "accepted")
     throw new Error("Missing manifest")
-  assert.match(
-    readFileSync(firstTransfer.state.manifest.file, "utf8"),
-    /keep the parser/
-  )
+  const history = readFileSync(firstTransfer.state.manifest.file, "utf8")
+  assert.match(history, /Original task[\s\S]*parser passed[\s\S]*keep the parser/)
+  assert.ok(Buffer.byteLength(history) <= 24 * 1024)
+  assert.doesNotMatch(history, /Review the implementation/)
+  assert.deepEqual(firstTransfer.state.manifest.resources, [])
   assert.deepEqual(noted, [["beta", `native-${beta.id}`, dirname(firstTransfer.state.manifest.file)]],
     "the transcript is noted as the session it opened, for the record store to keep with it")
   await finish(beta.id, "Review found a missing attachment test")
@@ -351,6 +356,13 @@ try {
   await finish(id, "Fix applied")
   await until(() => sent.length === 4)
   await finish(beta.id, "Fix verified")
+
+  const beforeMode = sent.length
+  const invalid = { ...command("broken", "Unsupported mode"), modeId: "source-only" }
+  owner.transfer(id, invalid)
+  await until(() => owner.snapshot(id)?.control?.transfers.find(item => item.input.id === invalid.id)?.state.kind === "failed")
+  assert.equal(sent.length, beforeMode)
+  assert.equal(owner.snapshot(id)?.session.harness, "beta")
 
   const closedBeforeFailure = closed.length
   failDestination = true

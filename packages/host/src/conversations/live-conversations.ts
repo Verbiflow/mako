@@ -2054,7 +2054,7 @@ export class LiveConversations {
     return pin ?? undefined
   }
 
-  /** The conversation's whole transcript as a file, the bundle a switch hands over (`prepareLiveContext`). */
+  /** An explicit export keeps the full bundle, including child transcripts. */
   async transcriptBundle(id: string): Promise<{ file: string } | null> {
     const snapshot = await this.historySnapshot(id)
     if (!snapshot) return null
