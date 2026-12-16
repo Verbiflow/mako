@@ -1196,6 +1196,7 @@ export const actions = {
     addTab(tab)
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
     store.set({
+      elsewhere: undefined,
       meta: tab.session.meta,
       messages: tab.session.messages,
       stream: null,

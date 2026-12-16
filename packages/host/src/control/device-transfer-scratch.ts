@@ -7,6 +7,7 @@ import { z } from "zod"
 import { checkName, MAX_CHUNK, MAX_ENTRIES, nameKey, PIECE_HASH } from "./device-transfer-manifest.js"
 import { checkParents, statKey } from "./device-transfer-write.js"
 
+export const SCRATCH_WINDOW = { chunk: MAX_CHUNK, batch: DEVICE_TRANSFER_BATCH_BYTES }
 export type Item = z.infer<typeof ScratchItem>
 export type Check = () => Promise<void>
 export const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex")
@@ -77,7 +78,10 @@ export class ScratchSource {
   #revision = ""
   #rootKey = ""
 
-  constructor(root: string) {
+  readonly #window: typeof SCRATCH_WINDOW
+
+  constructor(root: string, window = SCRATCH_WINDOW) {
+    this.#window = window
     this.#root = root
   }
 
@@ -154,7 +158,7 @@ export class ScratchSource {
   }
 
   async read(ranges: Slice[], hashesOnly: boolean, check: Check) {
-    checkRanges(ranges, (path) => this.#files.get(path)?.item, hashesOnly ? VERIFY_BYTES : DEVICE_TRANSFER_BATCH_BYTES)
+    checkRanges(ranges, (path) => this.#files.get(path)?.item, hashesOnly ? VERIFY_BYTES : this.#window.batch, this.#window.chunk)
     const hashes: string[] = []
     const data: string[] = []
     for (const range of ranges) {

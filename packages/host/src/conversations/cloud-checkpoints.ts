@@ -452,6 +452,7 @@ export class CloudCheckpoints {
       // The project can be opted out or checkpoints switched off while Git packs the checkout.
       const allowed = async () => {
         if (await this.#isOff(thread) || await this.#options.optedOut?.(found.project)) return false
+        plan.checkPlace?.()
         const current = this.#options.account()
         return current?.sendCloudCheckpointBundle === account.sendCloudCheckpointBundle &&
           current.keepCloudCheckpoint === account.keepCloudCheckpoint
@@ -667,7 +668,7 @@ export function crowdedFolders(untracked: readonly string[]): string[] {
  * untracked files (both skipped whole, `skip`), and each path named like a secret or untracked past
  * `DEVICE_CHECKPOINT_FILE_MAX_BYTES`, by absolute and relative path.
  */
-export async function checkoutWork(git: Git, checkout: string): Promise<{ changed: number; unpushed: number; left: Array<MoveLeft & { relative: string }>; skip: string[] }> {
+export async function checkoutWork(git: Git, checkout: string, required = false): Promise<{ changed: number; unpushed: number; left: Array<MoveLeft & { relative: string }>; skip: string[] }> {
   const read = { cwd: checkout, timeoutMs: 60_000, read: true, idle: true, background: true } as const
   const [status, ahead, heavy] = await Promise.all([
     git.run({ ...read, args: ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", ".", ...HEAVY_SKIP], maxBytes: 32 * 1024 * 1024 }),
@@ -680,7 +681,8 @@ export async function checkoutWork(git: Git, checkout: string): Promise<{ change
   const folder = (relative: string): MoveLeft & { relative: string } => ({ path: join(checkout, relative), relative, why: "folder" })
   const heavyFolders = heavy.stdout.toString("utf8").split("\0").filter(Boolean).map((each) => each.replace(/\/$/, ""))
   left.push(...heavyFolders.map(folder))
-  const crowded = crowdedFolders(entries.filter((entry) => entry.startsWith("??")).map((entry) => entry.slice(3)))
+  // A move cannot omit source files because a folder holds many of them.
+  const crowded = required ? [] : crowdedFolders(entries.filter((entry) => entry.startsWith("??")).map((entry) => entry.slice(3)))
   left.push(...crowded.map(folder))
   const inCrowded = (relative: string) => crowded.some((each) => relative.startsWith(`${each}/`))
   let changed = 0
@@ -695,7 +697,9 @@ export async function checkoutWork(git: Git, checkout: string): Promise<{ change
   }
   const sizes = await mapLimit(untracked, 32, (relative) => stat(join(checkout, relative)).then((each) => each.size, () => 0))
   for (const [i, relative] of untracked.entries()) {
-    if (sizes[i]! > DEVICE_CHECKPOINT_FILE_MAX_BYTES) left.push({ path: join(checkout, relative), relative, why: "too-large" })
+    if (sizes[i]! <= DEVICE_CHECKPOINT_FILE_MAX_BYTES) continue
+    if (required) throw new Error(`${relative} exceeds the ${DEVICE_CHECKPOINT_FILE_MAX_BYTES / 1024 ** 2} MiB file limit. Move it separately or ignore it if the Thread can run without it.`)
+    left.push({ path: join(checkout, relative), relative, why: "too-large" })
   }
   return {
     changed,
@@ -711,12 +715,12 @@ export async function checkoutWork(git: Git, checkout: string): Promise<{ change
  * file whose text looks like a secret (`scan`), all named in `left`. A cloud checkpoint and a cloud start that brings a
  * folder's changes both take a checkout this way.
  */
-export async function captureLeaving(git: Git, checkout: string, scratch: string, work: Awaited<ReturnType<typeof checkoutWork>>, scan: SecretScan, maxBytes: number, previous?: CapturedBefore): Promise<Awaited<ReturnType<typeof captureMoveCheckpoint>> & { left: MoveLeft[] }> {
+export async function captureLeaving(git: Git, checkout: string, scratch: string, work: Awaited<ReturnType<typeof checkoutWork>>, scan: SecretScan, maxBytes: number, previous?: CapturedBefore, base?: string | null): Promise<Awaited<ReturnType<typeof captureMoveCheckpoint>> & { left: MoveLeft[] }> {
   const screen: NonNullable<CaptureScreen["screen"]> = async (blobs, read) => {
     const secrets = await scan.secrets(blobs.map((each) => each.blob), read)
     return blobs.filter((each) => namedLikeSecret(each.path) || secrets.has(each.blob)).map((each) => each.path)
   }
-  const captured = await captureMoveCheckpoint(git, checkout, scratch, maxBytes, undefined, previous, [], work.left.map((each) => each.relative), { skip: work.skip, screen })
+  const captured = await captureMoveCheckpoint(git, checkout, scratch, maxBytes, undefined, previous, [], work.left.map((each) => each.relative), { skip: work.skip, screen, base })
   const left: MoveLeft[] = [...work.left.map(({ path, why }) => ({ path, why })), ...captured.screened.map((path) => ({ path: join(checkout, path), why: "secret" as const }))]
   return { ...captured, left }
 }
@@ -726,8 +730,10 @@ export async function captureLeaving(git: Git, checkout: string, scratch: string
  * one (`scan`, once per blob), relative to the checkout; undefined when none does. One Git call lists them, a second reads
  * the blobs never checked.
  */
-export async function unpushedSecret(git: Git, checkout: string, scan: SecretScan): Promise<string | undefined> {
-  const listed = await git.run({ cwd: checkout, args: ["log", "-z", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "--format=", "HEAD", "--not", "--remotes"], timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024, codes: [0, 128], read: true, idle: true, background: true })
+export async function unpushedSecret(git: Git, checkout: string, scan: SecretScan, peer?: { head: string; base: string | null }): Promise<string | undefined> {
+  if (peer && peer.head === peer.base) return
+  const range = peer ? ["-m", peer.head, ...peer.base ? ["^" + peer.base] : []] : ["HEAD", "--not", "--remotes"]
+  const listed = await git.run({ cwd: checkout, args: ["log", "-z", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "--format=", ...range], timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024, codes: [0, 128], read: true, idle: true, background: true })
   if (listed.truncated || listed.code !== 0) throw new Error("Git could not check the unpushed commits")
   const fields = listed.stdout.toString("utf8").split("\0").filter(Boolean)
   const added: ScreenedBlob[] = []
