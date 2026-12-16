@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -37,6 +37,7 @@ import { applyLiveSnapshot, listLive, unlistLive } from "../src/state/live-recov
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
 async function pair(t: TestContext, count = 1, options: {
+  olderRoster?: boolean
   mixed?: boolean; old?: boolean; busy?: boolean | "waiting"; oldChildren?: boolean; native?: boolean; long?: boolean; queue?: boolean
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
@@ -77,6 +78,13 @@ async function pair(t: TestContext, count = 1, options: {
     ...report, listedAt: at, runsOn: { kind: "device", deviceId: mac },
   }))
   const rows = publish(now, options.busy)
+  if (options.olderRoster) {
+    const waiting = agents.at(-2)!
+    waiting.child.state = { kind: "blocked", question: "Private decision", on: "approval" }
+    waiting.title = "Private report"
+    waiting.child.path = "/private/journal"
+    delete agents.at(-1)!.child.state
+  }
   const row = rows.find(item => item.conversation === parent)!
   const sibling = rows.find(item => item.conversation === older)!
   assert.ok(row && sibling)
@@ -250,6 +258,7 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
   return { state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+    routes: () => readFile(join(root, windows, "conversations.json"), "utf8"),
     offline: async (ready?: string) => {
       owner.close()
       state.quiet = true
@@ -333,6 +342,61 @@ test("free desktop opens unread parent, second Session and overflow Fin offline 
   applyLiveSnapshot(live, undefined, undefined, true)
   assert.deepEqual(source(), { remote: true, rows: 132, action: id, capped: false })
   assert.equal(d.calls.filter(channel => channel === "mako:live-fin").length, 0)
+})
+
+test("a mixed roster counts proven missing details without publishing a question, report, path or action", async t => {
+  const d = await pair(t, 102, { olderRoster: true })
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
+  await d.offline()
+  const summary = d.router.summaries().find(item => item.session.id === d.row.conversation)!
+  assert.equal(summary.fins?.length, 101)
+  assert.equal(summary.children?.total, 102)
+  assert.deepEqual(summary.fins?.at(-1)?.state, { kind: "blocked", on: "approval", question: "Waiting for approval" })
+  assert.doesNotMatch(JSON.stringify(summary) + await d.routes(), /Private decision|Private report|private\/journal/)
+  const offered = () => overviewSource(acpStore.get(), d.row.thread, d.row.conversation)
+  listLive([summary])
+  t.after(() => unlistLive([d.row.conversation]))
+  assert.deepEqual(offered(), { remote: true, rows: 101, action: undefined, capped: false })
+  assert.equal(d.calls.includes("mako:live-fin"), false)
+})
+
+test("the quiet Overview retires overflow on a gap and same-clock replacement", async t => {
+  const d = await pair(t, 103)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
+  await d.offline()
+  const rows = () => d.router.summaries().find(item => item.session.id === d.row.conversation)?.fins?.length
+  const listed = () => d.events.flatMap(event => event.type === "live-listed" ?
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
+    .filter(item => item.session.id === d.row.conversation).at(-1)?.fins?.length
+  assert.equal(rows(), 103)
+  assert.equal(listed(), 103)
+  const pause = Promise.withResolvers<void>()
+  d.state.beforeList = () => pause.promise
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  try {
+    assert.equal(rows(), 100)
+    assert.equal(listed(), 100)
+  } finally { pause.resolve() }
+  await t.waitFor(() => assert.equal(listed(), 103))
+  const changed = { ...d.row, fins: d.row.fins!.map((fin, i) => i ? fin : { ...fin, thread: ThreadIdSchema.parse(randomUUID()) }) }
+  d.change({ type: "sessions-listed", sessions: [changed] })
+  assert.equal(rows(), 100)
+  assert.equal(listed(), 100)
+  d.change({ type: "sessions-listed", sessions: [d.row] })
+  assert.equal(rows(), 100)
+  assert.equal(d.calls.includes("mako:live-fin"), false)
+})
+
+test("route age hides offline overflow on the quiet desktop even without another listing", async t => {
+  const d = await pair(t, 102)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
+  await d.offline()
+  const rows = () => d.router.summaries().find(item => item.session.id === d.row.conversation)?.fins?.length
+  assert.equal(rows(), 102)
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + SYNC_WINDOW_MS + 1 })
+  assert.equal(rows(), 100)
+  await d.offline()
+  assert.equal(rows(), 100)
 })
 
 test("a desktop starts a passive head without a foreground open", async (t) => {
