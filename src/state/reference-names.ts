@@ -1,5 +1,7 @@
+import { useMemo } from "react"
+import { selectableTranscripts } from "@/lib/reference-search"
 import { mentionScorer } from "@/lib/fuzzy"
-import { mentionAt } from "@/lib/mentions"
+import { mentionAt, tokenize } from "@/lib/mentions"
 import { threadLabelKey } from "@/lib/thread-references"
 import type { ThreadRef } from "@/lib/types"
 import { rowThread, threadGroupsStore, useThreadGroups } from "@/state/thread-groups"
@@ -14,8 +16,8 @@ export function referenceName(ref: ThreadRef): string | undefined {
 export function composerMention(text: string, caret: number) {
   return mentionAt(text, caret, (query) => {
     const score = mentionScorer(query)
-    const matches = (title?: string) => !!title && score(title.toLowerCase()) !== null
-    return threadsStore.get().threads.some((ref) =>
+    const matches = (title?: string) => title?.includes("#") && score(title.toLowerCase()) !== null
+    return selectableTranscripts(threadsStore.get().threads).some((ref) =>
       matches(ref.title) || matches(referenceName(ref)))
   })
 }
@@ -27,10 +29,16 @@ export function useReferenceName(ref: ThreadRef | undefined) {
 }
 
 export function useReferenceLabelKey(text: string) {
-  const needed = text.includes("@thread:")
+  // Typing prose around a chip must not re-resolve it against the whole catalog.
+  const tokens = text.includes("@thread:")
+    ? tokenize(text).flatMap((part) => part.kind === "thread" ? [part.raw] : []).join(" ")
+    : ""
+  const needed = Boolean(tokens)
   const name = useThreadTitleLookup(needed)
   const threadOf = useThreadGroups((state) => needed ? state.threadOf : undefined)
-  return useThreads((state) => threadOf
-    ? threadLabelKey(text, state.threads, state.loaded, (ref) => name(rowThread(ref, threadOf), ref.path) ?? ref.title)
-    : "")
+  const threads = useThreads((state) => needed ? state.threads : undefined)
+  const loaded = useThreads((state) => needed && state.loaded)
+  return useMemo(() => threadOf && threads
+    ? threadLabelKey(tokens, threads, loaded, (ref) => name(rowThread(ref, threadOf), ref.path) ?? ref.title)
+    : "", [tokens, threads, loaded, threadOf, name])
 }

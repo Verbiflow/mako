@@ -131,7 +131,8 @@ export async function prepareThreadReferences(
 ): Promise<Map<string, PreparedThreadReference>> {
   const prepared = await prepareThreadTokens(threadTokens(text), (harness, id) => findThreadReference(threads, harness, id), contextBatch)
   // A rename can land during preparation. Only label what this catalog resolved.
-  if (name) for (const entry of prepared.values()) {
+  if (!name) return prepared
+  for (const entry of prepared.values()) {
     if (!entry.thread) continue
     const title = name(entry.thread)
     if (!title) continue

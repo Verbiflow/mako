@@ -1,4 +1,4 @@
-import { capabilityToken, threadToken } from "@/lib/mentions"
+import { capabilityToken, fileToken, threadToken } from "@/lib/mentions"
 import { isMakoServerName } from "@/lib/composer-capabilities"
 import { fileName } from "@/lib/format"
 import { skillChipTitle, skillSourceLabel, type SkillAppendixEntry } from "@/lib/skill-references"
@@ -52,7 +52,7 @@ export function FileChip({
   const [open, setOpen] = useState(false)
   if (!interactive) {
     return (
-      <span className={chip} title={path} data-copy-file={path} data-copy-record={recordId} data-copy-reference={`@${path}`}>
+      <span className={chip} title={path} data-copy-file={path} data-copy-record={recordId} data-copy-reference={fileToken(path)}>
         {body}
       </span>
     )
@@ -65,7 +65,7 @@ export function FileChip({
           title={`Preview ${body}`}
           data-copy-file={path}
           data-copy-record={recordId}
-          data-copy-reference={`@${path}`}
+          data-copy-reference={fileToken(path)}
           className={cn(chip, "pressable leading-[1.25]")}
         >
           {recordId ? <ContextGlyph mimeType={mimeType} /> : null}

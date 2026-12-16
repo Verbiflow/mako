@@ -1,3 +1,4 @@
+import { threadReferenceId } from "@mako/sessions/thread-references"
 import { fuzzyScore, mentionScorer } from "@/lib/fuzzy"
 import { handleProject, handleSearchKey } from "@/lib/thread-handle"
 import type { ThreadRef } from "@/lib/types"
@@ -22,13 +23,52 @@ export function bestReferences<T>(items: readonly T[], score: (item: T) => numbe
   return top
 }
 
+type Lookup = (id: string | undefined, path: string) => string | undefined
+
+// The desk replaces the catalog as one snapshot. Reuse its selectable rows
+// for the next draft and for deciding whether # is part of a title.
+const catalogs = new WeakMap<readonly ThreadRef[], readonly ThreadRef[]>()
+
+export function selectableTranscripts(refs: readonly ThreadRef[]) {
+  const held = catalogs.get(refs)
+  if (held) return held
+  // Two rows at one path cannot be read separately. Nor can the menu
+  // distinguish two rows that would insert the very same Session token.
+  const seen = new Set<string>()
+  const conflicts = new Set<string>()
+  const keys = refs.map((ref) => {
+    const key = ref.harness + "\0" + threadReferenceId(ref)
+    for (const value of [ref.path, key]) {
+      if (seen.has(value)) conflicts.add(value)
+      seen.add(value)
+    }
+    return key
+  })
+  const selectable = conflicts.size
+    ? refs.filter((ref, i) => !conflicts.has(ref.path) && !conflicts.has(keys[i]!))
+    : refs
+  catalogs.set(refs, selectable)
+  return selectable
+}
+
+interface TranscriptRow {
+  ref: ThreadRef
+  id?: string
+  project?: string
+  detail: string
+  native?: string
+  title?: string
+  folded?: string
+  snapshot?: Lookup
+}
+
 /** Only catalog rows have transcript tokens. A remote listing can name a row, never grant access to one. */
 export function transcriptIndex(
   refs: readonly ThreadRef[],
   threadOf: (ref: ThreadRef) => string | undefined,
   folderMap: (path: string) => string | undefined,
-) {
-  return refs.map((ref) => {
+): TranscriptRow[] {
+  return selectableTranscripts(refs).map((ref) => {
     const id = threadOf(ref)
     const project = handleProject(ref, folderMap)
     const handle = id ? handleSearchKey(id, project) : ""
@@ -41,22 +81,28 @@ export function transcriptIndex(
 /** Resolve current names at read time. The only derived text to refresh on a rename is that row's folded
  * name. No publication waits for indexing, and a delayed catalog refresh cannot put an old name back. */
 export function matchingTranscripts(
-  index: ReturnType<typeof transcriptIndex>,
+  index: TranscriptRow[],
   query: string,
-  name: (id: string | undefined, path: string) => string | undefined,
+  name: Lookup,
 ) {
   const term = query.trim().toLowerCase()
   const score = mentionScorer(query)
   const matches = (text: string | undefined) => text === term ? Number.MAX_SAFE_INTEGER : text ? score(text) : null
   return bestReferences(term ? index : index.slice(0, REFERENCE_LIMIT), (row) => {
-    const title = name(row.id, row.ref.path) ?? row.ref.title
-    if (title !== row.title) {
-      row.title = title
-      row.folded = title?.toLowerCase()
+    // The lookup captures the current title maps. Another keystroke with
+    // the same snapshot needs no title lookups or case folding.
+    if (row.snapshot !== name) {
+      const title = name(row.id, row.ref.path) ?? row.ref.title
+      if (title !== row.title) {
+        row.title = title
+        row.folded = title?.toLowerCase()
+      }
+      row.snapshot = name
     }
+    const { folded } = row
     if (!term) return 0
-    const primary = matches(row.folded)
-    const alias = row.folded !== row.native ? matches(row.native) : null
+    const primary = matches(folded)
+    const alias = folded !== row.native ? matches(row.native) : null
     const detail = query.includes(" ") ? null : fuzzyScore(term, row.detail)
     if (primary === null && alias === null && detail === null) return null
     return Math.max(primary ?? 0, (alias ?? 0) * 0.9, (detail ?? 0) * 0.8)

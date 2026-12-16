@@ -28,7 +28,7 @@ export type CapabilitySigil = "$" | "/"
 /** Keep workspace references as names in the prompt. Quote a path that
  * would split into several tokens or be mistaken for a different kind. */
 export function fileToken(path: string): string {
-  return "@" + (/\s|"|^(?:ctx|thread):/.test(path) ? JSON.stringify(path) : path)
+  return "@" + (/[\s"\\]|^(?:ctx|thread):/.test(path) ? JSON.stringify(path) : path)
 }
 
 // Recognize a complete JSON string before the ordinary single-word form.
@@ -197,13 +197,14 @@ export function mentionAt(text: string, caret: number, matchesName?: (query: str
   const from = Math.max(0, caret - 401)
   const line = text.slice(from, caret)
   let start = -1
+  let hash = -1
   for (const match of line.matchAll(/[@/#]/g)) {
     const at = from + match.index
     if (at && !/\s/.test(text[at - 1]!)) continue
-    if (match[0] === "#" && start >= 0 && text[start] === "@" &&
-      (!matchesName || matchesName(text.slice(start + 1, caret)))) continue
-    start = at
+    if (match[0] === "#") hash = at
+    else start = at
   }
+  if (hash > start && (text[start] !== "@" || (matchesName && !matchesName(text.slice(start + 1, caret))))) start = hash
   const sigil = text[start]
   if (sigil !== "@" && sigil !== "/" && sigil !== "#") return null
   const query = text.slice(start + 1, caret)

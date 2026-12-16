@@ -281,14 +281,17 @@ searchable. A pick inserts the Session's full reference token. Two Sessions with
 therefore attach different transcripts. An already open picker and draft chips follow renames.
 
 Existing drafts keep their tokens and recover their labels as soon as the catalog and names load. A saved
-window rename still wins over a generated name. A newer explicit Thread name takes precedence. No scan or
-migration is needed for search. A pending edit stays visible across a reload of the list and earlier host
-replies. If the host refuses the edits, the last confirmed name returns.
+window rename still wins over a generated name. A newer explicit Thread name takes precedence. Search needs no
+transcript scan or migration. A pending edit stays visible across a reload and earlier host replies.
+If the host refuses the edits, the last confirmed name returns. A generated title that arrives during
+an edit leaves each Session’s saved window name on its original path.
 
 Search reads the current names alongside the desk's existing transcript catalog. The picker folds a changed name
 on demand and ranks the cached keys before drawing the results. It never reads a transcript to find a name.
 A listing on another computer can name a catalog copy, but a listing alone gives no access to a transcript.
-Only picking a reference or sending a draft that contains one requests its transcript.
+Only picking a reference or sending a draft that contains one requests its transcript. The picker omits rows
+that would share a token or transcript path. Sending resolves against the current catalog even after a pick.
+A removed or ambiguous reference stays unavailable.
 
 ### Spaces in the composer picker
 
@@ -299,11 +302,14 @@ with the slash against the first word, as in `use /code rev`. A spaced slash in 
 Two spaces, a line break or sentence punctuation end the query. A separate `#` searches issues and pull
 requests unless it continues a matching transcript name such as `@Build #42`. Selecting a file or folder
 with spaces quotes the entire path, as in `@"reports/Q4 plan.md"`. The draft and prompt keep the same
-workspace reference. This does not upload the file or read its contents.
+workspace reference. The transcript preserves the quotes and escapes when you copy a chip.
+This does not upload the file or read its contents.
 
 Space never picks a row. In a spaced search, use Tab or click a row, or use the arrows then Enter. Enter
 without arrow navigation dismisses the suggestions and leaves the message unsent. Escape keeps the menu
 closed while you keep typing in that phrase. With no results the composer keeps its usual keys.
+A row you select with the arrows stays selected when a rename moves it. If it leaves the list,
+Enter or Tab dismisses the remaining suggestions until you choose again.
 
 ## The tab model
 

@@ -198,7 +198,7 @@ export function MentionMenu({
         const { path, folder } = item
         const suffix = folder ? "/" : ""
         return { score, item: {
-          value: fileToken(path + suffix), key: item.key, title: fileName(path) + suffix,
+          value: fileToken(path + suffix), title: fileName(path) + suffix,
           hint: fileDir(path), badge: item.changed ? "changed" : undefined, code: true,
           icon: folder ? <FolderIcon className="size-3.5 text-muted-foreground" /> :
             <FileIcon className={cn("size-3.5", fileKind(path) === "code" && "text-muted-foreground")} />,
@@ -271,13 +271,13 @@ export function MentionMenu({
         const session = ref.title !== title ? ref.title : undefined
         const value = threadToken(ref.harness, threadReferenceId(ref))
         return { score, item: {
-          key: value, value, title: title ?? "Untitled conversation",
+          value, title: title ?? "Untitled conversation",
           hint: [harnessTitle(ref.harness), session, where].filter(Boolean).join(" · "),
           icon: <HarnessIcon harness={ref.harness} className="size-3.5" />,
         } }
       }),
       ...fileMatches,
-    ]).map(({ item }) => ({ ...item, indices: [] }))
+    ]).map(({ item }) => ({ ...item, key: item.value, indices: [] }))
     return rows.length ? [{ label: "Context", rows }] : []
   }, [appView, blockedPull, git, kind, fileMatches, pull, query, titleOf, transcripts, typed])
 
@@ -450,19 +450,19 @@ export function MentionMenu({
   )
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups])
 
-  const [navigated, setNavigated] = useState(false)
-  const [cursor, setCursor] = useState(0)
+  // Live title, issue and file results can reorder while a key is held.
+  // A missing selection has no successor until the person navigates again.
+  const [choice, setChoice] = useState<{ key: string; keyboard: boolean } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const listId = useId()
 
   const [lastQuery, setLastQuery] = useState(query)
   if (lastQuery !== query) {
     setLastQuery(query)
-    setCursor(0)
-    setNavigated(false)
+    setChoice(null)
   }
-  const needsChoice = query.includes(" ") && !navigated
-  const active = Math.min(cursor, Math.max(rows.length - 1, 0))
+  const needsChoice = query.includes(" ") && !choice?.keyboard
+  const active = choice ? rows.findIndex((row) => row.key === choice.key) : 0
 
   // A typed `$5` or `/usr` has nothing to offer; the menu steps aside rather
   // than covering the draft with an empty panel or swallowing Enter.
@@ -486,10 +486,12 @@ export function MentionMenu({
 
   // Capture-phase so the menu wins these keys before the textarea sees them.
   useEffect(() => {
-    if (hidden) return
+    // If a live update removes the selected row, even an empty menu
+    // must consume the confirmation instead of sending the unfinished draft.
+    if (hidden && active >= 0) return
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return
-      if (event.key === "Escape") {
+      if (event.key === "Escape" || (active < 0 && (event.key === "Enter" || event.key === "Tab"))) {
         event.preventDefault()
         event.stopPropagation()
         onDismiss()
@@ -499,18 +501,10 @@ export function MentionMenu({
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault()
         event.stopPropagation()
-        setNavigated(true)
-        setCursor((value) => {
-          const next =
-            (Math.min(value, rows.length - 1) +
-              (event.key === "ArrowDown" ? 1 : -1) +
-              rows.length) %
-            rows.length
-          listRef.current
-            ?.querySelector(`[data-index="${next}"]`)
-            ?.scrollIntoView({ block: "nearest" })
-          return next
-        })
+        const down = event.key === "ArrowDown"
+        const next = down ? (active + 1) % rows.length : (active <= 0 ? rows.length : active) - 1
+        setChoice({ key: rows[next]!.key, keyboard: true })
+        listRef.current?.querySelector(`[data-index="${next}"]`)?.scrollIntoView({ block: "nearest" })
         return
       }
       if (event.key === "Enter" || event.key === "Tab") {
@@ -599,7 +593,7 @@ export function MentionMenu({
                 const selected = at === active
                 return (
                   <button
-                    key={row.value}
+                    key={row.key}
                     id={`${listId}-${at}`}
                     type="button"
                     role="option"
@@ -607,7 +601,7 @@ export function MentionMenu({
                     data-index={at}
                     title={row.blocked ?? row.hint}
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseMove={() => setCursor(at)}
+                    onMouseMove={() => { if (!selected) setChoice({ key: row.key, keyboard: false }) }}
                     aria-disabled={row.inert || undefined}
                     onClick={() => row.inert || onPick(row.value, row.context)}
                     className={cn(
@@ -771,5 +765,5 @@ function rankReferences<T extends Omit<Row, "indices"> & { key: string }>(
 ): Row[] {
   const score = mentionScorer(query)
   return bestReferences(query.trim() ? items : items.slice(0, REFERENCE_LIMIT), (item) => score(item.key.toLowerCase()))
-    .map(({ item }) => ({ ...item, indices: [] }))
+    .map(({ item }) => ({ ...item, key: item.value, indices: [] }))
 }

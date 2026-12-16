@@ -62,7 +62,7 @@ let told: ThreadTitleEntry[] | null = null
 interface Renaming {
   confirmed: ThreadTitleEntry
   pending: ThreadTitleEntry[]
-  override?: string
+  overrides: Map<string, string>
 }
 const renaming = new Map<string, Renaming>()
 
@@ -95,7 +95,7 @@ export function applyThreadTitles(entries: readonly ThreadTitleEntry[]): void {
     const edits = renaming.get(entry.thread)
     if (!edits) return entry
     edits.confirmed = entry
-    edits.override = undefined
+    if (entry.source !== "auto") edits.overrides.clear()
     // An echo acknowledges that edit and everything before it. An unrelated window's
     // update is the fallback if our outstanding writes are refused.
     const at = edits.pending.findIndex((edit) => edit.title === entry.title && edit.source === (entry.source ?? "user"))
@@ -154,8 +154,9 @@ export async function renameThreadTitle(input: { thread?: string; path: string; 
   const edits: Renaming = renaming.get(thread) ?? {
     confirmed: before ? { thread, ...before } : { thread, title: null },
     pending: [],
-    override: previousOverride,
+    overrides: new Map(),
   }
+  if (previousOverride) edits.overrides.set(input.path, previousOverride)
   const edit: ThreadTitleEntry = { thread, title: next || null, source: "user" }
   edits.pending.push(edit)
   renaming.set(thread, edits)
@@ -170,7 +171,11 @@ export async function renameThreadTitle(input: { thread?: string; path: string; 
     publish([edits.pending.at(-1) ?? edits.confirmed])
     if (edits.pending.length) return
     renaming.delete(thread)
-    if (edits.override) setPref("titleOverrides", { ...prefsStore.get().titleOverrides, [input.path]: edits.override })
+    if (edits.overrides.size) {
+      // A later edit may have come from a different Session. Never move an
+      // override to its path or overwrite a newer preference there.
+      setPref("titleOverrides", { ...Object.fromEntries(edits.overrides), ...prefsStore.get().titleOverrides })
+    }
     toast.error("The thread kept its name", { description: error instanceof Error ? error.message : String(error) })
   }
 }

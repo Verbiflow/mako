@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Prose } from "../src/components/transcript/markdown"
-import { hasThreadToken, threadToken, toggleThreadToken } from "../src/lib/mentions"
+import { fileToken, hasThreadToken, threadToken, toggleThreadToken, tokenize } from "../src/lib/mentions"
 import { readSent } from "../src/lib/context/sent"
 import { sentDraft, writeDraft } from "../src/lib/context/draft"
 import { threadsStore } from "../src/state/threads"
@@ -31,6 +31,20 @@ const token = threadToken(referenced.harness, referenced.nativeId)
 const render = (raw: string) => {
   const read = readSent(raw)
   return renderToStaticMarkup(<Prose text={read.body} sent={{ items: read.items, records: new Map() }} />)
+}
+
+// Rendering and copying a workspace chip must preserve its kind even when
+// Markdown sees escapes, formatting or another reference inside the name.
+for (const path of [
+  "reports/Q4 plan.md", "reports/Q4 archive/", "thread:mock:id", "ctx:local",
+  'reports/Q4 "draft" \\ @thread:mock:id', 'reports/**bold** "quoted" plan.md', "a\\*b",
+]) {
+  const spelling = fileToken(path)
+  const html = render(writeDraft({ draft: "Check " + spelling + " then compare @reports/Q4", records: [] }).text)
+  const copies = [...html.matchAll(/data-copy-reference="([^"]*)"/g)].map((hit) =>
+    hit[1]!.replaceAll("&quot;", '"').replaceAll("&amp;", "&"))
+  assert.deepEqual(copies, [spelling, "@reports/Q4"], path)
+  assert.deepEqual(tokenize(copies.join(" ")).flatMap((part) => part.kind === "file" ? [part.path] : []), [path, "reports/Q4"])
 }
 
 /* What a send writes ---------------------------------------------------------- */
@@ -217,7 +231,7 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   await loadThreadTitles()
   assert.equal(referenceName(original), "Before restart", "a newer persisted rename wins over a legacy override")
   applyThreadTitles([{ thread, title: "Generated name", source: "auto" }, { thread: duplicate.threadId, title }])
-  const search = (query: string, entries = opened) => matchingTranscripts(entries, query, threadTitle).map(({ item }) => item.ref)
+  const search = (query: string, entries = opened) => matchingTranscripts(entries, query, (id, path) => threadTitle(id, path)).map(({ item }) => item.ref)
   assert.deepEqual(search("Legacy rename"), [original])
   assert.deepEqual(search("Generated name"), [target])
   assert.deepEqual(search("Outdated override"), [])
@@ -226,6 +240,13 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
     ...duplicate, threadId: "thread-" + i, path: "/test/" + i, nativeId: "session-" + i,
   }))], (ref) => ref.threadId, () => undefined)
   search("Generated name", many)
+  let reads = 0
+  const snapshot = (id?: string, path?: string) => {
+    reads++
+    return threadTitle(id, path)
+  }
+  for (const query of ["", "g", "ge", "gen", "generated name"]) matchingTranscripts(many, query, snapshot)
+  assert.equal(reads, many.length, "a phrase consults the title snapshot once per candidate")
   const beforeRename = many.map((row) => row.folded)
   const earlier = rename("Temporary name")
   const latest = rename(title)
@@ -285,7 +306,7 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   assert.equal(composerMention("@file.md #42", 12)?.sigil, "#")
   const exact = "AuthenticationServiceRefactor"
   const collisions = Array.from({ length: 9 }, (_, i) => ({
-    ...duplicate, title: "AuthenticationServiceRefacto-r " + i, threadId: "collision-" + i,
+    ...duplicate, path: "/collision/" + i, nativeId: "other-" + i, title: "AuthenticationServiceRefacto-r " + i, threadId: "collision-" + i,
   }))
   applyThreadTitles([{ thread, title: exact }])
   const { fuzzyScore } = await import("../src/lib/fuzzy")
@@ -302,6 +323,35 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   assert.deepEqual(paths, [target.path], "only the picked transcript was read, once")
   assert.equal(sentAgain.get(selected)?.context?.title, "Other window")
   assert.deepEqual(search("Other window"), [original, target])
+  const samePath = [target, { ...duplicate, path: target.path }]
+  assert.equal(threadLabelKey(selected, samePath), "")
+  assert.equal((await prepareThreadReferences(selected, samePath, referenceName)).get(selected)?.context, null)
+  assert.deepEqual(paths, [target.path], "decorating a reference cannot read a shared path")
+  assert.deepEqual(search("Other window", transcriptIndex(samePath, (ref) => ref.threadId, () => undefined)), [])
+  const firstPath = Promise.withResolvers<{ thread: string; title: string }>()
+  const secondPath = Promise.withResolvers<{ thread: string; title: string }>()
+  writes.push(firstPath, secondPath)
+  const legacy = { [original.path]: "First override", [target.path]: "Second override" }
+  prefsStore.set({ titleOverrides: legacy })
+  const one = rename("First edit")
+  const two = renameThreadTitle({ thread, path: target.path, title: "Second edit", shown: "First edit" })
+  applyThreadTitles([{ thread, title: "Generated during rename", source: "auto" }])
+  firstPath.reject(new Error("Refused"))
+  await one
+  assert.equal(referenceName(original), "Second edit")
+  secondPath.reject(new Error("Refused"))
+  await two
+  assert.deepEqual(prefsStore.get().titleOverrides, legacy)
+  assert.equal(referenceName(original), "First override")
+  assert.equal(referenceName(target), "Second override")
+  const pending = Promise.withResolvers<{ thread: string; title: string }>()
+  writes.push(pending)
+  const overtaken = rename("Third edit")
+  applyThreadTitles([{ thread, title: "Other window" }])
+  pending.reject(new Error("Refused"))
+  await overtaken
+  assert.equal(referenceName(original), "Other window")
+  assert.equal(prefsStore.get().titleOverrides[original.path], undefined)
   Reflect.deleteProperty(globalThis, "window")
   const id = crypto.randomUUID()
   const listing = {
