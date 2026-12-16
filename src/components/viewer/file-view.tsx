@@ -23,16 +23,11 @@ import { fileLanguage } from "@/lib/file-kinds"
 import { HighlightPool } from "@/lib/highlight-pool"
 import { FileIcon } from "lucide-react"
 import { formatBytes } from "@/lib/format"
-import Markdown from "react-markdown"
-import remarkGfm from "remark-gfm"
 import { Prose } from "@/components/transcript/markdown"
 import { TabularPreview } from "@/components/viewer/tabular-preview"
 import { ZoomImage } from "@/components/viewer/zoom-surface"
 import type { FileContents } from "@/lib/types"
 import { viewerFileUrl, type ViewerRenderMode } from "@/state/viewer"
-
-// A peer grants one document. A relative asset must never resolve against this desktop's own files.
-const PAGE_POLICY = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:">`
 
 /**
  * A file, rendered according to its current contents and selected mode.
@@ -91,10 +86,6 @@ export function FileView({
     return () => cancelAnimationFrame(raf)
   }, [file, line, mode])
 
-  if (file.withheld) return <p className="p-5 text-ui text-muted-foreground">{file.withheld}</p>
-  if (mode === "preview" && file.generatedSha256 && !file.previewUrl && filePreviewFormat(file.path) === "html")
-    return <ArtifactPreview html={PAGE_POLICY + file.contents} name={file.path.split(/[\\/]/).at(-1) ?? "Page"} />
-
   const diagnostic = file.diagnostic ?? diagnosticFormat(file.path)
   if (mode === "preview" && diagnostic && file.previewUrl)
     return (
@@ -133,15 +124,6 @@ export function FileView({
     )
 
   if (mode === "preview" && isMarkdownPath(file.path)) {
-    if (file.generatedSha256) return (
-      <div ref={host} className="mako-prose mx-auto max-w-4xl p-5 sm:p-7">
-        <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{
-          img: ({ alt }) => <span>{alt}</span>,
-          a: ({ href, children }) => href && /^https?:\/\//i.test(href)
-            ? <a href={href} target="_blank" rel="noreferrer noopener">{children}</a> : <span>{children}</span>,
-        }}>{file.contents}</Markdown>
-      </div>
-    )
     return (
       <div ref={host}>
         <Prose

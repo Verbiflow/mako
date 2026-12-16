@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { createHash, randomUUID } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -931,78 +931,4 @@ test("restore fences pending observations and a delayed owner answer even after 
   assert.equal(rosters, 0)
   assert.equal(await capture(cache, row), null)
   assert.equal(await capture(cache, other), null)
-})
-
-test("output bytes deduplicate within an account while names, placement and expiry authorize each reference", t => {
-  const home = folder(t)
-  const store = new PeerReadingStore(home)
-  const db = new DatabaseSync(join(home, "peer-reading.db"), { readOnly: true })
-  t.after(() => { db.close(); store.close() })
-  const first = listed(), second = listed(), other = { ...listed(), account: "other" }
-  const routes = { current: () => undefined, producer: () => undefined }
-  for (const row of [first, second, other]) {
-    const page = peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!
-    assert.ok(store.save(readingId(row), row, page, Date.now()))
-  }
-  const count = () => ({ ...db.prepare(`SELECT COUNT(*) AS copies, IFNULL(SUM(length(content)),0) AS bytes,
-    (SELECT COUNT(*) FROM outputs) AS refs FROM output_bytes`).get() })
-  const text = "a".repeat(64 * 1024)
-  const path = "/tmp/output.md"
-  const alias = "/tmp/alias.txt"
-  const save = (row: PeerReadingRow, name: string, contents: string, sha?: string) => {
-    const generatedSha256 = sha ?? createHash("sha256").update(contents).digest("hex")
-    store.output(row, "desktop", name, routes, JSON.stringify({ path: name, contents, generatedSha256,
-      size: Buffer.byteLength(contents), binary: false, truncated: false }))
-  }
-  const read = (row: PeerReadingRow, name = path) => store.output(row, "desktop", name, routes)?.contents
-  save(first, path, text)
-  save(first, path, text)
-  save(first, alias, text)
-  assert.equal(read(second), undefined)
-  save(second, path, text)
-  assert.deepEqual(count(), { copies: 1, bytes: text.length, refs: 3 })
-  const samples = []
-  for (let i = 0; i < 100; i++) {
-    const start = performance.now()
-    assert.equal(read(i % 2 ? second : first), text)
-    samples.push(performance.now() - start)
-  }
-  samples.sort((a, b) => a - b)
-  t.diagnostic(JSON.stringify({ ...count(), lookupP50: samples[49], lookupP95: samples[94] }))
-  assert.equal(store.output(first, "other desktop", path, routes), undefined)
-  assert.equal(read({ ...first, generation: 2 }), undefined)
-  assert.equal(read({ ...first, revision: "changed" }), undefined)
-  assert.equal(read({ ...first, activity: 0 }), undefined)
-  assert.equal(read(other), undefined)
-  save(other, path, text)
-  assert.deepEqual(count(), { copies: 2, bytes: text.length * 2, refs: 4 })
-  save(first, path, "updated")
-  assert.equal(read(first), "updated")
-  assert.equal(read(first, alias), text)
-  assert.equal(read(second), text)
-  save(first, path, "wrong", "0".repeat(64))
-  assert.equal(read(first), undefined)
-  store.remove(readingId(first))
-  assert.equal(read(first, alias), undefined)
-  store.prune(0, new Set(), new Set())
-  assert.equal(read(second), text)
-  assert.deepEqual(count(), { copies: 2, bytes: text.length * 2, refs: 2 })
-  store.revoke(second.device)
-  assert.equal(read(second), undefined)
-  assert.equal(read(other), undefined)
-  store.prune(0, new Set(), new Set())
-  store.prune(0, new Set(), new Set())
-  assert.deepEqual(count(), { copies: 0, bytes: 0, refs: 0 })
-  const row = listed()
-  assert.ok(store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now()))
-  save(row, path, "x".repeat(256 * 1024 + 1))
-  assert.equal(read(row), undefined)
-  for (let i = 0; i < 65; i++) save(row, path + i, String(i))
-  assert.equal(count().refs, 64)
-  assert.equal(read(row, path + 0), undefined)
-  assert.equal(read(row, path + 64), "64")
-  store.account(undefined)
-  assert.equal(read(row, path + 64), undefined)
-  store.prune(0, new Set(), new Set())
-  assert.equal(count().bytes, 0)
 })

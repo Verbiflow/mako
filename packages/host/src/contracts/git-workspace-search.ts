@@ -229,9 +229,6 @@ export interface ExternalEditor {
  */
 export type FileReadPurpose = "preview"
 
-/** Small personal-device outputs fit in the existing file read. */
-export const INLINE_OUTPUT_BYTES = 256 * 1024
-
 /** One workspace file, opened for reading. */
 export interface FileContents {
   /**
@@ -242,10 +239,6 @@ export interface FileContents {
    */
   path: string
   contents: string
-  /** Exact output confirmed by the owner. A pathname alone never makes a file eligible for offline reading. */
-  generatedSha256?: string
-  /** A report in its parent needs both current journal grants, including when read from a copy. */
-  reportedBy?: { thread: string; session: string; conversation: string }
   diagnostic?: import("./file-preview.js").DiagnosticFormat
   media?: "image" | "pdf" | "audio" | "video" | "spreadsheet"
   mimeType?: string

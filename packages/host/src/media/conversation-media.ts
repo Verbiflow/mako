@@ -37,8 +37,6 @@ export class ConversationMedia {
 
   /** Whether `real`, a resolved path, is the copy Mako kept of a file this conversation's records name. */
   async kept(conversation: string, real: string): Promise<boolean> {
-    // Only a content-addressed file or a page under its digest can be a retained copy.
-    if (!/(?:^|[\\/])[a-f0-9]{64}(?:\.|-[a-f0-9]{12}[\\/])/.test(real)) return false
     return this.#media.hasCopy((await this.#named(conversation)).values(), real)
   }
 

@@ -4297,7 +4297,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return named ? `Apex ${named}` : "a Thread on another of your devices"
       }),
     }),
-    shownFile: (conversation, path) => turnMedia.shownFile(conversation, path),
     keptMedia: (conversation, real) => conversationMedia.kept(conversation, real),
     conversations: opened,
     profiles: harnesses.profiles,

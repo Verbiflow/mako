@@ -109,19 +109,6 @@ export class TurnMedia {
     return media
   }
 
-  /** An original link has no version. Do not choose between different outputs at the same name. */
-  shownFile(conversation: string, path: string): KeptMedia | null | undefined {
-    const rows = this.db.prepare("SELECT caption, media FROM shows WHERE conversation=? AND path=? LIMIT 33").all(conversation, path)
-    if (rows.length > 32) return null
-    let found: KeptMedia | undefined
-    for (const row of rows) {
-      const media = KeptSchema.parse(JSON.parse(ShowRow.parse(row).media))
-      if (media.path !== path || !media.digest || media.file === path || found && found.digest !== media.digest) return null
-      found = media
-    }
-    return found
-  }
-
   /** What `conversation` showed from `from` on, each path's latest, with its caption: the files and copies `show` kept. */
   shownBy(conversation: string, from: number): Array<{ media: KeptMedia; caption?: string }> {
     const rows = this.db.prepare("SELECT path, caption, media, MAX(at) AS at FROM shows WHERE conversation = ? AND at >= ? GROUP BY path ORDER BY at").all(conversation, from)

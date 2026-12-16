@@ -288,11 +288,6 @@ export class DesktopPeerReading {
     this.#readers.clear()
   }
 
-  output(row: PeerReadingRow, path: string, value?: string) {
-    if (!this.#enrollment || this.#rows.get(row.conversation) !== row || !this.authorized(row)) return
-    return this.#window.output(this.#effective(row), this.#enrollment, path, id => this.#rows.get(id), value)
-  }
-
   /** Called inside the shared request, once per actual newest read, before any network work. */
   foreground(id: string, channel: string, args: readonly unknown[]) {
     const row = this.#rows.get(id)
