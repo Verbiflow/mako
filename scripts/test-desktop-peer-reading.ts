@@ -78,7 +78,7 @@ async function pair(t: TestContext, count = 1, options: {
   const row = rows.find(item => item.conversation === parent)!
   const sibling = rows.find(item => item.conversation === older)!
   assert.ok(row && sibling)
-  const catalog: { kept: boolean | undefined } = { kept: false }
+  const catalog = new Map([["listed-parent", false]])
   const state = {
     catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
     enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
@@ -151,7 +151,7 @@ async function pair(t: TestContext, count = 1, options: {
     const cloud = account(local)
     const router = new CloudConversations({
       account: () => cloud, file: join(root, local, "conversations.json"), emit: (event) => events.push(event),
-      keepsNative: () => state.catalog.kept, nativeChangedMs: 0,
+      keepsNative: (_harness, id) => catalog.get(id), nativeChangedMs: 0,
       repositoryOf: unexpected, peerFolder: join(root, local), copies: { page: unexpected },
     })
     await router.start()
@@ -253,7 +253,7 @@ async function pair(t: TestContext, count = 1, options: {
       state.quiet = true
       await router.dispose()
       router = await launch(windows)
-      await t.waitFor(() => assert.ok(router.has(ready ?? (state.catalog.kept === undefined ? sibling.conversation : row.conversation))))
+      await t.waitFor(() => assert.ok(router.has(ready ?? (catalog.has("listed-parent") ? row.conversation : sibling.conversation))))
     },
     online: async () => {
       owner = await serve()
@@ -641,7 +641,7 @@ for (const outcome of ["remote", "local", "withdrawn", "replaced", "revoked"] as
     await d.filled()
     const id = d.row.conversation
     const child = d.agents[0]!.child
-    d.state.catalog.kept = undefined
+    d.state.catalog.delete("listed-parent")
     await d.offline()
     assert.equal(d.router.has(id), false)
     assert.equal(d.router.has(child.conversation), false)
@@ -651,7 +651,7 @@ for (const outcome of ["remote", "local", "withdrawn", "replaced", "revoked"] as
     if (outcome === "revoked") d.router.revoked(d.mac)
     if (outcome === "withdrawn" || outcome === "replaced" || outcome === "revoked")
       assert.ok(!d.saved().some(body => body.includes(child.conversation)))
-    d.state.catalog.kept = outcome === "local"
+    d.state.catalog.set("listed-parent", outcome === "local")
     d.router.nativeChanged()
     if (outcome === "remote") {
       await t.waitFor(() => assert.ok(d.router.has(id)))
@@ -669,10 +669,10 @@ test("a partial cold listing waits for the catalog before retiring an unrelated 
   await d.filled()
   const replacement = { ...d.sibling, conversation: randomUUID(), session: randomUUID() }
   d.state.rows = [d.row, replacement]
-  d.state.catalog.kept = undefined
+  d.state.catalog.delete("listed-parent")
   await d.offline(replacement.conversation)
   assert.equal(d.saved().length, 3)
-  d.state.catalog.kept = false
+  d.state.catalog.set("listed-parent", false)
   d.router.nativeChanged([{ harness: d.row.harness, nativeId: d.row.nativeId! }])
   await t.waitFor(() => assert.ok(d.router.has(d.row.conversation)))
   assert.equal(d.saved().length, 2)
