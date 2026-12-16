@@ -308,20 +308,25 @@ export async function applyMoveCheckpoint(git: Git, checkout: string, file: stri
   await apply()
 }
 
-/**
- * Import the objects without touching the working tree, index or any refs. A project can discard this bundle
- * before downloading the next and wait for every import to succeed before applying the first.
- */
-export async function prepareMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: ApplyOptions = {}): Promise<PreparedCheckpoint> {
+/** Verify the complete private bundle before a device releases its owner. */
+export async function checkMoveBundle(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, fetchMissing = false): Promise<void> {
   if ((await fileSha256(file)) !== checkpoint.sha256) throw new MoveCheckpointError("mismatch", "The checkpoint's bytes aren't the ones it names.")
   const verify = () => git.run({ cwd: checkout, args: ["bundle", "verify", "--quiet", file], codes: [0, 1], timeoutMs: TIMEOUT_MS })
   let verified = await verify()
-  if (verified.code !== 0 && (options.replace || options.fetchMissing)) {
+  if (verified.code !== 0 && fetchMissing) {
     // The cloud's clone may stand on newer commits of the remote than this checkout has seen.
     await run(git, { cwd: checkout, args: ["fetch", "--quiet", "--no-tags", "origin"] })
     verified = await verify()
   }
   if (verified.code !== 0) throw new MoveCheckpointError("missing-base", `This clone lacks a commit the checkpoint builds on: ${verified.stderr.trim().split("\n").at(-1) ?? "Git refused the bundle"}`)
+}
+
+/**
+ * Import the objects without touching the working tree, index or any refs. A project can discard this bundle
+ * before downloading the next and wait for every import to succeed before applying the first.
+ */
+export async function prepareMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: ApplyOptions = {}): Promise<PreparedCheckpoint> {
+  await checkMoveBundle(git, checkout, file, checkpoint, options.fetchMissing ?? options.replace)
   const refs = (await run(git, { cwd: checkout, args: ["bundle", "unbundle", file] })).split("\n")
   // A HEAD already on the remote can be excluded by the sender. The two synthetic commits must be present.
   if (!refs.includes(checkpoint.index + " " + REFS.index) || !refs.includes(checkpoint.work + " " + REFS.work))

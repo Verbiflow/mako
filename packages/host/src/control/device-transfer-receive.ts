@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path"
 import { z } from "zod"
 import { MAX_CHUNK, MAX_PIECES, nameKey } from "./device-transfer-manifest.js"
 import { checkParents, claim, destination, existing, expectPath, statKey } from "./device-transfer-write.js"
-import { VERIFY_BYTES, checkRanges, digest, portablePath, readRange, selected, type Check, type Item, type Receive, type Slice } from "./device-transfer-scratch.js"
+import { SCRATCH_WINDOW, VERIFY_BYTES, checkRanges, digest, portablePath, readRange, selected, type Check, type Item, type Receive, type Slice } from "./device-transfer-scratch.js"
 
 export type Capacity = (path: string) => Promise<{ free: number; quotaRemaining?: number; block: number }>
 const RESERVE = 64 * 1024 ** 2
@@ -31,6 +31,7 @@ export class ScratchReceiver {
   readonly #records: string
   readonly #options: Receive
   readonly #chunk: number
+  readonly #batch: number
   readonly #capacity: Capacity
   readonly #targets = new Map<string, Target>()
   #volume = ""
@@ -40,9 +41,10 @@ export class ScratchReceiver {
   #committing = false
   readonly #writers: Set<string>
 
-  constructor(dest: string, records: string, options: Receive, writers: Set<string>, capacity: Capacity = disk, chunk = MAX_CHUNK) {
+  constructor(dest: string, records: string, options: Receive, writers: Set<string>, capacity: Capacity = disk, chunk = MAX_CHUNK, batch = SCRATCH_WINDOW.batch) {
     if (!Number.isSafeInteger(chunk) || chunk <= 0 || chunk > MAX_CHUNK) throw new Error("Invalid transfer chunk size.")
     this.#chunk = chunk
+    this.#batch = batch
     this.#root = destination(dest)
     this.#records = records
     this.#options = options
@@ -160,7 +162,7 @@ export class ScratchReceiver {
   async stage(ranges: Slice[], hashes: string[], data: string[], check: Check) {
     if (this.#committing || this.#options.preview || !this.#sealed || data.length !== ranges.length || hashes.length !== ranges.length)
       throw new Error("Unexpected scratch data.")
-    checkRanges(ranges, (path) => this.#targets.get(path)?.item, undefined, this.#chunk)
+    checkRanges(ranges, (path) => this.#targets.get(path)?.item, this.#batch, this.#chunk)
     const skipped = new Set<string>()
     let verified = 0
     for (const [i, range] of ranges.entries()) {

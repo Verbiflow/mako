@@ -1,22 +1,29 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync, renameSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { randomBytes, randomUUID } from "node:crypto"
+import { appendFileSync, existsSync, mkdirSync, renameSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
-import { Git } from "@mako/git"
+import { decodeClientFrame, decodeGatewayFrame, encodeClientFrame, encodeGatewayFrame } from "@mako/protocol"
 import { MoveCarrySchema } from "@mako/protocol/moves"
-import type { ReceivedRecords } from "@mako/sessions/record-sync"
+import { fromHostOperation, hostCallInput, toHostOperation } from "@mako/host/contracts/host-operations"
+import { DIRECT_FRAME_BYTES } from "@mako/host/transport/direct-server"
+import { Git } from "@mako/git"
 import { withHostClient } from "@mako/host/base/host-client"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
 import type { WaitingPrompt } from "@mako/host/conversations/move-messages"
-import { CloudMoves, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { CloudMoves, devicesMovesRefusal, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import { PlacedCheckouts, projectMembers } from "@mako/host/conversations/placed-checkouts"
 import { deviceCallArgs } from "@mako/host/conversations/place-link"
 import { DeviceArrivals, mapFolder, DeviceHandOverInputSchema, DeviceMoveRefuseInputSchema } from "@mako/host/conversations/device-moves"
+import { moveRecords, RecordSync, MOVE_RECORD_BASE, type ReceivedRecords } from "@mako/sessions/record-sync"
+import { RecordStore } from "@mako/sessions/record-store"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { MoveFiles, sendMoveFiles } from "@mako/host/control/move-transfer"
 import { MoveReadyInputSchema, type MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
@@ -51,7 +58,7 @@ const server = createServer((request, response) => {
   const body = bundles.get(request.url ?? "")
   return void (body ? response.writeHead(200).end(body) : response.writeHead(404).end())
 })
-await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+await new Promise<void>((resolve) => server.listen(Number(process.env.MAKO_THREAD_PORT ?? 0), "127.0.0.1", resolve))
 const { port } = z.object({ port: z.number() }).parse(server.address())
 const originals = (device: string) => `http://127.0.0.1:${port}/v1/devices/${device}/originals`
 
@@ -85,9 +92,22 @@ type Device = {
   failArrival?: string
   acceptsFins?: boolean
   oldReceiver?: boolean
+  revoked?: boolean
+  free?: RecordStore
+  account?: string
+  dropReceipt?: boolean
+  dropPiece?: boolean
+  revokeOnWrite?: boolean
+  space?: number
+  transferred?: number
   staleParent?: string
   staging?: boolean
+  peak?: number
+  offline?: boolean
+  oversize?: boolean
+  failStage?: string
   failNative?: string
+  holdClaim?: PromiseWithResolvers<void>
   loseConfirm?: string
   pauses?: string[]
   waiting?: WaitingPrompt
@@ -169,22 +189,40 @@ const device = (name: string, oneConversation = false): Device => {
       }
     }(),
     threads: () => store,
-    arrival: async ({ from, folder, take }): Promise<MoveArrivalDeps> => ({
+    files: {
+      recordsRoot: join(root, name, "records"),
+      capacity: async () => made.oversize ? { free: 1024 ** 3, block: 4096 } : ({ free: 128 * 1024 ** 2, quotaRemaining: 64 * 1024 ** 2 + (made.space ?? 1024 ** 2), block: 4096 }),
+      account: () => ({ deviceId: async () => id, gateway: () => new URL("https://gateway.test"), accountId: () => made.account ?? "acct" }),
+      authorize: async () => undefined,
+      allowed: async () => !made.revoked,
+    },
+    arrival: async ({ from, folder, take, local }): Promise<MoveArrivalDeps> => ({
       git: new class extends Git {
         override run(options: Parameters<Git["run"]>[0]) {
           made.beforeGit?.(options.cwd, options.args)
           return super.run(options)
         }
       }(),
-      records: () => ({ id: originals(from), base: originals(from), authorization: "Bearer test" }),
+      records: () => local?.link ?? ({ id: originals(from), base: originals(from), authorization: "Bearer test" }),
       workspace: () => folder,
       workspaceProblem: () => undefined,
       workspaceSettled: async () => ({ path: folder }),
       warm: async (_harness, _folder, tuning) => {
         if (made.unavailableModel && tuning?.model === made.unavailableModel) throw new Error("Choose another model")
       },
-      receive: async (_link, sessions) => {
+      receive: async (link, sessions) => {
         made.onReceive?.()
+        if (made.free) {
+          await made.holdClaim?.promise
+          assert.equal(link.base, MOVE_RECORD_BASE)
+          const remote = moveRecords(join(root, name, "records"), link)
+          for (const { harness, nativeId, holdings } of sessions) {
+            await new RecordSync(made.free, remote, { stream: true }).pull(harness, nativeId, { remoteOwns: true })
+            const held = made.free.holdings(harness, nativeId)
+            assert.ok(holdings && Object.entries(holdings).every(([key, head]) => (held[key] ?? -1) >= head))
+            await made.free.restore({ harness, nativeId, home: join(root, name, "native") })
+          }
+        }
         if (made.failNative && sessions.some((session) => session.nativeId === made.failNative)) throw new Error("Could not restore this Fin")
         if (made.failArrival) throw new Error(made.failArrival)
         const pulled = { versions: 1, held: 0, chunks: 1, bytes: 1, requests: 1, ms: 1 }
@@ -193,7 +231,14 @@ const device = (name: string, oneConversation = false): Device => {
           ? { harness: session.harness, nativeId: session.nativeId, pulled, restored: { kind: "outdated", wrote: { version: wrote, source: "record" }, installed: "0.159.3" }, kept: join(root, name, "kept", session.nativeId) }
           : { harness: session.harness, nativeId: session.nativeId, pulled, restored: { kind: "restored", path: join(root, name, session.harness, session.nativeId), files: 1, rows: 0, ms: 1 } })
       },
-      stage: async () => [],
+      stage: async (link, sessions) => {
+        const store = made.free
+        if (!store) return []
+        if (sessions.some(session => session.nativeId === made.failStage)) throw new Error("Fin staging failed")
+        assert.equal(link.base, MOVE_RECORD_BASE)
+        const sync = new RecordSync(store, moveRecords(join(root, name, "records"), link), { stream: true })
+        return Promise.all(sessions.map(async ({ harness, nativeId }) => ({ harness, nativeId, ...await sync.pull(harness, nativeId, { remoteOwns: true }) })))
+      },
       installed: () => null,
       open: async (session) => {
         made.opened.push(`${session.harness} ${session.nativeId} in ${session.folder}${session.transcript ? ", from Mako's transcript" : ""}`)
@@ -242,6 +287,9 @@ const device = (name: string, oneConversation = false): Device => {
 
 /** What a device's host answers, as the wire carries it. */
 const AnswerSchema = z.json()
+const FilePlan = z.object({ action: z.literal("xfer-plan"), scratch: z.object({ items: z.array(z.json()) }).loose() })
+const FileCommand = z.record(z.string(), z.json())
+const StagePayload = z.object({ action: z.literal("xfer-stage"), data: z.array(z.string()) })
 
 /**
  * The account between devices: a host call to another device, its arguments read as the sending host reads them before
@@ -251,6 +299,7 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
   const target = devices.get(to)
   if (!target) throw new Error("That device isn't connected.")
   target.took.push(channel)
+  if (target.offline && channel === "mako:move-refuse") throw new RuntimeDisconnectedError(false)
   const sent = deviceCallArgs(args)
   if (channel === "mako:move-ready") {
     const input = MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0])
@@ -260,6 +309,27 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
     target.afterReady?.()
     if (target.oldReceiver) delete answer.following
     return AnswerSchema.parse(JSON.parse(JSON.stringify(answer)))
+  }
+  if (channel === "mako:move-bytes") {
+    const input = hostCallSchema(channel).parse(sent)[0]
+    if (target.oversize) {
+      // Six declared 96 MiB bundles exceed the move's allowance even with plenty of free space.
+      const plan = FilePlan.parse(input.command)
+      plan.scratch.items = Array.from({ length: 6 }, (_, i) => ({ path: "required/" + String(i).repeat(64) + ".bundle", size: 96 * 1024 ** 2, version: "0".repeat(64), kind: "file" }))
+      input.command = { action: plan.action, dest: "required", scratch: AnswerSchema.parse(plan.scratch) }
+    }
+    const value = await target.arrivals.bytes(input)
+    target.peak = Math.max(target.peak ?? 0, target.arrivals.receiving)
+    const payload = StagePayload.safeParse(input.command).data
+    if (payload) {
+      target.transferred = (target.transferred ?? 0) + payload.data.reduce((n, part) => n + Buffer.byteLength(part, "base64"), 0)
+      if (target.revokeOnWrite) target.revoked = true
+      if (target.dropPiece) {
+        delete target.dropPiece
+        throw new RuntimeDisconnectedError(true)
+      }
+    }
+    return value
   }
   if (channel === "mako:move-stage") {
     assert.ok(!target.staging, "worktrees of the same repository share the arrival refs")
@@ -279,7 +349,23 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
   if (channel === "mako:move-hand-over") {
     target.handed = DeviceHandOverInputSchema.parse(hostCallSchema(channel).parse(sent)[0])
     const input = target.handed
-    return withHostClient("gateway:desktop:sender", async () => AnswerSchema.parse(await target.arrivals.handOver(input)))
+    const state = await (target.free ? target.arrivals.handOver(input) : withHostClient("gateway:desktop:sender", () => target.arrivals.handOver(input)))
+    if (target.holdClaim) {
+      const { move, from } = target.handed
+      try {
+        await assert.rejects(target.arrivals.refuse({ move, from, reason: "late cleanup" }), /confirm the handoff/)
+        assert.ok(temporary(target).bytes > 0)
+      } finally {
+        target.holdClaim.resolve()
+        delete target.holdClaim
+      }
+    }
+    if (target.dropReceipt) {
+      delete target.dropReceipt
+      assert.equal((await target.arrivals.answer({ move: state.move, waitMs: 5000 }))?.kind, "claimed")
+      throw new RuntimeDisconnectedError(true)
+    }
+    return AnswerSchema.parse(state)
   }
   const answer = channel === "mako:agents-capabilities" ? { orchestration: { version: 1 }, slots: { used: 0, of: 4 }, harnesses: [...target.installed], ...target.moves && { moves: target.moves } }
     : channel === "mako:place-harnesses" ? { harnesses: ["codex", "claude"].map((harness) => ({ harness, installed: target.installed.has(harness), installable: !target.installed.has(harness), installing: false, ready: target.installed.has(harness) && !target.signedOut.has(harness), models: [], accounts: [
@@ -307,6 +393,7 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
     askBases: async () => undefined,
     sendCheckpoint: async () => { throw new Error("a move to a device sends nothing to a cloud Thread") },
     sendDeviceCheckpoint: async (checkpoint: { sha256: string }, file: string) => {
+      if (from.free) assert.fail("Free moves cannot write checkpoints to the archive")
       const key = `/v1/devices/${from.id}/originals/checkpoints/${checkpoint.sha256}`
       const sent = !bundles.has(key)
       if (from.dropSecond && ++sentCheckpoints === 2) bundles.delete(key)
@@ -318,7 +405,7 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
     moveAnswer: async () => { throw new Error("the cloud keeps no answer of a move to a device") },
     threadRecords: async () => { throw new Error("a move to a device sends no records to a cloud Thread") },
     deviceRecords: async (id: string) => ({ id, base: `https://gateway.test/v1/devices/${id}/records`, authorization: "Bearer token" }),
-    deviceOriginals: async (id: string) => ({ id: originals(id), base: originals(id), authorization: "Bearer token" }),
+    deviceOriginals: async (id: string) => from.free ? assert.fail("Free moves cannot use originals") : ({ id: originals(id), base: originals(id), authorization: "Bearer token" }),
     readCheckpoint: () => Promise.reject(new Error("no return in this test")),
     beginReturn: () => Promise.reject(new Error("no return in this test")),
     releaseReturn: () => Promise.reject(new Error("no return in this test")),
@@ -359,13 +446,27 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
     },
     // The web repository's worktrees are named for it; every other folder is the first repository's.
     repositoryOf: async (folder) => (folder.endsWith("/web") ? repositoryWeb : repository),
-    sendRecords: async (_link, paths) => paths.map(() => ({ harness: "codex", nativeId: "n-1", versions: 1, held: 0, chunks: 1, bytes: 10, requests: 1, ms: 1, holdings: { "codex:sessions/n-1.jsonl": 1 } })),
+    sendRecords: async (link, paths) => {
+      const writer = from.free
+      if (!writer) return paths.map(() => ({ harness: "codex", nativeId: "n-1", versions: 1, held: 0, chunks: 1, bytes: 10, requests: 1, ms: 1, holdings: { "codex:sessions/n-1.jsonl": 1 } }))
+      assert.equal(link.base, MOVE_RECORD_BASE)
+      const sync = new RecordSync(writer, moveRecords(join(root, from.name, "records"), link))
+      const sent = []
+      for (const path of paths) {
+        const session = [...from.sessions.values()].find(each => each.nativePath === path)
+        assert.ok(session)
+        const { harness, nativeId } = session
+        sent.push({ harness, nativeId, ...await sync.push(harness, nativeId), holdings: writer.holdings(harness, nativeId) })
+      }
+      return sent
+    },
     cloud: {
       adopt: async () => { throw new Error("a move to a device follows nothing in the cloud") },
       callThread: async () => { throw new Error("a move to a device calls no cloud Thread") },
     },
     devices: {
-      call: (target, channel, args) => call(target.id, channel, args),
+      recordsRoot: join(root, from.name, "records"),
+      call: (target, channel, args) => withHostClient("gateway:desktop:" + from.id, () => call(target.id, channel, args)),
       adopt: async (conversation) => void from.followed.push(`${conversation.conversationId} on ${devices.get(conversation.device)?.name}`),
     },
     live: {
@@ -418,13 +519,34 @@ async function heldCheckout<T>(target: Device, id: MoveId, path: string, run: ()
   return moving
 }
 
-async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
+function temporary(device: Device) {
+  const path = join(root, device.name, "records", "moving")
+  if (!existsSync(path)) return { stores: 0, bytes: 0 }
+  let bytes = 0
+  for (const entry of readdirSync(path, { recursive: true, withFileTypes: true }))
+    if (entry.isFile()) bytes += statSync(join(entry.parentPath, entry.name)).size
+  return { stores: readdirSync(path).length, bytes }
+}
+
+function nativeStores(source: Device, destination: Device) {
+  destination.moves = 3
+  const stores = new NativeStores(false)
+  const writer = new RecordStore(join(root, source.name, "records"), stores)
+  source.free = writer
+  destination.free = new RecordStore(join(root, destination.name, "records"), stores)
+  const home = join(root, source.name, "native")
+  mkdirSync(home, { recursive: true })
+  return { writer, home }
+}
+
+async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "large") {
   const source = device(`from-${scenario}`)
   const destination = device(`to-${scenario}`)
+  const native = scenario === "large" || scenario === "lost" ? nativeStores(source, destination) : undefined
   const start = (name: string) => {
     const conversation = randomUUID()
     const nativeId = `n-${name}`
-    const path = `/codex/${nativeId}.jsonl`
+    const path = native ? join(native.home, nativeId + ".jsonl") : `/codex/${nativeId}.jsonl`
     const placed = source.store.registerJournal({ conversationId: conversation, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId, path }] }, source.store.person())
     const cwd = join(root, source.name, "worktrees", name)
     sh(root, "clone", "--quiet", remote, cwd)
@@ -434,12 +556,20 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
     return { ...placed, name, conversation }
   }
   const parent = start("parent")
-  const fins = ["one", "two", "three"].map((name) => {
+  const names = scenario === "large" ? Array.from({ length: 8 }, (_, i) => "fin-" + i) : ["one", "two", "three"]
+  const fins = names.map((name) => {
     const fin = start(name)
     const op = `start:${parent.session}:${name}`
     source.store.keepEdge({ parent: parent.thread, parentSession: parent.session, child: fin.thread, op, name, role: "worker", origin: "started", asked: { brief: { objective: name } }, createdAt: now(), startedBy: { kind: "agent", session: parent.session } })
     return { ...fin, child: fin.thread, op }
   })
+  if (native) {
+    const { writer, home } = native
+    for (const { harness, nativeId, nativePath } of source.sessions.values()) {
+      writeFileSync(nativePath, JSON.stringify({ message: nativeId }) + "\n")
+      await writer.capture({ harness, nativeId, home, records: { roots: [{ name: "test", path: home }], files: [nativePath], databases: [] } })
+    }
+  }
   const to = { device: destination.id, name: destination.name, withFins: fins.map((fin) => fin.thread) }
   source.pauses = []
   let refused = ""
@@ -503,8 +633,48 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
     }
     delete destination.onReady
   }
+  if (scenario === "large") {
+    destination.oversize = true
+    const over = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
+    assert.ok(over.kind === "kept-here" && /512 MiB across 32768 files/.test(over.reason), JSON.stringify(over))
+    assert.equal(destination.transferred, undefined)
+    delete destination.oversize
+    destination.failStage = "n-fin-3"
+    destination.offline = true
+    const failed = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
+    assert.ok(failed.kind === "kept-here" && /Fin staging failed/.test(failed.reason), JSON.stringify(failed))
+    assert.deepEqual(source.pauses, [])
+    assert.ok([parent, ...fins].every(({ session }) => source.store.execution(session)?.state === "here"))
+    assert.deepEqual(temporary(source), { stores: 0, bytes: 0 })
+    const stranded = temporary(destination)
+    const cached = destination.arrivals.receiving
+    assert.equal(cached, 0, "the staging queue holds no transfer slots")
+    assert.ok(stranded.stores > 1 && stranded.bytes > 0)
+    delete destination.failStage
+    delete destination.offline
+    destination.arrivals = destination.restart()
+    await destination.arrivals.resume()
+    await moving().settle()
+    assert.deepEqual(temporary(destination), { stores: 0, bytes: 0 })
+    assert.equal(destination.took.includes("mako:move-hand-over"), false)
+    console.log("Recovered unused group stores after disconnect", { cached, ...stranded, after: destination.arrivals.receiving })
+  }
   if (scenario === "partial") destination.failNative = "n-two"
-  if (scenario === "lost") source.loseConfirm = fins[1]!.session
+  if (scenario === "lost") {
+    // The parent can still be kept here after every selected child staged successfully.
+    let staged = 0
+    destination.staged = () => { if (++staged === fins.length + 1) refused = fins[0]!.thread }
+    const kept = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
+    assert.ok(kept.kind === "kept-here" && /pending approval/.test(kept.reason), JSON.stringify(kept))
+    assert.deepEqual(source.pauses, [])
+    assert.equal(destination.arrivals.receiving, 0)
+    assert.deepEqual(temporary(source), { stores: 0, bytes: 0 })
+    assert.deepEqual(temporary(destination), { stores: 0, bytes: 0 })
+    delete destination.staged
+    refused = ""
+    destination.holdClaim = Promise.withResolvers<void>()
+    source.loseConfirm = fins[1]!.session
+  }
   if (scenario === "subset") {
     to.withFins = [fins[0]!.thread, fins[1]!.thread]
     destination.staleParent = fins[1]!.thread
@@ -515,6 +685,7 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
   const elapsed = Math.round(performance.now() - began)
   assert.ok(result.kind === "moved", JSON.stringify(result))
   const expected = {
+    large: fins.map(() => "destination"),
     all: ["destination", "destination", "destination"],
     partial: ["destination", "source", "destination"],
     lost: ["destination", "unconfirmed", "source"],
@@ -524,6 +695,14 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
   if (scenario === "subset") {
     assert.match(result.fins?.[1]?.reason ?? "", /parent or its Fin changed/)
     assert.ok(!source.pauses.includes(fins[2]!.conversation), "the unselected child was never interrupted")
+  }
+  const before = destination.took.filter(channel => channel === "mako:move-hand-over").length
+  if (scenario === "lost") {
+    const pending = temporary(source)
+    assert.equal(pending.stores, 1, "keep only the Fin whose receipt was lost")
+    assert.ok(pending.bytes > 0)
+    assert.equal(before, 3, "the last Fin was never handed over")
+    console.log("Unconfirmed group member", pending)
   }
   const updates: ThreadMoveStep[] = []
   const again = mover(source, (id) => source.sessions.get(id)?.cwd, updates, hooks)
@@ -548,6 +727,10 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
       assert.ok(here)
       assert.equal(readFileSync(join(here.path, "a.txt"), "utf8"), item.name)
     }
+    if (away && native) {
+      const file = "n-" + item.name + ".jsonl"
+      assert.deepEqual(readFileSync(join(root, destination.name, "native", file)), readFileSync(join(native.home, file)))
+    }
   }
   if (scenario === "partial") {
     const back = move()
@@ -565,13 +748,220 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset") {
     assert.ok(source.store.edges().of(fins[0]!.thread)?.placed?.routed)
     assert.equal(source.store.edges().of(fins[1]!.thread)?.remote, undefined, "the child left here rejoins its parent")
   }
+  await destination.arrivals.resume()
+  if (native) {
+    assert.equal(destination.took.filter(channel => channel === "mako:move-hand-over").length, before)
+    assert.equal(destination.arrivals.receiving, 0)
+    assert.ok(destination.peak && destination.peak <= 3)
+    console.log("Temporary group stores", scenario, { peak: destination.peak, receiving: destination.arrivals.receiving, source: temporary(source), destination: temporary(destination) })
+    assert.deepEqual(temporary(source), { stores: 0, bytes: 0 })
+    assert.deepEqual(temporary(destination), { stores: 0, bytes: 0 })
+    await source.free?.close()
+    await destination.free?.close()
+  }
   devices.delete(source.id)
   source.store.close()
-  await destination.arrivals.resume()
   assert.equal(destination.invoked.filter(({ channel }) => channel === "mako:live-continue-turn").length, went.length)
   assert.equal(destination.opened.length, went.length)
   destination.store.close()
   console.log(`Fin worktrees ${scenario}: ${went.length} native Sessions arrived and continued once (${elapsed} ms)`)
+}
+
+const destinationChanges = ["worktree", "index", "branch", "commit", "second", "ignored", "second-ignored"] as const
+
+function ignoredMemo(folder: string) {
+  appendFileSync(sh(folder, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"), "\nmemo.txt\n")
+  writeFileSync(join(folder, "memo.txt"), "existing local ignored")
+}
+
+async function freeMove(change?: typeof destinationChanges[number]) {
+  const sender = device(change ? change + "-source" : "source")
+  const receiver = device(change ? change + "-target" : "target")
+  const { writer, home } = nativeStores(sender, receiver)
+  const nativePath = join(home, "session.jsonl")
+  const nativeId = "native"
+  const harness = "codex"
+  writeFileSync(nativePath, '{"message":"continue here"}\n')
+  await writer.capture({ harness, nativeId, home, records: { roots: [{ name: "test", path: home }], files: [nativePath], databases: [] } })
+  const cwd = join(root, sender.name, "work")
+  const api = join(cwd, "api")
+  const web = join(cwd, "web")
+  sh(root, "clone", "--quiet", remote, api)
+  sh(root, "clone", "--quiet", remoteWeb, web)
+  const members = [api, web].map(path => {
+    sh(path, "checkout", "--quiet", "-b", "test/free")
+    return { path, repoRoot: path, base: sh(path, "rev-parse", "HEAD") }
+  })
+  writeFileSync(join(api, "a.txt"), "required change")
+  writeFileSync(join(web, "page.html"), "second change")
+  writeFileSync(join(api, ".env"), "placeholder")
+  const target = join(root, receiver.name, "worktrees", "work")
+  const arrived = join(target, "api", "a.txt")
+  const conversationId = randomUUID()
+  const placed = sender.store.registerJournal({ conversationId, createdAt: now(), harness, bindings: [{ provider: harness, nativeId, path: nativePath }] }, sender.store.person())
+  sender.store.attachWorktree({ path: cwd, thread: placed.thread, repoRoot: cwd, project: cwd, branch: "test/free", base: members[0]!.base }, members)
+  sender.sessions.set(conversationId, { harness, nativeId, nativePath, cwd, currentMode: null })
+  const run = (id: MoveId, missing = false) => mover(sender, () => ({ path: cwd, project: cwd, worktrees: members }), [], {
+    ...missing && { sendRecords: async () => [] },
+  }).move(conversationId, id, undefined, { to: { device: receiver.id } })
+  try {
+    if (change) {
+      const primary = join(target, "api")
+      const secondary = join(target, "web")
+      const ignored = change === "ignored" || change === "second-ignored"
+      const member = change === "second-ignored" ? secondary : primary
+      if (ignored) writeFileSync(join(member === primary ? api : web, "memo.txt"), "incoming")
+      const snapshot = () => [primary, secondary].map(folder => ({
+        status: sh(folder, "status", "--porcelain=v2", "--branch"),
+        index: sh(folder, "ls-files", "--stage"),
+        contents: readFileSync(folder === primary ? arrived : join(secondary, "page.html"), "utf8"),
+        memo: existsSync(join(folder, "memo.txt")) ? readFileSync(join(folder, "memo.txt"), "utf8") : null,
+      }))
+      let before: ReturnType<typeof snapshot> | undefined
+      receiver.afterStage = () => {
+        if (ignored) ignoredMemo(member)
+        else if (change === "second") writeFileSync(join(secondary, "page.html"), "receiver edit")
+        else if (change === "branch") sh(primary, "switch", "-q", "-c", "local-branch")
+        else {
+          writeFileSync(arrived, "receiver edit")
+          if (change !== "worktree") sh(primary, "add", "a.txt")
+          if (change === "index") writeFileSync(arrived, "one\n")
+          if (change === "commit") sh(primary, "commit", "-qm", "Receiver commit")
+        }
+        if (ignored || change === "branch" || change === "commit") assert.equal(sh(member, "status", "--porcelain"), "")
+        before = snapshot()
+        // The next host must use the checkout it recorded at ready, even when Git reports a clean branch.
+        receiver.arrivals = receiver.restart()
+      }
+      const result = await run(move())
+      assert.ok(before, "the receiver staged both repositories")
+      assert.deepEqual(snapshot(), before, "preserve both checkouts after a " + change + " change")
+      assert.equal(result.kind, "kept-here", JSON.stringify(result))
+      assert.equal(sender.store.execution(placed.session)?.state, "here")
+      assert.equal(receiver.store.execution(placed.session), undefined)
+      assert.equal(receiver.opened.length, 0)
+      assert.deepEqual(temporary(sender), { stores: 0, bytes: 0 })
+      assert.deepEqual(temporary(receiver), { stores: 0, bytes: 0 })
+      return
+    }
+    receiver.account = "another"
+    assert.equal((await run(move())).kind, "kept-here")
+    receiver.account = undefined
+    assert.equal((await run(move(), true)).kind, "kept-here")
+    receiver.revoked = true
+    assert.equal((await run(move())).kind, "kept-here")
+    assert.equal(sender.store.execution(placed.session)?.generation, 1)
+    assert.equal(receiver.transferred, undefined)
+    receiver.revoked = false
+    receiver.space = 4096
+    const partial = await run(move())
+    assert.ok(partial.kind === "kept-here" && /Only 1 of \d+ required move files fit/.test(partial.reason), JSON.stringify(partial))
+    assert.equal(receiver.transferred, undefined)
+    assert.equal(sender.store.execution(placed.session)?.state, "here")
+    delete receiver.space
+    receiver.revokeOnWrite = true
+    const refused = await run(move())
+    assert.equal(refused.kind, "kept-here", JSON.stringify(refused))
+    assert.ok(receiver.transferred)
+    assert.equal(sender.store.execution(placed.session)?.generation, 1)
+    receiver.revokeOnWrite = receiver.revoked = false
+    receiver.transferred = 0
+    receiver.dropPiece = receiver.dropReceipt = true
+    // A local ignored file outside the incoming changes must survive a successful move.
+    receiver.afterStage = () => ignoredMemo(join(target, "api"))
+    const start = performance.now()
+    const result = await run(move())
+    assert.equal(result.kind, "moved", JSON.stringify(result))
+    assert.equal(receiver.took.filter(channel => channel === "mako:move-hand-over").length, 1)
+    assert.equal(receiver.store.execution(placed.session)?.generation, 3)
+    assert.equal(sender.store.execution(placed.session)?.state, "elsewhere")
+    assert.equal(readFileSync(join(root, receiver.name, "native", "session.jsonl"), "utf8"), readFileSync(nativePath, "utf8"))
+    assert.equal(readFileSync(arrived, "utf8"), "required change")
+    assert.equal(readFileSync(join(target, "api", "memo.txt"), "utf8"), "existing local ignored")
+    assert.ok(!readdirSync(join(target, "api")).includes(".env"))
+    assert.equal(readFileSync(join(target, "web", "page.html"), "utf8"), "second change")
+    console.log("Free move with a lost chunk reply and claim reply", { sent: receiver.transferred, ms: Math.round(performance.now() - start) })
+  } finally {
+    await receiver.arrivals.resume()
+    await writer.close()
+    await receiver.free?.close()
+    for (const device of [sender, receiver]) {
+      devices.delete(device.id)
+      device.store.close()
+    }
+  }
+}
+
+async function moveFileLimits() {
+  const source = join(root, "out")
+  const target = join(root, "in")
+  const file = "1".repeat(64) + ".bundle"
+  mkdirSync(join(source, "required"), { recursive: true })
+  const bytes = randomBytes(8 * 1024 ** 2 + 19)
+  writeFileSync(join(source, "required", file), bytes)
+  const reserve = 64 * 1024 ** 2
+  let available = 1
+  const receiver = () => new MoveFiles(target, async () => ({ free: reserve * 2, quotaRemaining: reserve + available, block: 4096 }))
+  let sink = receiver()
+  const check = async () => {}
+  let corrupt = false
+  let interrupt = false
+  let sent = 0
+  let largest = 0
+  const deviceId = randomUUID()
+  const targetId = randomUUID()
+  const id = move()
+  const copy = () => sendMoveFiles(source, async command => {
+    if (command.action !== "xfer-stage") return sink.run(command, check)
+    if (corrupt) command.data = ["bad"]
+    const operation = toHostOperation("mako:move-bytes", hostCallInput([{ move: id, scope: "0".repeat(64), command }], false), {
+      id: randomUUID(), target: { kind: "runtime", runtimeId: "d-" + targetId }, actor: { kind: "client", client: "desktop", deviceId }, correlationId: randomUUID(), attempt: 1,
+    })
+    const client = encodeClientFrame({ type: "call", operation })
+    const request = decodeClientFrame(client)
+    assert.ok(request.type === "call")
+    const frame = encodeGatewayFrame({ type: "operation", operation: request.operation })
+    largest = Math.max(largest, Buffer.byteLength(client), Buffer.byteLength(frame))
+    assert.ok(largest < DIRECT_FRAME_BYTES)
+    const incoming = decodeGatewayFrame(frame)
+    assert.ok(incoming.type === "operation")
+    const call = fromHostOperation(incoming.operation)
+    assert.ok(call.kind === "call" && call.channel === "mako:move-bytes")
+    const received = hostCallSchema(call.channel).parse(call.args)[0]
+    const reply = await sink.run(FileCommand.parse(received.command), check)
+    sent += StagePayload.parse(command).data.reduce((total, part) => total + Buffer.byteLength(part, "base64"), 0)
+    if (interrupt && sent >= 8 * 1024 ** 2) available = 0
+    return reply
+  }, check)
+  await assert.rejects(copy(), /Free space/)
+  available = reserve
+  corrupt = true
+  await assert.rejects(copy(), /changed|Damaged/)
+  corrupt = false
+  interrupt = true
+  await assert.rejects(copy(), /Only 0 of 1 required move files fit/)
+  assert.equal(readdirSync(join(target, "required")).includes(file), false)
+  interrupt = false
+  available = reserve
+  sink = receiver()
+  const resumed = await copy()
+  assert.equal(resumed.sent, 19)
+  assert.deepEqual(readFileSync(join(target, "required", file)), bytes)
+  const unchanged = await copy()
+  assert.equal(unchanged.sent, 0)
+  console.log("Move bytes", { largest, resumed: resumed.sent, verified: resumed.reused, resumeMs: resumed.ms, unchanged: unchanged.sent, unchangedMs: unchanged.ms })
+  const project = { asked: "D:\\src\\suite", here: target }
+  assert.equal(mapFolder(project, "d:/src/suite/web"), join(target, "web"))
+  for (const folder of [project.asked, "\\\\server\\share\\suite"]) {
+    assert.match(devicesMovesRefusal(2, true, "receiver", folder) ?? "", /Update Mako/)
+    assert.equal(devicesMovesRefusal(3, true, "receiver", folder), undefined)
+    const commit = "1".repeat(40)
+    const checkpoint = { version: 1, sha256: "1".repeat(64), bytes: 12, head: commit, index: commit, work: commit }
+    const repositories = ["api", "web"].map(name => ({ path: folder + "\\" + name, checkpoint }))
+    const carry = MoveCarrySchema.parse({ version: 1, folder: repositories[0]!.path, repositories, outside: [], history: false })
+    assert.deepEqual(carry.repositories.map(repo => mapFolder({ ...project, asked: folder }, repo.path)), [join(target, "api"), join(target, "web")])
+  }
+  assert.throws(() => mapFolder(project, "D:\\src\\suite\\..\\other"))
 }
 
 try {
@@ -596,7 +986,6 @@ try {
   assert.match("refused" in partial ? partial.refused : "", /Free up space/)
   assert.deepEqual(readdirSync(cramped), [])
   assert.ok("folder" in await checkouts.find(remote))
-  for (const scenario of ["all", "partial", "lost", "subset"] as const) await groupMove(scenario)
   // A new worktree belongs to the receiver as soon as it exists. Record
   // staging, a restart and bundle import must never adopt a later edit.
   for (const change of ["ready", "stage", "index", "commit", "ignored", "identity", "origin", "branch", "legacy", "claim"]) {
@@ -720,6 +1109,10 @@ try {
     target.store.close()
   }
 
+  await moveFileLimits()
+  await freeMove()
+  for (const change of destinationChanges) await freeMove(change)
+  for (const scenario of ["large", "all", "partial", "lost", "subset"] as const) await groupMove(scenario)
   const mac = device("studio")
   // Git reports physical checkout paths even when the device keeps its projects behind a symlink.
   mkdirSync(join(root, "build-box"))

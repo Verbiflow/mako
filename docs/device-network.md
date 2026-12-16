@@ -145,7 +145,7 @@ answer and how the bytes travel:
 | Asked of | the owner's host (`mako:thread-move`) | the same |
 | Weighed first | tree (`treeCut`), harnesses (`checkHarnesses`), access (`checkMoveAccess`) | the same, against the device's harnesses |
 | Destination made ready | a cloud Thread and its machine (`mako:move-ready` through the Thread) | the device clones the remote or finds its checkout, makes the Thread's worktree (`mako:move-ready` on the device) |
-| Bytes | the cloud Thread's records | the owner's own originals in the account (`/v1/devices/<owner>/originals`), read by the destination |
+| Bytes | the cloud Thread's records | private temporary files over the runtime link, or the owner's originals for older devices |
 | Keeper | the cloud Thread's object | the destination's Thread store |
 | Hand-over | the account runs the operations (`MoveHandOverRequest`) | the destination runs the same request itself (`mako:move-hand-over`) |
 | The owner after | follows it as the cloud's | follows it as the device's, as any other device's Thread |
@@ -186,16 +186,18 @@ Each step is the cloud's, in order:
    `moves`: the version of device moves it speaks, and each harness with whether it's signed in and resumes a session
    in another folder). A Session on a harness the device lacks, hasn't signed in, or can't resume in another folder
    refuses the move here, before anything changes, with its fix (section 4).
-2. **Ahead.** The checkpoint, the carry and each Session's records go to the account under this device's own originals
-   (`deviceOriginals(self)`, where its harness records are kept whole), content-addressed, so a repeat sends nothing.
-   Only the device itself writes there and any device of the account reads it. A checkpoint there is kept as a cold
-   one is, never collected; an account without the cloud's records (the free tier) moves between devices later, its
-   bytes in chunks over the runtime links. The destination is asked to get ready
+2. **Ahead.** Device moves version 3 sends required bytes over the same direct or relayed runtime link
+   as the other calls. Neither an archive nor a cloud machine is needed. Older devices keep reading the
+   owner's originals. A Windows sender requires version 3 so drive and UNC paths can be mapped
+   under the destination checkout. The destination is asked to get ready
    (`mako:move-ready`, with `from`, this device's ID): it finds its checkout of the Thread's remote, or clones it
    (`PlacedCheckouts`, as a placed Fin's start does), makes the Thread's worktree on its branch at the checkpoint's
    head, and answers the folder there. When it retries a project it compares the resolved project folder with
-   Git's checkout paths so a symlink above the folder doesn't cause another clone. It can stage the checkpoint
-   and records ahead (`mako:move-stage`). If the destination is off or can't clone, the Thread stays here.
+   Git's checkout paths so a symlink above the folder doesn't cause another clone. The sender binds the
+   temporary files to the account, both devices, project, Thread, Session generations and move. The receiver
+   checks the calling device, access switch and grant before taking files and again before claiming the move.
+   The checkpoint and records must stage successfully (`mako:move-stage`) before a version 3 release.
+   If any required part fails, the Thread stays here.
 3. **Released.** As for the cloud: only once nothing in it works, or with its turns paused for a handoff.
    The provider has a short grace period to stop. The move waits separately for outstanding workspace saves,
    up to five minutes or the earlier shutdown deadline. It checks every Session again before release. While the
@@ -208,7 +210,7 @@ Each step is the cloud's, in order:
    since a harness whose own session keeps none (Codex's) would go on untitled there; the Thread's own name, which
    every device's list reads, comes with the hand-over's Thread. The destination:
    - applies the checkpoint and the carry, writes each Session's records into its harness's store, reading them from
-     the owner's originals (`MoveArrival`, the machine's own, with the owner's records link);
+     the move's local record link or the owner's originals through the same `MoveArrival` code.
    - reads Git at the destination after applying the checkpoint. It registers the whole checkout, claims each
      Session one generation on and records the answer in one transaction (`ThreadStore.claim`). A sender that
      sees the claim can move the Thread on immediately with every repository. A restart after that commit can
@@ -226,11 +228,32 @@ Each step is the cloud's, in order:
    asks for itself (it couldn't send the hand-over) is recorded only if the destination hasn't claimed
    (`mako:move-refuse`); otherwise the claim stands and the move goes on.
 
+The required set includes every repository checkpoint, the carry and each moving Session's native records.
+The catalog uses `RecordSync` with immutable pages and packed chunks. The receiver only accepts those files
+under its private move directory. Each Thread can stage up to 512 MiB of encoded records and Git bundles
+across 32,768 files, including the existing 96 MiB limit per checkpoint. This bounds a disconnected
+move's disk use and the memory and inode cost of many small records. It allows five full checkpoints
+with 32 MiB left for records and the carry. An over-limit set found during preparation stops the move
+before any turns pause. Push large commits first or keep the Thread on the source device.
+
+Space is checked separately. The scratch copy driver verifies existing ranges and estimates all required
+files before sending. It checks free blocks and any reported quota again while writing, leaving a 64 MiB
+reserve. Restoring Git and native records may need additional space. A failed restore prevents the claim.
+Move calls carry up to 2 MiB at once so base64 and metadata fit the direct route's 4 MiB frame. After
+a disconnect the sender can recheck and resume the files. After dispatch it asks for the ownership
+receipt by move ID. A claim or refusal retires the temporary files.
+
+Version 3 leaves files outside the project on their original device and lists them in the move result.
+Optional scratch stays separate. Use `scratchList` to page through a folder, then preview and copy just
+the files or subfolders needed with `scratch`. This selection can be smaller than the folder and can wait
+until after the move. It never replaces a required checkpoint or authorizes credentials. Each device
+resolves repository paths under its own project root, including Windows drive and share roots.
+
 The destination's folder isn't the owner's: `/Users/ada/app` on one Mac is `/home/ada/projects/app` on a Linux
 machine. Each Session opens there resumed in a folder other than its own, as its harness declares it can
 (`live.resume.elsewhere`), the way a slot's Thread does (`slot-folders.ts`, whose mapping moves into the arrival). Where
-the paths match (two Macs of one user, the same projects folder) nothing is mapped. The carry's files outside the
-folder land only where the same path can be written; the rest stay and are named (`MoveLeft`, `elsewhere`).
+the paths match (two Macs of one user, the same projects folder) nothing is mapped. Older devices also accept files outside the
+folder where the same path can be written. The rest stay and are named (`MoveLeft`, `elsewhere`).
 
 Each ready device names where the worktree and sessions go and whether the device can use the project’s variables.
 During the move the location button names the destination, including for screen readers.
@@ -260,6 +283,12 @@ For another device the selection goes in `MoveTarget.withFins`. Without it, movi
 worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
 checks the whole selection and confirms every report route. It transfers up to three Fin worktrees at
 once and applies their checkpoints in turn because sibling worktrees share Git’s temporary refs.
+Version 3 releases each receiver slot as soon as its batch commits. The receiver keeps at most eight open file transfers.
+Before sending a Fin's files, the source records that an unused destination needs cleanup. Only a Fin
+about to move replaces that record with its move plan. If preparation fails, the parent stays here or
+a sibling's receipt is missing, the source discards unstarted Fins' temporary files and asks the receiver
+to refuse those probes. A restarted host retries outstanding cleanup without starting a Fin. A dispatched
+move keeps its own state until the destination answers.
 `mako:move-ready` takes an optional `from.following` with the parent, its move ID and the original start operation. Only a receiver
 that accepts Fin worktrees answers `following: true`. An older receiver refuses the extra field or omits
 the answer. This leaves ordinary device moves compatible without a new minimum link version.

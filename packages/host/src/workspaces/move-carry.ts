@@ -2,9 +2,10 @@ import { createHash, randomBytes } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { existsSync } from "node:fs"
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
-import { dirname, join, relative } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { z } from "zod"
 import type { Git, RunOptions } from "@mako/git"
+import { pathInside } from "../contracts/worktree-paths.js"
 import { errorMessage } from "../base/error-message.js"
 import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol"
 import { GLOBAL_INSTRUCTION_BYTES, GLOBAL_INSTRUCTION_FILE_BYTES, GLOBAL_INSTRUCTION_FILES, globalInstructionPath, type GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
@@ -82,7 +83,7 @@ export async function readProjectFiles(folder: string, repositories: readonly st
   let total = 0
   const take = async (path: string) => {
     const at = join(folder, path)
-    if (repositories.some((repository) => at === repository || at.startsWith(`${repository}/`))) return
+    if (repositories.some((repository) => pathInside(repository, at))) return
     const info = await lstat(at).catch(() => undefined)
     if (!info?.isFile() || info.size > PROJECT_FILE_BYTES || total + info.size > PROJECT_BYTES) return
     const text = await readFile(at, "utf8").catch(() => undefined)
@@ -93,7 +94,7 @@ export async function readProjectFiles(folder: string, repositories: readonly st
   for (const name of PROJECT_FILES) await take(name)
   for (const rules of PROJECT_RULES) {
     const entries = await readdir(join(folder, rules), { recursive: true }).catch(() => [])
-    for (const entry of entries.map((each) => `${rules}/${each}`).sort()) if (projectPath(entry)) await take(entry)
+    for (const entry of entries.map((each) => `${rules}/${each.split(sep).join("/")}`).sort()) if (projectPath(entry)) await take(entry)
   }
   return Object.keys(files).length ? files : undefined
 }
@@ -108,7 +109,7 @@ export async function placeProjectFiles(folder: string, files: ProjectFiles): Pr
   const failed: string[] = []
   for (const [path, text] of Object.entries(files)) {
     const at = join(folder, path)
-    if (!projectPath(path) || relative(folder, at) !== path) continue
+    if (!projectPath(path) || relative(folder, at).split(sep).join("/") !== path) continue
     try {
       if ((await readFile(at, "utf8").catch(() => undefined)) !== text) await writeCarried(at, "file", Buffer.from(text))
       placed.push(path)
@@ -173,7 +174,7 @@ const inside = (folder: string, path: string) => path === folder || path.startsW
 export function carriable(path: string, folder: string): MoveLeft["why"] | undefined {
   const at = carriedPath(path)
   const home = homeOf(folder)
-  if (inside(folder, at)) return "folder"
+  if (pathInside(folder, at)) return "folder"
   if (at.split("/").includes(".git")) return "elsewhere"
   if (home && (inside(join(home, ".mako"), at))) return "elsewhere"
   if (!(home && inside(home, at)) && !inside("/tmp", at)) return "elsewhere"
@@ -190,7 +191,7 @@ export type CapturedCarry = { ref: MoveCarryRef; file: string; carry: MoveCarry 
 type ReadOutside = { entry: MoveOutsideFile; bytes: Buffer }
 
 /** Reads each candidate that can go, deciding what's left and why; at most the per-file and whole limits. */
-export async function readOutside(candidates: readonly OutsideCandidate[], folder: string): Promise<{ read: ReadOutside[]; left: MoveLeft[] }> {
+export async function readOutside(candidates: readonly OutsideCandidate[], folder: string, projectOnly = false): Promise<{ read: ReadOutside[]; left: MoveLeft[] }> {
   const read: ReadOutside[] = []
   const left: MoveLeft[] = []
   const seen = new Map<string, OutsideCandidate>()
@@ -206,7 +207,7 @@ export async function readOutside(candidates: readonly OutsideCandidate[], folde
       left.push({ path: candidate.path, why: "secret" })
       continue
     }
-    const why = carriable(candidate.path, folder)
+    const why = carriable(candidate.path, folder) ?? (projectOnly ? "elsewhere" : undefined)
     if (why) {
       // Its own checkout's files are the checkpoint's, not left behind.
       if (why !== "folder") left.push({ path: candidate.path, why })
