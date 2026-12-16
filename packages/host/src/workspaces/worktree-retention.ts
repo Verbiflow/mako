@@ -157,7 +157,7 @@ export class WorktreeRetention {
     try {
       for (const item of items) {
         try {
-          this.#checkOpen()
+          if (this.#closed) throw new Error("The host is stopping; retirement was cancelled.")
           const settings = { ...(await this.settings()), mode: "checkout" as const }
           const rows = this.#deps.worktrees()
           const members = rows.filter((row) => worktreeCheckout(row) === item.path)
@@ -190,17 +190,12 @@ export class WorktreeRetention {
 
   close(): void { this.#closed = true; clearTimeout(this.#event); this.#event = undefined }
 
-  #checkOpen(): void {
-    if (this.#closed) throw new Error("The host is stopping; retirement was cancelled.")
-  }
-
   /** Read-only: checkout proof uses refs as of their last fetch, never fetching or pruning here. */
   async preview(): Promise<WorktreeRetentionReport> {
     return this.#preview(await this.settings(), new Map(), true, false)
   }
 
   async #preview(settings: WorktreeRetentionSettings, fetches: FetchPass, checkout: boolean, refresh: boolean, finishedOnly = false): Promise<WorktreeRetentionReport> {
-    this.#checkOpen()
     const rows = this.#deps.worktrees()
     const groups = new Map<string, ThreadWorktree[]>()
     for (const row of rows) {
@@ -212,12 +207,7 @@ export class WorktreeRetention {
     // Keep the rejection observed for every row without pretending an incomplete snapshot is empty.
     const open = await this.#deps.openFiles().then(paths => ({ paths }), () => null)
     const checkouts: WorktreeRetirement[] = []
-    for (const [path, members] of groups) {
-      this.#checkOpen()
-      checkouts.push(await this.#inspect(path, members, rows, settings, fetches, checkout, open?.paths, refresh))
-    }
-    // Never publish or act on a partial inspection, even if shutdown began in the last checkout.
-    this.#checkOpen()
+    for (const [path, members] of groups) checkouts.push(await this.#inspect(path, members, rows, settings, fetches, checkout, open?.paths, refresh))
     checkouts.sort((a, b) => a.path.localeCompare(b.path))
     return { settings, everyMs: WORKTREE_RETENTION_MS, minimumPassMs: MIN_RETIREMENT_PASS_MS, repositoryFetches: fetches.size, at: this.#now(), checkouts }
   }
@@ -252,7 +242,7 @@ export class WorktreeRetention {
     for (const planned of report.checkouts) {
       if (planned.skip) continue
       const current = async (checkout: boolean) => {
-        this.#checkOpen()
+        if (this.#closed) throw new Error("The host is stopping; retirement was cancelled.")
         const settings = await this.settings()
         const rows = this.#deps.worktrees()
         const members = rows.filter(row => worktreeCheckout(row) === planned.path)
@@ -323,7 +313,6 @@ export class WorktreeRetention {
       let visited = 0
       const walk = async (folder: string): Promise<void> => {
         for (const entry of await readdir(folder, { withFileTypes: true })) {
-          this.#checkOpen()
           if (++visited > 50_000) throw new Error("The checkout is too large to inspect in one pass; it was kept.")
           if (entry.name === ".git") continue
           const file = join(folder, entry.name)
@@ -354,13 +343,11 @@ export class WorktreeRetention {
         result.packageSkip = error instanceof Error ? error.message : "Installed package folders could not be inspected."
         result.checkoutSkip ??= result.packageSkip
       }
-      this.#checkOpen()
       const privateIgnored = (member: ThreadWorktree, entries: string[]) => entries.some(entry => !result.packages.some(packages => packages === join(member.path, entry.replace(/\/$/, "")) || inside(packages, join(member.path, entry))))
       // No Git calls, fetches or quiet-period tests gate package reclamation.
       if (judged && !result.checkoutSkip) {
         try {
           for (const member of members) {
-            this.#checkOpen()
             if (member.path !== path && !inside(path, member.path)) throw new Error("A repository is outside its checkout.")
             if (await realpath(member.path) !== member.path) throw new Error("A repository uses a link.")
             const facts = await this.#deps.repository(member, common => refresh ? this.#fetch(fetches, common) : Promise.resolve())
@@ -375,7 +362,6 @@ export class WorktreeRetention {
               throw new Error("Ignored private files or folders keep this checkout.")
           }
           for (const [index, member] of members.entries()) {
-            this.#checkOpen()
             const facts = await this.#deps.repository(member, common => refresh ? this.#fetch(fetches, common) : Promise.resolve())
             if (facts.blocked || (!facts.remote && facts.kept !== "local") || privateIgnored(member, facts.ignored) || facts.head !== result.heads[index]) throw new Error("The repository changed during inspection.")
           }
@@ -384,7 +370,6 @@ export class WorktreeRetention {
         } catch (error) { result.checkoutSkip = error instanceof Error ? error.message : "The checkout's Git state is unavailable." }
       }
       if (!judged) result.checkoutSkip ??= "Checkout removal was not requested."
-      this.#checkOpen()
       if ((await this.#deps.using(path)).length || this.#deps.finished(first.thread) === undefined) throw new Error("The Thread resumed while its retirement was checked.")
       if (finished && !this.#finished(settings, first.thread)) throw new Error("The Fin was opened again while its retirement was checked.")
       const current = this.#deps.worktrees().filter(row => worktreeCheckout(row) === path)
