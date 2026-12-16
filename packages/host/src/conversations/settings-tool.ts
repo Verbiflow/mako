@@ -37,7 +37,10 @@ const StorageSchema = z.lazy(() => z.object({
   plan: z.object({ at: z.string(), items: z.array(z.object({ id: z.string(), class: z.enum(["now", "approve", "keep"]), bytes: z.number().nullable() }).loose()) }).nullable(),
   planning: z.boolean(),
   reclaiming: z.boolean(),
-  reclaims: z.array(z.object({ freedBytes: z.number(), removed: z.array(z.unknown()), kept: z.array(z.unknown()) }).loose()),
+  reclaims: z.array(z.object({
+    at: z.string(), trigger: z.string(), consent: z.string(), freedBytes: z.number(),
+    removed: z.array(z.object({ id: z.string() })), kept: z.array(z.object({ id: z.string() })),
+  })),
 }).loose())
 type StorageReading = z.infer<typeof StorageSchema>
 /** How long freeing space waits for Settings › Maintenance's look at each store, and then for its removal. */
@@ -160,11 +163,16 @@ export class SettingsTool {
     const planned = await settled(StorageSchema.parse(await invoke("mako:storage-plan", [])), (report) => report.planning)
     const ids = planned.plan?.items.filter((item) => item.class === "now").map((item) => item.id) ?? []
     if (!ids.length) return "Nothing can go by itself now; what's left is in use, holds work, or needs the person's OK in Settings › Maintenance."
-    const before = planned.reclaims.length
-    const done = await settled(StorageSchema.parse(await invoke("mako:storage-reclaim", ["now", ids])), (report) => report.reclaiming || report.reclaims.length === before)
-    const outcome = done.reclaims[0]
-    const gigabytes = ((outcome?.freedBytes ?? 0) / 1024 ** 3).toFixed(1)
-    return `Freed ${gigabytes} GB: ${outcome?.removed.length ?? 0} folders removed${outcome?.kept.length ? `, ${outcome.kept.length} kept as a fresh look found them in use` : ""}.`
+    // The history stops growing after eight passes. Wait for the queue to drain and match the new receipt.
+    const done = await settled(StorageSchema.parse(await invoke("mako:storage-reclaim", ["now", ids])), (report) => report.reclaiming)
+    const before = new Set(planned.reclaims.map((pass) => pass.at))
+    const wanted = new Set(ids)
+    const outcome = done.reclaims.find((pass) =>
+      pass.trigger === "person" && pass.consent === "now" && !before.has(pass.at) &&
+      pass.removed.every((item) => wanted.has(item.id)) && pass.kept.every((item) => wanted.has(item.id)))
+    if (!outcome) throw new Error("Mako couldn't confirm how much space was freed. Read storage again before taking any further action.")
+    const gigabytes = (outcome.freedBytes / 1024 ** 3).toFixed(1)
+    return `Freed ${gigabytes} GB: ${outcome.removed.length} folders removed${outcome.kept.length ? `, ${outcome.kept.length} kept as a fresh look found them in use` : ""}.`
   }
 
   /** Your models as Settings › Models shows them: the saved list over the person's harness order. */

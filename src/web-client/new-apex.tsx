@@ -40,7 +40,7 @@ export function NewApexSheet({ open, onDismiss }: { open: boolean; onDismiss: ()
   }, [open, deviceId, client, list.rows])
   // What the account lists of that Mac's projects until it answers; its worktrees, once it does, refine them.
   const listed = projects ?? (deviceId ? macProjects(list.rows, deviceId, undefined) : undefined)
-  const remembered = mac ? readStartMemory().loadouts[placeKey(mac)] : undefined
+  const remembered = mac ? readStartMemory(client.account.id).loadouts[placeKey(mac)] : undefined
   const sizing = useMemo(() => sizingLine(listed?.map((project) => project.name) ?? []), [listed])
   const chosen = folder ?? listed?.find((project) => project.id === remembered?.project)?.id ?? listed?.[0]?.id
   const refusal = description.trim() ? descriptionRefusal(description) : undefined

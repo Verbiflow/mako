@@ -9,7 +9,7 @@ import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-ide
 import { acp } from "../src/state/acp"
 import { acpStore, railAcpStore } from "../src/state/acp-state"
 import { agentsChipReading, agentsRowReading, agentsRowWords, apexOnScreen, rosterOnScreen } from "../src/state/agents-offered"
-import { apexConversation, apexViewStore, backToApex, openFinInApex, threadChildren, threadRollup, watchApexView } from "../src/state/apex-fins"
+import { apexConversation, apexViewStore, backToApex, childConversation, finOpening, openFinInApex, threadChildren, threadRollup, watchApexView } from "../src/state/apex-fins"
 import { overviewChildren } from "../src/state/apex-overview"
 import { personAsks } from "../src/state/fin-asks"
 import { applyLiveBatch, applyLiveSnapshot, listLive } from "../src/state/live-recovery"
@@ -92,6 +92,26 @@ function boot(agents: NativeAgent[] = roster()): NativeAgent[] {
 }
 
 const words = (conversation?: string) => agentsRowWords(agentsRowReading(acpStore.get(), conversation))?.words
+
+test("checking a roster shares one search for the Fins' conversations", () => {
+  const agents = boot()
+  const first = acpStore.get().conversations[FIN]!
+  const second = { ...first, key: "another" }
+  let scans = 0
+  const conversations = new Proxy({ ...acpStore.get().conversations, another: second }, {
+    ownKeys(target) {
+      scans++
+      return Reflect.ownKeys(target)
+    },
+  })
+  const state = { ...acpStore.get(), conversations }
+  assert.deepEqual(finOpening(state, agents[0]!), { kind: "conversation", key: FIN })
+  const before = scans
+  for (const agent of agents.slice(1)) assert.equal(finOpening(state, agent), undefined)
+  assert.equal(scans, before, "the other rows do not walk the conversation list again")
+  assert.equal(childConversation({ ...state, activeKey: second.key }, finThread), second, "the Session on screen wins")
+  assert.equal(childConversation({ ...state, conversations: { another: second } }, finThread), second, "a withdrawn Session is gone")
+})
 
 test("a Fin opened in place, and everything that can come after: one Fin at a time, and the Apex's roster only while it's there", () => {
   const agents = boot()

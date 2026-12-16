@@ -15,8 +15,19 @@ export interface ReconnectDeps {
 
 /** The first try after a drop: a host restarting is usually back by then. */
 const FIRST_TRY_MS = 500
-/** Each try after one that failed. */
+/** A failed launch or a host that immediately dies backs off up to one host startup window. */
 const NEXT_TRY_MS = 2_000
+
+/** Every window lost the same host. Share the launch and key exchange, then let each open its own stream. */
+export function shareAttachment(attach: () => Promise<void>): () => Promise<void> {
+  let pending: Promise<void> | undefined
+  return () => pending ??= attach().finally(() => { pending = undefined })
+}
+
+export function later(run: () => void, ms: number): () => void {
+  const timer = setTimeout(run, ms)
+  return () => clearTimeout(timer)
+}
 
 /**
  * A window's way back to its host once its stream ends, as quiet as it can be: it tries again on a backoff, and says
@@ -29,6 +40,8 @@ export class HostReconnect {
   #cancel: (() => void) | undefined
   #attempt: Promise<void> | undefined
   #goneSaid = false
+  #delay = FIRST_TRY_MS
+  #readyAt: number | undefined
 
   constructor(deps: ReconnectDeps) {
     this.#deps = deps
@@ -36,11 +49,16 @@ export class HostReconnect {
 
   /** The stream ended: try again after a moment. */
   lost(): void {
-    this.#schedule(FIRST_TRY_MS)
+    if (this.#cancel || this.#attempt || !this.#deps.wanted()) return
+    if (this.#readyAt !== undefined && Date.now() - this.#readyAt >= HOST_START_WINDOW_MS) this.#delay = FIRST_TRY_MS
+    this.#readyAt = undefined
+    this.#schedule()
   }
 
   /** The stream is back: a later loss may say `gone` again. */
   reconnected(): void {
+    this.dispose()
+    this.#readyAt ??= Date.now()
     this.#goneSaid = false
   }
 
@@ -56,25 +74,26 @@ export class HostReconnect {
   dispose(): void {
     this.#cancel?.()
     this.#cancel = undefined
+    this.#attempt = undefined
   }
 
-  #schedule(ms: number): void {
-    this.#cancel?.()
+  #schedule(): void {
     this.#cancel = this.#deps.later(() => {
       this.#cancel = undefined
       void this.#try()
-    }, ms)
+    }, this.#delay)
   }
 
   #try(): Promise<void> {
     if (!this.#deps.wanted()) return Promise.resolve()
+    this.#delay = Math.min(HOST_START_WINDOW_MS, Math.max(NEXT_TRY_MS, this.#delay * 2))
     const attempt = this.#deps.attach().catch((error) => {
-      if (!this.#deps.wanted()) return
+      if (this.#attempt !== attempt || !this.#deps.wanted()) return
       if (error instanceof HostLaunchFailedError && !this.#goneSaid) {
         this.#goneSaid = true
         this.#deps.gone()
       }
-      this.#schedule(NEXT_TRY_MS)
+      this.#schedule()
     }).finally(() => {
       if (this.#attempt === attempt) this.#attempt = undefined
     })

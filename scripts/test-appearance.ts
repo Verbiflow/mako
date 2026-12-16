@@ -128,7 +128,7 @@ function host() {
   const root = mkdtempSync(join(tmpdir(), "mako-appearance-"))
   roots.push(root)
   const announced: PreferenceValues[] = []
-  const store = new PreferenceStore({ file: join(root, "preferences.json"), account: async () => undefined, announce: (values) => announced.push(values) })
+  const store = new PreferenceStore({ file: join(root, "preferences.json"), announce: (values) => announced.push(values) })
   const invoke = async (channel: string, args: JsonValue[]): Promise<JsonValue | undefined> => {
     if (channel === "mako:preferences") return HostAnswerSchema.parse(store.values())
     const [name, value] = hostCallSchema("mako:preference-set").parse(args)

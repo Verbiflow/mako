@@ -1,11 +1,17 @@
+import { openConfined } from "@mako/host/workspaces/confined-read"
+import { promptFingerprint } from "@mako/host/conversations/live-assets"
+import { withHostClient } from "@mako/host/base/host-client"
+import { writeMessage } from "@mako/sessions/context-wire"
 import { registeredHarnessIds } from "./registered-harnesses.ts"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { threadHistoryTools } from "@mako/host/conversations/thread-history"
+import { ThreadStore } from "@mako/host/threads/store"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
-import { LiveJournal, LiveRequestSchema } from "@mako/host/conversations/live-journal"
+import { LiveJournal, LiveRequestSchema, promptFile } from "@mako/host/conversations/live-journal"
 import {
   advancePromptDelivery,
   type PromptDeliveryEvidence,
@@ -38,7 +44,9 @@ async function stopped(owner: LiveConversations): Promise<void> {
 // Shared-policy conformance labels; real native adapter evidence is tested separately.
 for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
   const root = mkdtempSync(join(tmpdir(), "mako-delivery-"))
+  const threads = new ThreadStore(join(root, "threads.sqlite"))
   const id = randomUUID()
+  let system: "macOS" | "Windows" = "macOS"
   let emit: (event: LiveDriverEvent) => void = () => {}
   let state: LiveSessionState
   const calls: PromptDispatch[] = []
@@ -84,7 +92,15 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
       journal.close()
       assert.equal(saved?.nativeDelivery?.attemptId, dispatch.attemptId)
       assert.equal(saved?.nativeDelivery?.evidence.kind, "prepared")
+      assert.equal(saved?.nativeDelivery?.origin, undefined)
+      system = "Windows"
       dispatch.report({ kind: "submitted", source: "transport-call" })
+      system = "macOS"
+      const handed = new LiveJournal(root, id)
+      const submitted = handed.read()?.requests.find((item) => item.id === dispatch.operationId)?.nativeDelivery
+      handed.close()
+      assert.equal(submitted?.ownerGeneration, 1)
+      assert.deepEqual(submitted?.origin, { session: threads.journalPlacement(id)?.session, system: "Windows", kind: "device" })
       emit({
         type: "live-session",
         session: {
@@ -102,6 +118,8 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
   }
   const batches: LiveBatch[] = []
   const deps = {
+    threads,
+    dispatchHost: () => ({ kind: "device" as const, system }),
     root,
     appPath: root,
     driver: () => driver,
@@ -111,6 +129,12 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
     },
   }
   const owner = new LiveConversations(deps)
+  const history = threadHistoryTools({
+    conversations: () => owner.summaries(),
+    snapshot: (conversation) => owner.historySnapshot(conversation),
+    store: () => threads,
+    catalog: { list: () => [], ref: () => undefined, open: async () => null, entry: async () => null },
+  })
   try {
     await owner.start(provider, root, { conversationId: id })
     await tick()
@@ -131,6 +155,8 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
       referenceId: "native-first",
     })
     calls[0].report({ kind: "uncertain", reason: "late transport error" })
+    assert.equal(owner.snapshot(id)?.requests[0].nativeDelivery?.origin?.system, "Windows", "acceptance preserves the host at handoff")
+    assert.match(await history.answer(id, { action: "read", turns: "1" }), /dispatch on Windows device \(generation 1, accepted\)/)
     const firstReference = owner.snapshot(id)?.requests[0].nativePrompt
     assert.equal(firstReference?.messageId, "native-first")
     assert.equal(firstReference?.attemptId, calls[0].attemptId)
@@ -217,12 +243,16 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
     )
     failStart = true
     const refusedId = randomUUID()
-    await owner.start(provider, root, { conversationId: refusedId,
-      initialRequest: { id: randomUUID(), text: "never dispatched", attachments: [] } })
+    const initialRequest = { id: randomUUID(), text: "never dispatched", attachments: [], nativeDelivery: owner.snapshot(id)?.requests[0]?.nativeDelivery }
+    await owner.start(provider, root, { conversationId: refusedId, initialRequest })
     for (let i = 0; i < 100 && owner.snapshot(refusedId)?.session.status !== "failed"; i++) await tick()
     assert.equal(owner.snapshot(refusedId)?.requests[0]?.nativeDelivery?.evidence.kind, "not-accepted",
       "verified startup refusal records not sent for every harness")
+    assert.equal(owner.snapshot(refusedId)?.requests[0]?.nativeDelivery?.origin, undefined)
     assert.equal(calls.length, 3, "startup refusal cannot reach native prompt dispatch")
+    const marks = { pause: "stop" as const, nativeDelivery: initialRequest.nativeDelivery }
+    const held = owner.submit(refusedId, randomUUID(), "held", [], undefined, undefined, undefined, undefined, marks)
+    assert.equal(held.nativeDelivery, undefined, "marks cannot supply dispatch evidence")
     await owner.close(refusedId)
     // Renderers draw no stand-in for a dispatched prompt; the batch that
     // dispatches it must carry its user turn.
@@ -266,6 +296,7 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
     }
   } finally {
     await stopped(owner)
+    threads.close()
     rmSync(root, { recursive: true, force: true })
   }
 }
@@ -279,6 +310,8 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
   let emit: (event: LiveDriverEvent) => void = () => {}
   let state: LiveSessionState
   const calls: PromptDispatch[] = []
+  const received: string[] = []
+  let image = Promise.withResolvers<void>()
   let behaviour: "throw-running" | "refuse-running" | "accept" = "throw-running"
   const driver: ProviderLiveDriver = {
     ...noCapabilities,
@@ -308,8 +341,12 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
       }
       return state
     },
-    async prompt(_id, _text, _attachments, _settings, dispatch) {
+    async prompt(_id, _text, attachments, _settings, dispatch) {
       calls.push(dispatch)
+      if (attachments.length) {
+        received.push(attachments[0]?.data ?? "")
+        image.resolve()
+      }
       const running = () => emit({ type: "live-session", session: { ...state, status: "running" } })
       if (behaviour === "refuse-running") {
         preparePrompt(dispatch, () => {
@@ -327,10 +364,14 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
     async setMode() {},
   }
   const batches: LiveBatch[] = []
+  const threads = new ThreadStore(join(root, "threads.sqlite"))
   const owner = new LiveConversations({
+    threads,
+    dispatchHost: () => ({ kind: "slot", system: "Linux" }),
     root,
     appPath: root,
     driver: () => driver,
+    resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
     history: async () => null,
     emit(event: { type: string; batch?: LiveBatch }) {
       if (event.type === "live-batch" && event.batch) batches.push(event.batch)
@@ -360,6 +401,7 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
     await tick()
     assert.equal(request(waiting)?.status, "queued", "a refusal behind a running turn waits for it")
     assert.equal(request(waiting)?.nativeDelivery?.evidence.kind, "not-accepted")
+    assert.equal(request(waiting)?.nativeDelivery?.origin, undefined)
     assert.equal(owner.snapshot(id)?.session.status, "running")
     assert.equal(bubbles(waiting), 1)
 
@@ -368,13 +410,55 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
     await tick()
     assert.equal(calls.length, 3, "the waiting message is sent once the turn ends")
     assert.notEqual(calls[2].attemptId, calls[1].attemptId)
+    assert.equal(request(waiting)?.nativeDelivery?.origin?.kind, "slot", "only the successful retry crossed the send gate")
     assert.equal(request(waiting)?.status, "dispatching")
     assert.equal(bubbles(waiting), 1, "the waiting message is not shown twice")
     emit({ type: "live-session", session: { ...state!, status: "ready" } })
     await tick()
     assert.equal(request(waiting)?.status, "completed")
+
+    const data = Buffer.alloc(8192, 12).toString("base64")
+    const files = [{ name: "image.png", mimeType: "image/png", data }]
+    const text = writeMessage({ body: "Look", items: [{ n: 1, kind: "file", attrs: { name: "image.png", path: "mako:attachment:1" }, body: "Saved at mako:attachment:1" }] })
+    for (const resumed of [false, true]) {
+      if (resumed) await owner.close(id)
+      const remote = randomUUID()
+      image = Promise.withResolvers<void>()
+      const accepted = await withHostClient("gateway:desktop:fixture", async () => {
+        await owner.holdAttachments(remote, files)
+        return owner.submit(id, remote, text, files)
+      })
+      assert.equal(accepted.inputDigest, promptFingerprint(text, files))
+      const path = accepted.attachments[0]?.path
+      assert.ok(path && accepted.text.includes(path) && !JSON.stringify(accepted).includes(data))
+      await image.promise
+      assert.equal(received.at(-1), data, "the harness sees the image in the original form")
+      const receipt = owner.submit(id, remote, text, files)
+      assert.equal(receipt.inputDigest, accepted.inputDigest)
+      assert.equal(received.length, resumed ? 2 : 1, "the original portable input matches its receipt")
+      const journal = new LiveJournal(root, id)
+      const saved = journal.read()
+      journal.close()
+      assert.ok(saved?.requests.find(item => item.id === remote)?.attachments[0]?.inlineImage)
+      if (resumed) {
+        const transfer = saved.control?.transfers.find(item => item.input.id === remote)
+        assert.equal(transfer?.requestDigest, accepted.inputDigest, "a reconnect keeps the original identity before binding its file")
+        assert.equal(transfer?.input.attachments[0]?.path, path)
+      }
+      assert.ok(!JSON.stringify([owner.snapshot(id), batches, saved, receipt]).includes(data))
+      assert.equal(promptFile(root, id, path)?.path, path, "a cold preview reads only request and control rows")
+      const preview = await openConfined(path, [], async real => owner.keptPrompt(id, real) ?? false)
+      assert.ok(preview)
+      try { assert.equal(preview.bytes?.toString("base64"), data) } finally { await preview.handle.close() }
+      assert.equal(owner.keptPrompt(id, join(root, "other.png")), undefined)
+      assert.equal(owner.keptPrompt(randomUUID(), path), false)
+      emit({ type: "live-session", session: { ...state!, status: "ready" } })
+      await tick()
+    }
+    console.log("Prompt delivery: fresh and resumed images reach the harness once and stay out of receipts, batches and journal rows")
   } finally {
     await stopped(owner)
+    threads.close()
     rmSync(root, { recursive: true, force: true })
   }
   console.log("Prompt delivery: a lost reply during a running turn settles with it; a refusal behind a running turn waits and is shown once")

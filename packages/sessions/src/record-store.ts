@@ -17,6 +17,7 @@ import {
 } from "./record-rows.js"
 import { openReadOnly, type NativeStores } from "./read-only-sqlite.js"
 import { declareStoreFormat, guardStoreWrites, inspectStoreFormat, NewerStoreError, readStoreFormat, storeAccess, writeStoreFormat, type StoreStanding } from "./store-format.js"
+import { onWindows } from "./platform.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, VERSIONS_ADDED, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { IntentOwner } from "./record-intents.js"
@@ -2050,7 +2051,8 @@ export class RecordStore {
   async durable(): Promise<void> {
     let handle: Awaited<ReturnType<typeof open>>
     try {
-      handle = await open(join(this.folder, "records.sqlite-wal"), "r")
+      // Windows needs write access to flush the log. Open only an existing log, without writing or truncating it.
+      handle = await open(join(this.folder, "records.sqlite-wal"), onWindows() ? "r+" : "r")
     } catch (error) {
       // No log: every commit is in the database file, synced by the checkpoint that emptied it.
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return

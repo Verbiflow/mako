@@ -1,0 +1,1398 @@
+import assert from "node:assert/strict"
+import { createHash, randomUUID } from "node:crypto"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { test, type TestContext } from "node:test"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { peerPage, peerSnapshot, type PeerReadingRow } from "@mako/host/conversations/peer-reading-page"
+import { PeerReadingStore, readingId } from "@mako/host/conversations/peer-reading-store"
+import { setImmediate as turn } from "node:timers/promises"
+import { PeerReadingWindow, type PeerReadingOptions } from "@mako/host/conversations/peer-reading-window"
+import { CopyHistory, type CopyCapture } from "@mako/host/contracts/copy-history"
+import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
+
+function folder(t: TestContext) {
+  const path = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "peer-reading-"))
+  t.after(() => rmSync(path, { recursive: true, force: true }))
+  return path
+}
+
+function listed(): PeerReadingRow {
+  return {
+    account: "account", device: "other", generation: 1, thread: randomUUID(), session: randomUUID(),
+    conversation: randomUUID(), harness: "fixture", activity: Date.now(), revision: "one", online: true,
+  }
+}
+
+function snapshot(row: PeerReadingRow, length = 1): LiveSnapshot {
+  return {
+    session: { id: row.conversation, harness: row.harness, cwd: "", status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
+    revision: 1, epoch: "first", threadId: row.thread, sessionId: row.session, createdAt: row.activity,
+    blocks: Array.from({ length }, (_, index) => ({ type: "text", id: String(index), text: "line " + index })),
+    requests: [], permissions: [], base: null,
+  }
+}
+
+test("a passive reader keeps only the display page, and the disk cursor survives backfill and restart", async (t) => {
+  const row = listed()
+  const source = snapshot(row, 81)
+  source.base = { ref: { harness: row.harness, path: "private-file", nativeId: "original" }, entries: [
+    { type: "user", text: "Hello", record: { file: "raw-path" }, contextFiles: ["local-file"] },
+  ], start: 0, total: 1, hasEarlier: false }
+  source.blocks.push({ type: "tool", id: "tool", input: "private-input", output: "private-output" })
+  source.requests.push({ id: "queued", text: "private-queue", attachments: [], status: "queued" })
+  const owner = new LiveHistoryReader()
+  const read = (input: Parameters<typeof owner.read>[1]) => owner.read(row.conversation, input, async () => source)
+  const first = await peerPage(row, undefined, read)
+  assert.ok(first?.next)
+  const path = folder(t)
+  const id = readingId(row)
+  const store = new PeerReadingStore(path)
+  const stamp = store.save(id, row, first, Date.now())?.stamp
+  assert.ok(stamp)
+  const pinned = store.head(id)!
+  const older = await peerPage(row, first.next, read)
+  assert.ok(older)
+  assert.equal(store.save(id, row, older, Date.now(), stamp)?.stamp, stamp)
+  assert.equal(store.page(id, row, pinned, pinned.total, 1)?.entries[0]?.id, "tool")
+  assert.equal(store.page(id, row, pinned, 1, 1)?.entries[0]?.id, "2")
+  store.close()
+  const bytes = readFileSync(join(path, "peer-reading.db"))
+  for (const omitted of ["private-", "local-file", "raw-path", row.conversation, first.next.token]) assert.ok(!bytes.includes(omitted))
+  const again = new PeerReadingStore(path)
+  const head = again.head(id)!
+  assert.equal(head.total, 83)
+  assert.equal(again.page(id, row, head, 3, 100)?.entries[0]?.type, "user")
+  assert.equal(again.head(readingId({ ...row, generation: 2 })), undefined)
+  again.remove(id)
+  assert.equal(again.page(id, row, head, 3, 100), null)
+  again.close()
+})
+
+function finAgents(children: PeerReadingRow[]) {
+  return children.map(child => ({
+    bindingId: CHILDREN_BINDING, title: "Fin", provider: child.harness, observedAt: 1, nativeId: randomUUID(),
+    state: { kind: "working" as const }, child: { origin: "started" as const, thread: child.thread, session: child.session, conversation: child.conversation },
+  }))
+}
+
+test("only the matching complete parent proves a roster, including an explicit empty roster", () => {
+  const row = listed()
+  const view = new LiveHistoryReader().capture(snapshot(row))
+  const agents = finAgents(Array.from({ length: 137 }, listed))
+  const full = { ...view, nativeAgents: { limited: false, agents } }
+  assert.equal(peerSnapshot(row, full)?.roster?.length, 137)
+  assert.equal(peerSnapshot(row, view)?.roster, undefined)
+  assert.equal(peerSnapshot(row, { ...view, nativeAgents: { limited: true, agents } })?.roster, undefined)
+  assert.equal(peerSnapshot(row, { ...view, nativeAgents: { limited: false, agents: [...agents, agents[0]] } })?.roster, undefined)
+  assert.deepEqual(peerSnapshot(row, { ...view, nativeAgents: { limited: false, agents: [] } })?.roster, [])
+  assert.equal(peerSnapshot({ ...row, session: randomUUID() }, full), undefined)
+  assert.equal(peerSnapshot({ ...row, live: { epoch: "first", revision: 2 } }, full), undefined)
+  assert.equal(peerSnapshot({ ...row, live: { epoch: "other", revision: 1 } }, full), undefined)
+})
+
+test("a malformed cursor or a never-ending multipart answer cannot advance the copy", async () => {
+  const row = listed()
+  const view = new LiveHistoryReader().capture(snapshot(row, 100))
+  assert.equal(peerSnapshot(row, view, { kind: "earlier", before: { blocks: 101, base: 0 }, token: view.history!.token }), undefined)
+  let calls = 0
+  const record = randomUUID()
+  assert.equal(await peerPage(row, undefined, async () => ({ record, offset: calls, data: " ", next: ++calls })), undefined)
+  assert.equal(calls, 8)
+})
+
+
+function clock(t: TestContext) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_800_000_000_000 })
+  return async (ms = 1) => {
+    t.mock.timers.tick(ms)
+    await turn()
+  }
+}
+
+function open(t: TestContext, folder: string, options: Omit<PeerReadingOptions, "folder">) {
+  const cache = new PeerReadingWindow({ folder, ...options })
+  cache.account("account")
+  t.after(() => cache.close())
+  return cache
+}
+
+function capture(cache: PeerReadingWindow, row: PeerReadingRow): Promise<CopyCapture | null> {
+  return cache.capture(row, { conversationId: row.conversation, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0 })
+}
+
+test("12 unopened device conversations including a Fin page back through CopyHistory after offline restart", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const rows = Array.from({ length: 12 }, listed)
+  const parent = rows[0]!
+  const child = rows[11]!
+  child.parent = { thread: parent.thread, conversation: parent.conversation, session: parent.session }
+  const reader = new LiveHistoryReader()
+  const calls: string[] = []
+  const cache = open(t, path, {
+    authorized: () => true,
+    read: async (key, input) => {
+      calls.push(input.kind)
+      return reader.read(key.conversation, input, async () => snapshot(rows.find(row => row.conversation === key.conversation)!, 161))
+    },
+  })
+  for (const row of rows) cache.update(row)
+  for (let i = 0; i < 40; i++) await advance(500)
+  assert.deepEqual(calls, [...Array(12).fill("snapshot"), ...Array(24).fill("earlier")])
+  cache.close()
+  const offline = open(t, path, { authorized: () => true, read: async () => {
+    calls.push("unexpected")
+    return undefined
+  } })
+  for (const row of rows) {
+    offline.update({ ...row, online: false })
+    const history = new CopyHistory()
+    const id = row.conversation
+    const call = { conversationId: id, where: "Computer", capture: () => capture(offline, row), retold() {} }
+    const newest = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, input => history.read(id, input, call))
+    assert.equal(newest.base?.entries.at(-1)?.id, "160")
+    assert.ok(newest.copy)
+    let cursor = newest.history!.before
+    const entries = newest.base!.entries
+    while (cursor) {
+      const page = await readHistoryParts<LiveHistoryPage>({ kind: "earlier", before: cursor, token: newest.history!.token }, input => history.read(id, input, call))
+      entries.unshift(...page.base!.entries)
+      cursor = page.history.before
+    }
+    assert.deepEqual(entries.map(entry => entry.id), Array.from({ length: 161 }, (_, i) => String(i)))
+    offline.release(row)
+    offline.update(row)
+  }
+  await advance()
+  offline.reconnect()
+  offline.reconnect(parent.device)
+  await advance(30_000)
+  assert.equal(calls.length, 36, "no unchanged copies requested again after restart or reconnect")
+})
+
+test("a burst coalesces, a slow owner cannot stall another, and disconnect waits for a new link", async (t) => {
+  const advance = clock(t)
+  const first = listed()
+  const second = { ...listed(), device: "second" }
+  const third = { ...listed(), device: "second" }
+  const slow = Promise.withResolvers<void>()
+  const reader = new LiveHistoryReader()
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => {
+      calls.push(key.conversation)
+      if (key.device === first.device) await slow.promise
+      if (calls.length === 2) throw new OwnerUnavailableError(false)
+      return reader.read(key.conversation, input, async () => snapshot({ ...second, ...key }))
+    },
+  })
+  for (const row of [first, second, third]) cache.update(row)
+  for (let revision = 0; revision < 1000; revision++) cache.update({ ...first, revision: String(revision) })
+  await advance()
+  await advance(500)
+  await advance(60_000)
+  assert.deepEqual(calls, [first.conversation, second.conversation])
+  cache.reconnect(second.device)
+  await advance()
+  await advance(500)
+  assert.ok(await capture(cache, second))
+  assert.ok(await capture(cache, third))
+  slow.resolve()
+  await advance()
+  assert.ok(await capture(cache, first))
+  assert.equal(calls.length, 4)
+})
+
+test("the rolling cutoff ignores reads, protects the active view, then prunes only the derived body", async (t) => {
+  const advance = clock(t)
+  const week = 7 * 24 * 60 * 60 * 1000
+  const row = { ...listed(), activity: Date.now() - week + 2000 }
+  const path = folder(t)
+  const cache = open(t, path, { authorized: () => true, read: async () => assert.fail("foreground page already supplied") })
+  cache.update(row)
+  cache.observe(row, new LiveHistoryReader().capture(snapshot(row)))
+  await advance()
+  await advance(1998)
+  const held = await capture(cache, row)
+  assert.ok(held)
+  await advance(1)
+  assert.ok(await held.source.page(undefined, 80))
+  await advance(1)
+  assert.ok(await held.source.page(undefined, 80))
+  cache.release(row)
+  assert.equal(await capture(cache, row), null)
+  await advance()
+  cache.close()
+  const disk = new PeerReadingStore(path)
+  assert.equal(disk.head(readingId(row)), undefined)
+  disk.close()
+})
+
+test("owner proof is fenced across observe, removal, device revocation, sign-out and an in-flight read", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = listed()
+  const slow = Promise.withResolvers<void>()
+  const reader = new LiveHistoryReader()
+  let allowed = true
+  let rosters = 0
+  const source = { ...snapshot(row), nativeAgents: { limited: false, agents: [] } }
+  const cache = open(t, path, {
+    authorized: () => allowed,
+    roster: () => { rosters++ },
+    read: async (_, input) => {
+      await slow.promise
+      return reader.read(row.conversation, input, async () => source)
+    },
+  })
+  cache.update(row)
+  await advance()
+  const latest = { ...row, revision: "later" }
+  cache.update(latest)
+  cache.observe(row, reader.capture(source))
+  slow.resolve()
+  await advance()
+  assert.equal(rosters, 0)
+  assert.equal(await capture(cache, latest), null)
+  for (const withdraw of [() => cache.remove(latest), () => cache.revoke(row.device), () => cache.account("another"), () => cache.account(undefined)]) {
+    cache.update(latest)
+    cache.observe(latest, reader.capture(source))
+    await advance()
+    const held = await capture(cache, latest)
+    assert.ok(held)
+    allowed = false
+    assert.equal(await held.source.page(undefined, 1), null)
+    allowed = true
+    withdraw()
+    assert.equal(await held.source.page(undefined, 1), null)
+    cache.account(row.account)
+    cache.update(latest)
+    assert.equal(await capture(cache, latest), null)
+  }
+  assert.equal(rosters, 4)
+})
+
+test("a restart resumes older pages at the last contiguous boundary with a fresh owner token", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = listed()
+  const calls: number[] = []
+  const tokens = new Set<string>()
+  const start = () => {
+    const owner = new LiveHistoryReader()
+    return open(t, path, {
+      authorized: () => true,
+      read: async (_, input) => {
+        if (input.kind === "earlier") {
+          tokens.add(input.token)
+          calls.push(input.before.blocks)
+        }
+        return owner.read(row.conversation, input, async () => snapshot(row, 250))
+      },
+    })
+  }
+  const first = start()
+  first.update(row)
+  await advance()
+  await advance(500)
+  const saved = await capture(first, row)
+  assert.equal(saved?.snapshot.base?.total, 160)
+  const at = row.activity + 1
+  assert.deepEqual(saved?.snapshot.copy, { at, partial: true })
+  first.close()
+  const second = start()
+  second.update(row)
+  assert.deepEqual((await capture(second, row))?.snapshot.copy, { at, partial: true })
+  await advance()
+  await advance(500)
+  await advance(500)
+  assert.deepEqual(calls, [170, 90, 10])
+  assert.equal(tokens.size, 2)
+  const complete = await capture(second, row)
+  assert.equal(complete?.snapshot.base?.total, 250)
+  assert.deepEqual(complete?.snapshot.copy, { at }, "earlier pages never make the newest page look fresher")
+})
+
+test("a full owner roster schedules over a hundred unopened Fins in bounded turns without individual lookups", async (t) => {
+  const advance = clock(t)
+  const parent = listed()
+  const source = snapshot(parent)
+  const children = Array.from({ length: 137 }, listed)
+  const agents = finAgents(children)
+  source.nativeAgents = { limited: false, agents }
+  const reader = new LiveHistoryReader()
+  const rows = new Map<string, PeerReadingRow>([[parent.conversation, parent]])
+  const requests: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: key => rows.has(key.conversation),
+    roster: (key, locations) => {
+      for (const { agent } of locations) {
+        const { thread, session, conversation } = agent.child!
+        const child = { ...parent, thread, session: session!, conversation: conversation!, parent: key }
+        rows.set(child.conversation, child)
+        cache.update(child)
+      }
+    },
+    read: async (key, input) => {
+      requests.push(input.kind)
+      return reader.read(key.conversation, input, async () => key.conversation === parent.conversation ? source : snapshot(rows.get(key.conversation)!))
+    },
+  })
+  cache.update(parent)
+  await advance()
+  assert.equal(rows.size, 138)
+  assert.equal(requests.length, 1)
+  for (let i = 0; i < 140; i++) await advance(300)
+  assert.deepEqual(requests, Array(138).fill("snapshot"))
+  for (const row of rows.values()) {
+    assert.ok(await capture(cache, row))
+    cache.release(row)
+  }
+})
+
+test("a large page runs against the byte budget and the per-copy ceiling leaves a readable tail", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = listed()
+  const source = snapshot(row, 30)
+  const text = "x".repeat(200_000)
+  source.blocks = source.blocks.map(({ id }) => ({ type: "text", id, text }))
+  const reader = new LiveHistoryReader()
+  const at: number[] = []
+  const cache = open(t, path, {
+    authorized: () => true,
+    read: async (_, input) => {
+      at.push(Date.now())
+      return reader.read(row.conversation, input, async () => source)
+    },
+  })
+  cache.update(row)
+  await advance()
+  await advance(300)
+  assert.equal(at.length, 1)
+  for (let i = 0; i < 35; i++) await advance(650)
+  assert.equal(at.length, 21)
+  const capped = await capture(cache, row)
+  assert.equal(capped?.snapshot.base?.total, 20)
+  assert.deepEqual(capped?.snapshot.copy, { at: at[0], partial: true })
+  cache.close()
+  const store = new PeerReadingStore(path)
+  assert.ok(store.head(readingId(row))!.bytes <= 4 * 1024 * 1024)
+  store.close()
+})
+
+test("when an owner's cursor expires the next snapshot resumes once without mixing history", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const owner = new LiveHistoryReader()
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (_, input) => {
+      calls.push(input.kind)
+      if (input.kind === "earlier") owner.released(row.conversation)
+      return owner.read(row.conversation, input, async () => snapshot(row, 81))
+    },
+  })
+  cache.update(row)
+  for (let turn = 0; turn < 6; turn++) await advance(11_000)
+  assert.deepEqual(calls, ["snapshot", "earlier", "snapshot", "earlier"])
+  assert.equal((await capture(cache, row))?.snapshot.base?.total, 80)
+})
+
+test("a fresh listing extends the same copy, but revocation wins against a late first answer", async (t) => {
+  const advance = clock(t)
+  const row = { ...listed(), activity: Date.now() - 7 * 86_400_000 + 50 }
+  const second = listed()
+  const deferred = Promise.withResolvers<void>()
+  const owner = new LiveHistoryReader()
+  let reads = 0
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input, signal) => {
+      reads++
+      if (key.conversation === second.conversation) {
+        await deferred.promise
+        assert.ok(signal.aborted)
+      }
+      return owner.read(key.conversation, input, async () => snapshot({ ...row, ...key }))
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.update({ ...row, activity: Date.now() })
+  cache.update(second)
+  await advance(500)
+  assert.ok(await capture(cache, row))
+  cache.revoke(row.device)
+  deferred.resolve()
+  await advance()
+  cache.update({ ...second, online: false })
+  assert.equal(await capture(cache, second), null)
+  assert.equal(reads, 2)
+})
+
+test("activity remains eligible at 168 hours across restart and expires on disk one millisecond later", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = { ...listed(), activity: Date.now() - 7 * 86_400_000 + 2 }
+  const options = { authorized: () => true, read: async () => assert.fail("no network needed") }
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.observe(row, new LiveHistoryReader().capture(snapshot(row)))
+  await advance()
+  assert.ok(await capture(cache, row), "168 h minus 1 ms")
+  cache.release(row)
+  await advance()
+  cache.close()
+  const restart = open(t, path, options)
+  restart.update({ ...row, online: false })
+  assert.ok(await capture(restart, row), "exactly 168 h")
+  restart.release(row)
+  await advance(0)
+  const disk = new PeerReadingStore(path)
+  assert.ok(disk.head(readingId(row)), "disk remains readable at exactly 168 h")
+  await advance()
+  assert.equal(await capture(restart, row), null, "168 h plus 1 ms")
+  assert.equal(disk.head(readingId(row)), undefined)
+  disk.close()
+})
+
+test("a verified Fin roster survives oversized bodies and failed disk writes without authorizing stale answers", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const path = folder(t)
+  const agents = finAgents(Array.from({ length: 140 }, listed))
+  const owner = new LiveHistoryReader()
+  const source = snapshot(row)
+  source.blocks = [{ type: "text", text: "x".repeat(530_000) }]
+  source.nativeAgents = { limited: false, agents }
+  source.revision = 2
+  const counts: [number, string | undefined, number][] = []
+  let authorized = true
+  const cache = open(t, path, {
+    authorized: () => authorized,
+    read: async (_, input) => owner.read(row.conversation, input, async () => source),
+    roster: (_, locations, stamp) => counts.push([locations.length, stamp.epoch, stamp.revision]),
+  })
+  cache.update(row)
+  await advance()
+  assert.deepEqual(counts, [[140, "first", 2]])
+  assert.equal(await capture(cache, row), null)
+  const disk = new DatabaseSync(join(path, "peer-reading.db"))
+  disk.exec("CREATE TRIGGER refuse BEFORE INSERT ON copies BEGIN SELECT RAISE(ABORT, 'no space'); END")
+  disk.close()
+  const newest = { ...source, revision: 3, blocks: snapshot(row).blocks }
+  cache.observe(row, owner.capture(newest))
+  await advance()
+  assert.deepEqual(counts, [[140, "first", 2], [140, "first", 3]])
+  assert.equal(await capture(cache, row), null)
+  cache.observe(row, owner.capture({ ...newest, revision: 1, nativeAgents: { limited: false, agents: [] } }))
+  await advance()
+  cache.observe(row, owner.capture({ ...newest, revision: 4, nativeAgents: { limited: true, agents: [] } }))
+  await advance()
+  cache.observe(row, owner.capture({ ...newest, revision: 5, nativeAgents: { limited: false, agents: [] } }))
+  authorized = false
+  await advance()
+  assert.deepEqual(counts, [[140, "first", 2], [140, "first", 3]])
+})
+
+test("equal parent revisions respect request order before and after the pending observations drain", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const member = new LiveHistoryReader().capture({
+    ...snapshot(row), nativeAgents: { limited: false, agents: finAgents([listed()]) },
+  })
+  const withdrawn = { ...member, nativeAgents: { limited: false, agents: [] } }
+  const changes: [number | undefined, number][] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: (_, locations, stamp) => changes.push([stamp.read, locations.length]),
+    read: async () => assert.fail("a foreground snapshot already answered"),
+  })
+  cache.update(row)
+  const first = cache.beginRead()
+  cache.observe(row, member, first)
+  await advance()
+  const late = cache.beginRead()
+  const removal = cache.beginRead()
+  cache.observe(row, withdrawn, removal)
+  cache.observe(row, member, late)
+  cache.observe(row, member)
+  await advance()
+  assert.deepEqual(changes, [[first, 1], [removal, 0]])
+  cache.observe(row, member, late)
+  await advance()
+  cache.observe(row, member, removal)
+  await advance()
+  cache.observe(row, member)
+  await advance()
+  assert.deepEqual(changes, [[first, 1], [removal, 0]], "no replay or unordered reinstatement")
+  const fresh = cache.beginRead()
+  cache.observe(row, member, fresh)
+  await advance()
+  assert.deepEqual(changes, [[first, 1], [removal, 0], [fresh, 1]])
+})
+
+test("an older foreground observation cannot cancel a newer background head or undo its withdrawal", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const early = new LiveHistoryReader().capture({
+    ...snapshot(row), nativeAgents: { limited: false, agents: finAgents([listed()]) },
+  })
+  const newest = { ...snapshot(row), nativeAgents: { limited: false, agents: [] } }
+  const pending = Promise.withResolvers<void>()
+  const changes: [number | undefined, number][] = []
+  let request: AbortSignal | undefined
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: (_, locations, stamp) => changes.push([stamp.read, locations.length]),
+    read: async (_, input, signal) => {
+      request = signal
+      await pending.promise
+      return new LiveHistoryReader().read(row.conversation, input, async () => newest)
+    },
+  })
+  cache.update(row)
+  const earlier = cache.beginRead()
+  await advance()
+  cache.observe(row, early, earlier)
+  await advance()
+  assert.equal(request?.aborted, false)
+  assert.deepEqual(changes, [])
+  pending.resolve()
+  await advance()
+  assert.deepEqual(changes, [[earlier + 1, 0]])
+  cache.observe(row, early, earlier)
+  await advance()
+  assert.deepEqual(changes, [[earlier + 1, 0]])
+  const fresh = cache.beginRead()
+  cache.observe(row, early, fresh)
+  await advance()
+  assert.deepEqual(changes, [[earlier + 1, 0], [fresh, 1]])
+})
+
+test("an invalid foreground observation cannot strand a validated head or earlier page in the same turn", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const owner = new LiveHistoryReader()
+  const head = Promise.withResolvers<void>()
+  const back = Promise.withResolvers<void>()
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (_, input) => {
+      calls.push(input.kind)
+      await (input.kind === "snapshot" ? head : back).promise
+      return owner.read(row.conversation, input, async () => snapshot(row, 81))
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.observe(row, { session: null }, cache.beginRead())
+  head.resolve()
+  await turn()
+  await advance(500)
+  assert.deepEqual(calls, ["snapshot", "earlier"])
+  const stale = new LiveHistoryReader().capture({ ...snapshot(row), revision: 0 })
+  cache.observe(row, stale, cache.beginRead())
+  back.resolve()
+  await turn()
+  await advance(500)
+  assert.equal((await capture(cache, row))?.snapshot.base?.total, 81)
+  cache.reconnect()
+  await advance(30_000)
+  assert.deepEqual(calls, ["snapshot", "earlier"])
+})
+
+test("evicting a pending observation leaves the background head available without another request", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const deferred = Promise.withResolvers<void>()
+  let reads = 0
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (_, input) => {
+      reads++
+      await deferred.promise
+      return new LiveHistoryReader().read(row.conversation, input, async () => snapshot(row))
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.observe(row, { incomplete: true }, cache.beginRead())
+  for (const other of [listed(), listed()]) {
+    cache.update(other)
+    cache.observe(other, new LiveHistoryReader().capture(snapshot(other)), cache.beginRead())
+  }
+  deferred.resolve()
+  await turn()
+  await advance(500)
+  await advance(500)
+  await advance(500)
+  assert.ok(await capture(cache, row))
+  assert.equal(reads, 1)
+})
+
+test("a queued equal-revision withdrawal wins a simultaneous older background response", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const member = { ...snapshot(row), nativeAgents: { limited: false, agents: finAgents([listed()]) } }
+  const withdrawn = { ...member, nativeAgents: { limited: false, agents: [] } }
+  const pending = Promise.withResolvers<void>()
+  const changes: number[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: (_, agents) => changes.push(agents.length),
+    read: async (_, input) => {
+      await pending.promise
+      return new LiveHistoryReader().read(row.conversation, input, async () => member)
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.observe(row, new LiveHistoryReader().capture(withdrawn), cache.beginRead())
+  pending.resolve()
+  await turn()
+  await advance()
+  assert.deepEqual(changes, [0])
+})
+
+test("evicting an idle observation queues one paced check even when the old body was complete", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  let calls = 0
+  const source = { ...snapshot(row), nativeAgents: { limited: false, agents: finAgents([listed()]) } }
+  const changes: number[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: (_, locations) => changes.push(locations.length),
+    read: async (_, input) => {
+      calls++
+      return new LiveHistoryReader().read(row.conversation, input, async () => ({ ...source, nativeAgents: { limited: false, agents: [] } }))
+    },
+  })
+  cache.update(row)
+  cache.observe(row, new LiveHistoryReader().capture(source), cache.beginRead())
+  await advance()
+  cache.observe(row, new LiveHistoryReader().capture(source), cache.beginRead())
+  for (const other of [listed(), listed()]) {
+    cache.update(other)
+    cache.observe(other, new LiveHistoryReader().capture(snapshot(other)), cache.beginRead())
+  }
+  for (let i = 0; i < 5; i++) await advance(10_000)
+  assert.equal(calls, 1)
+  assert.deepEqual(changes, [1, 0])
+})
+
+test("the page cap stops work, while remaining owner coordinates distinguish a saved suffix from a full copy", async (t) => {
+  const row = { ...listed(), online: false }
+  const path = folder(t)
+  const id = readingId(row)
+  const at = Date.now() - 1000
+  const owner = new LiveHistoryReader()
+  // Exactly one saved entry remains before 64 full pages of live blocks.
+  const source = snapshot(row, 64 * 80)
+  source.base = { ref: { harness: row.harness, path: "base", nativeId: "base" }, entries: [
+    { type: "user", text: "First message" },
+  ], start: 0, total: 1, hasEarlier: false }
+  const store = new PeerReadingStore(path)
+  const read = (input: Parameters<typeof owner.read>[1]) => owner.read(row.conversation, input, async () => source)
+  let page = await peerPage(row, undefined, read)
+  let stamp: string | undefined
+  for (let i = 0; i < 64; i++) {
+    assert.ok(page?.next)
+    const saved = store.save(id, row, page, at + i, stamp)
+    assert.ok(saved)
+    stamp = saved.stamp
+    if (saved.next) page = await peerPage(row, saved.next, read)
+  }
+  const head = store.head(id)!
+  assert.deepEqual([head.complete, head.pages, head.blocks, head.base], [1, 64, 0, 1])
+  store.close()
+  const cache = open(t, path, { authorized: () => true, read: async () => assert.fail("offline") })
+  cache.update(row)
+  const copy = await capture(cache, row)
+  assert.deepEqual(copy?.snapshot.copy, { at, partial: true })
+})
+
+test("busy Fins keep their real activity through restart and lose the exception when they settle", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const parent = listed()
+  const row: PeerReadingRow = { ...listed(), parent, activity: Date.now() - 8 * 86_400_000 }
+  const reader = new LiveHistoryReader()
+  const options: Omit<PeerReadingOptions, "folder"> = {
+    authorized: () => true,
+    read: async (_, input) => reader.read(row.conversation, input, async () => snapshot(row, 81)),
+  }
+  const first = open(t, path, options)
+  first.update({ ...row, busy: true })
+  await advance()
+  await advance(500)
+  assert.equal((await capture(first, row))?.snapshot.base?.total, 81)
+  first.close()
+  const again = open(t, path, options)
+  const offline = { ...row, online: false }
+  again.update({ ...offline, busy: true })
+  await advance()
+  const held = await capture(again, row)
+  assert.ok(held)
+  again.release(row)
+  await advance()
+  const disk = new DatabaseSync(join(path, "peer-reading.db"))
+  t.after(() => disk.close())
+  assert.equal(disk.prepare("SELECT activity FROM copies").get()?.activity, row.activity)
+  again.update(offline)
+  assert.equal(await held.source.page(undefined, 1), null)
+  assert.equal(await capture(again, row), null)
+  await advance()
+  assert.equal(disk.prepare("SELECT activity FROM copies").get(), undefined)
+})
+
+test("an expired parent validates its roster once per revision without persisting or backfilling a body", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row: PeerReadingRow = { ...listed(), activity: Date.now() - 8 * 86_400_000, rosterOnly: true }
+  const child = listed()
+  const owner = new LiveHistoryReader()
+  const calls: string[] = []
+  const rosters: number[] = []
+  const cache = open(t, path, {
+    authorized: () => true,
+    roster: (_, locations) => rosters.push(locations.length),
+    read: async (_, input) => {
+      calls.push(input.kind)
+      return owner.read(row.conversation, input, async () => ({
+        ...snapshot(row, 161), nativeAgents: { limited: false, agents: finAgents([child]) },
+      }))
+    },
+  })
+  cache.update(row)
+  await advance()
+  for (let i = 0; i < 4; i++) {
+    cache.update({ ...row, online: false })
+    cache.update({ ...row })
+    cache.reconnect(row.device)
+    await advance(11_000)
+  }
+  assert.deepEqual(rosters, [1])
+  cache.update({ ...row, revision: "two" })
+  await advance()
+  await advance(11_000)
+  assert.deepEqual(calls, ["snapshot", "snapshot"])
+  assert.deepEqual(rosters, [1, 1])
+  assert.equal(await capture(cache, row), null)
+  cache.close()
+  const store = new PeerReadingStore(path)
+  assert.equal(store.head(readingId(row)), undefined)
+  store.close()
+})
+
+test("switching to roster only discards the old body and fences outstanding pages and proof", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = listed()
+  const parent: PeerReadingRow = { ...row, activity: Date.now() - 8 * 86_400_000, rosterOnly: true }
+  const owner = new LiveHistoryReader()
+  const snapshotWithFins = { ...snapshot(row, 161), nativeAgents: { limited: false, agents: finAgents([listed()]) } }
+  const older = Promise.withResolvers<void>()
+  const proof = Promise.withResolvers<void>()
+  let allowed = true
+  const calls: string[] = []
+  let rosters = 0
+  const cache = open(t, path, {
+    authorized: () => allowed,
+    roster: () => { rosters++ },
+    read: async (_, input) => {
+      calls.push(input.kind)
+      await (input.kind === "earlier" ? older : proof).promise
+      return owner.read(row.conversation, input, async () => snapshotWithFins)
+    },
+  })
+  cache.update(row)
+  cache.observe(row, owner.capture(snapshotWithFins), cache.beginRead())
+  await advance()
+  await advance()
+  const held = await capture(cache, row)
+  assert.ok(held)
+  assert.deepEqual(calls, ["earlier"])
+  cache.update(parent)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await held.source.page(undefined, 1), null)
+  older.resolve()
+  await turn()
+  await advance(11_000)
+  assert.deepEqual(calls, ["earlier", "snapshot"])
+  allowed = false
+  proof.resolve()
+  await turn()
+  await advance(11_000)
+  assert.equal(rosters, 1)
+  const store = new PeerReadingStore(path)
+  assert.equal(store.head(readingId(row)), undefined)
+  store.close()
+})
+
+test("only explicit authoritative restore retires missing identities across offline restarts", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const parent = listed()
+  const keep = { ...listed(), parent, nativeId: "kept" }
+  const moved = { ...listed(), parent, nativeId: "moved" }
+  const optedOut = { ...listed(), device: "opted-out" }
+  const owner = new LiveHistoryReader()
+  const options: Omit<PeerReadingOptions, "folder"> = { authorized: () => true, read: async () => undefined }
+  const first = open(t, path, options)
+  for (const row of [keep, moved, optedOut]) {
+    first.update(row)
+    first.observe(row, owner.capture(snapshot(row)), first.beginRead())
+    await advance()
+    assert.ok(await capture(first, row))
+  }
+  first.close()
+
+  const partial = open(t, path, options)
+  partial.update({ ...keep, online: false })
+  await advance()
+  partial.close()
+  const disk = new PeerReadingStore(path)
+  t.after(() => disk.close())
+  assert.ok(disk.head(readingId(moved)))
+  assert.ok(disk.head(readingId(optedOut)))
+
+  const restored = open(t, path, options)
+  function* authorized() {
+    yield { ...moved, parent: { ...parent, session: randomUUID() } }
+    yield { ...moved, nativeId: "other" }
+    yield { ...moved, generation: 2 }
+    yield { ...optedOut, account: "other" }
+    for (let generation = 2; generation < 8300; generation++) yield { ...keep, generation }
+    yield keep
+  }
+  function* interrupted() {
+    yield keep
+    throw new Error("incomplete")
+  }
+  assert.throws(() => restored.retain(interrupted()), /incomplete/)
+  assert.ok(disk.head(readingId(moved)))
+  restored.retain(authorized())
+  restored.close() // No maintenance turn before shutdown.
+  assert.ok(disk.head(readingId(keep)))
+  assert.equal(disk.head(readingId(moved)), undefined)
+  assert.equal(disk.head(readingId(optedOut)), undefined)
+  const offline = open(t, path, options)
+  offline.update({ ...keep, online: false })
+  const held = await capture(offline, keep)
+  assert.ok(held)
+  offline.retain([])
+  assert.equal(await held.source.page(undefined, 1), null)
+  assert.equal(await capture(offline, keep), null)
+  assert.equal(disk.head(readingId(keep)), undefined)
+})
+
+test("restore fences pending observations and a delayed owner answer even after readmission", async (t) => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = listed()
+  const other = listed()
+  const owner = new LiveHistoryReader()
+  const pending = Promise.withResolvers<void>()
+  let signal: AbortSignal | undefined
+  let rosters = 0
+  const cache = open(t, path, {
+    authorized: () => true,
+    roster: () => { rosters++ },
+    read: async (_, input, abort) => {
+      signal = abort
+      await pending.promise
+      return owner.read(row.conversation, input, async () => ({
+        ...snapshot(row), nativeAgents: { limited: false, agents: [] },
+      }))
+    },
+  })
+  cache.update(row)
+  await advance()
+  assert.ok(signal)
+  cache.update(other)
+  cache.observe(other, owner.capture(snapshot(other)), cache.beginRead())
+  cache.retain([])
+  assert.ok(signal.aborted)
+  for (const key of [row, other]) cache.update({ ...key, online: false })
+  pending.resolve()
+  await advance(1000)
+  assert.equal(rosters, 0)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await capture(cache, other), null)
+})
+
+test("a page needs current matching show evidence and verified bytes even on a deduplicated hit", t => {
+  const owner = new LiveHistoryReader()
+  const store = new PeerReadingStore(folder(t))
+  t.after(() => store.close())
+  const path = "/tmp/chart.html"
+  const html = "<h1>chart</h1>"
+  const sha256 = createHash("sha256").update(html).digest("hex")
+  const data = Buffer.from(html).toString("base64")
+  const proof = { kind: "show" as const, path, size: html.length, sha256 }
+  const routes = { current: () => undefined, producer: () => undefined }
+  const read = (row: PeerReadingRow, enrollment = "reader") => store.output(row, enrollment, path, routes)?.contents
+  function save(row: PeerReadingRow, file: typeof proof & { data?: string }, evidence = true) {
+    const source = snapshot(row)
+    source.blocks.push(evidence
+      ? { type: "tool", status: "completed", id: "show", at: Date.now(), details: [{ type: "media", via: "show", files: [{ path, digest: sha256 }] }] }
+      : { type: "text", text: path + sha256 })
+    const page = peerSnapshot(row, owner.capture(source), undefined, [file])!
+    assert.ok(store.save(readingId(row), row, page, Date.now(), undefined, "reader"))
+    return read(row)
+  }
+  assert.equal(save(listed(), proof), undefined)
+  const first = listed()
+  assert.equal(save(first, { ...proof, data }), html)
+  assert.equal(read(first, "other"), undefined)
+  assert.equal(save(listed(), proof), html)
+  assert.equal(save(listed(), { ...proof, data }, false), undefined)
+  assert.equal(save(listed(), { ...proof, data: Buffer.alloc(html.length).toString("base64") }), undefined)
+  assert.equal(save(listed(), { ...proof, size: html.length - 1 }), undefined)
+  assert.equal(save(listed(), { ...proof, sha256: "0".repeat(64), data }), undefined)
+  assert.equal(save({ ...listed(), account: "other" }, proof), undefined)
+  assert.equal(save({ ...listed(), device: "elsewhere" }, proof), undefined)
+  store.revoke(first.device)
+  assert.equal(read(first), undefined)
+  assert.equal(save(listed(), proof), undefined)
+})
+
+test("a settled recheck adds missing proofs without replacing the page or renewing an explicit open", async t => {
+  const advance = clock(t)
+  const root = folder(t)
+  const row = listed()
+  const owner = new LiveHistoryReader()
+  const source = snapshot(row)
+  const write = (name: string) => ({ kind: "write" as const, path: "/tmp/" + name + ".md", content: name })
+  const first = write("first"), last = write("last")
+  source.blocks.push({ type: "tool", id: "write", status: "completed", at: Date.now(), effects: [first, last] })
+  const hash = (content: string) => createHash("sha256").update(content).digest("hex")
+  const calls: boolean[] = []
+  const cache = open(t, root, {
+    authorized: () => true, enrollment: () => "reader",
+    read: async (_, input) => {
+      calls.push(input.kind === "snapshot" && !!input.outputs)
+      return owner.read(row.conversation, input, async () => source, undefined, async () => [first, last].map(file =>
+        ({ kind: "write", path: file.path, size: file.content.length, sha256: hash(file.content) })))
+    },
+  })
+  cache.update({ ...row, busy: true })
+  await advance()
+  const disk = new DatabaseSync(join(root, "peer-reading.db"), { readOnly: true })
+  t.after(() => disk.close())
+  const head = () => disk.prepare("SELECT stamp,at,total FROM copies").get()
+  const original = head()
+  assert.ok(original)
+  cache.output(row, "reader", first.path, () => undefined, JSON.stringify({ path: first.path, contents: "opened",
+    size: 6, generatedSha256: hash("opened"), binary: false, truncated: false }))
+  const grants = () => disk.prepare("SELECT at FROM outputs ORDER BY at").all().map(file => file.at)
+  const before = grants()
+  assert.equal(before.length, 1)
+  const settled = { ...row, revision: "settled" }
+  cache.update(settled)
+  await advance(11_000)
+  assert.deepEqual(calls, [false, true])
+  assert.deepEqual(head(), original)
+  const read = (path: string) => cache.output(settled, "reader", path, () => undefined, undefined, true)?.contents
+  assert.equal(read(first.path), "opened")
+  assert.equal(read(last.path), last.content)
+  const times = grants()
+  assert.equal(times.length, 2)
+  assert.equal(times[0], before[0])
+  cache.update({ ...settled, revision: "rechecked" })
+  await advance(11_000)
+  assert.deepEqual(calls, [false, true, true])
+  assert.deepEqual(grants(), times)
+  assert.deepEqual(head(), original)
+})
+
+test("expiry, replacement or passive eviction stops acknowledging the old body", t => {
+  const store = new PeerReadingStore(folder(t))
+  t.after(() => store.close())
+  const owner = new LiveHistoryReader()
+  const now = Date.now()
+  const source = { ...listed(), activity: now - 1 }
+  const data = Buffer.from("<h1>shown</h1>")
+  const sha256 = createHash("sha256").update(data).digest("hex")
+  const write = (row: PeerReadingRow, revision: number, show = false) => {
+    const view = snapshot(row)
+    view.revision = revision
+    const path = show ? "/tmp/file.html" : "/tmp/file.md"
+    const content = "body"
+    const digest = show ? sha256 : createHash("sha256").update(content).digest("hex")
+    view.blocks.push({ type: "tool", id: "tool", at: now, status: "completed", ...show
+      ? { details: [{ type: "media", via: "show", files: [{ path, digest }] }] }
+      : { effects: [{ kind: "write", path, content }] } })
+    const offer = show ? { kind: "show" as const, data: data.toString("base64"), size: data.length }
+      : { kind: "write" as const, size: content.length }
+    const page = peerSnapshot(row, owner.capture(view), undefined, [{ path, sha256: digest, ...offer }])!
+    assert.ok(store.save(readingId(row), row, page, now, undefined, "reader"))
+  }
+  const hint = () => store.requestOutputs({ ...source, activity: Date.now() + 1 }, "reader")
+  write(source, 1, true)
+  assert.deepEqual(hint(), [sha256])
+  // The page can expire before a recently added body.
+  assert.equal(store.prune(now, new Set(), new Set()), 0)
+  assert.equal(hint(), true)
+  write(source, 1, true)
+  assert.deepEqual(hint(), [sha256])
+  write(source, 2)
+  assert.equal(hint(), true)
+  write(source, 3, true)
+  for (let i = 0; i < 511; i++) write(listed(), 1)
+  assert.deepEqual(hint(), [sha256])
+  write(listed(), 1)
+  assert.equal(hint(), true)
+})
+
+test("a backlog stops requesting files at the passive limit and unchanged listings stay local", async t => {
+  const advance = clock(t)
+  const reader = new LiveHistoryReader()
+  const rows = Array.from({ length: 520 }, listed)
+  const path = "/tmp/report.md"
+  const content = "# Report"
+  const sha256 = createHash("sha256").update(content).digest("hex")
+  let requests = 0, offers = 0
+  const root = folder(t)
+  const cache = open(t, root, {
+    authorized: () => true, enrollment: () => "reader",
+    read: async (row, input) => {
+      requests++
+      const view = snapshot(rows.find(r => r.thread === row.thread)!)
+      view.blocks.push({ type: "tool", status: "completed", id: "write", at: Date.now(),
+        effects: [{ kind: "write", path, content }] })
+      return reader.read(row.conversation, input, async () => view, undefined, async () => {
+        offers++
+        return [{ kind: "write", path, size: content.length, sha256 }]
+      })
+    },
+  })
+  for (const row of rows) cache.update(row)
+  for (const _ of rows) await advance(500)
+  assert.equal(requests, rows.length)
+  assert.equal(offers, 512)
+  assert.equal(cache.output(rows[0]!, "reader", path, () => undefined)?.contents, content)
+  assert.equal(cache.output(rows[519]!, "reader", path, () => undefined), undefined)
+  for (const row of rows) cache.update(row)
+  await advance(10_000)
+  assert.equal(requests, rows.length)
+  const newer = listed()
+  rows.push(newer)
+  cache.update(newer)
+  await advance(500)
+  assert.equal(offers, 513)
+  assert.equal(cache.output(newer, "reader", path, () => undefined, undefined, true)?.contents, content)
+  assert.equal(cache.output(rows[0]!, "reader", path, () => undefined)?.contents, content)
+  const last = listed()
+  rows.push(last)
+  cache.update(last)
+  await advance(500)
+  assert.equal(offers, 514)
+  assert.equal(cache.output(rows[1]!, "reader", path, () => undefined), undefined)
+  assert.equal(cache.output(last, "reader", path, () => undefined)?.contents, content)
+  cache.close()
+  const store = new PeerReadingStore(root)
+  const db = new DatabaseSync(join(root, "peer-reading.db"), { readOnly: true })
+  t.after(() => { db.close(); store.close() })
+  const counts = () => ({ ...db.prepare(`SELECT count(*) AS refs, (SELECT count(*) FROM passive) AS unpinned,
+    (SELECT count(*) FROM output_bytes) AS bodies FROM outputs`).get() })
+  assert.deepEqual(counts(), { refs: 513, unpinned: 511, bodies: 1 })
+  const cutoff = Date.now() + 1
+  const held = new Set<string>()
+  for (let i = 0; i < 1100; i++) {
+    if (store.prune(cutoff, held, held) !== 0) break
+  }
+  assert.deepEqual(counts(), { refs: 0, unpinned: 0, bodies: 0 })
+})
+
+test("a single overflow lookup cannot request files without the complete parent proof", async t => {
+  const advance = clock(t)
+  const parent = listed()
+  const route = { parent: { conversation: parent.conversation, session: parent.session, thread: parent.thread },
+    overflowAt: new Date().toISOString() }
+  const unproven = { ...listed(), ...route }
+  const proven = { ...listed(), ...route, proof: { compact: "a".repeat(64), total: 102 } }
+  const requested: string[] = []
+  const owner = new LiveHistoryReader()
+  const cache = open(t, folder(t), {
+    authorized: () => true, enrollment: () => "reader",
+    read: async (row, input) => {
+      if (input.kind === "snapshot" && input.outputs) requested.push(row.thread)
+      const current = row.thread === proven.thread ? proven : unproven
+      return owner.read(row.conversation, input, async () => snapshot(current))
+    },
+  })
+  cache.update(unproven)
+  cache.update(proven)
+  await advance(500)
+  await advance(500)
+  assert.deepEqual(requested, [proven.thread])
+  assert.ok(await capture(cache, unproven))
+  cache.reconnect(parent.device)
+  await advance(10_000)
+  assert.deepEqual(requested, [proven.thread])
+})
+
+test("an aborted passive reply cannot give files to a reinstated row with identical IDs", async t => {
+  const advance = clock(t)
+  const row = listed()
+  const path = "/tmp/first.md"
+  const content = "first"
+  const sha256 = createHash("sha256").update(content).digest("hex")
+  const hold = Promise.withResolvers<void>()
+  const owner = new LiveHistoryReader()
+  let calls = 0
+  let pending: AbortSignal | undefined
+  const cache = open(t, folder(t), {
+    enrollment: () => "reader", authorized: () => true,
+    read: async (_, input, signal) => {
+      const view = snapshot(row)
+      view.blocks.push({ type: "tool", id: "write", status: "completed", at: Date.now(),
+        effects: [{ kind: "write", path, content }] })
+      if (++calls > 1) return owner.read(row.conversation, input, async () => view)
+      pending = signal
+      const reply = await owner.read(row.conversation, input, async () => view, undefined, async () =>
+        [{ kind: "write", path, size: content.length, sha256 }])
+      await hold.promise
+      return reply
+    },
+  })
+  cache.update(row)
+  await advance()
+  assert.equal(calls, 1)
+  cache.remove(row)
+  assert.ok(pending?.aborted)
+  cache.update({ ...row })
+  hold.resolve()
+  await advance()
+  await advance(500)
+  assert.equal(calls, 2)
+  assert.ok(await capture(cache, row))
+  assert.equal(cache.output(row, "reader", path, () => undefined), undefined)
+})
+
+test("the byte ceiling counts distinct bodies once and preserves all 64 explicit grants under churn", t => {
+  const root = folder(t)
+  const store = new PeerReadingStore(root)
+  const db = new DatabaseSync(join(root, "peer-reading.db"), { readOnly: true })
+  t.after(() => { db.close(); store.close() })
+  const routes = { current: () => undefined, producer: () => undefined }
+  const owner = new LiveHistoryReader()
+  const row = listed()
+  store.save(readingId(row), row, peerSnapshot(row, owner.capture(snapshot(row)))!, Date.now())
+  function open(i: number) {
+    const path = "/tmp/read-" + i + ".md"
+    const contents = String(i).padEnd(256 * 1024)
+    store.output(row, "reader", path, routes, JSON.stringify({ path, contents, size: contents.length,
+      generatedSha256: createHash("sha256").update(contents).digest("hex"), truncated: false, binary: false }))
+  }
+  for (let i = 0; i < 63; i++) open(i)
+  const tally = () => ({ ...db.prepare(`SELECT sum(length(content)) AS bytes, count(*) AS bodies,
+    (SELECT count(*) FROM passive) AS queued FROM output_bytes`).get() })
+  const path = "/tmp/page.html"
+  const content = "<h1>Offered</h1>".padEnd(16 * 1024)
+  const sha256 = createHash("sha256").update(content).digest("hex")
+  const offer = { kind: "show" as const, path, sha256, size: content.length, data: Buffer.from(content).toString("base64") }
+  const accept = (item: typeof offer) => {
+    const target = listed()
+    const view = snapshot(target)
+    view.blocks.push({ type: "tool", id: "show", status: "completed", at: Date.now(),
+      details: [{ type: "media", via: "show", files: [{ path, digest: sha256 }] }] })
+    store.save(readingId(target), target, peerSnapshot(target, owner.capture(view), undefined, [item])!, Date.now(), undefined, "reader")
+    return target
+  }
+  assert.equal(store.requestOutputs(row, "reader"), true)
+  accept({ ...offer, data: "bad" })
+  assert.equal(store.requestOutputs(row, "reader"), true)
+  const first = accept(offer)
+  for (let i = 0; i < 30; i++) accept(offer)
+  assert.deepEqual(store.requestOutputs(row, "reader"), [sha256])
+  assert.equal(store.requestOutputs(row, "other"), true)
+  assert.equal(store.requestOutputs({ ...row, device: "elsewhere" }, "reader"), true)
+  assert.deepEqual(tally(), { bytes: 63 * 256 * 1024 + content.length, bodies: 64, queued: 31 })
+  open(63)
+  assert.deepEqual(tally(), { bytes: 16 * 1024 * 1024, bodies: 64, queued: 0 })
+  assert.equal(store.requestOutputs(row, "reader"), true)
+  assert.equal(store.output(first, "reader", path, routes), undefined)
+  accept(offer)
+  assert.equal(store.requestOutputs(row, "reader"), true)
+  assert.deepEqual(tally(), { bytes: 16 * 1024 * 1024, bodies: 64, queued: 0 })
+  for (let i = 0; i < 64; i++) assert.equal(store.output(row, "reader", "/tmp/read-" + i + ".md", routes)?.contents.trim(), String(i))
+  const restart = new PeerReadingStore(root)
+  try { assert.equal(restart.requestOutputs(row, "reader"), true) } finally { restart.close() }
+})
+
+test("output bytes deduplicate within an account while names, placement and expiry authorize each reference", t => {
+  const home = folder(t)
+  const store = new PeerReadingStore(home)
+  const db = new DatabaseSync(join(home, "peer-reading.db"), { readOnly: true })
+  t.after(() => { db.close(); store.close() })
+  const first = listed(), second = listed(), other = { ...listed(), account: "other" }
+  const routes = { current: () => undefined, producer: () => undefined }
+  for (const row of [first, second, other]) {
+    const page = peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!
+    assert.ok(store.save(readingId(row), row, page, Date.now()))
+  }
+  const count = () => ({ ...db.prepare(`SELECT COUNT(*) AS copies, IFNULL(SUM(length(content)),0) AS bytes,
+    (SELECT COUNT(*) FROM outputs) AS refs FROM output_bytes`).get() })
+  const text = "a".repeat(64 * 1024)
+  const path = "/tmp/output.md"
+  const alias = "/tmp/alias.txt"
+  const save = (row: PeerReadingRow, name: string, contents: string, sha?: string) => {
+    const generatedSha256 = sha ?? createHash("sha256").update(contents).digest("hex")
+    store.output(row, "desktop", name, routes, JSON.stringify({ path: name, contents, generatedSha256,
+      size: Buffer.byteLength(contents), binary: false, truncated: false }))
+  }
+  const read = (row: PeerReadingRow, name = path) => store.output(row, "desktop", name, routes)?.contents
+  save(first, path, text)
+  save(first, path, text)
+  save(first, alias, text)
+  assert.equal(read(second), undefined)
+  save(second, path, text)
+  assert.deepEqual(count(), { copies: 1, bytes: text.length, refs: 3 })
+  const samples = []
+  for (let i = 0; i < 100; i++) {
+    const start = performance.now()
+    assert.equal(read(i % 2 ? second : first), text)
+    samples.push(performance.now() - start)
+  }
+  samples.sort((a, b) => a - b)
+  t.diagnostic(JSON.stringify({ ...count(), lookupP50: samples[49], lookupP95: samples[94] }))
+  assert.equal(store.output(first, "other desktop", path, routes), undefined)
+  assert.equal(read({ ...first, generation: 2 }), undefined)
+  assert.equal(read({ ...first, revision: "changed" }), undefined)
+  assert.equal(read({ ...first, activity: 0 }), undefined)
+  assert.equal(read(other), undefined)
+  save(other, path, text)
+  assert.deepEqual(count(), { copies: 2, bytes: text.length * 2, refs: 4 })
+  save(first, path, "updated")
+  assert.equal(read(first), "updated")
+  assert.equal(read(first, alias), text)
+  assert.equal(read(second), text)
+  save(first, path, "wrong", "0".repeat(64))
+  assert.equal(read(first), undefined)
+  store.remove(readingId(first))
+  assert.equal(read(first, alias), undefined)
+  store.prune(0, new Set(), new Set())
+  assert.equal(read(second), text)
+  assert.deepEqual(count(), { copies: 2, bytes: text.length * 2, refs: 2 })
+  store.revoke(second.device)
+  assert.equal(read(second), undefined)
+  assert.equal(read(other), undefined)
+  store.prune(0, new Set(), new Set())
+  store.prune(0, new Set(), new Set())
+  assert.deepEqual(count(), { copies: 0, bytes: 0, refs: 0 })
+  const row = listed()
+  assert.ok(store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now()))
+  save(row, path, "x".repeat(256 * 1024 + 1))
+  assert.equal(read(row), undefined)
+  for (let i = 0; i < 65; i++) save(row, path + i, String(i))
+  assert.equal(count().refs, 64)
+  assert.equal(read(row, path + 0), undefined)
+  assert.equal(read(row, path + 64), "64")
+  store.account(undefined)
+  assert.equal(read(row, path + 64), undefined)
+  store.prune(0, new Set(), new Set())
+  assert.equal(count().bytes, 0)
+})
+
+test("a suspended Fin loses its readers, pending reads and outputs without extending expiry", async t => {
+  const advance = clock(t)
+  const root = folder(t)
+  const parent = listed()
+  const row = { ...listed(), parent }
+  const owner = new LiveHistoryReader()
+  const pending = Promise.withResolvers<void>()
+  let signal: AbortSignal | undefined
+  const cache = open(t, root, {
+    authorized: () => true,
+    read: async (_, input, abort) => {
+      signal = abort
+      await pending.promise
+      return owner.read(row.conversation, input, async () => snapshot(row, 81))
+    },
+  })
+  cache.update(row)
+  cache.observe(row, owner.capture(snapshot(row, 81)), cache.beginRead())
+  await advance()
+  await advance()
+  assert.ok(signal)
+  const held = await capture(cache, row)
+  assert.ok(held)
+  const path = "/example/result.md"
+  const output = (value?: string) => cache.output(row, "desktop", path, () => row, value)
+  output(JSON.stringify({ path, contents: "ok", generatedSha256: createHash("sha256").update("ok").digest("hex"),
+    size: 2, binary: false, truncated: false }))
+  assert.equal(output()?.contents, "ok")
+  const stale = cache.beginRead()
+  cache.suspend(row)
+  assert.ok(signal.aborted)
+  assert.equal(output(), undefined)
+  assert.equal(await capture(cache, row), null)
+  assert.equal(await held.source.page(undefined, 1), null)
+  cache.update(row)
+  cache.observe(row, owner.capture(snapshot(row, 1)), stale)
+  cache.update({ ...row, online: false })
+  pending.resolve()
+  await advance()
+  assert.equal(await held.source.page(undefined, 1), null)
+  assert.equal(output()?.contents, "ok")
+  assert.deepEqual((await capture(cache, row))?.snapshot.copy, held.snapshot.copy)
+  cache.suspend(row)
+  await advance(row.activity + 7 * 86_400_000 - Date.now())
+  const disk = new PeerReadingStore(root)
+  t.after(() => disk.close())
+  assert.ok(disk.head(readingId(row)))
+  await advance()
+  assert.equal(disk.head(readingId(row)), undefined)
+})
+
+test("neither a prior listing's delayed roster nor a partial reply can confirm suspended Fins", async t => {
+  const advance = clock(t)
+  const parent = listed()
+  const owner = new LiveHistoryReader()
+  const answer = { ...snapshot(parent), nativeAgents: { agents: finAgents([listed()]), limited: false } }
+  const blocked = Promise.withResolvers<void>()
+  let calls = 0
+  let proofs = 0
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: () => { proofs++ },
+    read: async (_, input) => {
+      calls++
+      const first = calls === 1
+      if (first) await blocked.promise
+      return owner.read(parent.conversation, input, async () => ({
+        ...answer, nativeAgents: { ...answer.nativeAgents, limited: !first },
+      }))
+    },
+  })
+  cache.update(parent)
+  const read = cache.beginRead()
+  await advance()
+  assert.equal(calls, 1)
+  const next = { ...parent, revision: "relisted" }
+  cache.update(next)
+  cache.observe(parent, owner.capture(answer), read)
+  blocked.resolve()
+  await turn()
+  await advance(11_000)
+  await advance(11_000)
+  assert.equal(calls, 2)
+  assert.equal(proofs, 0)
+  cache.observe(next, owner.capture(answer), cache.beginRead())
+  await advance()
+  assert.equal(proofs, 1)
+})

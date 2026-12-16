@@ -95,6 +95,7 @@ try {
   assert.equal(account.linear, undefined, "a month-old removal is forgotten")
   assert.ok(JSON.parse(await readFile(join(root, "laptop", "mcp-list-account.json"), "utf8")).servers.notes, "what they agreed on is kept")
   console.log("ok  removals are forgotten after a month, and looks don't overlap")
+  await checkOwnership(root)
   await checkMove(root)
 } finally {
   await rm(root, { recursive: true, force: true })
@@ -112,6 +113,7 @@ function moving(folder: string, servers: McpListServer[]) {
   let revision = 1
   const answer = () => ({ account: "fixture", preferences: held, revision })
   const account = {
+    account: "fixture", origin: "https://example.com",
     read: async () => { counts.reads++; return answer() },
     write: async (edits: Preferences) => {
       counts.writes++
@@ -121,7 +123,7 @@ function moving(folder: string, servers: McpListServer[]) {
     },
   }
   const preferences = new PreferenceStore({
-    file: join(folder, "preferences.json"), account: async () => account, announce: () => {},
+    file: join(folder, "preferences.json"), account, announce: () => {},
     log: (message, fields) => logs.push(message + JSON.stringify(fields)),
   })
   const list = {
@@ -139,16 +141,10 @@ function moving(folder: string, servers: McpListServer[]) {
   })
   const arrive = () => readyForMove({
     workspaceSettled: async () => ({ path: folder }),
-    refreshMcp: async () => {
-      await preferences.syncForMove()
-      await mirror.followForMove()
-    },
+    refreshMcp: () => mirror.followForMove(() => preferences.syncForMove()),
     warm: async () => { counts.warm++ },
   }, { folder, harnesses: ["fixture"] })
-  const depart = async () => {
-    await mirror.followForMove()
-    await preferences.syncForMove()
-  }
+  const depart = () => mirror.followForMove(() => preferences.syncForMove())
   return {
     local, list, mirror, arrive, depart, counts, applied, preferences, account, logs,
     replace: (next: McpListServer[]) => { held = remote(next); revision++ },
@@ -158,6 +154,14 @@ function moving(folder: string, servers: McpListServer[]) {
 async function checkMove(root: string) {
   const server = { name: "fixture", transport: "http" as const, url: "https://example.com/mcp", enabled: true, secrets: [] }
   const second = { ...server, name: "another" }
+  const source = moving(join(root, "source"), [server])
+  await source.depart()
+  source.replace([server, second])
+  await source.depart()
+  assert.deepEqual(await source.local.servers(), [second, server])
+  assert.deepEqual(source.counts, { reads: 2, writes: 0, warm: 0 })
+  console.log("ok  departure applies a new remote definition before claiming agreement")
+
   const device = moving(join(root, "partial"), [server, second])
   const apply = device.list.change
   device.list.change = async (change) => {
@@ -246,7 +250,7 @@ async function checkMove(root: string) {
   entries.pop()
   await full.depart()
   assert.equal(full.counts.writes, 1)
-  assert.equal(full.counts.reads, 2, "one for the failed arrival and one strict departure check after publishing")
+  assert.equal(full.counts.reads, 3, "one fresh answer for each attempt, including the two that refused")
   assert.equal(Object.keys(full.preferences.value("mcp.list") ?? {}).length, 64)
 
   const large = moving(join(root, "large"), [])
@@ -260,4 +264,108 @@ async function checkMove(root: string) {
   await large.depart()
   assert.equal(large.counts.writes, 1)
   console.log("ok  an oversized list cannot claim readiness or lose edits before the person reduces it")
+}
+
+async function checkOwnership(root: string) {
+  const folder = join(root, "owners")
+  const secrets = memorySecrets()
+  const open = () => new McpList(join(folder, "mcp-servers.json"), secrets)
+  const server = (name: string) => ({ name, enabled: true, secrets: [], transport: "http" as const, url: "https://example.com/mcp" })
+  const writes: string[] = []
+  const held = new Map<string, AccountMcpList>()
+  const bind = (list: McpList, owner: string) => McpListAccount.bind(list, {
+    owner,
+    read: () => held.get(owner) ?? {},
+    write: async (next) => {
+      writes.push(owner)
+      held.set(owner, next)
+    },
+  })!
+  const original = open()
+  await original.change({ action: "put", server: server("local") })
+  const a = bind(original, "a")
+  await a.follow()
+  assert.deepEqual(await original.servers(), [])
+  const shared = server("shared")
+  await original.change({ action: "put", server: shared })
+  const key = original.signInKey(shared.name)
+  await a.follow()
+  const b = bind(original, "b")
+  assert.notEqual(original.signInKey(shared.name), key)
+  await b.follow()
+  assert.deepEqual(await original.listed(), [])
+  assert.deepEqual(writes, ["a"])
+  const pending = bind(original, "a")
+  assert.deepEqual(await original.listed(), [shared], "an empty second account cannot remove the first list")
+  await original.change({ action: "enable", name: shared.name, enabled: false })
+  McpListAccount.bind(original)
+  assert.deepEqual(await original.listed(), [server("local")])
+  await pending.follow()
+  await assert.rejects(pending.followForMove(async () => {}), /MCP/)
+  const restarted = open()
+  await bind(restarted, "b").follow()
+  assert.deepEqual(writes, ["a"])
+  await bind(restarted, "a").follow()
+  assert.deepEqual(writes, ["a", "a"])
+  assert.equal(held.get("a")?.shared?.server?.enabled, false, "only A resumes its pending edit")
+  assert.equal(restarted.signInKey(shared.name), key)
+  console.log("ok  signed-out list, server keys, pending edits and agreements stay with their owner across restart")
+
+  held.set("repair", { one: { server: server("one"), at: 1 }, two: { server: server("two"), at: 1 } })
+  const repair = bind(restarted, "repair")
+  const seen = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const servers = restarted.servers.bind(restarted)
+  restarted.servers = async () => {
+    const result = await servers()
+    seen.resolve()
+    await resume.promise
+    return result
+  }
+  const following = repair.follow()
+  await seen.promise
+  McpListAccount.bind(restarted)
+  resume.resolve()
+  assert.deepEqual(await following, { here: [], account: [] })
+  restarted.servers = servers
+  assert.deepEqual(await restarted.servers(), [server("local")])
+  const returned = bind(restarted, "repair")
+  assert.deepEqual(await restarted.servers(), [])
+  await returned.follow()
+  assert.equal((await restarted.servers()).length, 2)
+  const queued = restarted.change({ action: "remove", name: "one" })
+  const replacement = bind(restarted, "b")
+  await assert.rejects(queued, /account changed/)
+  await replacement.follow()
+  assert.deepEqual(await restarted.servers(), [])
+  assert.deepEqual(writes, ["a", "a"])
+  console.log("ok  sign-out during a stalled read retires the repair and a queued edit cannot reach another account")
+
+  const signOut = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  restarted.signOut = () => {
+    started.resolve()
+    return signOut.promise
+  }
+  const authorized = { ...server("oauth"), auth: "oauth" as const }
+  held.set("oauth", { oauth: { server: authorized, at: 1 } })
+  const removing = bind(restarted, "oauth")
+  await removing.follow()
+  held.set("oauth", { oauth: { server: null, at: 2 } })
+  const removal = removing.follow()
+  await started.promise
+  bind(restarted, "b")
+  await restarted.change({ action: "put", server: server("other") })
+  signOut.resolve()
+  await removal
+  assert.deepEqual(await restarted.servers(), [server("other")])
+  bind(restarted, "oauth")
+  assert.deepEqual(await restarted.servers(), [authorized], "a sign-out during local removal retires the write before publication")
+
+  const local = { ...server("one"), project: folder }
+  const collision = bind(restarted, "collision")
+  await restarted.change({ action: "put", server: local })
+  held.set("collision", { one: { server: server("one"), at: 1 } })
+  await assert.rejects(collision.followForMove(async () => {}), /MCP/)
+  assert.deepEqual(await restarted.servers(), [local])
 }

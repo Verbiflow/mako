@@ -198,7 +198,7 @@ try {
   assert.equal(after.folders[folder]!.shared, "Old shared.")
 
   // ── The account's own two: when each was written, and Forget goes to the account like any edit ──
-  const preferences = new PreferenceStore({ file: join(root, "preferences.json"), account: async () => undefined, announce: () => {}, now })
+  const preferences = new PreferenceStore({ file: join(root, "preferences.json"), announce: () => {}, now })
   const fins = new FinDefaultsStore(join(root, "fin-defaults.json"), preferences)
   assert.equal(fins.reading().roleRulesAt, undefined, "none written, no time")
   const written = fins.saveRoleRules("forFins", "Open pull requests as drafts.")
@@ -208,7 +208,7 @@ try {
   const forgotten = fins.saveRoleRules("forFins", "")
   assert.equal(forgotten.policy.forFins, undefined)
   assert.equal(forgotten.roleRulesAt, undefined)
-  const unsent = PreferencesFile.parse(JSON.parse(readFileSync(join(root, "preferences.json"), "utf8"))).unsent
+  const unsent = PreferencesFile.parse(JSON.parse(readFileSync(preferences.file(), "utf8"))).unsent
   assert.equal(unsent["fins.forFins"]?.value, null, "the clearing is an edit the account takes, so every device forgets it")
 
   // ── A cloud machine: the person's rules and lessons for the project, read from their account ──

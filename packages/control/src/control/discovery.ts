@@ -52,14 +52,27 @@ function printed<T extends object>(value: JsonValue, schema: z.ZodType<T>, text:
   return presented(value, () => text(parsed.data).join("\n"))
 }
 
+// A disconnected web profile can be connected. An unavailable one needs setup or a different choice.
+export function webBrowserCandidate({ kind, connection }: { kind?: string; connection: { status: string } }): boolean {
+  return kind !== "desk" && connection.status !== "setup-required" && connection.status !== "unavailable"
+}
+
 export function browsersValue(value: JsonValue): JsonValue {
   return printed(value, browsersSchema, ({ available, browsers, next }) => {
     if (!available) return [next ?? "Browser control is unavailable here."]
     if (!browsers.length) return ["No browsers found."]
-    return browsers.map(
-      (browser) =>
-        `${browser.id} ${JSON.stringify(browser.name)}${browser.kind ? ` ${browser.kind}` : ""} ${browser.connection.status}${browser.next ? ` → ${browser.next}` : ""}`
-    )
+    const rows = browsers.map(({ id, name, kind, connection, next }) => {
+      const label = `${id} ${JSON.stringify(name)}`
+      const step = next ? ` → ${next}` : ""
+      if (kind === "desk") {
+        // Keep the exact SDK call in next. Show the origin restriction before suggesting any action.
+        const ready = connection.status === "connected" || connection.status === "disconnected"
+        return `${label} ${connection.status} Mako only${ready ? "" : step}`
+      }
+      return `${label}${kind ? ` ${kind}` : ""} ${connection.status}${step}`
+    })
+    if (!browsers.some(webBrowserCandidate)) rows.push("No web browser ready.")
+    return rows
   })
 }
 

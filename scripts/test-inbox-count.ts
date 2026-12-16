@@ -15,6 +15,7 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { byCause } from "@/components/inbox/inbox-causes"
 import { finDefaultsStore } from "@/state/fin-defaults"
 import { threadsStore } from "@/state/thread-store"
+import { applyThreadTitles } from "@/state/thread-titles"
 import { setupStore } from "@/state/setup"
 import { acpStore } from "@/state/acp"
 import type { AcpState, LiveAcpConversation } from "@/state/acp-state"
@@ -53,6 +54,13 @@ const apex: ApexEntry = { thread: "0b9c7f1e-4a3d-4c55-9a51-7d2f3e8c1a20", name: 
     const ids = Array.from({ length: after ? 20 : 60 }, (_, i) => String(i + (after ? 41 : 1))).sort()
     assert.equal(inboxCount(desk, []), ids.length)
     assert.equal(webInboxCount([], phone, [], []), ids.length)
+    const latest = { ...parent, key: "latest", order: 2, elsewhere: "Studio", hydrated: true }
+    const both = { ...acp, conversations: { review: parent, latest } }
+    assert.equal(inboxModel(both).asks.find(row => row.kind === "fin")?.apex.conversation, "latest")
+    assert.equal(webFinAsks(both)[0]?.apex.conversation, "latest")
+    const offline = { ...acp, conversations: { review: parent, latest: { ...latest, copy: { at: 1 } } } }
+    assert.equal(inboxModel(offline).asks.some(row => row.kind === "fin"), false)
+    assert.equal(webFinAsks(offline).length, 0)
     assert.deepEqual(desk.asks.flatMap(row => row.kind === "fin" ? [row.ask.ask.id] : []).sort(), ids)
     assert.deepEqual(phone.map(row => row.ask.ask.id).sort(), ids)
     assert.deepEqual(composer.map(row => row.ask.id).sort(), ids)
@@ -236,6 +244,19 @@ assert.equal(planAsksOf([apex], {}).length, 0, "no plan, no lines")
   const held = read(asking, { ...empty, conversations: { [live.key]: live } })
   assert.deepEqual(held.asks.map((ask) => ask.kind), ["approval"], "the approval says it, and the Thread's record isn't a second ask")
   assert.equal(inboxCount(held, []), 1, "one ask, counted once")
+
+  const fin = { ...live, threadId: "review-fin", parent: { thread: "review-parent", session: "original" } }
+  const pending = { ...empty, conversations: { [fin.key]: fin } }
+  const devices: DeviceGrantAskView[] = []
+  const approval = () => read(asking, pending, devices).asks[0]
+  applyThreadTitles([{ thread: "review-fin", title: "Own label" }, { thread: "review-parent", title: "Old name" }])
+  assert.equal(approval()?.title, "Own label")
+  applyThreadTitles([{ thread: "review-parent", title: "New name" }])
+  const updated = approval()
+  assert.ok(updated?.kind === "approval")
+  assert.equal(updated.apex?.title, "New name", "an approval follows its Apex rename without a new permission")
+  assert.equal(updated.title, "Own label")
+  applyThreadTitles([{ thread: "review-fin", title: null }, { thread: "review-parent", title: null }])
 
   // A call from a Thread elsewhere waiting on this device is one more, once; a first-use grant ask isn't counted here.
   const call: DeviceGrantAskView = { id: "ask-call", label: "Fix the build", from: "cloud", place: "Cloud", needs: "act", verified: true, at: 3, call: { action: "run", what: "npm test", cwd: "/Users/you/shop", reason: "Check the fix" } }

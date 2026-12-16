@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 41
     },
-    "sha256": "b5dcc99c09c20a087739bc566d35cbf5306758c1d957452a8c5471bffeb99ac2",
+    "sha256": "3f0d34144f081a79da19ff7b2a93722a0415c58280b82d175b9fbfab03889d03",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -385,6 +385,10 @@
       "credential:RENEW_RETRY_MS[3]": "39e5b4830d4d9c14",
       "credential:RENEW_RETRY_MS[4]": "d4c999ae43633bd2",
       "credential:SUBPROTOCOL": "5a936bae1567c8ca",
+      "desktop-git:DESKTOP_GIT_GRANT_MS": "d55d01d0341ed0ba",
+      "desktop-git:DESKTOP_GIT_READ": "050f78f8a623427f",
+      "desktop-git:DesktopGitGrantSchema": "23cef8b3393127dc",
+      "desktop-git:DesktopGitReadSchema": "04e246e4ad770034",
       "device-checkpoints:CHECKPOINT_SAFEGUARDS": "6b86b273ff34fce1",
       "device-checkpoints:CHECKPOINT_UNTRACKED_FOLDER_MAX": "81a83544cf93c245",
       "device-checkpoints:CheckpointPolicySchema": "0e9f92d18ef3788c",
@@ -511,6 +515,8 @@
       "device-trust:TRUST_GRANTS_MOST": "e39eef82f61b21e2",
       "device-trust:TRUST_KEYS_MOST": "51e8ea280b44e169",
       "device-trust:TrustPostAnswerSchema": "164d180ff0f744f7",
+      "device-trust:TrustSig": "b154f6e569529f00",
+      "direct-routes:DIRECT_FRAME_BYTES": "3ac5cd0af3b3c3af",
       "direct-routes:DIRECT_PROBE_MS": "5a0b83e19c5750ee",
       "direct-routes:DIRECT_RELEARN_MS": "a3c25177bb8fb18a",
       "direct-routes:DIRECT_RETRY_MS[0]": "81a83544cf93c245",
@@ -768,6 +774,16 @@
       "saves:SaveProblemSchema": "fdb6efe3c769df4b",
       "saves:SavedConversationSchema": "42224bc1a29cfa59",
       "saves:ThreadMachineNoticeSchema": "f7a3e905537cd206",
+      "session-history:HISTORY_DEVICES": "e29c9c180c6279b0",
+      "session-history:HISTORY_READ_ROWS": "f5ca38f748a1d6ea",
+      "session-history:HISTORY_WRITE_ROWS": "e29c9c180c6279b0",
+      "session-history:HistoryHeadsSchema": "6c59cc91d007db42",
+      "session-history:HistoryQuerySchema": "0afe430127dba137",
+      "session-history:HistoryReceiptSchema": "d19292298685aedd",
+      "session-history:HistoryResultsSchema": "88b16c20206854f9",
+      "session-history:HistoryWriteSchema": "ccb788ec6e1d3189",
+      "session-history:QuietSessionSchema": "4f661484c953fe14",
+      "session-history:SESSION_HISTORY_PATH": "e73f1501ffb6298e",
       "setup-builds:SETUP_BUILDS_KEPT": "4a44dc15364204a8",
       "setup-builds:SETUP_BUILD_LOG_MAX": "d196d59bf4f8f8d2",
       "setup-builds:SETUP_BUILD_PATHS.log": "272671fb30b9031e",
@@ -1214,9 +1230,9 @@
   },
   "syncd": {
     "versions": {
-      "PROTOCOL_VERSION": 35
+      "PROTOCOL_VERSION": 36
     },
-    "sha256": "22880ea6f9975f74e39abe918a90643ae4e0566d75b3bb0cb6cf70d3736f668b",
+    "sha256": "a341b02e20bd9a5362e68ed0a393af5aa9065c979269b015ec61ef3cbd12735b",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
@@ -1268,15 +1284,10 @@
       "daemon-wire:frames.requests.records": "5bbcb8c9abbd8970",
       "daemon-wire:frames.requests.send-records": "dfdc52cd607af5d8",
       "daemon-wire:frames.requests.stage-records": "4b4429c2053f6f3b",
-      "daemon-wire:frames.requests.sync-scope": "f58131988440aad8",
+      "daemon-wire:frames.requests.sync-scope": "8e24948719bb2d9c",
       "daemon-wire:frames.requests.verify-held": "33ec15c822fe369f"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "22880ea6f9975f74e39abe918a90643ae4e0566d75b3bb0cb6cf70d3736f668b",
-        "reason": "The optional exchange on a direct route groups notes in the sender's view. Older readers strip it and newer readers accept either shape, as scripts/test-shiver-conversation.ts verifies."
-      }
-    ]
+    "compatibleChanges": []
   },
   "terminal": {
     "versions": {

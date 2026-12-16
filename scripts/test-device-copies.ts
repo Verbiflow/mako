@@ -141,6 +141,7 @@ try {
   // A configured but missing file, invalid JSON or an invalid list must never become a request to the device.
   const refused = () => assert.rejects(onMac({ action: "credential", aws: "work" }), (error: Error) =>
     error.message === "Mako couldn't confirm this Thread's AWS role. Check cloud access before trying again. Nothing was copied.")
+  // An older agent can leave the file missing even after a successful lookup. Only an explicit list counts.
   await refused()
   mkdirSync(accessFile)
   await refused()
@@ -182,6 +183,12 @@ try {
   const gh = Summary.parse(await onMac({ action: "credential", gh: "github.com" }))
   assert.equal(readFileSync(gh.files.token!, "utf8"), FAKE.gh)
   assert.equal(gh.note, undefined, "a GitHub token is no AWS profile")
+  // A failed refresh can withdraw the previous empty list. Check again before asking the device.
+  const beforeFailure = calls
+  rmSync(accessFile)
+  await refused()
+  assert.equal(calls, beforeFailure)
+  assert.ok(existsSync(aws.files.credentials!))
   rmSync(cloudAccess, { recursive: true, force: true })
   delete process.env.MAKO_CLOUD_ACCESS
   const unconfirmed = Summary.parse(await machine.call("other", "Mac", { action: "credential", aws: "work" }, signal))

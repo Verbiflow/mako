@@ -377,8 +377,47 @@ async function unresumableRefused(located: boolean): Promise<void> {
   await f.w.close()
 }
 
+/** A host that comes back with less room must recover the same Fins, one at a time. */
+async function lessRoom(): Promise<void> {
+  for (const shutdown of ["restart", "crashed"] as const) {
+    let limit = 3
+    const started: string[] = []
+    const w = new AgentsWorld({
+      root: join(root, shutdown), finLimit: () => limit, resumeInSlices: true, noRoomWatch: true,
+      script: async turn => {
+        started.push(turn.conversation)
+        await turn.world.hold(turn.conversation)
+        return "Finished."
+      },
+    })
+    try {
+      const apex = await w.apex("claude", "full")
+      for (const name of ["one", "two", "three"]) {
+        const fin = await w.agents.start(apex.caller, { name, clientKey: name, harness: "codex", brief: { objective: name }, cwd: w.root, wake: "never" })
+        assert.ok(!("refused" in fin) && fin.conversation)
+      }
+      await until("the three original turns", () => started.length === 3)
+      const original = new Set(started)
+      started.length = 0
+      limit = 1
+      await w[shutdown]()
+      for (let i = 0; i < 3; i += 1) {
+        await until(`${shutdown} recovery ${i + 1}`, () => started.length > i)
+        assert.equal(started.length, i + 1)
+        assert.equal([...original].filter(id => w.live.atWork(id)).length, 1)
+        w.release(started[i]!)
+      }
+      await w.settle()
+      assert.deepEqual(new Set(started), original)
+      assert.equal(started.length, 3)
+    } finally {
+      await w.close()
+    }
+  }
+}
+
 /** `CASE=<name>` runs that one alone. */
-const cases = { lostAfterExit: () => lostSession("closed"), lostAfterCrash: () => lostSession("crashed"), movedThenExit: () => movedThenRestarted("closed", "apex"), movedThenCrash: () => movedThenRestarted("crashed", "apex"), movedThenPerson: () => movedThenRestarted("closed", "person"), movedThenCrashPerson: () => movedThenRestarted("crashed", "person"), movedThenCut, movedStartFailed, movedThenHeld, reopenFails, unresumableInMemory: () => unresumableRefused(true), unresumableUnlocated: () => unresumableRefused(false), sameHarnessModel, carriedAcross }
+const cases = { lessRoom, lostAfterExit: () => lostSession("closed"), lostAfterCrash: () => lostSession("crashed"), movedThenExit: () => movedThenRestarted("closed", "apex"), movedThenCrash: () => movedThenRestarted("crashed", "apex"), movedThenPerson: () => movedThenRestarted("closed", "person"), movedThenCrashPerson: () => movedThenRestarted("crashed", "person"), movedThenCut, movedStartFailed, movedThenHeld, reopenFails, unresumableInMemory: () => unresumableRefused(true), unresumableUnlocated: () => unresumableRefused(false), sameHarnessModel, carriedAcross }
 try {
   for (const [name, run] of Object.entries(cases)) if (!process.env.CASE || process.env.CASE === name) await run()
   console.log("fin reopen ok")

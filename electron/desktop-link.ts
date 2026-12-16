@@ -30,8 +30,8 @@ export interface DesktopLinkOptions {
   handlers: DesktopHandlers
   /** A connection opened: the host knows nothing this desktop told an earlier one. */
   attached?(): void
-  /** A connection ended: the host forgets what it asked for. */
-  detached?(): void
+  /** An orderly host close finishes the response. A broken connection leaves it incomplete. */
+  detached?(complete: boolean): void
   /**
    * The agent views app serves one host for one attachment: refused, or once
    * that attachment ends, the link stops and says so here. A person's
@@ -98,10 +98,10 @@ export class DesktopLink {
         headers: { "content-type": "application/x-ndjson", [DESKTOP_ROLE_HEADER]: this.options.role },
         signal: this.stop.signal,
       })
-      const finish = () => {
+      const finish = (complete: boolean) => {
         if (this.current === req) {
           this.current = undefined
-          this.options.detached?.()
+          this.options.detached?.(complete)
         }
         resolve(attached ? "attached" : "failed")
       }
@@ -129,9 +129,9 @@ export class DesktopLink {
             if (ask) void this.answer(req, ask)
           }
         })
-        response.once("close", finish)
+        response.once("close", () => finish(response.complete))
       })
-      req.once("error", finish)
+      req.once("error", () => finish(false))
       req.write(JSON.stringify({ kind: "hello", pid: process.pid, methods: Object.keys(this.options.handlers) } satisfies DesktopFrame) + "\n")
     })
   }

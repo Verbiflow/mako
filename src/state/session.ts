@@ -1,3 +1,8 @@
+import { HERE_PLACE } from "@mako/host/contracts/run-places"
+import type { ProjectPreview } from "@mako/host/contracts/synced-project"
+import { chooseRunPlace } from "./place-choice"
+import { listedProject, syncedProjectStore, type ProjectDevice } from "./synced-project"
+import { windowRoutesStore } from "@/state/window-routes"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { deviceTrust } from "@/state/device-trust"
 import { finDefaultsStore } from "./fin-defaults"
@@ -9,7 +14,7 @@ import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-m
 import { handOff } from "@/state/handoff"
 import { conversationSettings } from "@/state/conversation-settings"
 import { keepAwake } from "@/state/keep-awake"
-import { revealWorkedProject } from "@/state/prefs"
+import { revealWorkedProject } from "@/state/rail-projects"
 import { revealFolder } from "@/state/rail-ranks"
 import { playFeedback } from "@/state/feedback"
 import { workspaceTransitionStore } from "@/state/workspace-transition"
@@ -42,6 +47,8 @@ import { hostWords, mend, type Mend } from "@/lib/mend"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
 import { bootMachine } from "@mako/host/contracts/desktop-boot"
+import { localProjectPath } from "@mako/host/contracts/local-folder"
+import { worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import type { ProcessPlatform } from "@mako/host/contracts/platform"
 import { hostSaidPlatform } from "@mako/protocol/computer-words"
 import { admitProfile, admitRuntimeUpdates, providers } from "@/state/providers"
@@ -50,7 +57,7 @@ import { cloudAccountStore, heardAccountEvent } from "@/state/cloud-account"
 import { offerCloudProjects } from "@/state/cloud-projects"
 import { cloudTurnOn } from "@/state/cloud-turn-on"
 import { simulatorSetup } from "@/state/simulator-setup"
-import { applyLiveAhead, applyLiveBatch, hydrateLiveSummaries, hydrateLive, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
+import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, refreshReconnectedOwner, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
 import { recoverPendingPrompts, restorePendingMessages } from "@/state/acp-queue"
 import { watchPendingMessages } from "@/state/message-outbox"
 import { createHook, createStore, shallowEqual } from "@/state/store"
@@ -275,7 +282,7 @@ function noteTabTurn(id: string, before: SessionMeta | undefined, cache: TabCach
 function apply(event: HostEvent) {
   if (event.type === "live-owner-connection") {
     if (event.connected) {
-      void Promise.all(event.ids.map(async (id) => await hydrateLive(id) ? id : null)).then((ids) => {
+      void Promise.all(event.ids.map(async (id) => await refreshReconnectedOwner(id) ? id : null)).then((ids) => {
         const restored = ids.filter((id): id is string => id !== null)
         return recoverPendingPrompts(restored, new Set(restored))
       })
@@ -489,6 +496,10 @@ function apply(event: HostEvent) {
     mcpStore.set({ browsers: event.browsers })
     return
   }
+  if (event.type === "live-stream-gap") {
+    refreshAfterGap(event.id)
+    return
+  }
   if (event.type === "live-batch") {
     applyLiveBatch(event.batch)
     return
@@ -498,7 +509,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "live-listed") {
-    listLive(event.summaries)
+    listLive(event.summaries, "ownerBack" in event && event.ownerBack === true)
     return
   }
   if (event.type === "live-unlisted") {
@@ -968,6 +979,45 @@ async function loadWorktrees() {
   await quietly("worktrees", refreshWorktrees).catch((error) => unread("worktrees", { error }))
 }
 
+async function chooseWorkspace(defaultPath?: string) {
+  const { machine, platform } = store.get()
+  if (!machine.chooseFolder) {
+    toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
+    return
+  }
+  const currentOpen = inboxView.pendingOpen()
+  const folder = await guard(() => getMako().pickFolder(defaultPath))
+  if (folder && currentOpen() && (platform === "unknown" || localProjectPath(folder, platform === "win32"))) return folder
+}
+
+/** A delayed attachment belongs only to the new tab that asked for it. */
+export function draftStillOpen(folder: string) {
+  const tab = tabsStore.get().activeId
+  const generation = workspaceGeneration
+  return () => generation === workspaceGeneration && tab === tabsStore.get().activeId &&
+    store.get().meta?.cwd === folder && !activeAcp(acpStore.get()) && !threadsStore.get().viewing
+}
+
+async function openLocalThread(folder: string): Promise<boolean> {
+  const opened = await actions.openTab({ cwd: folder })
+  if (!opened) return false
+  const cwd = store.get().meta?.cwd
+  if (cwd !== folder) {
+    report(
+      `The new thread opened in ${cwd ?? "an unknown folder"} instead of ${folder}. Check the folder still exists before sending a prompt.`
+    )
+    return false
+  }
+  revealWorkedProject(folder)
+  revealFolder(folder, tabsStore.get().activeId || null)
+  viewer.close()
+  stage.close()
+  requestAnimationFrame(() =>
+    window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+  )
+  return true
+}
+
 export const actions = {
   /** `attempt`: how many tries in a row have failed since the host said it was back. */
   async reconnect(attempt = 0) {
@@ -1255,24 +1305,49 @@ export const actions = {
    * the previous tab's empty launcher on screen after a failed open, which
    * looks exactly like a new thread — in the wrong project.
    */
-  async newConversationIn(folder: string) {
-    const opened = await actions.openTab({ cwd: folder })
-    if (!opened) return false
-    const cwd = store.get().meta?.cwd
-    if (cwd !== folder) {
-      report(
-        `The new thread opened in ${cwd ?? "an unknown folder"} instead of ${folder}. Check the folder still exists before sending a prompt.`
-      )
+  async newConversationIn(folder: string, from?: "rail" | "remote"): Promise<boolean> {
+    // A routed window opens a destination sheet. It hasn't confirmed a local composer for scoped callers.
+    const { routes } = windowRoutesStore.get()
+    if (routes) {
+      routes.newThreadIn(folder)
       return false
     }
-    revealWorkedProject(folder)
-    revealFolder(folder, tabsStore.get().activeId || null)
-    viewer.close()
-    stage.close()
-    requestAnimationFrame(() =>
-      window.dispatchEvent(new CustomEvent("mako:focus-composer"))
-    )
+    const { platform } = store.get()
+    const project = folder && folder !== "/" && folder !== chatFoldersStore.get().root
+    const listed = project && listedProject(folder)
+    const foreign = platform !== "unknown" && !localProjectPath(folder, platform === "win32")
+    if (listed || from === "remote" || (from === "rail" && project && foreign)) {
+      const local = !foreign && listed ? listed.local ?? threadsStore.get().threads.find(thread =>
+        thread.cwd && worktreePathKey(thread.cwd) === worktreePathKey(folder))?.cwd : undefined
+      if (!local || from) {
+        syncedProjectStore.set({ project: { folder, local, devices: listed ? listed.devices : [] } })
+        return false
+      }
+    }
+    if (project && foreign) {
+      const chosen = await chooseWorkspace()
+      // A different folder gets a blank Thread, never the requested project's recipe, issue or setup.
+      return chosen ? await openLocalThread(chosen) && chosen === folder : false
+    }
+    return openLocalThread(folder)
+  },
+
+  async startHere(folder?: string) {
+    const chosen = folder ?? await chooseWorkspace()
+    if (!chosen || !localProjectPath(chosen, store.get().platform === "win32") || !await openLocalThread(chosen)) return false
+    chooseRunPlace(HERE_PLACE)
     return true
+  },
+
+  /** Only an explicit local choice can prepare a checkout. Opening one still leaves a blank composer. */
+  async projectHere({ source, folder }: ProjectDevice, approved?: ProjectPreview) {
+    const result = await getMako().projectHere({ source, folder }, approved)
+    const state = cloudAccountStore.get().account?.state
+    const device = "preview" in result ? result.preview.device : approved?.device
+    if (state?.status !== "signed-in" || state.account.id !== source.account || device !== state.device.id)
+      throw new Error("Reopen the project and check the device.")
+    if ("preview" in result) return result.preview
+    if (!approved || !result.folder || !await actions.startHere(result.folder)) throw new Error("Choose the local folder to open this project.")
   },
 
   async newSession() {
@@ -1316,15 +1391,9 @@ export const actions = {
   },
 
   /** The system's folder chooser, opened at `defaultPath` when given; the folder picked gets a new Thread. */
-  async pickWorkspace(defaultPath?: string) {
-    const { machine } = store.get()
-    if (!machine.chooseFolder) {
-      toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
-      return
-    }
-    const currentOpen = inboxView.pendingOpen()
-    const folder = await guard(() => getMako().pickFolder(defaultPath))
-    if (folder && currentOpen()) await actions.newConversationIn(folder)
+  async pickWorkspace(defaultPath?: string): Promise<boolean> {
+    const folder = await chooseWorkspace(defaultPath)
+    return folder ? openLocalThread(folder) : false
   },
 
   /**

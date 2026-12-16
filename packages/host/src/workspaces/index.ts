@@ -116,6 +116,8 @@ export { answeredElsewhere, ElsewhereBoards, openElsewhereWords, type ElsewhereF
 export { RemoteTerminals, parseRemoteTerminalId, remoteTerminalId } from "./remote-terminals.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
+export { fileIdentity, filePreviewUrl } from "./file-previews.js"
+export { openConfined } from "./confined-read.js"
 export type { FileOwner } from "./file-previews.js"
 export { OwnedFiles, ownerFileRead } from "./owned-files.js"
 export { MediaRenditions } from "./media-renditions.js"
@@ -470,7 +472,8 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const cold = worktrees && store && shared && retention && !deps.readOnly ? new ColdWorktrees({
     root: worktrees.root,
     worktrees: () => store.worktrees(),
-    hotDays: async () => (await retention.settings()).days,
+    settings: () => retention.settings(),
+    closedFinished: (thread) => closedFinished(store.edges().of(thread)),
     quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
     leadsOpenFins: (thread) => store.edges().children(thread).some((edge) => edge.closedAt === undefined),
     title: (thread) => store.thread(thread)?.title,

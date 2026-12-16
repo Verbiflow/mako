@@ -17,13 +17,13 @@ import { cn } from "@/lib/utils"
 import { acpForThread, activeAcp } from "@/state/acp"
 import { useRailAcp } from "@/state/acp-state"
 import { useApexFins, useShownApexAsk } from "@/state/fin-pips"
-import { togglePinned, usePrefs } from "@/state/prefs"
+import { togglePinned } from "@/state/prefs"
 import { useSession } from "@/state/session"
 import { archivedThread, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadMarks } from "@/state/thread-marks"
 import { openFoldedThread } from "@/state/thread-sessions"
-import { renameThreadTitle, useThreadTitles } from "@/state/thread-titles"
+import { renameThreadTitle, useThreadTitle } from "@/state/thread-titles"
 import { threadLiveKey } from "@/state/thread-status"
 import { sameThreadStatus, threadStatus, threads, useThreads } from "@/state/threads"
 import { useWorktrees } from "@/state/worktrees"
@@ -45,9 +45,8 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
   const foldState = useThreads((state) => (folded ? foldedThreadState(folded.members, (member) => threadStatus(member, state)) : null), sameFoldedThreadState)
   const status = foldState?.status ?? ownStatus
   const thread = useThreadGroups((state) => folded?.thread ?? rowThread(ref, state.threadOf))
-  const override = usePrefs((prefs) => prefs.titleOverrides[ref.path])
-  const named = useThreadTitles((state) => (thread ? state.byThread[thread]?.title : undefined))
-  const title = override ?? named ?? threadName(undefined, ref, harnessLabel)
+  const named = useThreadTitle(thread, ref.path)
+  const title = named ?? threadName(undefined, ref, harnessLabel)
   const [editing, setEditing] = useState<string | null>(null)
   const archived = useThreadArchives((state) => archivedThread(ref, state.keys))
   const fins = useApexFins(thread, true)
@@ -88,7 +87,7 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
     cwd: ref.cwd,
     archiveTargets: folded?.members.map(foldRowTarget),
     pinned: true,
-    onPin: () => togglePinned(ref.path),
+    onPin: () => togglePinned(ref.path, thread),
     onRename: () => setEditing(title),
   }
   return (

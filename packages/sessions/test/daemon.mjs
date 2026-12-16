@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
-import { createConnection } from "node:net"
+import { once } from "node:events"
+import { createConnection, createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { MessageChannel, Worker } from "node:worker_threads"
@@ -13,6 +14,7 @@ import {
   serveCatalog,
   serveCatalogOnPort,
 } from "../dist/daemon.js"
+import { drawFamilyPipe, publishFamilyPipe, requireProof } from "../dist/private-pipe.js"
 import { LineAssembler, parseDaemonRequest } from "../dist/daemon-wire.js"
 import { CatalogSyncStatusSchema, TierCountSchema } from "../dist/scoped-uploads.js"
 
@@ -289,6 +291,68 @@ await retired
 // A retired reader's claim is free for the next (the lock file stays; the kernel dropped its lock).
 const reclaimed = await serveCatalog(catalog, racePath)
 await new Promise((resolve, reject) => reclaimed.close((error) => (error ? reject(error) : resolve())))
+// A client that never asks for a list must not keep a failed reader alive or its successor out.
+{
+  const discovery = Promise.withResolvers()
+  const failed = await serveCatalog(catalog, socketPath, undefined, { discovery: discovery.promise })
+  const idle = await connectDaemon(socketPath, 500)
+  const left = new Promise((resolve) => idle.onClose(resolve))
+  const closed = once(failed, "close", { signal: AbortSignal.timeout(5_000) })
+  try {
+    discovery.reject(new Error("discovery failed"))
+    await closed
+    await left
+    await assert.rejects(idle.refresh(), /went away/, "a dead link rejects even a request made after close")
+  } finally {
+    idle.close()
+    if (failed.listening) failed.close()
+  }
+  const successor = await serveCatalog(catalog, socketPath)
+  const stopped = once(successor, "close")
+  successor.close()
+  await stopped
+}
+
+// Let the real Windows proof finish after the daemon client's deadline. On Unix the random pipe name is a
+// relative socket path in this fixture, and only the initial choice of transport sees a Windows platform.
+{
+  const cwd = process.cwd()
+  const local = process.env.LOCALAPPDATA
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  const family = String.raw`\\.\pipe\mako-test-reader`
+  const drawn = drawFamilyPipe(family)
+  const listener = createServer({ pauseOnConnect: true })
+  let socket
+  try {
+    process.chdir(root)
+    process.env.LOCALAPPDATA = root
+    publishFamilyPipe(family, drawn)
+    listener.listen(drawn.pipe)
+    await once(listener, "listening")
+    const incoming = once(listener, "connection", { signal: AbortSignal.timeout(5_000) })
+    Object.defineProperty(process, "platform", { value: "win32" })
+    const refused = assert.rejects(connectDaemon(family, 50), /did not answer/)
+    Object.defineProperty(process, "platform", platform)
+    const [accepted] = await incoming
+    socket = accepted
+    await refused
+    const closed = once(socket, "close", { signal: AbortSignal.timeout(5_000) })
+    const proof = createServer()
+    requireProof(proof, () => drawn.proof)
+    const proved = once(proof, "connection", { signal: AbortSignal.timeout(5_000) })
+    proof.emit("connection", socket)
+    await proved
+    socket.resume()
+    await closed
+  } finally {
+    Object.defineProperty(process, "platform", platform)
+    if (local === undefined) delete process.env.LOCALAPPDATA
+    else process.env.LOCALAPPDATA = local
+    socket?.destroy()
+    listener.close()
+    process.chdir(cwd)
+  }
+}
 await rm(root, { recursive: true, force: true })
 
 // The same protocol over a MessageChannel: what a host uses to reach the
@@ -332,6 +396,7 @@ let portMs
   over.close()
   await Promise.all([serverClosed, clientClosed])
   assert.equal(deliverEntries, undefined, "closing the port unfollows")
+  await assert.rejects(over.refresh(), /went away/, "a closed port rejects new requests too")
 
   // A port that crosses into a real worker thread: retire from the client
   // side stops the service and closes the port.

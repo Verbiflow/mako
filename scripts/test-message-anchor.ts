@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { MessageAnchorSchema, resolveAnchor } from "@mako/host/contracts/message-anchor"
@@ -163,15 +164,17 @@ assert.throws(() => MessageAnchorSchema.parse({ index: 1, at: "2026-01-01T00:00:
     // F2, rewound from F1 before its prompt and written a third time, as its journal keeps it.
     const f2 = randomUUID()
     const third = randomUUID()
+    const point = JSON.stringify({ kind: "before-run", requestId: second.id })
+    const followUps = Array.from({ length: 2_000 }, (_, i) => ({ id: randomUUID(), text: `Follow up ${i}`, attachments: [], status: "completed" as const }))
     const f2Journal = new LiveJournal(root, f2)
     f2Journal.commit({
       session: { id: f2, harness: "claude", cwd: root, connection: "disconnected", status: "ready", modes: [], currentMode: null, configOptions: [] },
       revision: 0, createdAt: Date.now() + 1_000, base: null, permissions: [],
-      requests: [{ id: third, text: "second, a third time", attachments: [], status: "completed" }],
-      blocks: [{ type: "user", requestId: third, text: "second, a third time" }],
+      requests: [{ id: third, text: "second, a third time", attachments: [], status: "completed" }, ...followUps],
+      blocks: [{ type: "user", requestId: third, text: "second, a third time" }, ...followUps.map(({ id, text }) => ({ type: "user" as const, requestId: id, text }))],
       control: {
         activeBindingId: f2, bindings: [], transfers: [], actions: [], merges: [],
-        ancestry: { kind: "fork", parentId: f1, sourceRevision: 0, point: JSON.stringify({ kind: "before-run", requestId: second.id }), placement: "parent-thread", firstRequest: third },
+        ancestry: { kind: "fork", parentId: f1, sourceRevision: 0, point, placement: "parent-thread", firstRequest: third },
       },
     })
     f2Journal.close()
@@ -187,7 +190,12 @@ assert.throws(() => MessageAnchorSchema.parse({ index: 1, at: "2026-01-01T00:00:
       await next.refreshedSnapshot(f1)
       assert.deepEqual(next.promptVersions(f1), { [second.id]: { conversations: chain, at: 1 } }, "the first edit the second")
       await next.refreshedSnapshot(f2)
-      assert.deepEqual(next.promptVersions(f2), { [third]: { conversations: chain, at: 2 } }, "the second edit the third: the chain unbroken")
+      const parsed = mock.method(JSON, "parse")
+      try {
+        assert.deepEqual(next.promptVersions(f2), { [third]: { conversations: chain, at: 2 } }, "only the fork's first prompt edits the parent")
+        const reads = parsed.mock.calls.filter(({ arguments: [text] }) => text === point).length
+        assert.ok(reads <= 1, `a long fork decoded the same point ${reads} times`)
+      } finally { parsed.mock.restore() }
     } finally {
       await next.stop()
     }

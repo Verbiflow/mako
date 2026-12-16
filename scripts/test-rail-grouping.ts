@@ -86,22 +86,24 @@ function groupBefore({ refs, live, currentCwd, pinnedThreads, pinnedFolders, pri
       .filter((key) => key && (key === normalizedCurrent || normalizedCurrent.startsWith(`${key}/`)))
       .sort((left, right) => right.length - left.length)[0] ?? normalizedCurrent
   if (currentKey && !byCwd.has(currentKey)) byCwd.set(currentKey, [])
-  const byOrder = (a: ThreadRef, b: ThreadRef): number => {
+  const rank = (row: ThreadRef | AcpPresence) => {
+    if ("path" in row) return sortBy === "created" ? row.startedAt ?? "" : recency(row)
+    return new Date(sortBy === "created" ? row.createdAt : row.movedAt ?? row.createdAt).toISOString()
+  }
+  const byOrder = (a: ThreadRef | AcpPresence, b: ThreadRef | AcpPresence): number => {
     if (sortBy === "name") return (a.title ?? "").localeCompare(b.title ?? "")
-    if (sortBy === "created") return (b.startedAt ?? "").localeCompare(a.startedAt ?? "")
-    return recency(b).localeCompare(recency(a))
+    return rank(b).localeCompare(rank(a))
   }
   const normalizedPinnedFolders = pinnedFolders.map((path) => folderPathBefore(path, folderMap))
   const pinned = new Set(normalizedPinnedFolders)
   const result: ThreadFolder[] = [...byCwd.entries()].map(([key, entries]) => {
-    entries.sort(byOrder)
     const allEntries = allByCwd.get(key) ?? entries
     const present = live.filter((presence) => folderKeyBefore(presence, folderMap) === key)
     const liveLatest = present.reduce((latest, presence) => Math.max(latest, presence.movedAt ?? presence.createdAt), 0)
     const latest = allEntries.reduce((top, ref) => ((ref.updatedAt ?? "") > top ? ref.updatedAt! : top), liveLatest ? new Date(liveLatest).toISOString() : "")
     const order =
       sortBy === "created"
-        ? allEntries.reduce((top, ref) => ((ref.startedAt ?? "") > top ? ref.startedAt! : top), "")
+        ? allEntries.reduce((top, ref) => ((ref.startedAt ?? "") > top ? ref.startedAt! : top), present.map(rank).sort().at(-1) ?? "")
         : allEntries.reduce((top, ref) => (recency(ref) > top ? recency(ref) : top), liveLatest ? new Date(liveLatest).toISOString() : "")
     let running = present.filter((presence) => presence.status === "running" || presence.status === "starting").length
     let needsInput = present.filter((presence) => presence.status === "needs-permission").length
@@ -122,7 +124,7 @@ function groupBefore({ refs, live, currentCwd, pinnedThreads, pinnedFolders, pri
       key: key || "~",
       name: key ? (isHomePath(key) ? "Home" : workspaceName(key)) : "Other sessions",
       cwd: key || null,
-      refs: entries,
+      rows: [...entries, ...present].sort(byOrder),
       current: Boolean(currentKey) && key === currentKey,
       pinned: Boolean(key) && (pinned.has(key) || allEntries.some((ref) => [ref.cwd, ref.workspace].some((path) => Boolean(path) && pinned.has(folderPathBefore(path, folderMap))))),
       pinRank: -1,
@@ -139,7 +141,7 @@ function groupBefore({ refs, live, currentCwd, pinnedThreads, pinnedFolders, pri
   const pinIndex = (folder: ThreadFolder) => {
     const direct = folder.cwd ? normalizedPinnedFolders.indexOf(folder.cwd) : -1
     if (direct >= 0) return direct
-    const entries = allByCwd.get(folder.cwd ?? "") ?? folder.refs
+    const entries = allByCwd.get(folder.cwd ?? "") ?? []
     return normalizedPinnedFolders.findIndex((path) => entries.some((ref) => [ref.cwd, ref.workspace].some((candidate) => folderPathBefore(candidate, folderMap) === path)))
   }
   for (const folder of result) if (folder.pinned) folder.pinRank = pinIndex(folder)
@@ -278,7 +280,7 @@ test("every row files under the folder it did, and the folders come out as they 
   assert.equal(compared, 45)
   const folders = groupThreadFolders({ refs, live, pinnedThreads: [], pinnedFolders: [], sortBy: "recent", folderMap })
   assert.deepEqual(folders.map((folder) => folder.key).sort(), [app, `${app}/web`, home, `${home}/notes`, shop, `${shop}/api`, suite, `${suite}/api`, `${suite}/api/src`, `${suite}/notes`, `${suite}/web`, "~"].sort())
-  assert.deepEqual(folders.find((folder) => folder.key === `${suite}/web`), { key: `${suite}/web`, name: "web", cwd: `${suite}/web`, refs: [], current: false, pinned: false, pinRank: -1, latest: at(55), order: at(55), priority: 4, running: 0, needsInput: 0, failed: 1, unread: 0, active: 0 })
+  assert.deepEqual(folders.find((folder) => folder.key === `${suite}/web`), { key: `${suite}/web`, name: "web", cwd: `${suite}/web`, rows: [live[2]], current: false, pinned: false, pinRank: -1, latest: at(55), order: at(55), priority: 4, running: 0, needsInput: 0, failed: 1, unread: 0, active: 0 })
 })
 
 test("a changed row lands where sorting the list again put it", () => {
@@ -386,6 +388,39 @@ const suiteApex = `${trees}/suite-1/apex`
 const suiteFin = `${trees}/apex-4/fin`
 const suiteFinFin = `${trees}/fin-5/fin-fin`
 
+test("a remote checkout stays under its owner's project when focused, even when the same path exists here", () => {
+  const cwd = "/Users/someone/.mako/worktrees/service-1234/retry"
+  const workspace = "/Users/someone/Service"
+  const remote = presence("remote", cwd, "ready", 10, { workspace, elsewhere: "Studio" })
+  const sameName = presence("other", "/home/someone/Service", "ready", 11, { elsewhere: "Laptop" })
+  const folders = groupThreadFolders({
+    refs: [], live: [remote, sameName], currentCwd: cwd, listedProject: workspace, pinnedThreads: [], pinnedFolders: [], sortBy: "recent",
+    folderMap: () => "/other/local",
+  })
+  assert.deepEqual(folders.map((f) => f.key).sort(), [workspace, sameName.cwd])
+  assert.deepEqual(folders.filter((f) => f.current).map((f) => f.key), [workspace])
+})
+
+test("a project checkout on another OS is found by its full path in both the list and its index", () => {
+  const root = "D:\\Dev\\Suite"
+  const parent = "C:\\Trees\\Parent"
+  const child = "C:\\Trees\\Child"
+  const made = [...mirroring(4, parent, root), ...mirroring(5, child, parent)].map((tree) => ({
+    ...tree, path: tree.path.replaceAll("/", "\\"),
+    repoRoot: tree.repoRoot.replaceAll("/", "\\").toLowerCase(),
+  }))
+  for (const path of ["c:/trees/CHILD", child, "C:/Trees\\child"]) {
+    assert.equal(projectFolder(made, path), root)
+    assert.equal(projectFolderOf(worktreeIn(made, path)!, path, made), root)
+  }
+  assert.equal(workspaceName(root), "Suite")
+  assert.equal(workspaceName("/home/someone/a\\b"), "a\\b", "a backslash on Linux belongs to the name")
+  assert.equal(threadFolderKey({ cwd: "d:/dev/SUITE", elsewhere: "Studio" }), threadFolderKey({ cwd: root, elsewhere: "Studio" }))
+  assert.equal(projectFolder(made, "D:/Trees/Child"), undefined)
+  assert.equal(projectFolder(made, "C:/trees/childish"), undefined)
+  assert.equal(projectFolder(mirroring(4, "/home/test/Child", "/home/test/Suite"), "/home/test/child"), undefined)
+})
+
 test("a worktree made from a worktree stands for the project, not for the worktree it was made from", () => {
   const chained = [one(1, apexTree, app), one(2, finTree, apexTree), one(3, finFinTree, finTree), ...mirroring(4, suiteApex, suite), ...mirroring(5, suiteFin, suiteApex), ...mirroring(6, suiteFinFin, suiteFin)]
   assert.equal(projectFolder(chained, apexTree), app, "one made from the project, as before")
@@ -442,18 +477,18 @@ test("a project with nothing to list waits behind the rest, unless it's the wind
   const now = Date.parse(at(59))
   const day = 24 * 3600_000
   const folder = (key: string, fields: Partial<ThreadFolder> = {}): ThreadFolder =>
-    ({ key, name: key, cwd: key, refs: [row(key, 50, key)], current: false, pinned: false, pinRank: -1, latest: at(50), order: at(50), priority: 0, running: 0, needsInput: 0, failed: 0, unread: 0, active: 0, ...fields })
+    ({ key, name: key, cwd: key, rows: [row(key, 50, key)], current: false, pinned: false, pinRank: -1, latest: at(50), order: at(50), priority: 0, running: 0, needsInput: 0, failed: 0, unread: 0, active: 0, ...fields })
   const cold = { latest: new Date(now - 8 * day).toISOString(), order: new Date(now - 8 * day).toISOString() }
-  const rowless = { refs: [] }
+  const rowless = { rows: [] }
   const list = [
     folder("warm"), folder("cold", cold), folder("rowless", rowless), folder("six-days", { latest: new Date(now - 6 * day).toISOString(), order: new Date(now - 6 * day).toISOString() }),
     // Its newer rows haven't landed in this window yet, and the place it kept from the last one says it was worked in.
     folder("rows-to-come", { latest: cold.latest }),
     folder("cold-current", { ...cold, current: true }), folder("cold-pinned", { ...cold, pinned: true, pinRank: 0 }), folder("cold-placed", cold), folder("cold-unread", { ...cold, unread: 1 }),
     folder("rowless-current", { ...rowless, current: true, latest: "" }), folder("rowless-pinned", { ...rowless, pinned: true, pinRank: 1 }), folder("rowless-added", rowless),
-    folder("rowless-running", { ...rowless, running: 1, priority: 2 }), folder("rowless-waiting", { ...rowless, needsInput: 1, priority: 5 }), folder("done-only", { refs: [row("done", 50, "done-only")] }),
+    folder("rowless-running", { ...rowless, running: 1, priority: 2 }), folder("rowless-waiting", { ...rowless, needsInput: 1, priority: 5 }), folder("done-only", { rows: [row("done", 50, "done-only")] }),
   ]
-  const rest = { now, rowless: (each: ThreadFolder) => each.refs.length === 0 || each.key === "done-only", kept: (key: string) => key === "cold-placed" || key === "rowless-added" }
+  const rest = { now, rowless: (each: ThreadFolder) => each.rows.length === 0 || each.key === "done-only", kept: (key: string) => key === "cold-placed" || key === "rowless-added" }
   const { listed, resting } = listedThreadFolders(list, rest)
   assert.deepEqual(resting.map((each) => each.key), ["cold", "rowless", "done-only"], "a cold project, one with no Thread to draw, and one whose Threads are all folded away")
   assert.deepEqual(listed.map((each) => each.key), list.map((each) => each.key).filter((key) => !["cold", "rowless", "done-only"].includes(key)), "the rest stay, in the order they came in")

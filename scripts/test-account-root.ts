@@ -58,6 +58,9 @@ try {
   }
 
   // The isolated host sees none of it: every harness on its own login, and choosing writes only its own root.
+  assert.equal(await installed.accounts.deviceAccountReady("codex", "work"), true)
+  assert.equal(await isolated.accounts.deviceAccountReady("codex", "work"), false)
+  assert.equal(await installed.accounts.deviceAccountReady("codex", "default"), false, "the active named account cannot stand in for a signed-out default")
   const own = await isolated.accounts.launch("codex", {})
   assert.deepEqual(own.selection, { kind: "selectable", name: null })
   assert.equal(own.env.CODEX_HOME, undefined)
@@ -78,6 +81,10 @@ try {
     await rm(join(home, ".codex", "config.toml"))
     await writeFile(join(home, ".codex", "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "fixture-key" }), { mode: 0o600 })
     assert.equal((await codexDefault())?.signedOut, undefined, "and signed in once it has credentials")
+    assert.equal(await installed.accounts.deviceAccountReady("codex", "default"), true)
+    const pinned = await installed.accounts.launch("codex", {}, { account: "default" })
+    assert.deepEqual(pinned.selection, { kind: "selectable", name: null, pinned: true })
+    assert.equal(pinned.env.CODEX_HOME, undefined)
     await rm(join(home, ".codex", "auth.json"))
   } finally {
     for (const [name, value] of Object.entries(keys)) if (value !== undefined) process.env[name] = value

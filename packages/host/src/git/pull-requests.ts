@@ -8,7 +8,7 @@ import {
   failedRunLog,
   failedRuns,
   jobLog,
-  pullByNumber,
+  pullSnapshot,
   forgetGitHubReads,
   githubStatus,
   listRemoteBranches,
@@ -141,12 +141,6 @@ async function ready(cwd: string) {
   return status
 }
 
-/** The branch's pull request while it's open; a merged or closed one doesn't count. */
-async function openPull(cwd: string): Promise<PullRequest | null> {
-  const pull = await pullForBranch(cwd)
-  return pull?.state === "open" ? pull : null
-}
-
 const TEMPLATE_NAMES = ["pull_request_template.md", "pull_request_template.txt"]
 
 /** The repository's pull request template, from `.github`, `docs` or the root, in any case; the first of a folder of them. */
@@ -211,8 +205,8 @@ export async function openPullRequest(git: Git, cwd: string, draft: PullRequestD
   const acting = await actingAs(personOf, draft.as === "app", status.repo)
   const author = acting && { author: acting.author }
   const writing = <T>(work: Promise<T>) => work.catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
-  const [existing, remote, left] = await Promise.all([openPull(cwd), pushedRef(git, cwd, branch), uncommitted(git, cwd, true)])
-  if (existing) {
+  const [existing, remote, left] = await Promise.all([pullForBranch(cwd), pushedRef(git, cwd, branch), uncommitted(git, cwd, true)])
+  if (existing?.state === "open") {
     const pushed = remote ? (await count(git, cwd, `${remote}..HEAD`)) ?? 0 : 0
     await push(git, cwd, branch, acting, status.repo)
     forgetGitHubReads()
@@ -257,8 +251,9 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   forgetGitHubReads()
   const status = await ready(cwd)
   const acting = await actingAs(personOf, asApp, status.repo)
-  const pull = await openPull(cwd)
-  if (!pull) throw new Error("This branch has no open pull request. pull_request_open opens one.")
+  const snapshot = await pullSnapshot(cwd)
+  if (snapshot?.pull.state !== "open") throw new Error("This branch has no open pull request. pull_request_open opens one.")
+  const { pull, id, headRefOid } = snapshot
   const reason = pullMergeReason(pull)
   if (reason) throw new Error(`#${pull.number} can't merge yet. ${reason}.`)
   const allowed = (await mergeMethods(cwd)) ?? [...MERGE_METHODS]
@@ -271,13 +266,14 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   let merged = false
   let queued: { position?: number } | undefined
   try {
-    if (turn.queue) queued = await queuePull(cwd, pull.number, { repository: repository ?? "", base: pull.base }, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
+    if (turn.queue) queued = await queuePull(cwd, pull.number, { repository: repository ?? "", base: pull.base, id, headRefOid }, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
     else await mergePull(cwd, pull.number, chosen, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
     merged = !turn.queue
   } finally {
     if (landing && repository) await landing.end(pull, repository, merged)
   }
-  return { pull: (await pullForBranch(cwd)) ?? pull, method: chosen, ...acting && { author: acting.author }, ...queued && { queued } }
+  // A queue entry confirms this pull. Resolving the branch again could name a different pull or lose that confirmation.
+  return { pull: queued ? pull : (await pullForBranch(cwd)) ?? pull, method: chosen, ...acting && { author: acting.author }, ...queued && { queued } }
 }
 
 /** The commit GitHub has for the branch: its copy on origin's, else `HEAD`. */
@@ -422,35 +418,58 @@ function pullView(pull: PullRequest, threads: ReviewThread[] | null, checks: "al
   return view
 }
 
-/** Another pull request of the same repository, read by its number as `pull_request_status` reads the branch's own: read only. */
-export interface PullByNumberReport {
-  /** Why GitHub can't be used here. */
+type LogTarget = { job: number } | { run: number }
+
+interface NamedStatus {
   github?: string
-  /** Its head branch, and the commit at its head as GitHub has it. */
   pullRequest?: PullView & { head: string; headCommit?: string }
+  log?: LogTarget & ({ log: string } | { state: "running"; next: string })
 }
 
-export async function pullRequestByNumber(cwd: string, number: number, options: { logs?: boolean; checks?: "all" } = {}): Promise<PullByNumberReport> {
+/** A number and a log can be requested together. Check the repository and login once for both. */
+export async function namedStatus(cwd: string, options: { number?: number; logs?: boolean; checks?: "all"; log?: LogTarget }): Promise<NamedStatus> {
   const status = await githubStatus(cwd)
   const reason = pullSetupReason(status)
-  if (reason) return { github: reason }
-  const pull = await pullByNumber(cwd, number)
-  if (!pull) throw new Error(`${status.repo ?? "This repository"} has no pull request #${number} that gh could read. A pull request of another repository is read from a checkout of that repository.`)
+  if (reason) {
+    if (options.log) throw new Error(reason)
+    return { github: reason }
+  }
+  const { number, log } = options
+  const snapshot = number === undefined ? null : await pullSnapshot(cwd, number)
+  if (number !== undefined && !snapshot) throw new Error(`${status.repo ?? "This repository"} has no pull request #${number} that gh could read. A pull request of another repository is read from a checkout of that repository.`)
+  const report: NamedStatus = {}
+  if (log) report.log = await namedLog(cwd, log, snapshot?.pull)
+  if (!snapshot) return report
+  const { pull, headRefOid } = snapshot
   const threads = pull.state === "open" && status.repo ? await openReviewThreads(cwd, status.repo, pull.number) : null
-  const view: NonNullable<PullByNumberReport["pullRequest"]> = { ...pullView(pull, threads, options.checks), head: pull.head }
-  if (pull.headCommit) view.headCommit = pull.headCommit
-  if (options.logs) view.failedLogs = pull.headCommit ? await failedLogs(cwd, pull.head, pull.headCommit) : "GitHub didn't say which commit is its head, so its runs can't be matched."
-  return { pullRequest: view }
+  const view: NonNullable<NamedStatus["pullRequest"]> = { ...pullView(pull, threads, options.checks), head: pull.head }
+  if (headRefOid) view.headCommit = headRefOid
+  if (options.logs && !log) view.failedLogs = headRefOid ? await failedLogs(cwd, pull.head, headRefOid) : "GitHub didn't say which commit is its head, so its runs can't be matched."
+  report.pullRequest = view
+  return report
 }
 
-/** One GitHub Actions job's or run's log in the repository, by the id its check's link ends with: read only. */
-export async function namedLog(cwd: string, named: { job: number } | { run: number }): Promise<{ job?: number; run?: number; log: string }> {
-  const status = await githubStatus(cwd)
-  const reason = pullSetupReason(status)
-  if (reason) throw new Error(reason)
-  if ("job" in named) return { job: named.job, log: await jobLog(cwd, named.job, LOG_LINES) }
-  const log = await failedRunLog(cwd, named.run, LOG_LINES)
-  return { run: named.run, log: log || "No job of this run failed, so it has no failed log." }
+/** Only skip a log read when the running check links to this exact job or run. Other checks can finish earlier. */
+async function namedLog(cwd: string, target: LogTarget, pull?: PullRequest): Promise<NonNullable<NamedStatus["log"]>> {
+  const waiting = {
+    ...target,
+    state: "running" as const,
+    next: (pull ? "" : "If this belongs to a pull request, call wait on that pull request until checks and end your turn. ") +
+      "Once it finishes, read the log with pull_request_status using the same repository and ID.",
+  }
+  if (pull?.checks.some(check => {
+    if (check.state !== "running" || !check.url) return false
+    const link = /\/actions\/runs\/(\d+)(?:\/job\/(\d+))?(?:[?#]|$)/.exec(check.url)
+    return link && ("job" in target ? Number(link[2]) === target.job : Number(link[1]) === target.run)
+  })) return waiting
+  try {
+    if ("job" in target) return { ...target, log: await jobLog(cwd, target.job, LOG_LINES) }
+    const log = await failedRunLog(cwd, target.run, LOG_LINES)
+    return { ...target, log: log || "No job of this run failed, so it has no failed log." }
+  } catch (error) {
+    if (!(error instanceof Error && /^(?:job|run) \d+ is still in progress\b/i.test(error.message))) throw error
+    return waiting
+  }
 }
 
 async function failedLogs(cwd: string, branch: string, commit: string): Promise<PullView["failedLogs"]> {

@@ -235,6 +235,7 @@ test("through a real journal: a Thread's renamed file resolves to its name now, 
     await Promise.all([journal.track(repo), journal.track(repo)])
     await journal.settled()
     assert.equal(watched.filter((root) => root === repo).length, 1, "a folder tracked by several callers at once is watched once, so each change is journaled once")
+    assert.deepEqual(await journal.resolveFiles({ liveId: "other-device" }, [join(repo, "old.ts")]), [{ kind: "none" }], "a missing owner cannot match a path on this device")
     const before = await journal.resolveFiles({ liveId: "c1" }, ["old.ts", "other.ts", "missing.ts"])
     assert.deepEqual(before.map((answer) => answer.kind === "file" ? answer.file.reason : answer.kind), ["only-match", "only-match", "none"], "a bare name the Thread hasn't touched links as the one file of that name in its checkout")
 

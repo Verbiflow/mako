@@ -293,7 +293,7 @@ test("the agents' environment_variables tool answers names and scopes, never a v
   // The person's caveat: most secrets an agent needs are already in reach, so its words send it to look first.
   const listed = (await client.listTools()).tools.find((tool) => tool.name === "environment_variables")
   assert.ok(listed?.description)
-  for (const words of ["Look for it yourself first", ".env files", "gh auth status", "d.run", "HF_TOKEN", "fresh shell", "the keychain", "Request only when none has it, never in chat"]) assert.ok(listed.description.includes(words), `the tool says ${words}`)
+  for (const words of ["Look for it yourself first", ".env files", "gh auth token", "the keychain", "Request only when none has it, never in chat"]) assert.ok(listed.description.includes(words), `the tool says ${words}`)
 })
 
 /** An agent's tool on a Mac, with the person's asks kept as a conversation keeps them, and Mako's notes to the agent. */

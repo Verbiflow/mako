@@ -30,6 +30,8 @@
 //
 // An assertion lives no longer than the process that made it, so closing standard input releases it too.
 //
+// With `--network --watch`, it says `ready` and then `changed` for route or address changes until stdin closes.
+//
 // Started with `--network`, it says once how this Mac reaches the network, as macOS's own path says it
 // (`NWPathMonitor`, which nothing else Mako runs can read), then exits:
 //
@@ -75,6 +77,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import Network
+import SystemConfiguration
 import IOKit
 import IOKit.ps
 import IOKit.pwr_mgt
@@ -171,6 +174,19 @@ func keepAwake() -> Never {
   })
   CFRunLoopRun()
   exit(0)
+}
+
+/** Hear address changes even when the Mac stays on Wi-Fi. Never forward the keys or read their values. */
+func watchNetwork() -> Never {
+  guard let store = SCDynamicStoreCreate(nil, "Mako" as CFString, { _, _, _ in print("changed") }, nil),
+        SCDynamicStoreSetNotificationKeys(store, nil, ["State:/Network/Global/IPv[46]", "State:/Network/Interface/[^/]+/IPv[46]"] as CFArray),
+        SCDynamicStoreSetDispatchQueue(store, DispatchQueue.main) else { exit(1) }
+  readHost({ _ in }, closed: {
+    SCDynamicStoreSetDispatchQueue(store, nil)
+    exit(0)
+  })
+  print("ready")
+  dispatchMain()
 }
 
 /** Says the network path once, then exits (`--network`). */
@@ -424,7 +440,10 @@ var inputHeard: ((CGEventType, CGEvent) -> Void)?
 
 if arguments.contains("--input") { inputWatch() }
 if arguments.contains("--covered") { coveredWatch() }
-if arguments.contains("--network") { networkOnce() }
+if arguments.contains("--network") {
+  if arguments.contains("--watch") { watchNetwork() }
+  networkOnce()
+}
 if arguments.contains("--keep-awake") { keepAwake() }
 let hold: TimeInterval = {
   if let at = arguments.firstIndex(of: "--hold"), at + 1 < arguments.count, let seconds = Double(arguments[at + 1]) {

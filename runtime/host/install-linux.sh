@@ -61,9 +61,13 @@ printf 'release\n' >"$M/follows"
 # it's the build the host starts on.
 if [ -L "$M/current" ] && [ "$(cd "$M/current" && pwd -P)" != "$(cd "$build" && pwd -P)" ]; then
   ln -sfn "$build" "$M/staged"
-  case "$("$M/bin/mako-host" update --json 2>/dev/null || true)" in
-    *'"kind":"installing"'* | *'"kind":"downloading"'* | *'"kind":"checking"'*) say "The running host moves to it once no turn runs." ;;
-    *) ln -sfn "$build" "$M/current"; rm -f "$M/staged" ;;
+  # Ask through the new build. An older CLI also reported a failed health check as an absent host.
+  asked=0
+  answer=$(MAKO_PROD=1 MAKO_HOST_ROOT="$M" "$M/node/v$version/bin/node" "$build/packages/host/dist/mako-host.js" update --json 2>/dev/null) || asked=$?
+  case "$asked:$answer" in
+    2:*) ln -sfn "$build" "$M/current"; rm -f "$M/staged" ;;
+    0:*'"kind":"installing"'* | 0:*'"kind":"downloading"'* | 0:*'"kind":"checking"'*) say "The running host moves to it once no turn runs." ;;
+    *) die "The host didn't confirm the update. Check mako-host status before trying again." ;;
   esac
 else
   ln -sfn "$build" "$M/current"

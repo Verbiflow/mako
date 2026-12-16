@@ -32,6 +32,7 @@ import {
   splitPrefix,
   type GlyphName,
   type PaletteCategory,
+  type PaletteGroup,
   type PaletteIcon,
   type PaletteItem,
   type PaletteRow,
@@ -90,6 +91,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   const [category, setCategory] = useState<PaletteCategory>("all")
   const [scope, setScope] = useState<PaletteScope>()
   const [query, setQuery] = useState("")
+  const [pages, setPages] = useState<Partial<Record<PaletteGroup, number>>>({})
   const [cursor, setCursor] = useState(0)
   const [now, setNow] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
@@ -120,6 +122,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
       }
       if (step.fresh) {
         setQuery("")
+        setPages({})
         setCursor(0)
         ranRef.current = false
         // Times and recency are read as of the open, so nothing reorders while it's up.
@@ -169,16 +172,17 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   const canChooseFolder = useCanChooseFolder()
   const sections = useMemo((): PaletteSection[] => {
     if (now === 0) return []
-    const found = searchPalette({ items, query: searched, category, scope, now, boost: memoryBoost })
+    const found = searchPalette({ items, query: searched, category, scope, now, pages, boost: memoryBoost })
     // A path or a GitHub address is Open project's, as typed; what a title doesn't say, a conversation might (the
     // host's full-text search, where the window has its Search everything command); nothing matched, a new Thread.
     return withPaletteExtras(found, { raw: searched.trim(), prefix, category, scope, canChooseFolder, canSearchConversations: commands.get("view.search") !== undefined }, { openProject: typedProject, searchConversations, newThread: newThreadWith })
-  }, [now, items, searched, category, scope, canChooseFolder, prefix])
+  }, [now, items, searched, category, scope, canChooseFolder, prefix, pages])
   const rows = useMemo(() => flatRows(sections), [sections])
 
   const [lastSearch, setLastSearch] = useState({ searched, category, scope })
   if (lastSearch.searched !== searched || lastSearch.category !== category || lastSearch.scope !== scope) {
     setLastSearch({ searched, category, scope })
+    setPages({})
     setCursor(0)
   }
   const at = Math.min(cursor, Math.max(rows.length - 1, 0))
@@ -356,7 +360,19 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
                 <div key={`${section.group}:${section.label}`} role="group" aria-label={section.label} data-palette-group={section.group}>
                   <div className="flex h-7 items-end justify-between px-2.5 pb-1 text-label font-medium text-faint">
                     <span>{section.label}</span>
-                    {section.more > 0 ? <span className="tabular font-normal">{section.more} more</span> : null}
+                    {section.more > 0 ? (
+                      <button
+                        type="button"
+                        aria-label={`Show more ${section.label}`}
+                        className="tabular font-normal hover:text-foreground"
+                        onClick={() => {
+                          setPages((current) => ({ ...current, [section.group]: (current[section.group] ?? 0) + 1 }))
+                          inputRef.current?.focus()
+                        }}
+                      >
+                        {section.more} more
+                      </button>
+                    ) : null}
                   </div>
                   {section.rows.map((row) => {
                     index += 1

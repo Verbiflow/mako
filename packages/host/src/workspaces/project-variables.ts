@@ -489,12 +489,12 @@ export function registerVariableTools(
     "environment_variables",
     {
       description:
-        "List variable names and scopes, never values. Prefer an existing connection or running the CLI on its signed-in device with d.run. Look for it yourself first in this list, your environment, permitted .env files, config and the keychain. Check access without printing secrets, e.g. gh auth status. Request only when none has it, never in chat. For any CLI, request its variable by name (e.g. HF_TOKEN) and purpose, then use a fresh shell. Never print or save a value or pass it to another device.",
+        "List available variable names or request a missing key, token or password. Look for it yourself first in the environment, this list, permitted .env files and config, signed-in CLIs and the keychain. Never print values, including gh auth token output, or put them in files, commits or replies. Request only when none has it, never in chat. Supply names and why for the secure card. Use $NAME.",
       inputSchema: z.object({
         action: z.enum(["list", "request"]).optional().describe("list (the default) or request: the person types each value on a secure card; you never see it, and Mako tells you once it's provided or declined."),
         names: z.array(z.string().max(64)).max(VARIABLES_ASKED_MAX).optional().describe(`request: the names, up to ${VARIABLES_ASKED_MAX}.`),
         why: z.string().max(300).optional().describe("request: one sentence the person reads, what it's for."),
-        scope: z.enum(["project", "thread"]).optional().describe(deps.onMachine ? "Cloud requests apply to the project, even if you specify thread. Confirm that scope before requesting." : "Use project for every Thread of this project (default) or thread for this Thread only."),
+        scope: z.enum(["project", "thread"]).optional().describe(deps.onMachine ? "Cloud requests apply to the project, even if you specify thread. Confirm that scope before requesting." : "request: project (every Thread of it, the default) or thread (this Thread only)."),
       }).strict(),
       annotations: { readOnlyHint: false, openWorldHint: false },
     },

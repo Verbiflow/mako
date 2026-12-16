@@ -1,3 +1,4 @@
+import { useTranscriptSource } from "./source-context"
 import { rehypeAssetGroups } from "@/lib/markdown-asset-groups"
 import { ListItem } from "./list-item"
 import { DiagramPreview, HighlightedCode } from "./code-preview"
@@ -386,7 +387,7 @@ function MarkdownMedia({ src, alt }: ComponentProps<"img">) {
  * file where it is: the same as before the copy, and what a file the answer saw changed since comes back as.
  */
 function KeptMarkdownMedia({ attachment, keeps }: { attachment: AttachmentContent; keeps: AnswerMedia | undefined }) {
-  const [answer] = useMediaAnswers([embeddedCheck(attachment, keeps)])
+  const [answer] = useMediaAnswers(useTranscriptSource(), [embeddedCheck(attachment, keeps)])
   return <TranscriptAttachment attachment={keptEmbed(attachment, answer)} />
 }
 

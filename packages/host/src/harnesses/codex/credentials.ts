@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto"
 import { lstat, readFile, realpath } from "node:fs/promises"
-import { join } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { parse, stringify } from "smol-toml"
 import { z } from "zod"
 import { readKeychain } from "../accounts-common.js"
-import { onMac } from "../../base/platform.js"
+import { onMac, onWindows } from "../../base/platform.js"
 import { publishFile } from "../../base/published-files.js"
 const AuthConfig = z.lazy(() => z.object({
   cli_auth_credentials_store: z.enum(["file", "keyring", "auto", "ephemeral"]).default("file"),
   features: z.object({ secret_auth_storage: z.boolean().optional() }).optional(),
 }))
+const StorePath = z.lazy(() => z.string().min(1))
 const ModelProviderConfig = z.lazy(() => z.object({ model_provider: z.string().min(1).default("openai") }))
 
 async function optionalFile(path: string): Promise<string | null> {
@@ -69,6 +70,14 @@ export async function managedCodexConfig(sourceHome: string, home: string, oauth
     throw new Error("This Codex configuration points to a different API provider. Choose the terminal account for that configuration.")
   if (oauth === true && config.model_provider !== undefined && config.model_provider !== "openai")
     throw new Error("The shared Codex config selects another model provider. Use the CLI profile for that provider instead of routing a saved ChatGPT account to it.")
+  // Codex resolves these paths relative to the file that declares them. Copying the settings
+  // into a managed Windows home must not redirect either the state or the logs database there.
+  if (onWindows()) {
+    for (const key of ["sqlite_home", "log_dir"]) {
+      const path = StorePath.safeParse(config[key])
+      if (path.success && !isAbsolute(path.data)) config[key] = resolve(sourceHome, path.data)
+    }
+  }
   const serialized = stringify({ ...config, cli_auth_credentials_store: "file" })
   const destination = join(home, "config.toml")
   const existing = await lstat(destination).catch((error) => {

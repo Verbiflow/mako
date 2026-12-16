@@ -136,6 +136,10 @@ function usePlacesRead(): void {
  */
 function DeviceRunPlace({ name, kind, cloud }: { name: string; kind: string | undefined; cloud: boolean }) {
   const key = useAcp((state) => activeLiveAcp(state)?.key)
+  const running = useAcp((state) => {
+    const active = activeLiveAcp(state)
+    return !active?.copy && active?.session.status === "running"
+  })
   const moveStep = useCloudMoves((state) => (key ? state.moving[key]?.step.kind : undefined))
   const [open, setOpen] = useOpenWithPlaces()
   const [now, setNow] = useState(() => Date.now())
@@ -144,7 +148,7 @@ function DeviceRunPlace({ name, kind, cloud }: { name: string; kind: string | un
   const runsOn = `Runs on ${name}`
   const go = (to?: MoveTo) => {
     setOpen(false)
-    void moveToCloud(key, false, to)
+    void moveToCloud(key, running && to !== undefined, to)
   }
   return (
     <Popover
@@ -162,7 +166,7 @@ function DeviceRunPlace({ name, kind, cloud }: { name: string; kind: string | un
         </button>
       </PopoverTrigger>
       <PopoverContent side="top" align="start" sideOffset={8} className="w-80 p-1" data-place-picker>
-        <p className="px-2 py-1.5 text-label text-faint">Where this thread runs</p>
+        <p className="px-2 py-1.5 text-label text-faint">{running ? "Moving to another device pauses this turn and resumes it there." : "Where this thread runs"}</p>
         <CodePiece code={threadMovePlacesCode} what="Its places">
           {({ ThreadMovePlaces }) => <ThreadMovePlaces conversation={key} open={open} now={now} owner={name} cloud={cloud ? `It goes from ${name} straight to a cloud machine, with its worktree and every session, between turns.` : undefined} onMove={go} />}
         </CodePiece>

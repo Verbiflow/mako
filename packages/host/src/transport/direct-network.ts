@@ -219,6 +219,7 @@ export type DirectRoutesHostOptions = {
   webSockets: () => Promise<typeof import("ws")>
   /** The local-network addresses to listen on; this device's own (`localNetworkAddresses`) unless a test says. */
   addresses?: () => string[]
+  addressesChanged?: () => void
   fetch?: typeof fetch
   /** Off: no listener at all (`MAKO_DIRECT_ROUTES=0`). */
   off?: boolean
@@ -242,6 +243,7 @@ export class DirectRoutesHost {
   #tailnet: { name: string; set: boolean; reached: boolean; why?: string } | undefined
   #timer: ReturnType<typeof setInterval> | undefined
   #checking: Promise<void> | undefined
+  #addresses: Set<string> | undefined
   /**
    * Devices removed from the account, each refused until when (`REMOVED_HELD_MS`): a removed device's tokens stay good
    * for minutes, and signing in again makes a new device, never this one back. Kept on disk (`removed.json`), so a host
@@ -288,6 +290,7 @@ export class DirectRoutesHost {
     this.#identity = undefined
     clearInterval(this.#timer)
     await this.#checking?.catch(() => undefined)
+    this.#addresses = undefined
     this.#options.sink?.(undefined)
     this.#server?.close()
     this.#server?.watchers.close()
@@ -379,6 +382,10 @@ export class DirectRoutesHost {
     if (!server || !cert) return
     const before = JSON.stringify(this.#said())
     const wanted = new Set(this.#options.addresses?.() ?? localNetworkAddresses())
+    // A failed bind or a different port says nothing about the path to the gateway.
+    const previous = this.#addresses
+    this.#addresses = wanted
+    if (previous && (wanted.size !== previous.size || [...wanted].some((address) => !previous.has(address)))) this.#options.addressesChanged?.()
     for (const [address, listener] of this.#lan) {
       if (wanted.has(address)) continue
       listener.close()

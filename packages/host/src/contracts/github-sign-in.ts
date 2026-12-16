@@ -14,9 +14,12 @@ export const GitHubCloudAccountSchema = z.lazy(() => z.object({
   source: z.enum(["sign-in", "linked"]),
   linkedAt: z.string().optional(),
 }))
+/** Only the exact link confirmed on this enrollment can be removed. */
+export type GitHubDisconnect = { account: string; device: string; createdAt: string; id: string; linkedAt: string }
+export type GitHubDisconnectResult = "disconnected" | "changed" | "unavailable"
 export type GitHubCloudAccount = z.infer<typeof GitHubCloudAccountSchema>
 /** The account's answer: who, or none when Mako knows no GitHub account of the person's. */
-export const GitHubCloudAccountAnswerSchema = z.lazy(() => z.object({ github: GitHubCloudAccountSchema.nullable() }))
+export const GitHubCloudAccountAnswerSchema = z.lazy(() => z.object({ github: GitHubCloudAccountSchema.nullable(), deviceLink: z.boolean().optional() }))
 
 /**
  * Connect GitHub through Mako's GitHub App's device flow, from any of the person's devices: the code they enter on

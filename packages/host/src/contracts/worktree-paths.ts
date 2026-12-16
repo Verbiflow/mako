@@ -3,26 +3,27 @@ import { worktreeCheckout } from "./thread-worktrees.js"
 /** macOS reaches /tmp, /var and /etc through /private, and harnesses record either spelling of one folder. */
 export const plainPath = (path: string) => (path.startsWith("/private/") ? path.slice("/private".length) : path)
 
-/** A Windows path (`D:\…`, `\\server\…`), whose folders end at `\` as well as at `/`. */
-const windowsPath = (path: string) => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path)
+/** A Windows path can reach a different OS with either spelling of a separator. */
+export const windowsPath = (path: string) => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path)
 
-/** Whether a folder of `path` ends at `at`: a `/`, or a `\` in a Windows path. */
-const folderEnds = (path: string, at: number) => path[at] === "/" || (path[at] === "\\" && windowsPath(path))
-
-/** A path as folders are compared: Windows' are the same folder whatever their case (`d:\` and `D:\`). */
-const folderKey = (path: string) => (windowsPath(path) ? path.toLowerCase() : path)
+/** Only for comparing folders. Keep the original paths for the checkout and for tools that use it. */
+export const worktreePathKey = (path: string) => windowsPath(path) ? path.replaceAll("\\", "/").toLowerCase() : path
 
 export const pathInside = (folder: string, path: string) => {
-  const plain = folderKey(plainPath(path))
-  const held = folderKey(plainPath(folder))
-  return plain === held || (plain.startsWith(held) && folderEnds(plain, held.length))
+  const plain = worktreePathKey(plainPath(path))
+  const held = worktreePathKey(plainPath(folder))
+  return plain === held || (plain.startsWith(held) && plain[held.length] === "/")
 }
 
 /** A Thread's checkout, for one of Mako's worktrees: the worktree, or the folder mirroring a project of several repositories. */
-export const checkoutOf = (worktree: { path: string; repoRoot?: string; project?: string }) =>
-  worktree.repoRoot !== undefined && worktree.project !== undefined
-    ? worktreeCheckout({ path: worktree.path, repoRoot: worktree.repoRoot, project: worktree.project })
-    : worktree.path
+export function checkoutOf({ path, repoRoot, project }: { path: string; repoRoot?: string; project?: string }): string {
+  if (repoRoot === undefined || project === undefined) return path
+  if (!windowsPath(path)) return worktreeCheckout({ path, repoRoot, project })
+  const key = worktreePathKey(path)
+  const checkout = worktreeCheckout({ path: key, repoRoot: worktreePathKey(repoRoot), project: worktreePathKey(project) })
+  // Only cut the original spelling at a known boundary. Folding case can change a character's length.
+  return key.length === path.length && checkout.length > 0 ? path.slice(0, checkout.length) : path
+}
 
 /**
  * The worktree holding `path`, and the rest of the path inside it ("" or
@@ -54,10 +55,10 @@ const foldersOf = new WeakMap<readonly { path: string }[], WorktreeFolders>()
 
 /** The first place in the list of a folder holding `plain`, by `pathInside`'s rule: the path itself, or any stretch of it that ends where a folder does. */
 function firstHolding(folders: Map<string, number>, plain: string): number | undefined {
-  const key = folderKey(plain)
+  const key = worktreePathKey(plain)
   let first = folders.get(key)
   for (let cut = key.length - 1; cut >= 0; cut -= 1) {
-    if (!folderEnds(key, cut)) continue
+    if (key[cut] !== "/") continue
     const at = folders.get(key.slice(0, cut))
     if (at !== undefined && (first === undefined || at < first)) first = at
   }
@@ -78,10 +79,10 @@ export function worktreeIn<Worktree extends { path: string; repoRoot?: string; p
   if (!folders) {
     folders = { paths: new Map(), checkouts: new Map() }
     for (const [at, worktree] of worktrees.entries()) {
-      const own = folderKey(plainPath(worktree.path))
+      const own = worktreePathKey(plainPath(worktree.path))
       if (!folders.paths.has(own)) folders.paths.set(own, at)
       const checkout = checkoutOf(worktree)
-      const mirror = folderKey(plainPath(checkout))
+      const mirror = worktreePathKey(plainPath(checkout))
       if (checkout !== worktree.path && !folders.checkouts.has(mirror)) folders.checkouts.set(mirror, at)
     }
     foldersOf.set(worktrees, folders)

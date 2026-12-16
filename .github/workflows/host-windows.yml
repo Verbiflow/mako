@@ -1,8 +1,5 @@
 name: Host on Windows
 
-# The host on Windows runs after each merge to main whose paths reach it, and on a pull request only for the files that are Windows' own, or this workflow:
-# it took 13.8 minutes of a pull request's wait, and in the four weeks to 2026-12-04 it failed 9 pull requests
-# whose checks.yml passed. Run it by hand on a branch with workflow_dispatch.
 on:
   workflow_dispatch:
   push:
@@ -74,21 +71,12 @@ on:
       - scripts/prove-antigravity-hooks-live.ts
       - package.json
       - package-lock.json
-  pull_request:
-    paths:
-      - .github/workflows/host-windows.yml
-      - native/windows-helper/**
-      - scripts/build-windows-helper.mjs
-      - scripts/windows-host/**
-      - scripts/test-control-activation.mjs
-      - scripts/test-windows-launch.ts
-      - scripts/test-windows-pipes.ts
 
 permissions:
   contents: read
 
 concurrency:
-  group: host-windows-${{ github.event.pull_request.number || github.ref }}
+  group: host-windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -112,6 +100,8 @@ jobs:
         run: npm run build:control-runtime
       - name: The Windows helper, which must build here
         run: node scripts/build-windows-helper.mjs --require
+      - name: Antigravity account folders as a standard Windows user
+        run: ./scripts/windows-host/antigravity-accounts.ps1
       - name: Executables, batch-file launches and process trees
         if: success() || failure()
         run: npx tsx scripts/test-windows-launch.ts

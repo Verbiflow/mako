@@ -95,6 +95,8 @@ export interface LiveStartOptions {
    * Git remote, cloned there when it has none (`mako:place-checkout`), and followed here as that device's.
    */
   device?: string
+  /** This device already has the project. Recheck the listed Session before sending there. */
+  listedProject?: ListedProjectSource
   /**
    * This new Thread is a child (`contracts/agents.ts`): its edge is written
    * with its Session, before its harness starts, so it's never a row of its
@@ -590,6 +592,8 @@ export interface LiveSummary {
    * Git as that host reads them, naming the conversation, since a path there can be another conversation's too.
    */
   elsewhere?: string
+  /** The account lists this Session in its own row. A Fin opened through its parent has no such row. */
+  accountListed?: true
   /**
    * The kind of the account's device `elsewhere` names (`desktop`, `runtime`), where whoever listed it knows: a
    * machine of the person's own is marked apart from a Mac. Absent for the cloud, and from a host before it.
@@ -631,10 +635,10 @@ export interface LiveSummary {
    */
   cloudContinue?: ListedContinueChoice
   /**
-   * Read from the account's copy, its device being off: when that device wrote it. Nothing in it runs or answers until
-   * the device is back; a window says so and how old it is.
+   * When the newest page of this offline copy was saved. A partial copy starts after the owner's
+   * earliest entry, even when the window has read every page available here.
    */
-  copy?: { at: number }
+  copy?: { at: number; partial?: true }
   createdAt: number
   /** The soonest a held request here sends itself (`LiveRequest.wake`). */
   wakeAt?: number
@@ -683,7 +687,22 @@ export interface LiveSummary {
  * before, how many things its ended turn left running, which it waits on, and that another app has it open (link
  * version 14 on).
  */
-export type ListedRail = Pick<ReportedSession, "project" | "worktree" | "lineage" | "background" | "openElsewhere" | "forkOf">
+export interface ListedProjectSource {
+  account: string
+  device: string
+  generation: number
+  session: string
+  thread: string
+  conversation: string
+}
+
+export type ListedRail = Pick<ReportedSession, "project" | "worktree" | "lineage" | "background" | "openElsewhere" | "forkOf"> & { source?: ListedProjectSource }
+
+// Live batches carry the Session's cwd. Only the owner's listing says which project and branch that checkout belongs to.
+export function sameListedFolder(left: ListedRail | undefined, right: ListedRail | undefined): boolean {
+  return left?.project?.folder === right?.project?.folder && left?.worktree?.branch === right?.worktree?.branch &&
+    left?.source?.device === right?.source?.device && left?.source?.generation === right?.source?.generation && left?.source?.account === right?.source?.account
+}
 
 /**
  * Whether a quiet device's Thread may continue in the cloud now (no `refusal` when it may), the tree of agents a
