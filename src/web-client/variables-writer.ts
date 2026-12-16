@@ -7,8 +7,10 @@ import type { Gateway } from "./gateway"
  * browser's own sign-in (the gateway's `PUT /variables`, its writer "the web"), where it's sealed as a Mac's write is.
  * The answer lists the variable and never its value; nothing here keeps one.
  */
-export function webVariablesWriter(gateway: Gateway, accountId: string): VariablesWriter {
-  return async (put) => {
-    await gateway.rest("PUT", VARIABLES_PATHS.list(accountId), put)
+export function webVariablesWriter(gateway: Gateway, accountId: string, deviceId: string): VariablesWriter {
+  return async (put, current) => {
+    await gateway.rest("PUT", VARIABLES_PATHS.list(accountId), put, {
+      authorize: (account, device) => current() && account === accountId && device === deviceId,
+    })
   }
 }

@@ -97,11 +97,11 @@ export type { MemoryTidyReading } from "./memory-tidy.js"
 import type { MemoryTidyReading } from "./memory-tidy.js"
 export { checkoutConversations } from "./checkout-conversations.js"
 export { WorkspaceClients } from "./clients.js"
-export { verifyReturningWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, type BeforeReplacement, applyMoveCheckpoint, checkMoveBundle, prepareMoveCheckpoint, captureMoveCheckpoint, MoveCheckpointError, readBlobs, verifyMoveCheckpoint, type CapturedBefore, type CaptureScreen, type CheckpointTrees, type ScreenedBlob } from "./move-checkpoint.js"
+export { verifyReturningWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, type BeforeReplacement, applyMoveCheckpoint, checkMoveBundle, prepareMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, MoveCheckpointError, readBlobs, verifyMoveCheckpoint, type CapturedBefore, type CaptureScreen, type CheckpointTrees, type ScreenedBlob } from "./move-checkpoint.js"
 export { CheckoutLeave, cloudHasAll, type LeaveLedger, type LeaveOutcome, type LeftRepository } from "./leave-checkout.js"
 export { captureThreadCheckpoint, threadFingerprint, ThreadCheckpointRefused, type ThreadCheckpoint, type ThreadCheckpointInput } from "./thread-checkpoint.js"
 export { captureCarry, cloneRepository, openCarry, placeOutside, checkProjectFiles, placeProjectFiles, planOutsideReturn, readOutside, readProjectFiles, returnOutside, type CarriedNotes, type OpenedCarry, type OutsideCandidate, type OutsideReturned, type ProjectFiles } from "./move-carry.js"
-export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
+export { sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError, reattachWorktree } from "./worktree-reattach.js"
 export { carryError } from "./cloud-carry-read.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
@@ -684,6 +684,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
       }
     },
     folder: (cwd, claim) => environments.forFolder(cwd, claim),
+    ...(deps.variables?.projects && { variables: deps.variables.projects }),
     processes,
     ...(deps.buildSlots && { buildSlots: deps.buildSlots }),
     ...(deps.leaseOf && { leaseOf: deps.leaseOf }),

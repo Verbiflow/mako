@@ -794,13 +794,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     : new ProjectVariables({
         git,
         values: variableValues,
-        account: async () => {
-          const cloud = late.cloud
-          if (!cloud?.variables) return { blocked: "signed-out" as const }
-          const blocked = await cloud.cloudBlocked?.().catch(() => "signed-out" as const)
-          if (blocked) return { blocked }
-          return { store: cloud.variables, device: await cloud.deviceId().catch(() => undefined) }
-        },
+        account: () => ProjectVariables.deviceAccount(late.cloud),
         repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
       })
   if (config.machineAgentFd !== undefined && onLinux()) variableValues.followPlaced()
@@ -1900,6 +1894,29 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   trace("catalog starting")
   const opened = await openConversations({
     ...deviceInventory && { publicationOwner },
+    // Rebuild the selected row after profile and attachment reads. A project can outlive the Session that named it.
+    checkWebStart: async (source, cwd, beside) => {
+      const changed = "The checkout changed. Choose the project again before starting a conversation."
+      const enrolled = enrollment()
+      if (beside) {
+        if (!workspaces.worktrees) throw new Error(changed)
+        await workspaces.worktrees.checkSessionFolder(source.session, cwd)
+      }
+      if (deviceInventory) {
+        if (!enrolled || !source.device || source.device !== await late.cloud?.deviceId() ||
+            enrolled !== enrollment() || source.account !== late.cloud?.accountId?.()) throw new Error("Reconnect to the project’s device.")
+      } else if (source.device || !beside || config.machineAgentFd === undefined) throw new Error(changed)
+      const paths = new Set<string>()
+      if (!threads.store?.journalPlacement(source.conversation)) {
+        const native = reportWindow().rows.find((ref) => ref.sessionId === source.session)
+        if (!native) throw new Error(changed)
+        paths.add(native.path)
+      }
+      const row = reportedRows(new Set([source.conversation]), paths)?.rows.find((each) => each.session === source.session)
+      if (!row || row.move || row.state === "moving" || row.thread !== source.thread || row.conversation !== source.conversation ||
+          row.generation !== source.generation || row.folder !== source.folder || row.worktree?.branch !== source.branch ||
+          (beside ? row.folder : row.project?.folder) !== cwd) throw new Error(changed)
+    },
     sessionProof: (session) => shell.sessionProofs?.prove(session),
     rulesRoot,
     ruleProposals: () => late.ruleProposals,
@@ -2389,7 +2406,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   void cloudMoves?.settle().catch((error: Error) => hostWarn("moves", "moves a stopped host left couldn't be settled", { error: error.message }))
   // The one owner of each cloud Thread's worktree here: the way back and the follow both write it through this.
-  const cloudWorktrees = new CloudWorktrees()
+  const cloudWorktrees = new CloudWorktrees(() => threads.store?.worktrees())
   // And brings them back (`mako:thread-return`): a machine sends them (`mako:move-depart`).
   const cloudReturns = cloudConversations && new CloudReturns({
     folder: join(environment.dataRoot, "cloud", "returns"),

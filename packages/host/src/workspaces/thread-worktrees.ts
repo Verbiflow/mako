@@ -3,17 +3,19 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { summaryRows, summaryTips, summaryChanges } from "./worktree-summary-rows.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { localFolderPath } from "../base/folder-return.js"
+import { sameFolder, withinFolder } from "../base/real-folders.js"
+import { checkoutOf, pathInside, worktreeIn, worktreePathKey } from "../contracts/worktree-paths.js"
+import { isFolder, localFolderPath } from "../base/folder-return.js"
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import type { ThreadStore } from "../threads/index.js"
-import type { ThreadId } from "../contracts/thread-identity.js"
+import { SessionIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { WORKTREE_BRANCH_PREFIX as BRANCH_PREFIX, PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, worktreeCheckout, worktreeSlug, type RetiredRepository, type RetiredWork } from "../contracts/thread-worktrees.js"
 import { privateIgnored } from "./worktree-rebuildable.js"
-import { applyMoveCheckpoint, captureMoveCheckpoint } from "./move-checkpoint.js"
+import { applyMoveCheckpoint, captureMoveCheckpoint, verifyReturningWorktree } from "./move-checkpoint.js"
 import { MOVE_CHECKPOINT_MAX_BYTES, type MoveCheckpoint } from "@mako/protocol/moves"
 import type { GitDiff } from "../contracts/git-workspace-search.js"
 import type { ThreadWorktree, ThreadWorktrees as ThreadWorktreeList, WorktreeDetail, WorktreeInventory, WorktreeLanding, WorktreeBranch, WorktreeMergeCheck, WorktreeReview, WorktreeReviewFile, WorktreeStart, WorktreeStartPoint, WorktreeStep, WorktreeBranchPull, WorktreeSummary, WorktreeSummariesHeld, WorktreeSummaryChanges, WorktreeRemoval, WorktreeUpdate, RetiredWorktree, WorktreeRestored } from "../contracts/thread-worktrees.js"
@@ -897,6 +899,41 @@ export class ThreadWorktreeService {
     return this.threadCheckout(conversationId)?.worktrees[0]
   }
 
+  /** A new tab stays in the exact place it was opened beside. Split Threads can
+   * share a checkout. A sibling on its own branch cannot use that checkout. */
+  async checkSessionFolder(session: string, cwd: string): Promise<void> {
+    const id = SessionIdSchema.parse(session)
+    const placed = this.threads.sessionPlacement(id)
+    if (placed?.session !== id || this.threads.execution(id)?.state !== "here")
+      throw new Error("Open the Thread on its current device before starting another conversation.")
+    if (!isFolder(cwd)) throw new Error("Restore the Thread’s folder before starting another conversation.")
+    const place = this.threads.placeOf(placed.thread)
+    const all = this.threads.worktrees()
+    const members = all.filter((member) => member.thread === place)
+    const wrong = "The Thread’s checkout changed. Reopen it in the original worktree before starting another conversation."
+    if (!members.length) {
+      if (worktreeIn(all, cwd) || withinFolder(cwd, this.root)) throw new Error(wrong)
+      return
+    }
+    const first = members[0]!
+    const checkout = checkoutOf(first)
+    const physical = await realpath(checkout)
+    if (!worktreeIn(members, cwd) || !pathInside(physical, await realpath(cwd)) ||
+        worktreePathKey(join(await realpath(dirname(checkout)), basename(checkout))) !== worktreePathKey(physical)) throw new Error(wrong)
+    // Read Git afresh. A folder recreated at a remembered path can now be
+    // another clone, even with the same remote and branch.
+    for (const member of members) {
+      const expected = join(physical, relative(checkout, member.path))
+      if (checkoutOf(member) !== checkout || !pathInside(physical, expected) ||
+          worktreePathKey(await realpath(member.path)) !== worktreePathKey(expected)) throw new Error(wrong)
+      const [root, common, dir] = (await this.git.readOutput(member.path,
+        ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--git-dir"])).split("\n")
+      const source = await this.git.readOutput(member.repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+      if (!dir || !sameFolder(root, member.path) || !sameFolder(common, source) || sameFolder(dir, common) ||
+          !sameFolder(resolve(dir, (await readFile(join(dir, "gitdir"), "utf8")).trim()), join(member.path, ".git"))) throw new Error(wrong)
+    }
+  }
+
   /** The checkout of the Thread this conversation's journal joined, on this device. */
   threadCheckout(conversationId: string): ThreadCheckout | undefined {
     const placed = this.threads.journalPlacement(conversationId)
@@ -934,11 +971,17 @@ export class ThreadWorktreeService {
    * now, which must be a clone of `repository`. Throws `ProjectMissingError` when there's no project here to come
    * back into, having changed nothing.
    */
-  async readyForReturn(input: { thread: ThreadId; folder: string; branch?: string; repository: string; project?: string }): Promise<void> {
+  async readyForReturn(input: { thread: ThreadId; folder: string; head?: string; branch?: string; repository: string; project?: string }): Promise<void> {
     const { folder, project } = input
-    if (project === undefined && (await workingCheckout(this.git, folder))) return
-    const row = this.threads.worktrees().find((worktree) => worktree.path === folder)
-    const recorded = row?.repoRoot ?? (await this.receiptsList()).find(({ receipt }) => membersOf(receipt).some((member) => member.path === folder))?.receipt.repoRoot
+    const row = this.threads.worktrees().find(worktree => worktree.thread === input.thread && sameFolder(worktree.path, folder))
+    if (await workingCheckout(this.git, folder)) {
+      await verifyReturningWorktree(this.git, folder, row?.repoRoot ?? folder, input.repository)
+      return
+    }
+    const receipt = row ? undefined : (await this.receiptsList()).find(({ receipt }) =>
+      this.threads.journalPlacement(receipt.conversation)?.thread === input.thread && membersOf(receipt).some(member => member.path === folder))?.receipt
+    const made = row ?? (receipt && membersOf(receipt).find(member => member.path === folder))
+    const recorded = made?.repoRoot
     let repoRoot = recorded
     if (project !== undefined) {
       // The folder as the person named it, or the repository it's inside.
@@ -951,7 +994,17 @@ export class ThreadWorktreeService {
     if (!repoRoot) throw new ProjectMissingError(`Mako has no record of the project ${folder} was made from, so it has nowhere to come back to. It goes on in the cloud.`, { folder })
     if (!(await this.git.succeeds(repoRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])))
       throw new ProjectMissingError(localWords(`Its project, ${repoRoot}, isn't on this Mac anymore: it was moved or deleted. It goes on in the cloud.`), { folder, project: repoRoot })
-    await reattachWorktree(this.git, repoRoot, folder, input.branch ?? row?.branch)
+    await verifyReturningWorktree(this.git, repoRoot, repoRoot, input.repository)
+    const branch = input.branch ?? row?.branch ?? receipt?.branch
+    if (!existsSync(folder)) {
+      const head = input.head ?? made?.base
+      if (!recorded || !branch || !head || await this.git.output(repoRoot, ["rev-parse", "--verify", "refs/heads/" + branch]).catch(() => "") !== head)
+        throw new Error("Restore the Thread’s original branch and worktree before bringing it back.")
+    } else if (!project || !recorded || existsSync(recorded)) {
+      throw new Error("Restore the Thread’s original worktree before bringing it back.")
+    }
+    await reattachWorktree(this.git, repoRoot, folder, branch)
+    await verifyReturningWorktree(this.git, folder, repoRoot, input.repository)
     if (row && row.repoRoot !== repoRoot) {
       const inside = relative(row.repoRoot, row.project)
       this.threads.rehomeWorktree(folder, repoRoot, inside && !inside.startsWith("..") ? join(repoRoot, inside) : repoRoot)

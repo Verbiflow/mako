@@ -76,14 +76,25 @@ export class VariableValues {
    */
   saw(name: string, value: string): Promise<void> {
     if (!this.#prints) return Promise.resolve()
+    void this.remember([{ name, value }])
+    return this.#kept
+  }
+
+  /** Record a launch's prints together without keeping the app's values in any Thread. A launch can fail closed. */
+  remember(seen: HeldValue[]): Promise<void> {
     const prints = this.#prints
-    const held = this.held()
-    this.#kept = this.#kept.then(async () => {
-      await prints.hold([...held, { name, value }])
+    const held = [...this.held(), ...seen]
+    const pending = this.#kept.then(async () => {
+      if (!prints) {
+        this.#redaction = await memoryRedaction(held)
+        return
+      }
+      await prints.hold(held)
       await prints.hold(this.held())
       await this.#refresh()
-    }).catch((error: Error) => hostWarn("variables", "the prints of a value couldn't be kept", { error: error.message }))
-    return this.#kept
+    })
+    this.#kept = pending.catch(() => hostWarn("variables", "the prints of a value couldn't be kept"))
+    return pending
   }
 
   /** The values a Thread's processes get, as the account last gave them to this host. */

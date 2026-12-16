@@ -105,7 +105,14 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal }: { preferences?: (device: string) => Promise<number>; withdrawal?: () => Promise<number>; runtimeEnrolled?: Promise<void>; finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>; tree?: boolean } = {}) {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply }: {
+  preferences?: (device: string) => Promise<number>
+  withdrawal?: () => Promise<number>
+  variableReply?: (device: string) => Promise<number>
+  runtimeEnrolled?: Promise<void>
+  finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>
+  tree?: boolean
+} = {}) {
   const codes = new Map<string, { challenge: string; device: Pick<CloudDevice, "name" | "platform" | "appVersion"> }>()
   const devices = new Map<string, FakeDevice>()
   /** Every live socket: whose device, and whether it's the account's connection or the device's runtime's link. */
@@ -255,6 +262,15 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     if (request.method === "GET" && url.pathname === "/v1/cloud/fins") {
       const limits = await finLimits?.()
       return send(limits ? 200 : 404, limits ? JSON.stringify(limits) : undefined)
+    }
+    if (variableReply && url.pathname.startsWith(`/v1/accounts/${account.id}/variables`)) {
+      const status = await variableReply(caller.id)
+      if (status !== 200) return send(status, "{}")
+      if (url.pathname.endsWith("/local")) return send(status, JSON.stringify({ devices: [caller.id] }))
+      if (url.pathname.endsWith("/take")) return send(status, JSON.stringify({ variables: {}, versions: {} }))
+      if (request.method === "DELETE") return send(status, JSON.stringify({ removed: true }))
+      if (request.method === "GET") return send(status, JSON.stringify({ variables: [] }))
+      return send(status, JSON.stringify({ variable: { name: "FIELD", scope: "project", updatedAt: 1, updatedBy: { kind: "web" } } }))
     }
     if (request.method === "GET" && url.pathname === "/v1/devices")
       return send(200, JSON.stringify({ devices: [...devices.values()].filter((device) => !device.removed).map(publicDevice), current: caller.id }))
@@ -952,6 +968,59 @@ test("this Mac's reads of the broker say it reads a borrower in no project, so t
   assert.equal(cloud.borrowReaders.length, 5)
   assert.ok(cloud.borrowReaders.every((said) => said === PROJECTLESS_READER.value), JSON.stringify(cloud.borrowReaders))
   assert.equal(PROJECTLESS_READER.header, "x-mako-borrowers")
+})
+
+for (const status of [401, 200]) test(`variable calls cannot follow a late ${status} onto a replacement device`, async () => {
+  const repository = "https://github.com/acme/shop"
+  const received: string[] = []
+  const release = Promise.withResolvers<void>()
+  const dispatched = Promise.withResolvers<void>()
+  const cloud = await fakeCloud({ variableReply: async (device) => {
+    received.push(device)
+    if (received.length === 6) dispatched.resolve()
+    await release.promise
+    return status
+  } })
+  cloud.account.entitlements = []
+  const { accounts, opened, until } = await signedIn(cloud)
+  const device = await accounts.deviceId()
+  assert.ok(device)
+  const answers = Promise.allSettled([
+    accounts.variablesHere(repository, true),
+    accounts.variablesHere(repository, false),
+    accounts.removeVariable("FIELD", "project", { repository }),
+    accounts.takeVariables(repository),
+    accounts.variables(repository),
+    accounts.putVariable({ name: "FIELD", scope: "project", repository, value: "fixture" }, { account: "u1", device }),
+  ])
+  await dispatched.promise
+  await accounts.signOut()
+  await accounts.signIn()
+  await cloud.approve(opened.at(-1) ?? "")
+  await until(connected, "a second enrollment on the same account")
+  assert.notEqual(await accounts.deviceId(), device)
+  release.resolve()
+  const replies = await answers
+  assert.equal(received.length, 6, "no old operation is sent a second time")
+  assert.ok(received.every((id) => id === device))
+  assert.equal(replies.filter((reply) => reply.status === "fulfilled").length, 0, "late successes cannot supply state either")
+})
+
+test("only an explicit 401 renews a variable request on the same device", async () => {
+  const received: string[] = []
+  const statuses = [401, 200, 503]
+  const cloud = await fakeCloud({ variableReply: async (id) => {
+    received.push(id)
+    return statuses.shift() ?? 200
+  } })
+  cloud.account.entitlements = []
+  cloud.options.rotate = true
+  const { accounts } = await signedIn(cloud)
+  const device = await accounts.deviceId()
+  const repository = "https://github.com/acme/shop"
+  assert.deepEqual(await accounts.variablesHere(repository, true), [device])
+  await assert.rejects(accounts.variablesHere(repository, false))
+  assert.deepEqual(received, [device, device, device])
 })
 
 test("the sign-in survives a restart and reconnects from the sealed credential", async () => {

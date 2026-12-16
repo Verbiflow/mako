@@ -2,8 +2,9 @@ import { pathInside } from "@mako/host/contracts/worktree-paths"
 import { worktreesStore } from "@/state/worktrees"
 import { toast } from "sonner"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
-import { variableValueProblem, type ProjectVariableRemove, type ProjectVariablesView, type ProjectVariableWrite, type VariablePut, type VariableScope } from "@mako/host/contracts/project-variables"
+import { variableValueProblem, type ProjectVariableRemove, type ProjectVariableTarget, type ProjectVariablesView, type ProjectVariableWrite, type VariablePut, type VariableScope } from "@mako/host/contracts/project-variables"
 import { getMako, hasBridge } from "@/lib/bridge"
+import { cloudAccountStore } from "@/state/cloud-account"
 import { acpStore } from "@/state/acp-state"
 import { createHook, createStore } from "@/state/store"
 import { threadTitle } from "@/state/thread-titles"
@@ -14,6 +15,7 @@ import { threadTitle } from "@/state/thread-titles"
  * nothing keeps it after: the field clears, and no answer brings it back.
  */
 interface ProjectVariablesState {
+  session: number
   byFolder: Record<string, ProjectVariablesView>
   /** A change asked and not answered yet, by folder: what it is, so its control says so. */
   busy: Record<string, string>
@@ -22,18 +24,27 @@ interface ProjectVariablesState {
   said: Record<string, { name: string; words: string; at: number }>
 }
 
-export const projectVariablesStore = createStore<ProjectVariablesState>({ byFolder: {}, busy: {}, failed: {}, said: {} })
+export const projectVariablesStore = createStore<ProjectVariablesState>({ session: 0, byFolder: {}, busy: {}, failed: {}, said: {} })
 export const useProjectVariables = createHook(projectVariablesStore)
 
 /** Writes one variable to the account: the desk's host (`mako:variables-put`), or a browser's own sign-in. */
-export type VariablesWriter = (put: VariablePut) => Promise<void>
+export type VariablesWriter = (put: VariablePut, current: () => boolean) => Promise<void>
 
-/** A browser's and the phone's writer (`setVariablesWriter`): the gateway, under their own sign-in. None on the desk. */
-let browserWriter: VariablesWriter | undefined
+/** Undefined on the desk. A signed-out browser (null) must never fall back to its remote bridge. */
+let browserWriter: VariablesWriter | null | undefined
 
 /** The web app writes a card's values through the gateway itself, sealed in the account as a Mac's are. */
-export function setVariablesWriter(writer: VariablesWriter | undefined): void {
-  browserWriter = writer
+export function setVariablesWriter(writer: VariablesWriter | undefined) {
+  if (browserWriter !== writer) {
+    browserWriter = writer
+    newSession()
+  }
+  return () => {
+    if (writer && browserWriter === writer) {
+      browserWriter = null
+      newSession()
+    }
+  }
 }
 
 function settled(folder: string, view: ProjectVariablesView | undefined, failure?: string) {
@@ -45,7 +56,7 @@ function settled(folder: string, view: ProjectVariablesView | undefined, failure
     else delete failed[folder]
     const byFolder = { ...state.byFolder }
     if (view) byFolder[folder] = view
-    else if (!state.busy[folder]) delete byFolder[folder]
+    else delete byFolder[folder]
     return { byFolder, busy, failed }
   })
 }
@@ -55,38 +66,64 @@ function said(text: string): string {
   return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, "")
 }
 
-// A newer read or a change supersedes any response still on its way.
-const reading = new Map<string, symbol>()
+const pending = new Map<string, symbol>()
 
-/** Reads the project's variables again; undefined where the host can't keep them. */
-export async function readProjectVariables(folder: string): Promise<ProjectVariablesView | undefined> {
-  // A browser has no Mac's folders to read; it writes a card's values through the gateway alone.
-  if (!hasBridge() || browserWriter || projectVariablesStore.get().busy[folder]) return undefined
-  const request = Symbol()
-  reading.set(folder, request)
-  try {
-    const view = await getMako().projectVariables(folder)
-    if (reading.get(folder) !== request) return undefined
-    settled(folder, view)
-    return view
-  } catch (error) {
-    if (reading.get(folder) === request) settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
-    return undefined
-  } finally {
-    if (reading.get(folder) === request) reading.delete(folder)
-  }
+function deskSignIn() {
+  const { account, busy } = cloudAccountStore.get()
+  return busy === "sign-out" ? undefined : account?.state
 }
 
-async function change(folder: string, what: string, work: () => Promise<ProjectVariablesView>): Promise<ProjectVariablesView | undefined> {
-  reading.delete(folder)
-  projectVariablesStore.set((state) => ({ busy: { ...state.busy, [folder]: what } }))
+function owner() {
+  const state = deskSignIn()
+  return state?.status === "signed-in" ? JSON.stringify([state.account.id, state.device.id]) : state?.status
+}
+
+function belongsHere(target?: ProjectVariableTarget) {
+  return !target || currentOwner === JSON.stringify([target.account, target.device])
+}
+
+let currentOwner = owner()
+cloudAccountStore.subscribe(() => {
+  const next = owner()
+  if (next === currentOwner) return
+  currentOwner = next
+  newSession()
+})
+
+function newSession() {
+  pending.clear()
+  projectVariablesStore.set(({ session }) => ({ session: session + 1, byFolder: {}, busy: {}, failed: {}, said: {} }))
+}
+
+/** Reads the project's variables again. Browsers only write cards through their own sign-in. */
+export async function readProjectVariables(folder: string): Promise<ProjectVariablesView | undefined> {
+  if (!hasBridge() || browserWriter !== undefined) return undefined
+  return request(folder, () => getMako().projectVariables(folder))
+}
+
+/** A newer read, mutation or account change supersedes any response still on its way. */
+async function request(folder: string, work: () => Promise<ProjectVariablesView>, what?: string, target?: ProjectVariableTarget) {
+  if (projectVariablesStore.get().busy[folder] || !belongsHere(target)) return
+  const token = Symbol()
+  pending.set(folder, token)
+  if (what) projectVariablesStore.set((state) => ({ busy: { ...state.busy, [folder]: what } }))
   try {
-    const view = await work()
+    const answer = await work()
+    if (pending.get(folder) !== token) return
+    if (!belongsHere(answer.target)) {
+      settled(folder, undefined, "The account changed. Check the project again.")
+      return
+    }
+    // A wildcard listing includes every Thread on the account. Keep only the Threads of this checkout.
+    const threads = answer.variables.some((row) => row.scope === "thread") ? new Set(projectThreads(folder).map(({ id }) => id)) : undefined
+    const view = threads ? { ...answer, variables: answer.variables.filter((row) => row.scope !== "thread" || (row.thread && threads.has(row.thread))) } : answer
     settled(folder, view)
     return view
   } catch (error) {
-    settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
+    if (pending.get(folder) === token) settled(folder, undefined, said(error instanceof Error ? error.message : String(error)))
     return undefined
+  } finally {
+    if (pending.get(folder) === token) pending.delete(folder)
   }
 }
 
@@ -102,12 +139,14 @@ function say(folder: string, name: string, words: string) {
  * After a write, the quiet word for it: the running Threads the new value reached, read again each second until every
  * one that holds the variable holds the new value, or there are none to wait for.
  */
-async function follow(folder: string, write: ProjectVariableWrite, began: number) {
+async function follow(folder: string, write: ProjectVariableWrite, began: number, session: number) {
   const reached = (view: ProjectVariablesView | undefined) => view?.variables.find((row) => row.name === write.name && row.scope === write.scope && (write.scope !== "thread" || row.thread === write.thread))?.reach
   let reach = reached(projectVariablesStore.get().byFolder[folder])
   while (reach && reach.current < reach.threads && Date.now() - began < FOLLOW_MS) {
     await new Promise((done) => setTimeout(done, FOLLOW_EVERY_MS))
+    if (session !== projectVariablesStore.get().session) return
     reach = reached(await readProjectVariables(folder))
+    if (session !== projectVariablesStore.get().session) return
   }
   const seconds = Math.max(1, Math.round((Date.now() - began) / 1000))
   if (!reach?.threads) say(folder, write.name, "Saved. Each Thread gets it as it starts.")
@@ -126,24 +165,33 @@ export function deleteQuestion(row: { name: string; scope: VariableScope }): str
   return `Delete ${row.name}? ${who} lose${row.scope === "thread" ? "s" : ""} it from the next command.`
 }
 
+function inProject(folder: string, change: ProjectVariableRemove): boolean {
+  return change.scope !== "thread" || projectThreads(folder).some(({ id }) => id === change.thread)
+}
+
 /** Writes a variable, new or replacing; its value isn't kept here past this call. */
-export async function writeProjectVariable(folder: string, write: ProjectVariableWrite): Promise<boolean> {
+export async function writeProjectVariable(folder: string, write: ProjectVariableWrite, target?: ProjectVariableTarget): Promise<boolean> {
+  if (!inProject(folder, write)) return false
   const began = Date.now()
-  const view = await change(folder, `write:${write.scope}:${write.name}`, () => getMako().projectVariablesWrite(folder, write))
-  if (!view) return false
-  void follow(folder, { ...write, value: "" }, began)
+  const { session } = projectVariablesStore.get()
+  const view = await request(folder, () => getMako().projectVariablesWrite(folder, write, target), `write:${write.scope}:${write.name}`, target)
+  if (!view || session !== projectVariablesStore.get().session) return false
+  void follow(folder, { ...write, value: "" }, began, session)
   return true
 }
 
-export async function removeProjectVariable(folder: string, remove: ProjectVariableRemove): Promise<boolean> {
-  const view = await change(folder, `remove:${remove.scope}:${remove.name}`, () => getMako().projectVariablesRemove(folder, remove))
+export async function removeProjectVariable(folder: string, remove: ProjectVariableRemove, target?: ProjectVariableTarget): Promise<boolean> {
+  if (!inProject(folder, remove)) return false
+  const { session } = projectVariablesStore.get()
+  const view = await request(folder, () => getMako().projectVariablesRemove(folder, remove, target), `remove:${remove.scope}:${remove.name}`, target)
+  if (session !== projectVariablesStore.get().session) return false
   if (view) say(folder, remove.name, `${remove.name} deleted. Threads lose it from their next command.`)
   return view !== undefined
 }
 
 /** Turns the project on (or off) for this Mac's own Threads of it. */
-export function setProjectVariablesHere(folder: string, on: boolean) {
-  return change(folder, on ? "here-on" : "here-off", () => getMako().projectVariablesHere(folder, on))
+export function setProjectVariablesHere(folder: string, on: boolean, target?: ProjectVariableTarget) {
+  return request(folder, () => getMako().projectVariablesHere(folder, on, target), on ? "here-on" : "here-off", target)
 }
 
 /** The project's Threads this window knows, for a Thread's own variable: by ID, with the name the person sees. */
@@ -167,36 +215,25 @@ function putTarget(provide: VariablesProvide): Pick<VariablePut, "repository" | 
 
 /** Whether a card here can take the ask's values: an MCP server's stay on the Mac that runs it, and a browser needs the ask's repository. */
 export function canProvideHere(provide: VariablesProvide): boolean {
-  if (provide.server) return hasBridge() && !browserWriter
-  return Boolean(browserWriter ? putTarget(provide) : hasBridge())
+  if (browserWriter === undefined) return hasBridge()
+  return Boolean(browserWriter && !provide.server && putTarget(provide))
 }
 
-/** Providing values never enables a project on the answering device or the one running the Thread. */
-export async function provideVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>): Promise<boolean> {
-  if (!variablesReady(provide.names, values) && !provide.server) return false
-  if (provide.server) return provideServerValues(provide.server, provide, values)
-  const target = putTarget(provide)
-  const writer = browserWriter ?? (target && hasBridge() ? (put: VariablePut) => getMako().variablesPut(put) : undefined)
-  if (target && writer) {
-    try {
-      for (const name of provide.names) {
-        const value = values[name]
-        if (!value) return false
-        await writer({ name, scope: provide.scope, value, ...target })
-      }
-    } catch (error) {
-      toast.error("Mako couldn't save that", { description: said(error instanceof Error ? error.message : "The account didn't take it. Try again.") })
-      return false
-    }
-    return true
+/** The browser owns its sign-in. On the desk the host checks the identity shown when the person answered. */
+async function cardWriter(provide: VariablesProvide, target: ReturnType<typeof putTarget>): Promise<VariablesWriter | undefined> {
+  if (browserWriter !== undefined) return target && browserWriter ? browserWriter : undefined
+  const state = deskSignIn()
+  if (!hasBridge() || state?.status !== "signed-in") return
+  const owner = { account: state.account.id, device: state.device.id }
+  if (target) return (put) => getMako().variablesPut(put, owner)
+  // Older project requests gave only a folder. Pin the same checkout for every field.
+  if (provide.scope !== "project" || provide.machine) return
+  const view = await readProjectVariables(provide.cwd)
+  if (!view?.repository || view.problem || view.state !== "ready") return
+  const expected = { ...owner, repository: view.repository }
+  return async (put) => {
+    if (!await writeProjectVariable(provide.cwd, put, expected)) throw new Error("Check Environment before saving again.")
   }
-  const folder = provide.cwd
-  for (const name of provide.names) {
-    const value = values[name]
-    if (!value) return false
-    if (!(await writeProjectVariable(folder, { name, scope: provide.scope, value, ...(provide.thread && { thread: provide.thread }) }))) return failedToast(folder)
-  }
-  return true
 }
 
 /** Provide is ready once every name has a value Settings would take. */
@@ -208,8 +245,29 @@ export function variablesReady(names: readonly string[], values: Readonly<Record
  * A `variables` card's answer, wherever it's drawn: Provide writes every value first and allows only once they all
  * landed; Not now declines and writes nothing. True once the answer landed; the card is answerable again otherwise.
  */
-export async function answerVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>, allow: boolean, onAnswer: (allow: boolean) => Promise<boolean>): Promise<boolean> {
-  return allow ? (await provideVariables(provide, values)) && (await onAnswer(true)) : await onAnswer(false)
+export async function answerVariables(provide: VariablesProvide, values: Readonly<Record<string, string>>, allow: boolean, onAnswer: (allow: boolean) => Promise<boolean>, active = () => true): Promise<boolean> {
+  if (!active()) return false
+  if (!allow) return onAnswer(false)
+  if (provide.server) return await provideServerValues(provide.server, provide, values) && active() && onAnswer(true)
+  if (!variablesReady(provide.names, values)) return false
+  const { session } = projectVariablesStore.get()
+  const current = () => session === projectVariablesStore.get().session && active()
+  const target = putTarget(provide)
+  const writer = await cardWriter(provide, target)
+  if (!writer) {
+    if (current()) toast.error("Check your sign-in and project in Environment before saving.")
+    return false
+  }
+  try {
+    for (const name of provide.names) {
+      if (!current()) return false
+      await writer({ name, scope: provide.scope, value: values[name]!, ...target }, current)
+    }
+  } catch {
+    if (current()) toast.error("Check which values were saved in Environment before trying again.")
+    return false
+  }
+  return current() && onAnswer(true)
 }
 
 /** A server's Sign in card's answer: the person's sign-in first, then the allow; Not now declines. */
@@ -246,9 +304,4 @@ async function provideServerValues(server: string, provide: VariablesProvide, va
     toast.error("Mako couldn't save that", { description: error instanceof Error ? error.message : "Try again." })
     return false
   }
-}
-
-function failedToast(folder: string): false {
-  toast.error("Mako couldn't save that", { description: projectVariablesStore.get().failed[folder] ?? "The account didn't take it. Try again." })
-  return false
 }

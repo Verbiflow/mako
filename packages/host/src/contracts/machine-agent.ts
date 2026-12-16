@@ -1,6 +1,7 @@
 import { RuntimeIdSchema, type ThreadOutboxStats } from "@mako/protocol"
 import type { BorrowPush } from "@mako/protocol/borrow"
 import { z } from "zod"
+import { AWS_ROLE_ARN, CLOUD_KINDS } from "./cloud-access.js"
 import { CLOUD_SIGN_IN_MAX_HARNESSES, CloudAccountSignInSchema, CloudSignInSchema, type CloudSignInInstall, type CloudWantedAccount } from "./cloud-sign-ins.js"
 import { GitHubPersonSchema } from "./github-person.js"
 
@@ -41,22 +42,21 @@ export const MACHINE_GITHUB_ENV = "MAKO_GITHUB_ACCESS"
 /**
  * Set by the agent as it starts the host: the folder in memory where it keeps its Thread's cloud logins
  * (`cloud-access.ts`): 15-minute tokens it renews, and what every shell exports for each cloud's own SDKs and CLIs.
- * Beside them `access.json` (`MachineCloudAccessSchema`) says which targets the Thread has, never a token; an absent
- * file, or one with no `aws` entry, is a Thread with no AWS role. The host reads only that, so a copy of a device's
- * AWS profile isn't made where the project's role already reaches AWS.
+ * Beside them `access.json` lists the Thread's targets without tokens. When this folder is configured, only a
+ * valid list without an AWS target permits copying a device's AWS profile.
  */
 export const MACHINE_CLOUD_ACCESS_ENV = "MAKO_CLOUD_ACCESS"
 
 /** One target as `access.json` lists it: AWS's with its role, any other cloud by its kind alone. */
 export const MachineAwsAccessSchema = z.lazy(() => z.object({
   kind: z.literal("aws"),
-  roleArn: z.string().min(1).max(2048),
+  roleArn: z.string().regex(AWS_ROLE_ARN),
   region: z.string().min(1).max(64).optional(),
-  expiresAt: z.string().optional(),
+  expiresAt: z.iso.datetime({ offset: true }).optional(),
 }).loose())
 export const MachineCloudAccessSchema = z.lazy(() => z.object({
-  checkedAt: z.string(),
-  targets: z.array(z.object({ kind: z.string().min(1).max(32) }).loose()).max(20),
+  checkedAt: z.iso.datetime({ offset: true }),
+  targets: z.array(z.object({ kind: z.enum(CLOUD_KINDS) }).loose()).max(20),
 }).loose())
 export type MachineCloudAccess = z.infer<typeof MachineCloudAccessSchema>
 

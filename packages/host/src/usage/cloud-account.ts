@@ -15,6 +15,7 @@ import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako
 import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
 import { heavy } from "../base/heavy-packages.js"
+import type { ProjectVariableOwner } from "../contracts/project-variables.js"
 import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from "../contracts/host-connection.js"
 import { isRecoveryProblem } from "../contracts/host-operations.js"
 import { stoppingSignal } from "../base/host-stopping.js"
@@ -1571,6 +1572,16 @@ export class CloudAccounts {
     return z.object({ removed: z.array(z.string()) }).parse(await response.json()).removed
   }
 
+  /** Even a successful reply belongs to the original enrollment, including while reading its body. */
+  async #variableRequest(route: Extract<CloudRoute, `variables.${string}`>, method: CloudRequest["method"], path: string, body?: JsonValue) {
+    const scope = this.#enrollment
+    if (!scope) throw new CloudAccountError("Check your sign-in first.")
+    const response = await this.#call(route, method, path, body, false, route === "variables.list" ? [404] : [])
+    const answer = response.status === 404 ? undefined : await response.json()
+    this.#checkEnrollment(scope)
+    return answer
+  }
+
   /**
    * The environment variables a project's Threads get (`@mako/protocol/variables`): the person's own, the project's
    * (`repository`) and a Thread's (`thread`), each by name, scope, writer and time, never a value. Undefined from a
@@ -1580,15 +1591,15 @@ export class CloudAccounts {
     const query = new URLSearchParams()
     if (repository) query.set("repository", repository)
     if (thread) query.set("thread", thread)
-    const response = await this.#call("variables.list", "GET", `${VARIABLES_PATHS.list(this.#accountId())}${query.size ? `?${query}` : ""}`, undefined, false, [404])
-    if (response.status === 404) return undefined
-    return VariablesAnswerSchema.parse(await response.json())
+    const answer = await this.#variableRequest("variables.list", "GET", `${VARIABLES_PATHS.list(this.#accountId())}${query.size ? `?${query}` : ""}`)
+    return answer === undefined ? undefined : VariablesAnswerSchema.parse(answer)
   }
 
   /** Writes one variable, new or replacing; answered with its listing. The value goes up once and never comes back. */
-  async putVariable(put: VariablePut): Promise<VariableListing> {
-    const response = await this.#call("variables.put", "PUT", VARIABLES_PATHS.list(this.#accountId()), put)
-    return VariablePutAnswerSchema.parse(await response.json()).variable
+  async putVariable(put: VariablePut, owner: ProjectVariableOwner | undefined): Promise<VariableListing> {
+    if (!owner || owner.account !== this.#stored?.account.id || owner.device !== this.#stored.device.id)
+      throw new CloudAccountError("Check your sign-in before saving.")
+    return VariablePutAnswerSchema.parse(await this.#variableRequest("variables.put", "PUT", VARIABLES_PATHS.list(owner.account), put)).variable
   }
 
   /** Deletes one variable at its scope; whether there was one. */
@@ -1596,14 +1607,14 @@ export class CloudAccounts {
     const query = new URLSearchParams({ name, scope })
     if (where.repository) query.set("repository", where.repository)
     if (where.thread) query.set("thread", where.thread)
-    const response = await this.#call("variables.remove", "DELETE", `${VARIABLES_PATHS.list(this.#accountId())}?${query}`)
-    return VariableRemoveAnswerSchema.parse(await response.json()).removed
+    const answer = await this.#variableRequest("variables.remove", "DELETE", `${VARIABLES_PATHS.list(this.#accountId())}?${query}`)
+    return VariableRemoveAnswerSchema.parse(answer).removed
   }
 
   /** This Mac takes (or stops taking) a project's variables for its own Threads; the devices that do now. */
   async variablesHere(repository: string, on: boolean): Promise<string[]> {
-    const response = await this.#call("variables.local", "PUT", VARIABLES_PATHS.local(this.#accountId()), { repository, on })
-    return VariablesLocalAnswerSchema.parse(await response.json()).devices
+    const answer = await this.#variableRequest("variables.local", "PUT", VARIABLES_PATHS.local(this.#accountId()), { repository, on })
+    return VariablesLocalAnswerSchema.parse(answer).devices
   }
 
   /**
@@ -1611,8 +1622,8 @@ export class CloudAccounts {
    * project gets: kept in the host's memory and given to the processes it starts, never shown, logged or answered.
    */
   async takeVariables(repository: string, thread?: string): Promise<VariablesTaken> {
-    const response = await this.#call("variables.take", "POST", VARIABLES_PATHS.take(this.#accountId()), thread ? { repository, thread } : { repository })
-    return VariablesTakenSchema.parse(await response.json())
+    const answer = await this.#variableRequest("variables.take", "POST", VARIABLES_PATHS.take(this.#accountId()), thread ? { repository, thread } : { repository })
+    return VariablesTakenSchema.parse(answer)
   }
 
   /**
@@ -2749,7 +2760,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
+    const checkReply = route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
     const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()
