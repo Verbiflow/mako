@@ -31,6 +31,7 @@ import { ReaderHistory } from "./reader-history.js"
 import type { SessionReaderHistory } from "../contracts/session-reader.js"
 import { syncdLogPath } from "@mako/sessions/process-log"
 import {
+  savedNativeRows,
   connectDaemon,
   connectDaemonPort,
   daemonMemoryUnsafe,
@@ -633,6 +634,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   let stopNudges: (() => void) | undefined
   const providerActivity = new Map<string, ProviderActivitySession[]>()
   let emittedActivity = new Map<string, ExternalThreadActivity>()
+  // Only the rail sees this preview. Lookups, launches and sync wait for the serving reader's rows.
+  let preview: ThreadRef[] = []
   /** Daemon mode's synchronous view: filled once, patched by events. */
   const mirror = new Map<string, ThreadRef>()
   let activityIndex: ActivityIndex | null = null
@@ -1058,6 +1061,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       if (signal.aborted || daemon !== client || hydrated || mirror.size) return
       activityIndex = null
       nativeFolders = null
+      preview = []
       for (const ref of refs) mirror.set(ref.path, ref)
       placeCatalog(refs)
       hostLog("threads", "catalog drawn from the last run's list", { sessions: mirror.size, ms: Math.round(performance.now() - started), kind })
@@ -1066,6 +1070,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       await client.list({}, (refs) => {
         signal.throwIfAborted()
         if (daemon !== client) return
+        preview = []
         mirror.clear()
         activityIndex = null
         nativeFolders = null
@@ -1278,6 +1283,25 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return true
   }
 
+  async function previewRail(identity: string, signal: AbortSignal): Promise<void> {
+    const started = performance.now()
+    const rows = await savedNativeRows(identity)
+    if (signal.aborted || daemon || catalog || mirror.size || !rows.length) return
+    const edges = threadEdges()
+    const recent = threadList(rows.filter((ref) => !edges?.childNative(ref.harness, ref.nativeId) && !internalReviewSession(withParent(ref, edges))))
+    const placed = threadStore?.savedPlacements(recent)
+    preview = recent.flatMap((ref) => {
+      const found = placed?.get(ref.path)
+      if (placed && !found) return []
+      const row = annotated(ref)
+      return [withParent(found ? { ...row, threadId: found.thread, sessionId: found.session } : row, edges)]
+    }).filter(listedAsThread)
+    if (preview.length) {
+      push()
+      hostLog("threads", "showing recent Threads while the reader starts", { rows: preview.length, ms: Math.round(performance.now() - started) })
+    }
+  }
+
   /**
    * Watch from this host: on a worker thread, or in-process when the worker
    * cannot start. Either way the renderer sees one catalog.
@@ -1293,6 +1317,9 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
         script: daemonScript(app),
         identity,
         start: !catalogReadOnly,
+        onStart: () => {
+          if (!mirror.size && !preview.length) void previewRail(identity, signal).catch(() => undefined)
+        },
         writer: deps.writer,
         onExit: (exit) => readers.note("exited", "shared", { pid: exit.pid, reason: exit.signal ? `signal ${exit.signal}` : `code ${exit.code}` }),
       })
@@ -1334,6 +1361,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     try {
       await source.prepare()
       signal.throwIfAborted()
+      preview = []
       catalog = source
       refreshFollowForReader(source)
       if (recordsLink) source.syncRecords(recordsLink)
@@ -1424,6 +1452,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     daemon = null
     daemonKind = null
     void stopCatalogWorker()
+    preview = []
     mirror.clear()
     activityIndex = null
     nativeFolders = null
@@ -1451,6 +1480,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   function railThreads(
     filter: { cwd?: string; harness?: string } = {}
   ): ThreadRef[] {
+    if (preview.length) return preview.filter((ref) =>
+      (!filter.cwd || ref.cwd === filter.cwd) && (!filter.harness || ref.harness === filter.harness))
     const edges = threadEdges()
     const refs = catalogRefs(filter).filter((ref) => !edges?.childNative(ref.harness, ref.nativeId) && !internalReviewSession(withParent(ref, edges)))
     const listed = annotateAll(threadList(refs)).filter(listedAsThread)

@@ -122,11 +122,20 @@ state.Worker = class extends EventEmitter {
   }
 }
 const mocks = {
-  "./catalog-connection.js": `export const connectOnDemandCatalog = async () => globalThis.__catalogReadinessTest.sharedEnabled ? globalThis.__catalogReadinessTest.connect() : null;`,
+  "./catalog-connection.js": `export const connectOnDemandCatalog = async (_signal, options) => {
+    const s = globalThis.__catalogReadinessTest
+    if (!s.sharedEnabled) return null
+    if (s.connecting) {
+      options.onStart()
+      await s.connecting.promise
+    }
+    return s.connect()
+  };`,
   "node:worker_threads": `export class MessagePort {}
     export class MessageChannel { port2 = new MessagePort(); port1 = { close() {}, postMessage: () => this.port2.exit?.() } }
     export const workerData = undefined; export const Worker = globalThis.__catalogReadinessTest.Worker;`,
   "@mako/sessions": `const s = globalThis.__catalogReadinessTest;
+    export const savedNativeRows = async identity => s.preview(identity);
     export const connectDaemonPort = () => s.connect();
     export const defaultCatalog = () => s.catalog();
     export const PROTOCOL_VERSION = 31; export const threadIdentity = ref => ref.path;
@@ -587,6 +596,43 @@ try {
     workerCount,
     "stop does not start another reader"
   )
+
+  // The on-demand reader is still starting. Only the display may use its cache, and only in this lifetime.
+  {
+    const store = new ThreadStore(join(root, "preview.sqlite"))
+    const service = threadCatalog({ ...deps, threadStore: store })
+    const recent = { harness: "codex", path: "/fixture/recent", nativeId: "recent" }
+    const unknown = { ...recent, path: "/fixture/unknown", nativeId: "unknown" }
+    const placed = store.place(recent, { kind: "service", name: "catalog" })
+    const identities = []
+    state.preview = (identity) => { identities.push(identity); return [recent, unknown] }
+    state.connecting = deferred()
+    state.list = deferred()
+    try {
+      service.start()
+      await tick()
+      assert.deepEqual(identities, ["catalog-readiness"])
+      assert.equal(service.ready(), false)
+      assert.deepEqual(service.list(), [], "sync and lookups cannot see preview rows")
+      assert.deepEqual(service.rail().map(row => row.threadId), [placed.thread])
+      assert.deepEqual(service.rail({ harness: "claude" }), [])
+      assert.equal(store.placedThread(unknown), undefined, "a stale row cannot create a Thread")
+      state.saved = [{ ...recent, path: "/fixture/new", nativeId: "new" }]
+      state.connecting.resolve()
+      await tick()
+      assert.deepEqual(service.rail().map(row => row.nativeId), ["new"])
+      assert.equal(service.ready(), false)
+      state.list.resolve([])
+      await tick()
+      assert.equal(service.ready(), true)
+      assert.deepEqual(service.rail(), [], "an empty discovery removes every preview row")
+    } finally {
+      service.stop()
+      store.close()
+      state.connecting.resolve()
+      state.connecting = state.saved = state.list = state.preview = undefined
+    }
+  }
 
   // A journal can become recent without writing its older native siblings or Fin.
   {
