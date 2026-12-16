@@ -429,12 +429,13 @@ test("another device's conversation keeps where it runs through its live batches
   assert.deepEqual(placed(onBox), { where: "build-box", kind: "runtime", revision: 2 }, "a machine's conversation stays the machine's after its batch")
   assert.deepEqual(placed(onStudio), { where: "Studio", kind: "desktop", revision: 2 }, "and a Mac's the Mac's")
   const listed = (host: CloudConversations) => host.summaries().find((each) => each.session.id === onStudio)
-  assert.deepEqual([listed(router)?.session.cwd, listed(router)?.rail], [folder, rail], "another window still sees both the checkout and its project")
+  const expected = { ...rail, source: { account: "account", device: studio, generation: mac.generation, thread: mac.thread, session: mac.session, conversation: onStudio } }
+  assert.deepEqual([listed(router)?.session.cwd, listed(router)?.rail], [folder, expected], "another window still sees both the checkout and its project")
   await router.dispose()
   const restarted = conversations(machine.account, file).router
   await restarted.start()
   await until("the single Session listed again", () => listed(restarted) !== undefined)
-  assert.deepEqual([listed(restarted)?.session.cwd, listed(restarted)?.rail], [folder, rail], "a fresh host reads the same project from the account")
+  assert.deepEqual([listed(restarted)?.session.cwd, listed(restarted)?.rail], [folder, expected], "a fresh host reads the same project from the account")
 })
 
 /** A device's host reading a start, and what a start on it answers and was sent, as `#startOn`'s test reads them. */

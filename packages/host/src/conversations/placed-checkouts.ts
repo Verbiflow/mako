@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path"
 import type { CloudAccount } from "../usage/index.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import type { Git } from "@mako/git"
+import type { ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { checkName, nameKey } from "../base/portable-names.js"
 import { absolutePath, insideOf, kept, separatorOf, within } from "../base/path-style.js"
@@ -16,6 +17,7 @@ const REACH_MS = 20_000
 
 type DesktopRead = Omit<Parameters<NonNullable<CloudAccount["desktopGitRead"]>>[0], "account" | "device">
 export interface DesktopGitAccess {
+  current?(): Promise<boolean>
   read(input: DesktopRead): Promise<boolean>
 }
 
@@ -111,21 +113,44 @@ export class PlacedCheckouts {
     this.deps = deps
   }
 
+  canRead(account: string): boolean {
+    const cloud = this.deps.desktop?.()
+    return !!cloud?.desktopGitRead && cloud.accountId?.() === account
+  }
+
+  /** Duplicate approvals can share one clone only for the same published Session, placement and reviewed list.
+   * Keep that work separate from ordinary lookups and signed transfers, even for the same remote. */
+  openProject(request: ProjectRequest, preview: ProjectPreview, name: string, allowed: () => Promise<boolean>) {
+    return this.once(JSON.stringify(["open", request, preview]), undefined, async () => {
+      const { repositories, github } = preview
+      const current = async () => await allowed() && this.canRead(request.source.account) === github
+      if (!await current()) return { refused: "The project changed. Reopen it and check its repositories." }
+      const grant = github ? this.explicit(repositories.map(row => row.remote), async id => id === preview.device && await current()) : undefined
+      const access = grant ?? { current, read: async () => false }
+      const first = repositories[0]!
+      return first.path ? this.findProject(name, repositories, access) : this.find(first.remote, access)
+    })
+  }
+
   /** Called only after local human admission, or with the live grant of a signed explicit move.
    * The account and device are captured now. No credential leaves the account implementation. */
-  explicit(remotes: readonly string[], allowed?: () => Promise<boolean>): DesktopGitAccess | undefined {
+  explicit(remotes: readonly string[], allowed?: (device: string) => Promise<boolean>): DesktopGitAccess | undefined {
     const cloud = this.deps.desktop?.()
     const account = cloud?.accountId?.()
     if (!account || !cloud?.desktopGitRead) return
     const device = cloud.deviceId().catch(() => undefined)
     const approved = new Set(remotes.filter(remote => githubRepositoryUrl(remote)))
+    const current = async () => {
+      const id = await device
+      return !!id && await cloud.deviceId() === id && (!allowed || await allowed(id)) &&
+        this.deps.desktop?.() === cloud && cloud.accountId?.() === account
+    }
     return {
+      current,
       read: async input => {
         const id = await device
-        const current = async () => !!id && this.deps.desktop?.() === cloud && cloud.accountId?.() === account &&
-          await cloud.deviceId() === id && (!allowed || await allowed())
         if (!id || !approved.has(input.remote) || !await current()) return false
-        const read = await cloud.desktopGitRead?.({ ...input, account, device: id })
+        const read = await cloud.desktopGitRead?.({ ...input, account, device: id }, current)
         return !!read && await current()
       },
     }
@@ -179,7 +204,10 @@ export class PlacedCheckouts {
       const project = await realpath(folder).catch(() => undefined)
       if (!project) continue
       const holds = await mapLimit(members, 3, async member => {
-        const root = await this.mainCheckout(join(folder, member.path))
+        const path = join(folder, member.path)
+        // Most known folders have none of these members. Avoid starting Git in a missing or nested folder.
+        if (!await stat(join(path, ".git")).then(entry => entry.isDirectory(), () => false)) return false
+        const root = await this.mainCheckout(path)
         if (root !== join(project, member.path)) return false
         const origin = await this.deps.git.output(root, ["remote", "get-url", "origin"]).then((text) => text.trim(), () => "")
         return origin !== "" && remoteKey(origin) === remoteKey(member.remote)
@@ -201,7 +229,7 @@ export class PlacedCheckouts {
     const clones = await readdir(this.deps.projects, { withFileTypes: true }).then(
       (entries) => entries.filter((entry) => entry.isDirectory() && !entry.name.includes(".cloning-")).map((entry) => join(this.deps.projects, entry.name)),
       () => [])
-    return [...clones, ...this.deps.known()]
+    return [...new Set([...clones, ...this.deps.known()])]
   }
 
   /** A checkout of the remote this device has: its own clones first, then the folders its Threads work in. */
@@ -259,6 +287,7 @@ export class PlacedCheckouts {
         }
         let folder = join(this.deps.projects, base)
         for (let n = 2; await stat(folder).then(() => true, () => false); n += 1) folder = join(this.deps.projects, `${base}-${n}`)
+        if (access?.current && !await access.current()) return { refused: "The project changed. Reopen it and check its repositories." }
         await rename(making, folder)
         hostLog("agents", "cloned a project", { repositories: members.length, folder, ms: Math.round(performance.now() - began) })
         return { folder }

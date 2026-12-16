@@ -54,7 +54,7 @@ exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/s
     return new Response(null, { status: 204 })
   })
   const access = {
-    current: () => active,
+    current: async () => active,
     identity: async () => { asks++; return "1001" },
     sign: (scope: DesktopGitScope) => signDesktopGit(scope, "https://gateway.example", key, Date.now()),
     spend: async ({ account, device, repository, githubId, nonce }: DesktopGitGrant) => DesktopGitReadSchema.parse({
@@ -71,6 +71,18 @@ exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/s
   assert.equal(asks, 0)
   assert.equal(await desktopGitRead(input, { ...access, identity: async () => undefined }), false)
   assert.equal(await desktopGitRead(input, { ...access, sign: async () => undefined }), false)
+  let spent = false
+  assert.equal(await desktopGitRead(input, {
+    ...access,
+    sign: async scope => {
+      const signed = await access.sign(scope)
+      active = false
+      return signed
+    },
+    spend: async () => { spent = true; return undefined },
+  }), false)
+  assert.equal(spent, false, "a withdrawn project cannot spend an approval after signing")
+  active = true
   assert.equal(await desktopGitRead(input, { ...access, spend: async () => undefined }), false)
   assert.equal(existsSync(folder), false)
   assert.equal(await desktopGitRead(input, { ...access, spend: async (grant) => DesktopGitReadSchema.safeParse({ ...await access.spend(grant), permissions: { contents: "write" } }).data }), false)
