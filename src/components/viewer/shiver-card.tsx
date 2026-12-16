@@ -459,9 +459,10 @@ function ShiverCardBody({
   )
   const stoppable = conversation ? children.filter((agent) => agent.stoppable).length : 0
   // On the phone one tap stops every Fin; it asks first there, where a thumb brushes it easily.
-  const [confirmingStop, setConfirmingStop] = useState(false)
+  const [confirming, setConfirming] = useState<string>()
+  const confirmingStop = Boolean(conversation && confirming === conversation)
   const stopAll = useCallback(() => {
-    setConfirmingStop(false)
+    setConfirming(undefined)
     if (conversation) stopFins(conversation)
   }, [conversation])
   if (!children.length) return <>{fallback}</>
@@ -491,7 +492,7 @@ function ShiverCardBody({
         {stoppable ? (
           <button
             type="button"
-            onClick={compact ? () => setConfirmingStop((open) => !open) : stopAll}
+            onClick={compact ? () => setConfirming(confirmingStop ? undefined : conversation) : stopAll}
             title={`Stop ${finsWord(stoppable)} under ${apexTitle}; ${apexTitle} keeps running`}
             aria-expanded={compact ? confirmingStop : undefined}
             data-stop-all
@@ -507,7 +508,7 @@ function ShiverCardBody({
           <span className="min-w-0 flex-1 text-ui text-foreground">
             Stop {finsWord(stoppable)}? <span className="text-muted-foreground">This Thread keeps running.</span>
           </span>
-          <button type="button" onClick={() => setConfirmingStop(false)} className="pressable h-9 shrink-0 px-3 text-ui text-muted-foreground hover:bg-fill-hover">
+          <button type="button" onClick={() => setConfirming(undefined)} className="pressable h-9 shrink-0 px-3 text-ui text-muted-foreground hover:bg-fill-hover">
             Cancel
           </button>
           <button type="button" data-stop-all-yes onClick={stopAll} className="pressable h-9 shrink-0 bg-negative/15 px-3 text-ui font-medium text-negative hover:bg-negative/25">
