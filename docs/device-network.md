@@ -43,11 +43,13 @@ without reading either journal. The compact roster names only the Fin’s Thread
 owner for the current Session even when an older one is still on the desk. A Fin placed separately opens
 through its own account listing.
 
-The lookup is passive. Only an explicit open that finds the machine asleep can wake it. The first lookup
-needs the owner online. After that, an offline device’s reading copy can supply earlier pages until the
-device comes back. The desk uses the last owner answer only when the gateway confirms the device is off
-and the account still lists the Fin. A refusal or withdrawal clears that answer. The route lasts only in
-memory and goes away with the parent or account.
+The lookup is passive. Only an explicit open that finds a machine asleep can wake it.
+A signed-in personal desktop also keeps [recent reading pages](peer-reading.md) from other
+desktops on the same account, even without a compute plan. One full parent read can confirm the
+Sessions of its Fins without asking about each one. A Fin can therefore open for the first time
+while its owner is away, including after a restart. This needs a saved page and a verified route
+that still agrees with the account list. The compact list alone cannot choose a Session.
+A withdrawal, move or lost device grant ends access even for open readers.
 
 The desk’s local call (`mako:remote-fin`) uses a narrow owner read (`mako:live-fin`) over the existing host
 link. This is additive. Only an owner that explicitly reports the new call missing needs the compatibility

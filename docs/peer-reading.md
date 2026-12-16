@@ -57,3 +57,25 @@ routing proofs stay out of the file. Pruning reclaims at most one copy per event
 
 Run `npx tsx scripts/test-peer-reading-window.ts` for the synthetic history reader, scheduler,
 disk restart and offline paging checks.
+
+## Desktop integration
+
+Each personal desktop host opens one window under its profile. After a restart it waits for the
+account’s device list and current Session placements. A sleeping owner can stay offline. An unknown
+device, an unsigned profile or a compact Fin name on its own cannot authorize a page. A device
+removed from the account loses its copies, and changing compute entitlement leaves device access
+alone. A missing page from an older build leaves the conversation unavailable until the owner can
+answer. An offline copy keeps the parent, Session order and current compact Fin listing so Overview
+can show it without a project checkout. Only the live owner can supply actions.
+
+The account stream updates placements and the latest activity across sibling Sessions. A gap
+pauses access while a full read reconciles the list with newer changes. A new link resumes
+interrupted work. A foreground newest read goes directly to the owner even during backfill.
+Callers sharing that request and its parts share one issue number. A validated response can fill
+the local copy while the foreground reader continues. Closing the last reader releases its
+history handles. A returning device refreshes the selected conversation, including a Fin whose
+parent has never been opened.
+
+Run `npx tsx --tsconfig tsconfig.app.json scripts/test-desktop-peer-reading.ts` after building the
+workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
+calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.

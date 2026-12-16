@@ -25,6 +25,9 @@ import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
+import { acpStore } from "../src/state/acp-state"
+import { apexOnScreen, overviewSource } from "../src/state/agents-offered"
+import { applyLiveSnapshot, listLive, unlistLive } from "../src/state/live-recovery"
 
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
@@ -203,6 +206,13 @@ test("free desktop opens unread parent, second Session and overflow Fin offline 
   assert.equal(d.watched.size, 0)
   t.diagnostic(JSON.stringify({ elapsed: Date.now() - d.now, calls: d.calls.length, bytes: d.state.bytes, failures: d.state.failures }))
   await d.offline()
+  const id = d.row.conversation
+  const thread = d.row.thread
+  const source = () => overviewSource(acpStore.get(), thread, id)
+  listLive([d.row, d.sibling].map(row => listedSummary(row, "Studio", row.listedAt)))
+  t.after(() => unlistLive([id, d.sibling.conversation]))
+  assert.equal(apexOnScreen(acpStore.get(), id), thread)
+  assert.deepEqual(source(), { remote: true, rows: 100, action: undefined, capped: true })
   const opened = await d.bridge.remoteFin(d.row.conversation, end.thread)
   assert.equal(opened?.sessionId, end.session)
   for (const id of [d.row.conversation, d.sibling.conversation, end.conversation]) {
@@ -213,6 +223,10 @@ test("free desktop opens unread parent, second Session and overflow Fin offline 
     if (id === d.row.conversation) {
       assert.deepEqual(snapshot.fins, d.row.fins)
       assert.equal(snapshot.children?.total, 100)
+      assert.equal(snapshot.session.cwd, "")
+      applyLiveSnapshot(snapshot, undefined, undefined, true)
+      assert.equal(apexOnScreen(acpStore.get(), id), thread)
+      assert.deepEqual(source(), { remote: true, rows: 100, action: undefined, capped: true })
     }
     assert.equal(snapshot.base?.entries[0]?.id, "answer")
     assert.ok(JSON.stringify(snapshot.base?.entries).includes("first" + id))
@@ -230,6 +244,12 @@ test("free desktop opens unread parent, second Session and overflow Fin offline 
   t.diagnostic(JSON.stringify({ switches: samples.length, p50: samples[49], p95: samples[94], additionalCalls: d.operations.length - 134 }))
   assert.equal(d.operations.length, 134)
   assert.equal(d.state.failures, 0)
+  await d.online()
+  const live = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  assert.equal(live.nativeAgents?.agents.length, 132)
+  applyLiveSnapshot(live, undefined, undefined, true)
+  assert.deepEqual(source(), { remote: true, rows: 132, action: id, capped: false })
+  assert.equal(d.calls.filter(channel => channel === "mako:live-fin").length, 0)
 })
 
 test("a desktop starts a passive head without a foreground open", async (t) => {
@@ -510,4 +530,25 @@ test("repair refuses stale detail handles while offline and revokes an owner mis
   try { await assert.rejects(detail(), /Session has changed/) } finally { release.resolve() }
   await t.waitFor(() => assert.deepEqual(d.saved(), []))
   await assert.rejects(detail(), /left the account/)
+})
+
+test("a joined multipart foreground edit replaces the saved page without another owner read", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  d.state.revision++
+  d.state.text = "edited-" + "x".repeat(300_000)
+  const start = d.operations.length
+  const first = await d.bridge.liveRead(id, { kind: "snapshot" })
+  assert.ok(first.next)
+  const part = { kind: "part" as const, record: first.record, offset: first.next }
+  const [one, two] = await Promise.all([d.bridge.liveRead(id, part), d.bridge.liveRead(id, part)])
+  assert.deepEqual(one, two)
+  assert.equal(one.next, null)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("edited-"))))
+  await d.offline()
+  const snapshot = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  assert.ok(snapshot.copy)
+  assert.ok(JSON.stringify(snapshot.base).includes(d.state.text))
+  assert.equal(d.operations.length - start, 2)
 })
