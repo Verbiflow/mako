@@ -17,7 +17,7 @@ import {
   type RuntimeLink,
   type Subscription,
 } from "./gateway.js"
-import { PING } from "./heartbeat.js"
+import { PING, PONG } from "./heartbeat.js"
 import { EPHEMERAL_PARAM, type LiveForm, WHOLE_LIVE_FORM, readingLiveForm } from "./live-form.js"
 import {
   BinaryMessageSchema,
@@ -205,7 +205,8 @@ type Connection = {
   /** Looks every `quietCheckMs` for a connection gone quiet, and probes it (`quietProbeMs`). */
   quiet: ReturnType<typeof setInterval> | undefined
   /** Every follower on this socket waits for the same sign of life. */
-  check?: { deadline: number; timer: ReturnType<typeof setTimeout> }
+  check?: { deadline: number; timer: ReturnType<typeof setTimeout>; sent?: number; onPong?: (ms: number) => void }
+  discoveryRtt?: number
   stopping: boolean
   renewal: Renewal | undefined
 }
@@ -225,7 +226,7 @@ function stopChecks(connection: Connection): void {
 }
 
 /** A shorter wait tightens the deadline without sending another ping or moving a previous deadline later. */
-function checkConnection(connection: Connection, answerMs: number): void {
+function checkConnection(connection: Connection, answerMs: number, onPong?: (ms: number) => void): void {
   if (connection.stopping) return
   const deadline = Date.now() + answerMs
   const pending = connection.check
@@ -238,10 +239,12 @@ function checkConnection(connection: Connection, answerMs: number): void {
     pending.timer = timer
     return
   }
-  const check = { deadline, timer }
+  const check: Connection["check"] = { deadline, timer, onPong }
   connection.check = check
   void connection.socket.then((socket) => {
-    if (connection.check === check && socket.readyState === OPEN) socket.send(PING)
+    if (connection.check !== check || socket.readyState !== OPEN) return
+    if (onPong) check.sent = Date.now()
+    socket.send(PING)
   }, () => undefined)
 }
 
@@ -252,7 +255,9 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
    * before is pinged and ends unless the gateway answers soon, rather than when its socket finally fails, which on a
    * network the wake didn't keep can take minutes.
    */
-  wake(): void
+  wake(onPong?: (ms: number) => void): void
+  /** The passive route lookup reaches the device itself. A gateway ping stops at the gateway. */
+  discoveryRtt?(runtimeId: string): number | undefined
   /**
    * Asks the connection that carries `stream` whether it's alive, as a follower does when a conversation at work goes
    * silent: a ping that isn't answered within `answerMs` (anything heard counts) ends the connection, so its
@@ -262,6 +267,8 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
 }
 
 export type ClientSessionOptions = {
+  /** Release a failed route before a proxy finishes the socket close handshake. */
+  onDrop?: () => void
   heartbeatMs?: number
   /**
    * Nothing heard on a connection for this long and it's presumed dead, as after a laptop sleeps: the gateway answers
@@ -318,6 +325,7 @@ export function clientSessionOverSockets(
       drop: () => {
         void connection.socket.then((socket) => socket.close(4000, "silent"), () => undefined)
         lost()
+        options.onDrop?.()
       },
       calls: new Map(),
       correlations: new Map(),
@@ -368,8 +376,11 @@ export function clientSessionOverSockets(
         socket.addEventListener("close", lost)
         socket.addEventListener("error", lost)
         socket.addEventListener("message", (event) => {
+          if (connection.stopping) return
           connection.heard = Date.now()
+          const check = connection.check
           clearCheck(connection)
+          if (check?.sent !== undefined && event.data === PONG) check.onPong?.(connection.heard - check.sent)
           const text = TextMessageSchema.safeParse(event.data)
           if (!text.success) {
             const bytes = BinaryMessageSchema.safeParse(event.data)
@@ -458,7 +469,9 @@ export function clientSessionOverSockets(
       const { id } = operation
       const waiting = connection.calls.get(id) ?? []
       return new Promise<Reply>((resolve, reject) => {
+        let sent: number | undefined
         const answer = (value: Reply) => {
+          if (sent !== undefined && value.ok) connection.discoveryRtt = Date.now() - sent
           signal?.removeEventListener("abort", abort)
           resolve(value)
         }
@@ -480,7 +493,11 @@ export function clientSessionOverSockets(
         connection.correlations.set(id, operation.correlationId)
         // A late open mustn't dispatch a call the reader already gave up on.
         void connection.socket.then((socket) => {
-          if (!signal?.aborted) socket.send(encodeClientFrame({ type: "call", operation }))
+          if (signal?.aborted || connection.stopping) return
+          const frame = encodeClientFrame({ type: "call", operation })
+          // Exclude opening and shared credential refresh even on the first lookup.
+          if (operation.passive && operation.op === "host.direct-routes") sent = Date.now()
+          socket.send(frame)
         }).catch(stop)
       })
     },
@@ -618,7 +635,10 @@ export function clientSessionOverSockets(
       const connection = connections.get(endpointKey(endpointOfStream(stream)))
       if (connection) checkConnection(connection, answerMs)
     },
-    wake() {
+    discoveryRtt(runtimeId) {
+      return connections.get(endpointKey({ kind: "runtime", runtimeId }))?.discoveryRtt
+    },
+    wake(onPong) {
       const asked = Date.now()
       const quietMs = (heartbeatMs ?? 25_000) + 5_000
       for (const connection of connections.values()) {
@@ -627,7 +647,7 @@ export function clientSessionOverSockets(
           connection.drop()
           continue
         }
-        checkConnection(connection, options.wakeProbeMs ?? 3_000)
+        checkConnection(connection, options.wakeProbeMs ?? 3_000, onPong)
       }
     },
   }
