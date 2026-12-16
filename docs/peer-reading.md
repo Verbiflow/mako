@@ -131,6 +131,13 @@ the local copy while the foreground reader continues. Closing the last reader re
 history handles. A returning device refreshes the selected conversation, including a Fin whose
 parent has never been opened.
 
+When only a Session's activity time moves, the owner groups updates for a minute from
+the last reported activity. Its existing report timer sends the final change even if
+the Session falls quiet. Settlement and withdrawal bypass that delay.
+A reconnect skips complete copies whose listings are unchanged. If an edit changes neither
+the activity timestamp nor any listed field, an unopened copy can lag until the next
+listing change or a foreground read.
+
 An online first open asks the owner for the newest page. A hydrated window keeps its text on
 screen while the owner checks the revision and view token. Live batches advance the view as
 they arrive. A missed range triggers a fresh read. The desktop compares restarts of the same

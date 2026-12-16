@@ -546,7 +546,7 @@ export const ACTIVITY_REPORT_MS = 60_000
 
 /**
  * The row the link holds after `row` is reported over `sent`: `sent` still, when all that moved is the row's last
- * activity, less than `ACTIVITY_REPORT_MS` on. At the next reconcile after that minute the last update goes too.
+ * activity, less than `ACTIVITY_REPORT_MS` on. The publisher comes back for that update when the minute ends.
  */
 function held(sent: ReportedSession | undefined, row: ReportedSession, same: (sent: ReportedSession, row: ReportedSession) => boolean, now: number): ReportedSession {
   if (sent === row) return row
@@ -566,6 +566,13 @@ function held(sent: ReportedSession | undefined, row: ReportedSession, same: (se
 export class SessionReporter {
   #link: RuntimeLink | undefined
   readonly #sent = new Map<string, ReportedSession>()
+  #activityDue = Infinity
+
+  /** Earliest held activity, even when the last batch produced no report at all. */
+  get activityDue(): number {
+    return this.#activityDue
+  }
+
   /**
    * Each Fins' and ask's JSON as compared, by the object (`sameShown`), and each row's comparison with what the link
    * held: a report compares a row with what was sent three times, and what was sent stays the same object report after
@@ -601,9 +608,13 @@ export class SessionReporter {
       this.#sent.clear()
     }
     const now = new Map(rows.map((row) => [row.session, row]))
+    this.#activityDue = Infinity
     const changed = rows.filter((row) => {
       const sent = this.#sent.get(row.session)
-      return held(sent, row, this.#same, at) !== sent
+      if (held(sent, row, this.#same, at) !== sent) return true
+      if (sent && sent.activityAt !== row.activityAt)
+        this.#activityDue = Math.min(this.#activityDue, Date.parse(sent.activityAt) + ACTIVITY_REPORT_MS)
+      return false
     })
     const gone = [...this.#sent.values()].filter((row) => !now.has(row.session)).map(({ session, generation }) => ({ session, generation }))
     if (!fresh && !changed.length && !gone.length) return []
@@ -630,6 +641,7 @@ export class SessionReporter {
   forget(): void {
     this.#link = undefined
     this.#sent.clear()
+    this.#activityDue = Infinity
   }
 }
 
@@ -966,6 +978,11 @@ export class SessionPublisher {
     this.#deadline = undefined
   }
 
+  /** A held final edit can go from the cached rows without another batch or a catalog read. */
+  #scheduleQuietReport(): void {
+    this.#reportAfter(Math.min(this.#wholeAt + SWEEP_MS, this.#expiresAt, this.#reporter.activityDue) - this.#now())
+  }
+
   /** One wake covers pending rows, a refused send, the next expiry and the next whole-list reconcile. */
   #reportAfter(ms: number): void {
     if (this.#closed || !this.#reportNow || !this.#current || this.#current.served.version < SESSIONS_VERSION) return
@@ -1148,8 +1165,8 @@ export class SessionPublisher {
       this.#toldAllAt = now
     }
     const changed = this.#dirty || this.#touched.size > 0 || this.#touchedNative.size > 0
-    if (!expiry && !changed && !this.#urgent && now - this.#wholeAt < SWEEP_MS) {
-      this.#reportAfter(Math.min(this.#wholeAt + SWEEP_MS, this.#expiresAt) - this.#now())
+    if (!expiry && !changed && !this.#urgent && now < this.#reporter.activityDue && now - this.#wholeAt < SWEEP_MS) {
+      this.#scheduleQuietReport()
       return
     }
     const whole = this.#dirty || now - this.#wholeAt >= SWEEP_MS || (expiry && !changed)
@@ -1169,11 +1186,11 @@ export class SessionPublisher {
     this.#urgent = false
     this.#reportedAt = now
     this.#reportedLink = current.link
-    this.#reportAfter(Math.min(this.#wholeAt + SWEEP_MS, this.#expiresAt) - this.#now())
     const reports = this.#reporter.reports(current.link, rows, (row) => {
       const at = this.#changedAt.get(row.conversation)
       return at === undefined ? undefined : new Date(at).toISOString()
     }, now)
+    this.#scheduleQuietReport()
     if (!reports.length) {
       // A Fin's copy can expire while the Apex or another Fin keeps the very same row visible.
       if (expiry) this.#rowsSent?.()

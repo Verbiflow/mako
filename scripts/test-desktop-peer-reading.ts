@@ -5,11 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
-import { Payload, PROTOCOL_VERSION, problem } from "@mako/protocol"
+import { LINK_VERSION, Payload, PROTOCOL_VERSION, problem } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { WaitingMessage } from "@mako/protocol/waiting"
-import { LISTED_PER_OWNER, type ListedSession } from "@mako/protocol/thread-listing"
+import { LISTED_PER_OWNER, mayReplace, sameListed, SessionsReportSchema, type ListedSession } from "@mako/protocol/thread-listing"
 import { finsAsChildren } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -30,7 +30,7 @@ import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "@mako/hos
 import { AdmissionRefusedError } from "@mako/host/contracts/host-connection"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
-import { ownedSessions, withThreadNames } from "@mako/host/conversations/session-report"
+import { ACTIVITY_REPORT_MS, ownedSessions, SessionPublisher, withThreadNames, type SessionLink } from "@mako/host/conversations/session-report"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { SessionIdSchema, ThreadIdSchema, type SessionId } from "@mako/host/contracts/thread-identity"
 import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
@@ -73,7 +73,7 @@ async function pair(t: TestContext, count = 1, options: {
   const older = randomUUID()
   const thread = ThreadIdSchema.parse(randomUUID())
   const sessions = new Map<string, SessionId>([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
-  const publish = (clock: number, working: boolean | "waiting" = false) => withThreadNames(ownedSessions({
+  const owned = (clock: number, working: boolean | "waiting" = false, activity = last) => ownedSessions({
     summaries: () => [parent, older].map(id => ({
       session: { id, ...options.native && id === parent && { nativeId: "listed-parent" }, status: id === parent && working ? "running" : "ready", harness: "codex", cwd: "",
         connection: "connected", modes: [], currentMode: null, configOptions: [] },
@@ -85,8 +85,9 @@ async function pair(t: TestContext, count = 1, options: {
     }] : [],
     native: () => [], activity: () => undefined, waitingOn: () => undefined, hidden: () => new Set(),
     placement: id => ({ thread, session: sessions.get(id)! }), titles: () => new Map(), executions: () => new Map(),
-    lastMoved: id => id === parent && !options.old ? last : created, sessionOrder: p => p.session === sessions.get(parent) ? 1 : 0, now: () => clock,
-  }), harness => harness).map((report): ListedSession => ({
+    lastMoved: id => id === parent && !options.old ? activity : created, sessionOrder: p => p.session === sessions.get(parent) ? 1 : 0, now: () => clock,
+  })
+  const publish = (clock: number, working?: boolean | "waiting") => withThreadNames(owned(clock, working), harness => harness).map((report): ListedSession => ({
     ...report, listedAt: at, runsOn: { kind: "device", deviceId: mac },
   }))
   const rows = publish(now, options.busy)
@@ -288,11 +289,13 @@ async function pair(t: TestContext, count = 1, options: {
         const cold = async () => {
           if (!state.cold || !value || id !== parent) return
           const folder = join(root, mac)
-          if (!state.coldReads++) {
+          let journal = ColdJournal.open(folder, id)
+          if (!journal && !state.coldReads) {
             const writer = new LiveJournal(folder, id)
             try { writer.commit(value) } finally { writer.close() }
+            journal = ColdJournal.open(folder, id)
           }
-          const journal = ColdJournal.open(folder, id)
+          state.coldReads++
           assert.ok(journal)
           return { journal, snapshot: { ...value, blocks: [] }, still: () => true }
         }
@@ -336,7 +339,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string) => {
       const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, epoch, revision: state.revision, updates: [] } })
       owner.live(parent, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)), { n: 1 })
@@ -365,6 +368,66 @@ async function pair(t: TestContext, count = 1, options: {
     },
   }
 }
+
+test("a quiet final owner edit catches up an unopened desktop after a bare reconnect", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  const start = Date.parse(d.row.activityAt)
+  t.mock.timers.enable({ apis: ["Date"], now: start })
+  const journal = new LiveJournal(join(d.root, d.mac), id)
+  const initial = { ...d.page(d.row), activityAt: start }
+  journal.commit(initial)
+  const rows = () => d.owned(Date.now(), false, journal.lastMoved)
+  const publisher = new SessionPublisher({
+    enrollment: () => d.mac,
+    rows, rowsOf: () => ({ rows: rows(), threads: new Set([d.row.thread]) }),
+  })
+  t.after(() => { publisher.close(); journal.close() })
+  const current: SessionLink = {
+    link: await createFakeGateway().connectRuntime(),
+    served: { version: LINK_VERSION, live: () => true, ephemeral: () => true, sessions: report => {
+      const changed: ListedSession[] = []
+      for (const row of SessionsReportSchema.parse(report).listed) {
+        const next = { ...row, listedAt: new Date().toISOString(), runsOn: d.row.runsOn }
+        const previous = d.state.rows.find(each => each.session === row.session)
+        assert.ok(previous && mayReplace(previous, next))
+        if (!sameListed(previous, next)) changed.push(next)
+      }
+      if (changed.length) {
+        d.state.rows = d.state.rows.map(row => changed.find(each => each.session === row.session) ?? row)
+        d.change({ type: "sessions-listed", sessions: changed })
+      }
+      return true
+    } },
+  }
+  publisher.report(current)
+  assert.equal(d.state.seq, 1)
+  const reads = d.calls.length
+  t.mock.timers.setTime(start + 2_000)
+  d.state.text = "edited"
+  d.state.revision++
+  journal.commit({ ...d.page(d.row), activityAt: Date.now() }, initial)
+  publisher.own({ type: "live-batch", batch: { id, revision: d.state.revision, updates: [] } })
+  publisher.report(current)
+  assert.equal(d.state.seq, 1, "an activity change alone waits")
+  d.state.cold = true
+  d.state.text = "only the journal has the edit"
+  await d.restart()
+  d.notice("linked")
+  assert.equal(d.calls.length, reads)
+  assert.ok(d.saved().some(body => body.includes("first" + id)))
+  t.mock.timers.setTime(start + ACTIVITY_REPORT_MS)
+  publisher.report(current)
+  assert.equal(d.state.seq, 2, "the account learns the final edit even without another batch")
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("edited" + id))))
+  assert.deepEqual(d.ids.slice(reads), [id])
+  assert.equal(d.state.coldReads, 1)
+  assert.ok(d.operations.every(op => op.passive))
+  assert.equal(d.watched.size, 0)
+  await d.offline()
+  assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("edited" + id))
+})
 
 test("free desktop opens unread parent, second Session and overflow Fin offline after restart", async (t) => {
   const d = await pair(t, 132)

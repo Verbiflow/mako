@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { ListedFinSchema, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
-import { FINS_COALESCE_MS, ownedSessions, REPORT_COST_TIMES, REPORT_FREE_MS, SessionPublisher, SWEEP_MS, type ConversationShown, type SessionLink } from "@mako/host/conversations/session-report"
+import { ACTIVITY_REPORT_MS, FINS_COALESCE_MS, ownedSessions, REPORT_COST_TIMES, REPORT_FREE_MS, SessionPublisher, SWEEP_MS, type ConversationShown, type SessionLink } from "@mako/host/conversations/session-report"
 import { SYNC_WINDOW_MS, syncTier } from "@mako/host/conversations/sync-window"
 import { Foreground } from "@mako/host/base/foreground"
 
@@ -88,6 +88,56 @@ try {
   assert.deepEqual(streaming.stats(), { calls: 61, reads: 1, partial: 60 })
   assert.equal(streaming.sent.length, 2, "activity alone still goes at minute granularity while a batch reworks only its row")
   streaming.publisher.close()
+
+  // The final edit can be the last batch for hours. A new viewer link must not have to refresh every saved page.
+  const tail = fixture()
+  const started = Date.now()
+  const at = (offset: number) => new Date(started + offset).toISOString()
+  tail.setRows([{ ...row(0), activityAt: at(0) }, row(1)])
+  tail.publisher.linked(tail.current); tick(0)
+  for (const elapsed of [1_000, 2_000]) {
+    tick(1_000)
+    tail.setRows([{ ...row(0), activityAt: at(elapsed) }, row(1)])
+    tail.publisher.own(batch())
+  }
+  tick(ACTIVITY_REPORT_MS - 2_001)
+  assert.equal(tail.sent.length, 1, "the last activity alone still waits a minute")
+  tick(1)
+  assert.deepEqual(tail.sent[1]?.listed.map(each => each.activityAt), [at(2_000)], "the final edit goes without another batch")
+  assert.equal(tail.sent[1]?.owned, undefined)
+  const flushed = tail.stats()
+  assert.deepEqual(flushed, { calls: 4, reads: 1, partial: 2 }, "the deadline reuses the report without another catalog or journal read")
+  tick(ACTIVITY_REPORT_MS * 2)
+  assert.deepEqual(tail.stats(), flushed, "a quiet publisher does not keep waking")
+  tail.publisher.close()
+
+  for (const outcome of ["settle", "withdraw", "refuse"] as const) {
+    const busy = fixture()
+    const first = { ...row(0), state: "working" as const, activityAt: new Date().toISOString() }
+    busy.setRows([first])
+    busy.publisher.linked(busy.current); tick(0)
+    tick(1_000)
+    const latest = { ...first, activityAt: new Date().toISOString() }
+    busy.setRows([latest])
+    busy.publisher.own(batch()); tick(1_000)
+    assert.equal(busy.sent.length, 1)
+    if (outcome === "refuse") {
+      busy.setFault("refuse"); tick(ACTIVITY_REPORT_MS - 2_000)
+      assert.equal(busy.sent.length, 1)
+      busy.setFault(undefined); tick(1_000)
+      assert.ok(busy.sent[1]?.owned, "a refused final update retries on the existing recovery deadline")
+      assert.equal(busy.sent[1]?.listed[0]?.activityAt, latest.activityAt)
+    } else {
+      busy.setRows(outcome === "settle" ? [{ ...latest, state: "idle" }] : [])
+      busy.publisher.conversationMoved("c-0"); tick(0)
+      if (outcome === "settle") assert.equal(busy.sent[1]?.listed[0]?.state, "idle")
+      else assert.equal(busy.sent[1]?.gone[0]?.session, first.session)
+      const done = busy.stats()
+      tick(ACTIVITY_REPORT_MS)
+      assert.deepEqual(busy.stats(), done, "settlement or withdrawal cancels the held update")
+    }
+    busy.publisher.close()
+  }
 
   const loading = fixture()
   loading.setRows(undefined); loading.publisher.linked(loading.current); tick(0); tick(1_000)
