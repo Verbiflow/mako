@@ -622,3 +622,32 @@ test("a recently active Fin can be discovered through an old parent without dati
   assert.ok((await d.bridge.liveSnapshot(child.conversation))?.copy)
   await assert.rejects(d.bridge.liveSnapshot(d.row.conversation), /no copy/)
 })
+
+test("long-running work can refresh an older Session without extending its quiet sibling", async t => {
+  const d = await pair(t, 1, { old: true, busy: true })
+  const id = d.row.conversation
+  assert.equal(d.row.state, "working")
+  assert.ok(Date.parse(d.row.activityAt) < d.now - SYNC_WINDOW_MS)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(id))))
+  assert.ok(!d.saved().some(body => body.includes(d.sibling.conversation)))
+  const settled = d.publish(d.now).find(row => row.conversation === id)!
+  assert.equal(settled.activityAt, d.row.activityAt)
+  d.change({ type: "sessions-listed", sessions: [settled] })
+  await t.waitFor(() => assert.ok(!d.saved().some(body => body.includes(id))))
+})
+
+test("an unchanged listing after wake does not generate more reads for completed pages", async t => {
+  const d = await pair(t, 3)
+  await d.filled()
+  const linked = Promise.withResolvers<void>()
+  d.state.beforeList = async () => linked.resolve()
+  d.router.wake()
+  await linked.promise
+  const added = { ...d.sibling, thread: randomUUID(), session: randomUUID(), conversation: randomUUID() }
+  d.state.rows = [...d.state.rows, added]
+  d.change({ type: "sessions-listed", sessions: [...d.state.rows] })
+  await d.filled(6)
+  assert.equal(d.calls.length, 6)
+  assert.equal(d.ids.at(-1), added.conversation)
+  assert.equal(d.watched.size, 0)
+})
