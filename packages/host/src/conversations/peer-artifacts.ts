@@ -89,7 +89,9 @@ async function verified(path: string, digest: string, hide: Sources["hide"], med
 /** A link never grants a read of its target. Recover a conversation's own output from its records instead. */
 export class PeerArtifacts {
   readonly #sources: Sources
-  readonly #reading = new Map<string, Promise<FileContents | undefined>>()
+  #running = 0
+  readonly #opens: Array<() => void> = []
+  readonly #previews: Array<() => void> = []
 
   constructor(sources: Sources) { this.#sources = sources }
 
@@ -98,15 +100,23 @@ export class PeerArtifacts {
     if (!access || !hostClient().startsWith("gateway:desktop:") || !localEvidencePath(path) || path.length > 4096 ||
         path !== resolve(path) || sensitivePath(path.toLowerCase().replaceAll("\\", "/")) ||
         path.split(sep).some(part => part.startsWith(".") && part !== ".mako" || part.toLowerCase() === "keychains")) return
-    return () => {
-      const key = JSON.stringify([hostClient(), id, path, purpose])
-      const pending = this.#reading.get(key)
-      if (pending) return pending
-      if (this.#reading.size >= 2) throw new Error("Two files are opening. Try again when one finishes.")
-      const read = readPeerHistory(access, id, () => this.#read(id, path, purpose)).finally(() => this.#reading.delete(key))
-      this.#reading.set(key, read)
-      return read
-    }
+    // The reader joins duplicates only until its next batch. A later open needs a fresh owner decision.
+    return () => readPeerHistory(access, id, async () => {
+      const queued = this.#running >= 2
+      if (queued) {
+        const waiting = purpose ? this.#previews : this.#opens
+        if (waiting.length >= (purpose ? 4 : 16)) return
+        await new Promise<void>(start => waiting.push(start))
+      } else this.#running++
+      try {
+        const read = () => this.#read(id, path, purpose)
+        return await (queued ? readPeerHistory(access, id, read) : read())
+      } finally {
+        const next = this.#opens.shift() ?? this.#previews.shift()
+        if (next) next()
+        else this.#running--
+      }
+    })
   }
 
   async #read(id: string, path: string, purpose?: FileReadPurpose): Promise<FileContents | undefined> {
@@ -125,9 +135,15 @@ export class PeerArtifacts {
     if (!textFile) return this.#reported(id, path, snapshot)
     let text: string | undefined
     for (const entries of [snapshot.base?.entries, snapshot.blocks]) for (const entry of entries ?? []) {
-      if (entry.type !== "tool" || entry.status !== "completed" || entry.unfinished) continue
+      if (entry.type !== "tool" || entry.status === "refused") continue
       for (const effect of entry.effects ?? []) {
-        if (effect.kind !== "write" && effect.kind !== "create" || effect.path !== path || effect.kind === "create" && effect.seen) continue
+        if (effect.kind === "rename") {
+          if (effect.from === path || effect.to === path) return
+          continue
+        }
+        if (effect.kind === "command" || effect.kind === "read" || effect.path !== path) continue
+        if (entry.status !== "completed" || entry.unfinished || entry.contentOmitted || entry.historyRest ||
+            effect.kind === "modify" || effect.kind === "delete" || effect.kind === "create" && effect.seen) return
         if (effect.content === undefined || text !== undefined && text !== effect.content) return
         text = effect.content
       }

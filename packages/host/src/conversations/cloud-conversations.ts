@@ -2541,7 +2541,7 @@ export class CloudConversations {
     const connection = await this.#connected()
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
     const correlationId = desktopRead(channel, entry.runtime) ? hostCorrelation() : undefined
-    const ask = async () => {
+    const ask = async (pending?: Map<string, Promise<EncodedValue>>) => {
       const path = peer?.path
       const off = peer?.off
       const { conversationId, runtime, threadId } = entry
@@ -2552,7 +2552,9 @@ export class CloudConversations {
       const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, correlationId, ...passive && { passive } }, connection)
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row)))
         throw new Error("This Session has changed. Open it again from its Thread.")
-      if (channel === "mako:read-live-file" && row && !hostClient().startsWith(GATEWAY_CLIENT) && value) {
+      // A batch can retire the joined reads even when the listing still has the same revision.
+      // Never let an older reply restore a file refused or replaced in the meantime.
+      if (channel === "mako:read-live-file" && row && pending && this.#lookups.get(entry) === pending && peer?.path === path && value) {
         const [, path, purpose] = this.#inputs.of(channel).parse(args)
         if (!purpose) reading?.output(row, path, value)
       }
@@ -2585,7 +2587,7 @@ export class CloudConversations {
       const earlier = pending.get(key)
       if (earlier) return earlier
       this.#lookups.set(entry, pending)
-      const answer = ask().finally(() => pending.delete(key))
+      const answer = ask(pending).finally(() => pending.delete(key))
       pending.set(key, answer)
       return answer
     }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
+import { Payload } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { WaitingMessage } from "@mako/protocol/waiting"
@@ -16,7 +17,7 @@ import { withHostClient } from "@mako/host/base/host-client"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
-import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { Git } from "@mako/git"
 import { readSignedFile } from "@mako/host/workspaces/file-readers"
 import { MediaRenditions } from "@mako/host/workspaces/media-renditions"
@@ -177,7 +178,7 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const home = await launch(mac)
   let readOutput: (id: string, path: string, purpose?: "preview") => ReturnType<ConversationFiles["read"]> = unexpected
-  const output = async () => {
+  const output = async (beforeSnapshot?: () => Promise<void>) => {
     const cwd = join(root, "project")
     const data = (thread: string) => join(root, "evidence", thread)
     await mkdir(cwd)
@@ -190,7 +191,7 @@ async function pair(t: TestContext, count = 1, options: {
     const child = agents[0]!.child
     const summary = page({ ...row, thread: child.thread, session: child.session, conversation: child.conversation, harness: "claude" })
     summary.session.nativeId = child.nativeId
-    let checks = 0
+    const checked: string[] = []
     const access = (): PeerHistoryAccess | undefined => state.enrolled ? {
       enrollment: mac, hidden, summary: target => target === parent ? snapshot : summary,
       store: {
@@ -205,13 +206,13 @@ async function pair(t: TestContext, count = 1, options: {
     } : undefined
     const artifacts = new PeerArtifacts({
       access, fin: (id, thread) => peerLocation(access, id, finLocation(row, agents, thread)),
-      shown: (id, path) => { checks++; return media.shownFile(id, path) },
-      data, hide: value => value.replaceAll("private marker", "masked"), snapshot: async id => id === parent ? snapshot : undefined,
+      shown: (id, path) => { checked.push(path); return media.shownFile(id, path) },
+      data, hide: value => value.replaceAll("private marker", "masked"), snapshot: async id => { await beforeSnapshot?.(); return id === parent ? snapshot : undefined },
     })
     const read = async (id: string, path: string, purpose?: "preview") =>
       files.read(cwd, path, undefined, purpose, true, undefined, artifacts.lookup(id, path, purpose))
     readOutput = read
-    return { snapshot, media, data, read, root, checks: () => checks }
+    return { snapshot, media, data, read, root, artifacts, checked }
   }
   const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
     runtimeId: "d-" + mac, build: "test", watch: (ids) => { for (const id of ids) watched.add(id) },
@@ -308,6 +309,10 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
   return { output, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+    batch: () => {
+      const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, revision: state.revision, updates: [] } })
+      owner.live(parent, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)), { n: 1 })
+    },
     listedFins: () => events.flatMap(event => event.type === "live-listed" ?
       decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
       .filter(item => item.session.id === row.conversation).at(-1)?.fins?.length,
@@ -1099,21 +1104,21 @@ test("a partial local suffix stays marked and a roster-only Fin can only hold a 
 
 test("free desktop opens the exact published output, then reopens small copies offline after a restart", async t => {
   const d = await pair(t)
-  const { media, root, snapshot, checks, read } = await d.output()
+  const { media, root, snapshot, checked, read } = await d.output()
   const id = d.row.conversation
   const path = join(root, "report.md")
   const doc = "# Results\n\n" + "Example data. ".repeat(4096)
   snapshot.blocks.push({ type: "tool", id: "write", status: "completed", effects: [{ kind: "create", path, content: doc }] })
   await writeFile(path, "unrelated replacement")
   await d.filled()
-  assert.equal(checks(), 0)
+  assert.equal(checked.length, 0)
   const start = d.state.bytes
   const opened = performance.now()
   const concurrent = await Promise.all(Array.from({ length: 8 }, () => d.bridge.readLiveFile(id, path)))
   assert.ok(concurrent.every(file => file.contents === doc))
   assert.equal(d.calls.filter(channel => channel === "mako:read-live-file").length, 1)
-  t.diagnostic(JSON.stringify({ coldMs: performance.now() - opened, payload: Buffer.byteLength(doc), wireBytes: d.state.bytes - start, checks: checks() }))
-  assert.equal(checks(), 1)
+  t.diagnostic(JSON.stringify({ coldMs: performance.now() - opened, payload: Buffer.byteLength(doc), wireBytes: d.state.bytes - start, checks: checked.length }))
+  assert.equal(checked.length, 1)
   assert.ok((await d.bridge.readLiveFile(id, path, "preview")).withheld)
   assert.ok((await read(id, path)).withheld)
   for (const caller of ["gateway:web:browser", "gateway:runtime:machine"]) {
@@ -1213,6 +1218,12 @@ test("a reported document requires the exact local Fin, both grants, its data ro
     kind: "screenshot", ref: picture, sha256: createHash("sha256").update(bytes).digest("hex"),
   })
   assert.ok((await d.bridge.readLiveFile(id, picture)).previewUrl?.endsWith(bytes.toString("base64")))
+  const nested = join(data(child.thread), "nested")
+  await symlink(root, nested, "dir")
+  await writeFile(join(root, "report.md"), "first")
+  artifact.ref = join(nested, "report.md")
+  assert.ok((await d.bridge.readLiveFile(id, artifact.ref)).withheld)
+  artifact.ref = path
   const file = await d.bridge.readLiveFile(id, path)
   assert.equal(file.contents, "first")
   assert.equal(file.reportedBy?.conversation, child.conversation)
@@ -1276,4 +1287,84 @@ test("output grants reject ambiguous paths, observed edits, hidden values and an
   assert.ok((await d.bridge.readLiveFile(id, bogus)).withheld)
   d.state.before = async () => { d.state.enrolled = false }
   await assert.rejects(d.bridge.readLiveFile(id, path), /Session has changed/)
+})
+
+for (const newer of ["refusal", "replacement"]) test(`a late output cannot undo a newer ${newer} after a batch`, async t => {
+  const d = await pair(t)
+  const { snapshot, root } = await d.output()
+  const id = d.row.conversation
+  const path = join(root, "one.md")
+  const write = { kind: "write" as const, path, content: "first" }
+  snapshot.blocks.push({ type: "tool", id: "write", status: "completed", effects: [write] })
+  await d.filled()
+  const open = () => d.bridge.readLiveFile(id, path)
+  assert.equal((await open()).contents, "first")
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.before = async () => { sent.resolve(); await release.promise }
+  const older = open()
+  try {
+    await sent.promise
+    d.state.before = async () => {}
+    await t.waitFor(() => assert.ok(d.watched.has(id)))
+    // A compact batch can retire joined reads without changing the listing or its revision.
+    d.batch()
+    await t.waitFor(() => assert.ok(d.events.some(event => event.type === "live-batch")))
+    if (newer === "refusal") snapshot.blocks.pop()
+    else write.content = "second"
+    const current = await open()
+    if (newer === "refusal") assert.ok(current.withheld)
+    else assert.equal(current.contents, "second")
+  } finally {
+    release.resolve()
+    await older
+  }
+  await d.offline()
+  if (newer === "refusal") await assert.rejects(open(), /isn’t saved/)
+  else assert.equal((await open()).contents, "second")
+})
+
+test("foreground output opens queue ahead of previews without running more than two reads", async t => {
+  const d = await pair(t)
+  const release = Promise.withResolvers<void>()
+  const { snapshot, root, artifacts, checked } = await d.output(() => release.promise)
+  const paths = ["first", "second", "third"].map(name => join(root, name + ".md"))
+  snapshot.blocks.push({ type: "tool", id: "write", status: "completed",
+    effects: paths.map(path => ({ kind: "create", path, content: path })) })
+  await withHostClient("gateway:desktop:reader", async () => {
+    const open = (path: string, purpose?: "preview") => artifacts.lookup(d.row.conversation, path, purpose)!()
+    const one = open(paths[0]!)
+    const two = open(paths[1]!)
+    const preview = open(join(root, "page.png"), "preview")
+    const three = open(paths[2]!)
+    assert.equal(checked.length, 2)
+    release.resolve()
+    const files = await Promise.all([one, two, three])
+    assert.deepEqual(files.map(file => file?.contents), paths)
+    assert.equal(await preview, undefined)
+    assert.deepEqual(checked.slice(0, 3), paths)
+  })
+})
+
+test("partial output evidence never revives a prior write at the same path", async t => {
+  const d = await pair(t)
+  const { snapshot, root } = await d.output()
+  const id = d.row.conversation
+  const path = join(root, "prior.md")
+  const write = { kind: "write" as const, path, content: "first" }
+  snapshot.blocks.push({ type: "tool", id: "write", status: "completed", effects: [write] })
+  await d.filled()
+  for (const effect of [
+    { kind: "modify", path }, { kind: "rename", from: path, to: path + ".old" }, { kind: "rename", from: path + ".old", to: path },
+    { kind: "delete", path }, { kind: "create", path, seen: true }, { kind: "write", path },
+  ] as const) {
+    snapshot.blocks.push({ type: "tool", id: "later", status: "completed", effects: [effect] })
+    assert.ok((await d.bridge.readLiveFile(id, path)).withheld, effect.kind)
+    snapshot.blocks.pop()
+  }
+  for (const incomplete of [{ unfinished: true }, { contentOmitted: true }, { historyRest: { index: 0, length: 6 } }] as const) {
+    snapshot.blocks.push({ type: "tool", id: "partial", status: "completed", effects: [write], ...incomplete })
+    assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
+    snapshot.blocks.pop()
+  }
 })

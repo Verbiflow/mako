@@ -122,7 +122,7 @@ the local copy while the foreground reader continues. Closing the last reader re
 history handles. A returning device refreshes the selected conversation, including a Fin whose
 parent has never been opened.
 
-Run `npx tsx --tsconfig tsconfig.app.json scripts/test-desktop-peer-reading.ts` after building the
+Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-desktop-peer-reading.ts` after building the
 workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
 calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.
 
@@ -132,8 +132,12 @@ An absolute link can point outside a project, including to a temporary file the 
 A personal desktop first checks the usual folder and attachment permissions. If those fail, the
 owner can answer from an exact `show` copy or a completed whole-document write in the conversation.
 It checks publication and placement again after the read. Commands, prose, observed edits and
-ambiguous versions grant nothing. The displayed content can therefore be the original output even
-when the path now contains something else. A page opens in a sandbox with only inline assets. A Markdown report cannot open local files or load images beside it.
+ambiguous versions grant nothing. A later partial edit, deletion or rename rules out a previous
+whole-document write. Up to two reads run together. The owner lets up to 16 opens and four previews
+wait and serves opens first. A reply from before a live batch cannot replace a newer copy or refusal.
+The displayed content can be the original output even when the path now contains something else.
+A page opens in a sandbox with only inline assets. A Markdown report cannot open local files or
+load images beside it.
 
 A parent can also open a local Fin’s reported document, screenshot or PDF when both conversations
 are still shared. The recorded notice must match the Session in the parent’s current roster.
