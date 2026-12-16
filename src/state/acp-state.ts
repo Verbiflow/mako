@@ -444,6 +444,11 @@ export function acpForThread(
   for (const id of ordered) {
     const conversation = state.conversations[id]
     if (!conversation) continue
+    // A followed peer can report the same native path or harness ID as an unrelated local Session.
+    if (conversation.elsewhere && identity && (
+      (identity.sessionId && conversation.sessionId && identity.sessionId !== conversation.sessionId) ||
+      (identity.threadId && conversation.threadId && identity.threadId !== conversation.threadId)
+    )) continue
     const available =
       conversation.kind === "starting" ||
       conversation.session.status !== "closed" ||

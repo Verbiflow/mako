@@ -567,7 +567,10 @@ partition, so both ends need the update for those protections.
 For a Thread running on another computer, the owner lists its project separately from its working directory.
 The rail uses that project for grouping, search and the focused folder, including when the Thread opens from an
 offline copy. The working directory still names the actual checkout. An older listing without a project falls back
-to that directory. A worktree on the reading computer with the same path says nothing about the remote project.
+to that directory. When neither is known, the Thread stays in Other sessions. A group listed only by other
+computers names its device or says “Other devices”. It ranks with the projects even without a folder.
+The desk skips local checkout and avatar lookups for those folders. A matching path or harness ID on another
+computer cannot hide a different Session. Shared Sessions still fold by Session ID.
 
 Thread pins follow the Thread ID, including when the visible Session changes or the other computer has only a live
 row. A pinned Apex without a catalog entry takes a full row above the folders. Older path pins and native rows
@@ -585,7 +588,18 @@ a known message still takes precedence over a journal write. The tip names the s
 date and time. A crossed-out monitor replaces the place icon while the device is quiet. Its reason and
 last contact appear separately in the tip and spoken label. Device contact never dates or ranks a Thread.
 A busy row can hold its place until it settles, and the order holds under the pointer. Newest first uses
-the Thread’s first Session. By name uses the displayed title. Opening a row selects it without pinning it.
+the Thread’s first Session. By name uses the displayed title. These orders also apply to the Threads list
+and search results. Apexes keep their own sort. Opening a row selects it without pinning it.
+
+Search this list (Ctrl or Command + Shift + L) looks across folders and agents on the current shelf, including
+hidden, collapsed and settled rows and Sessions whose folder is missing. Archived has its own search.
+It matches the Thread name, each Session’s title, folder and agent, the device name and the Thread, Session
+or live conversation ID. It keeps the full Thread together. Esc restores the previous view. Reset in Filter
+and sort leaves grouping alone. Recent, Archived and rail searches start at 80 results and page by 80.
+The command palette also searches Session titles and Thread IDs. Its Recent rows rank by urgency and then
+age, and typed results by match quality with recency and prior picks as boosts. Its more button adds 60
+matches for that group. Desktop Thread ages use the rail clock there too. The palette shows the project name
+and device, keeping the other computer’s full path out of the result.
 
 Only duplicate project headings add a short parent folder label. If those parents repeat or could show a
 home directory, a number distinguishes the rows instead. The hint is only for display.

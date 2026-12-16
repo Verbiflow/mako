@@ -294,7 +294,9 @@ export const ThreadRow = memo(function ThreadRow({
     return folded ? folded.members.some((member) => member.kind === "native" && member.ref.path === path) : path === ref.path
   })
   const liveFocus = useRailAcp((state) => {
-    const path = activeAcp(state)?.threadPath
+    const current = activeAcp(state)
+    if (current?.elsewhere) return "other"
+    const path = current?.threadPath
     return path ? (path === ref.path ? "this" : "other") : "none"
   })
   const liveProvider = useRailAcp((state) => acpForThread(state, ref)?.harness)

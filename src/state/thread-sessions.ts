@@ -363,6 +363,7 @@ const promptsBySession = railDerived((state) => {
     if (conversation.kind === "starting" || conversation.promptedAt === undefined) continue
     const { sessionId, promptedAt, threadPath, nativePaths } = conversation
     if (sessionId) keep(sessions, sessionId, promptedAt)
+    if (conversation.elsewhere) continue
     if (threadPath) keep(paths, threadPath, promptedAt)
     for (const path of nativePaths ?? []) keep(paths, path, promptedAt)
     if (conversation.session.nativeId) keep(identities, `${conversation.harness}:${conversation.session.nativeId}`, promptedAt)

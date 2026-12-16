@@ -51,3 +51,75 @@ const again = rail("project")
 assert.equal(age(again, 10), "25m")
 assert.equal(age(again, 0), "15m")
 console.log("The pinned catalog and live rows retain their ages across paging and grouping")
+
+// A followed parent on the other desktop has no native catalog entry here. Its native ID and
+// file name can coincide with an unrelated local file, but the two Sessions are distinct.
+const { railSearchStore, setRailSearching } = await import("@/state/rail-search")
+const { prefsStore } = await import("@/state/prefs")
+const { catalogItems } = await import("@/components/palette/palette-sources")
+const { selectAcpPresence } = await import("@/state/acp-presence")
+const { acpStore } = await import("@/state/acp-state")
+const { threadTitle } = await import("@/state/thread-titles")
+const title = "Can we pick this thread"
+const remote = id(700)
+const key = id(701)
+const folder = "D:\\projects\\orchard"
+const first: LiveSummary = {
+  session: { ...summaries[0]!.session, id: key, cwd: "", status: "ready", title: "Original review", nativeId: refs[0]!.nativeId },
+  threadPath: refs[0]!.path, threadId: remote, sessionId: id(702), threadTitle: title, elsewhere: "Studio", accountListed: true,
+  revision: 1, createdAt: ago(8_000), promptedAt: ago(6_000), movedAt: ago(1), quietSince: Date.now(),
+  fins: Array.from({ length: 127 }, (_, n) => ({
+    thread: id(1000 + n), name: "Review " + n, harness: "codex", state: { kind: "idle" as const },
+    startedAt: new Date(ago(5_800)).toISOString(),
+  })),
+}
+listLive([first])
+const parentRow = (html: string) => {
+  const rows = html.split('data-conversation-id="' + key + '"')
+  assert.equal(rows.length, 2, "exactly one parent")
+  return rows[1]!.split("data-thread-row")[0]!
+}
+setPref("railPins", [remote])
+for (const mode of ["project", "apexes", "apex-fins", "recent"] as const) {
+  const html = rail(mode)
+  const row = parentRow(html)
+  assert.match(row, /data-offline/)
+  assert.match(row, />4d</)
+  assert.match(html, /Fin started · /)
+  assert.doesNotMatch(html, /seen now/)
+  if (mode === "apex-fins") {
+    assert.equal((html.match(/data-fin-row=/g) ?? []).length, 6)
+    assert.match(html, /data-fins-more="121"/)
+  }
+}
+setPref("railPins", [])
+listLive([{ ...first, revision: 2, rail: { project: { folder } } }])
+const project = rail("project")
+assert.match(project, /data-project-name="orchard"/)
+assert.match(parentRow(project), />4d</)
+const palette = catalogItems([], new Set(), threadTitle, selectAcpPresence(acpStore.get())).find((item) => item.id === "thread:" + remote)!
+assert.equal(palette.at, Date.parse(first.fins![0]!.startedAt!))
+assert.ok(palette.fields.some((field) => field.text === "Original review"))
+assert.match(palette.meta!, /orchard.*Studio.*offline/)
+assert.ok(!palette.meta!.includes(folder))
+const path = "d:/projects/orchard"
+setPref("collapsedGroups", ["ws:" + path])
+setPref("hiddenProjects", [path])
+assert.doesNotMatch(rail("project"), /Can we pick/)
+setPref("railScope", "workspace")
+setPref("agentHarnessFilter", ["claude"])
+const saved = prefsStore.get()
+for (const query of ["can we pick", "original review", "Studio", remote, first.sessionId!, key]) {
+  railSearchStore.set({ searching: true, query })
+  assert.match(parentRow(rail("project")), />4d</)
+}
+setRailSearching(false)
+assert.doesNotMatch(rail("project"), /Can we pick/)
+assert.deepEqual(prefsStore.get(), saved)
+setPref("agentHarnessFilter", [])
+setPref("railScope", "all")
+listLive([{ ...first, revision: 3, promptedAt: ago(2) }])
+const sparse = rail("project")
+assert.match(sparse, /Other sessions/)
+assert.ok(sparse.indexOf('data-thread-id="' + remote + '"') < sparse.indexOf('data-project-name="desk"'), "the most recently worked folder can be a sparse listing")
+console.log("A followed parent with 127 Fins stays searchable by title, Session, device and identity without changing the view")

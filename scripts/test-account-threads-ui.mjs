@@ -126,8 +126,8 @@ async function checkWindow() {
 
   {
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events`)
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
     assert.equal(await evaluate(`Boolean(${row})`), false, "not listed before the account says so")
     // The fixture desk's own toast (its deliberately broken plugin) isn't what's shown here.
     await until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the fixture's toasts closed")
@@ -154,7 +154,10 @@ async function checkWindow() {
     assert.match(studioLabel, /on Studio/, "it says where it runs")
     assert.match(studioLabel, /Approve: npm test/, "and what it waits on, as a local approval is said")
     // The row's tip: its title, then where it runs and what it waits on (the calm rail's tips are a line a fact).
-    assert.equal(await evaluate(`${studioRow}.getAttribute('data-tip')`), `${studioTitle}\non Studio · Approve: npm test`)
+    const tip = await evaluate(`${studioRow}.getAttribute('data-tip')`)
+    assert.equal(tip.split("\n")[0], studioTitle)
+    assert.match(tip, /\nStarted · [^\n]+\non Studio · Approve: npm test(\n|$)/)
+    assert.ok(!tip.includes(checkout))
     await settle()
     await both("listed-waiting", ["[data-thread-row]"])
     // The project's full path occurs in neither the checkout nor the title.

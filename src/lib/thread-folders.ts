@@ -32,6 +32,8 @@ export interface ThreadFolder {
   key: string
   name: string
   cwd: string | null
+  /** Listed only by other devices. Its folder is not a local checkout. */
+  remote?: string
   rows: ProjectRow[]
   current: boolean
   pinned: boolean
@@ -185,6 +187,12 @@ export function threadBelongsToWorkspace(
     const path = normalizedPath(candidate)
     return path === root || path.startsWith(`${root}/`)
   })
+}
+
+/** The other computer owns the path. A listing can supply just a Thread, without any folder. */
+export function remoteProjectName(row: AcpPresence): string | undefined {
+  const path = threadFolderKey(row)
+  return path ? (isHomePath(path) ? "Home" : workspaceName(row.workspace ?? row.cwd)) : undefined
 }
 
 /** A session in a linked worktree files under the project it belongs to, as its host found. */
@@ -425,7 +433,9 @@ export function heldFolderRanks(held: FolderRanks, ranks: FolderRanks): FolderRa
 }
 
 function compareFolders(a: ThreadFolder, b: ThreadFolder, sortBy: RailSortBy): number {
-  if (a.cwd === null || b.cwd === null) return a.cwd === null ? 1 : -1
+  // Local scratch sessions stay at the foot. A listing without a project can hold the newest Thread.
+  if (a.cwd === null && !a.remote) return 1
+  if (b.cwd === null && !b.remote) return -1
   if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
   if (a.pinned && b.pinned) return a.pinRank - b.pinRank
   if (sortBy === "name") return a.name.localeCompare(b.name)
@@ -538,13 +548,16 @@ export function groupThreadFolders({
   const result: ThreadFolder[] = [...byCwd.entries()].map(([key, entries]) => {
     const allEntries = allByCwd.get(key) ?? entries
     const present = liveByCwd.get(key) ?? []
+    const remote = !allEntries.length && present.length && present.every((row) => row.elsewhere)
+      ? present.every((row) => row.elsewhere === present[0]!.elsewhere) ? present[0]!.elsewhere : "Other devices"
+      : undefined
     const rows = [...entries, ...present].map((row) => ({
       row,
       time: rowTime(row),
       name: sortBy === "name" ? rowTitle?.(row) ?? row.title ?? "" : "",
       id: row.threadId ?? row.sessionId ?? "",
     })).sort((a, b) => b.time - a.time || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-    const liveLatest = present.reduce((latest, presence) => Math.max(latest, presence.movedAt ?? presence.createdAt), 0)
+    const liveLatest = present.reduce((latest, presence) => Math.max(latest, presence.movedAt ?? presence.createdAt, times?.get(presence.key)?.at ?? 0), 0)
     const latest = allEntries.reduce(
       (top, ref) => ((ref.updatedAt ?? "") > top ? ref.updatedAt! : top),
       liveLatest ? new Date(liveLatest).toISOString() : ""
@@ -579,6 +592,7 @@ export function groupThreadFolders({
       key: key || "~",
       name: key ? (isHomePath(key) ? "Home" : workspaceName(key)) : "Other sessions",
       cwd: key || null,
+      ...(remote && { remote }),
       rows: rows.map(({ row }) => row),
       current: Boolean(currentKey) && key === currentKey,
       pinned:

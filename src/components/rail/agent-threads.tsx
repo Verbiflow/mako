@@ -25,8 +25,6 @@ import {
 } from "@/components/ui/popover"
 import { LiveAgentRow } from "@/components/rail/active-threads"
 import { threadAppDriver } from "@/state/thread-app"
-import type { AcpPresence } from "@/state/acp-presence"
-import type { ThreadRef } from "@/lib/types"
 import { ROW_SURFACE, ThreadRow } from "@/components/rail/thread-row"
 import { harnessLabels, harnessLabel } from "@/components/rail/harness-meta"
 import {
@@ -56,7 +54,7 @@ import {
 import { useRowFlip } from "@/components/rail/use-row-flip"
 import { useFoldAway } from "@/components/rail/use-fold-away"
 import { EMPTY_FOLD, foldThreads, foldedThreadState, presenceStatusOf, unreadReview, type FoldedThread, type FoldRow, type ThreadFold } from "@/lib/thread-fold"
-import { railSearchStore, setRailSearching, useRailSearch } from "@/state/rail-search"
+import { matchesRailSearch, railSearchStore, setRailSearching, useRailSearch } from "@/state/rail-search"
 import { useThreadGroups } from "@/state/thread-groups"
 import { RailTip } from "@/components/rail/rail-tip"
 import { keepFolderRanks, railRanksStore, releaseRevealedFolder, saveFolderRanks, useRailRanks } from "@/state/rail-ranks"
@@ -176,6 +174,7 @@ const PINNED_ROWS = 8
 /** An Apex on its own in the rail: loaded the first time one is opened, so the window's start carries none of it. */
 /** Threads the rail's Threads list draws before "Show more", and how many each press adds: the rest wait unrendered. */
 const THREAD_PAGE = 40
+const RECENT_PAGE = 80
 const FOLDER_ROWS = 6
 const LIVE_TIME_MS = 60_000
 
@@ -185,11 +184,12 @@ const staysHidden = (folder: ThreadFolder, hidden: readonly string[]) => folder.
 /** When a row's Thread began: its first Session's start, of every Session a folded row stands for. */
 function threadStarted(row: { createdAt?: number; startedAt?: string }, folded: FoldedThread | undefined): number {
   const starts = (folded?.members ?? []).map((member) => rowStarted(member.kind === "native" ? member.ref : member.presence)).filter((at) => !Number.isNaN(at))
-  return starts.length ? Math.min(...starts) : rowStarted(row)
+  const at = starts.length ? Math.min(...starts) : rowStarted(row)
+  return at === Number.MAX_SAFE_INTEGER ? Number.NaN : at
 }
 
 /** A row of the organised list: a catalog row or a conversation, when it last moved, when its Thread began, and its Thread. */
-type OrganisedRow = { key: string; at: string; thread: string | undefined; created: number } & ({ kind: "native"; ref: ThreadRef } | { kind: "live"; presence: AcpPresence })
+type OrganisedRow = { key: string; at: string; thread: string | undefined; created: number; name: string; row: ProjectRow }
 
 const INITIAL_TIME = Date.now()
 const NO_FOLDERS: ThreadFolder[] = []
@@ -258,6 +258,10 @@ export function AgentThreads() {
   useEffect(() => threadAppDriver()?.watchMarks?.(), [])
   const threadOf = useThreadGroups((state) => state.threadOf)
   const titleOf = useThreadTitleLookup()
+  const rowName = useCallback((row: ProjectRow) =>
+    titleOf(rowThread(row, threadOf), "path" in row ? row.path : row.elsewhere ? undefined : row.threadPath)
+      ?? threadName("path" in row ? undefined : row.threadTitle, row, harnessLabel),
+  [threadOf, titleOf])
   const needle = useSought().trim().toLowerCase()
   const searchActive = Boolean(needle)
   const nativeRefs = useThreads((state) => state.threads)
@@ -380,43 +384,36 @@ export function AgentThreads() {
     }
   }, [])
 
-  const counts = useMemo(() => {
-    const byHarness = new Map<string, number>()
-    for (const ref of all) {
-      byHarness.set(ref.harness, (byHarness.get(ref.harness) ?? 0) + 1)
-    }
-    return byHarness
-  }, [all])
-
   const archiveKeys = useThreadArchives((state) => state.keys)
-  const unboundLiveAgents = useMemo(() => {
+  const unbound = useMemo(() => {
     const bound = readsThreadRefs(all)
     return liveAgents.filter(
       (presence) =>
         // A Fin shows inside its Apex's Thread, as its catalog row does (`listedAsThread`).
         presence.apex === undefined &&
         (grouping === "archived" ? archivedLive(presence, archiveKeys) : !archivedLive(presence, archiveKeys) || presence.status === "running" || presence.status === "starting" || presence.status === "needs-permission") &&
-        (!filter.length || filter.includes(presence.harness)) &&
-        (scope !== "workspace" || threadBelongsToWorkspace(presence, cwd)) &&
-        (!needle || `${titleOf(rowThread(presence, threadOf), presence.threadPath) ?? presence.title ?? ""} ${presence.cwd} ${presence.workspace ?? ""} ${presence.harness}`.toLowerCase().includes(needle)) &&
         !bound(presence)
     )
-  }, [all, liveAgents, filter, scope, cwd, needle, archiveKeys, grouping, titleOf, threadOf])
+  }, [all, liveAgents, archiveKeys, grouping])
+  const counts = useMemo(() => {
+    const byHarness = new Map<string, number>()
+    for (const row of [...all, ...unbound]) byHarness.set(row.harness, (byHarness.get(row.harness) ?? 0) + 1)
+    return byHarness
+  }, [all, unbound])
 
+  // Search spans this shelf, including other folders and agents, without writing any of the person's choices.
+  const inScope = useCallback((row: ProjectRow) =>
+    searchActive || ((!filter.length || filter.includes(row.harness)) && (scope !== "workspace" || threadBelongsToWorkspace(row, cwd))),
+  [searchActive, filter, scope, cwd])
+  const unboundLiveAgents = useMemo(() => unbound.filter(inScope), [unbound, inScope])
   const matched = useMemo(() => {
-    const active = filter.length > 0 ? new Set(filter) : null
     const statusState = { ...threadsStore.get(), attention, working, externalActivity }
     return all.filter(
       (ref) =>
         (grouping === "archived" ? archivedThread(ref, archiveKeys) : !archivedThread(ref, archiveKeys) || ["working", "background", "external-active", "needs-permission"].includes(threadStatus(ref, statusState).kind)) &&
-        (scope !== "workspace" || threadBelongsToWorkspace(ref, cwd)) &&
-        (!active || active.has(ref.harness)) &&
-        (!needle ||
-          `${titleOf(rowThread(ref, threadOf), ref.path) ?? ref.title ?? ""} ${ref.cwd ?? ""} ${ref.workspace ?? ""} ${harnessLabel(ref.harness)} ${ref.model ?? ""}`
-            .toLowerCase()
-            .includes(needle))
+        inScope(ref)
     )
-  }, [all, cwd, needle, filter, scope, archiveKeys, grouping, attention, working, externalActivity, titleOf, threadOf])
+  }, [all, inScope, archiveKeys, grouping, attention, working, externalActivity])
 
   // A Thread with several Sessions is one row, wherever they run: its first
   // Session's row stands for the rest, which leave the list before anything
@@ -485,13 +482,13 @@ export function AgentThreads() {
   const asks = useMemo((): RailAsk[] => [
     ...shownRefs.flatMap((ref): RailAsk[] => {
       const kind = statuses[ref.path]?.kind
-      return kind === "needs-permission" || kind === "failed" ? [{ key: ref.path, title: titleOf(rowThread(ref, threadOf), ref.path) ?? ref.title ?? "A thread", kind }] : []
+      return kind === "needs-permission" || kind === "failed" ? [{ key: ref.path, title: rowName(ref), kind }] : []
     }),
     ...countedLive.flatMap((presence): RailAsk[] =>
       presence.status === "needs-permission" || presence.status === "failed"
-        ? [{ key: presence.key, title: titleOf(rowThread(presence, threadOf), presence.threadPath) ?? presence.title ?? "A conversation", kind: presence.status }]
+        ? [{ key: presence.key, title: rowName(presence), kind: presence.status }]
         : []),
-  ], [shownRefs, countedLive, statuses, titleOf, threadOf])
+  ], [shownRefs, countedLive, statuses, rowName])
 
   // Ranks from the last render decide this one, so a thread that is busy
   // keeps its place instead of climbing on every appended byte.
@@ -530,8 +527,7 @@ export function AgentThreads() {
             refs: shownRefs,
             live: countedLive,
             times: shownTimes,
-            rowTitle: (row) => titleOf(rowThread(row, threadOf), "path" in row ? row.path : row.threadPath)
-              ?? threadName("path" in row ? undefined : row.threadTitle, row, harnessLabel),
+            rowTitle: rowName,
             started: (row) => threadStarted(row, fold.byLead.get(projectRowKey(row))),
             currentCwd: cwd,
             listedProject,
@@ -544,7 +540,7 @@ export function AgentThreads() {
             folderMap,
           })
         : NO_FOLDERS,
-    [byProject, cwd, listedProject, shownRefs, countedLive, shownTimes, titleOf, threadOf, fold, pinned, pinnedProjects, priorities, shownRanks, sortBy, threadActivity, folderMap]
+    [byProject, cwd, listedProject, shownRefs, countedLive, shownTimes, rowName, fold, pinned, pinnedProjects, priorities, shownRanks, sortBy, threadActivity, folderMap]
   )
   const hints = useMemo(() => projectHints(grouped), [grouped])
   // A folder sits by when you last worked there, on any device: every Session counts, a Thread's folded ones too, so
@@ -605,20 +601,35 @@ export function AgentThreads() {
   const ordered = useMemo(() => {
     if (byProject) return []
     const rows: OrganisedRow[] = []
-    const date = (key: string, fallback: string) => {
+    const add = (row: ProjectRow) => {
+      const key = projectRowKey(row)
       const time = shownTimes.get(key) ?? rowTimes.get(key)
-      return time ? new Date(time.at).toISOString() : fallback
+      const at = time ? new Date(time.at).toISOString() : "path" in row ? shownRanks[key]?.at ?? row.updatedAt ?? "" : ""
+      rows.push({
+        key, at, row, thread: rowThread(row, threadOf),
+        created: threadStarted(row, fold.byLead.get(key)),
+        name: sortBy === "name" ? rowName(row) : "",
+      })
     }
     for (const ref of shownRefs) {
-      if (!showsInRecent(ref, threadActivity[ref.path])) continue
-      rows.push({ kind: "native", key: ref.path, at: date(ref.path, shownRanks[ref.path]?.at ?? ref.updatedAt ?? ""), ref, thread: rowThread(ref, threadOf), created: threadStarted(ref, fold.byLead.get(ref.path)) })
+      if (!searchActive && grouping === "recent" && !showsInRecent(ref, threadActivity[ref.path]) &&
+        !fold.byLead.has(ref.path) && !pinned.includes(ref.path)) continue
+      add(ref)
     }
-    for (const presence of shownLive) {
-      rows.push({ kind: "live", key: presence.key, at: date(presence.key, ""), presence, thread: rowThread(presence, threadOf), created: threadStarted(presence, fold.byLead.get(presence.key)) })
-    }
-    return rows.sort((a, b) => b.at.localeCompare(a.at) || (a.thread ?? a.key).localeCompare(b.thread ?? b.key))
-  }, [byProject, shownRefs, shownLive, shownRanks, shownTimes, rowTimes, threadActivity, threadOf, fold])
-  const recent = useMemo(() => organised ? [] : ordered.slice(0, 80), [organised, ordered])
+    shownLive.forEach(add)
+    return rows.sort((a, b) => {
+      const byDate = sortBy === "created"
+        ? (Number.isNaN(b.created) ? -Infinity : b.created) - (Number.isNaN(a.created) ? -Infinity : a.created)
+        : b.at.localeCompare(a.at)
+      return (sortBy === "name" ? a.name.localeCompare(b.name) : byDate) || (a.thread ?? a.key).localeCompare(b.thread ?? b.key)
+    })
+  }, [byProject, searchActive, grouping, sortBy, rowName, pinned, shownRefs, shownLive, shownRanks, shownTimes, rowTimes, threadActivity, threadOf, fold])
+  const results = useMemo(() => !needle ? ordered : ordered.filter(({ row, thread, key }) =>
+    matchesRailSearch(needle, row, thread, rowName(row), fold.byLead.get(key))
+  ), [needle, ordered, rowName, fold])
+  const [page, setPage] = useState({ grouping, needle, limit: RECENT_PAGE })
+  const limit = page.grouping === grouping && page.needle === needle ? page.limit : RECENT_PAGE
+  const recent = useMemo(() => organised ? [] : results.slice(0, limit), [organised, results, limit])
   const sections = useMemo(() => {
     if (!organised) return null
     const pinnedAt = new Map(pinned.map((path, index) => [path, index]))
@@ -634,10 +645,11 @@ export function AgentThreads() {
     if (!sections) return ""
     const quietBefore = new Date(now - SETTLED_QUIET_MS).toISOString()
     let keys = ""
-    for (const row of sections.others) {
-      const mark = state.byThread[row.thread ?? ""]
-      const quiet = row.at !== "" && row.at < quietBefore && !pinned.includes(row.key) && mark?.unreadAt == null && !mark?.status && (row.kind === "native" ? restingStatus(statuses[row.key]) : row.presence.status === "ready")
-      if (foldedAsDone(mark, now) || quiet) keys += `${row.key}\n`
+    for (const { row, thread, key, at } of sections.others) {
+      if (pinned.includes(key)) continue
+      const mark = state.byThread[thread ?? ""]
+      const quiet = at !== "" && at < quietBefore && mark?.unreadAt == null && !mark?.status && ("path" in row ? restingStatus(statuses[key]) : row.status === "ready")
+      if (foldedAsDone(mark, now) || quiet) keys += `${key}\n`
     }
     return keys
   })
@@ -661,7 +673,7 @@ export function AgentThreads() {
     const rowless = new Set(rowlessKeys.split("\n"))
     const placed = placedByHand(handOrder)
     const split = listedThreadFolders(
-      folders.filter((folder) => folder.cwd !== null && !staysHidden(folder, hiddenProjects)),
+      folders.filter((folder) => (folder.cwd !== null || folder.remote) && !staysHidden(folder, hiddenProjects)),
       unfiltered ? { now, rowless: (folder) => rowless.has(folder.key), kept: (key) => key === revealed || placed.has(key) } : undefined
     )
     return sortBy === "recent" && handOrder.length ? { listed: orderByHand(split.listed, handOrder), resting: split.resting } : split
@@ -679,7 +691,7 @@ export function AgentThreads() {
     : quietPinned.slice(0, PINNED_ROWS)
   const hiddenPinned = quietPinned.length - shownPinned.length
   const hiddenList = folders.filter((folder) => staysHidden(folder, hiddenProjects))
-  const sessions = folders.find((folder) => folder.cwd === null)
+  const sessions = folders.find((folder) => folder.cwd === null && !folder.remote)
   const priorityFolders = listed.filter(
     (folder) => folder.current || folder.pinned
   ).length
@@ -694,7 +706,7 @@ export function AgentThreads() {
     <FolderSection
       key={folder.key}
       folder={folder}
-      hint={hints.get(folder.key)}
+      hint={folder.remote ?? hints.get(folder.key)}
       now={now}
       fold={fold}
       times={rowTimes}
@@ -706,7 +718,7 @@ export function AgentThreads() {
       onPages={showPages}
     />
   )
-  const shownCheckouts = shownFolders.flatMap((folder) => (folder.cwd ? [folder.cwd] : [])).join("\n")
+  const shownCheckouts = shownFolders.flatMap((folder) => (folder.cwd && !folder.remote ? [folder.cwd] : [])).join("\n")
   useEffect(() => {
     if (shownCheckouts) followCheckouts(shownCheckouts.split("\n"))
   }, [shownCheckouts])
@@ -766,10 +778,13 @@ export function AgentThreads() {
           data-rail-scroller
           className="rail-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 [scrollbar-gutter:stable]"
         >
+          {searchActive && (filter.length || scope === "workspace") ? (
+            <p className="px-2 py-1 text-label text-faint">Searching all folders and agents</p>
+          ) : null}
           {!loaded && matched.length === 0 && unboundLiveAgents.length === 0 ? (
             <RailSkeleton />
-          ) : matched.length === 0 && unboundLiveAgents.length === 0 ? (
-            searchActive || filter.length > 0 ? (
+          ) : (searchActive ? !results.length : !matched.length && !unboundLiveAgents.length) ? (
+            searchActive || filter.length > 0 || scope === "workspace" ? (
               <p className="px-3 pt-8 text-center text-ui leading-relaxed text-faint">
                 Nothing matches.
               </p>
@@ -809,10 +824,12 @@ export function AgentThreads() {
             />
           ) : !byProject ? (
             <div className="pt-1">
-              {grouping !== "archived" ? <DraftThreads /> : null}
-              {recent.map((row) => railRow(row.kind === "native" ? row.ref : row.presence, fold, rowTimes, now, "top"))}
-              {shownRefs.length + shownLive.length > recent.length ? (
-                <button type="button" onClick={() => setRailSearching(true)} className="pressable h-7 w-full px-2 text-left text-label text-faint hover:text-foreground">Search older threads</button>
+              {!searchActive && grouping !== "archived" ? <DraftThreads /> : null}
+              {recent.map(({ row }) => railRow(row, fold, rowTimes, now, "top"))}
+              {results.length > recent.length ? (
+                <button type="button" data-recent-more={results.length - recent.length} onClick={() => setPage({ grouping, needle, limit: limit + RECENT_PAGE })} className="pressable h-7 w-full px-2 text-left text-label text-faint hover:text-foreground">
+                  Show {Math.min(RECENT_PAGE, results.length - recent.length)} more
+                </button>
               ) : null}
             </div>
           ) : (
@@ -924,7 +941,7 @@ function RailHeader({
               setRailSearching(false)
             }
           }}
-          placeholder="Search every thread"
+          placeholder={grouping === "archived" ? "Search archived threads" : "Search every thread"}
           aria-label="Search every thread"
           className="h-7 min-w-0 flex-1 bg-transparent px-1.5 text-ui text-foreground placeholder:text-faint focus:outline-none"
         />
@@ -946,6 +963,9 @@ function RailHeader({
       <span className="flex-1" />
       {/* The header's controls show while the pointer is over the rail, or one of them has focus or its menu open. */}
       <span data-rail-header-actions className="flex items-center opacity-0 transition-opacity duration-150 group-hover/rail:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 has-[[data-filter-on]]:opacity-100">
+        <button type="button" aria-label="Search this list" title="Search this list" onClick={() => setRailSearching(true)} className="pressable p-1.5 text-faint hover:bg-fill-hover hover:text-foreground">
+          <SearchIcon className="size-3.5" />
+        </button>
         <HarnessFilter counts={counts} filter={filter} />
         <IfCanChooseFolder>
           <button
@@ -1190,7 +1210,6 @@ function HarnessFilter({
               setPref("agentHarnessFilter", [])
               setPref("railSortBy", "recent")
               setPref("railScope", "all")
-              setPref("railGrouping", "apexes")
               setOpen(false)
             }}
             className="mt-1 flex w-full items-center justify-center px-2 py-1.5 text-label text-faint hover:bg-fill-hover hover:text-foreground"
@@ -1253,19 +1272,19 @@ export function FolderMenuItems({ folder, closed, hidden, movable, onToggle, onN
         </MenuItem>
       </> : null}
       <MenuSeparator />
-      {routed ? null : <>
+      {routed || folder.remote ? null : <>
         <MenuItem data-folder-action="project-settings" onSelect={() => openProjectSettings(folder.cwd)}>
           <SlidersHorizontalIcon className="size-3.5" />Project settings
         </MenuItem>
         <MenuItem onSelect={() => { void desktop.openInEditor(folder.cwd, prefsStore.get().externalEditor) }}>
           <CodeIcon className="size-3.5" />Open in editor
         </MenuItem>
+        <IfCanReveal>
+          <MenuItem onSelect={() => { void desktop.revealPath(folder.cwd) }}>
+            <FolderOpenIcon className="size-3.5" />Show the folder
+          </MenuItem>
+        </IfCanReveal>
       </>}
-      <IfCanReveal>
-        <MenuItem onSelect={() => { void desktop.revealPath(folder.cwd) }}>
-          <FolderOpenIcon className="size-3.5" />Show the folder
-        </MenuItem>
-      </IfCanReveal>
       <MenuItem onSelect={() => { void navigator.clipboard.writeText(folder.cwd).then(() => toast("Path copied")) }}>
         <CopyIcon className="size-3.5" />Copy path
       </MenuItem>
@@ -1326,6 +1345,7 @@ function sameFolderSection(before: FolderSectionProps, after: FolderSectionProps
     was.key === is.key &&
     was.name === is.name &&
     was.cwd === is.cwd &&
+    was.remote === is.remote &&
     was.current === is.current &&
     was.pinned === is.pinned &&
     was.latest === is.latest &&
@@ -1371,9 +1391,9 @@ const FolderSection = memo(function FolderSection({
     if (press.toggle) toggleFolder(folder)
   }
   const cwd = folder.cwd
-  const onNew = cwd === null ? undefined : () => void actions.newConversationIn(cwd)
+  const onNew = cwd === null || folder.remote ? undefined : () => void actions.newConversationIn(cwd)
   const onPin = cwd === null ? undefined : () => togglePinnedProject(cwd)
-  const head = useCheckoutHead(folder.cwd ?? undefined)
+  const head = useCheckoutHead(folder.remote ? undefined : folder.cwd ?? undefined)
   const contentId = `folder-${folder.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`
 
   // A Thread Done for three days leaves the rows for one "N done" line, which opens them in place.
@@ -1400,7 +1420,7 @@ const FolderSection = memo(function FolderSection({
         type="button"
         data-folder-toggle={folder.key}
         onPointerDown={movable && project ? (event) => startProjectDrag(event, { key: folder.key, name: folder.name, folder: project.cwd }) : undefined}
-        data-tip={[folder.cwd ?? folder.name, head ? (head.kind === "branch" ? `On ${checkoutSentence(head)}` : checkoutSentence(head)) : undefined, folder.pinned ? "Pinned" : undefined].filter(Boolean).join("\n")}
+        data-tip={[folder.remote ? folder.name : folder.cwd ?? folder.name, head ? (head.kind === "branch" ? `On ${checkoutSentence(head)}` : checkoutSentence(head)) : undefined, folder.pinned ? "Pinned" : undefined].filter(Boolean).join("\n")}
         aria-expanded={!closed}
         aria-controls={contentId}
         onClick={onToggle}
@@ -1410,7 +1430,7 @@ const FolderSection = memo(function FolderSection({
             pointer, so the row carries one leading mark instead of two. */}
         <span className="relative flex size-[18px] shrink-0 items-center justify-center text-faint">
           {folder.cwd ? (
-            <ProjectAvatar name={folder.name} folder={folder.cwd} className={FOLDER_MARK_HIDES} />
+            <ProjectAvatar name={folder.name} folder={folder.remote ? undefined : folder.cwd} className={FOLDER_MARK_HIDES} />
           ) : (
             <MessagesSquareIcon className={cn("size-[15px] stroke-[1.75]", FOLDER_MARK_HIDES)} />
           )}
@@ -1584,14 +1604,14 @@ function OrganisedList({ sections, fold, times, now, finsShown, settled, showSet
 }) {
   // New Apex wherever its form is: the desk's, and the laptop browser's, which mounts the same dialog.
   const apexNew = useCommandOffered("apex.new")
-  const render = (row: OrganisedRow, place: "top" | "apex") => railRow(row.kind === "native" ? row.ref : row.presence, fold, times, now, place)
+  const render = ({ row }: OrganisedRow, place: "top" | "apex") => railRow(row, fold, times, now, place)
   const settledSet = useMemo(() => new Set(settled.split("\n").filter(Boolean)), [settled])
   const open = settledSet.size ? sections.others.filter((row) => !settledSet.has(row.key)) : sections.others
   const rested = settledSet.size ? sections.others.filter((row) => settledSet.has(row.key)) : []
   const shown = open.slice(0, pages * THREAD_PAGE)
   const more = open.length - shown.length
   // Every Apex has its Thread (it's how it's known for one); its catalog row is what a pinned tile draws.
-  const apexRows = useMemo(() => sections.apexes.flatMap((row) => (row.thread ? [{ ...row, thread: row.thread, made: sections.made.has(row.thread), tileRef: row.kind === "native" ? row.ref : undefined }] : [])), [sections.apexes, sections.made])
+  const apexRows = useMemo(() => sections.apexes.flatMap((row) => (row.thread ? [{ ...row, thread: row.thread, made: sections.made.has(row.thread), tileRef: "path" in row.row ? row.row : undefined }] : [])), [sections.apexes, sections.made])
   // An Apex dragged over the title goes to the top level, out of any folder.
   const dropOnTop = useApexDrag((state) => state.drag?.into === "")
   return (
