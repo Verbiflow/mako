@@ -166,6 +166,9 @@ try {
   assert.deepEqual(z.array(Summary).parse(await onMac({ action: "copies" })).map((each) => each.name), ["cookies:example.com"], "nothing was copied")
   writeFileSync(accessFile, JSON.stringify({ checkedAt, targets: [{ kind: "vault" }] }))
 
+  writeFileSync(join(bin, "aws"), `#!/bin/sh\necho ${FAKE.awsSecret}\n`)
+  await assert.rejects(onMac({ action: "credential", aws: "work" }), (error: Error) =>
+    error.message === "AWS returned an invalid profile. Refresh it on the device and try again.")
   profile("")
   await assert.rejects(onMac({ action: "credential", aws: "work" }), /invalid expiration/)
   profile(new Date(0).toISOString())

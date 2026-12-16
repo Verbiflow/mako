@@ -109,7 +109,14 @@ const AwsExportSchema = z.lazy(() => z.object({ AccessKeyId: z.string(), SecretA
 export async function exportCredential(command: JsonObject): Promise<CredentialCopy> {
   const asked = SecretCredentialSchema.parse(command)
   if (asked.aws !== undefined) {
-    const exported = AwsExportSchema.parse(JSON.parse(await cli("aws", ["configure", "export-credentials", "--profile", asked.aws, "--format", "process"])))
+    const reply = await cli("aws", ["configure", "export-credentials", "--profile", asked.aws, "--format", "process"])
+    let exported: z.infer<typeof AwsExportSchema>
+    try {
+      exported = AwsExportSchema.parse(JSON.parse(reply))
+    } catch {
+      // JSON diagnostics can quote the reply.
+      throw new Error("AWS returned an invalid profile. Refresh it on the device and try again.")
+    }
     const region = (await cli("aws", ["configure", "get", "region", "--profile", asked.aws]).catch(() => "")).trim()
     return {
       kind: "aws",
