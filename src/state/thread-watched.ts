@@ -31,7 +31,8 @@ export function bindThreadWatched(): () => void {
     told = next
     if (next === undefined) return
     // A blur released the copy's handles and its wake check. Rejoin on focus, never on lease renewal.
-    if (event && acpStore.get().conversations[next]?.copy) void hydrateLive(next)
+    const held = acpStore.get().conversations[next]
+    if (event && held?.kind === "live" && (held.copy || held.readRefusal)) void hydrateLive(next)
     tell(next, true)
     renewing = setInterval(() => tell(next, true), THREAD_WATCHED_MS)
   }

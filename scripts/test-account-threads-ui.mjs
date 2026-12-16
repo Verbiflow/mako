@@ -268,6 +268,25 @@ async function checkWindow() {
     assert.match(await evaluate(`document.querySelector('[aria-label="Queued messages"]').innerText`), /Merge it once/)
     await capture("studio-refresh-window")
 
+    // A definitive refusal replaces the interrupted view. The draft remains local.
+    await evaluate(`(() => {
+      const previous = window.mako.liveSnapshot
+      window.mako.liveSnapshot = async id => {
+        if (id !== ${JSON.stringify(STUDIO)}) return previous(id)
+        window.mako.liveSnapshot = previous
+        throw new Error("This conversation is no longer shared by this device.")
+      }
+      return true
+    })()`)
+    await click("[data-copy-notice] button:not([aria-label])")
+    await until(`document.querySelector('[data-read-refusal]')?.innerText.includes('isn’t sharing')`, "the owner refused access")
+    await settle()
+    assert.equal(await evaluate(`document.querySelector('textarea').value`), "Keep this draft")
+    assert.match(await evaluate(`document.querySelector('textarea').placeholder`), /Draft a message until access returns/)
+    assert.doesNotMatch(await evaluate("document.body.innerText"), /Conversation could not refresh|Two decoder fixtures changed/)
+    assert.ok(await evaluate("Boolean(document.querySelector('[data-access-closed]'))"))
+    await capture("studio-access-window")
+
     // Refresh reads only the selected Session. Its owner now answers and the copy controls go away.
     const live = { ...copySnapshot, copy: undefined, epoch: "studio-live", revision: 1 }
     await evaluate(`(() => {
@@ -279,8 +298,8 @@ async function checkWindow() {
       }
       return true
     })()`)
-    await click("[data-copy-notice] button:not([aria-label])")
-    await until(`!document.querySelector('[data-copy-notice]') && !document.querySelector('[data-device-off]')`, "the copy's notice and panel gone")
+    await click("[data-read-refusal] button:not([aria-label])")
+    await until(`!document.querySelector('[data-read-refusal]') && !document.querySelector('[data-copy-notice]') && !document.querySelector('[data-device-off]')`, "the copy's notice and panel gone")
     assert.notEqual(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Queue a message for when it reconnects")
     await until(`Boolean(document.querySelector("[aria-label='Add to message']")) && document.querySelector('.composer-routing')?.childElementCount > 0`, "the composer's choices back")
     await settle()

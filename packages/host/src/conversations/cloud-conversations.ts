@@ -25,7 +25,7 @@ import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostHistoryPaging, withHos
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
-import { AdmissionRefusedError, FIN_SESSION_UNAVAILABLE, OwnerUnavailableError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
 import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
@@ -393,13 +393,11 @@ type Peer = {
   off?: { until: number; readers: Set<Entry>; checking?: AbortController; checkedPath?: number; checkedActivity?: true }
 }
 
-function snapshotRead(channel: string, args: unknown[]): boolean {
+function snapshotRead(channel: string, args: readonly unknown[]): boolean {
   return channel === "mako:live-snapshot" || (channel === "mako:live-read" && LiveHistoryReadSchema.parse(args[1]).kind === "snapshot")
 }
 
 type Connection = { deviceId: string; session: ClientSessionOverSockets; forwardedReads: Set<string> }
-
-const ROUTE_CONFLICT = "The devices disagree about where this conversation runs."
 
 function desktopLookup(channel: string, runtime?: string): boolean {
   return (channel === "mako:live-prompt-versions" || channel === "mako:live-read" ||
@@ -580,6 +578,8 @@ export class CloudConversations {
   readonly #startedOn = new Map<string, number>()
   /** The windows' reads of copies, answered as every client answers them (`CopyHistory`). */
   readonly #copyHistory = new CopyHistory()
+  // A sibling's live traffic cannot supersede this Session's interrupted read.
+  readonly #historyAnswers = new WeakMap<ReadingKey, number>()
   /** Whether this Mac heard its account since it was last away; it was, until it reads the list at its start. */
   readonly #ownerCheck: OwnerCheck
   /** The account has the cloud, as the last read found: only then can it continue a Session of this Mac's. */
@@ -786,7 +786,7 @@ export class CloudConversations {
     if (!entry) return { handled: false }
     // A focus lease or a probe can loop just like a read. None can resolve ownership by asking its sender.
     if (desktopLookup(channel, entry.runtime) && hostClient() === `gateway:desktop:${entry.runtime?.slice("d-".length)}`)
-      throw new AdmissionRefusedError(ROUTE_CONFLICT)
+      throw new AdmissionRefusedError(PEER_REFUSALS.placement)
     // A focus heartbeat is a lease renewal, never a reason to capture a Session, open a stream or wake a machine.
     if (channel === "mako:live-close" || (channel === "mako:thread-watched" && !args[1])) this.#reading?.release(id, hostClient())
     if (channel === "mako:thread-watched") {
@@ -813,6 +813,15 @@ export class CloudConversations {
         throw new Error("This device has left the account. Open the Thread on its current device.")
       if (!member) throw new Error("Waiting for the account’s device list. Reopen this Thread once connected.")
     }
+    const viewer = !hostClient().startsWith(GATEWAY_CLIENT)
+    const row = viewer && peer && reading ? this.#reading?.current(id) : undefined
+    const newest = row && snapshotRead(channel, args)
+    const previous = row && this.#historyAnswers.get(row)
+    if (writing && this.#reading?.recovering(id, hostClient()))
+      throw new AdmissionRefusedError("Refresh this Thread before sending or changing messages.")
+    if (writing) this.#reading?.checkRefusal(id)
+    if (row && channel === "mako:live-read" && !newest && this.#copyHistory.holds(id, LiveHistoryReadSchema.parse(args[1])))
+      return { handled: true, value: await this.#offCall(entry, channel, args) }
     // A successful probe can refresh history. It never redirects a queued message to a live send.
     const runtime = entry.runtime
     if (peer && runtime && this.#reading?.current(id) && !peer.direct && this.#list.quietSince(runtime.slice(2)) && (writing || reading)) {
@@ -849,17 +858,31 @@ export class CloudConversations {
         const [, input] = args as [string, { provider: string }]
         this.#cloudTakes(input.provider)
       }
+      let value: EncodedValue
       try {
-        return { handled: true, value: await this.#call(entry, channel, args) }
+        value = await this.#call(entry, channel, args)
       } catch (error) {
         // A newer owner answer overtook a confirmed refusal. Ask once for the current snapshot. Never repeat a write.
         if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !peer || peer.heard === heard || peer.off ||
             peer.direct === "removed" || this.#entries.get(id) !== entry || !snapshotRead(channel, args)) throw error
         heard = peer.heard
         path = peer.path
-        return { handled: true, value: await this.#call(entry, channel, args) }
+        value = await this.#call(entry, channel, args)
       }
+      if (newest) this.#reading?.resumed(id, hostClient())
+      return { handled: true, value }
     } catch (error) {
+      // A transport failure says nothing about sleep or delivery. Read a permitted local head
+      // only for this window. A refusal or a changed placement must never reveal a prior copy.
+      if (row && runtime && peer && this.#historyAnswers.get(row) === previous && this.#entries.get(id) === entry && this.#peers.get(runtime) === peer &&
+          peer.path === path && peer.direct !== "removed" && this.#reading?.current(id) === row && this.#reading.authorized(row)) {
+        const refusal = error instanceof Error && peerReadRefusal(error.message)
+        if ((channel === "mako:live-read" || channel === "mako:live-snapshot") && refusal)
+          this.#reading.refused(row, hostClient(), refusal)
+        else if (newest && !entry.readerClosed && !peer.off &&
+            (error instanceof HostCallTimeoutError || (error instanceof RuntimeDisconnectedError && !(error instanceof OwnerUnavailableError))))
+          return { handled: true, value: await this.#offCall(entry, channel, args, error) }
+      }
       // Its device is off (the cloud refused the call unapplied): read from its copy for a while, and say so.
       if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !entry.runtime || !peer ||
           this.#peers.get(entry.runtime) !== peer || this.#entries.get(id) !== entry) throw error
@@ -1126,6 +1149,16 @@ export class CloudConversations {
     return !!since && (since !== peer.answeredQuiet || this.#list.quietWhy(device) === "sign-out")
   }
 
+  /** Resume only windows that took a local page during an interrupted read. No probes or follows per listing. */
+  #resumeReaders(device?: string): void {
+    const summaries: LiveSummary[] = []
+    for (const id of this.#reading?.interrupted(device) ?? []) {
+      const entry = this.#entries.get(id)
+      if (entry?.summary && !entry.readerClosed) summaries.push(this.#overview(entry.summary))
+    }
+    if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries, ownerBack: true }))
+  }
+
   #routeChanged(runtime: string, route: DirectRouteState): void {
     const peer = this.#peer(runtime)
     const direct = route.via === "direct" ? route : route.why === "removed" ? "removed" : undefined
@@ -1141,6 +1174,7 @@ export class CloudConversations {
     peer.path++
     peer.off?.checking?.abort()
     if (route.via === "direct" && peer.off) void this.#checkOwner(runtime, peer)
+    else if (route.via === "direct") this.#resumeReaders(runtime.slice(2))
   }
 
   #deviceOff(entry: Entry, peer: Peer, path: number | undefined): void {
@@ -1269,7 +1303,7 @@ export class CloudConversations {
   }
 
   /** A call for a conversation whose device is off: answered from its copy in the account, as every client answers it (`CopyHistory`). */
-  async #offCall(entry: Entry, channel: string, args: unknown[]): Promise<EncodedValue> {
+  async #offCall(entry: Entry, channel: string, args: unknown[], interrupted?: Error): Promise<EncodedValue> {
     if (entry.runtime && !entry.readerClosed && (channel === "mako:live-read" || channel === "mako:live-snapshot")) this.#peers.get(entry.runtime)?.off?.readers.add(entry)
     const key = entry.finOf ? this.finKey(entry.conversationId) : undefined
     if (entry.finOf && !key) throw new Error("This Fin’s Session has changed. Open it again from its Thread.")
@@ -1278,13 +1312,15 @@ export class CloudConversations {
       (!this.#reading || !!entry.runtime && this.#reading.member(entry.runtime.slice(2))) &&
       (!row || this.#reading?.authorized(row) && this.#reading.current(entry.conversationId) === row)
     if (!valid()) throw new Error("This Session has changed. Open it again from its Thread.")
+    this.#reading?.checkRefusal(entry.conversationId)
     if (channel === "mako:read-live-file" && row && !hostClient().startsWith(GATEWAY_CLIENT)) {
       const [, path, purpose] = this.#inputs.of(channel).parse(args)
       const file = this.#reading?.output(row, path, undefined, !!purpose)
       if (file) return encodeRuntimeValue(file)
       throw new Error("This file isn’t saved here. Open it again when the other computer is online.")
     }
-    const answer = await this.#copyHistory.call(channel, args, this.#copyCall(entry))
+    const answer = await this.#copyHistory.call(channel, args, this.#copyCall(entry, interrupted))
+    this.#reading?.checkRefusal(entry.conversationId)
     if (!valid()) {
       this.#copyHistory.released(entry.conversationId)
       throw new Error("This Session has changed. Open it again from its Thread.")
@@ -1296,7 +1332,7 @@ export class CloudConversations {
    * How a conversation of a device that's off is read here: its copy by this Mac's catalog (`HostCatalog.copyPage`),
    * and a message to it kept by the account until that device takes it, under the request's own ID.
    */
-  #copyCall(entry: Entry): CopyCall {
+  #copyCall(entry: Entry, interrupted?: Error): CopyCall {
     const session = this.#waitingSession(entry)
     const account = this.#account()
     const { waitMessage, editWaiting, unwaitMessage } = account
@@ -1306,8 +1342,8 @@ export class CloudConversations {
     return {
       conversationId: entry.conversationId,
       where: entry.summary?.elsewhere ?? "Its computer",
-      capture: () => this.#copyCapture(entry),
-      ...session && waitMessage && editWaiting && unwaitMessage && {
+      capture: () => this.#copyCapture(entry, interrupted),
+      ...!interrupted && session && waitMessage && editWaiting && unwaitMessage && {
         waiting: {
           wait: async (requestId, text) => {
             answer = await waitMessage.call(account, session, requestId, { conversation: entry.conversationId, text })
@@ -1344,7 +1380,7 @@ export class CloudConversations {
   }
 
   /** A listed queue is usable even before its device has saved the first page of history. */
-  async #copyCapture(entry: Entry): Promise<CopyCapture | null> {
+  async #copyCapture(entry: Entry, interrupted?: Error): Promise<CopyCapture | null> {
     if (!entry.runtime) return null
     const session = this.#waitingSession(entry)
     const account = this.#account()
@@ -1360,11 +1396,12 @@ export class CloudConversations {
     if (row) {
       if (!this.#reading?.authorized(row))
         throw new Error("This Session has changed. Open it again from its Thread.")
-      const captured = await this.#reading.capture(row, conversation, hostClient())
+      const captured = await this.#reading.capture(row, conversation, hostClient(), !!interrupted)
       if (this.#reading.current(entry.conversationId) !== row || !this.#reading.authorized(row))
         throw new Error("This Session has changed. Open it again from its Thread.")
       if (captured) return captured
     }
+    if (interrupted) throw interrupted
     const device = entry.runtime.slice("d-".length)
     const { nativeId, harness } = entry
     const source: CopySource = { page: async (before, limit) => {
@@ -2619,6 +2656,7 @@ export class CloudConversations {
         if (!purpose) reading?.output(row, path, value)
       }
       observe?.(value)
+      if (row && snapshotRead(channel, args)) this.#historyAnswers.set(row, (this.#historyAnswers.get(row) ?? 0) + 1)
       // A move could have changed owners. A deferred close can be answered by the gateway itself.
       if (runtime && peer && peer.direct !== "removed" && peer.path === path && peer.off === off &&
           this.#session === connection && this.#entries.get(conversationId) === entry &&
@@ -2634,7 +2672,7 @@ export class CloudConversations {
       // A previous owner can forward a read after a move. Joining another request here can make
       // simultaneous readers wait on each other. Refuse only a return along the same incoming edge.
       const key = JSON.stringify([hostClient(), entry.runtime, correlationId, channel, hostHistoryPaging(), args])
-      if (connection.forwardedReads.has(key)) throw new AdmissionRefusedError(ROUTE_CONFLICT)
+      if (connection.forwardedReads.has(key)) throw new AdmissionRefusedError(PEER_REFUSALS.placement)
       connection.forwardedReads.add(key)
       try { return await ask() }
       finally { connection.forwardedReads.delete(key) }
@@ -3141,6 +3179,7 @@ export class CloudConversations {
           if (devices && devices.current === deviceId) {
             this.#reading?.reconnect()
             this.#publishListings([], true)
+            this.#resumeReaders()
           }
           // No changed row to prompt an open window. Ask once per unreachable owner, never per listing.
           for (const [runtime, peer] of this.#peers) {

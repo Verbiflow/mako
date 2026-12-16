@@ -1,7 +1,7 @@
 import type { Json } from "@mako/protocol"
 import { hostWarn } from "../base/host-log.js"
 import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
-import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { isHistoryExpired, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
 import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
@@ -38,6 +38,7 @@ export interface PeerReadingOptions {
   read(key: PeerReadingKey, input: LiveHistoryRead, signal: AbortSignal): Promise<LiveHistoryChunk | Json | undefined>
   /** Consult the current account, trust, opt-outs, placement and (for Fins) parent proof on every read. */
   authorized(key: PeerReadingKey): boolean
+  refused?(key: PeerReadingKey): void
   /** Only a complete, current owner answer can replace the index's same-device Fin routes. */
   roster?(key: PeerReadingKey, locations: readonly PeerLocation[], stamp: Stamp): void
 }
@@ -140,7 +141,7 @@ export class PeerReadingWindow {
     // An old reader or a delayed foreground answer must not cross a change of scope.
     if (changedScope) {
       this.#forget(existing)
-      this.#store.remove(id)
+      this.#store.retire(id)
       this.#prune = 0
     }
     const job: Job = existing && !changedScope ? existing :
@@ -207,6 +208,29 @@ export class PeerReadingWindow {
         this.#heads.add(job)
       }
     }
+    this.#schedule()
+  }
+
+  refusal(key: PeerReadingKey) {
+    return this.#store.refusal(key)
+  }
+
+  /** The owner refused this identity. Retire its bytes and pre-refusal reads, but let a new
+   * grant for the same listing repopulate it on a later read or reconnect. */
+  refused(key: PeerReadingKey, reason: PeerRefusal): void {
+    if (this.#closed || key.account !== this.#account || !this.#options.authorized(key)) return
+    this.#store.refuse(key, reason)
+    const job = this.#jobs.get(readingId(key))
+    if (!job) return
+    job.running?.abort()
+    job.since = this.#issued
+    job.earlier = undefined
+    job.failed = true
+    this.#foreground.delete(job)
+    this.#older.delete(job)
+    this.#heads.delete(job)
+    this.#held.delete(job.id)
+    this.#prune = 0
     this.#schedule()
   }
 
@@ -428,7 +452,11 @@ export class PeerReadingWindow {
     } catch (error) {
       if (current()) {
         job.failed = true
-        if (error instanceof RuntimeDisconnectedError) this.#paused.add(row.device)
+        const refusal = error instanceof Error && peerReadRefusal(error.message)
+        if (refusal) {
+          this.refused(row, refusal)
+          this.#options.refused?.(row)
+        } else if (error instanceof RuntimeDisconnectedError) this.#paused.add(row.device)
         // A backlog can outlive the owner's view. Reacquire once, without restarting an operation.
         else if (earlier && !job.reopened && error instanceof Error && isHistoryExpired(error)) {
           job.reopened = true
@@ -469,6 +497,7 @@ export class PeerReadingWindow {
       // equal answer cannot replace a withdrawal, even when it arrives last.
       if (job.latest && job.latest.epoch === epoch && job.latest.revision === revision &&
           (read === undefined || job.latest.read === undefined || read <= job.latest.read)) return
+      this.#store.confirmed(id)
       job.latest = { epoch, revision, read }
       if (foreground) {
         job.recheck = false

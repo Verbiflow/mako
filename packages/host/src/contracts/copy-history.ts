@@ -117,7 +117,7 @@ export interface CopyCapture {
 
 // A listing may change the selected Session or the roster without changing a single transcript entry.
 function sameListing(left: LiveSnapshot, right: LiveSnapshot): boolean {
-  return left.threadId === right.threadId && left.sessionId === right.sessionId &&
+  return left.copy?.recovering === right.copy?.recovering && left.threadId === right.threadId && left.sessionId === right.sessionId &&
     left.parent?.thread === right.parent?.thread && left.parent?.session === right.parent?.session &&
     left.order === right.order && left.accountListed === right.accountListed &&
     (left.fins === right.fins || JSON.stringify(left.fins) === JSON.stringify(right.fins)) &&
@@ -164,6 +164,12 @@ export class CopyHistory {
     if (!COPY_READS.has(channel)) throw new Error(copyRefusals.changes(call.where))
     if (channel === "mako:live-snapshot") return this.#capture(await this.#captured(call))
     return this.read(call.conversationId, LiveHistoryReadSchema.parse(args[1]), call)
+  }
+
+  /** Local tokens stay with their source, even while other Sessions are live. */
+  holds(id: string, input: LiveHistoryRead): boolean {
+    if (input.kind === "part") return this.#records.holds(id, input.record)
+    return input.kind !== "snapshot" && this.#views.get(input.token)?.id === id
   }
 
   /** A read of a copy's history, as `mako:live-read` answers one (`LiveHistoryReader.read`). */
