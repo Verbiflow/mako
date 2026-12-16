@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 41
     },
-    "sha256": "3f0d34144f081a79da19ff7b2a93722a0415c58280b82d175b9fbfab03889d03",
+    "sha256": "b2cc03a4c01a6021d311ee9162ba087546c258277d7372112e13d837eb7e1fc8",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -401,10 +401,10 @@
       "device-checkpoints:DEVICE_CHECKPOINT_MAX_BYTES": "2b3c03c5ccada665",
       "device-checkpoints:DEVICE_CHECKPOINT_PROTECTED_MS": "e4ee343ddea0000d",
       "device-checkpoints:DeviceCheckpointAnswerSchema": "8ff345f81420e407",
-      "device-checkpoints:DeviceCheckpointListSchema": "b7d10307290cc9f8",
-      "device-checkpoints:DeviceCheckpointSchema": "6585a9fa58e83adc",
-      "device-checkpoints:KeptDeviceCheckpointSchema": "dcafcd87e840d9f9",
-      "device-checkpoints:ListedDeviceCheckpointSchema": "f9b4b5d1c321264d",
+      "device-checkpoints:DeviceCheckpointListSchema": "a110032133e384b9",
+      "device-checkpoints:DeviceCheckpointSchema": "892b8fe49d5d51a6",
+      "device-checkpoints:KeptDeviceCheckpointSchema": "3c92c2ce07701dcc",
+      "device-checkpoints:ListedDeviceCheckpointSchema": "353713dcec816a32",
       "device-control:DEVICE_CALLER_TIERS[0]": "dbf9868785714c25",
       "device-control:DEVICE_CALLER_TIERS[1]": "dff0bd1de0982319",
       "device-control:DEVICE_CALLER_TIERS[2]": "e43a5493c180fde1",
@@ -641,7 +641,8 @@
       "ml-dsa:ML_DSA_65_SPKI_BYTES": "ec54e99514663edb",
       "moves:CarriedPathSchema": "07e21cc6acd46f33",
       "moves:DEVICE_MOVES_PROJECTS": "d4735e3a265e16ee",
-      "moves:DEVICE_MOVES_VERSION": "d4735e3a265e16ee",
+      "moves:DEVICE_MOVES_TRANSFER": "4e07408562bedb8b",
+      "moves:DEVICE_MOVES_VERSION": "4e07408562bedb8b",
       "moves:MOVE_ANSWER_WAIT_MS": "0812a4ef4ea9e800",
       "moves:MOVE_ARRIVAL_OP": "bd034f24492c35c5",
       "moves:MOVE_CHECKPOINT_MAX_BYTES": "bb5ee7801d9edc69",
@@ -657,14 +658,14 @@
       "moves:MOVE_TREE_FINS": "b543b2a3edcc48cc",
       "moves:MoveAnswerSchema": "3665323432fe110e",
       "moves:MoveCarryRefSchema": "b8eb81992616285a",
-      "moves:MoveCarryRepositorySchema": "187cad00dc7d9d93",
-      "moves:MoveCarrySchema": "c60979d931134bec",
+      "moves:MoveCarryRepositorySchema": "f7c851c3291ffc33",
+      "moves:MoveCarrySchema": "0873dbe62825ccbd",
       "moves:MoveCheckpointSchema": "2c6cd99ebebe7051",
       "moves:MoveClaimRequestSchema": "229ecd57f87da075",
       "moves:MoveDestinationSchema": "197f3e5a18ee4c9a",
       "moves:MoveHandOverRequestSchema": "6e5a7aae871a5dd3",
       "moves:MoveHandOverStateSchema": "9fab343589690e4e",
-      "moves:MoveLeftSchema": "c82c9ef37f5d2252",
+      "moves:MoveLeftSchema": "43a4f363622ac62c",
       "moves:MoveLeftWhySchema": "c1881a39675ace54",
       "moves:MoveOutsideFileSchema": "f0e8267b42517674",
       "moves:MoveRefuseRequestSchema": "8c8298a4fd77e4a1",
@@ -1020,7 +1021,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "b2cc03a4c01a6021d311ee9162ba087546c258277d7372112e13d837eb7e1fc8",
+        "reason": "Only peers advertising device moves 3 use private file calls and repository bases. Legacy devices and cloud arrivals retain their existing requests. Covered by scripts/test-device-moves.ts."
+      }
+    ]
   },
   "public-api": {
     "versions": {
