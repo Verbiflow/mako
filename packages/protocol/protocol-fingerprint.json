@@ -2,9 +2,9 @@
   "link": {
     "versions": {
       "PROTOCOL_VERSION": 1,
-      "LINK_VERSION": 41
+      "LINK_VERSION": 42
     },
-    "sha256": "d80dbec74321cf63dcd39212acf453bca48481189ab4babccf767fd239098490",
+    "sha256": "d37f3fe50bfeb9806be4ff4b7019d8fd33bd5a092f55e148e953e1bbb21c65e5",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -13,7 +13,7 @@
       "access-choices:AccessChoicesSchema": "038889624f4f5138",
       "access-choices:AccessChoosingSchema": "5926743918318891",
       "access-choices:AccessHarnessSchema": "9262f8e97b40b4cf",
-      "account-events:AccountEventSchema": "4af30c23d28966ca",
+      "account-events:AccountEventSchema": "8dd8d995af40579b",
       "account-events:AccountPlaceSchema": "2e84df9a8dad5a89",
       "account-home:AccountHomeAnswerSchema": "6187c04de9673f35",
       "account-home:AccountHomeFilesSchema": "b840addad15d8a0a",
@@ -729,9 +729,9 @@
       "retained-history:RETAINED_MS": "e4ee343ddea0000d",
       "retained-history:RETAINED_PAGES": "4b227777d4dd1fc6",
       "retained-history:RETAINED_SESSIONS": "2747b7c718564ba5",
-      "retained-history:RetainedAnswerSchema": "aa5fe9f686b8f7fd",
-      "retained-history:RetainedBodySchema": "ba5671695e59f569",
-      "retained-history:RetainedRequestSchema": "620f22530e448b2e",
+      "retained-history:RetainedAnswerSchema": "01c16ad8295b8349",
+      "retained-history:RetainedBodySchema": "66c6bcd62b007821",
+      "retained-history:RetainedRequestSchema": "83ec233ff54ebfb2",
       "run-artifacts:ARTIFACT_ACCOUNT_MAX_BYTES": "bf928bb8fcbdb73b",
       "run-artifacts:ARTIFACT_DIFF_MAX_BYTES": "50b4b069390c1d79",
       "run-artifacts:ARTIFACT_FILE_MAX_BYTES": "6c1ca4002509bc24",
@@ -773,7 +773,7 @@
       "runtime-frames:ACTIVITY_HEARTBEAT_MS": "d55d01d0341ed0ba",
       "runtime-frames:GatewayFrameEnvelopeSchema": "558799fc3d90376e",
       "runtime-frames:LiveFormSchema": "46c58fde83864592",
-      "runtime-frames:RuntimeFrameEnvelopeSchema": "9c660e104fbc4daa",
+      "runtime-frames:RuntimeFrameEnvelopeSchema": "28a85099e5a42def",
       "runtime-outbox:MAX_EVENT_BYTES": "aa1e50acc912c068",
       "saves:DISK_FULL_BYTES": "510f683005588fb4",
       "saves:DISK_LOW_BYTES": "39f8d58187887b48",
@@ -887,7 +887,7 @@
       "ssh:SSH_ACK_EVERY_BYTES": "54faea9b3eeffce2",
       "ssh:SSH_CHUNK_BYTES": "0f255ec16482c343",
       "ssh:SSH_WINDOW_BYTES": "50b4b069390c1d79",
-      "thread-listing:ArchivedThreadSchema": "f1080234c738b954",
+      "thread-listing:ArchivedThreadSchema": "2fd64bc89558fc10",
       "thread-listing:LISTED_AFTER": "f5ca38f748a1d6ea",
       "thread-listing:LISTED_ASK_OPTIONS": "e7f6c011776e8db7",
       "thread-listing:LISTED_FINS": "ad57366865126e55",
@@ -903,15 +903,15 @@
       "thread-listing:ListedHeadSchema": "c8274298b1c9537d",
       "thread-listing:ListedMoveSchema": "2a35fbe2a123bcfe",
       "thread-listing:ListedProjectSchema": "1b2f22474327df5a",
-      "thread-listing:ListedSessionSchema": "d92ba2b9f53e43d8",
+      "thread-listing:ListedSessionSchema": "e08d7a6a5d9cd97a",
       "thread-listing:ListedStateSchema": "a082ae33f615209f",
       "thread-listing:ListedWorkStatusSchema": "5aa834c07bedae8b",
       "thread-listing:QuietDeviceSchema": "170a28bcf5c5fe53",
       "thread-listing:QuietWhySchema": "e30a763e3b3a5a0d",
-      "thread-listing:ReportedSessionSchema": "851a359c65487cd5",
+      "thread-listing:ReportedSessionSchema": "3332fb58a067184e",
       "thread-listing:RunsOnSchema": "44f8f23ce9bc5288",
-      "thread-listing:SessionListingsSchema": "8f597405467ddce1",
-      "thread-listing:SessionsReportSchema": "e7a573d33bfdffce",
+      "thread-listing:SessionListingsSchema": "4e612c48c5287608",
+      "thread-listing:SessionsReportSchema": "0638b295b2d29641",
       "thread-taking:ThreadTakingSchema": "bd9c5f1fae468f27",
       "tree-notices:TREE_EDGES_PATH": "e0123e7153404eb3",
       "tree-notices:TREE_EDGE_LEASE_MS": "8961f1920779b168",
@@ -980,13 +980,14 @@
       "version:DEVICE_CONTROL_LINK_VERSION": "aea92132c4cbeb26",
       "version:DEVICE_MCP_LINK_VERSION": "3d914f9348c9cc0f",
       "version:DEVICE_OPERATIONS_LINK_VERSION": "d59eced1ded07f84",
+      "version:DISPLAY_REVISION_VERSION": "73475cb40a568e8d",
       "version:EPHEMERAL_LIVE_VERSION": "670671cd97404156",
       "version:FINS_VERSION": "9400f1b21cb527d7",
       "version:FIN_STATES_VERSION": "f5ca38f748a1d6ea",
       "version:FORKS_VERSION": "4523540f1504cd17",
       "version:GRANTS_PUSH_LINK_VERSION": "c6f3ac57944a5314",
       "version:LEND_LINK_VERSION": "c2356069e9d1e79c",
-      "version:LINK_VERSION": "3d914f9348c9cc0f",
+      "version:LINK_VERSION": "73475cb40a568e8d",
       "version:LISTING_VERSION": "4b227777d4dd1fc6",
       "version:LOST_TURN_LINK_VERSION": "0b918943df0962bc",
       "version:MEDIA_VERSION": "4e07408562bedb8b",
@@ -1006,7 +1007,7 @@
       "version:SESSIONS_VERSION": "ef2d127de37b942b",
       "version:SESSION_ORDER_VERSION": "785f3ec7eb32f30b",
       "version:SSH_VERSION": "e629fa6598d73276",
-      "version:SUPPORTED_VERSIONS.max": "3d914f9348c9cc0f",
+      "version:SUPPORTED_VERSIONS.max": "73475cb40a568e8d",
       "version:SUPPORTED_VERSIONS.min": "6b86b273ff34fce1",
       "version:THREAD_MARKS_VERSION": "35135aaa6cc23891",
       "version:TREE_NOTICES_LINK_VERSION": "624b60c58c9d8bfb",
@@ -1033,16 +1034,7 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "b2cc03a4c01a6021d311ee9162ba087546c258277d7372112e13d837eb7e1fc8",
-        "reason": "Only peers advertising device moves 3 use private file calls and repository bases. Legacy devices and cloud arrivals retain their existing requests. Covered by scripts/test-device-moves.ts."
-      },
-      {
-        "sha256": "c6cdf2a833d5dea25f40305217e14af71fffcb7f2b13635387cfcbb29bf18c72",
-        "reason": "Addressed requests use a dedicated registration endpoint and runs feed v3. automations-placement.mjs proves older readers only receive a skipped row without the event or request."
-      }
-    ]
+    "compatibleChanges": []
   },
   "public-api": {
     "versions": {

@@ -196,7 +196,8 @@ export class DesktopPeerReading {
       if (!owner || !this.#granted(owner)) continue
       // A capped roster cannot speak for the Fins it omitted after a new listing.
       const revision = JSON.stringify([row.activityAt, row.changedAt, row.state, row.fins,
-        row.fins?.length === LISTED_FINS ? row.listedAt : undefined])
+        row.fins?.length === LISTED_FINS ? row.listedAt : undefined,
+        ...row.displayRevision === undefined ? [] : [row.displayRevision]])
       owners.add(row.conversation)
       this.update({ ...owner, activity: at, online: !quiet(owner.device), revision, retained: retainedTarget(row),
         ...busy && { busy }, ...rosterOnly && { rosterOnly } })

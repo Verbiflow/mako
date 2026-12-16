@@ -62,9 +62,11 @@ export const PROTOCOL_VERSION = 1
  * them from the account for that cloud Thread alone (`device-control.ts`, `DEVICE_CONTROL_LINK_VERSION`). 39 says a machine goes on with a turn that ran as its
  * device's cloud checkpoint was taken, as a lost machine's turn goes on (`machine-lost`), when a continue carries one
  * (`LOST_TURN_LINK_VERSION`). 40 adds device operation receipts (`DEVICE_OPERATIONS_LINK_VERSION`). 41 adds a shared MCP call
- * on a paired desktop (`DEVICE_MCP_LINK_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
+ * on a paired desktop (`DEVICE_MCP_LINK_VERSION`). 42 carries the display revision of a journal on its
+ * Session row (`DISPLAY_REVISION_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 41
+export const LINK_VERSION = 42
+export const DISPLAY_REVISION_VERSION = 42
 export const DEVICE_MCP_LINK_VERSION = 41
 
 /** A device that understands a signed operation ticket, a deadline and a receipt lookup. */

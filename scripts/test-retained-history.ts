@@ -209,6 +209,35 @@ test("an unseen edit replaces a partial prior copy, without concatenating differ
   assert.equal(await retainedCapture({ ...f.viewerCloud, retainedHistory: undefined }, row, f.view, prior, () => true), prior)
 })
 
+test("a same-time edit supersedes a complete local page only after its own listing arrives", async t => {
+  const f = pair(t)
+  const { row, source, listed } = f
+  source.blocks = [{ type: "text", id: "only", text: "old text" }]
+  listed.displayRevision = source.revision
+  row.retained = retainedTarget(listed)
+  const seed = new PeerReadingStore(f.folder)
+  seed.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(source))!, row.activity)
+  seed.close()
+  const local = await f.capture(f.viewer())
+  assert.ok(local?.snapshot.copy && !local.snapshot.copy.partial)
+  source.blocks = [{ type: "text", id: "only", text: "new text" }]
+  source.revision++
+  const owner = f.publisher()
+  await owner.settings(row.account, row.device, { on: true, previous: null })
+  await owner.look()
+  assert.equal(f.state.writes, 0, "the old listing cannot publish the new body")
+  listed.displayRevision = source.revision
+  await owner.look()
+  assert.equal(f.state.writes, 1)
+  f.state.awake = false
+  assert.equal(await f.open(local), local)
+  assert.equal(f.state.gets, 0, "the complete local page still matches the old listing")
+  row.retained = retainedTarget(listed)
+  const updated = await f.open(local)
+  assert.ok(JSON.stringify(updated?.snapshot).includes("new text"))
+  assert.equal(f.state.gets, 1)
+})
+
 test("a capped tail stays partial and an oversized newest page sends nothing", async t => {
   const f = pair(t)
   f.source.blocks.push(...Array.from({ length: 400 }, (_, i) => ({ type: "text" as const, id: String(i + 200), text: "more" })))

@@ -10,14 +10,14 @@ export const RETAINED_MS = 168 * 60 * 60 * 1000
 
 const Target = ReportedSessionSchema.pick({
   session: true, thread: true, conversation: true, harness: true, nativeId: true,
-  generation: true, activityAt: true, changedAt: true,
+  generation: true, activityAt: true, changedAt: true, displayRevision: true,
 }).extend({ owner: z.uuid(), listedAt: z.iso.datetime() })
 export type RetainedTarget = z.infer<typeof Target>
 
 export function retainedTarget(row: ListedSession): RetainedTarget | undefined {
   if (row.runsOn.kind !== "device" || row.move || row.capture || (row.state !== "idle" && row.state !== "failed")) return
-  const { session, thread, conversation, harness, nativeId, generation, activityAt, changedAt, listedAt } = row
-  return { session, thread, conversation, harness, nativeId, generation, activityAt, changedAt, owner: row.runsOn.deviceId, listedAt }
+  const { session, thread, conversation, harness, nativeId, generation, activityAt, changedAt, displayRevision, listedAt } = row
+  return { session, thread, conversation, harness, nativeId, generation, activityAt, changedAt, displayRevision, owner: row.runsOn.deviceId, listedAt }
 }
 
 // Only visible messages can carry text. Other entries preserve their position without their contents.
@@ -29,7 +29,9 @@ const Page = z.lazy(() => z.strictObject({ start: z.int().nonnegative(), entries
 export const RetainedBodySchema = z.lazy(() => z.strictObject({
   target: Target, epoch: z.string().min(1).max(512), revision: z.int().nonnegative(),
   pages: z.array(Page).min(1).max(RETAINED_PAGES),
-}).refine(({ pages }) => pages.every((page, i) => !i || page.start + page.entries.length === pages[i - 1]?.start)))
+}).refine(({ target, revision, pages }) =>
+  (target.displayRevision === undefined || revision === target.displayRevision) &&
+  pages.every((page, i) => !i || page.start + page.entries.length === pages[i - 1]?.start)))
 export type RetainedBody = z.infer<typeof RetainedBodySchema>
 
 const Device = z.strictObject({ account: z.string().min(1).max(160), device: z.uuid() })

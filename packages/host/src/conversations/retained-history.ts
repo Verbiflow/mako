@@ -78,6 +78,8 @@ export class ReadingPublisher {
     const access = this.#sources.access()
     const summary = access?.summary(target.conversation)
     if (!summary || summary.elsewhere || summary.via) return
+    if (target.displayRevision !== undefined &&
+        (target.displayRevision !== local.displayRevision || target.displayRevision !== summary.revision)) return
     // Unchanged Sessions need no journal queries. Every actual read still needs a fresh grant.
     const stamp = JSON.stringify([target, summary.epoch, summary.revision])
     if (stamp === checked) return

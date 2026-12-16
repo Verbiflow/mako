@@ -9,6 +9,10 @@ import { PeerReadingStore, readingId, readingRevision } from "./peer-reading-sto
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
+export interface PeerCapture extends CopyCapture {
+  journal: { epoch: string | null; revision: number }
+}
+
 // The owner includes the last millisecond of the week (syncTier).
 function expiresAt(activity: number): number {
   return activity + SYNC_WINDOW_MS + 1
@@ -314,7 +318,7 @@ export class PeerReadingWindow {
   }
 
   /** Only contiguous saved pages are advertised. Never consult a transport, including on a miss. */
-  async capture(key: PeerReadingKey, conversation: CopyConversation): Promise<CopyCapture | null> {
+  async capture(key: PeerReadingKey, conversation: CopyConversation): Promise<PeerCapture | null> {
     const id = readingId(key)
     const job = this.#jobs.get(id)
     if (!job || job.row.rosterOnly || !this.#allowed(job) || conversation.conversationId !== key.conversation || conversation.harness !== key.harness) return null
@@ -330,7 +334,7 @@ export class PeerReadingWindow {
     if (head.blocks > 0 || head.base > 0) snapshot.copy = { at: head.at, partial: true }
     snapshot.epoch = `peer-${head.stamp}-${head.total}`
     this.#held.add(id)
-    return { source, snapshot }
+    return { source, snapshot, journal: { epoch: head.epoch, revision: head.version } }
   }
 
   release(key: PeerReadingKey): void {

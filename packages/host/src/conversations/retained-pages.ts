@@ -5,6 +5,7 @@ import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyCon
 import type { LiveHistoryRead, LiveHistoryChunk } from "../contracts/live-history.js"
 import type { CloudAccount } from "../usage/index.js"
 import { peerPage, type Earlier, type PeerReadingRow } from "./peer-reading-page.js"
+import type { PeerCapture } from "./peer-reading-window.js"
 
 export function retainedDigest(body: RetainedBody) {
   return createHash("sha256").update(JSON.stringify(body)).digest("hex")
@@ -37,7 +38,7 @@ export async function retainedBody(account: string, target: RetainedTarget, read
 
 /** Keep the retained answer in this read view only. It cannot certify a roster, seed the peer database or open files. */
 export async function retainedCapture(cloud: Pick<CloudAccount, "sessionEnrollment" | "currentDevice" | "retainedHistory" | "sessionAccount"> | undefined, row: PeerReadingRow, conversation: CopyConversation,
-  local: CopyCapture | null, authorized: () => boolean): Promise<CopyCapture | null> {
+  local: PeerCapture | null, authorized: () => boolean): Promise<CopyCapture | null> {
   const target = row.retained
   const current = cloud?.currentDevice?.()
   const state = cloud?.sessionAccount?.().state
@@ -49,7 +50,9 @@ export async function retainedCapture(cloud: Pick<CloudAccount, "sessionEnrollme
       target.nativeId !== row.nativeId || target.harness !== row.harness) return local
   const prior = local?.snapshot
   const activity = Date.parse(target.activityAt)
-  const fresh = prior?.copy && prior.copy.at >= Math.max(activity, Date.parse(target.listedAt))
+  const fresh = prior?.copy && (target.displayRevision === undefined
+    ? prior.copy.at >= Math.max(activity, Date.parse(target.listedAt))
+    : local?.journal.revision === target.displayRevision)
   if (fresh && !prior.copy?.partial) return local
   const enrollment = cloud.sessionEnrollment?.()
   const allowed = () => authorized() && !!enrollment && cloud.sessionEnrollment?.() === enrollment &&
@@ -60,6 +63,7 @@ export async function retainedCapture(cloud: Pick<CloudAccount, "sessionEnrollme
   if (result?.kind !== "copy") return local
   const { body, digest, at } = result
   if (JSON.stringify(body.target) !== JSON.stringify(target) || retainedDigest(body) !== digest ||
+      (local?.journal.epoch === body.epoch && local.journal.revision > body.revision) ||
       (row.live && (body.epoch !== row.live.epoch || body.revision < row.live.revision))) return local
   const entries: Entry[] = body.pages.slice().reverse().flatMap(page => page.entries.map((line, i) => {
     const id = "reading-" + (page.start + i)

@@ -381,6 +381,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
       ...shown,
       createdAt: iso(summary.createdAt),
       activityAt: iso(movedAt),
+      displayRevision: summary.revision,
       generation: execution?.generation ?? 1,
     }
     const titled = threadTitle(placed.thread)
@@ -544,23 +545,22 @@ function sameShown(left: ReportedSession, right: ReportedSession, json: (value: 
 }
 
 /**
- * A row's last activity alone is said at most this often. It moves with every batch a conversation streams, and a list
- * shows it to the minute at most; said each time, it was half the account's events (each a write there and work on
- * every device). With anything else a list shows, it goes at once.
+ * Activity and journal revisions move with every streamed batch. Group them for a minute so each batch
+ * doesn't cause an account write and work on every device. Changes to other listed fields go at once.
  */
 export const ACTIVITY_REPORT_MS = 60_000
 
 /**
  * The row the link holds after `row` is reported over `sent`: `sent` still, when all that moved is the row's last
- * activity, less than `ACTIVITY_REPORT_MS` on. The publisher comes back for that update when the minute ends.
+ * activity or journal revision, less than `ACTIVITY_REPORT_MS` on. The publisher comes back for that update when the minute ends.
  */
 function held(sent: ReportedSession | undefined, row: ReportedSession, same: (sent: ReportedSession, row: ReportedSession) => boolean, now: number): ReportedSession {
   if (sent === row) return row
   if (!sent || !same(sent, row) || sent.repository?.url !== row.repository?.url || sent.repository?.branch !== row.repository?.branch) return row
-  if (row.activityAt === sent.activityAt) return sent
+  if (row.activityAt === sent.activityAt && row.displayRevision === sent.displayRevision) return sent
   const last = Date.parse(sent.activityAt)
   const delta = Date.parse(row.activityAt) - last
-  return delta > 0 && delta < ACTIVITY_REPORT_MS && now - last < ACTIVITY_REPORT_MS ? sent : row
+  return delta >= 0 && delta < ACTIVITY_REPORT_MS && now - last < ACTIVITY_REPORT_MS ? sent : row
 }
 
 /**
@@ -618,7 +618,7 @@ export class SessionReporter {
     const changed = rows.filter((row) => {
       const sent = this.#sent.get(row.session)
       if (held(sent, row, this.#same, at) !== sent) return true
-      if (sent && sent.activityAt !== row.activityAt)
+      if (sent && (sent.activityAt !== row.activityAt || sent.displayRevision !== row.displayRevision))
         this.#activityDue = Math.min(this.#activityDue, Date.parse(sent.activityAt) + ACTIVITY_REPORT_MS)
       return false
     })
@@ -756,6 +756,8 @@ type RowsOf = (conversations: ReadonlySet<string>, paths: ReadonlySet<string>) =
 
 /** Recomputed at most this often while things change, and at least this often regardless (a rename, a move's step). */
 const REPORT_MS = 1_000
+/** Only a pending journal change needs a check. A prolonged outage falls back to the normal relink and resend. */
+const PUBLICATION_CHECKS = [5_000, 15_000, 45_000]
 /**
  * The whole list is worked out again at least this often, the safety net for what changes without an event: every
  * change that has one (a batch, a native session's write or row, a move, an archive, a rename) reworks its own rows, or
@@ -821,6 +823,9 @@ export const REPORT_WORK = "tell the account this host's Sessions"
  */
 export class SessionPublisher {
   readonly #reporter = new SessionReporter()
+  readonly #behind?: (row: ReportedSession) => boolean | undefined
+  readonly #unconfirmed = new Map<string, { row: ReportedSession; due: number; attempt: number }>()
+  #checkAt = Infinity
   readonly #appPosition: (() => { epoch: string; revision: number }) | undefined
   readonly #appsFollowing: (() => ReadonlySet<string> | undefined) | undefined
   readonly #threadPassing: ((event: RuntimeEvent) => void) | undefined
@@ -914,6 +919,8 @@ export class SessionPublisher {
     threadPassing?: (event: RuntimeEvent) => void
     publication?: () => SessionPublication
     enrollment?: () => string | undefined
+    /** This desktop's applied account listing, already held by the router. */
+    behind?: (row: ReportedSession) => boolean | undefined
     rows: () => readonly ReportedSession[] | undefined
     /** All affected Threads, even those with no rows left. An unknown path falls back to a full report. */
     rowsOf?: RowsOf
@@ -950,6 +957,7 @@ export class SessionPublisher {
     this.#threadPassing = options.threadPassing
     this.#publication = options.publication
     this.#enrollment = options.enrollment
+    this.#behind = options.behind
     this.#rows = options.rows
     this.#rowsOf = options.rowsOf
     this.#shown = options.shown
@@ -972,6 +980,7 @@ export class SessionPublisher {
   /** No report may read a store after the host releases it, even if an early callback was already queued. */
   close(): void {
     this.#closed = true
+    this.#unconfirmed.clear()
     this.#cancelDeadline()
     this.#current = undefined
     this.#stopDirect?.()
@@ -986,7 +995,7 @@ export class SessionPublisher {
 
   /** A held final edit can go from the cached rows without another batch or a catalog read. */
   #scheduleQuietReport(): void {
-    this.#reportAfter(Math.min(this.#wholeAt + SWEEP_MS, this.#expiresAt, this.#reporter.activityDue) - this.#now())
+    this.#reportAfter(Math.min(this.#wholeAt + SWEEP_MS, this.#expiresAt, this.#reporter.activityDue, this.#checkAt) - this.#now())
   }
 
   /** One wake covers pending rows, a refused send, the next expiry and the next whole-list reconcile. */
@@ -1132,6 +1141,10 @@ export class SessionPublisher {
   #reportOn(current: SessionLink | undefined): void {
     // A link reported on before, served again after a moment without one, already holds the rows.
     const enrollment = this.#enrollment?.()
+    if (!current || current.link !== this.#reportedLink || this.#listedFor !== enrollment) {
+      this.#unconfirmed.clear()
+      this.#checkAt = Infinity
+    }
     if (this.#listedFor !== enrollment) {
       this.#listed = undefined
       this.#lastSent = []
@@ -1170,6 +1183,7 @@ export class SessionPublisher {
       this.#dirty = true
       this.#toldAllAt = now
     }
+    if (now >= this.#checkAt) this.#checkPublication(current, now)
     const changed = this.#dirty || this.#touched.size > 0 || this.#touchedNative.size > 0
     if (!expiry && !changed && !this.#urgent && now < this.#reporter.activityDue && now - this.#wholeAt < SWEEP_MS) {
       this.#scheduleQuietReport()
@@ -1196,8 +1210,8 @@ export class SessionPublisher {
       const at = this.#changedAt.get(row.conversation)
       return at === undefined ? undefined : new Date(at).toISOString()
     }, now)
-    this.#scheduleQuietReport()
     if (!reports.length) {
+      this.#scheduleQuietReport()
       // A Fin's copy can expire while the Apex or another Fin keeps the very same row visible.
       if (expiry) this.#rowsSent?.()
       return
@@ -1218,6 +1232,19 @@ export class SessionPublisher {
     if (reports.every((report) => current.served.sessions(report))) {
       this.#reporter.sent(rows, now)
       this.#lastSent = rows
+      if (this.#behind && this.#rowsOf && enrollment) {
+        for (const report of reports) {
+          for (const { session } of report.gone) this.#unconfirmed.delete(session)
+          for (const row of report.listed) {
+            this.#unconfirmed.delete(row.session)
+            if (row.displayRevision === undefined || row.move || row.state === "moving" || row.capture || this.#behind(row) === false) continue
+            const due = now + PUBLICATION_CHECKS[0]!
+            this.#unconfirmed.set(row.session, { row, due, attempt: 0 })
+            this.#checkAt = Math.min(this.#checkAt, due)
+          }
+        }
+      }
+      this.#scheduleQuietReport()
       this.#rowsSent?.()
     } else {
       // Told again in full on its retry deadline, as a new link is.
@@ -1226,6 +1253,42 @@ export class SessionPublisher {
       this.#dirty = true
       this.#reportAfter(REPORT_MS)
     }
+  }
+
+  /** Check the ordinary account stream in memory. If the account still trails this owner, rebuild
+   * only the affected Threads from current authority and send at most one frame of fresh rows.
+   * Never send a cached frame, ownership inventory, withdrawal or operation on this path. */
+  #checkPublication(current: SessionLink, now: number): void {
+    this.#checkAt = Infinity
+    if (!this.#behind || !this.#rowsOf) return
+    const missing = new Map<string, ReportedSession>()
+    for (const [id, check] of this.#unconfirmed) {
+      if (check.due <= now && missing.size >= LISTED_PER_FRAME) check.due = now + REPORT_MS
+      if (check.due <= now) {
+        const behind = this.#behind(check.row)
+        if (behind) missing.set(id, check.row)
+        const delay = PUBLICATION_CHECKS[++check.attempt]
+        if (behind === false || !delay) {
+          this.#unconfirmed.delete(id)
+          continue
+        }
+        check.due = now + delay
+      }
+      this.#checkAt = Math.min(this.#checkAt, check.due)
+    }
+    if (!missing.size) return
+    const fresh = this.#rowsOf(new Set([...missing.values()].map(row => row.conversation)), new Set())
+    if (!fresh) return
+    const listed = withThreadNames(fresh.rows, this.#label, this.#named).filter(row => {
+      const expected = missing.get(row.session)
+      if (!expected || expected.displayRevision !== row.displayRevision || expected.activityAt !== row.activityAt ||
+          !sameShown(expected, row) || !this.#behind?.(row)) return false
+      missing.delete(row.session)
+      return true
+    })
+    // A superseded or withdrawn row cannot become an eligible retry on later readmission.
+    for (const id of missing.keys()) this.#unconfirmed.delete(id)
+    if (listed.length) current.served.sessions({ listed, gone: [], reportedAt: iso(now) })
   }
 
   /** The list as last reported, each Thread named as every device shows it (`withThreadNames`); undefined before one. */

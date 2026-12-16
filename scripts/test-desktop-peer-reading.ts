@@ -73,11 +73,11 @@ async function pair(t: TestContext, count = 1, options: {
   const older = randomUUID()
   const thread = ThreadIdSchema.parse(randomUUID())
   const sessions = new Map<string, SessionId>([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
-  const owned = (clock: number, working: boolean | "waiting" = false, activity = last) => ownedSessions({
+  const owned = (clock: number, working: boolean | "waiting" = false, activity = last, revision = 1) => ownedSessions({
     summaries: () => [parent, older].map(id => ({
       session: { id, ...options.native && id === parent && { nativeId: "listed-parent" }, status: id === parent && working ? "running" : "ready", harness: "codex", cwd: "",
         connection: "connected", modes: [], currentMode: null, configOptions: [] },
-      createdAt: created, revision: 1,
+      createdAt: created, revision: id === parent ? revision : 1,
     })),
     roster: id => id === parent ? agents : undefined,
     work: () => working === "waiting" ? [{
@@ -339,7 +339,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { home, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string) => {
       const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, epoch, revision: state.revision, updates: [] } })
       owner.live(parent, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)), { n: 1 })
@@ -369,24 +369,32 @@ async function pair(t: TestContext, count = 1, options: {
   }
 }
 
-test("a quiet final owner edit catches up an unopened desktop after a bare reconnect", async t => {
+for (const scenario of ["after a bare reconnect", "at the same timestamp across owner restart", "after a lost listing on an open link"]) test(`an unopened desktop gets the last owner edit ${scenario}`, async t => {
+  const sameTime = scenario === "at the same timestamp across owner restart"
+  const drop = scenario === "after a lost listing on an open link"
+  const sizes: number[] = []
   const d = await pair(t, 0)
   await d.filled()
   const id = d.row.conversation
   const start = Date.parse(d.row.activityAt)
   t.mock.timers.enable({ apis: ["Date"], now: start })
-  const journal = new LiveJournal(join(d.root, d.mac), id)
+  const folder = join(d.root, d.mac)
+  let journal = new LiveJournal(folder, id)
   const initial = { ...d.page(d.row), activityAt: start }
   journal.commit(initial)
-  const rows = () => d.owned(Date.now(), false, journal.lastMoved)
-  const publisher = new SessionPublisher({
+  const rows = () => d.owned(Date.now(), false, journal.lastMoved, journal.summary()!.revision)
+  const startPublisher = () => new SessionPublisher({
     enrollment: () => d.mac,
+    behind: row => d.home.listingBehind(row),
     rows, rowsOf: () => ({ rows: rows(), threads: new Set([d.row.thread]) }),
   })
+  let publisher = startPublisher()
   t.after(() => { publisher.close(); journal.close() })
   const current: SessionLink = {
     link: await createFakeGateway().connectRuntime(),
     served: { version: LINK_VERSION, live: () => true, ephemeral: () => true, sessions: report => {
+      sizes.push(Buffer.byteLength(JSON.stringify(report)))
+      if (drop && sizes.length === 2) return true
       const changed: ListedSession[] = []
       for (const row of SessionsReportSchema.parse(report).listed) {
         const next = { ...row, listedAt: new Date().toISOString(), runsOn: d.row.runsOn }
@@ -396,7 +404,9 @@ test("a quiet final owner edit catches up an unopened desktop after a bare recon
       }
       if (changed.length) {
         d.state.rows = d.state.rows.map(row => changed.find(each => each.session === row.session) ?? row)
-        d.change({ type: "sessions-listed", sessions: changed })
+        const event = { type: "sessions-listed" as const, sessions: changed }
+        d.change(event)
+        d.eventsFor.get(d.mac)!({ seq: d.state.seq, event })
       }
       return true
     } },
@@ -407,7 +417,8 @@ test("a quiet final owner edit catches up an unopened desktop after a bare recon
   t.mock.timers.setTime(start + 2_000)
   d.state.text = "edited"
   d.state.revision++
-  journal.commit({ ...d.page(d.row), activityAt: Date.now() }, initial)
+  const edited = { ...d.page(d.row), activityAt: sameTime ? start : Date.now() }
+  journal.commit(edited, initial)
   publisher.own({ type: "live-batch", batch: { id, revision: d.state.revision, updates: [] } })
   publisher.report(current)
   assert.equal(d.state.seq, 1, "an activity change alone waits")
@@ -419,14 +430,70 @@ test("a quiet final owner edit catches up an unopened desktop after a bare recon
   assert.ok(d.saved().some(body => body.includes("first" + id)))
   t.mock.timers.setTime(start + ACTIVITY_REPORT_MS)
   publisher.report(current)
+  if (drop) {
+    assert.equal(d.state.seq, 1, "the socket accepted a report that never reached the account")
+    assert.equal(sizes.length, 2)
+    t.mock.timers.setTime(start + ACTIVITY_REPORT_MS + 5_000)
+    publisher.report(current)
+    assert.equal(sizes.length, 3)
+    t.mock.timers.setTime(start + ACTIVITY_REPORT_MS + 65_000)
+    publisher.report(current)
+    assert.equal(sizes.length, 3, "the owner heard its own change and stopped")
+  }
   assert.equal(d.state.seq, 2, "the account learns the final edit even without another batch")
   await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("edited" + id))))
   assert.deepEqual(d.ids.slice(reads), [id])
   assert.equal(d.state.coldReads, 1)
   assert.ok(d.operations.every(op => op.passive))
   assert.equal(d.watched.size, 0)
+  if (sameTime) {
+    // A second committed edit at the same clock value survives losing every in-memory hint.
+    d.state.revision++
+    d.state.text = "replacement"
+    journal.commit({ ...d.page(d.row), activityAt: start }, edited)
+    d.state.text = "only the journal has the replacement"
+    publisher.close()
+    journal.close()
+    journal = new LiveJournal(folder, id)
+    assert.equal(journal.lastMoved, start)
+    t.mock.timers.setTime(start + ACTIVITY_REPORT_MS * 2)
+    publisher = startPublisher()
+    current.link = await createFakeGateway().connectRuntime()
+    publisher.report(current)
+    assert.equal(d.state.seq, 3)
+    await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("replacement" + id))))
+    assert.deepEqual(d.ids.slice(reads), [id, id])
+    assert.equal(d.state.rows.find(row => row.conversation === id)?.activityAt, d.row.activityAt)
+    assert.equal(d.watched.size, 0)
+    assert.ok(d.operations.every(op => op.passive))
+  }
+  t.diagnostic(JSON.stringify({ sizes, reads: d.calls.length - reads }))
   await d.offline()
-  assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("edited" + id))
+  assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes((sameTime ? "replacement" : "edited") + id))
+})
+
+test("only an older account echo from the same owner and placement can call for repair", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const report = { ...d.row, displayRevision: 2 }
+  const announce = (row: ListedSession) => d.eventsFor.get(d.mac)!({
+    seq: ++d.state.seq, event: { type: "sessions-listed", sessions: [row] },
+  })
+  assert.equal(d.home.listingBehind(report), true)
+  for (const other of [
+    report, { ...report, displayRevision: 3 }, { ...d.row, generation: 2 },
+    { ...d.row, state: "moving" as const }, { ...d.row, nativeId: "replacement" },
+    { ...d.row, runsOn: { kind: "device" as const, deviceId: d.windows } },
+    { ...d.row, conversation: randomUUID() },
+  ]) {
+    announce(other)
+    assert.equal(d.home.listingBehind(report), false)
+  }
+  d.eventsFor.get(d.mac)!({ seq: ++d.state.seq, event: { type: "sessions-unlisted", sessions: [report.session] } })
+  assert.equal(d.home.listingBehind(report), false)
+  announce(d.row)
+  d.state.enrolled = false
+  assert.equal(d.home.listingBehind(report), undefined)
 })
 
 test("free desktop opens unread parent, second Session and overflow Fin offline after restart", async (t) => {

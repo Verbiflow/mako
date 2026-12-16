@@ -15,7 +15,7 @@ import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
-import { LISTED_FINS, type ArchivedThread, type ListedSession } from "@mako/protocol/thread-listing"
+import { LISTED_FINS, type ArchivedThread, type ListedSession, type ReportedSession } from "@mako/protocol/thread-listing"
 import { attentionFact } from "@mako/protocol/attention"
 import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt, listedSummary, listedApexOf } from "../contracts/listed-conversations.js"
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
@@ -664,6 +664,21 @@ export class CloudConversations {
   start(): Promise<void> {
     this.#loading ??= this.#load().then(() => this.#watchList())
     return this.#loading
+  }
+
+  /** A socket send can succeed without reaching the account. Only an older copy of this exact
+   * placement is evidence for a repair. A gap, another owner or a withdrawal grants nothing. */
+  listingBehind(row: ReportedSession): boolean | undefined {
+    const current = this.#options.account()?.currentDevice?.()
+    if (this.#closed || !current || current.device !== this.#device || current.account !== this.#accountId ||
+        !this.#list.known || this.#repairThrough) return undefined
+    const held = this.#list.sessions().get(row.session)
+    if (!held || held.runsOn.kind !== "device" || held.runsOn.deviceId !== current.device ||
+        held.generation !== row.generation || held.thread !== row.thread || held.conversation !== row.conversation ||
+        held.move || held.state === "moving" || held.continued || held.capture || held.harness !== row.harness ||
+        held.nativeId !== row.nativeId) return false
+    return row.displayRevision !== undefined && held.activityAt <= row.activityAt &&
+      (held.displayRevision === undefined || held.displayRevision < row.displayRevision)
   }
 
   /** Since when the account has held another device quiet (its `device-quiet`), or undefined while it hasn't. */

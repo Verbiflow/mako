@@ -131,12 +131,22 @@ the local copy while the foreground reader continues. Closing the last reader re
 history handles. A returning device refreshes the selected conversation, including a Fin whose
 parent has never been opened.
 
-When only a Session's activity time moves, the owner groups updates for a minute from
+When only activity or the journal revision changes, the owner groups updates for a minute from
 the last reported activity. Its existing report timer sends the final change even if
 the Session falls quiet. Settlement and withdrawal bypass that delay.
-A reconnect skips complete copies whose listings are unchanged. If an edit changes neither
-the activity timestamp nor any listed field, an unopened copy can lag until the next
-listing change or a foreground read.
+A reconnect skips complete copies whose listings are unchanged. From link version 42 the
+owner includes the journal's persisted revision. Two edits can share the same millisecond,
+so a changed revision invalidates a saved page even after an owner restart. Activity time
+still sets the seven-day cutoff. Older links omit this field and a same-time edit may wait
+for another listing change or a foreground read.
+
+An owner desktop checks delivery against the account stream it already follows. When the
+account still shows an older revision for the same device, Thread, Session and generation,
+the owner rebuilds just the affected rows from current permissions and placement. It sends
+at most one frame per check, after 5 seconds and then after another 15 and 45 seconds if
+needed. A matching revision stops the checks. A gap or missing authority cannot authorize
+a repair. First publication, removal and older links still have the usual full report on
+a new owner link or the hourly resend.
 
 An online first open asks the owner for the newest page. A hydrated window keeps its text on
 screen while the owner checks the revision and view token. Live batches advance the view as
@@ -257,6 +267,9 @@ owner deletes them. Turning the setting off deletes this desktop's retained copi
 
 Opening a quiet owner's Session can request a saved tail from a trusted desktop on
 the same account. Each answer belongs to one current listing and placement generation.
+When the owner publishes its journal revision, the saved text must match it. This
+lets a reader detect an edit even when the listing and activity times stay the same.
+A refusal closes saved views and blocks new reads until the owner confirms access.
 The window reads a single version, marks a truncated tail partial and keeps it only
 in the open view. A retained answer grants no action, file access or Fin route. The
 existing direct reading cache has its own lifecycle. Without an upload, a current
