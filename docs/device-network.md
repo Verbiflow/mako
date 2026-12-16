@@ -36,6 +36,8 @@ When the owner supplies a larger count, Overview shows that total and says how m
 A full roster replaces the compact list, including questions and answer choices. A copy keeps the last
 reported questions readable. Answers and stops need the live owner.
 
+### Opening a Fin from another device
+
 A Fin running beside its parent appears in the parent's roster. Listing that roster reads no transcripts.
 When you select the Fin on another desktop, the desk sends its parent’s conversation ID and the Fin’s
 Thread ID. The owner looks up that one Fin in its roster and returns its current Session and conversation,
@@ -43,18 +45,40 @@ without reading either journal. The compact roster names only the Fin’s Thread
 owner for the current Session even when an older one is still on the desk. A Fin placed separately opens
 through its own account listing.
 
-The lookup is passive. Only an explicit open that finds a machine asleep can wake it.
-A signed-in personal desktop also keeps [recent reading pages](peer-reading.md) from other
-desktops on the same account, even without a compute plan. One full parent read can confirm the
-Sessions of its Fins without asking about each one. A Fin can therefore open for the first time
-while its owner is away, including after a restart. This needs a saved page and a verified route
-that still agrees with the account list. The compact list alone cannot choose a Session.
-A withdrawal, move or lost device grant ends access even for open readers.
+The lookup is passive. Only an explicit open that finds a cloud machine asleep can wake it. A personal
+device can read another device’s [reading copy](peer-reading.md) without a compute plan. The first click can work offline, even
+after restart, if the desk already has both a verified route and readable history. A complete owner
+snapshot of the parent can establish all its same-device routes at once. The desk never looks up each
+Fin to populate the roster.
+
+The route index stores up to 2,048 owner confirmations for seven days. It holds the account, device,
+generation, parent and child identities, harness bindings and timestamps. It stores no transcript or
+native path. It checks these identities against the account again after restart and when a copy read
+finishes. A refusal, withdrawal, change of owner or new binding retires the old route. A separately
+listed Session retains its own authority. An older Session on the same device can coexist with the
+one the parent names. A history page that contradicts the selected Session cannot replace it.
+
+The compact list names at most 100 Fins. A child beyond the cap needs explicit owner proof tied to
+the current listing. After that listing changes, another owner answer must establish the omitted
+child again. An incomplete snapshot cannot establish or withdraw membership. A parent’s revision
+can stand still while children change. For equal revisions in one epoch, only a later issued read
+can replace the roster. Each Fin’s own work times and state determine its refresh.
+
+If identity is missing, the desk offers a retry. A verified Fin without history can keep a draft. An outstanding selection follows
+the owner’s return until the person navigates away. An ordinary roster update cannot trigger a retry.
+The desktop’s existing listing event can mark that return with `ownerBack`. Older windows ignore
+the optional hint. Neither the account list nor the device operation format changes.
 
 The desk’s local call (`mako:remote-fin`) uses a narrow owner read (`mako:live-fin`) over the existing host
 link. This is additive. Only an owner that explicitly reports the new call missing needs the compatibility
 read of the parent’s newest history page. An empty answer, a refusal or a dropped connection never triggers
 that larger read.
+
+Run `npx tsx --test scripts/test-remote-fin-open.ts scripts/test-remote-fin-router.ts` for synthetic
+owner, gateway and reader checks. The switch test measures selection through the next event loop turn
+in memory. It requires zero owner calls and zero repeated copy reads across 128 retained selections.
+
+### Following a conversation
 
 When a device stream has lost updates that the gateway can no longer replay, the desktop host tells its
 windows which conversation missed them. Each open view checks its history with the owner, who can confirm
