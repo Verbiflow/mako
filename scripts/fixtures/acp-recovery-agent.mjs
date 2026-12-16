@@ -19,15 +19,25 @@ let release = () => {}
 /** The prompt the silent model holds, ended by a cancel or by the next prompt. */
 let held
 
+// Record only fixture markers from the agent side of the ACP connection.
+function opening(method, params) {
+  if (!process.env.FIXTURE_OPENINGS) return
+  const text = params._meta?.antigravity?.systemPrompt?.append ?? ""
+  const mark = text.includes("Project A") ? "A" : text.includes("Project B") ? "B" : "missing"
+  appendFileSync(process.env.FIXTURE_OPENINGS, `${method} ${mark} ${text.includes("agents_start") ? "routes" : "no-tools"}\n`)
+}
+
 new AgentSideConnection((connection) => ({
   async initialize() {
-    return { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [{ id: "oauth-personal", name: "Log in with Google" }] }
+    return { protocolVersion: 1, agentCapabilities: { loadSession: true, ...process.env.FIXTURE_OPENINGS && { _meta: { antigravity: { systemPrompt: { append: true } } } } }, authMethods: [{ id: "oauth-personal", name: "Log in with Google" }] }
   },
-  async newSession() {
+  async newSession(params) {
+    opening("new", params)
     if (process.env.FIXTURE_SIGNED_OUT) throw RequestError.authRequired()
     return { sessionId }
   },
   async loadSession(params) {
+    opening("load", params)
     if (process.env.FIXTURE_SIGNED_OUT) throw RequestError.authRequired()
     sessionId = params.sessionId
     return {}

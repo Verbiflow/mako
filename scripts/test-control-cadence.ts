@@ -51,8 +51,15 @@ function cadenceHost(options: { idleMs?: number; beforeInstructions?(): Promise<
   const native = { id }
   let starts = 0
   let refuse = false
+  let interrupt = false
+  let rewind = false
+  let account = "first"
   let owner: LiveConversations
   const state = (status: LiveSessionState["status"], connection: LiveSessionState["connection"] = "connected"): LiveSessionState => ({
+    executionContext: {
+      transport: FIXTURE, runtime: { kind: "unavailable", reason: FIXTURE }, store: { kind: "unavailable", reason: FIXTURE },
+      account: { kind: "configured", name: account, managed: false }, identity: { kind: "pending" },
+    },
     id, nativeId: native.id, nativePath: join(root, "native-session", native.id), harness: "test-provider", cwd: root, status, connection, modes: [], currentMode: null, configOptions: [],
   })
   const driver: ProviderLiveDriver = {
@@ -80,7 +87,12 @@ function cadenceHost(options: { idleMs?: number; beforeInstructions?(): Promise<
       dispatch.report({ kind: "submitted", source: "transport-call" })
       sent.push(text)
       owner.observe({ type: "live-session", session: state("running") })
-      owner.observe({ type: "live-update", id, update: { kind: "text", text: "Done." } })
+      if (rewind) {
+        rewind = false
+        owner.observe({ type: "live-rewound", id, run: "previous" })
+      }
+      if (!interrupt) owner.observe({ type: "live-update", id, update: { kind: "text", text: "Done." } })
+      interrupt = false
       // The turn ends after the send returns, as a harness's does, so an idle process can hibernate.
       setTimeout(() => owner.observe({ type: "live-session", session: state("ready") }), 0)
     },
@@ -114,6 +126,12 @@ function cadenceHost(options: { idleMs?: number; beforeInstructions?(): Promise<
     native,
     sent: () => [...sent],
     starts: () => starts,
+    interrupt: () => { interrupt = true },
+    rewindBeforeAnswer: () => { rewind = true },
+    switchAccount: () => {
+      account = "second"
+      owner.observe({ type: "live-session", session: state("ready") })
+    },
     hibernated: () => owner.snapshot(id)?.session.connection === "hibernated",
     start: () => owner.start("test-provider", root, { conversationId: id }),
     /** The text the harness got for `text`. */
@@ -138,7 +156,7 @@ function cadenceHost(options: { idleMs?: number; beforeInstructions?(): Promise<
 }
 
 function theRule() {
-  const at = { bindingId: "binding", generation: 1 }
+  const at = { bindingId: "binding", generation: 1, nativeId: "native-1" }
   const first = standingLines(undefined, at, { control: CONTROL, environment: ENVIRONMENT, absent: undefined })
   assert.deepEqual(first.lines, [CONTROL, ENVIRONMENT], "a transcript that holds nothing hears every line that applies")
   assert.deepEqual(standingLines(first.said, at, { control: CONTROL, environment: ENVIRONMENT }).lines, [], "nothing changed, nothing said")
@@ -159,6 +177,8 @@ function theRule() {
   // Which record a prompt reads (`heardBy`): the process's own, else the journal's for the same native session.
   const target = { ...at, nativeId: "native-1", cwd: "/work" }
   const kept = noteHeard(first.said, "native-1", "/work")
+  assert.equal(heardBy(first.said, kept, { ...target, scope: "versioned" }), undefined, "an unversioned receipt cannot silence a new note")
+  assert.deepEqual(standingLines(undefined, at, { control: CONTROL }, first.said.lines).lines, [REPLACED_LINE, CONTROL], "a rule removed after launch is withdrawn on the first turn")
   assert.equal(heardBy(first.said, undefined, target), first.said, "the same start of the same binding reads its own record")
   const resumed = heardBy(undefined, kept, { ...target, generation: 2 })
   assert.deepEqual(resumed?.lines, first.said.lines, "a new process in the same native session reads what the transcript holds")
@@ -183,6 +203,23 @@ async function throughTheConversation() {
     host.standing.environment = "This Thread's own values: ports 21160-21169."
     assert.equal(await host.send("Third"), noted([CHANGED_LINE, host.standing.environment], "Third"), "a changed line goes as a delta")
     assert.equal(await host.send("Fourth"), "Fourth")
+
+    host.standing.media = "Use B."
+    await host.refused("Refused B")
+    assert.equal(await host.send("Retry B"), noted([CHANGED_LINE, "Use B."], "Retry B"))
+    host.interrupt()
+    host.standing.media = "Use C."
+    assert.equal(await host.send("Unanswered"), noted([CHANGED_LINE, "Use C."], "Unanswered"))
+    const afterCut = await host.send("After cut")
+    assert.ok(afterCut.includes("Use C."), "an unanswered turn cannot confirm a changed rule")
+    assert.equal(await host.send("Stable"), "Stable")
+    host.interrupt()
+    host.standing.media = "Use B."
+    await host.send("Unanswered again")
+    host.standing.media = "Use C."
+    assert.ok((await host.send("Revert")).includes("Use C."), "an uncertain change may have replaced the earlier rule")
+    host.standing.media = MEDIA
+    await host.send("Restore media")
 
     // A Fin's wake that goes behind a changed line: the harness gets the note first, and the transcript draws the wake
     // from its request, as from the Fins. Saved history takes the note off too (`test-mako-prompts-saved.ts`).
@@ -216,6 +253,17 @@ async function throughTheConversation() {
     host.observe({ type: "live-update", id: host.id, update: { kind: "event", label: CONTEXT_COMPACTED } })
     await host.refused("Refused after compacting")
     assert.equal(await host.send("Retried"), noted(now, "Retried"), "a note a refused send carried goes again, whole")
+
+    host.standing.media = "A correction."
+    host.rewindBeforeAnswer()
+    await host.send("Turn rewound before the model answered")
+    assert.equal(host.owner.snapshot(host.id)?.control?.noteHeard, undefined, "the old answer cannot acknowledge the rewound context")
+    const corrected = ["A correction.", CONTROL, host.standing.environment!]
+    assert.equal(await host.send("After late answer"), noted(corrected, "After late answer"))
+    assert.equal(await host.send("Stable again"), "Stable again")
+    host.switchAccount()
+    assert.equal(await host.send("Other account"), noted(corrected, "Other account"), "the same native id on a different account cannot reuse a receipt")
+    assert.equal(await host.send("Stable here"), "Stable here")
 
     host.standing.media = undefined
     assert.equal(await host.send("Without media"), noted([REPLACED_LINE, CONTROL, host.standing.environment!], "Without media"), "a line that stops applying sends the rest whole")
@@ -252,7 +300,7 @@ async function afterARelaunch() {
 
     // The harness started a new native session under the binding (a /clear, a session it couldn't resume).
     host.native.id = randomUUID()
-    host.observe({ type: "live-session", session: { ...host.owner.snapshot(host.id)!.session, nativeId: host.native.id } })
+    host.observe({ type: "live-session", session: { ...host.owner.snapshot(host.id)!.session, nativeId: host.native.id, nativePath: join(host.owner.snapshot(host.id)!.session.cwd, "native-session", host.native.id) } })
     host.observe({ type: "live-session", session: { ...host.owner.snapshot(host.id)!.session, status: "ready" } })
     assert.equal(await host.send("New session"), noted(now, "New session"), "a new native session hears it whole, in the same process too")
     assert.equal(await relaunch("Resumed again"), "Resumed again", "and once heard there, a new process resuming it hears nothing again")

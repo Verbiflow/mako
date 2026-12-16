@@ -226,6 +226,8 @@ export interface Resident {
    * or rewinds its history and when a send fails, so the next prompt carries them all again.
    */
   controlSaid?: ControlSaid
+  /** Only the answer to this dispatch may advance the receipt. */
+  pendingNote?: { attemptId: string; generation: number; said: ControlSaid }
 }
 
 

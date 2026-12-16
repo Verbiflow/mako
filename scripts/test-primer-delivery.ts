@@ -18,9 +18,25 @@ import { z } from "zod"
 import { processRunner } from "@mako/git/process-runner"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { makoNote } from "@mako/host/conversations/mako-note"
-import { heardBy, standingLines } from "@mako/host/conversations/control-cadence"
+import { heardBy, noteHeard, standingLines, type ControlSaid } from "@mako/host/conversations/control-cadence"
 import { MAKO_SERVER_INSTRUCTIONS, primerBlocks } from "@mako/host/contracts/primer"
 import { withoutInstructions } from "@mako/host/contracts/mcp-reach"
+import { OpenCode } from "@opencode/client"
+import { controlNote, notedPrompt } from "@mako/host/base/control-launch"
+import { skillsBlock } from "@mako/host/contracts/skill-reach"
+import { ToolDelivery } from "@mako/host/harnesses/tool-delivery"
+import { acpPromptBlocks } from "@mako/host/harnesses/acp-prompt"
+import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
+import { GROK_LAYER } from "@mako/host/harnesses/grok/layer"
+import { DEVIN_LAYER } from "@mako/host/harnesses/devin/layer"
+import { cursorLayer } from "@mako/host/harnesses/cursor/layer"
+import { promptText } from "@mako/host/harnesses/cursor/sdk/driver"
+import { claudeLayer } from "@mako/host/harnesses/claude/layer"
+import { claudeInputContent } from "@mako/host/harnesses/claude/input"
+import { codexLayer } from "@mako/host/harnesses/codex/layer"
+import { codexInput } from "@mako/host/harnesses/codex/input"
+import { opencodeLayer } from "@mako/host/harnesses/opencode/layer"
+import { openCodeLegacyFetch } from "@mako/host/harnesses/opencode/legacy-api"
 import { claudeSdkOptions } from "@mako/host/harnesses/claude/sdk-options"
 import { configureOpenCodePrimer } from "@mako/host/harnesses/opencode/primer-file"
 import { createCodexEngine } from "@mako/host/harnesses/codex-app"
@@ -192,6 +208,116 @@ for (const harness of ["cursor", "grok", "devin"]) {
   }, { harness, idleMs: 15, kept: true })])
 }
 
+// Use the production input serializers. A retained system slot in this fixture never incorporates a resume's
+// configuration. Every change must therefore reach the next prompt even if the launch file itself is current.
+const TextBlocks = z.array(z.object({ type: z.literal("text"), text: z.string() })).transform(items => items[0]!.text)
+const PromptBody = z.object({ text: z.string() })
+const acp = (text: string) => TextBlocks.parse(acpPromptBlocks(text, [], {}))
+const openCode = async (text: string) => {
+  let captured = ""
+  const transport: typeof fetch = async (_url, init) => {
+    captured = PromptBody.parse(JSON.parse(String(init?.body))).text
+    return Response.json({ data: { id: "fixture" } })
+  }
+  for (const send of [transport, openCodeLegacyFetch(transport)]) {
+    captured = ""
+    const client = OpenCode.make({ baseUrl: "http://localhost", fetch: send })
+    await client.session.prompt({ sessionID: "session", id: "fixture", text, files: [] })
+    assert.equal(captured, text)
+  }
+  return captured
+}
+for (const [name, layer, serialize] of [
+  ["claude", claudeLayer.capabilities, async (text: string) => TextBlocks.parse(await claudeInputContent(text, []))],
+  ["codex", codexLayer.capabilities, (text: string) => TextBlocks.parse(codexInput(text, []))],
+  ["cursor", cursorLayer.capabilities, (text: string) => promptText(text, [])],
+  ["grok", GROK_LAYER, acp],
+  ["devin", DEVIN_LAYER, acp],
+  ["antigravity", antigravityAcp.layer, acp],
+  ["opencode", opencodeLayer.capabilities, openCode],
+] as const) cases.push([name + " changed rules", async () => {
+  const tools = { computerUrl: "http://localhost/computer", makoUrl: "http://localhost/mako", token: "" }
+  const own = layer.instructions.kind === "native"
+  const project = (mark: string) => ({ id: "project-files" as const, text: "Project " + mark })
+  let delivery: ToolDelivery
+  let mark = "A"
+  let at = { bindingId: "binding", generation: 1, nativeId: "session", cwd: "/work", scope: "account-a" }
+  const launch = (kind: "new" | "resume" | "fork") => {
+    delivery = new ToolDelivery(tools)
+    delivery.follow({
+      conversationId: at.bindingId, emit() {}, conversationTools: tools,
+      projectInstructions: { block: project(mark), paths: [], fallbackNames: [] },
+      ...kind === "resume" && { resume: at.nativeId },
+      ...kind === "fork" && { fork: { nativeId: "parent", runId: "point" } },
+    }, layer)
+  }
+  const note = makoNote({
+    cloudMachine: false, launchedWith: () => undefined, controlLine: () => undefined,
+    layer: () => layer, ownSlot: () => own, delivery: () => delivery, notices: () => [],
+    skills: async () => skillsBlock([{ name: "guide", description: "Guide " + mark }]),
+    projectFiles: async () => project(mark),
+  })
+  let said: ControlSaid | undefined
+  const send = async () => {
+    const current = await note(at.bindingId, "thread", { role: "thread" })
+    if (name === "codex") {
+      assert.equal(current.turnInstructions?.find(block => block.id === "project-files")?.text, project(mark).text)
+      assert.equal(current.turnInstructions?.some(block => block.id === "routes"), delivery!.thread === "offered")
+    }
+    const heard = heardBy(said, said && noteHeard(said, said.nativeId!, at.cwd), at)
+    const next = standingLines(heard, at, { ...current.standing, "rules:you": "Rule " + mark }, current.opening)
+    const input = await serialize(notedPrompt(controlNote(next.lines), "Go"))
+    said = next.said
+    return input
+  }
+  launch("new")
+  const first = await send()
+  assert.match(first, /Rule A/)
+  assert.equal(carries(first), !own, "no duplicate native primer")
+  assert.equal(first.includes("Project A"), !own)
+  assert.equal(await send(), "Go")
+  mark = "B"
+  const warm = await send()
+  assert.match(warm, /Rule B/)
+  assert.match(warm, /Guide B/)
+  assert.equal(warm.includes("Project B"), name !== "codex")
+  assert.ok(!carriesAny(warm))
+  assert.equal(await send(), "Go")
+  at.generation++
+  launch("resume")
+  assert.equal(await send(), "Go", "same transcript after a cold open")
+  mark = "C"
+  at.generation++
+  launch("resume")
+  const cold = await send()
+  assert.match(cold, /Rule C/)
+  assert.equal(cold.includes("Project C"), name !== "codex")
+  assert.equal(await send(), "Go")
+  delivery!.record("mako", "unavailable")
+  const lost = await send()
+  assert.match(lost, /unavailable/)
+  assert.doesNotMatch(lost, /skill read|agents_start/)
+  assert.equal(await send(), "Go")
+  delivery!.record("mako", "offered")
+  assert.match(await send(), /Guide C/)
+  at.scope = "account-b"
+  assert.match(await send(), /Rule C/)
+  said = undefined
+  assert.equal(carries(await send()), name !== "codex", "compaction leaves the developer channel to its own cadence")
+  at = { ...at, bindingId: "child", nativeId: "copy" }
+  launch("fork")
+  const forked = await send()
+  assert.match(forked, /Rule C/)
+  assert.equal(carries(forked), name !== "codex")
+  at = { ...at, bindingId: "portable", nativeId: "new" }
+  launch("new")
+  const portable = await send()
+  assert.match(portable, /Rule C/)
+  assert.equal(carries(portable), !own)
+  assert.equal(await send(), "Go")
+  console.log(name, "note bytes", { fresh: Buffer.byteLength(first) - 2, changed: Buffer.byteLength(warm) - 2, stable: 0 })
+}])
+
 cases.push(["native instruction slots", async () => {
   const root = mkdtempSync(join(tmpdir(), "mako-primer-slots-"))
   const tools = { token: "fixture", makoUrl: "http://127.0.0.1:1/mako", computerUrl: "http://127.0.0.1:1/computer" }
@@ -237,13 +363,14 @@ cases.push(["native instruction slots", async () => {
       conversationId: id, resume, conversationTools: tools,
       emit: event => { if (event.type === "live-session") states.push(event.session) },
     }, { env: { CODEX_EXECUTABLE: process.execPath, PATH: process.env.PATH, PRIMER_CALLS: log, PRIMER_ROLLOUT: join(root, "rollout.jsonl") } }))
-    const send = async (text: string) => {
-      await codex.prompt(id, text, [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
+    const send = async (text: string, project?: string) => {
+      const turnInstructions = project && [...primerBlocks({ role: "thread", noRecipe: false, computer: true }), { id: "project-files" as const, text: project }]
+      await codex.prompt(id, text, [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {}, ...turnInstructions && { turnInstructions } })
       await waitFor(() => states.at(-1)?.status === "ready", "the fixture turn never ended")
     }
     // [what it sends, whether that turn carries the primer]
-    const expected: Array<[string, boolean]> = []
-    const turn = async (text: string, primer: boolean) => { await send(text); expected.push([text, primer]) }
+    const expected: Array<[string, boolean, string | undefined]> = []
+    const turn = async (text: string, primer: boolean, project?: string) => { await send(text, project); expected.push([text, primer, project]) }
     await open()
     await turn("first", true)
     await codex.compact(id, randomUUID())
@@ -269,14 +396,23 @@ cases.push(["native instruction slots", async () => {
     await codex.close(id)
     await open()
     await turn("a new thread", true)
+    await turn("first project", true, "Project A")
+    await turn("interrupted project", true, "Project B")
+    await turn("changed project", true, "Project B")
+    const rollout = await readFile(join(root, "rollout.jsonl"), "utf8")
+    assert.ok(rollout.includes("Project B"), "an interrupted delivery may leave keys cached without writing the new text")
+    await turn("unchanged project", false, "Project B")
+    await codex.compact(id, randomUUID())
+    await waitFor(() => states.at(-1)?.status === "ready", "the changed project never compacted")
+    await turn("after changing and compacting", true, "Project B")
     const frames = (await readFile(log, "utf8")).trim().split("\n").map(line => z.object({ method: z.string(), params: z.unknown().optional() }).parse(JSON.parse(line)))
     const turns = frames.filter(frame => frame.method === "turn/start")
     assert.equal(turns.length, expected.length)
     for (const [index, frame] of turns.entries()) {
-      const [text, primer] = expected[index]!
+      const [text, primer, project] = expected[index]!
       const params = z.object({ additionalContext: z.record(z.string(), z.object({ kind: z.literal("application"), value: z.string() })).optional(), input: z.array(z.object({ text: z.string() })) }).parse(frame.params)
       assert.equal(params.input.map(item => item.text).join(""), text)
-      if (primer) assert.deepEqual(Object.values(params.additionalContext ?? {}).map((entry) => entry.value), [...BLOCKS, MAKO_SERVER_INSTRUCTIONS], `Codex "${text}" carries the primer, with the server's instructions, as the turn's developer application context, a block an entry`)
+      if (primer) assert.deepEqual(Object.values(params.additionalContext ?? {}).map((entry) => entry.value), [...BLOCKS, ...project ? [project] : [], MAKO_SERVER_INSTRUCTIONS], `Codex "${text}" carries the primer, with the server's instructions, as the turn's developer application context, a block an entry`)
       else assert.equal(params.additionalContext, undefined, `Codex "${text}": the transcript holds the primer, so the turn leaves it out`)
       assert.equal(params.input.some(item => item.text.includes(FILE_LINK)), false, "the primer never replaces the person's words")
     }

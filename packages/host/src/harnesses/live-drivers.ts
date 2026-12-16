@@ -41,8 +41,9 @@ export class LiveDrivers {
       ...admitted,
       start: async (cwd, options) => {
         this.ahead.get(driver.provider)?.abort(new Error("A start of the harness began"))
-        const launch = this.toolDelivery.get(options.conversationId)?.follow(options) ?? options
-        return admitted.start(cwd, { ...launch, projectInstructions: options.projectInstructions ?? await this.projectFiles(driver.provider, cwd) })
+        const delivery = this.toolDelivery.get(options.conversationId)
+        const launch = { ...options, projectInstructions: options.projectInstructions ?? await this.projectFiles(driver.provider, cwd) }
+        return admitted.start(cwd, delivery?.follow(launch, driver.layer) ?? launch)
       },
     })
   }

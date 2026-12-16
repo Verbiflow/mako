@@ -1,6 +1,6 @@
 import type { JsonObject } from "../../contracts/json.js"
 import { CODEX_VOCABULARY } from "@mako/sessions/harnesses"
-import type { LayerAdapter, MakoLayer } from "../../contracts/mako-layer.js"
+import type { InstructionBlock, LayerAdapter, MakoLayer } from "../../contracts/mako-layer.js"
 import { MAKO_THREAD_SERVER, withoutInstructions } from "../../contracts/mcp-reach.js"
 import { serverBlock } from "../../contracts/primer.js"
 import { spawnsRemoved } from "../mako-layer.js"
@@ -38,6 +38,11 @@ function carriesServer(layer: MakoLayer): boolean {
   return layer.instructions.some((block) => block.id === "routes") && layer.servers.some((server) => server.name === MAKO_THREAD_SERVER)
 }
 
+/** The rollout and the next turn must compare the same ordered entries, including the server text. */
+export function codexInstructions(instructions: readonly InstructionBlock[], carried = instructions.some(block => block.id === "routes")): PrimerEntries {
+  return primerEntries([...instructions, ...carried ? [serverBlock()] : []].map(block => block.text))
+}
+
 export const codexLayer: LayerAdapter<CodexLayerFragment> = {
   harness: "codex",
   capabilities: {
@@ -53,9 +58,8 @@ export const codexLayer: LayerAdapter<CodexLayerFragment> = {
   },
   apply(layer, conversation) {
     const carried = carriesServer(layer)
-    const blocks = [...layer.instructions, ...carried ? [serverBlock()] : []]
     return {
-      ...blocks.length && { instructions: primerEntries(blocks.map((block) => block.text)) },
+      ...layer.instructions.length && { instructions: codexInstructions(layer.instructions, carried) },
       servers: layer.servers.map(({ name, url }) => ({ name, url: carried && name === MAKO_THREAD_SERVER ? withoutInstructions(url) : url })),
       config: () => ({
         ...spawnsRemoved(layer, "codex", "agents.enabled", conversation) && SPAWNS_OFF,

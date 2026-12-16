@@ -23,11 +23,11 @@ import { revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { observedDriverEvents } from "./live-stages.js"
 import { requestTurnEnd, sessionTurnEnd, settleRequest, turnSpendAt, usageMark } from "./live-settlement.js"
 import { updateBinding } from "./live-sources.js"
-import { noteHeard, sameNoteHeard } from "./control-cadence.js"
+import { noteHeard, noteTarget, sameNoteHeard } from "./control-cadence.js"
 import { turnReply } from "./live-goals.js"
 
 type EventsAccess = Pick<LiveAccess,
-  "dependencies" | "bindingOwners" | "resident" | "control" | "flush" | "noteWork" | "keep" | "schedule" | "drain" | "storageFailed" | "signInHold" |
+  "dependencies" | "moves" | "bindingOwners" | "resident" | "control" | "flush" | "noteWork" | "keep" | "schedule" | "drain" | "storageFailed" | "signInHold" |
   "scheduleAutoContinue" | "goalSettled" | "turnSettled" | "goalObserved" | "goalSpent" | "nativeRewound" | "scheduleHibernation" | "clearHibernationTimer">
 
 /** The parts a driver's events land in. */
@@ -67,6 +67,7 @@ export class LiveEvents {
    */
   private forgotNote(resident: Resident): void {
     resident.controlSaid = undefined
+    resident.pendingNote = undefined
     const control = this.access.control(resident)
     if (!control.rosterForgotten || control.noteHeard) {
       const next = { ...control, rosterForgotten: true as const }
@@ -79,14 +80,19 @@ export class LiveEvents {
    * The model answered the prompt under way: the note that prompt carried is in its session's transcript, kept in the
    * journal (`noteHeard`) so a later process resuming that session hears only what changed.
    */
-  private noteAnswered(resident: Resident): void {
-    const said = resident.controlSaid
+  private noteAnswered(resident: Resident, request: LiveRequest): void {
+    const pending = resident.pendingNote
+    if (!pending || pending.generation !== resident.generation) return
+    if (request.nativeDelivery?.attemptId !== pending.attemptId || !handedOver(request)) return
+    const { said } = pending
     const control = this.access.control(resident)
-    const bindingId = control.activeBindingId
-    if (!said || said.bindingId !== bindingId) return
-    if (said.generation !== (resident.bindingGenerations.get(bindingId) ?? 0)) return
-    const nativeId = control.bindings.find((item) => item.id === bindingId)?.nativeId ?? resident.snapshot.session.nativeId
-    if (nativeId === undefined || (said.nativeId !== undefined && said.nativeId !== nativeId)) return
+    const at = noteTarget(resident, control, this.access.moves.generation(resident))
+    if (said.scope !== at.scope || said.bindingId !== at.bindingId || said.generation !== at.generation) return
+    const nativeId = at.nativeId
+    if (said.nativeId !== undefined && said.nativeId !== nativeId) return
+    resident.pendingNote = undefined
+    resident.controlSaid = { ...said, nativeId }
+    if (nativeId === undefined) return
     const kept = noteHeard(said, nativeId, resident.snapshot.session.cwd)
     if (!sameNoteHeard(control.noteHeard, kept)) resident.snapshot = { ...resident.snapshot, control: { ...control, noteHeard: kept } }
   }
@@ -244,6 +250,7 @@ export class LiveEvents {
       // The request this turn's end settles: only one the harness was given (`handedOver`), unless its process went.
       const settling = finishedRequest && (gone || handedOver(finishedRequest)) ? finishedRequest : undefined
       if ((previousStatus === "running" && event.session.status !== "running") || gone) {
+        if (settling && resident.pendingNote?.attemptId === settling.nativeDelivery?.attemptId) resident.pendingNote = undefined
         actions.settle(resident, bindingId)
         approvals.settle(resident, bindingId)
       }
@@ -382,7 +389,7 @@ export class LiveEvents {
 
   /** The conversation's updates, queued for its next flush. */
   take(resident: Resident, given: LiveBatch["updates"]): void {
-    const dispatching = resident.snapshot.requests.some(
+    const dispatching = resident.snapshot.requests.find(
       (request) => request.status === "dispatching"
     )
     // The person's variables this host holds are hidden in everything a conversation records and shows: what its
@@ -403,7 +410,7 @@ export class LiveEvents {
     // The model answering again is the end of a retry's wait.
     if (resident.snapshot.nativeActivity?.kind === "retrying" && prepared.some((update) => update.kind !== "user"))
       resident.snapshot = { ...resident.snapshot, nativeActivity: undefined }
-    if (dispatching && prepared.some(modelAnswered)) this.noteAnswered(resident)
+    if (dispatching && prepared.some(modelAnswered)) this.noteAnswered(resident, dispatching)
     const { requests } = resident.snapshot
     const unheard = (request: LiveRequest): boolean => unheardDigest(request) || unheardFolded(request, requests)
     if (prepared.some(modelAnswered) && requests.some(unheard))
