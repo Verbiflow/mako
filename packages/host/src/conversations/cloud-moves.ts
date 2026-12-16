@@ -1,3 +1,4 @@
+import type { ThreadStore } from "../threads/index.js"
 import { isDeepStrictEqual } from "node:util"
 import { cloudFinThread, CloudFinMoveSchema, CloudFinStartSchema, finMoveDigest, finMoveOp, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 import { selectionOf } from "../contracts/accounts.js"
@@ -362,7 +363,7 @@ export type CloudMovesOptions = {
   joinedAway?(session: string, op: string): void
   /** Since when a Session waits for the account's word after a going-away the account took (`AwayNotes.holds`): its parked turns don't go on here meanwhile. */
   awayHeld?(session: string): number | undefined
-  threads(): {
+  threads(): Pick<ThreadStore, "assertMovePlace"> & {
     journalPlacement(conversationId: string): { thread: ThreadId; session: SessionId } | undefined
     threadSessions(thread: ThreadId): Array<{ session: SessionId; journals: string[]; natives: Array<{ harness: string; nativeId: string }> }>
     execution(session: SessionId): SessionExecution | undefined
@@ -917,7 +918,7 @@ export class CloudMoves {
       return { thread: weighed.thread, folder: planned.folder, repository: { url }, paths: weighed.sessions.map((session) => session.path), harness: weighed.sessions[0]?.harness ?? "", planned: true, repositories, ...planned.project && { project: planned.project, ...planned.projectFrom && { projectFrom: planned.projectFrom } } }
     }
     const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" })
-    return { thread: plan.thread, folder: plan.folder, repository: plan.repository, paths: plan.sessions.map((session) => session.path), harness: plan.sessions[0]?.harness ?? "", ...plan.project && { project: plan.project, projectFrom: plan.project } }
+    return { checkPlace: () => this.#checkPlace(plan), thread: plan.thread, folder: plan.folder, repository: plan.repository, paths: plan.sessions.map((session) => session.path), harness: plan.sessions[0]?.harness ?? "", ...plan.project && { project: plan.project, projectFrom: plan.project } }
   }
 
   /**
@@ -1272,6 +1273,7 @@ export class CloudMoves {
     // A project of several repositories: the cloud Thread is made at the first's worktree, which its machine clones,
     // and the machine clones the others beside it; each goes by its own checkpoint.
     const worktrees = [...own?.worktrees ?? []].sort((left, right) => left.path.localeCompare(right.path))
+    if (own) threads.assertMovePlace(placed.thread, worktrees.length ? worktrees.map(member => member.path) : [own.path])
     const project = own && worktrees.length > 1 ? own.path : undefined
     const folder = project ? worktrees[0]?.path ?? "" : own?.path ?? this.#options.session(conversationId)?.cwd ?? ""
     const sessions: PlanSession[] = []
@@ -1657,6 +1659,7 @@ export class CloudMoves {
           // A release recovered from disk skips the store guard. An older host could have saved a
           // conflicting grant. Respect an existing answer, but never send an unchecked handoff.
           if (previous === "released") this.#checkSessions(plan)
+          this.#checkPlace(plan)
           // What only this Mac has goes first, a few files and lines at most: nothing runs the Thread now, so the
           // machine arrives with that and never with what went before the release. Then the cloud carries the rest.
           await Promise.all([
@@ -1738,6 +1741,7 @@ export class CloudMoves {
    * can't clone keeps the Thread here, never released, rather than in transit until it can.
    */
   async #ahead(plan: Plan, stageFin?: (apply: () => Promise<void>) => Promise<void>): Promise<void> {
+    this.#checkPlace(plan)
     const account = this.#account()
     const destination = await this.#destination(plan)
     // A device says first whether it takes a Thread from another at all: one from before says nothing, and is updated;
@@ -1985,6 +1989,7 @@ export class CloudMoves {
       plan.carrying = carrying
       await this.#write(plan)
     }
+    this.#checkPlace(plan)
     const phase = await destination.handOver({ claim, operations })
     hostLog("moves", "a move was handed over to carry through", { move: plan.move, ...plan.to ? { device: plan.to.device } : { cloudThread: plan.cloudThread }, operations: operations.length, phase })
   }
@@ -2118,6 +2123,7 @@ export class CloudMoves {
     try {
       // Recheck inside the store after provider shutdown. Even an unloaded parent can have a start in flight.
       const guard = () => {
+        this.#checkPlace(plan)
         if (plan.following) {
           this.#checkGroup(plan, [])
           return []
@@ -2140,6 +2146,12 @@ export class CloudMoves {
     await this.#write(plan)
   }
 
+  #checkPlace(plan: Plan): void {
+    const threads = this.#options.threads()
+    if (!threads) throw new Error("The Thread store closed.")
+    threads.assertMovePlace(plan.thread, [plan.folder, ...plan.others.map(other => other.path)])
+  }
+
   /**
    * The Thread's checkout as it stands: each repository's checkpoint, sent unless the cloud has it, then the carry
    * naming them all with the files outside its folder and its file history. Sent ahead and again after the release; a
@@ -2152,7 +2164,10 @@ export class CloudMoves {
     const progress = plan.phase === "preparing" ? new SentProgress((sent) => this.#options.step(plan.asked, plan.move, { kind: "packing", sent })) : undefined
     try {
       const destination = await this.#destination(plan)
-      const send = (checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string) => destination.sendCheckpoint(checkpoint, file, progress?.adding(checkpoint.bytes))
+      const send = (checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string) => {
+        this.#checkPlace(plan)
+        return destination.sendCheckpoint(checkpoint, file, progress?.adding(checkpoint.bytes))
+      }
       const repositories: MoveCarryRepository[] = []
       for (const [at, path] of [plan.folder, ...plan.others.map((other) => other.path)].entries()) {
         const other = at === 0 ? undefined : plan.others[at - 1]

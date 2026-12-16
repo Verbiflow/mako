@@ -452,6 +452,7 @@ export class CloudCheckpoints {
       // The project can be opted out or checkpoints switched off while Git packs the checkout.
       const allowed = async () => {
         if (await this.#isOff(thread) || await this.#options.optedOut?.(found.project)) return false
+        plan.checkPlace?.()
         const current = this.#options.account()
         return current?.sendCloudCheckpointBundle === account.sendCloudCheckpointBundle &&
           current.keepCloudCheckpoint === account.keepCloudCheckpoint

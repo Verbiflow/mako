@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { createReadStream, existsSync } from "node:fs"
-import { lstat, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join, normalize } from "node:path"
+import { z } from "zod"
 import type { Git, RunOptions } from "@mako/git"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { MOVE_CHECKPOINT_MAX_BYTES, MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
@@ -28,7 +29,6 @@ export class MoveCheckpointError extends Error {
 }
 
 const REFS = { head: "refs/mako/head", index: "refs/mako/index", work: "refs/mako/work" } as const
-const ARRIVED = "refs/mako/arrived"
 
 /** Capture's commits are Mako's, at a fixed moment, so the same checkout makes the same commits. */
 const FIXED = {
@@ -45,7 +45,8 @@ const TIMEOUT_MS = 5 * 60_000
 async function run(git: Git, options: RunOptions): Promise<string> {
   const result = await git.run({ timeoutMs: TIMEOUT_MS, maxBytes: 16 * 1024 * 1024, ...options, args: ["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", ...options.args] })
   if (result.truncated) throw new Error(`git ${options.args[0] ?? ""} wrote more than 16 MB`)
-  return result.stdout.toString("utf8").trim()
+  const output = result.stdout.toString("utf8")
+  return options.args.includes("-z") ? output : output.trim()
 }
 
 async function fileSha256(path: string): Promise<string> {
@@ -61,7 +62,7 @@ export type CheckpointTrees = { index: string; work: string }
  * A capture made earlier of the same checkout, with its trees: one that finds the same HEAD, branch and trees answers
  * with it (`reused`), the whole cost then being Git reading the index and the files' stat once.
  */
-export type CapturedBefore = { checkpoint: MoveCheckpoint; trees: CheckpointTrees }
+export type CapturedBefore = { checkpoint: MoveCheckpoint; trees: CheckpointTrees; verifyOnly?: boolean }
 
 /** Where capture writes: a private bare repository that reads the checkout's objects through an alternate. */
 export interface PrivateStore {
@@ -116,7 +117,7 @@ export async function writeCheckpoint(git: Git, checkout: string, store: Private
  * changed though nobody touched it, and following stopped and the way back merged for nothing. A file of `like`'s the
  * person deleted stays deleted; one whose objects aren't here (never laid) adds nothing.
  */
-async function addIgnoredOf(git: Git, checkout: string, like: MoveCheckpoint, env: Record<string, string>): Promise<void> {
+async function addIgnoredOf(git: Git, checkout: string, like: Pick<MoveCheckpoint, "head" | "work">, env: Record<string, string>): Promise<void> {
   const carried = await git.run({ cwd: checkout, args: ["diff", "--name-only", "--no-renames", "-z", "--diff-filter=AM", like.head, like.work], env, timeoutMs: TIMEOUT_MS, codes: [0, 128] })
   if (carried.code !== 0) return
   if (carried.truncated) throw new Error("Git truncated the checkpoint path list")
@@ -125,7 +126,7 @@ async function addIgnoredOf(git: Git, checkout: string, like: MoveCheckpoint, en
   const ignored = await git.run({ cwd: checkout, args: ["check-ignore", "-z", "--stdin"], input: `${paths.join("\0")}\0`, env, timeoutMs: TIMEOUT_MS, codes: [0, 1] })
   if (ignored.truncated) throw new Error("Git truncated the checkpoint path list")
   const candidates = ignored.stdout.toString("utf8").split("\0").filter(Boolean)
-  const present = await mapLimit(candidates, 32, async (path) => lstat(join(checkout, path)).then(() => true, () => false))
+  const present = await mapLimit(candidates, 32, async (path) => lstat(join(checkout, path)).then((entry) => entry.isFile() || entry.isSymbolicLink(), () => false))
   const hidden = candidates.filter((_, index) => present[index])
   if (!hidden.length) return
   await run(git, { cwd: checkout, args: ["add", "--force", "--pathspec-from-file=-", "--pathspec-file-nul"], input: `${hidden.join("\0")}\0`, env: { ...env, GIT_LITERAL_PATHSPECS: "1" } })
@@ -239,12 +240,58 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
     // Nothing changed since `previous`: its checkpoint stands, and no commits, refs or bundle are made again (no `file`).
     if (previous && previous.checkpoint.head === head && (previous.checkpoint.branch ?? "") === branch && previous.trees.index === trees.index && previous.trees.work === trees.work)
       return { checkpoint: previous.checkpoint, file: "", trees, reused: true, screened }
+    // A returning device needs a comparison only. Never bundle local changes just to refuse a replacement.
+    if (previous?.verifyOnly) throw new MoveCheckpointError("mismatch", "The worktree changed while the Thread was away.")
     const indexCommit = await commitIn(git, store, trees.index, head, "index")
     const workCommit = await commitIn(git, store, trees.work, head, "work")
     return { ...await writeCheckpoint(git, checkout, store, folder, { head, index: indexCommit, work: workCommit, ...branch && { branch } }, maxBytes), trees, screened }
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
+}
+
+/** A kept copy may only have tree IDs locally. A previously applied checkout has its commits here. */
+type CheckoutState = Pick<MoveCheckpoint, "head" | "branch" | "index" | "work">
+export type BeforeReplacement = { checkpoint: CheckoutState; created?: CreatedCheckout; trees?: CheckpointTrees; like?: MoveCheckpoint }
+
+/** Local evidence only. A Git directory name can be reused after a worktree is removed. */
+export const CreatedCheckoutSchema = z.lazy(() => z.object({ gitDir: z.string(), head: z.string(), identity: z.string().optional() }))
+export type CreatedCheckout = z.infer<typeof CreatedCheckoutSchema>
+
+async function directoryIdentity(gitDir: string): Promise<string> {
+  const entry = await lstat(gitDir, { bigint: true })
+  if (!entry.isDirectory()) throw new MoveCheckpointError("mismatch", "The original Git directory is missing.")
+  return `${entry.dev}:${entry.ino}:${entry.birthtimeNs}`
+}
+
+/** Reserve a new path and name the exact commit before Git writes any files.
+ * Never adopt a folder that appeared after the destination chose its name. */
+export async function createMoveWorktree(git: Git, repoRoot: string, path: string): Promise<CreatedCheckout> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  await mkdir(path, { mode: 0o700 })
+  const head = await git.output(repoRoot, ["rev-parse", "--verify", "HEAD"])
+  await git.output(repoRoot, ["worktree", "add", "--quiet", "--detach", path, head])
+  const gitDir = await git.output(path, ["rev-parse", "--absolute-git-dir"])
+  return { gitDir, head, identity: await directoryIdentity(gitDir) }
+}
+
+export function initialCheckout(created: CreatedCheckout): BeforeReplacement {
+  const { head } = created
+  return { created, checkpoint: { head, index: head, work: head } }
+}
+
+async function verifyCreatedCheckout(created: CreatedCheckout, index: string): Promise<void> {
+  if (normalize(index) !== join(created.gitDir, "index") || !created.identity || created.identity !== await directoryIdentity(created.gitDir))
+    throw new MoveCheckpointError("mismatch", "The worktree was replaced. Keep your local changes and try again.")
+}
+
+type Replacement = { before?: BeforeReplacement }
+type ApplyOptions = Replacement & { replace?: boolean; fetchMissing?: boolean }
+
+async function checkpointTrees(git: Git, checkout: string, checkpoint: CheckoutState): Promise<CheckpointTrees> {
+  const [index, work] = (await run(git, { cwd: checkout, args: ["rev-parse", checkpoint.index + "^{tree}", checkpoint.work + "^{tree}"] })).split("\n")
+  if (!index || !work) throw new MoveCheckpointError("mismatch", "Git could not verify the earlier checkout.")
+  return { index, work }
 }
 
 /**
@@ -254,36 +301,164 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
  *
  * `replace`: the checkout isn't a clean clone but a person's own, a Thread's worktree coming back from the cloud,
  * whose state the caller kept first (a checkpoint of its own). Its base is fetched from its remote when the bundle
- * needs a commit it lacks, what's checked out is replaced whatever it held, and files Git doesn't track and doesn't
- * ignore are cleared, as the checkpoint's own are what stands; ignored files (installs, builds) stay.
+ * needs a commit it lacks. Only the files in the verified worktree are replaced. Ignored files stay local.
  */
-export async function applyMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: { replace?: boolean } = {}): Promise<void> {
+export async function applyMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: ApplyOptions = {}): Promise<void> {
+  const apply = await prepareMoveCheckpoint(git, checkout, file, checkpoint, options)
+  await apply()
+}
+
+/**
+ * Import the objects without touching the working tree, index or any refs. A project can discard this bundle
+ * before downloading the next and wait for every import to succeed before applying the first.
+ */
+export async function prepareMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: ApplyOptions = {}): Promise<PreparedCheckpoint> {
   if ((await fileSha256(file)) !== checkpoint.sha256) throw new MoveCheckpointError("mismatch", "The checkpoint's bytes aren't the ones it names.")
   const verify = () => git.run({ cwd: checkout, args: ["bundle", "verify", "--quiet", file], codes: [0, 1], timeoutMs: TIMEOUT_MS })
   let verified = await verify()
-  if (verified.code !== 0 && options.replace) {
+  if (verified.code !== 0 && (options.replace || options.fetchMissing)) {
     // The cloud's clone may stand on newer commits of the remote than this checkout has seen.
     await run(git, { cwd: checkout, args: ["fetch", "--quiet", "--no-tags", "origin"] })
     verified = await verify()
   }
   if (verified.code !== 0) throw new MoveCheckpointError("missing-base", `This clone lacks a commit the checkpoint builds on: ${verified.stderr.trim().split("\n").at(-1) ?? "Git refused the bundle"}`)
-  await run(git, { cwd: checkout, args: ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", file, `refs/mako/*:${ARRIVED}/*`] })
-  try {
-    const force = options.replace ? ["--force"] : []
-    await run(git, { cwd: checkout, args: checkpoint.branch ? ["checkout", "--quiet", ...force, "-B", checkpoint.branch, checkpoint.head] : ["checkout", "--quiet", ...force, "--detach", checkpoint.head] })
-    if (options.replace) await run(git, { cwd: checkout, args: ["clean", "--quiet", "-d", "--force"] })
-    // The files, then the index: what's staged stays staged, what isn't stays a change, untracked files stay untracked.
-    await run(git, { cwd: checkout, args: ["read-tree", "-u", "--reset", checkpoint.work] })
-    // `--reset`, which reads as `-m` without refusing: each entry whose file is the index's keeps the stat the line above
-    // just took, so the checks after it and this checkout's next `git status` look at a file only where it differs,
-    // rather than hashing every file again.
-    await run(git, { cwd: checkout, args: ["read-tree", "--reset", checkpoint.index] })
-    if (checkpoint.branch) await trackPushed(git, checkout, checkpoint.branch)
-  } finally {
-    const input = Object.keys(REFS).map((ref) => "delete " + ARRIVED + "/" + ref + "\n").join("")
-    await run(git, { cwd: checkout, args: ["update-ref", "--stdin"], input }).catch(() => undefined)
+  const refs = (await run(git, { cwd: checkout, args: ["bundle", "unbundle", file] })).split("\n")
+  // A HEAD already on the remote can be excluded by the sender. The two synthetic commits must be present.
+  if (!refs.includes(checkpoint.index + " " + REFS.index) || !refs.includes(checkpoint.work + " " + REFS.work))
+    throw new MoveCheckpointError("mismatch", "The bundle doesn't name the checkpoint's index and files.")
+  const parents = await run(git, { cwd: checkout, args: ["rev-parse", checkpoint.index + "^", checkpoint.work + "^"] })
+  if (parents !== checkpoint.head + "\n" + checkpoint.head)
+    throw new MoveCheckpointError("mismatch", "The bundle's index and files aren't based on the expected HEAD.")
+  if (checkpoint.branch && await run(git, { cwd: checkout, args: ["check-ref-format", "--branch", checkpoint.branch] }) !== checkpoint.branch)
+    throw new MoveCheckpointError("mismatch", "The checkpoint must name its branch directly.")
+  const before = options.before
+  const trees = before && (before.trees ?? await checkpointTrees(git, checkout, before.checkpoint))
+  const like = before?.like ?? (before?.trees ? undefined : before?.checkpoint)
+  let expected: string | undefined
+  const inspect = async (apply: boolean) => {
+    const scratch = await mkdtemp(join(tmpdir(), "mako-replace-"))
+    try {
+      const store = await privateStore(git, checkout, scratch)
+      if (before?.created) await verifyCreatedCheckout(before.created, store.index)
+      const env = { ...store.env, GIT_INDEX_FILE: join(scratch, "work") }
+      const read = (...args: string[]) => run(git, { cwd: checkout, args, env })
+      const head = await run(git, { cwd: checkout, args: ["rev-parse", "--verify", "--quiet", "HEAD"], codes: [0, 1] })
+      const branch = await run(git, { cwd: checkout, args: ["symbolic-ref", "--quiet", "HEAD"], codes: [0, 1] })
+      const ref = checkpoint.branch && "refs/heads/" + checkpoint.branch
+      const tip = ref === branch ? head : ref && await run(git, { cwd: checkout, args: ["rev-parse", "--verify", "--quiet", ref], codes: [0, 1] })
+      if (ref && branch !== ref && tip && (await read("worktree", "list", "--porcelain", "-z")).split("\0").includes("branch " + ref))
+        throw new MoveCheckpointError("mismatch", "The incoming branch is open in another worktree. Close that worktree first.")
+
+      // The temporary index owns exactly what was visible before the switch, including the old
+      // checkpoint's untracked files. Never run clean under the incoming checkout's ignore rules.
+      const copy = join(scratch, "index")
+      if (existsSync(store.index)) {
+        await copyGitIndex(store.index, copy)
+        await copyGitIndex(copy, env.GIT_INDEX_FILE)
+      }
+      const index = await run(git, { cwd: checkout, args: ["write-tree"], env: { ...env, GIT_INDEX_FILE: copy } })
+      await read("add", "--all", "--", ".")
+      if (like) await addIgnoredOf(git, checkout, like, env)
+      const work = await read("write-tree")
+      if (!options.replace && (work !== index || head && existsSync(store.index) && index !== await read("rev-parse", "HEAD^{tree}")))
+        throw new MoveCheckpointError("mismatch", "The new checkout already has local changes. Save them elsewhere before retrying.")
+      // The first inspection is already after an import. It cannot authorize replacing an
+      // edit made after the copy was kept. Compare in this pass, using the exact index Git will use.
+      const identity = JSON.stringify([head, branch, tip, index, work])
+      const saved = before?.checkpoint
+      const changed = saved && trees && (saved.head !== head || (saved.branch ? "refs/heads/" + saved.branch : "") !== branch || trees.index !== index || trees.work !== work)
+      if (changed || expected && expected !== identity)
+        throw new MoveCheckpointError("mismatch", "The checkout changed while preparing the move. Save your local changes and try again.")
+      expected = identity
+      await protectLocalFiles(read, work, checkpoint)
+      if (!apply) return
+
+      // Use a private detached HEAD for the one worktree update. Git itself rechecks tracked
+      // edits and untracked obstructions, even ignored ones. Neither intermediate tree (HEAD
+      // or the staging area) ever lands on disk. Share the repository's checkout settings.
+      const prior = await commitIn(git, store, work, head || checkpoint.head, "work")
+      const common = await read("rev-parse", "--path-format=absolute", "--git-common-dir")
+      await writeFile(join(store.carry, "commondir"), common + "\n")
+      await writeFile(join(store.carry, "HEAD"), prior + "\n")
+      const repository = await git.openRepository(checkout)
+      if (!repository || join(repository.gitDir, "index") !== normalize(store.index))
+        throw new MoveCheckpointError("mismatch", "The worktree changed. Keep your local changes and try again.")
+      // Stage beside the real index so publication is one rename, even with scratch
+      // on a separate disk. Keep Git writers excluded from the comparison through publication.
+      const prepared = join(repository.gitDir, `mako-index-${randomUUID()}`)
+      try {
+        // Keep Git's stat cache for unchanged files instead of rehashing the entire checkout.
+        if (existsSync(copy)) await copyGitIndex(copy, prepared)
+        await run(git, { cwd: checkout, args: ["read-tree", "--reset", checkpoint.index], env: { ...env, GIT_INDEX_FILE: prepared } })
+        await repository.withLockedIndex(async () => {
+          const write = (...args: string[]) => run(git, { cwd: checkout, args })
+          const currentHead = await run(git, { cwd: checkout, args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], codes: [0, 1] })
+          const currentBranch = await run(git, { cwd: checkout, args: ["symbolic-ref", "--quiet", "HEAD"], codes: [0, 1] })
+          const staged = await git.run({ cwd: checkout, args: ["diff-index", "--cached", "--quiet", index, "--"], env: store.env, codes: [0, 1], timeoutMs: TIMEOUT_MS })
+          if (head !== currentHead || branch !== currentBranch || staged.code !== 0) throw new MoveCheckpointError("mismatch", "The branch or staging area changed during checkout. Save your local changes and try again.")
+          await run(git, {
+            cwd: checkout, env: { ...env, GIT_DIR: store.carry, GIT_WORK_TREE: checkout },
+            args: ["-c", "core.hooksPath=" + join(scratch, "hooks"), "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", checkpoint.work],
+          })
+          if (ref) {
+            await write("update-ref", ref, checkpoint.head, tip || "")
+            if (branch !== ref) await write("symbolic-ref", "HEAD", ref)
+          } else await write("update-ref", "--no-deref", "HEAD", checkpoint.head, head)
+          await rename(prepared, store.index)
+        })
+      } finally {
+        await rm(prepared, { force: true })
+      }
+      if (checkpoint.branch) await trackPushed(git, checkout, checkpoint.branch)
+      await verifyMoveCheckpoint(git, checkout, checkpoint, before?.created)
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
   }
-  await verifyMoveCheckpoint(git, checkout, checkpoint)
+  const check = () => inspect(false)
+  await check()
+  return Object.assign(() => inspect(true), { check })
+}
+
+type PreparedCheckpoint = { (): Promise<void>; check(): Promise<void> }
+
+/**
+ * After staging the visible files, every remaining path belongs to the device. List directory
+ * roots without exclusions so Git stops at an untracked directory, even a huge ignored install.
+ * Refuse both directions of a file/directory collision and changes to applicable ignore rules.
+ */
+async function protectLocalFiles(read: (...args: string[]) => Promise<string>, work: string, incoming: CheckoutState, purpose: "replace" | "verify" | "discard" = "replace"): Promise<void> {
+  const local = await read("ls-files", "--others", "--directory", "-z")
+  if (!local) return
+  // Discard removes everything. A fresh verification may tolerate only ignored
+  // extras. During replacement the staged tree already accounts for visible files.
+  if (purpose === "discard" || purpose === "verify" && await read("ls-files", "--others", "--directory", "--no-empty-directory", "--exclude-standard", "-z"))
+    throw unexpectedFiles()
+  const normalize = (path: string) => path.normalize("NFC").toLowerCase()
+  const files = new Set<string>(), parents = new Set<string>()
+  for (const entry of local.split("\0")) {
+    if (!entry) continue
+    let path = normalize(entry.replace(/\/$/, ""))
+    files.add(path)
+    while (path.includes("/")) {
+      path = path.slice(0, path.lastIndexOf("/"))
+      parents.add(path)
+    }
+  }
+  for (const tree of new Set([incoming.head, incoming.index, incoming.work])) {
+    if (work === tree) continue
+    const changes = (await read("diff-tree", "-r", "-z", "--name-status", "--no-renames", work, tree)).split("\0")
+    for (let i = 0; i + 1 < changes.length; i += 2) {
+      let path = normalize(changes[i + 1]!)
+      const rules = tree === incoming.work && (path === ".gitignore" || path.endsWith("/.gitignore") && parents.has(path.slice(0, path.lastIndexOf("/"))))
+      if (!rules && changes[i] === "D") continue
+      if (!rules && !parents.has(path)) {
+        while (!files.has(path) && path.includes("/")) path = path.slice(0, path.lastIndexOf("/"))
+        if (!files.has(path)) continue
+      }
+      throw new MoveCheckpointError("mismatch", "The incoming checkout could overwrite or expose local files. Move the affected files aside and try again.")
+    }
+  }
 }
 
 /**
@@ -300,10 +475,40 @@ async function trackPushed(git: Git, checkout: string, branch: string): Promise<
   if (base) await run(git, { cwd: checkout, args: ["branch", "--quiet", `--set-upstream-to=${base}`, branch] })
 }
 
+function unexpectedFiles() {
+  return new MoveCheckpointError("mismatch", "The new worktree contains local files. Save them elsewhere before retrying.")
+}
+
+/** Compare a new worktree without adding local bytes to Git. A whole ignored
+ * install counts as one path. This works with the real index locked too. */
+async function verifyFresh(git: Git, cwd: string, expected: CheckoutState, created: CreatedCheckout, discard: boolean): Promise<void> {
+  const [index, head] = (await run(git, { cwd, args: ["rev-parse", "--path-format=absolute", "--git-path", "index", "HEAD"] })).split("\n")
+  if (!index) throw new MoveCheckpointError("mismatch", "The original index is missing.")
+  await verifyCreatedCheckout(created, index)
+  const branch = await run(git, { cwd, args: ["symbolic-ref", "--quiet", "HEAD"], codes: [0, 1] })
+  if (head !== expected.head || branch !== (expected.branch ? "refs/heads/" + expected.branch : ""))
+    throw new MoveCheckpointError("mismatch", "The worktree or branch changed.")
+  const scratch = await mkdtemp(join(tmpdir(), "mako-verify-"))
+  try {
+    const env = { GIT_INDEX_FILE: join(scratch, "index"), GIT_OPTIONAL_LOCKS: "0" }
+    const staged = await git.run({ cwd, args: ["diff-index", "--cached", "--quiet", expected.index, "--"], codes: [0, 1] })
+    if (staged.code) throw new MoveCheckpointError("mismatch", "The staging area changed.")
+    // Never trust a user's cached stat or assume-unchanged flag to authorize removal.
+    if (!discard) await copyGitIndex(index, env.GIT_INDEX_FILE)
+    await run(git, { cwd, args: ["read-tree", "--reset", expected.work], env })
+    const changed = await git.run({ cwd, args: ["-c", "core.fsmonitor=false", "diff", "--quiet", "--no-ext-diff", expected.work, "--"], env, codes: [0, 1], timeoutMs: TIMEOUT_MS })
+    if (changed.code) throw unexpectedFiles()
+    await protectLocalFiles((...args) => run(git, { cwd, args, env }), expected.work, expected, discard ? "discard" : "verify")
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
 /** Whether `checkout` reads as the checkpoint: HEAD, the index's tree and the files' tree. Throws `mismatch` if not. */
-export async function verifyMoveCheckpoint(git: Git, checkout: string, checkpoint: MoveCheckpoint): Promise<void> {
+export async function verifyMoveCheckpoint(git: Git, checkout: string, checkpoint: CheckoutState, created?: CreatedCheckout, options: { discard?: true } = {}): Promise<void> {
+  if (created) return verifyFresh(git, checkout, checkpoint, created, !!options.discard)
   const head = await run(git, { cwd: checkout, args: ["rev-parse", "HEAD"] })
-  const [indexTree, workTree] = (await run(git, { cwd: checkout, args: ["rev-parse", `${checkpoint.index}^{tree}`, `${checkpoint.work}^{tree}`] })).split("\n")
+  const { index: indexTree, work: workTree } = await checkpointTrees(git, checkout, checkpoint)
   const index = await run(git, { cwd: checkout, args: ["write-tree"] })
   const scratch = await mkdtemp(join(tmpdir(), "mako-verify-"))
   let files: string

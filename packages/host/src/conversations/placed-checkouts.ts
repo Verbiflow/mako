@@ -1,6 +1,7 @@
-import { mkdir, readdir, realpath, rename, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import type { Git } from "@mako/git"
+import { absolutePath, insideOf, kept, separatorOf, within } from "../base/path-style.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 
@@ -41,6 +42,37 @@ export function remoteKey(remote: string): string {
     // Not a URL: a path, compared as written.
   }
   return `file:${text}`
+}
+
+/** A full filesystem can interrupt both cloning and importing a returning checkout. */
+export function checkoutSpaceFailure(message: string): string | undefined {
+  if (/ENOSPC|EDQUOT|no space left|disk quota exceeded|not enough space on the disk/i.test(message))
+    return "There isn’t enough space on this device for the full checkout. Free up space or choose an existing project on another device."
+  return undefined
+}
+
+/** Compare in the sender's path style. Join only the relative components on this device. */
+export function memberPath(project: string, path: string): string {
+  const root = kept(project)
+  const folder = kept(path)
+  const inside = insideOf(root, folder)
+  const parts = inside.split("/")
+  if (!absolutePath(root) || root.endsWith(separatorOf(root)) || !within(root, folder) || parts.some((part) => !part || part === "." || part === ".." || /[\\:\0]/.test(part)))
+    throw new Error(`${path} isn't inside the Thread's project folder, ${project}.`)
+  return join(...parts)
+}
+
+/** Device arrivals and cloud returns preserve the primary slot and reject overlapping checkouts before cloning. */
+export function projectMembers(project: string, repositories: readonly { path: string; url?: string }[]) {
+  const paths: string[] = []
+  return repositories.map(({ path: from, url }) => {
+    const path = memberPath(project, from)
+    if (!url) throw new Error(`The move didn't say which repository ${path} is, so the project can't be cloned here.`)
+    const key = path.toLowerCase().replaceAll("\\", "/")
+    if (paths.some((other) => within(other, key) || within(key, other))) throw new Error("Choose separate folders for each repository.")
+    paths.push(key)
+    return { path, remote: url, from }
+  })
 }
 
 /**
@@ -96,10 +128,7 @@ export class PlacedCheckouts {
   }
 
   private async findProjectNow(name: string, members: ReadonlyArray<{ path: string; remote: string }>): Promise<{ folder: string } | { refused: string }> {
-    const folders = await readdir(this.deps.projects, { withFileTypes: true }).then(
-      (entries) => entries.filter((entry) => entry.isDirectory() && !entry.name.includes(".cloning-")).map((entry) => join(this.deps.projects, entry.name)),
-      () => [])
-    for (const folder of [...folders, ...this.deps.known()]) {
+    for (const folder of await this.candidates()) {
       // Git resolves a symlink above the project. A retry should reuse that clone, but never a linked
       // worktree or a repository outside the project in place of a member.
       const project = await realpath(folder).catch(() => undefined)
@@ -112,30 +141,7 @@ export class PlacedCheckouts {
       }))
       if (holds.every(Boolean)) return { folder }
     }
-    const began = performance.now()
-    const base = name.replace(/[^A-Za-z0-9._-]/g, "-") || "project"
-    try {
-      await mkdir(this.deps.projects, { recursive: true })
-      let folder = join(this.deps.projects, base)
-      for (let n = 2; await stat(folder).then(() => true, () => false); n += 1) folder = join(this.deps.projects, `${base}-${n}`)
-      const making = `${folder}.cloning-${process.pid}`
-      await rm(making, { recursive: true, force: true })
-      try {
-        for (const member of members) {
-          await mkdir(dirname(join(making, member.path)), { recursive: true })
-          await this.deps.git.run({ cwd: this.deps.projects, args: ["clone", "--quiet", "--", member.remote, join(making, member.path)], timeoutMs: CLONE_MS })
-        }
-        await rename(making, folder)
-      } catch (error) {
-        await rm(making, { recursive: true, force: true }).catch(() => undefined)
-        throw error
-      }
-      hostLog("agents", "cloned a project of several repositories", { project: base, repositories: members.length, folder, ms: Math.round(performance.now() - began) })
-      return { folder }
-    } catch (error) {
-      hostWarn("agents", "a project of several repositories couldn't be cloned", { project: base, error: errorMessage({ error }) })
-      return { refused: `git clone failed (${errorMessage({ error })}). Clone it on this device, or give this device access to the remotes.` }
-    }
+    return this.clone(name, members)
   }
 
   find(remote: string): Promise<{ folder: string } | { refused: string }> {
@@ -149,16 +155,20 @@ export class PlacedCheckouts {
 
   private async findNow(remote: string, key: string): Promise<{ folder: string } | { refused: string }> {
     const held = await this.held(key)
-    return held ? { folder: held } : this.clone(remote, key)
+    return held ? { folder: held } : this.clone(key.split("/").at(-1) ?? "project", [{ remote, path: "" }])
+  }
+
+  private async candidates(): Promise<string[]> {
+    const clones = await readdir(this.deps.projects, { withFileTypes: true }).then(
+      (entries) => entries.filter((entry) => entry.isDirectory() && !entry.name.includes(".cloning-")).map((entry) => join(this.deps.projects, entry.name)),
+      () => [])
+    return [...clones, ...this.deps.known()]
   }
 
   /** A checkout of the remote this device has: its own clones first, then the folders its Threads work in. */
   private async held(key: string): Promise<string | undefined> {
-    const clones = await readdir(this.deps.projects, { withFileTypes: true }).then(
-      (entries) => entries.filter((entry) => entry.isDirectory() && !entry.name.includes(".cloning-")).map((entry) => join(this.deps.projects, entry.name)),
-      () => [])
     const seen = new Set<string>()
-    for (const folder of [...clones, ...this.deps.known()]) {
+    for (const folder of await this.candidates()) {
       const root = await this.mainCheckout(folder)
       if (!root || seen.has(root)) continue
       seen.add(root)
@@ -175,27 +185,34 @@ export class PlacedCheckouts {
     return basename(common) === ".git" ? dirname(common) : undefined
   }
 
-  private async clone(remote: string, key: string): Promise<{ folder: string } | { refused: string }> {
+  /** Independent requests may share a display name. Each builds privately until every member is complete. */
+  private async clone(name: string, members: ReadonlyArray<{ path: string; remote: string }>): Promise<{ folder: string } | { refused: string }> {
     const began = performance.now()
-    const name = (key.split("/").at(-1) ?? "project").replace(/[^A-Za-z0-9._-]/g, "-") || "project"
+    const base = name.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^\.+$/, "") || "project"
     try {
       await mkdir(this.deps.projects, { recursive: true })
-      let folder = join(this.deps.projects, name)
-      for (let n = 2; await stat(folder).then(() => true, () => false); n += 1) folder = join(this.deps.projects, `${name}-${n}`)
-      const making = `${folder}.cloning-${process.pid}`
-      await rm(making, { recursive: true, force: true })
+      const making = await mkdtemp(join(this.deps.projects, ".cloning-"))
       try {
-        await this.deps.git.run({ cwd: this.deps.projects, args: ["clone", "--quiet", "--", remote, making], timeoutMs: CLONE_MS })
+        for (const member of members) {
+          const path = join(making, member.path)
+          if (member.path) await mkdir(dirname(path), { recursive: true })
+          await this.deps.git.run({ cwd: this.deps.projects, args: ["clone", "--quiet", "--", member.remote, path], timeoutMs: CLONE_MS })
+        }
+        let folder = join(this.deps.projects, base)
+        for (let n = 2; await stat(folder).then(() => true, () => false); n += 1) folder = join(this.deps.projects, `${base}-${n}`)
         await rename(making, folder)
+        hostLog("agents", "cloned a project", { repositories: members.length, folder, ms: Math.round(performance.now() - began) })
+        return { folder }
       } catch (error) {
         await rm(making, { recursive: true, force: true }).catch(() => undefined)
         throw error
       }
-      hostLog("agents", "cloned a project for a placed Fin", { remote: key, folder, ms: Math.round(performance.now() - began) })
-      return { folder }
     } catch (error) {
-      hostWarn("agents", "a project couldn't be cloned for a placed Fin", { remote: key, error: errorMessage({ error }) })
-      return { refused: `git clone failed (${errorMessage({ error })}). Clone it on this device, or give this device access to the remote.` }
+      const message = errorMessage({ error })
+      hostWarn("agents", "a project couldn't be cloned", { project: base, error: message })
+      const space = checkoutSpaceFailure(message)
+      if (space) return { refused: space }
+      return { refused: "git clone failed (" + message + "). Clone it on this device, or give this device access to " + (members.length > 1 ? "the remotes." : "the remote.") }
     }
   }
 }

@@ -4112,6 +4112,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const deviceArrivalsLaunching = new Map<string, Promise<void>>()
   const deviceArrivals = config.machineAgentFd !== undefined || fixtureDesk ? undefined : new DeviceArrivals({
     folder: join(environment.dataRoot, "moves", "devices"),
+    departures: join(environment.dataRoot, "cloud", "moves"),
+    repositoryOf: async (path) => (await folderRepository(git, path)).url,
     ...(deviceTrust && { finAccess: { load: async () => { await deviceTrust.access.setting() }, allowed: () => deviceTrust.access.elsewhere() } }),
     git,
     threads: () => threads.store ?? undefined,
