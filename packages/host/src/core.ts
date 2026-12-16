@@ -4186,11 +4186,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (!checkouts) throw new Error("This device's conversations haven't opened yet.")
       return checkouts.find(remote, access, peer)
     },
-    projectFiles: (root) => {
-      const worktrees = workspaces.worktrees
-      if (!worktrees) throw new Error("Worktrees need the Thread store, which didn't open.")
-      return worktrees.borrowing.forArrival(root, workspaces.recipes, recipeApprovals)
-    },
     arrivalFolder: (repoRoot, name) => {
       const worktrees = workspaces.worktrees
       if (!worktrees) throw new Error("Worktrees need the Thread store, which didn't open.")

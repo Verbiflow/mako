@@ -233,7 +233,6 @@ export type MoveArrivalDeps = {
   deviceCheckouts?: {
     root: string
     paths: readonly string[]
-    localProject?: boolean
     check(member: MoveCarryRepository, step: "inspect" | "begin"): Promise<BeforeReplacement | "applied">
     placing(): Promise<void>
   }
@@ -764,19 +763,16 @@ export const ARRIVED_CARRY = "mako-carry.json"
 /** Place the non-checkout contents only after all repositories have been verified. */
 async function placeCarry(deps: ArrivalCheckoutDeps, input: Pick<MoveArrivalInput, "move" | "handoff">, opened: OpenedCarry, gitDir: string): Promise<{ carried: NonNullable<MoveArrival["carried"]>; tree?: MoveTree }> {
   const { carry } = opened
-  // A mirrored desktop project gets the receiving device's own files under its grants after claim.
-  const device = deps.deviceCheckouts
-  const placed = device?.localProject ? { placed: [], failed: [] } : await placeOutside(opened)
+  const placed = await placeOutside(opened)
   if (placed.failed.length) hostWarn("moves", "files outside the Thread's folder couldn't be placed here", { move: input.move, paths: placed.failed.map((each) => `${each.path}: ${each.error}`).join("; ") })
   // A project folder's own instruction files, beside its repositories, where the folder is.
-  if (opened.project && device?.localProject) await checkProjectFiles(device.root, opened.project, device.paths)
-  else if (opened.project) {
+  if (opened.project) {
     const project = await placeProjectFiles(deps.here?.(carry.folder) ?? carry.folder, opened.project, deps.deviceCheckouts?.paths)
     if (deps.deviceCheckouts && project.failed.length) throw new Error("Project instructions changed during the move. Check the destination folder before retrying.")
     hostLog("moves", "a project folder's instruction files came with it", { move: input.move, placed: project.placed.length, ...project.failed.length && { failed: project.failed.join(", ") } })
   }
   // The person's own instruction files, which they said go to cloud machines: under this machine's home.
-  if (opened.home && !device?.localProject) await deps.carryHome?.(opened.home)
+  if (opened.home) await deps.carryHome?.(opened.home)
   const history = opened.history ? (await deps.carryHistory?.(opened.history)) ?? false : false
   if (opened.history && !history) hostWarn("moves", "the Thread's file history came, and this machine's journal couldn't take it", { move: input.move })
   // Its plan and rules, under the device's Thread ID, which this machine's store names it by too.

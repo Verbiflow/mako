@@ -30,10 +30,7 @@ import type { JsonValue } from "@mako/host/contracts/json"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
-import { checkProjectSlots } from "@mako/host/conversations/device-project"
-import { CHECKOUT_GRANTS, CheckoutBorrowing, LOCAL_ACCOUNT } from "@mako/host/workspaces/checkout-borrowing"
-import { recipePath, readProjectRecipe, RECIPE_PATH } from "@mako/host/workspaces/thread-recipe"
-import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
+import { worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
 import { PlaceReachInputSchema } from "@mako/host/contracts/device-move-check"
 import { ThreadParentSchema } from "@mako/host/contracts/agents"
 import { ThreadStore } from "@mako/host/threads/store"
@@ -53,8 +50,6 @@ const root = mkdtempSync(join(tmpdir(), "mako-device-moves-"))
 // The unavailable second origin must stay offline even if the person has GitHub access.
 process.env.GIT_ALLOW_PROTOCOL = "file"
 const git = new Git()
-const recipes = join(root, "recipes")
-mkdirSync(recipes)
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
 const now = () => clock++
@@ -86,11 +81,6 @@ type Device = {
   defaultSignedOut?: boolean
   onReceive?: () => void
   failAttach?: boolean
-  borrowing: CheckoutBorrowing
-  withdrawn?: boolean
-  duplicateReady?: boolean
-  afterClaim?: () => void
-  beforePlace?: () => void
   onArrived?: () => void
   restart: () => DeviceArrivals
   /** Each call its host took from another device, by channel. */
@@ -174,11 +164,6 @@ const devices = new Map<string, Device>()
 const device = (name: string, oneConversation = false): Device => {
   const id = randomUUID()
   const store = new class extends ThreadStore {
-    override claim(...args: Parameters<ThreadStore["claim"]>) {
-      const answer = super.claim(...args)
-      made.afterClaim?.()
-      return answer
-    }
     override refuse(...args: Parameters<ThreadStore["refuse"]>) {
       made.beforeRefuse?.()
       return super.refuse(...args)
@@ -189,7 +174,6 @@ const device = (name: string, oneConversation = false): Device => {
     }
   }(join(root, `${name}.sqlite`), { now, oneConversation, realPath: (path) => path })
   const made: Omit<Device, "arrivals" | "restart"> = {
-    borrowing: CheckoutBorrowing.inMemory(git),
     id, name, store, assets: new LiveAssets(join(root, name, "assets")), took: [], invoked: [], opened: [], followed: [], installed: new Set(["codex"]), signedOut: new Set(), moves: 2, sessions: new Map(),
     checkouts: new PlacedCheckouts({ git, projects: join(root, name, "projects"), known: () => [] }),
   }
@@ -286,16 +270,6 @@ const device = (name: string, oneConversation = false): Device => {
     }),
     // The account's repositories are this test's remotes, cloned from their folders.
     checkout: (url, access, peer) => made.checkouts.find(localRemote(url), access, peer),
-    projectFiles: async project => {
-      const files = await made.borrowing.forArrival(project, recipes, { waiting: async () => made.withdrawn ? { project } : undefined })
-      return {
-        ...files,
-        place: async (thread, here) => {
-          made.beforePlace?.()
-          await files.place(thread, here)
-        },
-      }
-    },
     projectCheckout: (project, members, access, peer) => made.checkouts.findProject(project, access ? members : members.map((member) => ({ path: member.path, remote: localRemote(member.remote) })), access, peer),
     arrivalFolder: (_repoRoot, folder) => {
       const path = join(root, name, "worktrees", folder)
@@ -347,12 +321,7 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
     const input = MoveReadyInputSchema.parse(hostCallSchema(channel).parse(sent)[0])
     target.onReady?.(input)
     if (input.from?.following && target.staleParent === input.from.thread) input.from.following.groupMove = randomUUID()
-    const first = target.arrivals.ready(input)
-    if (target.duplicateReady) {
-      const [one, two] = await Promise.all([first, target.arrivals.ready(input)])
-      assert.deepEqual(one, two)
-    }
-    const answer = await first
+    const answer = await target.arrivals.ready(input)
     target.afterReady?.()
     if (target.oldReceiver) delete answer.following
     return AnswerSchema.parse(JSON.parse(JSON.stringify(answer)))
@@ -836,7 +805,7 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "larg
   console.log(`Fin worktrees ${scenario}: ${went.length} native Sessions arrived and continued once (${elapsed} ms)`)
 }
 
-const destinationChanges = ["worktree", "index", "branch", "commit", "second", "ignored", "second-ignored", "instructions", "marker", "layout"] as const
+const destinationChanges = ["worktree", "index", "branch", "commit", "second", "ignored", "second-ignored", "instructions"] as const
 
 function ignoredMemo(folder: string) {
   appendFileSync(sh(folder, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"), "\nmemo.txt\n")
@@ -881,9 +850,7 @@ async function signedMove(sender: Device, receiver: Device) {
   return reads
 }
 
-const setupCuts = ["claimed", "withdrawn", "revoked", "replaced", "placing", "cleanup", "approved-then-withdrawn"] as const
-
-async function freeMove(change?: typeof destinationChanges[number] | typeof setupCuts[number] | "mixed" | Device["interrupt"]) {
+async function freeMove(change?: typeof destinationChanges[number] | "mixed" | Device["interrupt"]) {
   const sender = device(change ? change + "-source" : "source")
   const receiver = device(change ? change + "-target" : "target")
   const { writer, home } = nativeStores(sender, receiver)
@@ -952,79 +919,6 @@ async function freeMove(change?: typeof destinationChanges[number] | typeof setu
       console.log("Settled interrupted device handoff", change)
       return
     }
-    if (setupCuts.some(cut => cut === change)) {
-      const id = move()
-      const journal = join(root, receiver.name, "moves", "devices", id + ".json")
-      const main = join(root, receiver.name, "projects", "work")
-      const marker = join(target, PROJECT_CHECKOUT_FILE)
-      const local = join(target, "api", ".env")
-      sender.waiting = { id: randomUUID(), text: "queued", attachments: [] }
-      receiver.duplicateReady = change === "claimed"
-      writeFileSync(join(cwd, "AGENTS.md"), "sender")
-      receiver.afterStage = () => {
-        mkdirSync(join(main, ".mako"))
-        writeFileSync(join(main, RECIPE_PATH), JSON.stringify({ carry: ["api/.env"] }))
-        appendFileSync(join(main, "api", ".git", "info", "exclude"), "\n.env\n")
-        writeFileSync(join(main, "api", ".env"), "")
-        writeFileSync(join(main, "AGENTS.md"), "receiver")
-      }
-      let saved: Buffer | undefined
-      let placements = 0
-      const cut = () => {
-        saved = readFileSync(journal)
-        throw new Error("Interrupted receiver")
-      }
-      const opened = change === "cleanup" || change === "approved-then-withdrawn"
-      const broker = join(root, receiver.name, "loans")
-      if (change === "cleanup") receiver.borrowing = CheckoutBorrowing.open(git, broker, {}, async () => { throw new Error("Cannot remove") })
-      if (opened) receiver.onArrived = cut
-      else if (change !== "placing") receiver.afterClaim = cut
-      receiver.beforePlace = () => {
-        placements++
-        if (change === "placing") cut()
-      }
-      const result = await run(id)
-      assert.equal(result.kind, "moved", JSON.stringify(result))
-      await receiver.arrivals.resume()
-      assert.ok(saved)
-      assert.equal(receiver.store.arrivalAnswer(id)?.kind, "claimed")
-      assert.equal(existsSync(marker), opened || change === "placing")
-      assert.equal(existsSync(local), opened)
-      assert.deepEqual(temporary(receiver), { stores: 0, bytes: 0 })
-      devices.delete(sender.id)
-      delete receiver.afterClaim
-      delete receiver.onArrived
-      if (change === "cleanup") await receiver.borrowing.borrowing.revoke(CHECKOUT_GRANTS.copy, { kind: "person", account: LOCAL_ACCOUNT })
-      if (change === "withdrawn" || change === "approved-then-withdrawn") receiver.withdrawn = true
-      if (change === "revoked") receiver.revoked = true
-      if (change === "replaced") renameSync(join(main, "api"), join(main, "renamed"))
-      // Restore exactly the journal at the crash, without the failing host's catch and final state.
-      writeFileSync(journal, saved)
-      receiver.arrivals = receiver.restart()
-      await receiver.arrivals.resume()
-      await receiver.restart().resume()
-      assert.equal(placements, opened || change === "claimed" || change === "placing" ? 1 : 0)
-      assert.equal(existsSync(marker), opened || change === "claimed" || change === "placing")
-      if (change === "cleanup") {
-        assert.ok(existsSync(local))
-        await CheckoutBorrowing.open(git, broker).keep()
-        assert.ok(!existsSync(local))
-      } else if (!opened) assert.equal(existsSync(local), change === "claimed")
-      if (change === "claimed") {
-        assert.equal(readFileSync(marker, "utf8"), projectCheckoutText(main))
-        assert.equal(readFileSync(join(target, "AGENTS.md"), "utf8"), "receiver")
-        assert.deepEqual(readdirSync(join(root, receiver.name, "worktrees")).filter(path => path.startsWith("work")), ["work"])
-      }
-      assert.equal(receiver.opened.length, opened ? 1 : 0)
-      assert.equal(receiver.invoked.length, 0)
-      assert.equal(receiver.store.execution(placed.session)?.generation, 3)
-      assert.ok(receiver.handed)
-      const settled = await withHostClient("gateway:desktop:" + sender.id, () => receiver.arrivals.handOver(receiver.handed!))
-      assert.equal(settled.phase, "failed", "the claim stands but no operation is replayed")
-      assert.ok(settled.of > 1, "a waiting message was in the handover")
-      console.log("Recovered the local project without replay", change)
-      return
-    }
     if (change === "mixed") {
       // Only the first repository is reachable on the destination. Preserve the second index separately.
       const reads = await signedMove(sender, receiver)
@@ -1034,7 +928,6 @@ async function freeMove(change?: typeof destinationChanges[number] | typeof setu
       const start = performance.now()
       const result = await run(move())
       assert.equal(result.kind, "moved", JSON.stringify(result))
-      await receiver.arrivals.resume()
       const secondary = join(target, "web")
       assert.equal(readFileSync(arrived, "utf8"), "required change")
       assert.equal(sh(secondary, "rev-parse", "HEAD"), members[1]!.base)
@@ -1064,9 +957,7 @@ async function freeMove(change?: typeof destinationChanges[number] | typeof setu
       }))
       let before: ReturnType<typeof snapshot> | undefined
       receiver.afterStage = () => {
-        if (change === "marker") writeFileSync(join(target, PROJECT_CHECKOUT_FILE), projectCheckoutText(cwd))
-        else if (change === "layout") mkdirSync(join(root, receiver.name, "projects", "work", "extra", ".git"), { recursive: true })
-        else if (change === "instructions") writeFileSync(join(target, "AGENTS.md"), "my rules")
+        if (change === "instructions") writeFileSync(join(target, "AGENTS.md"), "my rules")
         else if (ignored) ignoredMemo(member)
         else if (change === "second") writeFileSync(join(secondary, "page.html"), "receiver edit")
         else if (change === "branch") sh(primary, "switch", "-q", "-c", "local-branch")
@@ -1082,9 +973,7 @@ async function freeMove(change?: typeof destinationChanges[number] | typeof setu
         receiver.arrivals = receiver.restart()
       }
       const result = await run(move())
-      await receiver.arrivals.resume()
       assert.ok(before, "the receiver staged both repositories " + JSON.stringify(result))
-      if (change === "marker") assert.equal(readFileSync(join(target, PROJECT_CHECKOUT_FILE), "utf8"), projectCheckoutText(cwd))
       assert.deepEqual(snapshot(), before, "preserve both checkouts after a " + change + " change")
       assert.equal(result.kind, "kept-here", JSON.stringify(result))
       assert.equal(sender.store.execution(placed.session)?.state, "here")
@@ -1553,8 +1442,6 @@ try {
     target.store.close()
   }
 
-  for (const reserved of [".Git", ".mako", "GIT~1", ".mako-project.json", ".MAKO-PROJECT.JSON"]) assert.throws(() => checkProjectSlots([join(reserved, "repo")]))
-  assert.throws(() => checkProjectSlots([join("Services", "api"), join("services", "web")]))
   await checkoutLookup()
   await desktopReads()
   await moveFileLimits()
@@ -1563,7 +1450,6 @@ try {
   assert.ok(warm > 0 && warm < cold / 4, "only missing history goes over the device link")
   for (const cut of ["before", "accepted", "unconfirmed"] as const) await freeMove(cut)
   await freeMove("mixed")
-  for (const cut of setupCuts) await freeMove(cut)
   await freeMove()
   for (const change of destinationChanges) await freeMove(change)
   for (const scenario of ["large", "all", "partial", "lost", "subset"] as const) await groupMove(scenario)
@@ -1844,17 +1730,6 @@ try {
     writeFileSync(join(thread, "api", "a.txt"), "one, changed in the api\n")
     writeFileSync(join(thread, "web", "page.html"), "<p>changed in the web</p>\n")
     writeFileSync(join(thread, "web", "memo.txt"), "incoming memo")
-    const alternate = join(root, "build-box", "projects", "other-layout")
-    sh(root, "clone", "--quiet", remote, join(alternate, "service"))
-    sh(root, "clone", "--quiet", remoteWeb, join(alternate, "frontend"))
-    writeFileSync(await recipePath(git, recipes, alternate), JSON.stringify({ carry: ["service/.env"] }))
-    writeFileSync(join(thread, PROJECT_CHECKOUT_FILE), projectCheckoutText(project))
-    writeFileSync(join(thread, "AGENTS.md"), "other device")
-    appendFileSync(join(project, "api", ".git", "info", "exclude"), "\n.env\n")
-    writeFileSync(join(thread, "api", ".env"), "")
-    writeFileSync(join(thread, ".env"), "")
-    const dest = join(root, "build-box", "projects", "shop")
-    const here = join(root, "build-box", "worktrees", "shop-fix")
     const shop = randomUUID()
     const shopPlaced = mac.store.registerJournal({ conversationId: shop, createdAt: now(), harness: "codex", bindings: [{ provider: "codex", nativeId: "n-shop", path: "/codex/n-shop.jsonl" }] }, mac.store.person())
     const studioMembers = studioRows.map((row) => ({ ...row, base: sh(row.path, "rev-parse", "HEAD") }))
@@ -1918,14 +1793,6 @@ try {
     assert.ok(linux.handed && linux.handed.move === refused)
     assert.equal((await linux.arrivals.handOver(linux.handed)).phase, "refused")
     linux.readHead = undefined
-    writeFileSync(await recipePath(git, recipes, dest), JSON.stringify({ carry: ["api/.env", "api/existing"] }))
-    for (const member of ["api", "web"]) {
-      appendFileSync(join(dest, member, ".git", "info", "exclude"), "\n.env\nexisting\n")
-      writeFileSync(join(dest, member, ".env"), "")
-    }
-    writeFileSync(join(dest, "AGENTS.md"), "local instructions")
-    writeFileSync(join(dest, "api", "existing"), "main")
-    writeFileSync(join(here, "api", "existing"), "kept")
     linux.failAttach = true
     const rolledBack = move()
     const interruptedWrite = await moveShop(rolledBack)
@@ -1935,7 +1802,6 @@ try {
     assert.equal(linux.store.arrivalAnswer(rolledBack)?.kind, "refused")
     assert.deepEqual(linux.store.worktrees().filter((row) => row.thread === shopPlaced.thread), [], "the claim rolls back its checkout rows too")
 
-    assert.ok(!existsSync(join(here, PROJECT_CHECKOUT_FILE)) && !existsSync(join(here, "api", ".env")), "a failed claim cannot set up the mirror")
     const id = move()
     // The owner may see the claim and move on before the destination finishes the hand-over.
     const starts = linux.invoked.length
@@ -1952,35 +1818,7 @@ try {
     assert.equal(mac.store.execution(shopPlaced.session)?.state, "elsewhere")
     assert.equal(linux.store.execution(shopPlaced.session)?.state, "here")
     linux.onArrived = undefined
-    assert.equal(readFileSync(join(here, PROJECT_CHECKOUT_FILE), "utf8"), projectCheckoutText(dest))
-    assert.equal((await readProjectRecipe(git, here, recipes)).kind, "recipe")
-    assert.equal(readFileSync(join(here, "AGENTS.md"), "utf8"), "local instructions")
-    assert.equal(readFileSync(join(here, "api", "existing"), "utf8"), "kept")
-    assert.ok(existsSync(join(here, "api", ".env")))
-    assert.ok(!existsSync(join(here, "web", ".env")) && !existsSync(join(here, ".env")))
-    const loans = await linux.borrowing.borrowing.leases({ borrower: { thread: shopPlaced.thread } })
-    assert.deepEqual(loans.map(lease => lease.resource.ref).sort(), ["AGENTS.md", "api/.env"])
-    assert.ok(loans.every(lease => lease.grant === CHECKOUT_GRANTS.copy))
-    assert.deepEqual((await linux.borrowing.borrowing.grants()).map(grant => grant.id).sort(), [CHECKOUT_GRANTS.copy, CHECKOUT_GRANTS.live])
-    const linked = join(here, "api", "via-link")
-    const outside = join(root, "outside")
-    mkdirSync(outside)
-    mkdirSync(join(dest, "api", "via-link"))
-    writeFileSync(join(dest, "api", "via-link", "local"), "")
-    appendFileSync(join(dest, "api", ".git", "info", "exclude"), "via-link/\n")
-    symlinkSync(outside, linked, "junction")
-    await linux.borrowing.arrive(shopPlaced.thread, dest, here, [{ path: "api/via-link/local", link: false }, { path: "api/.env", link: false }])
-    assert.ok(!existsSync(join(outside, "local")))
-    rmSync(linked)
-    assert.equal((await linux.borrowing.borrowing.leases({ borrower: { thread: shopPlaced.thread } })).length, loans.length)
-    await linux.borrowing.borrowing.revoke(CHECKOUT_GRANTS.copy, { kind: "person", account: LOCAL_ACCOUNT })
-    await linux.borrowing.keep()
-    await linux.borrowing.arrive(shopPlaced.thread, dest, here, [{ path: "api/.env", link: false }])
-    assert.ok(!existsSync(join(here, "api", ".env")) && !existsSync(join(here, "AGENTS.md")))
-    assert.deepEqual(await linux.borrowing.borrowing.leases({ borrower: { thread: shopPlaced.thread } }), [])
-    assert.deepEqual(await linux.borrowing.borrowing.asks(), [])
-    assert.ok(existsSync(join(thread, "api", ".env")) && existsSync(join(dest, "api", ".env")))
-    assert.equal(readFileSync(join(here, "api", "existing"), "utf8"), "kept")
+    const here = join(root, "build-box", "worktrees", "shop-fix")
     assert.equal(readFileSync(join(here, "api", "a.txt"), "utf8"), "one, changed in the api\n", "the first repository's change came")
     assert.equal(readFileSync(join(here, "web", "page.html"), "utf8"), "<p>changed in the web</p>\n", "and the other's, at its place inside")
     assert.deepEqual(readdirSync(join(root, "build-box", "projects")).filter((entry) => entry.startsWith("shop")), ["shop"], "the project cloned whole, once")
@@ -2094,7 +1932,7 @@ try {
     const hidden = join(api, "local.txt")
     const incoming = join(sent, "local.txt")
     mkdirSync(join(excluded, ".."), { recursive: true })
-    appendFileSync(excluded, "local.txt\n")
+    writeFileSync(excluded, "local.txt\n")
     writeFileSync(incoming, "incoming")
     let inserted = false
     mac.beforeGit = (path, args) => {
@@ -2104,7 +1942,7 @@ try {
       }
     }
     const blocked = await returnShop()
-    assert.equal(inserted, true, JSON.stringify(blocked))
+    assert.equal(inserted, true)
     assert.match(blocked.kind === "kept-here" ? blocked.reason : "", /local files/)
     assert.deepEqual(readFileSync(first), initial)
     assert.equal(readFileSync(hidden, "utf8"), "independent")
