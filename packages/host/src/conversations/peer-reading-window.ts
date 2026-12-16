@@ -45,6 +45,7 @@ interface Job {
   started?: number
   earlier?: { input: Earlier; stamp: string }
   failed?: boolean
+  recheck?: boolean
   reopened?: boolean
   latest?: Stamp
 }
@@ -137,7 +138,15 @@ export class PeerReadingWindow {
     if (pending && (read === undefined || pending.read === undefined || read <= pending.read)) return
     if (job.headRead !== undefined && (read === undefined || read <= job.headRead)) return
     this.#foreground.set(job, { snapshot, read })
-    if (this.#foreground.size > 2) this.#foreground.delete(this.#foreground.keys().next().value!)
+    if (this.#foreground.size > 2) {
+      const dropped = this.#foreground.keys().next().value!
+      this.#foreground.delete(dropped)
+      // Keep existing work. Only an idle copy needs a replacement for the missed observation.
+      if (!dropped.running && !this.#older.has(dropped) && !this.#heads.has(dropped)) {
+        dropped.recheck = true
+        this.#heads.add(dropped)
+      }
+    }
     this.#schedule()
   }
 
@@ -274,17 +283,10 @@ export class PeerReadingWindow {
       this.#prune = first === undefined ? Infinity : first === 0 ? 0 : expiresAt(first)
     }
     this.#schedule(Math.min(this.#expiry, this.#prune))
-    const observed = this.#foreground.entries().next().value
+    const observed = this.#foreground.keys().next().value
     if (observed) {
-      const [job, { snapshot, read }] = observed
-      this.#foreground.delete(job)
       this.#schedule()
-      if (!this.#allowed(job)) return
-      try {
-        const page = peerSnapshot(job.row, snapshot)
-        if (page) this.#accept(job, page, read, true)
-      } catch { /* A mixed-version foreground answer need not be a cacheable display page. */ }
-      return
+      return this.#consume(observed)
     }
     if (this.#busy.size >= 2) return
     if (this.#next > now) return this.#schedule(this.#next)
@@ -304,7 +306,7 @@ export class PeerReadingWindow {
         queue.delete(job)
         if (!this.#allowed(job) || expiresAt(job.row.activity) <= now) continue
         const held = this.#store.head(job.id)
-        if (!job.earlier && held?.complete && held.revision === readingRevision(job.row)) continue
+        if (!job.earlier && !job.recheck && held?.complete && held.revision === readingRevision(job.row)) continue
         if ((job.earlier || !this.#options.roster || job.row.parent) && !this.#store.room(!!job.earlier)) continue
         this.#headsRead = job.earlier ? 0 : this.#headsRead + 1
         this.#busy.add(device)
@@ -321,6 +323,7 @@ export class PeerReadingWindow {
     const controller = new AbortController()
     job.running = controller
     if (!earlier) {
+      job.recheck = false
       job.started = Date.now()
       job.headRead = this.beginRead()
     }
@@ -333,7 +336,10 @@ export class PeerReadingWindow {
         return frame
       })
       if (!current()) return
-      if (this.#foreground.has(job)) return
+      if (this.#foreground.has(job)) {
+        this.#consume(job, page)
+        if (!current()) return
+      }
       if (page) this.#accept(job, page, job.headRead)
       else job.failed = true
     } catch (error) {
@@ -355,6 +361,20 @@ export class PeerReadingWindow {
     }
   }
 
+  /** Only a validated foreground answer supersedes the pending read. The reference alone proves nothing. */
+  #consume(job: Job, background?: PeerPage): void {
+    const observed = this.#foreground.get(job)
+    this.#foreground.delete(job)
+    if (!observed || !this.#allowed(job)) return
+    let page: PeerPage | undefined
+    try { page = peerSnapshot(job.row, observed.snapshot) }
+    catch { return } // A mixed-version answer may not be a display page.
+    if (!page?.identity) return
+    const pending = background?.identity
+    if (pending && page.identity.epoch === pending.epoch && page.identity.revision < pending.revision) return
+    this.#accept(job, page, observed.read, true)
+  }
+
   #accept(job: Job, page: PeerPage, read?: number, foreground = false): void {
     const { id, row } = job
     if (page.identity) {
@@ -368,6 +388,7 @@ export class PeerReadingWindow {
           (read === undefined || job.latest.read === undefined || read <= job.latest.read)) return
       job.latest = { epoch, revision, read }
       if (foreground) {
+        job.recheck = false
         job.running?.abort()
         this.#heads.delete(job)
         this.#older.delete(job)
@@ -379,7 +400,13 @@ export class PeerReadingWindow {
       if (job.row !== row || !this.#allowed(job)) return
     }
     job.failed = false
-    const saved = this.#store.save(id, row, page, Date.now(), job.earlier?.stamp)
+    let saved
+    try { saved = this.#store.save(id, row, page, Date.now(), job.earlier?.stamp) }
+    catch {
+      // A failed body transaction leaves the prior generation and future roster reads available.
+      job.failed = true
+      return
+    }
     if (saved?.next) {
       job.earlier = { input: saved.next, stamp: saved.stamp }
       this.#older.add(job)

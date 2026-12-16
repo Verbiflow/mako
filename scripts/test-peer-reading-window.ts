@@ -570,3 +570,116 @@ test("an older foreground observation cannot cancel a newer background head or u
   await advance()
   assert.deepEqual(changes, [[earlier + 1, 0], [fresh, 1]])
 })
+
+test("an invalid foreground observation cannot strand a validated head or earlier page in the same turn", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const owner = new LiveHistoryReader()
+  const head = Promise.withResolvers<void>()
+  const back = Promise.withResolvers<void>()
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (_, input) => {
+      calls.push(input.kind)
+      await (input.kind === "snapshot" ? head : back).promise
+      return owner.read(row.conversation, input, async () => snapshot(row, 81))
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.observe(row, { session: null }, cache.beginRead())
+  head.resolve()
+  await turn()
+  await advance(500)
+  assert.deepEqual(calls, ["snapshot", "earlier"])
+  const stale = new LiveHistoryReader().capture({ ...snapshot(row), revision: 0 })
+  cache.observe(row, stale, cache.beginRead())
+  back.resolve()
+  await turn()
+  await advance(500)
+  assert.equal((await capture(cache, row))?.snapshot.base?.total, 81)
+  cache.reconnect()
+  await advance(30_000)
+  assert.deepEqual(calls, ["snapshot", "earlier"])
+})
+
+test("evicting a pending observation leaves the background head available without another request", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const deferred = Promise.withResolvers<void>()
+  let reads = 0
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (_, input) => {
+      reads++
+      await deferred.promise
+      return new LiveHistoryReader().read(row.conversation, input, async () => snapshot(row))
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.observe(row, { incomplete: true }, cache.beginRead())
+  for (const other of [listed(), listed()]) {
+    cache.update(other)
+    cache.observe(other, new LiveHistoryReader().capture(snapshot(other)), cache.beginRead())
+  }
+  deferred.resolve()
+  await turn()
+  await advance(500)
+  await advance(500)
+  await advance(500)
+  assert.ok(await capture(cache, row))
+  assert.equal(reads, 1)
+})
+
+test("a queued equal-revision withdrawal wins a simultaneous older background response", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const member = { ...snapshot(row), nativeAgents: { limited: false, agents: finAgents([listed()]) } }
+  const withdrawn = { ...member, nativeAgents: { limited: false, agents: [] } }
+  const pending = Promise.withResolvers<void>()
+  const changes: number[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: (_, agents) => changes.push(agents.length),
+    read: async (_, input) => {
+      await pending.promise
+      return new LiveHistoryReader().read(row.conversation, input, async () => member)
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.observe(row, new LiveHistoryReader().capture(withdrawn), cache.beginRead())
+  pending.resolve()
+  await turn()
+  await advance()
+  assert.deepEqual(changes, [0])
+})
+
+test("evicting an idle observation queues one paced check even when the old body was complete", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  let calls = 0
+  const source = { ...snapshot(row), nativeAgents: { limited: false, agents: finAgents([listed()]) } }
+  const changes: number[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: (_, locations) => changes.push(locations.length),
+    read: async (_, input) => {
+      calls++
+      return new LiveHistoryReader().read(row.conversation, input, async () => ({ ...source, nativeAgents: { limited: false, agents: [] } }))
+    },
+  })
+  cache.update(row)
+  cache.observe(row, new LiveHistoryReader().capture(source), cache.beginRead())
+  await advance()
+  cache.observe(row, new LiveHistoryReader().capture(source), cache.beginRead())
+  for (const other of [listed(), listed()]) {
+    cache.update(other)
+    cache.observe(other, new LiveHistoryReader().capture(snapshot(other)), cache.beginRead())
+  }
+  for (let i = 0; i < 5; i++) await advance(10_000)
+  assert.equal(calls, 1)
+  assert.deepEqual(changes, [1, 0])
+})
