@@ -4,11 +4,13 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import { json } from "node:stream/consumers"
 import { mock } from "node:test"
+import { z } from "zod"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { CloudAccounts } from "@mako/host/usage/cloud-account"
 import { CLOUD_FINS_PATH, CLOUD_FIN_START_PATH, CloudFinStartSchema, type CloudFinStatus } from "@mako/protocol/cloud-fins"
 
+const ListeningSchema = z.object({ port: z.number() })
 const RequestThread = CloudFinStartSchema.pick({ thread: true }).strip()
 
 /** Let the actual account parse a refusal before losing the next in-flight response. */
@@ -41,8 +43,7 @@ export async function finAdmissionFailure(deviceId: string, limits: CloudFinStat
   })
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
-  const address = server.address()
-  assert.ok(address && typeof address !== "string")
+  const address = ListeningSchema.parse(server.address())
   const url = `http://127.0.0.1:${address.port}`
   const secrets = memorySecrets()
   const secretName = randomUUID()
