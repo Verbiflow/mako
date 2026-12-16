@@ -348,7 +348,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     parent: snapshot.parent ?? existing?.parent,
     // A copy has no roster. Its account row still gives the Session's place, Fins and possibly a fuller count.
     order: snapshot.order ?? existing?.order,
-    children: snapshot.children ?? existing?.children,
+    children: snapshot.children ?? (existing?.elsewhere !== undefined ? existing.children : undefined),
     fins: snapshot.fins ?? existing?.fins,
     createdAt: snapshot.createdAt,
     updatedAt: Date.now(),
@@ -683,7 +683,7 @@ export function unloadLive(id: string): boolean {
 // A whole roster, including the last Fin leaving, supersedes the account row. An explicit empty list
 // keeps an older Session's copy from taking over until the owner lists this Session again.
 function batchRoster(batch: LiveBatch, current: LiveAcpConversation) {
-  if (!batch.nativeAgents) return {}
+  if (!batch.nativeAgents) return undefined
   const nativeAgents = reconcileRoster(current.nativeAgents, batch.nativeAgents)
   if (current.elsewhere === undefined || rosterChildren(nativeAgents).length) return { nativeAgents }
   return { nativeAgents, children: undefined, fins: current.fins?.length === 0 ? current.fins : [] }
@@ -1040,17 +1040,16 @@ export function unlistLive(ids: readonly string[]): void {
  * changed: in the rail, unopened. Never selected: one arriving while the person reads something else stays a row.
  */
 export function listLive(summaries: LiveSummary[]): void {
-  // Read as a reconnect: a conversation already here takes where it runs now and is read again there when it's opened.
-  admitLiveSummaries(summaries, true)
-  const active = acpStore.get().activeKey
-  if (active && summaries.some((summary) => summary.session.id === active)) void hydrateLive(active)
+  admitLiveSummaries(summaries, "listing")
+  const { activeKey, conversations } = acpStore.get()
+  if (activeKey && !conversations[activeKey]?.hydrated && summaries.some((summary) => summary.session.id === activeKey)) void hydrateLive(activeKey)
 }
 
 export function hydrateLiveSummaries(
   summaries: LiveSummary[],
   reconnect = false
 ): void {
-  admitLiveSummaries(summaries, reconnect)
+  admitLiveSummaries(summaries, reconnect ? "reconnect" : "boot")
   const active = acpStore.get().activeKey
   if (active && summaries.some((summary) => summary.session.id === active))
     void hydrateLive(active)
@@ -1083,25 +1082,55 @@ export function hydrateLiveSummaries(
  * The host's summaries, each listed as a conversation this window holds: new ones unopened, ones it held updated, a
  * reconnect's read again. Boot and a reconnect select and open after; a listing selects nothing.
  */
-function admitLiveSummaries(summaries: LiveSummary[], reconnect: boolean): void {
+function admitLiveSummaries(summaries: LiveSummary[], mode: "boot" | "reconnect" | "listing"): void {
   // One change to the store for the whole list (`admitAcpConversations`), said while the door is open for each of them.
   receiveLiveList(summaries.map((summary) => summary.session.id), () => admitAcpConversations(() => {
     for (const summary of summaries) {
       const said: Received = { from: "said", revision: summary.revision, ...(summary.epoch && { epoch: summary.epoch }) }
-      receiveLive(summary.session.id, said, () => admitSummary(summary, reconnect))
+      receiveLive(summary.session.id, said, () => admitSummary(summary, mode === "reconnect" || (mode === "listing" && !rosterOnly(summary))))
     }
   }))
 }
 
-/** Relisting a followed Session must not trade a current roster for its capped account row. A new owner,
- * a quiet device or withdrawn membership retires the old roster and everything it allowed the person to do. */
+function sameRosterOwner(held: LiveAcpConversation, summary: LiveSummary): boolean {
+  return held.elsewhere === summary.elsewhere && held.threadId === summary.threadId && held.sessionId === summary.sessionId &&
+    held.session.harness === summary.session.harness && held.accountListed === summary.accountListed &&
+    summary.quietSince === undefined && held.epoch === summary.epoch
+}
+
+/**
+ * A followed owner's account roster can catch up without a history read. Its stream stamp must
+ * still be current and the list must actually change. An unchanged listing can mean the device
+ * came back or its waiting messages changed, both of which require the usual refresh.
+ */
+function rosterOnly(summary: LiveSummary): boolean {
+  const id = summary.session.id
+  const held = acpStore.get().conversations[id]
+  if (held?.kind !== "live" || !held.hydrated || !held.accountListed || !held.elsewhere || !held.threadId || !held.sessionId ||
+      !sameRosterOwner(held, summary) || !held.epoch || held.revision !== summary.revision) return false
+  if (held.copy || summary.copy || held.quietSince !== undefined || held.cloudContinue || summary.cloudContinue || summary.attention ||
+      held.session.connection === "disconnected" || held.session.connection !== summary.session.connection || held.session.status !== summary.session.status ||
+      held.waitingFor !== summary.waitingFor || held.waitingOn !== summary.waitingOn ||
+      held.historyFailure || pending.has(id) || fetching.has(id) || failures.get().byId.has(id)) return false
+  return !sameFins(held.fins?.length ? held.fins : undefined, summary.fins?.length ? summary.fins : undefined)
+}
+
+/** A compact relist with the same members cannot overwrite their live details. Retire the old
+ * roster when the owner changes or withdraws a Fin, including the last one. */
 function relistedRoster(previous: LiveAcpConversation, summary: LiveSummary) {
-  if (summary.elsewhere === undefined) return previous.nativeAgents
-  if (summary.elsewhere !== previous.elsewhere || summary.sessionId !== previous.sessionId || summary.threadId !== previous.threadId ||
-      summary.accountListed !== previous.accountListed || summary.quietSince !== undefined || !sameEpoch(previous, summary)) return undefined
-  const live = rosterChildren(previous.nativeAgents)
-  if (!live.length || (summary.fins && (sameFins(previous.fins, summary.fins) || sameFins(listedFins(live), summary.fins)))) return previous.nativeAgents
-  return undefined
+  const { children } = summary
+  const { nativeAgents } = previous
+  if (summary.elsewhere === undefined) return { children, fins: summary.fins, nativeAgents }
+  const live = rosterChildren(nativeAgents)
+  // An explicit empty list keeps an older Session's questions from coming back.
+  const withdrew = !children && !summary.fins && (previous.fins || previous.children || live.length)
+  const fins = withdrew ? [] : summary.fins
+  if (!sameRosterOwner(previous, summary)) return { children, fins, nativeAgents: undefined }
+  if (!live.length || (fins?.length && sameFins(previous.fins, fins))) return { children, fins, nativeAgents }
+  const listed = listedFins(live)
+  const members = new Set(fins?.map(fin => fin.thread))
+  const matches = listed?.length === members.size && listed.every(fin => members.has(fin.thread))
+  return { children, fins, nativeAgents: matches ? nativeAgents : undefined }
 }
 
 /** One summary of the host's, listed (`admitLiveSummaries`). */
@@ -1111,10 +1140,10 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
     // Opening it doesn't move the project or its Fins onto the live stream. Keep taking those from the owner's list.
     if (previous.kind === "live" && summary.elsewhere !== undefined &&
         (previous.accountListed !== summary.accountListed || previous.fins !== summary.fins || previous.children !== summary.children ||
-          previous.order !== summary.order || previous.quietSince !== summary.quietSince || !sameListedFolder(previous.rail, summary.rail))) {
+          previous.order !== summary.order || previous.threadTitle !== summary.threadTitle || previous.quietSince !== summary.quietSince || !sameListedFolder(previous.rail, summary.rail))) {
       replaceAcpConversation(summary.session.id, {
-        ...previous, accountListed: summary.accountListed, rail: summary.rail, quietSince: summary.quietSince,
-        order: summary.order ?? previous.order, nativeAgents: relistedRoster(previous, summary), fins: summary.fins, children: summary.children,
+        ...previous, accountListed: summary.accountListed, rail: summary.rail, quietSince: summary.quietSince, threadTitle: summary.threadTitle,
+        order: summary.order ?? previous.order, ...relistedRoster(previous, summary),
       })
     }
     return
@@ -1145,9 +1174,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
       threadId: summary.threadId ?? previous.threadId,
       sessionId: summary.sessionId ?? previous.sessionId,
       parent: summary.parent ?? previous.parent,
-      children: summary.children,
-      fins: summary.fins,
-      nativeAgents: relistedRoster(previous, summary),
+      ...relistedRoster(previous, summary),
       // A summary carries no permission. Another device's asks come with its listing; this host's stays as this window
       // held it, and is read again below, since only a batch or a snapshot says whether it's still asked.
       permission: summary.elsewhere === undefined ? previous.permission : null,

@@ -286,6 +286,8 @@ test("a remote Overview follows the newest Session from the account row through 
   listLive([{ ...compact, elsewhere: "Laptop", epoch: "g2.test.restart", quietSince: undefined }])
   assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 100, "a replacement owner supersedes the old roster")
   assert.equal(source().action, undefined)
+  listLive([{ ...compact, elsewhere: "Laptop", epoch: "g2.test.restart", quietSince: undefined, fins: undefined, children: undefined }])
+  assert.equal(counts().total, 0, "withdrawing the list must not expose an earlier Session's stale questions")
   unlistLive([id, "older"])
   assert.equal(counts().total, 0)
 })
