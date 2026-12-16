@@ -237,8 +237,11 @@ Each step is the cloud's, in order:
    `MOVE_ANSWER_WAIT_MS`). Claimed, it confirms in its own store and follows the Thread as the device's. Refused, it
    takes the Thread back (`reclaim`) and any paused turn goes on here. An answer lost on the way is asked for again;
    until one comes the Thread runs nowhere (`unsettled`), said with the device's name and state. A refusal the owner
-   asks for itself (it couldn't send the hand-over) is recorded only if the destination hasn't claimed
-   (`mako:move-refuse`); otherwise the claim stands and the move goes on.
+   asks for itself goes through `mako:move-refuse`. For a device transfer, the sender saves its intent
+   before dispatch. If it restarts there or loses confirmation, it never repeats the handover.
+   The receiver handles refusal and acceptance in order. It can refuse an unaccepted move for good,
+   even if the original request arrives later. Once accepted, the handover runs through to its stored
+   outcome. A timeout alone never returns ownership to the sender.
 
 The required set includes every repository checkpoint, the carry and each moving Session's native records.
 The catalog uses `RecordSync` with immutable pages and packed chunks. The receiver only accepts those files

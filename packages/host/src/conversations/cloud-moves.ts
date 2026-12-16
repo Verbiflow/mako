@@ -1676,6 +1676,7 @@ export class CloudMoves {
     }
     // Let go of here: a caller that waits only for that hears it now, whether this host released it or a stopped one did.
     if (plan.phase !== "preparing") this.#reach(plan, "released")
+    let uncertainDispatch = previous === "handed"
     if (plan.phase === "released" && !answer) {
       step({ kind: "handing-over" })
       try {
@@ -1690,7 +1691,8 @@ export class CloudMoves {
           // machine arrives with that and never with what went before the release. Then the cloud carries the rest.
           await this.#sendRequired(plan)
           plan.timings.sent = Date.now() - plan.began
-          await named(`${capitalized(whereTo(plan))} couldn't be handed the move`, this.#handOver(plan, prepared))
+          const phase = await named(`${capitalized(whereTo(plan))} couldn't be handed the move`, this.#handOver(plan, prepared))
+          uncertainDispatch = phase === "unknown"
           plan.phase = "handed"
           plan.timings.handed = Date.now() - plan.began
           await this.#write(plan)
@@ -1710,7 +1712,11 @@ export class CloudMoves {
       // The cloud carries a move it was handed whatever becomes of this Mac; a device needs this Mac's answer heard.
       if (!plan.to) this.#reach(plan, "handed")
       step({ kind: "resuming", ...plan.continued && { whileAway: whileAway(plan.continued) } })
-      answer = await this.#awaitAnswer(plan)
+      // The journal precedes dispatch. Only the receiver can distinguish an interrupted send
+      // from an accepted handover. It serializes refusal with acceptance and keeps either decision.
+      if (uncertainDispatch && plan.transfer && plan.to && plan.handoff)
+        answer = await this.#refuse(plan, "The move was interrupted before this device received the Thread. Try moving it again.")
+      answer ??= await this.#awaitAnswer(plan)
       if (!answer) {
         const reason = localWords(`${capitalized(whereTo(plan))} carries this Thread through, and this Mac hasn't heard how it went yet. Keep this Mac awake while it checks again.`)
         step({ kind: "unsettled", reason })
@@ -1978,7 +1984,7 @@ export class CloudMoves {
    * handoff paused continued as Mako's; and every message that waited here, sent under its own id and marked here as
    * gone with the Thread.
    */
-  async #handOver(plan: Plan, prepared?: PreparedMessages): Promise<void> {
+  async #handOver(plan: Plan, prepared?: PreparedMessages): Promise<string> {
     const checkpoint: MoveCheckpoint | undefined = plan.checkpoint
     if (!checkpoint) throw new Error("The move has no checkpoint to carry.")
     const account = this.#account()
@@ -2047,7 +2053,7 @@ export class CloudMoves {
       await this.#write(plan)
     }
     this.#checkPlace(plan)
-    // A crash or lost answer after dispatch can only look up the receipt. Never dispatch a second hand-over.
+    // Save the intent first. A restart must resolve this move on the receiver without sending it again.
     if (plan.transfer) {
       plan.phase = "handed"
       await this.#write(plan)
@@ -2057,6 +2063,7 @@ export class CloudMoves {
       throw error
     })
     hostLog("moves", "a move was handed over to carry through", { move: plan.move, ...plan.to ? { device: plan.to.device } : { cloudThread: plan.cloudThread }, operations: operations.length, phase })
+    return phase
   }
 
   #queued(conversationId: string): string[] {

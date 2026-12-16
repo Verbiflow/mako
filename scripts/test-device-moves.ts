@@ -16,14 +16,14 @@ import { Git } from "@mako/git"
 import { withHostClient } from "@mako/host/base/host-client"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
 import type { WaitingPrompt } from "@mako/host/conversations/move-messages"
-import { CloudMoves, devicesMovesRefusal, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { CloudMoves, MovePlanSchema, devicesMovesRefusal, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import { PlacedCheckouts, projectMembers } from "@mako/host/conversations/placed-checkouts"
 import { deviceCallArgs } from "@mako/host/conversations/place-link"
 import { DeviceArrivals, mapFolder, DeviceHandOverInputSchema, DeviceMoveRefuseInputSchema } from "@mako/host/conversations/device-moves"
 import { moveRecords, RecordSync, MOVE_RECORD_BASE, type ReceivedRecords } from "@mako/sessions/record-sync"
 import { RecordStore } from "@mako/sessions/record-store"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { CloudRecoveryError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { MoveFiles, sendMoveFiles } from "@mako/host/control/move-transfer"
 import { MoveReadyInputSchema, type MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -99,6 +99,7 @@ type Device = {
   free?: RecordStore
   account?: string
   dropReceipt?: boolean
+  interrupt?: "before" | "accepted" | "unconfirmed"
   dropPiece?: boolean
   revokeOnWrite?: boolean
   space?: number
@@ -364,6 +365,13 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
   if (channel === "mako:move-hand-over") {
     target.handed = DeviceHandOverInputSchema.parse(hostCallSchema(channel).parse(sent)[0])
     const input = target.handed
+    if (target.interrupt) {
+      if (target.interrupt === "accepted") await target.arrivals.handOver(input)
+      if (target.interrupt === "unconfirmed") throw new RuntimeDisconnectedError(true)
+      // Stop the sender at its durable dispatch intent. No answer or cleanup can get through.
+      target.offline = true
+      throw new RuntimeDisconnectedError(false)
+    }
     const state = await (target.free ? target.arrivals.handOver(input) : withHostClient("gateway:desktop:sender", () => target.arrivals.handOver(input)))
     if (target.holdClaim) {
       const { move, from } = target.handed
@@ -381,6 +389,20 @@ const call = async (to: string, channel: string, args: readonly unknown[]): Prom
       throw new RuntimeDisconnectedError(true)
     }
     return AnswerSchema.parse(state)
+  }
+  if (target.interrupt && channel === "mako:move-answer") {
+    const input = hostCallSchema(channel).parse(sent)[0]
+    // Fail deterministically if the sender long-polls a staged receiver with no operation to resume.
+    if (input.waitMs && !target.holdClaim && !target.store.arrivalAnswer(MoveIdSchema.parse(input.move))) throw new CloudRecoveryError(true)
+  }
+  if (target.interrupt && channel === "mako:move-refuse") {
+    try {
+      const answer = await target.arrivals.refuse(DeviceMoveRefuseInputSchema.parse(hostCallSchema(channel).parse(sent)[0]))
+      if (target.interrupt === "before") throw new RuntimeDisconnectedError(true)
+      return AnswerSchema.parse(answer)
+    } finally {
+      target.holdClaim?.resolve()
+    }
   }
   const answer = channel === "mako:agents-capabilities" ? { orchestration: { version: 1 }, slots: { used: 0, of: 4 }, harnesses: [...target.installed], ...target.moves && { moves: target.moves } }
     : channel === "mako:place-harnesses" ? { harnesses: ["codex", "claude"].map((harness) => ({ harness, installed: target.installed.has(harness), installable: !target.installed.has(harness), installing: false, ready: target.installed.has(harness) && !target.signedOut.has(harness), models: [], accounts: [
@@ -828,7 +850,7 @@ async function signedMove(sender: Device, receiver: Device) {
   return reads
 }
 
-async function freeMove(change?: typeof destinationChanges[number] | "mixed") {
+async function freeMove(change?: typeof destinationChanges[number] | "mixed" | Device["interrupt"]) {
   const sender = device(change ? change + "-source" : "source")
   const receiver = device(change ? change + "-target" : "target")
   const { writer, home } = nativeStores(sender, receiver)
@@ -859,6 +881,44 @@ async function freeMove(change?: typeof destinationChanges[number] | "mixed") {
     ...missing && { sendRecords: async () => [] },
   }).move(conversationId, id, undefined, { to: { device: receiver.id }, desktopRead: change === "mixed" })
   try {
+    if (change === "before" || change === "accepted" || change === "unconfirmed") {
+      const id = move()
+      receiver.interrupt = change
+      if (change === "accepted") receiver.holdClaim = Promise.withResolvers<void>()
+      const result = await run(id)
+      assert.ok(receiver.handed)
+      if (change === "unconfirmed") {
+        assert.equal(result.kind, "kept-here")
+      } else {
+        assert.equal(result.kind, "unsettled")
+        const saved = MovePlanSchema.parse(JSON.parse(readFileSync(join(root, sender.name, "cloud", "moves", id + ".json"), "utf8")))
+        assert.equal(saved.phase, "handed")
+        assert.equal(saved.timings.handed, undefined)
+        assert.equal(sender.store.execution(placed.session)?.state, "in-transit")
+        assert.equal(receiver.store.arrivalAnswer(id), undefined)
+        receiver.offline = false
+        const restarted = mover(sender, () => ({ path: cwd, project: cwd, worktrees: members }))
+        if (change === "before") receiver.arrivals = receiver.restart()
+        await restarted.settle()
+        await restarted.settle()
+      }
+      assert.equal(receiver.took.filter(channel => channel === "mako:move-hand-over").length, 1)
+      if (change === "accepted") {
+        assert.equal(receiver.store.arrivalAnswer(id)?.kind, "claimed")
+        assert.equal(sender.store.execution(placed.session)?.state, "elsewhere")
+        await receiver.arrivals.resume()
+        assert.equal(receiver.opened.length, 1)
+      } else {
+        assert.equal(receiver.store.arrivalAnswer(id)?.kind, "refused")
+        assert.equal(sender.store.execution(placed.session)?.state, "here")
+        const late = await withHostClient("gateway:desktop:" + sender.id, () => receiver.restart().handOver(receiver.handed!))
+        assert.equal(late.phase, "refused")
+        assert.equal(receiver.opened.length, 0)
+        assert.equal(receiver.store.execution(placed.session), undefined)
+      }
+      console.log("Settled interrupted device handoff", change)
+      return
+    }
     if (change === "mixed") {
       // Only the first repository is reachable on the destination. Preserve the second index separately.
       const reads = await signedMove(sender, receiver)
@@ -876,6 +936,7 @@ async function freeMove(change?: typeof destinationChanges[number] | "mixed") {
       assert.equal(readFileSync(join(secondary, "draft.txt"), "utf8"), "untracked")
       assert.equal(sh(secondary, "status", "--porcelain"), sh(web, "status", "--porcelain"))
       assert.equal(receiver.opened.length, 1)
+      assert.ok(!receiver.took.includes("mako:move-refuse"), "a confirmed transfer needs no arbitration")
       console.log("Free two-repository move with one inaccessible origin", { sent: receiver.transferred, ms: Math.round(performance.now() - start) })
       assert.deepEqual(reads, [repository.url, repositoryWeb.url])
       return
@@ -961,6 +1022,7 @@ async function freeMove(change?: typeof destinationChanges[number] | "mixed") {
     assert.equal(readFileSync(join(target, "web", "page.html"), "utf8"), "second change")
     console.log("Free move with a lost chunk reply and claim reply", { sent: receiver.transferred, ms: Math.round(performance.now() - start) })
   } finally {
+    receiver.holdClaim?.resolve()
     await receiver.arrivals.resume()
     await writer.close()
     await receiver.free?.close()
@@ -1386,6 +1448,7 @@ try {
   const cold = await offlineMove(false)
   const warm = await offlineMove(true)
   assert.ok(warm > 0 && warm < cold / 4, "only missing history goes over the device link")
+  for (const cut of ["before", "accepted", "unconfirmed"] as const) await freeMove(cut)
   await freeMove("mixed")
   await freeMove()
   for (const change of destinationChanges) await freeMove(change)
