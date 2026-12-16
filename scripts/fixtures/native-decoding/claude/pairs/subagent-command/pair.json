@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.348"
+    "version": "2.1.350"
   },
   "about": "Start one subagent to run `echo marker-9` in the shell and report what it printed. Don't run it yourself; answer with what it reports. A subagent that runs a command and reports back: a harness that asks the person for its subagents' calls forwards them on the parent's session.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/01d965b0-8453-4112-a257-5203ef5e4497.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/6839c638-5179-4655-ae43-4f45ffdee428.jsonl",
       "known": []
     }
   ]

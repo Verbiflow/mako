@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.348"
+    "version": "2.1.350"
   },
   "about": "Watch for two ticks, then wait four seconds and tell me what the watch saw. A watch the agent left running reports while a shell command runs in the same turn, then ends; the harness takes the reports in before its next step, or wakes on the end once the turn is over.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/231dd687-94d3-46e9-a48d-50df772a29d3.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/531d3b51-b3a5-491e-b2dc-e0a7f377586d.jsonl",
       "known": []
     }
   ]

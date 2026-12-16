@@ -1,6 +1,6 @@
 {
   "harness": "claude",
-  "version": "2.1.348",
+  "version": "2.1.350",
   "on": "2026-12-16",
   "via": "the Agent SDK's claude -p --output-format stream-json, stopped at system/init",
   "tools": [
@@ -8,7 +8,6 @@
     "CronCreate",
     "CronDelete",
     "CronList",
-    "DesignSync",
     "Edit",
     "EnterWorktree",
     "ExitWorktree",
@@ -53,6 +52,7 @@
     "mcp_call_soft_error_result_v1",
     "mcp_call_check_permissions_v1",
     "voice_call_talk_line_v1",
+    "voice_call_talk_line_v1:next",
     "withdrawn_files_note_v2",
     "withdrawn_tools_v1",
     "file_attachments_keep_existing_v1",
