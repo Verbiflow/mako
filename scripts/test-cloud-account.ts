@@ -1,3 +1,5 @@
+import { newKeyPair, softwareSigner } from "@mako/protocol/device-trust"
+import { signDesktopGit, type DesktopGitScope } from "@mako/protocol/desktop-git"
 import type { PreferencesAccount } from "@mako/host/contracts/preferences"
 import type { CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { AccountEvent } from "@mako/protocol/account-events"
@@ -268,6 +270,10 @@ async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true,
     if (withdrawal && request.method === "DELETE" && url.pathname === `/v1/accounts/${account.id}/sign-ins/claude/accounts/work`)
       return send(await withdrawal(), "")
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, JSON.stringify({ signIns: [], kept: [] }))
+    if (url.pathname === "/v1/sessions" && request.method === "GET") return send(200, JSON.stringify({ sessions: [], seq: 0 }))
+    if (url.pathname === `/v1/accounts/${account.id}/github-account`)
+      return send(200, JSON.stringify({ github: { id: "1001", login: "ada", source: "linked" } }))
+    if (url.pathname === `/v1/accounts/${account.id}/github-access/desktop-read`) return send(404)
     // Who the account's cloud commits are authored as, answered as the gateway answers it, with no token saved.
     if (url.pathname === `/v1/accounts/${account.id}/github-authorship`) {
       if (authorshipAnswers !== undefined) return send(authorshipAnswers, JSON.stringify({ title: "No such route" }))
@@ -1576,6 +1582,32 @@ test("the browsers signed in to the account are listed, and signed out one at a 
   assert.equal(await mac.accounts.endBrowserSessions(), 2)
   assert.deepEqual(await mac.accounts.browserSessions(), [])
   assert.equal(mac.accounts.account().state.status, "signed-in", "this Mac stays signed in")
+})
+
+test("a desktop asks only on explicit clone and an old gateway leaves the peer fallback available", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud)
+  const device = await mac.accounts.deviceId()
+  assert.ok(device)
+  const input = { account: cloud.account.id, device, remote: "https://github.com/acme/shop", folder: join(scratch, randomUUID()), operation: "clone" as const }
+  const key = await softwareSigner(await newKeyPair())
+  const signRead = (scope: DesktopGitScope) => signDesktopGit(scope, cloud.url, key, Date.now())
+  const requests = () => cloud.calls.filter((call) => call.includes("/github-"))
+  await mac.accounts.ready()
+  await mac.accounts.sessionListings()
+  mac.accounts.session().close()
+  assert.deepEqual(requests(), [], "opening the account session and listing Threads ask nothing about GitHub")
+  assert.equal(await mac.accounts.desktopGitRead({ ...input, account: "wrong" }, signRead), false)
+  assert.equal(await mac.accounts.desktopGitRead({ ...input, device: "other" }, signRead), false)
+  assert.deepEqual(requests(), [])
+  assert.equal(await mac.accounts.desktopGitRead(input, signRead), false)
+  assert.deepEqual(requests(), ["GET /v1/accounts/u1/github-account", "POST /v1/accounts/u1/github-access/desktop-read"])
+  assert.equal(existsSync(input.folder), false)
+  assert.equal(await mac.accounts.desktopGitRead(input, async (scope) => {
+    await mac.accounts.signOut()
+    return signRead(scope)
+  }), false)
+  assert.equal(requests().length, 3, "no dispatch on a changed enrollment")
 })
 
 test("who cloud commits are authored as is read and chosen through the account, As you until chosen otherwise", async () => {

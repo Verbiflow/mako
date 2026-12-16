@@ -1,3 +1,5 @@
+import { DESKTOP_GIT_READ, DesktopGitReadSchema } from "@mako/protocol/desktop-git"
+import { desktopGitRead, type DesktopGitInput, type DesktopGitSigner } from "./desktop-git.js"
 import { SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRunBoundAnswerSchema, ApiRunBoundAskSchema, ApiRunHandedAnswerSchema, ApiRunHandedSchema, type ApiRunBoundAnswer, type ApiRunBoundAsk, type ApiRunHanded, type ApiRunHandedAnswer } from "@mako/protocol/device-runs"
@@ -1420,9 +1422,23 @@ export class CloudAccounts {
   }
 
   /** Who the account's cloud Threads are on GitHub; null when Mako knows no GitHub account of the person's. */
-  async githubAccount(): Promise<GitHubCloudAccount | null> {
-    const response = await this.#call("github-account.read", "GET", `${this.#accountPath()}/github-account`, undefined, false, [404])
+  async githubAccount(scope?: AccountEventScope): Promise<GitHubCloudAccount | null> {
+    const response = await this.#call("github-account.read", "GET", `${this.#accountPath()}/github-account`, undefined, false, [404], undefined, scope)
     return response.status === 404 ? null : GitHubCloudAccountAnswerSchema.parse(await response.json()).github
+  }
+
+  desktopGitRead(input: DesktopGitInput, sign: DesktopGitSigner): Promise<boolean> {
+    const scope = this.#enrollment
+    if (!scope || scope.account !== input.account || scope.device !== input.device) return Promise.resolve(false)
+    return desktopGitRead(input, {
+      current: () => !this.#closed && this.#enrollment === scope && this.#state.status === "signed-in",
+      identity: async () => (await this.githubAccount(scope))?.id,
+      sign,
+      spend: async (grant) => {
+        const response = await this.#call("github-access.desktop-read", "POST", `${this.#accountPath()}${DESKTOP_GIT_READ}`, grant, true, "any", undefined, scope)
+        return response.status === 200 ? DesktopGitReadSchema.safeParse(await response.json()).data : undefined
+      },
+    })
   }
 
   /** Begins Connect GitHub through Mako's GitHub App's device flow: the code the person enters on GitHub. */

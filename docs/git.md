@@ -395,3 +395,23 @@ long, never a request's arguments. `test-github-reads.ts` replays that
 answer, a per-pool limit, a secondary limit with and without `Retry-After`,
 and an early lift; `test-identity-ui.tsx` and `test-pull-wait-delays.ts` hold
 the desk and the waits to them.
+
+## One GitHub read for a trusted desktop
+
+Signing in to Mako identifies the account. GitHub sign-in can supply a verified
+GitHub identity directly. A linked GitHub identity also works. Neither an email
+address nor a remote URL authorizes a clone.
+
+For an explicit project sync, start or move, the destination can use
+`CloudAccount.desktopGitRead` after its own Git cannot clone a selected repository.
+The desktop signs a single request for that repository. This works on Free.
+Listing and opening Threads, background checks and agent placements have no such
+permission. A missing identity, a revoked device, an older service or an existing
+checkout leaves the caller free to copy from a trusted peer instead.
+
+The host runs the clone in a new private folder through a dedicated `@mako/git`
+runner so neither the Git helper nor its trace receives the temporary read
+credential. It asks GitHub to revoke it when Git exits. Losing the connection
+can leave that credential valid until expiry. The clone keeps an ordinary HTTPS
+origin. Git identity, credential helpers and `gh` sign-in stay as they were.
+Publishing and choosing who authors a commit are separate decisions.
