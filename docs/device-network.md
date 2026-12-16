@@ -30,6 +30,12 @@ list keeps supplying status and attention for an unopened Session. Opening the c
 its live stream. Switching away releases the focus lease used for Fin results while the stream keeps
 delivering background updates.
 
+After a move, a desktop can still ask the previous owner for history or prompt versions. The previous
+owner forwards that read with its original correlation ID and a fresh operation ID. A desktop refuses
+to send the read straight back to its caller or forward the same outstanding read from that caller twice.
+This ends cycles in stale listings without marking a device offline. Independent requests can still reach
+the new owner. The router forgets the check as soon as the forward settles.
+
 Overview reads the newest Session’s roster even when you open an older Session or select a Fin in place.
 It stays available on an offline copy without opening the project folder. The account lists up to 100 Fins.
 When the owner supplies a larger count, Overview shows that total and says how many rows have details.

@@ -20,7 +20,7 @@ import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
-import { hostClient, hostHistoryPaging, withHostClient } from "../base/host-client.js"
+import { hostClient, hostCorrelation, hostHistoryPaging, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
@@ -393,7 +393,14 @@ function snapshotRead(channel: string, args: unknown[]): boolean {
   return channel === "mako:live-snapshot" || (channel === "mako:live-read" && LiveHistoryReadSchema.parse(args[1]).kind === "snapshot")
 }
 
-type Connection = { deviceId: string; session: ClientSessionOverSockets }
+type Connection = { deviceId: string; session: ClientSessionOverSockets; forwardedReads: Set<string> }
+
+const ROUTE_CONFLICT = "The devices disagree about where this conversation runs."
+
+function desktopRead(channel: string, runtime?: string): boolean {
+  return (channel === "mako:live-prompt-versions" || channel === "mako:live-read") &&
+    !!runtime?.startsWith("d-") && hostClient().startsWith("gateway:desktop:")
+}
 
 // Only reads of the same immutable answer can share it. Watches renew a lease, and calls that change work never join.
 const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state", "mako:live-prompt-versions"])
@@ -709,11 +716,9 @@ export class CloudConversations {
     await this.start()
     const entry = await this.#current(id)
     if (!entry) return { handled: false }
-    // A forward mints a new operation. Two devices with conflicting listings can keep forwarding a read
-    // or wait on their own outstanding lookup. Neither can answer locally or conclude the other is offline from that conflict.
-    if ((channel === "mako:live-prompt-versions" || channel === "mako:live-read") && entry.runtime?.startsWith("d-") &&
-        hostClient() === `gateway:desktop:${entry.runtime.slice("d-".length)}`)
-      throw new AdmissionRefusedError("The devices disagree about where this conversation runs.")
+    // Sending the read straight back to its caller cannot resolve a move or prove either device offline.
+    if (desktopRead(channel, entry.runtime) && hostClient() === `gateway:desktop:${entry.runtime?.slice("d-".length)}`)
+      throw new AdmissionRefusedError(ROUTE_CONFLICT)
     // A focus heartbeat is a lease renewal, never a reason to capture a Session, open a stream or wake a machine.
     if (channel === "mako:live-close" || (channel === "mako:thread-watched" && !args[1])) this.#reading?.release(id, hostClient())
     if (channel === "mako:thread-watched") {
@@ -2387,6 +2392,7 @@ export class CloudConversations {
     if (entry.runtime && entry.finOf && (channel === "mako:live-read" || channel === "mako:live-snapshot")) passive = true
     const connection = await this.#connected()
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
+    const correlationId = desktopRead(channel, entry.runtime) ? hostCorrelation() : undefined
     const ask = async () => {
       const path = peer?.path
       const off = peer?.off
@@ -2395,7 +2401,7 @@ export class CloudConversations {
       const row = reading?.current(conversationId)
       if (row && !reading?.authorized(row)) throw new Error("This Session has changed. Open it again from its Thread.")
       const observe = reading?.foreground(conversationId, channel, args)
-      const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, ...passive && { passive } }, connection)
+      const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, correlationId, ...passive && { passive } }, connection)
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row)))
         throw new Error("This Session has changed. Open it again from its Thread.")
       observe?.(value)
@@ -2406,6 +2412,15 @@ export class CloudConversations {
           (channel !== "mako:live-state" || LooseObjectSchema.safeParse(decodeRuntimeValue(value)).data?.id === conversationId))
         this.#deviceBack(runtime, peer)
       return value
+    }
+    if (correlationId) {
+      // A previous owner can forward a read after a move. Joining another request here can make
+      // simultaneous readers wait on each other. Refuse only a return along the same incoming edge.
+      const key = JSON.stringify([hostClient(), entry.runtime, correlationId, channel, hostHistoryPaging(), args])
+      if (connection.forwardedReads.has(key)) throw new AdmissionRefusedError(ROUTE_CONFLICT)
+      connection.forwardedReads.add(key)
+      try { return await ask() }
+      finally { connection.forwardedReads.delete(key) }
     }
     if (SHARED_LOOKUPS.has(channel)) {
       // A move replaces the entry. A batch, a write (on either side of it), a wake or a new session ends sharing.
@@ -2430,7 +2445,7 @@ export class CloudConversations {
   }
 
   /** `#call` to a Thread by its ID, for its conversation when it has one, or made ahead of a person's message. */
-  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean; signal?: AbortSignal }, connection?: Connection): Promise<EncodedValue> {
+  async #callThread(threadId: string, channel: string, args: readonly unknown[], how: { conversationId?: string; runtime?: string | undefined; correlationId?: string | undefined; ahead?: boolean; passive?: boolean; refuseUnstarted?: boolean; signal?: AbortSignal }, connection?: Connection): Promise<EncodedValue> {
     const { session, deviceId } = connection ?? await this.#connected()
     const actor: Actor = { kind: "client", client: "desktop", deviceId }
     // Another device's conversation is answered by that device's runtime, through the cloud.
@@ -2457,7 +2472,7 @@ export class CloudConversations {
       return encodeRuntimeValue(files.map((file, index) => ({ ...file, path: staged[index]?.path })))
     }
     const outgoing = await remotePromptArgs(this.#inputs, channel, args, this.#options.staged, upload)
-    const send = gateway.call(channel, outgoing)
+    const send = gateway.call(channel, outgoing, how.correlationId)
     // A call kept for the machine's next wake (a close) neither wakes it nor, answered by the cloud, says it's awake.
     const wakes = !deferredWhenAsleep.has(channel)
     const ended = wakes && !how.passive ? this.#calling(threadId) : undefined
@@ -2501,7 +2516,7 @@ export class CloudConversations {
       const session = account.session((runtime, route) => {
         if (this.#session?.session === session) this.#routeChanged(runtime, route)
       })
-      this.#session = { deviceId, session }
+      this.#session = { deviceId, session, forwardedReads: new Set() }
     }
     return this.#session
   }

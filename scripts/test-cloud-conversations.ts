@@ -2475,14 +2475,15 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
 })
 
 for (const via of ["gateway", "direct"]) {
-  test(`conflicting device listings cannot bounce transcript reads over the ${via} route`, async () => {
+  test(`conflicting device listings cannot bounce transcript reads over the ${via} route`, async t => {
     const { account, gateway } = await cloudMachine()
-    const first = randomUUID(), second = randomUUID()
+    const first = randomUUID(), second = randomUUID(), third = randomUUID()
     const both = randomUUID(), owned = randomUUID()
     const sent: Operation[] = []
     const served: string[] = []
     const direct = new Map<string, ReturnType<typeof hostOperationHandler>>()
-    const versions = { original: { conversations: [owned, randomUUID()], at: 0 } }
+    const edit = randomUUID()
+    const versions = (id: string) => ({ original: { conversations: [id, edit], at: 0 } })
     const versionsCall = "mako:live-prompt-versions"
     const readCall = "mako:live-read"
     async function device(deviceId: string, other: string, listed: string[]) {
@@ -2500,9 +2501,6 @@ for (const via of ["gateway", "direct"]) {
           ...sessionOf(client),
           call: async operation => {
             sent.push(operation)
-            // Stop a regression before the sender would join its own outstanding read.
-            if (deviceId === second) return { v: PROTOCOL_VERSION, id: operation.id, ok: false,
-              problem: problem("failed", "Routing loop", operation.correlationId, "not-applied") }
             if (via === "gateway") return client.call(operation)
             assert.equal(operation.target.kind, "runtime")
             assert.equal(operation.actor.kind, "client")
@@ -2515,7 +2513,7 @@ for (const via of ["gateway", "direct"]) {
         fixtureDesk: false, route: (name, args) => router.route(name, args), work: unwatchedWork,
         presentHistory: value => value, breadcrumb: () => {}, declaring: async () => {},
       })
-      methods.handle(versionsCall, id => { served.push(id); return versions })
+      methods.handle(versionsCall, id => { served.push(id); return versions(id) })
       methods.handle(readCall, id => { served.push(id); return { id } })
       methods.handle("mako:thread-watched", id => { served.push(id) })
       methods.handle("mako:live-close", id => { served.push(id) })
@@ -2525,22 +2523,61 @@ for (const via of ["gateway", "direct"]) {
       after(() => runtime.close())
       await router.start()
       await until("the other device's conversations", () => router.summaries().length === listed.length)
-      return methods
+      return { methods, router }
     }
-    const sender = await device(first, second, [both, owned])
-    await device(second, first, [both])
+    const { methods: sender } = await device(first, second, [both, owned])
+    const middle = await device(second, first, [both])
     const snapshot = { kind: "snapshot" }
     await assert.rejects(sender.invoke(readCall, [both, snapshot]), AdmissionRefusedError)
     await assert.rejects(sender.invoke(versionsCall, [both]), AdmissionRefusedError)
     assert.deepEqual(sent.map(operation => operation.op), ["host.live-read", "host.live-prompt-versions"])
     assert.deepEqual(served, [], "neither side invents a local answer")
     sent.length = 0
+    // The previous owner forwards to a third desktop, whose listing points back to the first.
+    const last = await device(third, first, [both])
+    await middle.router.adoptAway({ conversationId: both, device: third, harness: "codex" })
+    await Promise.all([sender, middle.methods, last.methods].flatMap(methods => [
+      assert.rejects(methods.invoke(readCall, [both, snapshot]), AdmissionRefusedError),
+      assert.rejects(methods.invoke(versionsCall, [both]), AdmissionRefusedError),
+    ]))
+    assert.deepEqual(served, [])
+    const reads = Map.groupBy(sent, operation => operation.correlationId)
+    assert.equal(reads.size, 6, "each origin and channel has its own read")
+    for (const hops of reads.values()) {
+      assert.equal(hops.length, 4, "three devices plus the first repeated edge")
+      assert.equal(new Set(hops.map(hop => hop.id)).size, 4, "a forward is a separate operation")
+      assert.equal(new Set(hops.map(hop => hop.op)).size, 1)
+      assert.deepEqual(hops[3]?.actor, hops[0]?.actor)
+      assert.deepEqual(hops[3]?.target, hops[0]?.target)
+    }
+    t.diagnostic(`${reads.size} simultaneous reads refused after ${sent.length} sends`)
+    // Reuse the same provenance once the new owner has accepted the move. No relist or wake is needed.
+    const original = sent.find(hop => hop.actor.kind === "client" && hop.actor.deviceId === first && hop.op === "host.live-read")
+    assert.ok(original)
+    sent.length = 0
+    await last.router.arrived([both])
+    assert.deepEqual(decodeRuntimeValue(await middle.methods.invoke(readCall, [both, snapshot],
+      `gateway:desktop:${first}`, false, original.correlationId)), { id: both })
+    assert.deepEqual(decodeRuntimeValue(await sender.invoke(versionsCall, [both])), versions(both))
+    assert.equal(sent.length, 3)
+    assert.deepEqual(served, [both, both])
+    sent.length = 0
+    served.length = 0
+    // A correlation ID is not a caller identity. Independent senders may use the same one.
+    const shared = randomUUID()
+    const parallel = await Promise.all([third, randomUUID()].map(id =>
+      sender.invoke(readCall, [owned, snapshot], `gateway:desktop:${id}`, false, shared)))
+    for (const answer of parallel) assert.deepEqual(decodeRuntimeValue(answer), { id: owned })
+    assert.deepEqual(sent.map(hop => hop.correlationId), [shared, shared])
+    assert.deepEqual(served, [owned, owned])
+    sent.length = 0
+    served.length = 0
     const answers = await Promise.all(Array.from({ length: 100 }, () => sender.invoke(versionsCall, [owned])))
     assert.equal(sent.length, 1, "overlapping reads share the owner lookup")
-    for (const answer of answers) assert.deepEqual(decodeRuntimeValue(answer), versions)
+    for (const answer of answers) assert.deepEqual(decodeRuntimeValue(answer), versions(owned))
     const other = `gateway:desktop:${second}0`
     assert.deepEqual(decodeRuntimeValue(await sender.invoke(readCall, [owned, snapshot], other)), { id: owned })
-    assert.deepEqual(decodeRuntimeValue(await sender.invoke(versionsCall, [owned], other)), versions)
+    assert.deepEqual(decodeRuntimeValue(await sender.invoke(versionsCall, [owned], other)), versions(owned))
     for (const name of ["mako:thread-watched", "mako:live-close"]) {
       const args = name === "mako:thread-watched" ? [owned, true] : [owned]
       await Promise.all([sender.invoke(name, args), sender.invoke(name, args)])
