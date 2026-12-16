@@ -129,6 +129,8 @@ interface AcpConversationBase {
 }
 
 export interface StartingAcpConversation extends AcpConversationBase {
+  /** A full project composer already keeps this draft through submission. */
+  projectTab?: string
   unconfirmedStart?: LiveStartOptions
   settingsTarget: ComposerTarget
   /** A follow-up while a device is starting uses the same choice, even when it was the device default. */

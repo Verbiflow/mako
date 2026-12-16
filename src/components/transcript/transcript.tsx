@@ -9,6 +9,8 @@ import { foldTools } from "@/lib/tools"
 import { useChatFolders } from "@/state/chat-folders"
 import { useSession } from "@/state/session"
 import { chatFolderOf } from "@mako/host/contracts/chat-folders"
+import { useProjectVisible, useRemoteProjectDraft } from "@/state/run-place"
+import { workspaceName } from "@/lib/format"
 import { ProjectChip } from "@/components/transcript/project-chip"
 import { FolderDrop } from "@/components/shell/folder-drop"
 
@@ -65,15 +67,19 @@ function SessionTranscript({ sessionId }: { sessionId: string | undefined }) {
 function EmptyTranscript() {
   const cwd = useSession((state) => state.meta?.cwd)
   const model = useSession((state) => state.meta?.model?.name)
+  const visible = useProjectVisible()
+  const draft = useRemoteProjectDraft()
+  const remote = draft?.workspace === cwd ? draft : undefined
   const chat = useChatFolders((state) => chatFolderOf(cwd, state.root) !== undefined)
 
+  if (!visible) return null
   return (
     <Welcome
-      detail={<ProjectChip cwd={cwd} chat={chat} />}
+      detail={remote ? <span data-project-chip title={remote.folder}>{workspaceName(remote.folder)}</span> : <ProjectChip cwd={cwd} chat={chat} />}
       model={model}
     >
       <Slot name="transcript.empty" meta={undefined} />
-      <Launcher chat={chat} />
+      {!remote && <Launcher chat={chat} />}
     </Welcome>
   )
 }

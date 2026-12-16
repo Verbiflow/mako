@@ -25,8 +25,19 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
-On the desktop, opening a listed Thread uses its conversation ID. The project’s **+** opens a choice at the
-button. A new Thread on the original device starts in the project the account lists there, even if it has no Git
+On the desktop, opening a listed Thread uses its conversation ID. A project's **+** opens a fresh composer tab.
+The destination under the message starts on this computer for a local project. For a project listed only on
+another device, the composer selects that device. Several possible owners leave the choice open until the
+person picks one. A disconnected owner keeps its place. Selecting a different device is explicit.
+
+While the desk is idle it indexes projects active in the last seven days, newest first, from the rail and
+local catalog already in memory. Each entry expires just after its latest activity passes seven days. Expiry
+only clears that shortcut. All folders, files and drafts stay where they are. Changes to the listing,
+account or local catalog discard the index. A click can always read the current listing directly. This step
+never contacts another computer, runs Git, or copies files. A listed project and a local checkout with the
+same path are still separate places. A branch name cannot identify a repository or reproduce unsent edits.
+
+A new Thread on the original device starts in the project the account lists there, even if it has no Git
 remote. The desk waits for the owner to confirm its checkout before displaying the workspace. It checks the
 account, device, Thread, Session, generation and project again at send. An offline device leaves the local folder
 choice available. Only **Choose a local folder** opens the system picker.

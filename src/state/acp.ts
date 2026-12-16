@@ -77,6 +77,8 @@ import {
 import { prefsStore, setPref } from "@/state/prefs"
 import { chosenAccessModes } from "@/state/access-choices"
 import { sendingCloudDraft } from "@/state/prewarm"
+import { availableProject } from "./synced-project"
+import { cloudAccountStore } from "./cloud-account"
 import { runPlaceStore } from "@/state/run-place"
 import { chooseWorktreeStart, refreshWorktrees, worktreeStartChoices } from "@/state/worktrees"
 import {
@@ -504,8 +506,13 @@ export const acp = {
       acp.activate(existing.key)
       return acp.send(prompt, attachments)
     }
+    const place = runPlaceStore.get()
     const loadout = device ? await (await import("@/components/composer/start-elsewhere-code")).deviceStartLoadout(device, harness) : undefined
-    if (device && (!loadout || (!listedProject && runPlaceStore.get().device !== device))) return false
+    if (device && (!loadout || runPlaceStore.get() !== place || place.device !== device)) return false
+    if (listedProject) {
+      const selected = place.project?.devices.find(choice => choice.source === listedProject)
+      if (!selected || selected.folder !== cwd || !availableProject(selected, acpStore.get(), cloudAccountStore.get().account?.state)) return false
+    }
     // Named from the first prompt, the way every other thread is; the
     // provider's own title replaces it once the session file reports one.
     // The start says the title is only that, so the harness still writes its own.
@@ -517,6 +524,7 @@ export const acp = {
       threadPath,
       placement,
       deviceTuning: loadout?.tuning,
+      ...(!placement && !threadPath && place.project && (listedProject || place.project.local === cwd) && { projectTab: place.project.tab }),
       ...listedProject && { settingsTarget: { kind: "new" as const, harness, cwd } },
       blocks: displayPrompt ? [{ type: "user", text: displayPrompt }] : [],
       hiddenUserPrompt: displayPrompt === prompt ? null : prompt,
@@ -560,7 +568,10 @@ export const acp = {
    * choice for new Threads, started where the person chose if they did.
    */
   async startThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[] = []): Promise<boolean> {
-    if (runPlaceStore.get().cloud) {
+    const { project, device, cloud } = runPlaceStore.get()
+    const choice = project?.devices.find(owner => owner.source.device === device)
+    if (project && (project.workspace !== cwd || (!project.local && (!choice || cloud)))) return false
+    if (cloud) {
       sendingCloudDraft(cwd)
       const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, false, undefined, true)
       // Bringing the folder's changes is asked per start: the next one starts from what's pushed until asked again.
@@ -570,8 +581,8 @@ export const acp = {
     const own = prefsStore.get().newThreadsInWorktree
     // On another device: in its checkout of the project's remote, in a worktree of it when that's the choice here,
     // started there from its newest (a branch chosen here may not be there).
-    const device = runPlaceStore.get().device
-    if (device) return acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false, { device })
+    if (device) return acp.startFresh(harness, choice?.folder ?? cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false,
+      { device, ...(choice && { listedProject: choice.source }) })
     const chosen = own ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, chosen)
     if (sent && chosen) chooseWorktreeStart(cwd, null)
@@ -581,6 +592,8 @@ export const acp = {
   /** A new conversation that starts with a goal or a review in place of a first message; `placement` puts it in a `+` tab's Thread. */
   async startWith(harness: string, cwd: string, first: StartFirst, placement?: StartPlacement): Promise<boolean> {
     if (!hasBridge()) return false
+    const { project, device } = runPlaceStore.get()
+    if (!placement && project && (device || !project.local || project.workspace !== cwd)) return false
     const worktree = !placement && prefsStore.get().newThreadsInWorktree
     const chosen = worktree ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const title = "goal" in first ? titleFromPrompt(first.goal.objective, []) : `Review ${reviewTargetLabel(first.review)}`

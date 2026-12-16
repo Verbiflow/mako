@@ -13,7 +13,6 @@ import { placeHarnessFix } from "@/state/device-harness-fix"
 import { signInOnDevice, useDeviceSignIn } from "@/state/device-sign-in"
 import { DeviceSignInAnchor } from "./device-sign-in"
 import { useHarnessOrder } from "@/state/harness-order"
-import { useRunPlace } from "@/state/run-place"
 import { setComposerHarness } from "@/state/thread-tuning"
 import { useThreads } from "@/state/thread-store"
 
@@ -210,11 +209,6 @@ const actClass = "shrink-0 px-1.5 text-muted-foreground hover:text-foreground"
  * <device> (its sign-in's card over the line until it ends), Use <the nearest harness ready there>, or Run on this
  * Mac. Nothing while it can start there.
  */
-export function DeviceHarnessLine() {
-  const device = useRunPlace((state) => state.device)
-  return device ? <DeviceHarnessLineOn device={device} /> : null
-}
-
 export function DeviceHarnessLineOn({ device, projectOnly }: { device: string; projectOnly?: boolean }) {
   const harness = useThreads((state) => state.composerHarness)
   const catalog = useDeviceHarnesses((state) => state.byDevice[device])

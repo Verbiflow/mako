@@ -2,6 +2,10 @@ import { useEffect, useMemo, useState } from "react"
 import { CLOUD_PLACE, choosable, HERE_PLACE, noRemoteLine, placeList } from "@mako/host/contracts/run-places"
 import { localWords } from "@mako/protocol/computer-words"
 import { deviceEvidence, placeCounts } from "@/lib/device-places"
+import { useRailAcp } from "@/state/acp-state"
+import { availableProject } from "@/state/synced-project"
+import { DeviceHarnessLineOn } from "./device-harness-picker"
+import { ProjectCheckout } from "./project-checkout"
 import { useAcp } from "@/state/acp"
 import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
 import { CLOUD_WHERE } from "@/state/cloud-moves"
@@ -34,8 +38,10 @@ function usedElsewhere(conversations: Iterable<{ kind: string; elsewhere?: strin
  * be chosen. `blocked`: the composer's harness doesn't run in the cloud, said on its row and, once it's chosen, beside
  * it with the switch that fixes it.
  */
-export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: string; cloud: boolean; away?: string | undefined; blocked?: string | undefined }) {
-  const chosen = useRunPlace(runPlaceKey)
+export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: string | undefined; cloud: boolean; away?: string | undefined; blocked?: string | undefined }) {
+  const project = useRunPlace(place => place.project)
+  const key = useRunPlace(runPlaceKey)
+  const chosen = project && !project.local && key === HERE_PLACE ? undefined : key
   const account = useCloudAccount((state) => (state.account?.state.status === "signed-in" ? state.account.state : undefined))
   const devices = useCloudAccount((state) => state.devices)
   const counts = useAcp((state) => placeCounts(Object.values(state.conversations)), shallowEqual)
@@ -46,6 +52,7 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
   // The folder's remote, which another device clones: null where it has none, undefined until it's read.
   const [remote, setRemote] = useState<{ folder: string; remote: string | null }>()
   useEffect(() => {
+    if (!folder) return
     let current = true
     void folderRemote(folder).then((found) => current && found !== undefined && setRemote({ folder, remote: found }))
     return () => {
@@ -60,56 +67,75 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
     const used = new Map(list.map((device) => [device.id, usedByName.get(device.name) ?? 0]))
     return placeList({ devices: list, current, hereName: localWords("This Mac"), quiet: evidence.quiet, why: evidence.why, heard: evidence.heard, used, cloud, now })
   }, [devices, account, counts, usedLines, cloud, now])
-  const noRemote = remote?.folder === folder && remote.remote === null
-  const rows = places.map((place): PlaceRow => {
+  const noRemote = remote?.folder === folder && remote?.remote === null
+  const owners = project?.devices
+  const available = useRailAcp(state => owners?.map(choice => availableProject(choice, state, account)), shallowEqual)
+  const listed = owners?.map((choice, index): PlaceRow => ({
+    key: choice.source.device, name: choice.name, mark: "device", disabled: !available?.[index],
+    line: available?.[index] ? choice.folder : "Offline or project changed. Reopen when connected.",
+  })) ?? []
+  const choice = owners?.find(place => place.source.device === chosen)
+  const selected = listed.find(row => row.key === chosen)
+  const rows = places.filter(place => folder || (project?.local && place.kind === "here")).map((place): PlaceRow => {
     if (place.kind === "here") return { key: place.key, name: place.name, mark: place.mark }
     if (place.kind === "cloud") return { key: place.key, name: place.name, mark: place.mark, line: away ?? blocked ?? "On a machine of Mako's, in a clone of its GitHub repository", disabled: away !== undefined }
     const unclonable = !place.stop && noRemote ? noRemoteLine(place.name) : undefined
     if (unclonable) return { key: place.key, name: place.name, mark: place.mark, line: unclonable, disabled: true }
     return { key: place.key, name: place.name, mark: place.mark, ...fixes(place, now), disabled: !choosable(place) }
   })
+  for (const owner of listed) {
+    const index = rows.findIndex(row => row.key === owner.key)
+    if (index < 0) rows.push(owner)
+    else rows[index] = owner
+  }
   const picked = places.find((place) => place.key === chosen)
   const pickedRow = rows.find((row) => row.key === chosen)
   // A device chosen that can't take a Thread now (it went to sleep, the folder has no remote) leaves the choice here.
-  const fallsBack = devices !== undefined && chosen !== HERE_PLACE && chosen !== CLOUD_PLACE && (!pickedRow || pickedRow.disabled === true)
+  const fallsBack = folder && !selected && devices !== undefined && chosen !== HERE_PLACE && chosen !== CLOUD_PLACE && (!pickedRow || pickedRow.disabled === true)
   useEffect(() => {
     if (fallsBack) chooseRunPlace(HERE_PLACE)
   }, [fallsBack])
-  const shown = picked && !fallsBack ? picked : places.find((place) => place.kind === "here")
+  const shown = picked && !fallsBack ? picked : folder && !selected ? places.find((place) => place.kind === "here") : undefined
   const inCloud = shown?.kind === "cloud"
   const onDevice = shown?.kind === "device" ? shown : undefined
-  const title = inCloud
+  const title = selected ? selected.disabled ? "Reconnect the device or choose another place" : `Runs on ${selected.name} in ${choice?.folder}`
+    : !chosen ? "Choose a device before sending" : inCloud
     ? blocked ?? "Runs in the cloud, in a clone of this project's GitHub repository"
     : onDevice
       ? `Runs on ${onDevice.name}, in its checkout of this project`
       : localWords("Runs on this Mac")
   return (
-    <PlacePicker
-      title="Where it runs"
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) return
-        setNow(Date.now())
-        void cloudAccount.loadDevices()
-      }}
-      chip={{
-        name: shown?.name ?? localWords("This Mac"),
-        mark: shown?.mark ?? "device",
-        title,
-        label: `${title}. Choose where it runs`,
-        data: {
-          "data-run-place": inCloud ? "cloud" : onDevice ? "device" : "local",
-          "data-run-place-device": onDevice?.deviceId,
-          "data-run-place-blocked": inCloud && blocked ? "" : undefined,
-        },
-      }}
-      rows={rows}
-      chosen={shown?.key}
-      onChoose={(key) => {
-        setOpen(false)
-        if (key !== chosen) chooseRunPlace(key)
-      }}
-    />
+    <>
+      <PlacePicker
+        title="Where it runs"
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next)
+          if (!next) return
+          setNow(Date.now())
+          if (folder) void cloudAccount.loadDevices()
+        }}
+        chip={{
+          name: selected ? selected.name + (selected.disabled ? " · Unavailable" : "") : chosen ? shown?.name ?? localWords("This Mac") : "Choose device",
+          mark: shown?.mark ?? "device",
+          title,
+          label: `${title}. Choose where it runs`,
+          data: {
+            "data-run-place": inCloud ? "cloud" : selected || onDevice ? "device" : chosen ? "local" : "unselected",
+            "data-run-place-device": selected?.key ?? onDevice?.deviceId,
+            "data-run-place-blocked": inCloud && blocked ? "" : undefined,
+          },
+        }}
+        rows={rows}
+        footer={project && !project.local && <ProjectCheckout key={JSON.stringify([project.tab, chosen])} choice={selected?.disabled ? undefined : choice} />}
+        chosen={selected?.key ?? shown?.key}
+        onChoose={(key) => {
+          setOpen(false)
+          if (key !== chosen) chooseRunPlace(key)
+        }}
+      />
+      {selected ? !selected.disabled && <DeviceHarnessLineOn device={selected.key} projectOnly />
+        : onDevice && <DeviceHarnessLineOn device={onDevice.deviceId} />}
+    </>
   )
 }

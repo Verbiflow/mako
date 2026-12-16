@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { mock } from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { projectQuery } from "../src/lib/project-query"
@@ -17,7 +18,10 @@ import {
   type CloneView,
   type RecentProject,
 } from "../src/state/open-project"
-import { syncedProjectStore, listedProject } from "../src/state/synced-project"
+import { chooseRunPlace } from "../src/state/place-choice"
+import { composerDraftKey, runPlaceStore, showTabPlace } from "../src/state/run-place"
+import { startNewThread } from "../src/state/new-thread-start"
+import { availableProject, listedProject, prepareRecentProjects } from "../src/state/synced-project"
 import { cloudAccountStore } from "../src/state/cloud-account"
 import { acpStore } from "../src/state/acp-state"
 import { changeWithAgent } from "../src/state/recipe-change"
@@ -191,7 +195,10 @@ console.log("PASS: recent projects are the folders worked in, newest first")
     while (frames.length) frames.shift()!(0)
   }
   const context: string[] = []
-  actions.openTab = async (options) => {
+  const chat = "C:/Users/someone/Mako/Chats"
+  chatFoldersStore.set({ root: chat })
+  actions.openTab = async (options, project) => {
+    showTabPlace("draft-" + tabs.length, options?.cwd, project)
     tabs.push(options?.cwd)
     // SAFETY: the opened tab's metadata reduced to its folder.
     store.set({ meta: { cwd: options?.cwd } as never })
@@ -236,7 +243,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   acpStore.set({ conversations: { remote } })
   assert.equal(await actions.newConversationIn("c:/other/simulator"), false)
   assert.equal(choices, 4, "a listed project never opens a picker on its own")
-  assert.deepEqual(syncedProjectStore.get().project?.devices, [], "a device name is not a route")
+  assert.deepEqual(runPlaceStore.get().project?.devices, [], "a device name is not a route")
   const account = cloudAccountStore.get().account
   // SAFETY: account fields used by the new Thread destination choice.
   cloudAccountStore.set({ account: { state: { status: "signed-in", account: { id: "person" }, device: { id: "here" }, connection: "connected" } } as never })
@@ -244,6 +251,58 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   const first = { ...remote, cwd: "/worktrees/a", threadId: "a", sessionId: "a1", rail: { source, project: { folder: foreign } } }
   const second = { ...first, key: "second", cwd: "/worktrees/b", threadId: "b", sessionId: "b1", rail: { ...first.rail, source: { ...source, conversation: "second", thread: "b", session: "b1" } } }
   acpStore.set({ conversations: { remote: first, second } })
+  const now = Date.now()
+  const week = 7 * 86_400_000
+  const listed = (index: number, age: number, folder: string) => ({
+    ...first, key: String(index), movedAt: now - age, rail: { project: { folder }, source: { ...source, conversation: String(index) } },
+  })
+  const rows = Object.fromEntries(Array.from({ length: 10000 }, (_, i) => [String(i), listed(i, i, "/project/" + (i % 500))]))
+  rows.boundary = listed(10001, week, "/boundary")
+  rows.old = listed(10002, week + 1, "/old")
+  rows.older = listed(10003, week + 1, "/project/0")
+  const signedIn = cloudAccountStore.get().account!
+  let idle: IdleRequestCallback | undefined
+  const step = (time: number) => {
+    const work = idle
+    idle = undefined
+    assert.ok(work)
+    work({ didTimeout: false, timeRemaining: () => time })
+  }
+  // Warm locations reuse the prepared device list. A cold lookup still resolves from the current rail.
+  const prepared = (path: string) => listedProject(path)?.devices === listedProject(path)?.devices
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now })
+  globalThis.requestIdleCallback = work => { idle = work; return 1 }
+  globalThis.cancelIdleCallback = () => { idle = undefined }
+  acpStore.set({ conversations: rows })
+  const stopPreparing = prepareRecentProjects()
+  assert.equal(listedProject("/project/0")?.devices.length, 1, "foreground choice does not wait for the idle callback")
+  step(0)
+  assert.equal(prepared("/project/0"), false, "a long rail yields during discovery")
+  const began = performance.now()
+  for (let i = 0; i < 39; i++) step(0)
+  console.log("Recent project discovery, 10k rows", (performance.now() - began).toFixed(1), "ms")
+  assert.ok(prepared("/project/0"))
+  assert.equal(prepared("/project/1"), false, "only the newest project has been prepared")
+  while (idle) step(20)
+  assert.ok(prepared("/project/499"), "all projects within the window are prepared")
+  assert.equal(prepared("/old"), false)
+  assert.ok(prepared("/boundary"), "exactly seven days is included")
+  mock.timers.tick(1)
+  assert.equal(prepared("/boundary"), false, "the entry expires without a rail change")
+  assert.ok(prepared("/project/0"), "an older Thread cannot age out a recent sibling")
+  assert.equal(idle, undefined, "no periodic rescan")
+  const warmStart = performance.now()
+  for (let i = 0; i < 1000; i++) assert.equal(listedProject("/project/0")?.devices.length, 1)
+  console.log("Warm 1000 selections", (performance.now() - warmStart).toFixed(1), "ms")
+  cloudAccountStore.set({ account })
+  assert.equal(listedProject("/project/0")?.devices.length, 0, "withdrawal discards even a prepared project")
+  cloudAccountStore.set({ account: signedIn })
+  acpStore.set({ conversations: { remote: first, second } })
+  assert.equal(listedProject("/project/0"), undefined, "removed projects never survive a queued rebuild")
+  assert.ok(idle)
+  stopPreparing()
+  mock.timers.reset()
+  assert.equal(idle, undefined, "leaving the window cancels queued preparation")
   const previous = acp.open
   const opened: string[] = []
   acp.open = key => !!opened.push(key)
@@ -251,9 +310,54 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   openConversation({ ...second, status: "ready" })
   acp.open = previous
   assert.deepEqual(opened, ["remote", "second"], "existing worktrees open by conversation, never by project")
-  assert.equal(await actions.newConversationIn(foreign, "remote"), false)
-  assert.equal(syncedProjectStore.get().project?.devices.length, 1)
-  assert.equal(syncedProjectStore.get().project?.devices[0]?.folder, foreign)
+  assert.equal(await actions.newConversationIn(foreign, "remote"), true)
+  assert.equal(tabs.at(-1), chat, "a foreign path never goes to the local host")
+  assert.equal(runPlaceStore.get().device, source.device)
+  const selected = runPlaceStore.get().project!.devices[0]!
+  assert.equal(availableProject(selected, acpStore.get(), cloudAccountStore.get().account?.state), true)
+  const remoteKey = composerDraftKey(chat)
+  rememberDraft(remoteKey, "An earlier message")
+  cloudAccountStore.set({ account })
+  assert.equal(composerDraftKey(chat), "", "a signed-out composer cannot read the device draft")
+  assert.equal(await startNewThread("fixture", chat, "signed out", []), false)
+  cloudAccountStore.set({ account: signedIn })
+  assert.equal(composerDraftKey(chat), remoteKey)
+  await actions.newConversationIn(foreign, "remote")
+  assert.notEqual(composerDraftKey(chat), remoteKey)
+  assert.equal(draftText(composerDraftKey(chat)), "")
+  assert.equal(draftText(remoteKey), "An earlier message")
+  const start = acp.startFresh
+  const launches: Parameters<typeof acp.startFresh>[] = []
+  acp.startFresh = async (...args) => { launches.push(args); return true }
+  assert.equal(launches.length, 0)
+  assert.equal(await startNewThread("fixture", chat, "start", []), true)
+  assert.equal(launches[0]?.[1], foreign)
+  assert.deepEqual(launches[0]?.[10], { device: source.device, listedProject: source })
+  acpStore.set({ conversations: { remote: { ...first, quietSince: 1 } } })
+  assert.equal(await startNewThread("fixture", chat, "offline", []), false)
+  acpStore.set({ conversations: { remote: { ...first, rail: { ...first.rail, source: { ...source, generation: 2 } } } } })
+  assert.equal(await startNewThread("fixture", chat, "changed", []), false)
+  const other = { ...second, rail: { ...second.rail, source: { ...second.rail.source, device: "other" } } }
+  acpStore.set({ conversations: { remote: first, second: other } })
+  await actions.newConversationIn(foreign, "remote")
+  assert.equal(runPlaceStore.get().device, undefined)
+  assert.equal(await startNewThread("fixture", chat, "ambiguous", []), false)
+  chooseRunPlace("other")
+  assert.equal(await startNewThread("fixture", chat, "choice", []), true)
+  assert.equal(launches[1]?.[10]?.listedProject, other.rail.source)
+  assert.equal(launches.length, 2)
+  const chosenTab = runPlaceStore.get().project!.tab
+  const localFolder = "C:/local/other"
+  await actions.newConversationIn(localFolder, "rail")
+  assert.equal(runPlaceStore.get().device, undefined)
+  assert.equal(tabs.at(-1), localFolder)
+  showTabPlace(chosenTab)
+  assert.equal(runPlaceStore.get().device, "other", "returning to the draft restores its explicit destination")
+  acp.startFresh = start
+  acpStore.set({ conversations: { remote: first, second } })
+  await actions.newConversationIn(foreign, "remote")
+  assert.equal(runPlaceStore.get().project?.devices.length, 1)
+  assert.equal(runPlaceStore.get().project?.devices[0]?.folder, foreign)
   assert.equal(choices, 4)
   assert.equal(listedProject(first.cwd)?.devices.length, 0, "a worktree cannot stand in for its project")
   acpStore.set({ conversations: { second: { ...second, quietSince: 1 } } })
@@ -262,11 +366,10 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   await actions.newConversationIn(foreign, "remote")
   await actions.newConversationIn(foreign, "rail")
   assert.equal(choices, 4, "a stale remote + cannot open a system picker even when the last listing disappeared")
-  assert.deepEqual(syncedProjectStore.get().project?.devices, [])
+  assert.deepEqual(runPlaceStore.get().project?.devices, [])
   acpStore.set({ conversations: { remote: first } })
   cloudAccountStore.set({ account })
   assert.equal(listedProject(foreign)?.devices.length, 0, "a route from a previous account cannot be used")
-  syncedProjectStore.set({ project: null })
   acpStore.set({ conversations: { remote } })
   picked = cwd
   assert.equal(await actions.pickWorkspace(), true, "an explicit local choice opens a local draft")
@@ -274,12 +377,13 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   const local = recent[0]!.latest!
   threadsStore.set({ threads: [{ ...local, cwd }] })
   assert.equal(await actions.newConversationIn(cwd), true, "a local catalog entry also owns this path")
-  assert.equal(await actions.newConversationIn(cwd, "rail"), false)
-  assert.equal(syncedProjectStore.get().project?.local, cwd, "a matching path on two computers still needs a destination")
-  syncedProjectStore.set({ project: null })
+  assert.equal(await actions.newConversationIn(cwd, "rail"), true)
+  assert.equal(runPlaceStore.get().project?.local, cwd, "a local catalog entry opens directly")
+  assert.equal(tabs.at(-1), cwd)
+  assert.equal(runPlaceStore.get().device, undefined)
+  assert.equal(draftText(remoteKey), "An earlier message")
+  rememberDraft(remoteKey, "")
   threadsStore.set({ threads: [] })
-  const chat = "C:/Users/someone/Mako/Chats"
-  chatFoldersStore.set({ root: chat })
   acpStore.set({ conversations: { remote: { ...remote, cwd: chat } } })
   assert.equal(await actions.newChat(), true)
   assert.equal(tabs.at(-1), chat)
@@ -296,9 +400,10 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   const stop = routeWindow({ newThreadIn: (folder) => routed.push(folder), open() {}, newSession: () => false, threadMenu: () => null })
   await issue(foreign)
   await recipe(foreign)
+  await actions.newConversationIn(foreign, "remote")
   paint()
   stop()
-  assert.deepEqual(routed, [foreign, foreign])
+  assert.deepEqual(routed, [foreign, foreign, foreign])
   assert.deepEqual(context, [], "a destination sheet is not confirmation of a local composer")
   await recipe(project)
   paint()

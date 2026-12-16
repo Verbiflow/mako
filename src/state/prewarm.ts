@@ -69,7 +69,8 @@ export function noteComposing(text: string, now = Date.now()): void {
     return prepareCloud(cwd, text, now)
   }
   // Another device starts its own harness: nothing here is warmed for it.
-  if (runPlaceStore.get().device) return
+  const { device, project } = runPlaceStore.get()
+  if (device || (project && !project.local)) return
   const key = `folder\0${cwd}`
   if (!due(key, now)) return
   void getMako().launchPrewarm(cwd).catch(() => signalled.delete(key))

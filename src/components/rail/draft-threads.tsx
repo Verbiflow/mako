@@ -3,7 +3,9 @@ import { draftView } from "@/lib/draft-view"
 import { threadLabelMap } from "@/lib/thread-references"
 import { useReferenceLabelKey } from "@/state/reference-names"
 import { workspaceName } from "@/lib/format"
-import { projectDraftKey, useDrafts, type SessionDraft } from "@/state/drafts"
+import { useCloudAccount } from "@/state/cloud-account"
+import { accountId, composerDraftKey, draftProject, projectVisible, useRunPlace } from "@/state/run-place"
+import { useDrafts, type SessionDraft } from "@/state/drafts"
 import { activeAcp } from "@/state/acp"
 import { useRailAcp } from "@/state/acp-state"
 import { actions, useSession } from "@/state/session"
@@ -28,7 +30,8 @@ export function DraftThreads() {
   const viewingPath = useThreads((state) => state.opening?.ref.path ?? state.viewing?.ref.path)
   const liveKey = useRailAcp((state) => activeAcp(state)?.draftKey)
   const cwd = useSession((state) => state.meta?.cwd ?? "")
-  const activeDraftKey = liveKey ?? viewingPath ?? projectDraftKey(cwd)
+  const blank = useRunPlace(place => composerDraftKey(cwd, place))
+  const activeDraftKey = liveKey ?? viewingPath ?? blank
   const drafts = useDrafts(
     (state) =>
       state.drafts
@@ -39,9 +42,12 @@ export function DraftThreads() {
         .sort((left, right) => right.updatedAt - left.updatedAt),
     sameDrafts
   )
+  const account = useCloudAccount(accountId)
   const rows = drafts.flatMap((draft) => {
+    const target = draftProject(draft.key)
+    if (!projectVisible(target, account)) return []
     const tab = tabs.find((candidate) => candidate.id === draft.key)
-    const project = draft.key.startsWith("project:") ? draft.key.slice(8) : tab?.cwd
+    const project = draft.key.startsWith("project:") ? draft.key.slice(8) : target?.folder ?? tab?.cwd
     return project ? [{ draft, tab, project }] : []
   })
   if (!rows.length) return null

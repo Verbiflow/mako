@@ -116,6 +116,7 @@ import { noteComposing } from "@/state/prewarm"
 import { openSessionDraft, sessionDraftKey, threadGroupsStore, useThreadGroups } from "@/state/thread-groups"
 import { asksBeforeSend, forgetAsking, receiveCarried, switchToNewest } from "@/state/stale-send"
 import { currentOnScreen, startInThread, useThreadIsApex } from "@/state/thread-sessions"
+import { composerDraftKey, runPlaceStore, useProjectVisible, useRunPlace } from "@/state/run-place"
 import { startNewThread } from "@/state/new-thread-start"
 import { useTabDrag } from "@/state/tab-drag"
 import { readGoalLine } from "@/state/goals"
@@ -128,7 +129,6 @@ import { readSideLine, sendSideLine } from "@/state/side-questions"
 import { isReviewLine, openReviewPicker, REVIEW_COMMAND } from "@/state/reviews"
 import {
   draftText,
-  projectDraftKey,
   rememberDraft,
   clearCapturedDraft,
   restoreEmptyDraft,
@@ -278,6 +278,14 @@ const StillComposerRouting = memo(ComposerRouting)
 const StillComposerPlace = memo(ComposerPlace)
 
 export function Composer() {
+  const visible = useProjectVisible()
+  const here = useOnScreen()
+  if (!visible && !here.thread && !here.cwd && !here.draft)
+    return <p className="p-4 text-ui">Sign back in to the original account to continue this draft, or open another project.</p>
+  return <ComposerEditor here={here} />
+}
+
+function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const hostConnected = useHostConnection((state) => state.kind === "connected")
   const workspaceCwd = useSession((state) => state.meta?.cwd ?? "")
   const viewingPath = useThreads(
@@ -292,7 +300,8 @@ export function Composer() {
   const draftOnApex = useThreadIsApex(useThreadGroups((state) => openSessionDraft(state)?.thread))
   // The composer's own draft. A queued message being edited here has a draft of its own (`queued-edit.ts`), which the
   // field works on instead while this one waits, exactly as it was.
-  const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? projectDraftKey(workspaceCwd)
+  const blankKey = useRunPlace(place => composerDraftKey(workspaceCwd, place))
+  const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? blankKey
   const queuedEdit = useQueuedEdit(ownDraftKey)
   const editStand = useEditStanding(queuedEdit)
   const draftKey = queuedEdit ? queuedEditKey(queuedEdit) : ownDraftKey
@@ -808,6 +817,8 @@ export function Composer() {
         return
       }
       const submittedDraftKey = draftKey
+      const place = runPlaceStore.get()
+      const projectStart = place.project?.tab === submittedDraftKey
       const text = draft.trim()
       if (!text && attachments.items.length === 0) return
       const opening = openingHoldsSend(threadsStore.get())
@@ -819,6 +830,10 @@ export function Composer() {
       if (!deliver && asksBeforeSend()) return
 
       const goalLine = deliver ? null : readGoalLine(text)
+      if (projectStart && (place.device || !place.project?.local) && (goalLine || isReviewLine(text))) {
+        toast.error("Start this Thread with a message before setting a goal or requesting a review on its device.")
+        return
+      }
       if (goalLine) {
         if (attachments.items.length > 0) {
           toast.error("A goal is words only. Remove the attachments to set it, or send them as a message.")
@@ -939,6 +954,7 @@ export function Composer() {
       if (!full.trim()) return
       const acpAttachments = written.files.map(promptAttachment)
       // Preparing references can outlive the selection. Keep the original draft if the destination changed.
+      if (projectStart && place !== runPlaceStore.get()) return
       if (!deliver && awayLive?.elsewhere) {
         const selected = activeLiveAcp(acpStore.get())
         if (selected?.key !== awayLive.key || destination !== remoteDestination(selected.key) ||
@@ -1026,7 +1042,7 @@ export function Composer() {
           threadsStore.get().opening?.ref.path ??
           threadsStore.get().viewing?.ref.path ??
           sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ??
-          projectDraftKey(sessionStore.get().meta?.cwd ?? "")
+          composerDraftKey(sessionStore.get().meta?.cwd ?? "")
         // A queued message being edited there has the field: a save it refused comes back into the edit's own draft.
         const editing = queuedEditOf(currentOwnKey)
         const currentDraftKey = editing ? queuedEditKey(editing) : currentOwnKey
@@ -1486,7 +1502,7 @@ export function Composer() {
   // A session whose records a newer version of its harness wrote goes on from its transcript until the harness is updated (`RestorePlan`).
   const viewingOutdated = useRestorePlans((state) => viewingPath !== undefined && state.plans[viewingPath]?.kind === "update")
   const newHarness = useThreads((state) => state.composerHarness)
-  const { thread, session: shownSession } = useOnScreen()
+  const { thread, session: shownSession } = here
   const finsHere = addressableFins(useThreadChildren(thread)).length > 0
   const apexAddressee = useApexAddressee((state) => state.to[draftKey])
   // An element pick can outlive a render, a draft or a Thread. Bind to this mount and
@@ -1511,7 +1527,7 @@ export function Composer() {
         return !composing.current && !openingHoldsSend(view) &&
           here.thread === thread && here.session === shownSession && live?.key === liveKey &&
           (live?.draftKey ?? view.opening?.ref.path ?? view.viewing?.ref.path ??
-            sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ?? projectDraftKey(sessionStore.get().meta?.cwd ?? "")) === ownDraftKey &&
+            sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ?? composerDraftKey(sessionStore.get().meta?.cwd ?? "")) === ownDraftKey &&
           (edit ? queuedEditKey(edit) : ownDraftKey) === draftKey && view.composerHarness === newHarness &&
           apexAddresseeStore.get().to[draftKey] === apexAddressee &&
           (liveKey ? addresseeStore.get().to[liveKey] : undefined) === addressee

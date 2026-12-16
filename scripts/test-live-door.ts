@@ -344,9 +344,9 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   const draft = listedDraftKey(source, cwd)
   const text = "Keep the edited first message"
   let starts = 0
-  const send = async (failure: Error) => {
+  const send = async (failure: Error, projectTab?: string) => {
     Object.assign(legacy, { liveStart: async () => { starts++; throw failure } })
-    const starting = beginStart({ cwd, harness: "fixture", blocks: [{ type: "user", text }], hiddenUserPrompt: null })
+    const starting = beginStart({ cwd, harness: "fixture", projectTab, blocks: [{ type: "user", text }], hiddenUserPrompt: null })
     answer = id => snapshot(id, "g1.project.a", 1)
     return launch(starting, { device: source.device, listedProject: source, tuning: {} }, text)
   }
@@ -360,6 +360,10 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
     assert.equal(draftText(projectDraftKey(cwd)), "Local work")
     assert.equal(pendingMessages().length, 0, "no automatic retry after a refusal")
   }
+  assert.equal(await send(new AdmissionRefusedError("Moved"), "tab"), false)
+  assert.equal(draftText("tab"), "", "the composer owns restoration with the original attachments on immediate refusal")
+  assert.equal(draftText(draft), text, "a separate draft with the same words survives")
+  const beforeUncertain = starts
   assert.equal(await send(new OwnerUnavailableError(true)), true)
   assert.equal(draftText(draft), "")
   const command = pendingMessages()[0]
@@ -369,10 +373,10 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   assert.ok(request)
   removeAcpConversation(command.args[2].conversationId)
   await restorePendingStart(command)
-  assert.equal(starts, 3, "an absent receipt does not resend after restart")
+  assert.equal(starts, beforeUncertain + 1, "an absent receipt does not resend after restart")
   answer = id => ({ ...snapshot(id, "g1.project.a", 2), requests: [{ ...request, createdAt: 1, status: "completed" }] })
   await restorePendingStart(command)
-  assert.equal(starts, 3)
+  assert.equal(starts, beforeUncertain + 1)
   assert.equal(pendingMessages().length, 0)
   answer = undefined
 }

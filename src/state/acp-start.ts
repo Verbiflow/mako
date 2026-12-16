@@ -74,6 +74,7 @@ export function titleFromPrompt(
 }
 
 interface BeginStartInput {
+  projectTab?: string
   settingsTarget?: ComposerTarget
   deviceTuning?: LiveStartOptions["tuning"]
   harness: string
@@ -96,6 +97,7 @@ export function beginStart(input: BeginStartInput): StartingAcpConversation {
   const key = crypto.randomUUID()
   const conversation: StartingAcpConversation = {
     kind: "starting",
+    projectTab: input.projectTab,
     deviceTuning: input.deviceTuning,
     settingsTarget:
       input.settingsTarget ?? currentSettingsTarget(input.harness),
@@ -245,7 +247,7 @@ export async function launch(
     }
     saveMessage({ kind: "start", args: [starting.harness, starting.cwd, input], draftKey: starting.draftKey })
     // The durable command now owns these words. Only a definite refusal returns them to a sendable draft.
-    if (input.listedProject) {
+    if (input.listedProject && !starting.projectTab) {
       const draft = listedDraftKey(input.listedProject, starting.cwd)
       if (draftText(draft) === prompt) rememberDraft(draft, "")
     }
@@ -403,9 +405,11 @@ function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOp
   settleMessage(input.initialRequest?.id ?? input.conversationId)
   failStart(starting.key)
   restorePendingPlan(starting.settingsTarget, starting.key)
-  // The person's message goes back where they wrote it, unless they've written something there since.
+  // The full composer restores its original text, attachments and plans on immediate refusal.
+  // Only after it has handed off an uncertain start must the receipt restore the draft.
+  if (starting.projectTab && !starting.unconfirmedStart) return false
   const text = input.initialRequest?.text
-  const draft = input.listedProject ? listedDraftKey(input.listedProject, starting.cwd) : projectDraftKey(starting.cwd)
+  const draft = starting.projectTab ?? (input.listedProject ? listedDraftKey(input.listedProject, starting.cwd) : projectDraftKey(starting.cwd))
   if (text?.trim() && !draftText(draft).trim()) rememberDraft(draft, text)
   return false
 }

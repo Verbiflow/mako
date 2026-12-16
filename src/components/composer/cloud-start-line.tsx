@@ -19,7 +19,6 @@ import { setComposerHarness } from "@/state/thread-tuning"
 import { harnessLabel } from "@/lib/harness-label"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import { NewThreadPicker } from "./new-thread-picker"
-import { DeviceHarnessLine } from "./device-harness-picker"
 
 /**
  * The place picker for a new Thread in `folder` (`NewThreadPicker`), and beside Cloud once it's chosen what its start
@@ -27,13 +26,8 @@ import { DeviceHarnessLine } from "./device-harness-picker"
  * choose the cloud, its row saying why. `cloud`: the account has the cloud; without it there's nothing of it to read.
  * With another device chosen, what keeps the composer's harness from starting there (`DeviceHarnessLine`).
  */
-export function NewThreadRunPlace({ folder, cloud }: { folder: string; cloud: boolean }) {
-  return (
-    <>
-      {cloud ? <CloudNewThreadRunPlace folder={folder} /> : <NewThreadPicker folder={folder} cloud={false} />}
-      <DeviceHarnessLine />
-    </>
-  )
+export function NewThreadRunPlace({ folder, cloud }: { folder: string | undefined; cloud: boolean }) {
+  return cloud && folder ? <CloudNewThreadRunPlace folder={folder} /> : <NewThreadPicker folder={folder} cloud={false} />
 }
 
 function CloudNewThreadRunPlace({ folder }: { folder: string }) {

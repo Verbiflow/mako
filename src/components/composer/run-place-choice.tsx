@@ -21,6 +21,7 @@ import { CodePiece } from "@/components/ui/code-piece"
 import { cloudMachineCode, threadMovePlacesCode } from "@/desk/pieces"
 import { cloudStartCode } from "@/desk/pieces"
 import { shallowEqual } from "@/state/store"
+import { useRunPlace } from "@/state/run-place"
 import { useSession } from "@/state/session"
 import { useOnScreen } from "@/state/thread-sessions"
 import { useWorktrees } from "@/state/worktrees"
@@ -50,6 +51,8 @@ export function RunPlaceChoice() {
     const active = activeLiveAcp(state)
     return active?.elsewhere && active.elsewhere !== CLOUD_WHERE ? `${active.elsewhereKind ?? ""}\n${active.elsewhere}` : undefined
   })
+  const project = useRunPlace(place => place.project)
+  const listedOnly = project && (!project.local || !folder && project.devices.length > 0)
   const composing = !here.thread && !here.draft && !here.cwd && Boolean(folder)
   // The account's devices, read once a new Thread's composer shows: what the picker lists besides this Mac and the cloud.
   useEffect(() => {
@@ -57,7 +60,8 @@ export function RunPlaceChoice() {
   }, [composing, signedIn, listed])
   if (device !== undefined) return <DeviceRunPlace kind={device.slice(0, device.indexOf("\n")) || undefined} name={device.slice(device.indexOf("\n") + 1)} cloud={invited} />
   if (here.thread && invited) return <ThreadRunPlace thread={here.thread} />
-  if (!composing || !signedIn || !(invited || elsewhere)) return null
+  if (listedOnly && !here.thread && !here.draft && !here.cwd) return <NewThreadChoice cloud={false} />
+  if (!composing || !signedIn || !(invited || elsewhere || project?.devices.length)) return null
   return <NewThreadChoice folder={folder} cloud={invited} />
 }
 
@@ -66,10 +70,11 @@ export function RunPlaceChoice() {
  * leaves here, which are their own code (`cloudStartCode`), read as the choice first shows. Until it's here the chip
  * says this Mac, where a start goes until the person picks.
  */
-function NewThreadChoice({ folder, cloud }: { folder: string; cloud: boolean }) {
+function NewThreadChoice({ folder, cloud }: { folder?: string; cloud: boolean }) {
   const code = cloudStartCode.use()
   if (code) return <code.NewThreadRunPlace folder={folder} cloud={cloud} />
   void cloudStartCode.read().catch(() => undefined)
+  if (!folder) return null
   return (
     <span data-run-place="local" title={localWords("Runs on this Mac")} className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-ui text-faint">
       <PlaceMark place="device" />
