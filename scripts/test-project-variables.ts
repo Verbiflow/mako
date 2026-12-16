@@ -195,7 +195,8 @@ test("a Thread here of a project turned on gets the values in its processes' env
 
   await variables.prepare(root, LOCAL_THREAD)
   assert.equal(account.takes(), 2, "a later launch renews its lease")
-  await variables.write(root, { name: "SHOP_KEY", scope: "project", value: VALUES.replaced })
+  await variables.put({ name: "SHOP_KEY", scope: "project", repository: "https://github.com/Acme/Shop.git", value: VALUES.replaced }, OWNER)
+  assert.equal(Object.keys(values.of(LOCAL_THREAD)).length, 0, "a replacement through another GitHub spelling clears the old launch values")
   assert.equal((await variables.prepare(root, LOCAL_THREAD)).SHOP_KEY, VALUES.replaced, "a replaced value reaches the next process")
 
   await variables.setHere(root, false)
@@ -343,6 +344,30 @@ test("Environment edits cannot move to a different account, device or repository
   switchDuringGit = true
   await assert.rejects(variables.setHere(root, true, target), /changed/)
   assert.deepEqual((await store.list(REPOSITORY))?.local?.devices, [])
+})
+
+test("a project listing cannot follow a changed account through Git or imply access without a repository", async () => {
+  const root = await checkout()
+  const { store } = memoryAccount()
+  let account = "first"
+  let listings = 0
+  store.list = async () => {
+    listings++
+    return { variables: [{ scope: "personal", name: "PERSONAL", updatedBy: { kind: "web" }, updatedAt: 1 }] }
+  }
+  const variables = new ProjectVariables({
+    git, values: new VariableValues(), account: async () => ({ store, account, device: DEVICE }),
+    repositoryOf: async () => {
+      if (account === "first") { account = "second"; return REPOSITORY }
+      throw new Error("No repository")
+    },
+  })
+  const changed = await variables.view(root)
+  assert.ok(changed.problem)
+  assert.deepEqual(changed.variables, [])
+  assert.equal((await variables.view(root)).state, "no-repository")
+  assert.deepEqual(await variables.names(root), [])
+  assert.equal(listings, 0)
 })
 
 test("a variable read belongs to one project and device, even across concurrent launches and revocation", async () => {

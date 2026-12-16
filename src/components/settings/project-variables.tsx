@@ -48,15 +48,30 @@ function Environment({ root }: { root: string }) {
   const said = useProjectVariables((state) => state.said[root])
   const [adding, setAdding] = useState(false)
 
-  if (!view) {
+  const problem = failed ?? view?.problem
+  if (!view || problem) {
     return (
       <Part title="Variables">
-        <Row>{failed ? <p className="text-label text-caution">{failed}</p> : <p className="text-label text-faint"><Shimmer text="Reading the account…" /></p>}</Row>
+        <Row>
+          {problem ? (
+            <div className="flex items-center gap-3">
+              <p className="min-w-0 flex-1 text-label text-caution">{problem}</p>
+              <Action tone="tonal" onClick={() => void readProjectVariables(root)}>Check again</Action>
+            </div>
+          ) : <p className="text-label text-faint"><Shimmer text="Reading the account…" /></p>}
+        </Row>
       </Part>
     )
   }
   // Older hosts can report no-cloud when they cannot manage variables.
   if (view.state === "no-cloud" || view.state === "unavailable") return null
+  if (view.state === "no-repository") {
+    return (
+      <Part title="Variables">
+        <Row><p className="text-label leading-relaxed text-faint">Open a GitHub repository to manage variables. Threads in this folder receive no account variables.</p></Row>
+      </Part>
+    )
+  }
   if (view.state === "signed-out") {
     return (
       <Part title="Variables">
@@ -72,7 +87,7 @@ function Environment({ root }: { root: string }) {
   return (
     <Part
       title="Variables"
-      hint="In every new process of this project’s Threads. A value is never shown again."
+      hint="New processes receive variables on enabled computers. Values are never shown again."
       action={!adding ? (
         <Action size="xs" className="text-muted-foreground" data-variables-action="add" onClick={() => setAdding(true)}>
           <PlusIcon />
@@ -91,16 +106,13 @@ function Environment({ root }: { root: string }) {
         </Row>
       ) : null}
       {view.state === "ready" ? <HereRow root={root} view={view} busy={busy} /> : null}
-      {view.state === "no-repository" ? (
-        <Row><p className="text-label leading-relaxed text-faint">This folder has no GitHub repository, so only your own variables reach its Threads.</p></Row>
-      ) : null}
-      <Quiet said={said} failed={failed} problem={view.problem} />
+      <Quiet said={said} />
     </Part>
   )
 }
 
-/** The quiet line under the table: what the last change reached, or why it didn't go, fading after a while. */
-function Quiet({ said, failed, problem }: { said?: { words: string; at: number }; failed?: string; problem?: string }) {
+/** Show who received the last change until the message fades. */
+function Quiet({ said }: { said?: { words: string; at: number } }) {
   // The word stays while it's fresh: shown when it arrives, let go once it's old.
   const [gone, setGone] = useState<number | undefined>(undefined)
   useEffect(() => {
@@ -109,12 +121,10 @@ function Quiet({ said, failed, problem }: { said?: { words: string; at: number }
     return () => clearTimeout(timer)
   }, [said])
   const fresh = said !== undefined && gone !== said.at
-  if (!fresh && !failed && !problem) return null
+  if (!fresh) return null
   return (
     <div className="px-4 pb-3 pt-1" aria-live="polite">
-      {failed ? <p className="text-label text-caution">{failed}</p> : problem ? <p className="text-label text-caution">{problem}</p> : (
-        <p className="text-label text-faint [animation:mako-loading-in_200ms_ease]" data-variables-said>{said!.words}</p>
-      )}
+      <p className="text-label text-faint [animation:mako-loading-in_200ms_ease]" data-variables-said>{said.words}</p>
     </div>
   )
 }

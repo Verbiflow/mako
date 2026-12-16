@@ -8,6 +8,7 @@ import type { MethodTable } from "../base/methods.js"
 import { placedVariableNames, type VariableValues } from "../base/variable-values.js"
 import { namesWords, VARIABLES_ASKED_MAX, type AgentAsk, type VariablesWant } from "../contracts/agent-asks.js"
 import type { ProjectVariableOwner, ProjectVariableRemove, ProjectVariableRow, ProjectVariableTarget, ProjectVariablesView, ProjectVariableWrite } from "../contracts/project-variables.js"
+import { cloudProjectOf } from "../contracts/cloud-access.js"
 import { projectRoot } from "./thread-recipe.js"
 
 /**
@@ -119,24 +120,26 @@ export class ProjectVariables {
 
   /** The project's variables (the person's, the project's and its Threads'), never a value. */
   async view(folder: string, thread = "*"): Promise<ProjectVariablesView> {
+    const account = await this.#account()
     const project = await projectRoot(this.#options.git, folder)
     const repository = await this.#options.repositoryOf(project).catch(() => null)
     const base: ProjectVariablesView = { project, repository, state: "ready", variables: [], here: false }
-    const account = await this.#account()
     if (!account) return { ...base, state: "signed-out" }
+    if (!sameAccount(account, await this.#account())) return { ...base, problem: "The account changed. Check again." }
+    if (!repository) return { ...base, state: "no-repository" }
     if (account.account) base.target = { account: account.account, device: account.device, repository }
     let answer: VariablesAnswer | undefined
     try {
-      answer = await this.#list(account, repository ?? undefined, thread)
+      answer = await this.#list(account, repository, thread)
     } catch {
       return { ...base, problem: "Couldn’t check variables. Reconnect and try again." }
     }
     if (!answer) return { ...base, state: "unavailable" }
-    if ((repository && await this.#options.repositoryOf(project).catch(() => undefined) !== repository) || !sameAccount(account, await this.#account()))
+    if (await this.#options.repositoryOf(project).catch(() => undefined) !== repository || !sameAccount(account, await this.#account()))
       return { ...base, problem: "The project or account changed. Check again." }
-    const here = repository !== null && (answer.local?.devices.includes(account.device) ?? false)
-    if (repository && !here) this.#forget(repository)
-    return { ...base, state: repository ? "ready" : "no-repository", variables: rows(answer.variables), here, devices: answer.local?.devices }
+    const here = answer.local?.devices.includes(account.device) ?? false
+    if (!here) this.#forget(repository)
+    return { ...base, variables: rows(answer.variables), here, devices: answer.local?.devices }
   }
 
   /** Writes a variable; its value goes to the account and is kept nowhere here. */
@@ -195,8 +198,9 @@ export class ProjectVariables {
   }
 
   #forget(repository?: string, onlyThread?: string): void {
+    const key = repository && cloudProjectOf(repository)
     for (const [thread, entry] of this.#taken) {
-      if ((repository && entry.repository !== repository) || (onlyThread && thread !== onlyThread)) continue
+      if ((key && cloudProjectOf(entry.repository) !== key) || (onlyThread && thread !== onlyThread)) continue
       this.#taken.delete(thread)
       this.#options.values.hold(thread, {})
     }
@@ -245,7 +249,7 @@ export class ProjectVariables {
     const close = () => { entry.through ??= this.#sequence }
     try {
       // The account enforces device approval on every take. A previous success saves only the listing trip.
-      const allowed = previouslyApproved || await this.#listings(repository, scope, async () => {
+      const allowed = previouslyApproved || await this.#listings(cloudProjectOf(repository), scope, async () => {
         try {
           return (await this.#list(scope, repository))?.local?.devices.includes(scope.device) ?? false
         } catch {
@@ -290,7 +294,7 @@ export class ProjectVariables {
     if (!account) throw new Error("Sign in to Mako first.")
     const project = await projectRoot(this.#options.git, folder)
     const repository = await this.#options.repositoryOf(project).catch(() => undefined)
-    if (scope === "project" && !repository) throw new Error("This project has no GitHub repository, so it can only have your own variables.")
+    if (scope === "project" && !repository) throw new Error("Open a GitHub repository to manage project variables.")
     if ((target && (target.account !== account.account || target.device !== account.device || target.repository !== (repository ?? null))) ||
         !sameAccount(account, await this.#account())) throw new Error("The account or project changed. Check the project again.")
     return { account, repository }

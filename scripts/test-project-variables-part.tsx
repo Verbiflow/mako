@@ -76,9 +76,28 @@ const reset = (view: Partial<ProjectVariablesView>) => {
   sent.length = 0
 }
 
+// A checkout path means something only on its own machine. Its last folder name is not an identity.
+const conversation = (key: string, cwd: string, elsewhere?: string): LiveAcpConversation => ({
+  kind: "live", key, draftKey: key, threadId: key, title: key, cwd, harness: "fixture",
+  session: { id: key, harness: "fixture", cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] },
+  permission: null, sending: false, canceling: false, blocks: [], queued: [], hiddenUserPrompt: null, createdAt: 0, updatedAt: 0,
+  ...(elsewhere && { elsewhere }),
+})
+acpStore.set({ conversations: {
+  local: conversation("mock-thread", ROOT),
+  foreign: conversation("another", "/Users/you/other"),
+  remote: conversation("remote", ROOT, "another server"),
+} })
+
 // 1. The table: names, scopes and when, the person's own that the project's overrides faded, no value anywhere.
-reset({})
-await readProjectVariables(ROOT)
+reset({ variables: [...ROWS, ...["another", "remote", "unknown"].map((thread) => ({ ...ROWS[4]!, thread, name: "OTHER_NAME" }))] })
+const scoped = await readProjectVariables(ROOT)
+assert.equal(scoped?.variables.length, ROWS.length)
+assert.ok(!part().text.includes("OTHER_NAME"))
+const beforeForeign = sent.length
+assert.equal(await writeProjectVariable(ROOT, { scope: "thread", thread: "another", name: "OTHER_NAME", value: "fixture" }), false)
+assert.equal(await removeProjectVariable(ROOT, { scope: "thread", thread: "remote", name: "OTHER_NAME" }), false)
+assert.equal(sent.length, beforeForeign)
 {
   const { root, text } = part()
   for (const expected of ["DATABASE_URL", "STRIPE_SECRET_KEY", "OPENAI_API_KEY", "FEATURE_FLAGS", "Project", "Personal", "Thread", "The project’s wins here", "on the web", "on MacBook Pro", localWords("Use on this Mac"), "Replace", "Delete", "Add"])
@@ -128,6 +147,13 @@ await readProjectVariables(ROOT)
   assert.ok(text.includes("None yet. Add an API key or a setting, and every Thread of mako gets it in its environment"), text)
   assert.ok(text.includes("Add"), text)
 }
+reset({ problem: "The account changed." })
+await readProjectVariables(ROOT)
+assert.ok(part().text.includes("Check again") && !part().text.includes("Replace"), "a failed check offers a fresh listing without stale editing controls")
+reset({ state: "no-repository", repository: null })
+await readProjectVariables(ROOT)
+assert.ok(part().text.includes("GitHub repository"))
+assert.ok(!part().text.includes("OPENAI_API_KEY") && !part().text.includes("Add"))
 reset({ state: "signed-out", variables: [] })
 await readProjectVariables(ROOT)
 assert.ok(part().text.includes("Sign in"), "signed out, it offers the sign-in")
@@ -137,13 +163,6 @@ assert.equal(renderToStaticMarkup(<TooltipProvider><VariablesPart root={ROOT} />
 
 console.log("PASS: a project's variables list names, scopes and times and never a value; Add, Replace with its quiet word, Delete asked once, on for this Mac, none yet and signed out")
 
-// A checkout path means something only on its own machine. Its last folder name is not an identity.
-const conversation = (key: string, cwd: string, elsewhere?: string): LiveAcpConversation => ({
-  kind: "live", key, draftKey: key, threadId: key, title: key, cwd, harness: "fixture",
-  session: { id: key, harness: "fixture", cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] },
-  permission: null, sending: false, canceling: false, blocks: [], queued: [], hiddenUserPrompt: null, createdAt: 0, updatedAt: 0,
-  ...(elsewhere && { elsewhere }),
-})
 acpStore.set({ conversations: {
   mac: conversation("mac", "/private/tmp/team/shop"),
   linux: conversation("linux", "/srv/team/shop"),

@@ -56,7 +56,7 @@ function settled(folder: string, view: ProjectVariablesView | undefined, failure
     else delete failed[folder]
     const byFolder = { ...state.byFolder }
     if (view) byFolder[folder] = view
-    else if (!state.busy[folder]) delete byFolder[folder]
+    else delete byFolder[folder]
     return { byFolder, busy, failed }
   })
 }
@@ -108,12 +108,15 @@ async function request(folder: string, work: () => Promise<ProjectVariablesView>
   pending.set(folder, token)
   if (what) projectVariablesStore.set((state) => ({ busy: { ...state.busy, [folder]: what } }))
   try {
-    const view = await work()
+    const answer = await work()
     if (pending.get(folder) !== token) return
-    if (!belongsHere(view.target)) {
+    if (!belongsHere(answer.target)) {
       settled(folder, undefined, "The account changed. Check the project again.")
       return
     }
+    // A wildcard listing includes every Thread on the account. Keep only the Threads of this checkout.
+    const threads = answer.variables.some((row) => row.scope === "thread") ? new Set(projectThreads(folder).map(({ id }) => id)) : undefined
+    const view = threads ? { ...answer, variables: answer.variables.filter((row) => row.scope !== "thread" || (row.thread && threads.has(row.thread))) } : answer
     settled(folder, view)
     return view
   } catch (error) {
@@ -162,8 +165,13 @@ export function deleteQuestion(row: { name: string; scope: VariableScope }): str
   return `Delete ${row.name}? ${who} lose${row.scope === "thread" ? "s" : ""} it from the next command.`
 }
 
+function inProject(folder: string, change: ProjectVariableRemove): boolean {
+  return change.scope !== "thread" || projectThreads(folder).some(({ id }) => id === change.thread)
+}
+
 /** Writes a variable, new or replacing; its value isn't kept here past this call. */
 export async function writeProjectVariable(folder: string, write: ProjectVariableWrite, target?: ProjectVariableTarget): Promise<boolean> {
+  if (!inProject(folder, write)) return false
   const began = Date.now()
   const { session } = projectVariablesStore.get()
   const view = await request(folder, () => getMako().projectVariablesWrite(folder, write, target), `write:${write.scope}:${write.name}`, target)
@@ -173,6 +181,7 @@ export async function writeProjectVariable(folder: string, write: ProjectVariabl
 }
 
 export async function removeProjectVariable(folder: string, remove: ProjectVariableRemove, target?: ProjectVariableTarget): Promise<boolean> {
+  if (!inProject(folder, remove)) return false
   const { session } = projectVariablesStore.get()
   const view = await request(folder, () => getMako().projectVariablesRemove(folder, remove, target), `remove:${remove.scope}:${remove.name}`, target)
   if (session !== projectVariablesStore.get().session) return false

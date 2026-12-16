@@ -100,6 +100,10 @@ placement. Syncing the project grants neither permission and puts no values in t
 
 Environment discards open forms and pending replies when the account or device changes.
 The host checks each edit against the account, device and repository that supplied the form.
+If the host disconnects before confirming a write, removal or device switch, Mako leaves the
+outcome unconfirmed. Reopen Environment to check the current state before making another edit.
+A folder without a GitHub origin receives no account variables, including personal ones.
+Open its repository to manage them.
 
 Settings matches a Thread to the local checkout or its mapped worktree. A matching
 folder name on another server is insufficient. Changing access supersedes earlier
