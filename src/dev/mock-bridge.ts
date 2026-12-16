@@ -4286,7 +4286,7 @@ export function installMockBridge() {
     },
     // Where the fixture's project moved to, for the way back and for a message waiting on its folder alike.
     projectHere: async (_request, approved) => approved ? { folder: "/Users/someone/store" } : { preview: {
-      device: "d1", github: false, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
+      device: "d1", github: true, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
     } },
     pickFolder: async () => (mockReturnScene.value === "project-gone" || [...liveSnapshots.values()].some((snapshot) => snapshot.requests.some((request) => request.folder)) ? MOCK_MOVED_PROJECT : null),
     ...projects,
