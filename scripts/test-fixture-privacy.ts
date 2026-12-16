@@ -135,4 +135,4 @@ assert.equal(scrubJsonLines("not json\n/Users/ana", ana), "not json\n/Users/ana"
 const leaks = (await Promise.all(FIXTURE_FOLDERS.map((folder) => treeLeaks(folder, identity)))).flat()
 assert.equal(leaks.length, 0, `fixtures identify someone; run \`npx tsx scripts/fixture-privacy.ts --scrub\` and check what's left (values not printed):\n${describeLeaks(leaks)}`)
 
-console.log(`PASS: no published fixture names the recording machine (${identity.map(({ kind }) => kind).join(", ")}), an address, a home folder or a token`)
+console.log(`PASS: no published fixture names the recording machine (${[...new Set(identity.map(({ kind }) => kind))].join(", ")}), an address, a home folder or a token`)

@@ -2243,12 +2243,16 @@ const { values, positionals: named } = parseArgs({
   },
 })
 const { write, sealed, capture, "expect-version": expected } = values
-if (expected === "") throw new Error("--expect-version needs a version")
+for (const [option, value] of Object.entries(values))
+  if (typeof value === "string" && !value.trim()) throw new Error(`--${option} needs a value`)
 if (capture) {
   if (expected) throw new Error("A saved capture cannot verify fresh session flows")
   await keepCapture(capture)
   process.exit(process.exitCode ?? 0)
 }
+// An incomplete import must never fall through and start a fresh session.
+for (const option of ["store", "project", "home", "version"] as const)
+  if (values[option]) throw new Error(`--${option} requires --capture`)
 // Each harness runs from its sandbox's project, where a relative path names nothing.
 const native = values.native && resolve(values.native)
 const harnesses = named.filter((arg) => RECORDERS.has(arg))
