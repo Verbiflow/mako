@@ -248,6 +248,42 @@ async function checkWindow() {
     await new Promise((done) => setTimeout(done, 200))
     assert.equal((await saved()).forFins, "Changed on the phone again.", "and saves nothing of the discarded words")
 
+    // The toast can outlive both the failed edit and the sign-in that made it.
+    const spend = "document.querySelector('[data-cloud-spend]')"
+    const retry = "[data-sonner-toast]:not([data-removed=true]) [data-button]"
+    await evaluate(`(async () => {
+      const { applyPreferences } = await import("/src/state/account-preferences.ts")
+      const { RuntimeDisconnectedError } = await import("/packages/host/src/contracts/host-connection.ts")
+      window.showSpend = (localScope, cents) => applyPreferences({ localScope, "cloud.dailySpendCents": cents })
+      window.spendCalls = []
+      window.mako.setPreference = async (...args) => {
+        window.spendCalls.push(args)
+        if (window.spendCalls.length === 1) throw new RuntimeDisconnectedError(false)
+        return {}
+      }
+    })()`)
+    for (const owner of ["other", "local", "same"]) {
+      await evaluate("window.spendCalls = []; window.showSpend('same', 2000)")
+      await until(`${spend}.value === "20"`)
+      await evaluate(`${spend}.select()`)
+      await page.debugger.sendCommand("Input.insertText", { text: "35.50" })
+      await leaveField()
+      await until(`document.querySelector("${retry}")?.textContent === "Try again"`, "the real retry action appears")
+      await evaluate(`window.showSpend("${owner}", 1000)`)
+      await until(`${spend}.value === "10"`)
+      await press(retry)
+      await until(`!document.querySelector("${retry}")`, "the retry action leaves")
+      const edit = ["cloud.dailySpendCents", 3550, "same"]
+      assert.deepEqual(await evaluate("window.spendCalls"), owner === "same" ? [edit, edit] : [edit])
+      assert.equal(await evaluate(`${spend}.value`), owner === "same" ? "35.50" : "10")
+    }
+    await evaluate(`${spend}.select()`)
+    await page.debugger.sendCommand("Input.insertText", { text: "42" })
+    await evaluate("window.showSpend('other', 3550)")
+    await until(`${spend}.value === "35.50"`, "an equal ceiling on another account retires the draft")
+    await leaveField()
+    assert.equal(await evaluate("window.spendCalls.length"), 2)
+
     /* The phone: the same two rules, saved to the account they follow (every Mac hears them), with the same toggles. */
     window.setSize(390, 844)
     await window.loadURL(`${process.env.MAKO_ROLE_RULES_URL}scripts/phone-fins.html`)

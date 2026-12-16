@@ -3,6 +3,7 @@ import { z } from "zod"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { terminalGroupSchema, type TerminalGroup } from "@/lib/terminal-layout"
 import { SessionSettingsSchema, SettingsPreferenceSchema, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
+import { preferenceScope } from "./preference"
 import { createHook, createStore } from "@/state/store"
 import type { AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
 import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/usage-windows"
@@ -651,11 +652,9 @@ function localPaths(prefs: Prefs) {
   return { pinnedThreads, pinnedProjects, hiddenProjects, localProjectOrder }
 }
 
-let partition: string | undefined
 let paths = localPaths(initial)
 export function restoreLocalPaths(scope: string | undefined): void {
-  if (!desktop || scope === partition) return
-  partition = scope
+  if (!desktop) return
   paths = localPaths(scope === "local" ? initial : defaults)
   try {
     const raw = scope && localStorage.getItem("mako.rail.paths." + scope)
@@ -670,7 +669,8 @@ export function restoreLocalPaths(scope: string | undefined): void {
 }
 
 prefsStore.subscribe(() => {
-  if (!partition) return
+  const { localScope: partition, generation } = preferenceScope.get()
+  if (!desktop || !generation || !partition) return
   const next = localPaths(prefsStore.get())
   if (next.pinnedThreads === paths.pinnedThreads && next.pinnedProjects === paths.pinnedProjects &&
       next.hiddenProjects === paths.hiddenProjects && next.localProjectOrder === paths.localProjectOrder) return

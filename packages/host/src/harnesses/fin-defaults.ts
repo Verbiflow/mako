@@ -347,6 +347,12 @@ export class FinDefaultsStore {
     return this.reading()
   }
 
+  /** The desktop captured this owner before editing. Older clients omit it. */
+  forScope(scope: string | undefined): this {
+    if (scope !== undefined && scope !== this.#preferences?.owner) throw new Error("The account changed.")
+    return this
+  }
+
   /** The person started or sent on `harness` with `settings`: what they use there now. */
   use(harness: string, settings: SessionSettings | undefined): void {
     if (!settings?.model || !HarnessSchema.safeParse(harness).success) return
@@ -442,19 +448,19 @@ export function declareFinDefaultMethods(methods: MethodTable, store: FinDefault
     return { ...reading, ...(held && { capacity: held }), ...(cloud && { cloud: cloud.reading() }) }
   }
   methods.handle("mako:fin-defaults", () => read(store.reading()))
-  methods.handle("mako:fin-default-choose", (harness: string, settings: SessionSettings | null) => read(store.choose(harness, settings)))
-  methods.handle("mako:fin-policy-save", (policy: FinPolicy) => read(store.savePolicy(policy)))
-  methods.handle("mako:fin-role-rules-save", (role: RoleRules, text: string) => read(store.saveRoleRules(role, text)))
+  methods.handle("mako:fin-default-choose", (harness: string, settings: SessionSettings | null, scope?: string) => read(store.forScope(scope).choose(harness, settings)))
+  methods.handle("mako:fin-policy-save", (policy: FinPolicy, scope?: string) => read(store.forScope(scope).savePolicy(policy)))
+  methods.handle("mako:fin-role-rules-save", (role: RoleRules, text: string, scope?: string) => read(store.forScope(scope).saveRoleRules(role, text)))
   // A number the person raised takes what waits at once.
   methods.handle("mako:fin-limit-set", (limit: number | null) => {
     const reading = read(store.setLimit(limit))
     changed?.()
     return reading
   })
-  methods.handle("mako:fin-ceiling-set", (ceiling: number) => {
-    const reading = read(store.setCeiling(ceiling))
+  methods.handle("mako:fin-ceiling-set", (ceiling: number, scope?: string) => {
+    const reading = read(store.forScope(scope).setCeiling(ceiling))
     changed?.()
     return reading
   })
-  methods.handle("mako:fin-on-run-out", (choice: RunOut) => read(store.chooseRunOut(choice)))
+  methods.handle("mako:fin-on-run-out", (choice: RunOut, scope?: string) => read(store.forScope(scope).chooseRunOut(choice)))
 }

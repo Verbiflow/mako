@@ -1,6 +1,7 @@
 // Isolated fixture for Settings › Models; never an app entry.
 import { createRoot } from "react-dom/client"
 import { FinsSection } from "@/components/settings/fins-section"
+import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { threads } from "@/state/threads"
 import { installMockBridge } from "./mock-bridge"
@@ -19,5 +20,6 @@ createRoot(document.getElementById("root")!).render(
       <FinsSection />
       </div>
     </main>
+    <Toaster />
   </TooltipProvider>
 )
