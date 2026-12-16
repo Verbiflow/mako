@@ -25,11 +25,6 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
-Opening the rail menu for a Thread on another device reads its controls from the owner. The account
-list keeps supplying status and attention for an unopened Session. Opening the conversation starts
-its live stream. Switching away releases the focus lease used for Fin results while the stream keeps
-delivering background updates.
-
 A Fin running beside its parent appears in the parent's roster. Listing that roster reads no transcripts.
 When you select the Fin on another desktop, the desk sends its parent’s conversation ID and the Fin’s
 Thread ID. The owner looks up that one Fin in its roster and returns its current Session and conversation,

@@ -2028,12 +2028,6 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(studioConversation)?.waitingFor, "approval", "what it waits for, read once by the account's rule")
   assert.deepEqual([machine.calls.length, studioCalls.length], [0, 0], "listing them called nothing anywhere")
 
-  // A rail menu can ask the owner about a Session before anyone opens its transcript.
-  assert.ok((await router.route("mako:thread-controls", [{ kind: "live", id: studioConversation }])).handled)
-  assert.deepEqual(studioCalls, ["mako:thread-controls"])
-  studioCalls.length = 0
-  assert.equal(watched.flat().includes(studioConversation), false, "opening the menu leaves updates and attention to the list")
-
   say({ seq: 5, event: { type: "sessions-listed", sessions: [inCloud("idle")] } })
   assert.equal(shown(cloudConversation)?.session.status, "running", "a change from before the list read changes nothing")
   say({ seq: 6, event: { type: "sessions-listed", sessions: [onStudio("idle", { title: "Retry the webhooks with backoff" })] } })
