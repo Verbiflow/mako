@@ -370,7 +370,7 @@ export const CloudRunsSchema = z.lazy(() => z.object({ runs: z.array(CloudRunSch
  */
 export function runForReader(run: CloudRun, version: number | undefined): CloudRun {
   if (run.external && (version ?? 1) < 3) {
-    const { external, event, ...rest } = run
+    const { external: _external, event: _event, ...rest } = run
     return { ...rest, status: "skipped", why: "Update Mako to handle external requests." }
   }
   if ((version ?? 1) >= 2 || run.status !== "missed") return run

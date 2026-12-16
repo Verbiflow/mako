@@ -922,6 +922,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     automations: {
       deviceId: () => cloud.deviceId(),
+      accountId: () => cloud.accountId(),
+      decide: input => cloud.externalDecision(input),
       register: (automation) => cloud.registerAutomation(automation),
       unregister: (project, id) => cloud.unregisterAutomation(project, id),
       issues: () => cloud.automationIssues(),

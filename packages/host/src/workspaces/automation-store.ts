@@ -232,8 +232,9 @@ export class AutomationStore {
     const entry = this.#entry(run.project, run.automation)
     const others = entry.runs.filter((each) => each.occurrence !== run.occurrence)
     const was = entry.runs.findIndex((each) => each.occurrence === run.occurrence)
-    const dropped = was < 0 ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1) : []
-    entry.runs = was < 0 ? [run, ...others].slice(0, AUTOMATION_RUNS_KEPT) : entry.runs.map((each) => (each.occurrence === run.occurrence ? run : each))
+    // A burst of skips must not discard the Fin whose terminal receipt still needs to reach the account.
+    const dropped = was < 0 ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1).filter(each => !each.external || each.external.request.reply.state === "confirmed") : []
+    entry.runs = was < 0 ? [run, ...others.filter(each => !dropped.includes(each))] : entry.runs.map((each) => (each.occurrence === run.occurrence ? run : each))
     if (!this.#byConversation) return
     for (const gone of dropped) if (gone.thread && this.#byConversation.get(gone.thread.conversation) === gone) this.#byConversation.delete(gone.thread.conversation)
     if (run.thread && !carried(run)) this.#byConversation.set(run.thread.conversation, run)

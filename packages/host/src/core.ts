@@ -3118,8 +3118,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     openProjects: () => [...new Set(workspaceClients.everyTab().map((tab) => tab.workspace))],
     legacyLaunches: join(environment.dataRoot, "automation-launches"),
     startThread: (launch) => startAutomationThread(launch),
-    threadOf: (conversation, request) => automationThreadOf(conversation, request),
-    stopThread: (conversation) => live.cancel(conversation),
+    externalTurn: (owner, key) => late.conversations?.automationRoutes?.externalTurn(owner, key),
+    threadOf: (conversation, request, exact) => automationThreadOf(conversation, request, exact),
+    stopThread: async (conversation, request) => {
+      if (!request) return live.cancel(conversation)
+      const target = live.held(conversation)?.requests.find(each => each.id === request)
+      if (target?.status === "queued" || target?.status === "held") {
+        live.editQueued(conversation, { requestId: request, expectedText: target.text, change: { kind: "remove" } })
+        return
+      }
+      await live.cancelCurrent(conversation, request)
+    },
     runGate: async (project, command, timeoutMs) => {
       // A shipped default's gate is a read this host answers itself, the same read `mako diagnostics` makes, so it
       // never depends on the command being on the login shell's PATH.
@@ -3211,9 +3220,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
   })
   /** How a run's Thread stands: here from its requests, in the cloud from its listing's attention. */
-  const automationThreadOf = (conversation: string, request: string): AutomationThreadReading => {
+  const automationThreadOf = (conversation: string, request: string, exact = false): AutomationThreadReading => {
     const held = live.held(conversation)
     if (!held) {
+      if (exact) return { state: "unknown" }
       const listed = cloudConversations?.summaries().find((summary) => summary.session.id === conversation)
       if (!listed) return { state: "unknown" }
       if (listed.session.status === "running" || listed.session.status === "starting") return { state: "working" }
@@ -3228,11 +3238,13 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const requests = held.requests
     const at = requests.findIndex((each) => each.id === request)
     // A goal's start sends no message of its own: its newest is the run's.
+    if (exact && at < 0) return { state: "unknown" }
     const own = at >= 0 ? requests[at] : requests.at(-1)
     if (!own) return { state: "working" }
     const later = requests.slice((at >= 0 ? at : requests.length - 1) + 1)
-    if (later.some((each) => each.status === "queued" || each.status === "dispatching" || each.status === "held")) return { state: "working" }
-    const last = later.at(-1) ?? own
+    if (!exact && later.some((each) => each.status === "queued" || each.status === "dispatching" || each.status === "held")) return { state: "working" }
+    const last = exact ? own : later.at(-1) ?? own
+    if (exact && last.status === "uncertain") return { state: "unknown" }
     const reply = live.turnReply(conversation, last.id)?.text.trim() ?? ""
     switch (last.status) {
       case "completed": {
@@ -3245,7 +3257,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       case "canceled":
       case "interrupted":
       case "uncertain":
-        return { state: "ended", status: "failed", summary: last.error ?? (reply || `Its turn ended ${last.status}.`) }
+        return { state: "ended", status: "failed", ...(last.status === "canceled" && { cancelled: true }), summary: last.error ?? (reply || `Its turn ended ${last.status}.`) }
       default:
         return { state: "working" }
     }
@@ -3286,6 +3298,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // Its `to` first: an Apex here that takes it, by its definition or the router's word, or a Thread of its own.
     const routed = bound ? undefined : await late.conversations?.automationRoutes?.route({ project: launch.project, definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text, ...(launch.branch && { branch: launch.branch }) })
     if (routed?.kind === "apex") return { conversation: routed.conversation, to: routed.to }
+    if (launch.run.external) throw new AutomationNotStartedError("The approved Apex could not take this request here.")
     const to = routed?.to
     const plan = (conversationId: string) => planAutomationStart(automationStartPorts, {
       cwd: project,

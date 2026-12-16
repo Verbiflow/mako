@@ -237,7 +237,16 @@ function seedRuns() {
     return at.getTime()
   }
   const t = RUN_THREADS
+  const support = { account: crypto.randomUUID(), service: "slack" as const, installation: "workspace", scope: "support", actor: "U132", owner: crypto.randomUUID() }
   return {
+    [`${site}\u0000slack-questions`]: [
+      run(site, "slack-questions", { occurrence: "support-1", cause: { kind: "event", source: "slack", event: "message", id: "1", summary: "How can I reconnect a project?" }, at: NOW - HOUR, status: "completed",
+        external: { seq: 7, request: { ...support, id: crypto.randomUUID(), destination: "101", work: "finished", reply: { state: "owed" } } } }),
+      run(site, "slack-questions", { occurrence: "support-2", cause: { kind: "event", source: "slack", event: "message", id: "2", summary: "Where are my archived Threads?" }, at: NOW - DAY, status: "completed",
+        external: { seq: 6, request: { ...support, id: crypto.randomUUID(), destination: "102", work: "finished", reply: { state: "uncertain", attempt: crypto.randomUUID() } } } }),
+      run(site, "slack-questions", { occurrence: "support-3", cause: { kind: "event", source: "slack", event: "message", id: "3", summary: "How do I change the default branch?" }, at: NOW - 2 * DAY, status: "completed",
+        external: { seq: 5, request: { ...support, id: crypto.randomUUID(), destination: "103", work: "finished", reply: { state: "confirmed", attempt: crypto.randomUUID(), post: "104" } } } }),
+    ],
     [`${mako}\u0000nightly-ci-triage`]: [
       run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: NOW - 22 * MINUTE }, status: "fired", at: NOW - 22 * MINUTE, startedAt: NOW - 21 * MINUTE, gate: { key: "11873,11871", context: { failures: 2, runs: [11873, 11871] } }, thread: { conversation: t.triageRunning.conversation, request: "r1", branch: "auto/nightly-ci-triage/2026-11-19" } }),
       // The account keeps this one waiting for Studio; the last three ran here or in the cloud while it was away, or missed.

@@ -116,7 +116,7 @@ export type AutomationThreadReading =
    * goes on, and its timeout, a cap on a turn at work, doesn't stop a Thread that waits; the wait's own horizon ends it.
    */
   | { state: "waiting"; on: string }
-  | { state: "ended"; status: Exclude<ReportStatus, "progress">; summary: string }
+  | { state: "ended"; status: Exclude<ReportStatus, "progress">; summary: string; cancelled?: boolean }
   /** Not on this host now (not loaded, or another place's): the timeout still applies. */
   | { state: "unknown" }
 
@@ -141,6 +141,7 @@ export interface AutomationClaims {
  * where the person said to run it (`place`: this device, or the cloud). Offered, it runs here, whatever place it names.
  */
 export interface AutomationOffer {
+  external?: AutomationRun["external"]
   event?: unknown
   place?: "here" | "cloud"
 }
@@ -178,8 +179,9 @@ export interface AutomationsDeps {
    * the Apex its `to` gave it to). `to`: where `to` sent it, or why it stayed a Thread of its own.
    */
   startThread(launch: AutomationLaunch): Promise<{ thread?: string; place?: string; conversation?: string; to?: AutomationRun["to"] }>
-  threadOf(conversation: string, request: string): AutomationThreadReading
-  stopThread(conversation: string): Promise<void>
+  externalTurn?(owner: string, key: string): { conversation: string; request: string } | undefined
+  threadOf(conversation: string, request: string, exact?: boolean): AutomationThreadReading
+  stopThread(conversation: string, request?: string): Promise<void>
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
   /** The project's HEAD, its branch and the commit's subject; undefined outside a repository. */
   head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined>
@@ -776,7 +778,33 @@ export class Automations {
       await claims?.decline(project, asRun, !definition ? localWords("It isn't in the project's file on its Mac now.") : !local.enabled ? localWords("It's off on its Mac now.") : local.paused ? localWords("It's paused on its Mac.") : localWords("Its definition isn't one the person approved on its Mac.")).catch(() => undefined)
       return undefined
     }
+    const request = cloudRun.external
+    const address = definition.address
+    if (address || request) {
+      if (!request || !address || !local.cloudRegistered || !claims || cloudRun.status !== "offered" || request.work !== "accepted" ||
+          cause.kind !== "event" || cause.source !== address.service || request.service !== address.service ||
+          request.installation !== address.installation || request.scope !== address.scope || !address.actors.includes(request.actor) ||
+          (request.owner !== address.apex && !address.delegates?.includes(request.owner)) || cloudRun.fingerprint !== automationFingerprint(definition) ||
+          cloudRun.clientKey !== automationClientKey(definition.id, cloudRun.occurrence)) return
+      return this.fire(project, definition, cause, cloudRun.occurrence, { event: cloudRun.event, external: { request, seq: cloudRun.seq } })
+    }
     return this.fire(project, definition, cause, cloudRun.occurrence, { event: cloudRun.event })
+  }
+
+  /** Apply only this execution's newer account row. A Stop never goes to another turn in the same Fin. */
+  async externalUpdate(project: string, row: CloudRun): Promise<void> {
+    const request = row.external
+    if (!request) return
+    await this.#inTurn(project, row.automation, async () => {
+      const run = this.#deps.store.run(project, row.automation, row.occurrence)
+      const held = run?.external
+      if (!run || !held || held.seq >= row.seq || held.request.id !== request.id || held.request.account !== request.account ||
+          run.approved !== row.fingerprint || run.clientKey !== row.clientKey || (request.executor && run.to?.apex && request.executor !== run.to.apex)) return
+      if (request.turn && (request.turn.conversation !== run.thread?.conversation || request.turn.request !== run.thread.request)) return
+      const stop = request.work === "stopping" && !held.stopSent && run.status === "fired" && run.thread
+      await this.#record({ ...run, external: { ...held, seq: row.seq, request, ...(stop && { stopSent: true }) } })
+      if (stop) await this.#deps.stopThread(stop.conversation, stop.request)
+    })
   }
 
   /**
@@ -819,7 +847,7 @@ export class Automations {
       return kept
     }
     const now = this.#now()
-    const base: AutomationRun = { occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition), ...(checkout && { checkout }) }
+    const base: AutomationRun = { ...(offer?.external && { external: offer.external }), occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition), ...(checkout && { checkout }) }
     const runs = store.runs(project, id)
     const limit = definition.limits.maxRunsPerDay
     if (limit !== undefined && runs.filter((run) => COUNTED.has(run.status) && run.at > now - DAY_MS).length >= limit)
@@ -862,7 +890,7 @@ export class Automations {
    * occurrence stays open for the cloud's own offer.
    */
   async #claim(project: string, definition: AutomationDefinition, run: AutomationRun): Promise<AutomationRun | undefined> {
-    if (!this.#claimable(project, definition, run.cause)) return undefined
+    if (!run.external && !this.#claimable(project, definition, run.cause)) return undefined
     const claims = this.#deps.claims?.()
     if (!claims) return { ...run, status: "skipped", why: localWords("This Mac isn't signed in to the cloud account it registered this automation with, so it can't claim this run.") }
     const answer = await claims.claim(project, run).catch((error: Error) => ({ unreachable: error.message }))
@@ -913,17 +941,23 @@ export class Automations {
     return this.#claimThenLaunch(project, definition, { ...base, ...(gate && { gate }) }, offer)
   }
 
-  async #claimThenLaunch(project: string, definition: AutomationDefinition, run: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
-    const held = await this.#claim(project, definition, run)
+  async #claimThenLaunch(project: string, definition: AutomationDefinition, base: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
+    const turn = base.external && this.#deps.externalTurn?.(base.external.request.owner, base.clientKey)
+    if (base.external && !turn)
+      return this.#passOver(offer, { ...base, status: "skipped", why: "The approved Apex is unavailable here." })
+    const held = await this.#claim(project, definition, base)
     if (held) return held
-    return this.#launch(project, definition, run, offer)
-  }
-
-  async #launch(project: string, definition: AutomationDefinition, base: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
+    if (turn) {
+      // Keep the same reserved turn even if the Apex or its approval changes while the claim is in flight.
+      const current = await this.#definition(project, base.automation)
+      const local = this.#deps.store.local(project, base.automation)
+      if (!current || !local.enabled || local.paused || !local.cloudRegistered || automationFingerprint(current) !== base.approved || local.approved !== base.approved)
+        return this.#failedToStart({ ...base, thread: turn }, "This address is no longer approved here.")
+    }
     const now = this.#now()
     const standing = definition.thread === "standing"
-    const conversationId = automationUuid(standing ? `${project}\0${definition.id}\0standing` : `${project}\0${base.clientKey}`)
-    const requestId = automationUuid(`${project}\0${base.clientKey}\0prompt`)
+    const conversationId = turn?.conversation ?? automationUuid(standing ? `${project}\0${definition.id}\0standing` : `${project}\0${base.clientKey}`)
+    const requestId = turn?.request ?? automationUuid(`${project}\0${base.clientKey}\0prompt`)
     const template = definition.start.workspace?.branch
     const timezone = definition.triggers.find((trigger): trigger is ScheduleTrigger => trigger.kind === "schedule")?.timezone
     // A pull request's checkout works on its branch; a template names one per run.
@@ -1124,11 +1158,15 @@ export class Automations {
   }
 
   async #settle(run: AutomationRun): Promise<void> {
-    const reading = this.#deps.threadOf(run.thread!.conversation, run.thread!.request)
+    const reading = this.#deps.threadOf(run.thread!.conversation, run.thread!.request, !!run.external)
     if (reading.state !== "ended") return
     await this.#inTurn(run.project, run.automation, async () => {
       const now = this.#deps.store.run(run.project, run.automation, run.occurrence)
       if (now?.status !== "fired") return
+      if (now.external && reading.cancelled) {
+        await this.#record({ ...now, status: "skipped", endedAt: this.#now(), why: "The Fin stopped." })
+        return
+      }
       const failed = reading.status === "failed"
       const thread = now.thread!
       const usage = this.#deps.usageOf?.(thread.conversation, thread.request)
@@ -1338,7 +1376,7 @@ export class Automations {
     for (const run of this.#deps.store.active()) {
       // A run the cloud holds settles by the cloud's record of it (`recordCloud`), never by this Mac's clock.
       if (run.status !== "fired" || !run.thread || run.cloud) continue
-      const reading = this.#deps.threadOf(run.thread.conversation, run.thread.request)
+      const reading = this.#deps.threadOf(run.thread.conversation, run.thread.request, !!run.external)
       if (reading.state === "ended") {
         await this.#settle(run)
         continue
@@ -1347,6 +1385,16 @@ export class Automations {
       const definition = await this.#definition(run.project, run.automation)
       const timeoutMs = (definition?.limits.timeoutMin ?? 60) * 60_000
       if (now - (run.startedAt ?? run.at) < timeoutMs) continue
+      if (run.external) {
+        // A timeout cannot prove that the Fin stopped. Leave it observable for a late terminal result.
+        await this.#inTurn(run.project, run.automation, async () => {
+          const current = this.#deps.store.run(run.project, run.automation, run.occurrence)
+          if (!current?.external || current.status !== "fired" || current.external.stopSent || !current.thread) return
+          await this.#record({ ...current, external: { ...current.external, stopSent: true } })
+          await this.#deps.stopThread(current.thread.conversation, current.thread.request)
+        })
+        continue
+      }
       await this.#deps.stopThread(run.thread.conversation).catch((error: Error) => hostWarn("automations", "a run past its time couldn't be stopped", { conversation: run.thread?.conversation, error: error.message }))
       const why = `Stopped after ${Math.round(timeoutMs / 60_000)} minutes, its limit.`
       await this.#inTurn(run.project, run.automation, async () => {
@@ -1366,8 +1414,9 @@ export class Automations {
   async #recover(): Promise<void> {
     await this.#readLegacyLaunches()
     for (const run of this.#deps.store.active()) {
-      if (run.status !== "fired" || !run.thread || run.cloud || this.#deps.threadOf(run.thread.conversation, run.thread.request).state !== "unknown") continue
-      if (run.thread.place && run.thread.place !== "here") continue
+      if (run.status !== "fired" || !run.thread || run.cloud || this.#deps.threadOf(run.thread.conversation, run.thread.request, !!run.external).state !== "unknown") continue
+      // A missing Fin after a restart is uncertain. Never repeat an external operation or construct a new brief.
+      if (run.external || (run.thread.place && run.thread.place !== "here")) continue
       // Only a start a stopped host may have cut: an older one settles by its Thread's end or its timeout.
       if (this.#now() - (run.startedAt ?? run.at) > RECOVER_WITHIN_MS) continue
       // Started again only from the definition it was started with, while that is still the approved one; the file as
