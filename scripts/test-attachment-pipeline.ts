@@ -471,23 +471,6 @@ try {
     assert.ok(media.heldTranscriptFile(notes), "just read: held a moment even as the agent works")
     assert.equal(media.heldTranscriptFile(notes, Date.now() + 6_000), undefined, "while the agent works, a read is soon asked again")
     assert.ok(media.heldTranscriptMedia(kept), "Mako's own copy of an attachment is never rewritten, so it stays held")
-    const here = acpStore.get().conversations[conversation]
-    assert.ok(here?.kind === "live")
-    const pending = media.readTranscriptMedia(kept, { fresh: true })
-    acpStore.set({ conversations: { [conversation]: { ...here, elsewhere: "Studio", epoch: "studio" } } })
-    assert.equal(media.heldTranscriptMedia(kept), undefined, "another owner cannot reuse a local preview")
-    await pending
-    assert.equal(media.heldTranscriptMedia(kept), undefined, "a late local response cannot fill the owner's cache")
-    const remote = await media.readTranscriptMedia(kept)
-    assert.equal(media.heldTranscriptMedia(kept), remote)
-    acpStore.set({ conversations: { [conversation]: { ...here, elsewhere: "Studio", epoch: "studio", copy: { at: 123 } } } })
-    assert.equal(media.heldTranscriptMedia(kept), undefined)
-    const beforeCopy = reads
-    await assert.rejects(media.readTranscriptMedia(kept), /computer running the conversation/)
-    assert.equal(reads, beforeCopy, "the saved copy makes no file request of the viewing computer")
-    acpStore.set({ conversations: { [conversation]: { ...here, elsewhere: "Studio", epoch: "studio" } } })
-    assert.equal(media.heldTranscriptMedia(kept), undefined, "reconnect asks the owner again even if its epoch is unchanged")
-    await media.readTranscriptMedia(kept)
     hostConnectionStore.set({ kind: "disconnected", message: "gone", since: Date.now(), stage: "quiet" })
     assert.equal(media.heldTranscriptMedia(kept), undefined, "a URL doesn't outlive the host that signed it")
     hostConnectionStore.set({ kind: "connected" })

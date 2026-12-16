@@ -1,13 +1,11 @@
 import { createContext, useContext, useMemo } from "react"
-import { useTranscriptOwner, type TranscriptFileSource } from "@/state/transcript-owner"
-export interface TranscriptSource extends TranscriptFileSource {
+import type { FileReferenceSource } from "@mako/host/contracts/file-references"
+export interface TranscriptSource {
+  threadPath?: string
+  liveId?: string
   historyFrom?: { blocks: number; base: number }
 }
 export const TranscriptSourceContext = createContext<TranscriptSource>({})
-export function useOwnedSource({ liveId, threadPath }: TranscriptSource) {
-  const owner = useTranscriptOwner(liveId)
-  return useMemo(() => ({ liveId, threadPath, owner }), [liveId, threadPath, owner])
-}
 export const useTranscriptSource = () => useContext(TranscriptSourceContext)
 
 /**
@@ -30,8 +28,8 @@ export const AnswerTimeContext = createContext<number | undefined>(undefined)
 export const AnswerRequestContext = createContext<string | undefined>(undefined)
 
 /** What a file spelling here is resolved against: the transcript, as of its answer's time. */
-export function useReferenceSource() {
-  const { liveId, threadPath, owner } = useTranscriptSource()
+export function useReferenceSource(): FileReferenceSource {
+  const { liveId, threadPath } = useTranscriptSource()
   const asOf = useContext(AnswerTimeContext)
-  return useMemo(() => ({ liveId, threadPath, asOf, owner }), [liveId, threadPath, asOf, owner])
+  return useMemo(() => ({ liveId, threadPath, asOf }), [liveId, threadPath, asOf])
 }

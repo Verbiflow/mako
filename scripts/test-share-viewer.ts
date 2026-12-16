@@ -46,9 +46,6 @@ test("a viewer's transcript reads go to its link's route without a conversation;
   assert.deepEqual(await reader.read(), thread)
   await reader.bridge.liveRead("conv-1", { kind: "snapshot" })
   assert.deepEqual(asked.at(-1), { method: "POST", path: sharedReadPath(TOKEN), body: { channel: "mako:live-read", args: [{ kind: "snapshot" }] } }, "the share's conversation is the gateway's to name")
-  const media = [{ callId: "show", path: "/tmp/chart.png", evidence: "shown" as const }]
-  await reader.bridge.liveTurnMedia("another-conversation", media)
-  assert.deepEqual(asked.at(-1)?.body, { channel: "mako:live-turn-media", args: [media] }, "only the gateway names the share's conversation")
   const before = asked.length
   await assert.rejects(reader.bridge.stopThread({ kind: "live", id: crypto.randomUUID(), requestId: crypto.randomUUID() }), { message: VIEW_ONLY })
   await assert.rejects(reader.bridge.keepMade("conv-1"), { message: VIEW_ONLY })

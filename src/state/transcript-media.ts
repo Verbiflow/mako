@@ -1,7 +1,6 @@
 import type { FileContents } from "@/lib/types"
 import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { getMako } from "@/lib/bridge"
-import { transcriptOwner } from "./transcript-owner"
 import { acpStore } from "@/state/acp-state"
 import { hostConnectionStore } from "@/state/host-connection"
 
@@ -54,7 +53,7 @@ hostConnectionStore.subscribe(() => {
   if (hostConnectionStore.get().kind === "disconnected") forgetTranscriptFiles()
 })
 
-const keyOf = (read: TranscriptFileRead) => JSON.stringify([transcriptOwner(read.liveId).generation, read.liveId ?? null, read.liveId ? null : read.threadPath ?? null, read.path, read.purpose ?? null])
+const keyOf = (read: TranscriptFileRead) => JSON.stringify([read.liveId ?? null, read.liveId ? null : read.threadPath ?? null, read.path, read.purpose ?? null])
 
 function revisionOf(read: TranscriptFileRead): Revision | undefined {
   if (read.settled || !read.liveId) return undefined
@@ -113,7 +112,7 @@ export function readTranscriptFile(read: TranscriptFileRead, options: { fresh?: 
   const asked = ask(read).then((file) => {
     // A read answered without its text (a fixture's picture) holds none.
     const text = (Object.hasOwn(file, "contents") ? file.contents.length : 0) + (file.artifactPreview?.kind === "html" ? file.artifactPreview.html.length : 0)
-    if (text <= TEXT_KEPT_CHARS && reading.get(key) === asked && key === keyOf(read)) {
+    if (text <= TEXT_KEPT_CHARS) {
       kept.delete(key)
       kept.set(key, { file, at: Date.now(), revision })
       if (kept.size > READS_KEPT) {
@@ -132,7 +131,6 @@ export function readTranscriptFile(read: TranscriptFileRead, options: { fresh?: 
 }
 
 async function ask({ path, threadPath, liveId, purpose }: TranscriptFileRead): Promise<FileContents> {
-  if (liveId && transcriptOwner(liveId).unavailable) throw new Error("This preview needs the computer running the conversation.")
   const bridge = getMako()
   const file = liveId
     ? await bridge.readLiveFile(liveId, path, purpose)

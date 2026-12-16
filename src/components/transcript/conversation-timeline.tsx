@@ -6,7 +6,6 @@ import { everyWhileShown } from "@/lib/window-shown"
 import { registerCommands } from "@/extend/commands"
 import {
   TranscriptSourceContext,
-  useOwnedSource,
   type TranscriptSource,
 } from "./source-context"
 import { flushSync } from "react-dom"
@@ -683,7 +682,10 @@ export function ConversationTimeline({
     runsBefore.current = foldReportRuns(turns, stands, runsBefore.current)
     return runsBefore.current
   }, [turns, streamingId, interruptedId, failedId, interruptedRequests, makoPrompts, failedRequests])
-  const sourceValue = useOwnedSource(source)
+  const sourceValue = useMemo(
+    () => ({ threadPath: source.threadPath, liveId: source.liveId }),
+    [source.threadPath, source.liveId]
+  )
   /**
    * Which calls fold into an earlier row: a read, input or stop of a command or agent another call started, over every
    * turn here and the roster's word for which call started what (`linksOf`), read once the background work code is

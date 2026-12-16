@@ -22,7 +22,6 @@ const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDo
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
 const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLive, hydrateLiveSummaries, refreshReconnectedOwner, unlistLive, refreshAfterGap, retryLiveRead } = await import("../src/state/live-recovery")
 const { loadLiveHistoryDetail } = await import("../src/state/live-history")
-const { transcriptOwner, resolveBatches } = await import("../src/state/transcript-owner")
 installMockBridge()
 mock.method(toast, "error", () => "fixture")
 mock.method(console, "warn", () => {})
@@ -290,94 +289,5 @@ const window = (id: string) => {
   assert.equal(window(id).nativeAgents?.agents.length, 0)
   assert.equal(sends.mock.callCount(), 0)
   console.log("PASS: device stream gaps check only held history and refresh a missed wait and roster once")
-}
-{
-  const snapshot = { ...conversation(8, 2), epoch: "g1.viewhost.a", elsewhere: "Studio", movedAt: 1 }
-  const liveId = snapshot.session.id
-  listLive([snapshot])
-  applyLiveSnapshot(snapshot)
-  const owner = transcriptOwner(liveId)
-  const release = Promise.withResolvers<void>()
-  const started: number[] = []
-  for (let page = 0; page < 3; page++) {
-    const groups = Array.from({ length: 12 }, (_, index) => ({
-      source: { liveId, owner, asOf: page * 12 + index },
-      items: ["file.ts", "guide.md"],
-    }))
-    resolveBatches(groups, 400, async (source, items, current) => {
-      if (!current) return
-      assert.deepEqual(items, ["file.ts", "guide.md"])
-      started.push(source.asOf)
-      await release.promise
-    })
-    await tick()
-  }
-  const overlap = started.length
-  release.resolve()
-  await tick()
-  assert.deepEqual(started.toSorted((a, b) => a - b), Array.from({ length: 36 }, (_, n) => n))
-  let changes = 0
-  for (let n = 1; n <= 8; n++) {
-    const next = { ...snapshot, movedAt: n + 1, revision: snapshot.revision + n }
-    listLive([next])
-    applyLiveSnapshot(next)
-    if (transcriptOwner(liveId) !== owner) changes++
-  }
-  assert.deepEqual({ overlap, changes }, { overlap: 4, changes: 0 }, "paging shares one limit and activity does not invalidate a viewer")
-  for (let n = 9; n <= 48; n++) {
-    applyLiveBatch({ id: liveId, epoch: snapshot.epoch, revision: snapshot.revision + n, updates: [] })
-    assert.equal(transcriptOwner(liveId), owner)
-  }
-  assert.equal(acpStore.get().conversations[liveId]?.revision, snapshot.revision + 48)
-  applyLiveSnapshot({ ...snapshot, epoch: "g2.viewhost.b", revision: 1 })
-  assert.notEqual(transcriptOwner(liveId), owner)
-  console.log("PASS: 36 historical batches across three pages share four calls at a time and changing activity keeps the open file")
-}
-{
-  const old = { ...conversation(9, 1), epoch: "g1.viewhost.a", elsewhere: "Studio" }
-  const shown = { ...conversation(10, 1), elsewhere: "Desktop" }
-  listLive([old, shown])
-  applyLiveSnapshot(old)
-  applyLiveSnapshot(shown)
-  const previous = { liveId: old.session.id, owner: transcriptOwner(old.session.id), asOf: 12 }
-  const active = { liveId: shown.session.id, owner: transcriptOwner(shown.session.id) }
-  const slow = Promise.withResolvers<void>()
-  const pictures = Promise.withResolvers<void>()
-  const started: string[] = []
-  const files = (items: string[]) => resolveBatches([{ source: previous, items }], 1, async (source, [file], current) => {
-    assert.equal(source.asOf, 12)
-    if (!current) {
-      started.push("retired " + file)
-      return
-    }
-    started.push(file!)
-    if (file === "one") await slow.promise
-  })
-  const media = (items: string[]) => resolveBatches([{ source: active, items }], 1, async (source, [image], current) => {
-    assert.equal(source.liveId, shown.session.id)
-    assert.ok(current)
-    started.push(image!)
-    await pictures.promise
-  })
-  acpStore.set({ activeKey: old.session.id })
-  files(["one", "two", "three", "four"])
-  await tick()
-  acpStore.set({ activeKey: shown.session.id })
-  media(["a", "b", "c"])
-  await tick()
-  assert.deepEqual(started, ["one", "two", "three", "four", "a", "b", "c"], "three free slots serve the new viewer while the first file is held")
-  files(["five", "six", "seven"])
-  media(["d", "e"])
-  await tick()
-  assert.equal(started.length, 7, "a held file and three media checks fill the shared limit")
-  slow.resolve()
-  await tick()
-  assert.equal(started.at(-1), "d", "the active page gets a turn before another viewer's whole backlog")
-  applyLiveSnapshot({ ...old, epoch: "g2.viewhost.b", revision: 1 })
-  pictures.resolve()
-  await tick()
-  assert.deepEqual(started.slice(4), ["a", "b", "c", "d", "retired five", "e", "retired six", "retired seven"],
-    "the oldest batch gets the next turn and each retired batch finishes bookkeeping exactly once")
-  console.log("PASS: each free slot serves the visible viewer while slow file and media checks overlap")
 }
 process.exit(0)

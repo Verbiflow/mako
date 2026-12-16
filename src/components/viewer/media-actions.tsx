@@ -2,7 +2,7 @@ import { CopyIcon, DownloadIcon, EllipsisIcon, FileSymlinkIcon, FolderOpenIcon, 
 import { toast } from "sonner"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
 import { useTranscriptSource } from "@/components/transcript/source-context"
-import { desktop, useCanOpenHere } from "@/state/desktop"
+import { desktop } from "@/state/desktop"
 import { useSession } from "@/state/session"
 import { viewer } from "@/state/viewer"
 import { copyImage, saveFile } from "@/lib/media-clipboard"
@@ -18,7 +18,7 @@ import type { FileContents } from "@/lib/types"
 export function MediaActions({ file, name, path, className }: { file: FileContents; name: string; path?: string; className?: string }) {
   const source = useTranscriptSource()
   const fileManager = useSession((state) => state.machine.fileManager)
-  const absolute = useCanOpenHere(source, path) && path && (path.startsWith("/") || path.startsWith("~/")) ? path : undefined
+  const absolute = path && (path.startsWith("/") || path.startsWith("~/")) ? path : undefined
   const image = file.media === "image" || file.mimeType?.startsWith("image/")
   const url = file.previewUrl
   return (

@@ -399,10 +399,6 @@ const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied"
 const mockDeviceStarts: Array<{ device: string; harness: string; cwd: string; worktree: boolean; cloud: boolean; tuning?: unknown; account?: string }> = []
 Object.assign(globalThis, { __mockDeviceStarts: mockDeviceStarts })
 
-async function mockTurnMedia(checks: readonly unknown[]) {
-  return checks.map(() => ({ kind: "dropped" as const, reason: "The browser mock has no filesystem" }))
-}
-
 export function installMockBridge() {
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
@@ -1449,8 +1445,7 @@ export function installMockBridge() {
     threadChanges: async () => null,
     changeUsage: async () => null,
     resolveFileReferences: async () => null,
-    liveTurnMedia: (_id, checks) => mockTurnMedia(checks),
-    resolveTurnMedia: mockTurnMedia,
+    resolveTurnMedia: async (checks) => checks.map(() => ({ kind: "dropped" as const, reason: "The browser mock has no filesystem" })),
     chooseFileReference: async () => undefined,
     lostVersions: async () => [],
     restoreVersion: async () => { throw new Error("The mock bridge keeps no versions") },

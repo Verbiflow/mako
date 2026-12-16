@@ -3,7 +3,6 @@ import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { anchorLine } from "@/lib/file-citations"
 import { causeText } from "@/lib/mend"
-import { transcriptOwner } from "./transcript-owner"
 import { acpStore } from "@/state/acp-state"
 import type { ProposedPlan } from "@mako/sessions/content"
 import type { FileContents, GitDiff } from "@/lib/types"
@@ -58,7 +57,6 @@ export interface ViewerDocument {
   kind: "file" | "diff" | "transcript" | "plan"
   path: string
   liveId?: string
-  fileOwner?: number
   threadPath?: string
   title: string
   file?: FileContents
@@ -300,8 +298,7 @@ async function watchActiveFile() {
     state.focusedPaneId
   )
   if (mine !== watchGeneration) return
-  // A path on another device must never install a local filesystem watch.
-  if (active?.kind !== "file" || active.threadPath || (active.liveId && transcriptOwner(active.liveId).remote)) {
+  if (active?.kind !== "file" || active.threadPath) {
     await getMako().unwatchFile()
     return
   }
@@ -332,18 +329,19 @@ export const viewer = {
     query?: string
   ) {
     if (!hasBridge()) return
-    const fileOwner = liveId ? transcriptOwner(liveId).generation : undefined
     const document = placeDocument(
       (id, previous) => ({
         id,
         kind: "file",
-        fileOwner,
         path,
         threadPath,
         liveId,
         title: path.split("/").at(-1) ?? path,
-        file: previous?.fileOwner === fileOwner ? previous?.file : undefined,
-        loading: !previous?.file || previous.fileOwner !== fileOwner,
+        file: previous?.kind === "file" ? previous.file : undefined,
+        loading:
+          previous?.kind === "file" && previous.file !== undefined
+            ? false
+            : true,
         error: undefined,
         line,
         ...(query && { query }),
@@ -424,7 +422,6 @@ export const viewer = {
     await Promise.all(
       targets.map(async (target) => {
         const token = beginRequest(target.id)
-        const fileOwner = target.liveId ? transcriptOwner(target.liveId).generation : undefined
         try {
           const file = target.liveId
             ? await getMako().readLiveFile(target.liveId, targetPath)
@@ -432,7 +429,7 @@ export const viewer = {
               ? await getMako().readThreadFile(target.threadPath, targetPath)
               : await getMako().readFile(targetPath)
           if (requestIsCurrent(target.id, token))
-            updateDocument(target.id, { file, fileOwner, error: undefined })
+            updateDocument(target.id, { file, error: undefined })
         } catch {
           // A transient read failure mid-write resolves on the next event.
         }

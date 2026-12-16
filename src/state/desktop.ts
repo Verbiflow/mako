@@ -1,15 +1,7 @@
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { ExternalEditor } from "@/lib/types"
-import { store, useSession } from "@/state/session"
-import type { TranscriptFileSource } from "./transcript-owner"
-
-/** Only the matching workspace can ask the host to open its verified local copy of a remote file. */
-export function useCanOpenHere(source: TranscriptFileSource, path?: string): boolean {
-  return useSession(({ elsewhere, meta }) => !source.owner?.remote || (
-    !!source.liveId && source.liveId === elsewhere && !!meta?.cwd && !!path && path.startsWith(`${meta.cwd}/`) && !path.split(/[\\/]/).includes("..")
-  ))
-}
+import { store } from "@/state/session"
 
 export const desktop = {
   available(): boolean {

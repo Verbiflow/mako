@@ -322,12 +322,10 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     })
   }
   /** A message's Thread and folders: a live conversation's from the live engine, a record's from the catalog. */
-  const referenceSource = (source: FileReferenceSource): ReferenceSource | undefined => {
+  const referenceSource = (source: FileReferenceSource): ReferenceSource => {
     if (source.liveId) {
       const live = deps.session(source.liveId)
-      // A missing route must never turn an absolute spelling into a match on the viewing device.
-      if (!live) return undefined
-      return { thread: deps.placement(source.liveId)?.thread, cwd: live.cwd, current: live.cwd ? [live.cwd] : [], asOf: source.asOf }
+      return { thread: deps.placement(source.liveId)?.thread, cwd: live?.cwd, current: live?.cwd ? [live.cwd] : [], asOf: source.asOf }
     }
     const session = source.threadPath ? catalogued().find((one) => one.path === source.threadPath) : undefined
     const current = [session?.currentCwd ?? session?.cwd, ...(session?.worktrees ?? []).map((worktree) => worktree.path)].filter((folder) => folder !== undefined)
@@ -630,13 +628,9 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     undoPlan: (thread, scope, checkout) => offLoopRead((reader) => reader.undoPlan(thread, scope, checkout)),
     running: (checkout) => runningIn(view(), checkout),
     changeUsage: () => offLoopRead((reader) => reader.changeUsage(Date.now() - RETENTION_DAYS * DAY_MS)),
-    async resolveFiles(source, spellings) {
-      const from = referenceSource(source)
-      const batch = spellings.slice(0, MAX_SPELLINGS)
-      return from ? offLoopRead((reader) => reader.resolveFiles(from, batch)) : batch.map(() => ({ kind: "none" }))
-    },
+    resolveFiles: (source, spellings) => offLoopRead((reader) => reader.resolveFiles(referenceSource(source), spellings.slice(0, MAX_SPELLINGS))),
     chooseFile(source, spelling, path) {
-      const thread = referenceSource(source)?.thread
+      const thread = referenceSource(source).thread
       if (thread) journal.writes.chose({ thread, spelling: spellingPath(spelling), path, at: Date.now() })
     },
     threadHistory: (thread) => threadHistory(view().store, thread, Date.now()),

@@ -9,9 +9,6 @@ const liveTarget = z.lazy(() => z.object({ kind: z.literal("live"), id: z.string
 /** A call's first argument that may name its conversation: a move hold's target, a diff comments owner's. */
 const namedConversation = z.lazy(() => z.object({ conversation: z.string().optional() }))
 
-/** A transcript names its live conversation inside the source, alongside the answer time. */
-const referenceSource = z.lazy(() => z.object({ liveId: z.string().optional() }))
-
 export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:live-read",
   "mako:conversation-app-demand", "mako:conversation-app",
@@ -44,7 +41,6 @@ export const conversationCalls: ReadonlySet<string> = new Set([
 
 /** The conversation a call is aimed at, when it's one that goes to the host running it. */
 export function conversationCallId(channel: string, args: unknown[]): string | undefined {
-  if (channel === "mako:resolve-file-references") return referenceSource.safeParse(args[0]).data?.liveId
   if (conversationCalls.has(channel)) return z.string().parse(args[0])
   if (channel === "mako:thread-controls" || channel === "mako:thread-stop" || channel === "mako:transcript-document") {
     const target = liveTarget.safeParse(args[0])

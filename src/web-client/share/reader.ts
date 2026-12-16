@@ -169,10 +169,8 @@ export class ShareReader {
       case "mako:live-earlier":
         // The conversation the transcript names is the share's, which the gateway puts first itself.
         return this.call(channel, args.slice(1))
-      case "mako:resolve-turn-media":
-      case "mako:live-turn-media": {
-        // The share supplies the conversation. Only the batch goes to the gateway.
-        const answers = await this.call("mako:live-turn-media", [args.at(-1)])
+      case "mako:resolve-turn-media": {
+        const answers = await this.call("mako:live-turn-media", [args[0]])
         if (Array.isArray(answers)) for (const answer of answers) this.#heardMedia(KeptSchema.safeParse(answer).data)
         return answers
       }
