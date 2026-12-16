@@ -35,7 +35,7 @@ import { applyLiveSnapshot, listLive, unlistLive } from "../src/state/live-recov
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
 async function pair(t: TestContext, count = 1, options: {
-  mixed?: boolean; old?: boolean; busy?: boolean | "waiting"; oldChildren?: boolean; long?: boolean; queue?: boolean
+  mixed?: boolean; old?: boolean; busy?: boolean | "waiting"; oldChildren?: boolean; native?: boolean; long?: boolean; queue?: boolean
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
   const mac = randomUUID()
@@ -60,7 +60,7 @@ async function pair(t: TestContext, count = 1, options: {
   const sessions = new Map<string, SessionId>([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
   const publish = (clock: number, working: boolean | "waiting" = false) => withThreadNames(ownedSessions({
     summaries: () => [parent, older].map(id => ({
-      session: { id, status: id === parent && working ? "running" : "ready", harness: "codex", cwd: "",
+      session: { id, ...options.native && id === parent && { nativeId: "listed-parent" }, status: id === parent && working ? "running" : "ready", harness: "codex", cwd: "",
         connection: "connected", modes: [], currentMode: null, configOptions: [] },
       createdAt: created, revision: 1,
     })),
@@ -79,7 +79,7 @@ async function pair(t: TestContext, count = 1, options: {
   const sibling = rows.find(item => item.conversation === older)!
   assert.ok(row && sibling)
   const state = {
-    seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
+    catalog: { kept: false as boolean | undefined }, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
@@ -149,6 +149,7 @@ async function pair(t: TestContext, count = 1, options: {
     const cloud = account(local)
     const router = new CloudConversations({
       account: () => cloud, file: join(root, local, "conversations.json"), emit: (event) => events.push(event),
+      keepsNative: () => state.catalog.kept, nativeChangedMs: 0,
       repositoryOf: unexpected, peerFolder: join(root, local), copies: { page: unexpected },
     })
     await router.start()
@@ -230,7 +231,7 @@ async function pair(t: TestContext, count = 1, options: {
       state.quiet = true
       await router.dispose()
       router = await launch(windows)
-      await t.waitFor(() => assert.ok(router.has(row.conversation)))
+      await t.waitFor(() => assert.ok(router.has(state.catalog.kept === undefined ? sibling.conversation : row.conversation)))
     },
     online: async () => {
       owner = await serve()
@@ -611,6 +612,35 @@ test("partial device authority preserves dormant pages and restores Fin access o
   assert.ok((await d.bridge.liveSnapshot(child.conversation))?.base)
   assert.equal(d.calls.length, 3)
 })
+
+for (const outcome of ["remote", "local", "withdrawn", "replaced", "revoked"] as const)
+  test(`cold Fin routes stay dormant while the catalog is undecided, then resolve as ${outcome}`, async t => {
+    const d = await pair(t, 1, { native: true })
+    await d.filled()
+    const id = d.row.conversation
+    const child = d.agents[0]!.child
+    d.state.catalog.kept = undefined
+    await d.offline()
+    assert.equal(d.router.has(id), false)
+    assert.equal(d.router.has(child.conversation), false)
+    assert.equal(d.saved().length, 3)
+    if (outcome === "withdrawn") d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+    if (outcome === "replaced") d.change({ type: "sessions-listed", sessions: [{ ...d.row, generation: 2 }] })
+    if (outcome === "revoked") d.router.revoked(d.mac)
+    if (outcome === "withdrawn" || outcome === "replaced" || outcome === "revoked")
+      assert.ok(!d.saved().some(body => body.includes(child.conversation)))
+    d.state.catalog.kept = outcome === "local"
+    d.router.nativeChanged()
+    if (outcome === "remote") {
+      await t.waitFor(() => assert.ok(d.router.has(id)))
+      assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+      assert.ok((await d.bridge.liveSnapshot(child.conversation))?.base)
+    } else {
+      await t.waitFor(() => assert.ok(!d.saved().some(body => body.includes(child.conversation) || body.includes(id))))
+      assert.equal(d.router.has(child.conversation), false)
+    }
+    assert.equal(d.calls.length, 3)
+  })
 
 test("a full answer behind a reported gap cannot remove a copy or resume reading", async t => {
   const d = await pair(t)
