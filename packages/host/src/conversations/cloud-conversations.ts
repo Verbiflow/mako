@@ -1161,7 +1161,8 @@ export class CloudConversations {
       where: entry.summary?.elsewhere ?? "Its computer",
       capture: async () => {
         const copy = await this.#copyCapture(entry)
-        if (!copy && entry.finOf) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
+        if (!copy && (entry.finOf || this.#reading?.current(entry.conversationId)))
+          throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
         return copy
       },
       ...session && waitMessage && editWaiting && unwaitMessage && {

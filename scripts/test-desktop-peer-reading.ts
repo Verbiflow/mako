@@ -24,7 +24,7 @@ import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-acc
 
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
-async function pair(t: TestContext, count = 1) {
+async function pair(t: TestContext, count = 1, mixed = false) {
   const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
   const mac = randomUUID()
   const windows = randomUUID()
@@ -41,10 +41,10 @@ async function pair(t: TestContext, count = 1) {
     thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), harness: "codex", state: "idle",
     createdAt: at, activityAt: at, listedAt: at, generation: 1, runsOn: { kind: "device", deviceId: mac }, fins: listedFins(agents),
   }
-  const sibling = { ...row, session: randomUUID(), conversation: randomUUID(), fins: undefined, order: 0 }
+  const sibling: ListedSession = { ...row, session: randomUUID(), conversation: randomUUID(), fins: undefined, order: 0 }
   const state = {
     seq: 1, rows: [row, sibling], quiet: false, enrolled: true, allowed: true, text: "first",
-    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: false,
+    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed,
   }
   const calls: string[] = []
   const ids: string[] = []
@@ -175,6 +175,12 @@ test("free desktop opens unread parent, second Session and overflow Fin offline 
   for (const id of [d.row.conversation, d.sibling.conversation, end.conversation]) {
     const snapshot = await d.bridge.liveSnapshot(id)
     assert.ok(snapshot?.copy)
+    if (id === end.conversation) assert.deepEqual(snapshot.parent, { thread: d.row.thread, session: d.row.session })
+    if (id === d.sibling.conversation) assert.equal(snapshot.order, 0)
+    if (id === d.row.conversation) {
+      assert.deepEqual(snapshot.fins, d.row.fins)
+      assert.equal(snapshot.children?.total, 100)
+    }
     assert.equal(snapshot.base?.entries[0]?.id, "answer")
     assert.ok(JSON.stringify(snapshot.base?.entries).includes("first" + id))
   }
@@ -343,4 +349,34 @@ test("a shared foreground reply cannot restore a withdrawn and reinstated route"
   assert.ok((await pending).every(result => result.status === "rejected"))
   await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("reinstated"))))
   assert.ok(d.saved().every(body => !body.includes("withdrawn")))
+})
+
+test("a mixed owner with no paged answer never produces an empty complete offline conversation", async t => {
+  const d = await pair(t, 2, true)
+  await t.waitFor(() => assert.equal(d.calls.length, 2))
+  await d.offline()
+  assert.deepEqual(d.saved(), [])
+  await assert.rejects(d.bridge.liveRead(d.row.conversation, { kind: "snapshot" }), /no copy/)
+  await assert.rejects(d.bridge.remoteFin(d.row.conversation, d.agents[0]!.child.thread), /is off/)
+  assert.deepEqual(d.calls, ["mako:live-read", "mako:live-read"])
+})
+
+test("the offline parent updates its compact listing even when the conditional transcript revision matches", async t => {
+  const d = await pair(t, 2)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const snapshot = await d.bridge.liveSnapshot(id)
+  assert.equal(snapshot?.children?.total, 2)
+  assert.ok(snapshot?.history)
+  const { epoch, history, revision } = snapshot
+  const { token } = history
+  const input = { kind: "snapshot" as const, epoch, ifCurrent: { token, revision } }
+  assert.match((await d.bridge.liveRead(id, input)).data, /"unchanged"/)
+  const changed = { ...d.row, fins: d.row.fins!.slice(1), order: 0 }
+  d.change({ type: "sessions-listed", sessions: [changed] })
+  const result = JSON.parse((await d.bridge.liveRead(id, input)).data)
+  assert.deepEqual(result.fins, changed.fins)
+  assert.equal(result.children.total, 1)
+  assert.equal(result.order, 0)
 })

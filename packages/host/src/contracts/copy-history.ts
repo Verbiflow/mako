@@ -96,6 +96,11 @@ export function copySnapshot(conversation: CopyConversation, base: ThreadPage): 
   }
   if (listed?.elsewhere) snapshot.elsewhere = listed.elsewhere
   if (listed?.rail) snapshot.rail = listed.rail
+  if (listed?.order !== undefined) snapshot.order = listed.order
+  if (listed?.accountListed) snapshot.accountListed = true
+  if (listed?.parent) snapshot.parent = listed.parent
+  if (listed?.fins) snapshot.fins = listed.fins
+  if (listed?.children) snapshot.children = listed.children
   if (listed?.threadId) snapshot.threadId = listed.threadId
   if (listed?.sessionId) snapshot.sessionId = listed.sessionId
   if (base.ref.title && !snapshot.session.title) snapshot.session.title = base.ref.title
@@ -106,6 +111,15 @@ export function copySnapshot(conversation: CopyConversation, base: ThreadPage): 
 export interface CopyCapture {
   snapshot: LiveSnapshot
   source: CopySource
+}
+
+// A listing may change the selected Session or the roster without changing a single transcript entry.
+function sameListing(left: LiveSnapshot, right: LiveSnapshot): boolean {
+  return left.threadId === right.threadId && left.sessionId === right.sessionId &&
+    left.parent?.thread === right.parent?.thread && left.parent?.session === right.parent?.session &&
+    left.order === right.order && left.accountListed === right.accountListed &&
+    (left.fins === right.fins || JSON.stringify(left.fins) === JSON.stringify(right.fins)) &&
+    (left.children === right.children || JSON.stringify(left.children) === JSON.stringify(right.children))
 }
 
 interface CopyView {
@@ -160,7 +174,7 @@ export class CopyHistory {
       if (!captured) return this.#records.open(id, null)
       const held = input.ifCurrent && this.#views.get(input.ifCurrent.token)
       if (held?.id === id && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.snapshot.epoch === input.epoch &&
-        captured.snapshot.revision === input.ifCurrent?.revision) {
+        captured.snapshot.revision === input.ifCurrent?.revision && sameListing(held.snapshot, captured.snapshot)) {
         this.#touch(input.ifCurrent!.token, held)
         return this.#records.open(id, { kind: "unchanged", token: input.ifCurrent!.token, revision: captured.snapshot.revision, epoch: captured.snapshot.epoch })
       }
@@ -202,7 +216,7 @@ export class CopyHistory {
   /** A capture held as a view, and its newest page (back to `from`, when a window held that far) as the snapshot answered. */
   #capture(captured: CopyCapture, from?: LiveHistoryCursor): LiveSnapshot {
     const { snapshot, source } = captured
-    const held = [...this.#views].find(([, view]) => view.id === snapshot.session.id && view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision)
+    const held = [...this.#views].find(([, view]) => view.id === snapshot.session.id && view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision && sameListing(view.snapshot, snapshot))
     const token = held?.[0] ?? crypto.randomUUID()
     const view = held?.[1] ?? { id: snapshot.session.id, snapshot, source, used: Date.now() }
     this.#touch(token, view)
