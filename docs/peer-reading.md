@@ -32,7 +32,9 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   alone cannot identify a Session. An older owner without a matching paged view needs the ordinary
   foreground route.
 - `capture(key, conversation)` returns a local `CopyCapture` or a miss. Only the contiguous part
-  already saved is offered. Waiting messages come from the caller each time. Gate every copy call,
+  already saved is offered. While earlier owner entries remain, `copy.partial` stays true even at
+  the oldest local page. Backfill and restart preserve `copy.at`, the time the newest page was saved.
+  Waiting messages come from the caller each time. Gate every copy call,
   including part and detail reads, and release the corresponding `CopyHistory` view when access
   ends. Call `release(key)` when the last window stops reading. An active reader delays ordinary
   expiry. Call `remove(key)` for withdrawal, opt-out or ownership change, including affected children,

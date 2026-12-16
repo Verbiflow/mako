@@ -199,6 +199,8 @@ export class PeerReadingWindow {
       page: async (before, limit) => this.#allowed(job) ? this.#store.page(id, key, head, before ?? head.total, limit) : null,
     }
     const snapshot = copySnapshot(conversation, copyThreadPage(first, `copy:${key.conversation}`))
+    // The scheduler can finish at a budget limit while the owner's cursor still points farther back.
+    if (head.blocks > 0 || head.base > 0) snapshot.copy = { at: head.at, partial: true }
     snapshot.epoch = `peer-${head.stamp}-${head.total}`
     this.#held.add(id)
     return { source, snapshot }

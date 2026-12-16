@@ -302,16 +302,22 @@ test("a restart resumes older pages at the last contiguous boundary with a fresh
   first.update(row)
   await advance()
   await advance(500)
-  assert.equal((await capture(first, row))?.snapshot.base?.total, 160)
+  const saved = await capture(first, row)
+  assert.equal(saved?.snapshot.base?.total, 160)
+  const at = row.activity + 1
+  assert.deepEqual(saved?.snapshot.copy, { at, partial: true })
   first.close()
   const second = start()
   second.update(row)
+  assert.deepEqual((await capture(second, row))?.snapshot.copy, { at, partial: true })
   await advance()
   await advance(500)
   await advance(500)
   assert.deepEqual(calls, [170, 90, 10])
   assert.equal(tokens.size, 2)
-  assert.equal((await capture(second, row))?.snapshot.base?.total, 250)
+  const complete = await capture(second, row)
+  assert.equal(complete?.snapshot.base?.total, 250)
+  assert.deepEqual(complete?.snapshot.copy, { at }, "earlier pages never make the newest page look fresher")
 })
 
 test("a full owner roster schedules over a hundred unopened Fins in bounded turns without individual lookups", async (t) => {
@@ -373,7 +379,9 @@ test("a large page runs against the byte budget and the per-copy ceiling leaves 
   assert.equal(at.length, 1)
   for (let i = 0; i < 35; i++) await advance(650)
   assert.equal(at.length, 21)
-  assert.equal((await capture(cache, row))?.snapshot.base?.total, 20)
+  const capped = await capture(cache, row)
+  assert.equal(capped?.snapshot.base?.total, 20)
+  assert.deepEqual(capped?.snapshot.copy, { at: at[0], partial: true })
   cache.close()
   const store = new PeerReadingStore(path)
   assert.ok(store.head(readingId(row))!.bytes <= 4 * 1024 * 1024)
@@ -682,4 +690,35 @@ test("evicting an idle observation queues one paced check even when the old body
   for (let i = 0; i < 5; i++) await advance(10_000)
   assert.equal(calls, 1)
   assert.deepEqual(changes, [1, 0])
+})
+
+test("the page cap stops work, while remaining owner coordinates distinguish a saved suffix from a full copy", async (t) => {
+  const row = { ...listed(), online: false }
+  const path = folder(t)
+  const id = readingId(row)
+  const at = Date.now() - 1000
+  const owner = new LiveHistoryReader()
+  // Exactly one saved entry remains before 64 full pages of live blocks.
+  const source = snapshot(row, 64 * 80)
+  source.base = { ref: { harness: row.harness, path: "base", nativeId: "base" }, entries: [
+    { type: "user", text: "First message" },
+  ], start: 0, total: 1, hasEarlier: false }
+  const store = new PeerReadingStore(path)
+  const read = (input: Parameters<typeof owner.read>[1]) => owner.read(row.conversation, input, async () => source)
+  let page = await peerPage(row, undefined, read)
+  let stamp: string | undefined
+  for (let i = 0; i < 64; i++) {
+    assert.ok(page?.next)
+    const saved = store.save(id, row, page, at + i, stamp)
+    assert.ok(saved)
+    stamp = saved.stamp
+    if (saved.next) page = await peerPage(row, saved.next, read)
+  }
+  const head = store.head(id)!
+  assert.deepEqual([head.complete, head.pages, head.blocks, head.base], [1, 64, 0, 1])
+  store.close()
+  const cache = open(t, path, { authorized: () => true, read: async () => assert.fail("offline") })
+  cache.update(row)
+  const copy = await capture(cache, row)
+  assert.deepEqual(copy?.snapshot.copy, { at, partial: true })
 })
