@@ -1,6 +1,6 @@
 import type { ThreadPage } from "@mako/sessions"
 import type { CopyPage } from "@mako/sessions/copy-reader"
-import type { WaitingMessage } from "@mako/protocol/waiting"
+import { WAITING_TEXT_CHARS, type WaitingMessage } from "@mako/protocol/waiting"
 import { HostCallInputs } from "./host-call-inputs.js"
 import { HistoryRecords, HistoryVersions, historyCapture, historyPage, historyRange, isPartial } from "./history-pages.js"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "./live-conversations.js"
@@ -70,25 +70,27 @@ export function copyThreadPage(page: CopyPage, path: string): ThreadPage {
 }
 
 /** The conversation as its copy has it: its history, and nothing at work, since nothing runs while its device is off. */
-export function copySnapshot(conversation: CopyConversation, base: ThreadPage): LiveSnapshot {
-  const at = Date.parse(base.ref.updatedAt ?? "") || Date.now()
+export function copySnapshot(conversation: CopyConversation, base: ThreadPage | null): LiveSnapshot {
   const { listed } = conversation
+  // Without history the listing still has a timestamp and an editable queue. A later page must replace this view.
+  const at = base ? Date.parse(base.ref.updatedAt ?? "") || Date.now() : listed?.movedAt ?? conversation.createdAt
   const snapshot: LiveSnapshot = {
     session: {
-      ...(listed?.session ?? { harness: conversation.harness, cwd: base.ref.cwd ?? "", modes: [], currentMode: null, configOptions: [] }),
+      ...(listed?.session ?? { harness: conversation.harness, cwd: base?.ref.cwd ?? "", modes: [], currentMode: null, configOptions: [] }),
       id: conversation.conversationId,
       status: "ready",
       connection: "hibernated",
     },
     revision: at + conversation.waitingChanges,
-    epoch: `copy-${at}`,
+    epoch: base ? `copy-${at}` : `waiting-${listed?.sessionId ?? conversation.conversationId}`,
     createdAt: listed?.createdAt ?? conversation.createdAt,
     copy: { at },
     base,
     blocks: [],
     permissions: [],
     // What waits in the account for its device, as messages queued for it.
-    requests: conversation.waiting.map((message): LiveRequest => {
+    requests: conversation.waiting.filter(message => message.conversation === conversation.conversationId &&
+      (!listed?.sessionId || message.session === listed.sessionId)).map((message): LiveRequest => {
       const request: LiveRequest = { id: message.id, text: message.text, attachments: [], status: "queued" }
       if (message.displayText) request.displayText = message.displayText
       return request
@@ -103,7 +105,7 @@ export function copySnapshot(conversation: CopyConversation, base: ThreadPage): 
   if (listed?.children) snapshot.children = listed.children
   if (listed?.threadId) snapshot.threadId = listed.threadId
   if (listed?.sessionId) snapshot.sessionId = listed.sessionId
-  if (base.ref.title && !snapshot.session.title) snapshot.session.title = base.ref.title
+  if (base?.ref.title && !snapshot.session.title) snapshot.session.title = base.ref.title
   return snapshot
 }
 
@@ -248,9 +250,12 @@ export class CopyHistory {
    */
   async #wait(channel: string, args: readonly unknown[], call: CopyCall): Promise<LiveRequest | LiveSnapshot> {
     const { waiting, where } = call
-    if (!waiting) throw new Error(copyRefusals.changes(where))
+    if (!waiting || args[0] !== call.conversationId) throw new Error(copyRefusals.changes(where))
     if (channel === "mako:live-prompt") {
-      const [, requestId, text, attachments] = this.#inputs.of("mako:live-prompt").parse(args)
+      const [, requestId, text, attachments, , origin, carried] = this.#inputs.of("mako:live-prompt").parse(args)
+      // A service continuation or a carried request would become a new, ordinary turn if it waited as plain text.
+      if (origin || carried) throw new Error(copyRefusals.changes(where))
+      if (text.length > WAITING_TEXT_CHARS) throw new Error(`Shorten this message to ${WAITING_TEXT_CHARS} characters to queue it.`)
       if (attachments?.length) throw new Error(copyRefusals.files(where))
       await waiting.wait(requestId, text)
       call.retold()

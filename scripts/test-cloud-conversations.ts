@@ -36,6 +36,7 @@ import { stageBytes } from "@mako/host/workspaces/staging"
 import { localStageRead, openStaged } from "@mako/host/base/staged-attachments"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
 import { bindAttachments } from "@mako/host/conversations/prompt-chips"
+import { CopyHistory, copySnapshot } from "@mako/host/contracts/copy-history"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { CLOUD_REPEAT_MS, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
@@ -2846,6 +2847,55 @@ for (const loss of ["drop", "remove", "change", "unlist", "dispose"] as const)
       assert.equal((await peer.read())?.epoch, "owner", "the next account inherits no offline state")
     }
   })
+
+test("a listed Session without history shows only its own waiting messages and preserves edits", async () => {
+  const { first, second } = await peerRoutes("lan")
+  const conversation = first.conversation
+  const message = { conversation, session: first.session, text: "Review", id: randomUUID(), from: randomUUID(), at: new Date().toISOString() }
+  const listed = listedSummary(first, "Studio", undefined)
+  const messages = [message, { ...message, session: second.session }, { ...message, conversation: second.conversation }]
+  let changes = 0
+  const snapshot = () => copySnapshot({ conversationId: conversation, listed, harness: first.harness, createdAt: listed.createdAt, waiting: messages, waitingChanges: changes }, null)
+  const history = new CopyHistory()
+  const call = {
+    conversationId: conversation, where: "Studio",
+    capture: async () => ({ snapshot: snapshot(), source: { page: async () => null } }),
+    waiting: {
+      wait: async () => assert.fail("no write to a different conversation"),
+      edit: async (id: string, expected: string, text: string) => {
+        assert.equal(id, message.id)
+        assert.equal(expected, message.text)
+        message.text = text
+      },
+      remove: async (id: string) => { assert.equal(id, message.id); messages.shift() },
+    },
+    retold: () => { changes++ },
+  }
+  const opened = snapshot()
+  assert.equal(opened.base, null)
+  assert.deepEqual(opened.requests.map(each => each.id), [message.id])
+  await assert.rejects(history.call("mako:live-prompt", [second.conversation, randomUUID(), "Review", []], call), /is off/)
+  await assert.rejects(history.call("mako:live-prompt", [conversation, randomUUID(), "x".repeat(100_001), []], call), /Shorten/)
+  const edit = (change: { kind: "remove" } | { kind: "edit"; text: string }) =>
+    history.call("mako:live-edit-queued", [conversation, { requestId: message.id, expectedText: message.text, change }], call)
+  const changed = await edit({ kind: "edit", text: "Review again" })
+  assert.ok("requests" in changed && changed.requests[0]?.text === "Review again" && changed.revision > opened.revision)
+  const removed = await edit({ kind: "remove" })
+  assert.ok("requests" in removed && !removed.requests.length)
+})
+
+test("an offline copy only accepts a new message for its own conversation and Session", async () => {
+  const peer = await peerRoutes("lan")
+  const calls: string[] = []
+  peer.account.waitMessage = async (_session, id) => { calls.push(id); return [] }
+  peer.account.unwaitMessage = peer.account.editWaiting = async () => []
+  const id = peer.first.conversation
+  for (const extra of [[{ actor: { kind: "service", name: "turn-wait" } }], [undefined, { hold: "stop" }], [undefined, { displayText: "Other" }]]) {
+    await assert.rejects(peer.router.route("mako:live-prompt", [id, randomUUID(), "Review", [], undefined, ...extra]), /is off/)
+  }
+  assert.deepEqual(calls, [])
+  assert.deepEqual(peer.gatewayCalls, ["host.live-prompt"])
+})
 
 test("a peer route cannot duplicate a queued prompt or redirect a send whose outcome is unknown", async () => {
   for (const unknown of [false, true]) {
