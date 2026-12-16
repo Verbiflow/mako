@@ -87,7 +87,13 @@ publication before returning the Session identity. A device removed from the acc
 its copies, and changing compute entitlement leaves device access alone.
 
 An offline copy keeps the parent, Session order and current compact Fin listing so Overview
-can show it without a project checkout. Only the live owner can supply actions. Without a
+can show it without a project checkout. When the account lists 100 Fins, a complete parent
+page can also prove additional members up to the native roster limit. The desktop keeps only
+their masked names and basic standing beside their routes. It checks the original compact
+membership, listing time, exact owner, grant and seven-day route lifetime before adding them
+to the local Overview. A lookup of one Fin cannot extend this proof. If an older owner omits
+a name or standing, the verified member still counts but gets no invented row. Without a full
+proof the compact listing stands alone. Only the live owner can supply actions. Without a
 readable page, a listed Session can still show its account queue. A Fin known only from the
 parent can keep a draft. Both have a null history base until the owner supplies a page.
 Neither waiting messages nor a missing history page can authorize a new route.

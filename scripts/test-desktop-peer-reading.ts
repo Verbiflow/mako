@@ -29,6 +29,8 @@ import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
 import { acpStore } from "../src/state/acp-state"
+import { overviewChildren } from "../src/state/apex-overview"
+import { apexViewStore, openFinInApex } from "../src/state/apex-fins"
 import { apexOnScreen, overviewSource } from "../src/state/agents-offered"
 import { applyLiveSnapshot, listLive, unlistLive } from "../src/state/live-recovery"
 
@@ -275,24 +277,39 @@ test("free desktop opens unread parent, second Session and overflow Fin offline 
   const id = d.row.conversation
   const thread = d.row.thread
   const source = () => overviewSource(acpStore.get(), thread, id)
-  listLive([d.row, d.sibling].map(row => listedSummary(row, "Studio", row.listedAt)))
-  t.after(() => unlistLive([id, d.sibling.conversation]))
+  listLive(d.router.summaries())
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+    apexViewStore.set({ open: null })
+    unlistLive([id, d.sibling.conversation, end.conversation])
+  })
   assert.equal(apexOnScreen(acpStore.get(), id), thread)
-  assert.deepEqual(source(), { remote: true, rows: 100, action: undefined, capped: true })
-  const opened = await d.bridge.remoteFin(d.row.conversation, end.thread)
-  assert.equal(opened?.sessionId, end.session)
+  assert.deepEqual(source(), { remote: true, rows: 132, action: undefined, capped: false })
+  const offered = overviewChildren(acpStore.get(), thread)
+  const last = offered.at(-1)!
+  assert.equal(last.child?.name, "Reader 131")
+  assert.equal(last.child?.conversation, undefined)
+  assert.ok(!last.stoppable)
+  openFinInApex(thread, "Parent", last)
+  await t.waitFor(() => assert.ok(acpStore.get().conversations[end.conversation]?.copy))
+  assert.equal(acpStore.get().activeKey, end.conversation)
+  assert.equal(acpStore.get().conversations[end.conversation]?.sessionId, end.session)
+  apexViewStore.set({ open: null })
   for (const id of [d.row.conversation, d.sibling.conversation, end.conversation]) {
     const snapshot = await d.bridge.liveSnapshot(id)
     assert.ok(snapshot?.copy)
     if (id === end.conversation) assert.deepEqual(snapshot.parent, { thread: d.row.thread, session: d.row.session })
     if (id === d.sibling.conversation) assert.equal(snapshot.order, 0)
     if (id === d.row.conversation) {
-      assert.deepEqual(snapshot.fins, d.row.fins)
-      assert.equal(snapshot.children?.total, 100)
+      assert.deepEqual(snapshot.fins?.slice(0, 100), d.row.fins)
+      assert.equal(snapshot.children?.total, 132)
       assert.equal(snapshot.session.cwd, "")
       applyLiveSnapshot(snapshot, undefined, undefined, true)
       assert.equal(apexOnScreen(acpStore.get(), id), thread)
-      assert.deepEqual(source(), { remote: true, rows: 100, action: undefined, capped: true })
+      assert.deepEqual(source(), { remote: true, rows: 132, action: undefined, capped: false })
     }
     assert.equal(snapshot.base?.entries[0]?.id, "answer")
     assert.ok(JSON.stringify(snapshot.base?.entries).includes("first" + id))

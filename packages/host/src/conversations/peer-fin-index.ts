@@ -1,7 +1,10 @@
 import { z } from "zod"
-import { LISTED_FINS, type ListedSession } from "@mako/protocol/thread-listing"
+import { LISTED_FINS, ListedFinSchema, type ListedSession } from "@mako/protocol/thread-listing"
 import { CHILDREN_BINDING, NATIVE_AGENT_LIMIT } from "../contracts/native-agents.js"
-import { busyFin, type FinLocationSchema } from "./fin-location.js"
+import { finsAsChildren, rollup } from "../contracts/children.js"
+import { compactRoster, OverflowProof } from "./peer-fin-overview.js"
+import type { PeerLocation } from "./peer-reading-page.js"
+import { busyFin } from "./fin-location.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 
 const MAX_ROUTES = 2048
@@ -11,12 +14,12 @@ const owner = identity.extend({
   account: id, device: id, generation: z.int().nonnegative(), harness: id, nativeId: id.optional(),
 })
 export type ReadingKey = z.infer<typeof owner> & { parent?: z.infer<typeof identity> }
-type Location = z.infer<typeof FinLocationSchema>
 const saved = owner.extend({
   parent: identity, parentHarness: id, parentNativeId: id.optional(), seen: z.number(), started: z.int().nonnegative(), activity: z.int().nonnegative().optional(),
   // The account's first hundred cannot confirm another child's continued membership after a change.
   rosterBusy: z.boolean().optional(),
   overflowAt: z.string().max(64).optional(),
+  proof: OverflowProof.optional(),
 })
 type Route = z.infer<typeof saved>
 export const SavedFinRoutes = z.lazy(() => z.object({ version: z.literal(1), routes: z.array(saved).max(MAX_ROUTES) }))
@@ -47,7 +50,7 @@ function permits(route: Route, account: string, row: ListedSession): boolean {
       route.seen < Date.now() - SYNC_WINDOW_MS || route.seen > Date.now()) return false
   const fin = row.fins?.find((item) => item.thread === route.thread)
   return fin ? fin.harness === route.harness && fin.state.kind !== "queued" && Date.parse(fin.startedAt) === route.started
-    : row.fins?.length === LISTED_FINS && row.listedAt === route.overflowAt
+    : row.fins?.length === LISTED_FINS && row.listedAt === route.overflowAt && (!route.proof || route.proof.compact === compactRoster(row))
 }
 
 /** Only IDs from an authenticated owner belong here. A restored record is inert until reconciled with the account. */
@@ -78,6 +81,32 @@ export class PeerFinIndex {
     return route
   }
 
+  /** Missing names or standing on older builds leave a count, never a made-up row. */
+  overview(account: string, row: ListedSession, allowed: (key: ReadingKey) => boolean) {
+    if (row.fins?.length !== LISTED_FINS) return
+    const fins = [...row.fins]
+    let until = Infinity
+    let total = 0
+    let known = LISTED_FINS
+    for (const route of this.#routes.values()) {
+      if (!route.proof || route.parent.conversation !== row.conversation) continue
+      if (!permits(route, account, row) || !allowed(route) || (total && total !== route.proof.total)) return
+      total = route.proof.total
+      known++
+      until = Math.min(until, route.seen + SYNC_WINDOW_MS + 1)
+      const display = route.proof.display
+      if (!display) continue
+      const { state } = display
+      const fin = ListedFinSchema.safeParse({
+        name: display.name, harness: route.harness, thread: route.thread, startedAt: new Date(route.started).toISOString(),
+        state: state.kind === "blocked" ? { ...state, question: state.on === "approval" ? "Waiting for approval" : "Waiting for an answer" } : state,
+      }).data
+      if (fin) fins.push(fin)
+    }
+    if (total !== known) return
+    return { until, fins, children: { ...rollup(finsAsChildren(fins)), total } }
+  }
+
   forget(parent: string, thread: string): void {
     const route = this.#routes.get(thread)
     if (!route || route.parent.conversation !== parent) return
@@ -88,7 +117,7 @@ export class PeerFinIndex {
   }
 
   /** A complete owner roster replaces the previous one. An explicit lookup replaces just its own child. */
-  record(account: string, row: ListedSession, locations: readonly Location[], online: boolean, single?: string): void {
+  record(account: string, row: ListedSession, locations: readonly PeerLocation[], online: boolean, single?: string): void {
     const scope = readingOwner(account, row)
     if (!scope || locations.length > NATIVE_AGENT_LIMIT) return
     const next = new Map<string, Route>()
@@ -117,6 +146,14 @@ export class PeerFinIndex {
       }).data
       if (route && permits(route, account, row)) next.set(route.thread, route)
     }
+    if (!single && row.fins?.length === LISTED_FINS && next.size > LISTED_FINS &&
+        next.size === locations.length && row.fins.every(fin => next.has(fin.thread))) {
+      const compact = compactRoster(row)
+      for (const { agent, display } of locations) {
+        const route = next.get(agent.child!.thread)!
+        if (route.overflowAt) route.proof = { compact, total: next.size, display }
+      }
+    }
     if (single) {
       if (!next.has(single)) this.forget(row.conversation, single)
     } else {
@@ -128,11 +165,17 @@ export class PeerFinIndex {
       if (previous && !sameReading(previous, route)) this.forget(previous.parent.conversation, previous.thread)
       else if (previous) {
         route.activity = Math.max(previous.activity ?? previous.started, route.activity ?? route.started)
-        if (previous.overflowAt === route.overflowAt && previous.started === route.started && previous.activity === route.activity &&
+        const unchanged = previous.overflowAt === route.overflowAt && previous.started === route.started
+        if (single && unchanged && previous.proof && permits(previous, account, row)) {
+          route.proof = previous.proof
+          route.seen = previous.seen
+        }
+        if (unchanged && previous.activity === route.activity &&
             previous.rosterBusy === route.rosterBusy) {
           // Renew the evidence sparingly, without renewing its work time or scheduling another read.
-          if (seen - previous.seen >= 60_000) {
-            previous.seen = seen
+          if (route.seen - previous.seen >= 60_000 || JSON.stringify(previous.proof) !== JSON.stringify(route.proof)) {
+            previous.proof = route.proof
+            previous.seen = route.seen
             this.#changed()
           }
           this.#publish(previous, row, online)

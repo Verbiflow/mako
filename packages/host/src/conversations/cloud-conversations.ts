@@ -14,7 +14,7 @@ import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
-import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
+import { LISTED_FINS, type ArchivedThread, type ListedSession } from "@mako/protocol/thread-listing"
 import { attentionFact } from "@mako/protocol/attention"
 import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt, listedSummary, listedApexOf } from "../contracts/listed-conversations.js"
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
@@ -540,6 +540,7 @@ export class CloudConversations {
   readonly #capturing = new Map<string, Promise<void>>()
   readonly #reading?: DesktopPeerReading
   readonly #finIndex: PeerFinIndex
+  readonly #expanded = new Map<string, { until: number; timer: NodeJS.Timeout }>()
   readonly #rosters = new WeakMap<Entry, RosterStamp & { generation: number }>()
   readonly #opening = new WeakMap<Entry, Map<string, symbol>>()
   readonly #listedConversations = new Set<string>()
@@ -645,7 +646,40 @@ export class CloudConversations {
 
   /** The remembered conversations, as the host's own live conversations are listed at boot. */
   summaries(): LiveSummary[] {
-    return [...this.#entries.values()].flatMap((entry) => (entry.summary ? [entry.summary] : []))
+    return [...this.#entries.values()].flatMap((entry) => (entry.summary ? [this.#overview(entry.summary)] : []))
+  }
+
+  /** Only the local, quiet desktop view can exceed the compact account limit. */
+  #overview(summary: LiveSummary): LiveSummary {
+    const id = summary.session.id
+    const row = summary.quietSince && summary.fins?.length === LISTED_FINS && this.#finParent(id)
+    const reading = this.#reading
+    const extra = row && reading && this.#accountId && this.#finIndex.overview(this.#accountId, row, key => reading.authorized(key))
+    const held = this.#expanded.get(id)
+    if (held && (!extra || held.until !== extra.until)) {
+      clearTimeout(held.timer)
+      this.#expanded.delete(id)
+    }
+    if (!extra) return summary
+    const { fins, children, until } = extra
+    if (!this.#expanded.has(id)) {
+      const timer = setTimeout(() => this.#refreshOverviews(), until - Date.now()).unref()
+      this.#expanded.set(id, { timer, until })
+    }
+    return { ...summary, fins, children }
+  }
+
+  #refreshOverviews(listed: LiveSummary[] = []): void {
+    const ids = new Set(listed.map(summary => summary.session.id))
+    for (const id of [...this.#expanded.keys()]) {
+      if (ids.has(id)) continue
+      const summary = this.#entries.get(id)?.summary
+      if (!summary) {
+        clearTimeout(this.#expanded.get(id)?.timer)
+        this.#expanded.delete(id)
+      } else if (this.#overview(summary) === summary) listed.push(summary)
+    }
+    if (listed.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: listed }))
   }
 
   /** A call this router answers: a cloud start, or a call naming one of its conversations. */
@@ -1060,6 +1094,7 @@ export class CloudConversations {
       this.#reading?.revoke(runtime.slice(2))
       peer.off?.readers.clear()
       if (this.#list.known) this.#reconcileFins()
+      this.#refreshOverviews()
     } else if (direct) this.#reading?.reconnect(runtime.slice(2))
     peer.path++
     peer.off?.checking?.abort()
@@ -1257,7 +1292,7 @@ export class CloudConversations {
       conversationId: entry.conversationId, harness: entry.harness, createdAt: entry.createdAt,
       waiting: session ? (reply?.revision === revision ? reply.messages : this.#list.waiting(session)) : [],
       waitingChanges: revision,
-      ...entry.summary && { listed: entry.summary },
+      ...entry.summary && { listed: this.#overview(entry.summary) },
     }
     const row = this.#reading?.current(entry.conversationId)
     if (row) {
@@ -1300,7 +1335,7 @@ export class CloudConversations {
   #retold(entry: Entry): void {
     const session = entry.summary?.sessionId
     if (session) this.#waitingChanges.set(session, (this.#waitingChanges.get(session) ?? 0) + 1)
-    if (entry.summary) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [entry.summary] }))
+    if (entry.summary) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [this.#overview(entry.summary)] }))
   }
 
   /** A fresh listing also restores claims removed from the account before this host stopped. */
@@ -1631,6 +1666,8 @@ export class CloudConversations {
    */
   dispose(): Promise<void> {
     this.#closed = true
+    for (const { timer } of this.#expanded.values()) clearTimeout(timer)
+    this.#expanded.clear()
     this.#reading?.close()
     this.#ownerCheck.close()
     this.#options.account()?.checkAccountWaiting?.()
@@ -2843,6 +2880,7 @@ export class CloudConversations {
         if (this.#reading) this.#repairThrough = Math.max(this.#repairThrough, heard.gap.seq)
         this.#completeListing = false
         this.#reading?.gap()
+        this.#refreshOverviews()
         this.#ownerCheck.away("gap")
         return void this.#readList()
       }
@@ -2925,6 +2963,7 @@ export class CloudConversations {
           // A stale full snapshot cannot account for missing per-key events. Keep the affected
           // views paused until a later link supplies the missing range.
           if (listings.seq < this.#repairThrough) return
+          const repaired = this.#repairThrough > 0
           this.#repairThrough = 0
           this.#device = deviceId
           this.#reading?.account(accountId, deviceId)
@@ -2951,7 +2990,13 @@ export class CloudConversations {
           }
           this.#takeWaiting()
           this.#ownerCheck.read(generation, this.#heldQuiet())
-          if (devices && devices.current === deviceId) this.#reading?.reconnect()
+          if (devices && devices.current === deviceId) {
+            this.#reading?.reconnect()
+            if (repaired) {
+              const restored = this.summaries().filter(summary => this.#expanded.has(summary.session.id))
+              if (restored.length) this.#refreshOverviews(restored)
+            }
+          }
           // No changed row to prompt an open window. Ask once per unreachable owner, never per listing.
           for (const [runtime, peer] of this.#peers) {
             if (peer.off && !peer.direct && !this.#list.quietSince(runtime.slice("d-".length))) void this.#checkOwner(runtime, peer)
@@ -3148,7 +3193,7 @@ export class CloudConversations {
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))
     const gone = unlisted.filter((id) => !relisted.has(id))
-    if (listed.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: listed }))
+    this.#refreshOverviews(listed.map(summary => this.#overview(summary)))
     if (gone.length) this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids: gone }))
     if (listed.length || gone.length) hostLog("cloud-conversations", "the account's list changed what's listed here", { listed: listed.length, unlisted: gone.length, moved: unlisted.length - gone.length })
   }

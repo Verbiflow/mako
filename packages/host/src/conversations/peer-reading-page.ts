@@ -6,6 +6,7 @@ import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
 import { type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
+import { finDisplay } from "./peer-fin-overview.js"
 import { type FinLocationSchema, LegacyFinPage } from "./fin-location.js"
 
 /** The authorized owner, including the placement generation that proved a local Fin belongs to this parent. */
@@ -33,7 +34,7 @@ export interface PeerReadingRow extends PeerReadingKey {
   live?: { epoch: string; revision: number }
 }
 
-export type PeerLocation = z.infer<typeof FinLocationSchema>
+export type PeerLocation = z.infer<typeof FinLocationSchema> & { display?: ReturnType<typeof finDisplay> }
 
 const Index = z.int().nonnegative()
 const Page = z.lazy(() => z.object({
@@ -57,14 +58,15 @@ export type PeerSnapshot = LiveSnapshot | Json | undefined
 // No roster evidence is different from a roster that positively reports no Fins.
 // One ambiguous same-host edge makes the whole reconciliation inconclusive.
 function locations(value: PeerSnapshot, row: PeerReadingRow): PeerLocation[] | undefined {
-  if (!Complete.safeParse(value).success) return
+  const complete = Complete.safeParse(value).data
+  if (!complete) return
   const owner = LegacyFinPage.safeParse(value).data
   if (!owner) return
   const threads = new Set([row.thread])
   const sessions = new Set([row.session])
   const conversations = new Set([row.conversation])
   const result: PeerLocation[] = []
-  for (const agent of owner.nativeAgents.agents) {
+  for (const [index, agent] of owner.nativeAgents.agents.entries()) {
     if (agent.bindingId !== CHILDREN_BINDING) continue
     const child = agent.child
     if (child?.place) continue
@@ -72,7 +74,8 @@ function locations(value: PeerSnapshot, row: PeerReadingRow): PeerLocation[] | u
     threads.add(child.thread)
     sessions.add(child.session)
     conversations.add(child.conversation)
-    result.push({ parent: { thread: row.thread, session: row.session }, agent })
+    const display = finDisplay(complete.nativeAgents.agents[index])
+    result.push({ parent: { thread: row.thread, session: row.session }, agent, ...display && { display } })
   }
   return result
 }

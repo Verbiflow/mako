@@ -118,6 +118,7 @@ export function ApexOverview({
       {source.rows < counts.total || source.capped ? (
         <p className="px-2 pb-1 text-label text-faint">
           {!source.rows ? "Only Fin counts are available." : source.rows < counts.total ? `Details available for ${source.rows} of ${counts.total} Fins.` : `The device lists up to ${source.rows} Fins.`}
+          {source.remote && " Open this Thread on its device to see the full roster."}
         </p>
       ) : null}
       <OverviewQuiet thread={thread} conversation={conversation} name={deliberate?.name ?? apexTitle} />
