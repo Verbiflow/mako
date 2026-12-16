@@ -246,6 +246,12 @@ cases.push(["native instruction slots", async () => {
     const turn = async (text: string, primer: boolean) => { await send(text); expected.push([text, primer]) }
     await open()
     await turn("first", true)
+    await codex.compact(id, randomUUID())
+    await waitFor(() => states.at(-1)?.status === "ready", "the immediate compaction never ended")
+    await turn("immediately after compaction", true)
+    // The fixture records only context entries that changed. A resume proves the rollout actually received them.
+    await codex.close(id)
+    await open("fixture-thread")
     await turn("second", false)
     await codex.compact(id, randomUUID())
     await waitFor(() => states.at(-1)?.status === "ready", "the fixture compaction never ended")
@@ -291,6 +297,23 @@ cases.push(["native instruction slots", async () => {
       rmSync(root, { recursive: true, force: true })
     }
   }
+}])
+
+cases.push(["a different binding's instruction slot", async () => {
+  const note = makoNote({
+    cloudMachine: false,
+    launchedWith: () => undefined,
+    controlLine: () => undefined,
+    ownSlot: (conversation, binding) => conversation === "conversation" && binding === "with-slot",
+    projectFiles: async (conversation, binding) => ({ id: "project-files", text: `${conversation}/${binding}` }),
+    notices: () => [],
+  })
+  const withSlot = await note("with-slot", "conversation", { role: "thread" })
+  assert.equal(withSlot.standing.routes, undefined, "the new binding already has the primer in its system prompt")
+  assert.equal(withSlot.standing["project-files"], undefined)
+  const fallback = await note("without-slot", "conversation", { role: "thread" })
+  assert.ok(fallback.standing.routes)
+  assert.equal(fallback.standing["project-files"], "conversation/without-slot", "trust follows the binding that opened the folder")
 }])
 
 cases.push(["another binding", async () => {

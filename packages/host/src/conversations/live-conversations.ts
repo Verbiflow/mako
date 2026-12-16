@@ -1,3 +1,6 @@
+import { PROMPT_FILE_BYTES, type PromptUpload } from "../contracts/prompt-attachments.js"
+import { bindAttachments } from "./prompt-chips.js"
+import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
@@ -6,9 +9,9 @@ import { z } from "zod"
 import type { FolderRecovery, PromptVersions, PromptVersionsByRequest } from "../contracts/live-conversations.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import type { UnopenedConversation } from "../contracts/unopened-conversations.js"
-import { existsSync, statSync } from "node:fs"
+import type { FileHandle } from "node:fs/promises"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { LastMovedStamps } from "./last-moved.js"
 import { Admission } from "../base/admission.js"
 import { NativeVerificationPendingError } from "../contracts/native-verification.js"
 import { goesOnWithHistory } from "../contracts/provider-failure.js"
@@ -92,7 +95,7 @@ import { LiveForks } from "./live-forks.js"
 import { LiveGoals, turnReply, type TurnReply } from "./live-goals.js"
 import { LiveSideQuestions } from "./live-side-questions.js"
 import { LiveHibernation } from "./live-hibernation.js"
-import { JournalWriteError, LiveRequestSchema, type ColdJournal } from "./live-journal.js"
+import { JournalWriteError, LiveRequestSchema, promptFile, storedRequest, type ColdJournal } from "./live-journal.js"
 import { JournalReclaims } from "./journal-reclaim.js"
 import { LiveLaunches, nativeStart } from "./live-launches.js"
 import { syncMemory } from "./live-ledger.js"
@@ -195,8 +198,6 @@ export class LiveConversations {
   private readonly stops = new Map<string, { requestId: string; result: Promise<boolean> }>()
   /** The steers whose words `steerByRestart` is sending as a message of their own, under their receipt's ID. */
   private readonly restarting = new Set<string>()
-  /** Each conversation's last write as `lastMoved` read it, at the revision it read it, kept across restarts. */
-  private moved?: LastMovedStamps
   /** By conversation: when the last message that arrived for it is admitted or refused (`admitInOrder`). */
   private readonly arrivals = new Map<string, Promise<void>>()
   private settleTimer?: ReturnType<typeof setTimeout>
@@ -347,7 +348,7 @@ export class LiveConversations {
       snapshot: (id) => this.snapshot(id),
       summaries: () => this.summaries(),
       actor: (explicit) => this.threads.actor(explicit),
-      register: (snapshot, actor) => this.threads.register(snapshot, actor),
+      register: (snapshot, actor, creator, registeredThread) => this.threads.register(snapshot, actor, creator, registeredThread),
       markPurpose: (conversationId, purpose, options) => this.threads.markPurpose(conversationId, purpose, options),
       markTitle: (conversationId, title) => this.threads.markTitle(conversationId, title),
       markParent: (conversationId, parent) => this.threads.markParent(conversationId, parent),
@@ -363,6 +364,7 @@ export class LiveConversations {
       takeUpdates: (resident, updates) => this.events.take(resident, updates),
       driverEvents: (resident, bindingId) => driverEvents(resident, bindingId, observe),
       nativeStart,
+      driverAttachments: attachments => this.assets.forDriver(attachments),
       retainAttachments: (attachments, key) => this.assets.retainPrompt(attachments, key),
       holdAttachments: (key, attachments) => this.assets.hold(key, attachments),
       reconcileQuestions: (resident) => this.questions.reconcile(resident),
@@ -636,6 +638,40 @@ export class LiveConversations {
     return this.records.firstRequest(id)
   }
 
+  /** A recovered claim is evidence of a possible delivery, never permission to start work. */
+  waitingReceipt(message: WaitingMessage, recovering: boolean): "missing" | "recorded" | "conflict" {
+    const { conversation, id, text } = message
+    const actor = this.threads.actor()
+    const read = () => storedRequest(this.dependencies.root, conversation, id)
+    const matches = (request: LiveRequest) => request.id === id && request.text === text && !request.attachments.length &&
+      request.displayText === message.displayText && !request.targetBindingId && request.actor?.kind === "person" &&
+      actor?.kind === "person" && request.actor.principal === actor.principal
+    const saved = read()
+    if (saved) return matches(saved) ? "recorded" : "conflict"
+    const resident = this.records.require(conversation)
+    const before = resident.snapshot
+    if (before.requests.some(request => request.id === id) ||
+        before.control?.transfers.some(transfer => transfer.input.id === id) ||
+        before.control?.actions?.some(action => action.input.id === id)) return "conflict"
+    if (!recovering) return "missing"
+    this.admission.assert()
+    this.moves.assertAdmits(resident)
+    // Use the same non-executable result and recovery controls as an interrupted admission. No dispatch or restart.
+    const request: LiveRequest = {
+      id, text, displayText: message.displayText, attachments: [], actor, createdAt: Date.parse(message.at), status: "uncertain",
+      error: "Delivery was interrupted. Check this conversation before sending another message.",
+    }
+    resident.snapshot = { ...before, requests: [...before.requests, request] }
+    try {
+      this.flush(resident)
+    } catch (error) {
+      resident.snapshot = before
+      throw error
+    }
+    const receipt = read()
+    return receipt && matches(receipt) ? "recorded" : "conflict"
+  }
+
   /** What memory holds of the conversation now; `undefined` for one only on disk, which this never reads in. */
   held(id: string): LiveSnapshot | undefined {
     return this.records.get(id)?.snapshot
@@ -711,7 +747,9 @@ export class LiveConversations {
     if (session.status === "running" || session.status === "starting" || requests.some((request) => request.status === "dispatching") || resident.autoContinue) return true
     // A message waiting to go again goes by itself: work, as a continuation Mako scheduled is. A turn a usage limit cut is
     // the exception: it can wait days, so the Fin reads as its failure says, and holds no place meanwhile.
-    if (requests.some((request) => holdOf(request)?.kind === "retry" && !limitCut(request)) || this.transfers.pending(resident)?.retry) return true
+    // A queued automatic transfer already owns the place its continuation took, even before the provider starts.
+    const transfer = this.transfers.pending(resident)
+    if (transfer?.continues?.auto || transfer?.retry || requests.some((request) => holdOf(request)?.kind === "retry" && !limitCut(request))) return true
     const next = session.status === "failed" ? undefined : nextQueued(resident.snapshot)
     if (!next || next.ownerCheck) return false
     return Boolean(resident.driver || resident.starting || resident.opening || resident.waking || resident.hibernating || resident.transferring)
@@ -915,27 +953,9 @@ export class LiveConversations {
     return question && open.length ? { request: question.id, kind: "question", options: [], questions: open } : this.asks.pending(id)
   }
 
-  /**
-   * When a conversation last moved: the last write to its journal, read from the disk's times without opening it, and
-   * read again only once its revision moved (and for a moment after, `LastMovedStamps`), so a list of hundreds costs a
-   * stat for each that changed. An empty write-ahead log holds no write: a reader makes one as it opens the journal (a
-   * read-only open of a WAL journal creates it, as `journalStamp` says), and stamped by its time, every journal a
-   * starting host read moved then, and Threads quiet for weeks came back into every device's list as worked in that
-   * minute.
-   */
-  lastMoved(id: string, revision: number): number | undefined {
-    this.moved ??= new LastMovedStamps(this.dependencies.root)
-    return this.moved.at(id, revision, () => {
-      const times = [`${id}.sqlite`, `${id}.sqlite-wal`].flatMap((name) => {
-        try {
-          const info = statSync(join(this.dependencies.root, name))
-          return info.size ? [info.mtimeMs] : []
-        } catch {
-          return []
-        }
-      })
-      return times.length ? Math.max(...times) : undefined
-    })
+  /** Only recorded work moves a conversation. A revision can change for a suggestion or a restored roster. */
+  lastMoved(id: string): number | undefined {
+    return this.records.lastMoved(id)
   }
 
   snapshot(id: string): LiveSnapshot | null {
@@ -943,6 +963,18 @@ export class LiveConversations {
     if (!resident) return null
     this.flush(resident)
     return this.stamp(resident.snapshot)
+  }
+
+  /** The sender may preview a file this conversation actually received, never another conversation's assets. */
+  keptPrompt(id: string, real: string) {
+    if (!this.assets.owns(real)) return undefined
+    if (!this.records.session(id)) return false
+    const file = promptFile(this.dependencies.root, id, real, this.records.get(id)?.snapshot)
+    if (!file) return false
+    return async (held: FileHandle) => {
+      const bytes = await this.assets.readRetained(file, PROMPT_FILE_BYTES, held)
+      return Buffer.isBuffer(bytes) ? bytes : undefined
+    }
   }
 
   refreshedSnapshot(id: string): Promise<LiveSnapshot | null> {
@@ -1166,7 +1198,7 @@ export class LiveConversations {
   }
 
   /** Where a start in `cwd` runs (`LiveLaunches.folder`). */
-  startFolder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session">): string {
+  startFolder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session" | "webSource">): string {
     return this.launches.folder(provider, cwd, options)
   }
 
@@ -1209,6 +1241,15 @@ export class LiveConversations {
    */
   holdAttachments(requestId: string, attachments: readonly PromptAttachment[] | undefined): Promise<void> {
     return attachments?.length ? this.assets.hold(requestId, attachments) : Promise.resolve()
+  }
+
+  uploadPrompt(input: PromptUpload) {
+    return this.assets.upload(input)
+  }
+
+  holdEditAttachments(id: string, requestId: string, key: string, files: PromptAttachment[]) {
+    const previous = this.records.require(id).snapshot.requests.find(request => request.id === requestId)
+    return this.assets.hold(key, files, previous?.attachments)
   }
 
   /** Lets go of what `holdAttachments` kept for a message that was admitted or refused. */
@@ -1281,6 +1322,7 @@ export class LiveConversations {
       displayText,
       status: "queued",
       ...marks,
+      nativeDelivery: undefined,
     })
     const inputDigest = promptFingerprint(
       request.text,
@@ -1358,7 +1400,7 @@ export class LiveConversations {
       return accepted
     }
     if (!resident.driver) {
-      this.transfer(id, {
+      const snapshot = this.transfer(id, {
         id: requestId,
         provider: resident.snapshot.session.harness,
         bindingId: targetBindingId,
@@ -1369,7 +1411,9 @@ export class LiveConversations {
         ...marks.grants && { grants: marks.grants },
         ...marks.notification && { notification: marks.notification },
       }, actor, undefined, marks.preserveQuestions)
-      return request
+      const transfer = snapshot.control?.transfers.find(item => item.input.id === requestId)
+      if (!transfer) throw new RuntimeDisconnectedError(true, id)
+      return { ...request, text: transfer.input.text, displayText: transfer.input.displayText, attachments: transfer.input.attachments, inputDigest }
     }
     request.inputDigest = inputDigest
     return this.admit(resident, request)
@@ -1627,7 +1671,9 @@ export class LiveConversations {
 
   /** Record a new request in the journal and start it when the session is free. */
   private admit(resident: Resident, request: LiveRequest): LiveRequest {
-    request.attachments = this.assets.retainPrompt(request.attachments, request.id)
+    const sources = request.attachments
+    request.attachments = this.assets.retainPrompt(sources, request.id)
+    bindAttachments(request, sources)
     const previousSnapshot = resident.snapshot
     const control = request.continues?.auto || request.preserveQuestions ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
     // A fork's first request is the version of the prompt it was made before: kept with its ancestry, and indexed.
@@ -1766,47 +1812,60 @@ export class LiveConversations {
    * version whose conversation isn't loaded still counts.
    */
   promptVersions(id: string): PromptVersionsByRequest {
+    const requests = this.records.get(id)?.snapshot.requests
     const forks = this.records.forks
+    if (!requests?.length || !forks.size) return {}
     const beforeRun = (point: string) => {
       const parsed = BeforeRunSchema.safeParse((() => { try { return JSON.parse(point) } catch { return undefined } })())
       return parsed.success ? parsed.data.requestId : undefined
     }
     // A fork made before this build kept no first request: the one on screen still says its own.
     const firstOf = (conversation: string) => forks.get(conversation)?.firstRequest ?? this.records.get(conversation)?.snapshot.requests[0]?.id
+    // Decode each fork point once for both directions, however many later prompts its Thread holds.
+    const parentOf = new Map<string, { conversation: string; requestId: string }>()
     const childrenOf = new Map<string, string[]>()
+    const edited = new Set<string>()
     for (const [child, fork] of forks) {
       const at = beforeRun(fork.point)
       if (!at) continue
       const key = `${fork.parentId}\0${at}`
-      childrenOf.set(key, [...childrenOf.get(key) ?? [], child])
+      parentOf.set(child, { conversation: fork.parentId, requestId: at })
+      if (fork.parentId === id) edited.add(at)
+      const children = childrenOf.get(key)
+      if (children) children.push(child)
+      else childrenOf.set(key, [child])
     }
+    // Only an edited prompt or this fork's first request can have another version.
+    const first = parentOf.has(id) && firstOf(id)
+    if (first) edited.add(first)
+    if (!edited.size) return {}
     const versionsOf = (conversation: string, requestId: string): PromptVersions | undefined => {
       // Up to where the chain starts: while this is a before-run fork's first request, its parent's prompt came first.
       let root = { conversation, requestId }
       for (let hops = 0; hops < 64; hops++) {
-        const fork = forks.get(root.conversation)
-        const at = fork && beforeRun(fork.point)
-        if (!fork || !at || firstOf(root.conversation) !== root.requestId) break
-        root = { conversation: fork.parentId, requestId: at }
+        const parent = parentOf.get(root.conversation)
+        if (!parent || firstOf(root.conversation) !== root.requestId) break
+        root = parent
       }
       // Down the tree: each version's forks from just before its prompt, each holding the next.
-      const found: string[] = []
+      const found = new Set<string>()
       const walk = (node: { conversation: string; requestId: string }) => {
         for (const child of childrenOf.get(`${node.conversation}\0${node.requestId}`) ?? []) {
-          if (found.includes(child)) continue
-          found.push(child)
+          if (found.has(child)) continue
+          found.add(child)
           const next = firstOf(child)
           if (next) walk({ conversation: child, requestId: next })
         }
       }
       walk(root)
-      if (!found.length) return undefined
-      found.sort((left, right) => (forks.get(left)?.createdAt ?? 0) - (forks.get(right)?.createdAt ?? 0))
-      const conversations = [root.conversation, ...found]
+      if (!found.size) return undefined
+      const edits = [...found].sort((left, right) => (forks.get(left)?.createdAt ?? 0) - (forks.get(right)?.createdAt ?? 0))
+      const conversations = [root.conversation, ...edits]
       return { conversations, at: Math.max(0, conversations.indexOf(conversation)) }
     }
     const answers: PromptVersionsByRequest = {}
-    for (const request of this.records.get(id)?.snapshot.requests ?? []) {
+    for (const request of requests) {
+      if (!edited.has(request.id)) continue
       const versions = versionsOf(id, request.id)
       if (versions) answers[request.id] = versions
     }
@@ -1988,10 +2047,11 @@ export class LiveConversations {
   }
 
   /** The account `id` is pinned to on `harness`, whatever is selected: a move's, on its binding, for a Fin and an Apex alike. */
-  pinnedAccount(id: string, harness: string): string | undefined {
-    const resident = this.records.get(id)
-    const binding = resident && activeBinding(resident)
-    return binding?.provider === harness ? binding.account : undefined
+  pinnedAccount(id: string, harness: string, purpose?: "move"): string | undefined {
+    const pin = this.records.pinnedAccount(id, harness)
+    if (pin === null && purpose === "move")
+      throw new Error("Mako can’t verify this tab’s account. Reconnect the tab and check its account before moving.")
+    return pin ?? undefined
   }
 
   /** The conversation's whole transcript as a file, the bundle a switch hands over (`prepareLiveContext`). */
@@ -2079,6 +2139,7 @@ export class LiveConversations {
           nativeDelivery: undefined,
           nativePrompt: undefined,
         }
+        bindAttachments(next, command.change.attachments)
         break
     }
     const previous = resident.snapshot
@@ -2230,9 +2291,11 @@ export class LiveConversations {
    * is scheduled as a dropped connection's is (`LiveAutoContinue.schedule`),
    * reopening its session, so its footer says Mako is continuing it.
    */
-  continueRestarted(): void {
-    for (const id of this.ordinaryCrashIds()) this.records.load(id)
+  continueRestarted(only?: string): void {
+    if (!only) for (const id of this.ordinaryCrashIds()) this.records.load(id)
     for (const { conversationId, requestId } of this.restarts.left()) {
+      if (only && only !== conversationId) continue
+      if (!only && this.dependencies.agents?.()?.deferRestart?.(conversationId, () => this.continueRestarted(conversationId))) continue
       try {
         const resident = this.records.load(conversationId)
         if (!resident) continue
@@ -2478,18 +2541,21 @@ export class LiveConversations {
    * what was queued, and the stop reads as `steered`, so that message tells the agent what the stopped turn left
    * (`pendingInterruption`). A queued message steered goes as itself, from wherever the steer's receipt had put it.
    */
-  private steerByRestart(id: string, running: string, input: SteerInput): void {
+  private steerByRestart(id: string, running: string, input: SteerInput): SteerInput {
+    let retained = input
     const own = input.kind === "steer-queued" ? input.queuedRequestId : input.id
     if (input.kind === "steer") {
       // Its receipt may already be the steer's, as one unconfirmed in time is: these words are that steer's own.
       this.restarting.add(input.id)
       try {
-        this.submit(id, input.id, input.text, input.attachments, undefined, undefined, input.displayText)
+        const request = this.submit(id, input.id, input.text, input.attachments, undefined, undefined, input.displayText)
+        retained = { ...input, text: request.text, displayText: request.displayText, attachments: request.attachments }
       } finally {
         this.restarting.delete(input.id)
       }
     }
     this.stopFor(id, running, own, "steer")
+    return retained
   }
 
   /**
@@ -2951,9 +3017,6 @@ export class LiveConversations {
     this.wakesStopped = true
     clearTimeout(this.wakeTimer?.timer)
     this.wakeTimer = undefined
-    // The stamps kept since the last write of them go now: lost, the next start reads those journals, which its own jobs
-    // open, as worked in then.
-    this.moved?.save()
     return this.closing.stop()
   }
 

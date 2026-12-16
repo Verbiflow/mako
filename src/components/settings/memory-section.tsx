@@ -1,3 +1,4 @@
+import { usePreferenceScope, type PreferenceScope } from "@/state/preference"
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react"
 import { toast } from "sonner"
 import {
@@ -72,6 +73,7 @@ interface Group {
 const folderName = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder
 
 export function MemorySection() {
+  const scope = usePreferenceScope()
   const editRules = usePrefs((state) => state.agentsEditRules)
   const changed = useApexes((state) => state.rulesAt)
   const finReading = useFinDefaults((state) => state.reading)
@@ -93,7 +95,7 @@ export function MemorySection() {
       live = false
     }
   }, [changed, again])
-  const groups = useMemo(() => (kept ? rememberedGroups(kept, finReading?.policy ?? {}, finReading?.roleRulesAt ?? {}) : []), [kept, finReading])
+  const groups = useMemo(() => (kept ? rememberedGroups(kept, finReading?.policy ?? {}, finReading?.roleRulesAt ?? {}, scope) : []), [kept, finReading, scope])
   const term = query.trim().toLowerCase()
   const shown = term
     ? groups.map((group) => ({ ...group, entries: group.entries.filter((entry) => [entry.title, entry.text, entry.source, entry.quote ?? "", group.label].some((words) => words.toLowerCase().includes(term))) })).filter((group) => group.entries.length)
@@ -129,7 +131,7 @@ export function MemorySection() {
       ) : shown.length === 0 ? (
         <p data-memory-none className="text-label text-faint">Nothing matches “{query.trim()}”.</p>
       ) : (
-        shown.map((group) => <MemoryGroup key={group.key} group={group} />)
+        shown.map((group) => <MemoryGroup key={group.key === "account" ? scope.generation : group.key} group={group} />)
       )}
       <GlobalInstructionsRow />
     </div>
@@ -350,12 +352,12 @@ function notesGroup(notes: KeptNotes): Group {
  * What Settings › Rules & skills lists, by who reads it, most general first: the account's, everywhere on this Mac, each
  * folder, each Apex. "Your rules" is always offered, so there's a first thing to write before anything is kept.
  */
-function rememberedGroups(kept: Remembered, policy: Partial<Record<RoleRules, string>>, roleAt: Partial<Record<RoleRules, number>>): Group[] {
+function rememberedGroups(kept: Remembered, policy: Partial<Record<RoleRules, string>>, roleAt: Partial<Record<RoleRules, number>>, scope: PreferenceScope): Group[] {
   const groups: Group[] = []
   const role = (key: RoleRules, title: string, readers: string): Entry[] => {
     const text = policy[key] ?? ""
     if (!text) return []
-    const save = (next: string) => saveRoleRules(key, next).then(() => true, () => {
+    const save = (next: string) => saveRoleRules(key, next, scope).then(() => true, () => {
       toast.error("Your rules weren't saved", { description: "Mako keeps what was there; try again in a moment." })
       return false
     })

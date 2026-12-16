@@ -1,3 +1,4 @@
+import type { CheckoutUpdate } from "./app-lifecycle.js"
 import type { HostArguments, HostChannel } from "./host-call-inputs.js"
 import { GATEWAY_ALLOWED } from "./gateway-allowed.js"
 import type { NotificationDelivery, NotificationPermission } from "./notifications.js"
@@ -29,6 +30,7 @@ export const CLIENT_CALLS = [
   "mako:appshot-shortcut",
   "mako:appshot-feedback",
   "mako:reconnect-host",
+  "mako:checkout-update",
   "mako:restart-client",
 ] as const satisfies readonly HostChannel[]
 
@@ -92,6 +94,7 @@ export interface ClientCallResults {
   "mako:appshot-shortcut": AppshotShortcutState
   "mako:appshot-feedback": void
   "mako:reconnect-host": void
+  "mako:checkout-update": CheckoutUpdate
   "mako:restart-client": void
 }
 

@@ -74,6 +74,18 @@ threadsStore.set({ ...threadsStore.get(), opening: { kind: "loading", ref: { ...
 assert.match(renderToStaticMarkup(<WorkspaceChoice />), /data-workspace="project-folder"/, "a cd leaves it in the project folder")
 threadsStore.set({ ...threadsStore.get(), opening: null })
 
+// The owner's folder can have the exact same path as a worktree here.
+const { acpStore } = await import("@/state/acp-state")
+const { applyLiveSnapshot, unlistLive } = await import("@/state/live-recovery")
+const { apexSnapshot } = await import("@/dev/mock-apex-thread")
+const snapshot = apexSnapshot()
+const session = { ...snapshot.session, cwd: linked.path }
+applyLiveSnapshot({ ...snapshot, session, elsewhere: "Studio" })
+acpStore.set({ activeKey: session.id })
+assert.equal(renderToStaticMarkup(<WorkspaceChoice />), "", "a remote Thread cannot move a local checkout")
+unlistLive([session.id])
+acpStore.set({ activeKey: null })
+
 applyCheckoutHeads({ [linked.path]: { kind: "detached", commit: "0123456789abcdef0123456789abcdef01234567", linked } })
 applyCheckoutHeads({ [`${linked.path}/web`]: { kind: "detached", commit: "0123456789abcdef0123456789abcdef01234567", linked } })
 assert.equal(worktreeAt(worktreesStore.get().outside, linked.path)?.worktree.branch, undefined, "detached, it has no branch to show")
@@ -102,7 +114,7 @@ const listed = [
 const { groupThreadFolders, threadBelongsToWorkspace, threadFolderKey } = await import("@/lib/thread-folders")
 const { applyThreads } = await import("@/state/threads")
 const grouped = groupThreadFolders({ refs: listed, pinnedThreads: [], pinnedFolders: [], sortBy: "recent" })
-assert.deepEqual(grouped.map((folder) => [folder.key, folder.refs.map((entry) => entry.nativeId)]), [[project, ["c-1", "x-1", "x-2", "u-1", "c-2"]]],
+assert.deepEqual(grouped.map((folder) => [folder.key, folder.rows.map((entry) => entry.nativeId)]), [[project, ["c-1", "x-1", "x-2", "u-1", "c-2"]]],
   "Claude's, Codex's (one whose worktree is gone) and the project's own sessions share one project, before any head is read")
 assert.equal(threadFolderKey({ cwd: `${codexTree.path}/web`, worktrees: [codexTree] }), threadFolderKey({ cwd: `${project}/web` }),
   "a worktree's subfolder files where the project's same subfolder does")

@@ -4,21 +4,27 @@ import { createHash } from "node:crypto"
 import { zstdCompressSync } from "node:zlib"
 import { test } from "node:test"
 import type { ListedFin, ListedSession } from "@mako/protocol/thread-listing"
+import { answerVariables, setVariablesWriter } from "../src/state/project-variables"
+import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
-import { foldThreads, openingSession, subtitle } from "../src/web-client/threads"
+import { foldThreads, openingSession, projectOf, sessionTarget, subtitle } from "../src/web-client/threads"
 import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
 import { typedRepository } from "../src/web-client/account"
-import { Gateway, GatewayError } from "../src/web-client/gateway"
+import { applyPreferenceWrites, PreferenceWritesSchema, type PreferencesAnswer } from "@mako/protocol/preferences"
+import { WebPreferences, webPreference, webPreferencesStore } from "../src/web-client/account-preferences"
+import { WebClient } from "../src/web-client/client"
+import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../src/web-client/gateway"
 import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
-import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, startable } from "../src/web-client/places"
+import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
+import { DeviceProjects, projectLocations } from "../src/web-client/device-projects"
 import { placeLine } from "@mako/host/contracts/run-places"
-import { withInstead, type OfferedHarness } from "../src/web-client/start"
+import { addSession, checkStart, startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -46,7 +52,8 @@ import { presenceThreadStatus } from "../src/lib/thread-fold"
 import { acpStore } from "../src/state/acp-state"
 import { readingLive, receivingLive } from "../src/state/live-door"
 import { failAroundTheDoor } from "./live-door-watch"
-import { applyLiveSnapshot, listLive } from "../src/state/live-recovery"
+import { threadFolderKey, threadBelongsToWorkspace } from "../src/lib/thread-folders"
+import { applyLiveSnapshot, hydrateLiveSummaries, listLive } from "../src/state/live-recovery"
 import type { ToolCall } from "../src/extend/slots"
 import { diagnose, diagnosisText, lastSeen, type ReachInput } from "../src/web-client/diagnosis"
 import { longestWaitingFirst, type WebFinAsk } from "../src/web-client/inbox"
@@ -59,7 +66,7 @@ import { endMove, followedWays, listedMove, movesStore, putMove, stepHeard } fro
 import { checkDeviceMove, followAnswer, installOnDevice, moveKept, startMove } from "../src/web-client/move-actions"
 import { movePlaceRow, moveStripTitle, type DeviceCheck } from "../src/web-client/move-rows"
 import type { DevicePlace } from "../src/web-client/places"
-import { deskApexes, type ListedWebApex } from "../src/web-client/apexes"
+import { deskApexes, webRoute, type ListedWebApex } from "../src/web-client/apexes"
 import type { Place } from "@mako/host/contracts/run-places"
 import type { DeviceMoveCheck } from "@mako/host/contracts/device-move-check"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
@@ -94,6 +101,9 @@ import type { CopyAnswer } from "@mako/host/contracts/copy-history"
 
 /** A call to the Mac as the gateway carries it: its arguments, each a runtime value. */
 const MacCallArgsSchema = z.object({ args: z.array(z.object({ value: z.unknown() })) })
+const WebSessionStartSchema = z.object({ session: z.string().uuid(), webSource: z.object({
+  account: z.string(), device: z.string(), thread: z.string(), session: z.string(), conversation: z.string(), generation: z.number(), folder: z.string(), branch: z.string()
+}) })
 /** What an install on another device asks for. */
 const InstallAskSchema = z.object({ action: z.string(), harness: z.string() })
 /** A move's ID. */
@@ -236,6 +246,60 @@ function signedToken(asked: number, issuedAt: number, lifeSeconds: number) {
   return { token: `${head}.${claims}.sig${asked}`, expiresAt: (issuedAt + lifeSeconds) * 1000 }
 }
 
+for (const change of ["account", "device", "neither"]) test(`a separate browser renewal during the final variable write changes ${change}`, async (t) => {
+  let account = uuid(2)
+  let device = uuid(1)
+  let connections = 0
+  const gateway = new Gateway({
+    origin: "https://example.test",
+    connect: async () => ({
+      ...signedToken(++connections, Math.floor(Date.now() / 1000), 300),
+      deviceId: device,
+      account: { id: account, name: "Ana", email: "ana@example.com", image: null, entitlements: [] },
+    }),
+  })
+  const end = setVariablesWriter(webVariablesWriter(gateway, account, device))
+  gateway.onSignedOut(end)
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let writes = 0
+  let approvals = 0
+  t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
+    if (init.method === "GET") return new Response(null, { status: connections === 1 ? 401 : 204 })
+    if (++writes === 2) {
+      held.resolve()
+      await release.promise
+    }
+    return new Response(null, { status: 204 })
+  })
+  try {
+    if (change === "neither") {
+      const field = { name: "FIELD", value: "fixture", scope: "thread" as const, thread: uuid(4) }
+      await assert.rejects(webVariablesWriter(gateway, account, device)(field, () => false), /sign-in changed/)
+      await assert.rejects(webVariablesWriter(gateway, uuid(5), device)(field, () => true), /sign-in changed/)
+      await assert.rejects(webVariablesWriter(gateway, account, uuid(5))(field, () => true), /sign-in changed/)
+      assert.equal(writes, 0)
+    }
+    const saving = answerVariables({ names: ["ONE", "TWO"], scope: "thread", thread: uuid(4), cwd: "/demo" },
+      { ONE: "one", TWO: "two" }, true, async () => { approvals++; return true })
+    await held.promise
+    assert.equal(connections, 1, "both writes use one connection")
+    if (change === "account") account = uuid(5)
+    if (change === "device") device = uuid(3)
+    const renewal = gateway.rest("GET", "/refresh")
+    if (change === "neither") await renewal
+    else await assert.rejects(renewal, SignedOutError)
+    release.resolve()
+    assert.equal(await saving, change === "neither")
+    assert.equal(approvals, change === "neither" ? 1 : 0)
+    assert.equal(writes, 2)
+  } finally {
+    end()
+    setVariablesWriter(undefined)
+    gateway.close()
+  }
+})
+
 test("a connection token is renewed before it runs out, never on every ask, however short it lives or wrong the phone's clock", async () => {
   // A gateway once sent `expiresAt` in seconds. Read as milliseconds, every token looked due at once: a phone
   // fetched a fresh one before every request and every second in each socket (72 a minute with two open).
@@ -350,9 +414,189 @@ test("a Mac's projects are its Sessions' folders, a worktree's counted for its p
     row(34, { folder: "/home/node/cloud-only", activityAt: at(9) }),
   ]
   const worktrees = { root: "/Users/ana/.mako/worktrees", worktrees: [{ path: "/Users/ana/.mako/worktrees/w1/api", thread: uuid(77), repoRoot: "/Users/ana/api", project: "/Users/ana/api", branch: "mako/w1", base: "abc", createdAt: 0 }] }
+  assert.deepEqual(macProjects(rows, STUDIO, undefined), [], "legacy worktrees stay hidden until their owner resolves them")
   // SAFETY: a worktree as `mako:worktrees` answers it; its Thread ID is a branded string.
   const projects = macProjects(rows, STUDIO, worktrees as Parameters<typeof macProjects>[2])
   assert.deepEqual(projects.map((project) => [project.name, project.usedAt]), [["api", Date.parse(at(8))], ["web", Date.parse(at(4))]])
+})
+
+test("New lists each device root, joins only matching origins and removes stale choices without cloning", () => {
+  const pc = uuid(901)
+  const box = uuid(902)
+  const project = (deviceId: string, folder: string, n: number, url?: string) =>
+    row(n, { runsOn: { kind: "device", deviceId }, folder: "/worktrees/own", project: { folder }, ...url && { repository: { url } } })
+  const url = "https://github.com/Example/Store"
+  const rows = [
+    project(STUDIO, "/Users/someone/store", 1, url),
+    project(pc, "D:\\work\\storefront", 2, url.toLowerCase()),
+    project(box, "/srv/store", 3),
+    project(STUDIO, "/srv/store", 4),
+    row(5, { folder: "/srv/cloud" }),
+  ]
+  const index = new DeviceProjects()
+  const projects = index.read(rows)
+  const devices = new Set([STUDIO, pc, box])
+  assert.deepEqual(projectLocations(projects, devices).map((group) => group.map(({ device, name }) => [device, name])), [
+    [[STUDIO, "store"]], [[box, "store"]], [[pc, "storefront"], [STUDIO, "store"]],
+  ])
+  const studio = projects.filter((each) => each.device === STUDIO)
+  assert.equal(draftProject(studio, undefined), undefined, "recency never chooses an unrequested project")
+  assert.equal(draftProject(studio, undefined, "/removed"), undefined, "a stale remembered path needs an explicit choice")
+  const pinned = draftProject(studio, undefined, studio[1]!.id)
+  assert.equal(pinned, studio[1]!.id)
+  assert.equal(draftProject([...studio].reverse(), pinned), pinned)
+  assert.equal(draftProject(studio.slice(0, 1), pinned), undefined, "a removed project never redirects the draft")
+  assert.equal(draftProject(studio, null), undefined, "an ambiguous destination waits for a choice")
+  assert.equal(index.read(rows), projects)
+  assert.equal(index.read(rows.map((entry) => ({ ...entry, state: "working" }))), projects, "turn status alone changes no project")
+  const conflicted = index.read([...rows, project(pc, "D:\\work\\storefront", 6, "https://github.com/other/store")])
+  assert.equal(projectLocations(conflicted, devices).length, 4, "conflicting origin evidence keeps the destinations separate")
+  assert.equal(conflicted.find((entry) => entry.device === box), projects.find((entry) => entry.device === box), "an unrelated project stayed put")
+  assert.equal(projectLocations(index.read(rows), new Set([box])).length, 1, "removing devices hides their locations even with old rows")
+  assert.equal(index.read(rows.slice(1)).length, 3, "the last session leaving removes that checkout")
+  const twin = project(STUDIO, "/srv/twin", 7, url)
+  const together = index.read([twin, rows[0]!])
+  assert.deepEqual(projectLocations(together, devices).map((each) => each.map((location) => location.id)), [["/srv/twin", "/Users/someone/store"]])
+  assert.equal(index.read([{ ...twin, generation: 2 }])[0]?.source.generation, 2, "unchanged activity does not retain an old owner generation")
+  assert.deepEqual(index.read([{ ...twin, state: "moving" }]), [])
+  assert.deepEqual(index.read([]), [])
+})
+
+test("opening beside a Thread keeps its own worktree and refuses a change during placement", async (t) => {
+  const project = { folder: "/code/shop" }
+  const runsOn = { kind: "device" as const, deviceId: STUDIO }
+  const first = row(1, { runsOn, project, thread: uuid(41), folder: "/trees/a", worktree: { branch: "a" } })
+  const second = row(2, { runsOn, project, thread: uuid(42), folder: "/trees/b", worktree: { branch: "b" } })
+  const sibling = row(3, { runsOn, project, thread: uuid(43), folder: first.folder, worktree: first.worktree })
+  const rows = [second, first, sibling]
+  assert.deepEqual(new DeviceProjects().read(rows).map((each) => each.id), [project.folder])
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const calls: unknown[] = []
+  const account = { id: uuid(9), name: "Example", email: "you@example.com", image: null, entitlements: [] }
+  const client = { gateway, account, deviceId: uuid(7) }
+  const apex = { thread: uuid(41), deviceId: STUDIO, name: "Shop", handle: "shop", description: "Shop", conversation: first.conversation, createdAt: 1, from: "new" as const, by: "person" as const }
+  let change: (() => void) | undefined
+  t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
+    assert.equal(operation.target.kind === "runtime" && operation.target.runtimeId, `d-${STUDIO}`)
+    const args = MacCallArgsSchema.parse(operation.input.decode()).args
+    if (operation.op === "host.apex-route") change?.()
+    else if (operation.op === "host.live-snapshot" || operation.op === "host.live-prompt") calls.push(args[0]?.value)
+    else {
+      assert.equal(operation.op, "host.live-start")
+      const { session, webSource } = WebSessionStartSchema.parse(args[2]?.value)
+      const row = rows.find((each) => each.session === webSource.session)!
+      assert.notEqual(session, row.session)
+      assert.deepEqual(webSource, { account: account.id, device: STUDIO, session: row.session, thread: row.thread, conversation: row.conversation, generation: 1, folder: row.folder, branch: row.worktree?.branch })
+      calls.push(webSource.thread, args[1]?.value)
+    }
+    return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue({ threadId: uuid(44) })!) }
+  })
+  const add = (source: ListedSession) => addSession(client, source, { harness: source.harness, mode: undefined, message: { text: "Check", attachments: [] } })
+  const route = () => webRoute(client, STUDIO, "Work on the shop", project.folder, [apex], first)
+  try {
+    accountListStore.set({ accountId: account.id, phase: "live", asOf: Date.now(), devices, rows, quiet: new Map() })
+    assert.equal((await add(first)).threadId, uuid(44))
+    await add(second)
+    assert.deepEqual(calls, [first.thread, first.folder, second.thread, second.folder])
+    accountListStore.set({ quiet: new Map([[STUDIO, at(3)]]) })
+    await assert.rejects(add(first), /Reconnect/)
+    accountListStore.set({ quiet: new Map(), rows: [second] })
+    await assert.rejects(add(first), /checkout changed/)
+    assert.equal(calls.length, 4, "an offline or removed source cannot place a tab elsewhere")
+    const changes: ListedSession[] = [
+      { ...first, thread: second.thread }, { ...first, conversation: second.conversation }, { ...first, project: { folder: "/other" } },
+      { ...first, folder: second.folder }, { ...first, generation: 2 }, { ...first, worktree: second.worktree },
+      { ...first, runsOn: { kind: "device", deviceId: uuid(8) } }, { ...first, state: "moving" },
+    ]
+    for (const changed of changes) {
+      accountListStore.set({ rows })
+      change = () => accountListStore.set({ rows: [second, changed, sibling] })
+      await assert.rejects(route(), /checkout changed/)
+      await assert.rejects(add(first), /checkout changed/)
+    }
+    accountListStore.set({ rows })
+    change = () => accountListStore.set({ devices: new Map() })
+    await assert.rejects(route(), /Reconnect/)
+    accountListStore.set({ devices })
+    change = () => accountListStore.set({ accountId: uuid(8) })
+    await assert.rejects(route(), /Reconnect/)
+    await assert.rejects(add(first), /Reconnect/)
+    assert.deepEqual(calls.slice(4), [], "no placement or launch after the source changes")
+
+    change = undefined
+    calls.length = 0
+    accountListStore.set({ accountId: account.id, rows })
+    assert.throws(() => checkStart(account.id, uuid(8), first), /Reconnect|checkout changed/)
+    assert.equal(checkStart(account.id, STUDIO, first).folder, first.folder)
+    const { threads } = foldThreads(accountListStore.get())
+    const web = new WebConversations({ gateway, deviceId: uuid(7), row: (id) => rows.find((each) => each.conversation === id) })
+    for (const split of [first, sibling]) {
+      const opened = openingSession(threads.find((each) => each.id === split.thread)!)
+      assert.equal(opened.row.session, split.session)
+      const id = opened.row.conversation
+      await web.call(id, "mako:live-snapshot", [id])
+      await web.call(id, "mako:live-prompt", [id, crypto.randomUUID(), "Check"])
+      await add(sessionTarget(opened, false)!.row)
+    }
+    assert.deepEqual(calls, [first, sibling].flatMap((each) => [each.conversation, each.conversation, each.thread, first.folder]),
+      "split Threads view and continue independently while a new tab from either uses the same checkout")
+  } finally {
+    accountListStore.set(before)
+    gateway.close()
+  }
+})
+
+test("a Windows project mirrors both members under one root, and a listed worktree without a known owner is never offered", () => {
+  const project = "C:\\projects\\shop"
+  const path = "C:\\worktrees\\one"
+  assert.equal(projectOf(project), "shop")
+  const worktrees = ["api", "web"].map((name) => ({
+    project, path: path + "\\" + name, repoRoot: project + "\\" + name, thread: uuid(77), branch: "fix", base: "abc", createdAt: 0,
+  }))
+  const runsOn = { kind: "device" as const, deviceId: STUDIO }
+  const rows = [row(1, { runsOn, folder: path, worktree: { branch: "fix" } })]
+  assert.deepEqual(macProjects(rows, STUDIO, undefined), [])
+  // SAFETY: IDs on the host's worktree wire are branded UUIDs.
+  const known = { root: "C:\\worktrees", worktrees } as Parameters<typeof macProjects>[2]
+  assert.deepEqual(macProjects(rows, STUDIO, known).map((each) => [each.id, each.name]), [[project, "shop"]])
+})
+
+test("a browser never reuses another account's project and a cache failure cannot undo a start", (t) => withStorage((storage) => {
+  storage.set("mako:web:start", JSON.stringify({ place: STUDIO }))
+  assert.equal(readStartMemory("one").place, undefined)
+  const choice = { project: "/srv/store", harness: "claude", model: undefined }
+  rememberStart("one", STUDIO, choice)
+  assert.equal(readStartMemory("one").loadouts[STUDIO]?.project, choice.project)
+  assert.deepEqual(readStartMemory("two").loadouts, {})
+  storage.set("mako:web:start:two", "{")
+  assert.deepEqual(readStartMemory("two").loadouts, {})
+  t.mock.method(localStorage, "setItem", () => { throw new Error("storage full") })
+  assert.doesNotThrow(() => rememberStart("two", STUDIO, choice))
+}))
+
+test("renewal cannot use a different account to read projects or start work", async (t) => {
+  const now = Date.now()
+  const clock = t.mock.method(Date, "now", () => now)
+  let id = "one"
+  const gateway = new Gateway({ origin: "https://app.example.com", connect: async () => ({
+    token: "", expiresAt: 0, account: { id, name: id, email: "person@example.com", image: null, entitlements: [] }, deviceId: STUDIO,
+  }) })
+  await gateway.connection()
+  id = "two"
+  clock.mock.mockImplementation(() => now + 2_000)
+  await assert.rejects(gateway.connection(), SignedOutError)
+  gateway.close()
+})
+
+test("a routed project needs one exact destination, including worktree listings", () => {
+  const folder = "/Users/someone/api"
+  const first = row(30, { runsOn: { kind: "device", deviceId: STUDIO }, folder: "/worktrees/api", project: { folder } })
+  const second = row(31, { runsOn: { kind: "device", deviceId: uuid(901) }, folder })
+  assert.equal(projectPlace([first], folder), STUDIO)
+  assert.equal(projectPlace([first, second], folder), undefined)
+  assert.equal(projectPlace([second, first], folder), undefined)
+  assert.equal(projectPlace([first], "/other/api"), undefined)
 })
 
 test("the browser's New Apex is made on the Mac that runs Threads in its folder, one that's awake first", () => {
@@ -580,7 +824,7 @@ test("a row swiped left opens on Archive past 42% of it, and archives past the f
 })
 
 /** A page's `localStorage`, for the drafts a composer keeps. */
-function withStorage<T>(run: (storage: Map<string, string>) => T): T {
+async function withStorage(run: (storage: Map<string, string>) => void | Promise<void>): Promise<void> {
   const storage = new Map<string, string>()
   const held = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
   Object.defineProperty(globalThis, "localStorage", {
@@ -588,34 +832,184 @@ function withStorage<T>(run: (storage: Map<string, string>) => T): T {
     value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
   })
   try {
-    return run(storage)
+    await run(storage)
   } finally {
     if (held) Object.defineProperty(globalThis, "localStorage", held)
     else Reflect.deleteProperty(globalThis, "localStorage")
   }
 }
 
-test("a list painted from this browser's last one answers for what it shows until the gateway's is followed, so a Thread opened by a reload is read at once", () => {
+test("a phone recovers unsent edits, keeps newer events over delayed reads, and refetches a gap once", () => withStorage(async (storage) => {
+  let state: PreferencesAnswer = { revision: 0, preferences: {} }
+  let online = false
+  let reads = 0
+  let writes = 0
+  const delayed = Promise.withResolvers<void>()
+  const reading = Promise.withResolvers<void>()
+  const account: Pick<Gateway, "rest"> = {
+    async rest(method, _path, body) {
+      if (!online) throw new Error("offline")
+      if (method === "PATCH") {
+        writes++
+        const { preferences } = applyPreferenceWrites(state.preferences, PreferenceWritesSchema.parse(body).preferences, Date.now())
+        state = { preferences, revision: state.revision + 1 }
+      } else if (++reads === 1) {
+        const before = state
+        reading.resolve()
+        await delayed.promise
+        return before
+      }
+      return state
+    },
+  }
+  const first = new WebPreferences(account, "ana")
+  await first.set("theme", "dark")
+  first.stop()
+  const phone = new WebPreferences(account, "ana")
+  assert.equal(webPreference("theme"), "dark")
+  online = true
+  await phone.sync()
+  assert.equal(writes, 1)
+  const pending = phone.sync()
+  await reading.promise
+  state = { revision: 2, preferences: { theme: { op: "desk", at: Date.now() + 1, value: "light" } } }
+  phone.heard(state)
+  delayed.resolve()
+  await pending
+  assert.equal(webPreference("theme"), "light")
+  state = { revision: 42, preferences: { theme: { op: "another", at: Date.now() + 2, value: null } } }
+  for (let revision = 4; revision <= 42; revision++) phone.heard({ revision, preferences: {} })
+  await phone.sync()
+  assert.equal(reads, 2)
+  assert.equal(writes, 1)
+  assert.equal(webPreference("theme"), undefined)
+  assert.ok(webPreferencesStore.get().held.has("theme"))
+  await phone.set("models.defaults", {})
+  assert.deepEqual(webPreference("models.defaults"), {}, "resetting the last choice has an explicit value for a desk")
+  const closing = phone.set("theme", "dark")
+  phone.stop()
+  const other = new WebPreferences(account, "ben")
+  await closing
+  phone.heard({ revision: 43, preferences: { theme: { op: "old", at: 1, value: "light" } } })
+  assert.equal(webPreference("theme"), undefined)
+  assert.equal(webPreferencesStore.get().read, false)
+  assert.equal(writes, 2, "the queued edit stays with its original account")
+  other.stop()
+  storage.set("mako:web:start", JSON.stringify({ place: "legacy" }))
+  rememberStart("ana", "here", { project: "demo", harness: "example", model: "small" })
+  assert.equal(readStartMemory("ana").loadouts.here?.model, "small")
+  assert.deepEqual(readStartMemory("ben"), { loadouts: {} })
+}))
+
+test("a fresh page reads no account cache until its one connection confirms the browser", (t) => withStorage(async (storage) => {
+  const account = { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] }
+  storage.set("mako:web:who", JSON.stringify({ account, deviceId: uuid(1) }))
+  storage.set("mako:web:theme", "dark")
+  const previous = `mako:web:preferences:${account.id}`
+  const edits = JSON.stringify({ held: {}, unsent: { theme: { value: "dark", at: 1, op: uuid(5) } } })
+  storage.set(previous, edits)
+  const reads = t.mock.method(localStorage, "getItem")
+  const follow = t.mock.method(AccountList.prototype, "start", () => {})
+  Object.assign(globalThis, { window: new EventTarget(), document: new EventTarget() })
+  try {
+    for (const failure of [new SignedOutError(), new Error("offline"), undefined]) {
+      const pending = Promise.withResolvers<WebConnection>()
+      const connect = t.mock.fn(() => pending.promise)
+      const opening = WebClient.start({ origin: "https://example.test", base: "/", connect, signOut: async () => {}, signInUrl: () => "/" })
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.equal(reads.mock.callCount(), 0)
+      assert.equal(follow.mock.callCount(), 0)
+      if (failure) {
+        pending.reject(failure)
+        await assert.rejects(opening, failure)
+        assert.equal(reads.mock.callCount(), 0)
+        continue
+      }
+      const next = { ...account, id: uuid(4) }
+      pending.resolve({ token: "t", expiresAt: Date.now() + 600_000, account: next, deviceId: uuid(3) })
+      const client = await opening
+      try {
+        assert.equal(client.account.id, next.id)
+        assert.equal(follow.mock.callCount(), 1)
+        assert.ok(reads.mock.calls.every(({ arguments: [key] }) => key.endsWith(next.id)))
+        assert.equal(webPreferencesStore.get().values.theme, undefined)
+        await client.gateway.connection()
+        assert.equal(connect.mock.callCount(), 1)
+        t.mock.method(client.gateway, "rest", async () => { throw new Error("offline") })
+        await client.preferences.set("theme", "light")
+        assert.equal(webPreferencesStore.get().values.theme, "light")
+        assert.ok(storage.has(`mako:web:preferences:${next.id}`))
+        assert.equal(storage.get(previous), edits)
+      } finally {
+        client.stop()
+      }
+    }
+  } finally {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "document")
+  }
+}))
+
+test("a refused write cannot retry under another account or enrollment", async () => {
+  const real = globalThis.fetch
+  let writes = 0
+  globalThis.fetch = async () => {
+    writes++
+    return new Response("{}", { status: 401 })
+  }
+  try {
+    const account = { id: uuid(2), name: "Ana", email: "ana@example.com", image: null, entitlements: [] }
+    for (const changeAccount of [true, false]) {
+      let renewed = false
+      const gateway = new Gateway({
+        origin: "https://example.test",
+        connect: async () => {
+          const deviceId = renewed && !changeAccount ? uuid(3) : uuid(1)
+          const id = renewed && changeAccount ? uuid(4) : uuid(2)
+          renewed = true
+          return { token: "t", expiresAt: Date.now() + 600_000, deviceId, account: { ...account, id } }
+        },
+      })
+      try {
+        await assert.rejects(gateway.rest("PATCH", "/v1/preferences", {}), SignedOutError)
+        await assert.rejects(gateway.connection(), SignedOutError)
+      } finally {
+        gateway.close()
+      }
+    }
+    assert.equal(writes, 2)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a list painted from this browser's last one answers for what it shows until the gateway's is followed, so a Thread opened by a reload is read at once", async () => {
   const before = accountListStore.get()
-  withStorage((storage) => {
+  await withStorage((storage) => {
     const shown = row(40, { runsOn: { kind: "device", deviceId: STUDIO } })
     storage.set("mako:web:list:ana", JSON.stringify({ at: Date.parse(at(0)), listings: { sessions: [shown], seq: 7, quiet: [{ deviceId: STUDIO, since: at(-5) }] }, devices: [...devices.values()] }))
     try {
       // SAFETY: a list only paints what it kept as it's made; nothing here asks the gateway.
-      const list = new AccountList({} as Gateway, "ana")
+      const gateway = {} as Gateway
+      const list = new AccountList(gateway, "ana")
       assert.equal(accountListStore.get().phase, "cached")
       assert.equal(list.byConversation("c40")?.session, shown.session, "the row on screen, with its Mac")
       assert.ok(accountListStore.get().quiet.has(STUDIO), "and that its Mac was off, so its copy is read without asking it")
       accountListStore.set({ ...accountListStore.get(), phase: "live" })
       assert.equal(list.byConversation("c40"), undefined, "once followed, only what the gateway lists")
+      list.stop()
+      const next = new AccountList(gateway, "ben")
+      assert.deepEqual(accountListStore.get().rows, [], "a different account inherits no rows while connecting")
+      assert.equal(accountListStore.get().devices.size, 0)
+      next.stop()
     } finally {
       accountListStore.set(before)
     }
   })
 })
 
-test("a draft is kept by place and by account, and outlives the composer until its message is confirmed sent", () => {
-  withStorage((storage) => {
+test("a draft is kept by place and by account, and outlives the composer until its message is confirmed sent", async () => {
+  await withStorage((storage) => {
     const here = threadDraftKey("ana", "c1")
     const elsewhere = threadDraftKey("ana", "c2")
     writeDraft(here, "Half a thought about")
@@ -1605,6 +1999,47 @@ const catalog: SessionModel[] = [
   { id: "sonnet", label: "Sonnet 5", options: [effortOption(["low", "medium", "high"])] },
   { id: "haiku", label: "Haiku 4.5", options: [] },
 ]
+test("a new Session uses the saved model and effort over a local recent, while a draft pick survives a handoff", () => {
+  const place = { harness: "example", available: true, pending: false, models: catalog, defaultModel: "haiku" }
+  const saved = { source: "saved" as const, settings: { model: "opus", options: { effort: "high" } } }
+  assert.deepEqual(startTuning(place, saved, undefined, "sonnet").settings, saved.settings)
+  assert.deepEqual(startTuning(place, saved, "sonnet", undefined).settings, { model: "sonnet" })
+  assert.equal(startTuning(place, undefined, undefined, "old").settings.model, "haiku")
+  const away = { ...place, models: catalog.slice(1) }
+  assert.equal(startTuning(away, saved, undefined, undefined).issues[0]?.kind, "model")
+  assert.equal(startTuning(away, undefined, "opus", undefined).issues[0]?.kind, "model")
+  assert.deepEqual(startTuning(away, saved, "haiku", undefined).issues, [])
+})
+
+const StartOptionsSchema = z.object({ tuning: z.unknown() })
+
+test("the model and reasoning on a new Session reach both hosts through live-start", async t => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const requests = t.mock.method(gateway, "rest", async () => undefined)
+  const launches: unknown[] = []
+  t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
+    if (operation.op === "host.live-start") {
+      const args = MacCallArgsSchema.parse(operation.input.decode()).args
+      launches.push(StartOptionsSchema.parse(args[2]?.value).tuning)
+    } else assert.equal(operation.op, "host.boot")
+    const answer = operation.op === "host.boot" ? { activeTabId: "a", tabs: [{ id: "a", session: { meta: { cwd: "/demo" } } }] } : { threadId: "demo" }
+    return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue(answer)!) }
+  })
+  try {
+    const settings = { model: "opus", options: { effort: "high" } }
+    const offered = { harness: "example", available: true, pending: false, models: catalog }
+    const tuning = startTuning(offered, { source: "saved", settings }, undefined, "haiku").settings
+    const start = { harness: offered.harness, tuning, mode: undefined, message: { text: "Hello", attachments: [] } }
+    await startOnDevice(gateway, uuid(1), STUDIO, { ...start, folder: "/demo" })
+    assert.equal(requests.mock.callCount(), 0, "a paired device needs no hosted resource")
+    await startInCloud(gateway, uuid(1), { ...start, repository: typedRepository("example/demo")! }, () => undefined)
+    assert.equal(requests.mock.callCount(), 1, "only the hosted start asks for a machine")
+    assert.deepEqual(launches, [settings, settings])
+  } finally {
+    gateway.close()
+  }
+})
+
 /** What the chip and sheet read when `model` is chosen at `effort`, as `useComposerSettings` resolves it. */
 function reading(model: SessionModel | undefined, effort?: string, models: readonly SessionModel[] = catalog): SettingsReading {
   return {
@@ -1738,10 +2173,31 @@ test("what a Mac's rail shows of a row reaches the desk's rail: its project and 
   assert.equal(quiet.rail?.background, undefined, "nothing on a quiet device is shown at work")
 })
 
+test("a single open Session takes its owner's project when an older listing only gave its checkout", () => {
+  const folder = "/Users/someone/.mako/worktrees/suite-1234/retry"
+  const project = "/Users/someone/suite"
+  const entry = row(63, { thread: uuid(630), runsOn: { kind: "device", deviceId: STUDIO }, folder })
+  const list = { rows: [entry], devices, quiet: new Map<string, string>(), waiting: new Map() }
+  const [old] = listedSummaries(list)
+  listLive([old!])
+  const presence = () => selectAcpPresence(acpStore.get()).find((each) => each.key === "c63")!
+  assert.equal(threadFolderKey(presence()), folder, "without an owner's project, never guess from a worktree name")
+  applyLiveSnapshot({ ...old!, session: { ...old!.session, connection: "connected", status: "running" }, revision: 2, base: null, permissions: [], requests: [], blocks: [] })
+  const corrected = listedSummaries({ ...list, rows: [{ ...entry, project: { folder: project }, worktree: { branch: "fix/retry" } }] })
+  hydrateLiveSummaries(corrected)
+  const live = presence()
+  assert.deepEqual([live.cwd, live.workspace, live.worktreeBranch, live.status], [folder, project, "fix/retry", "running"])
+  assert.equal(threadFolderKey(live, () => "D:/unrelated"), project, "a local mapping cannot reinterpret a remote project")
+  assert.equal(threadBelongsToWorkspace(live, project), true)
+  assert.equal(threadBelongsToWorkspace(live, "/home/someone/suite"), false)
+  hydrateLiveSummaries(corrected, true)
+  assert.equal(threadFolderKey(presence()), project, "a reconnect keeps the owner's project")
+})
+
 test("a browser reads a Mac's copy as a Mac's window does: its newest page from the account at once, earlier pages as it scrolls, and a message sent waits in the account", async () => {
   const mac = uuid(901)
   const session = uuid(31)
-  const listed = row(31, { session, conversation: "c31", harness: "codex", nativeId: "s-31", runsOn: { kind: "device", deviceId: mac } })
+  const listed = row(31, { session, conversation: "c31", harness: "codex", nativeId: "s-31", runsOn: { kind: "device", deviceId: mac }, folder: "/Users/someone/.mako/worktrees/suite-1234/retry", project: { folder: "/Users/someone/suite" }, worktree: { branch: "fix/retry" } })
   // A copy as a Mac's `ReadingCopies` writes it, cut at byte offsets that fall inside lines, some chunks zstd and some plain.
   const entries = Array.from({ length: 260 }, (_, n) => ({ id: `e-${n}`, type: "text" as const, text: `Answer ${n}: ${"the retry schema ".repeat(n % 7 + 1)}` }))
   const header = { copy: 1, harness: "codex", nativeId: "s-31", title: "Retry the webhooks", cwd: "/Users/ana/api", translator: "t-1", total: entries.length, stamp: "n:7", at: Date.parse(at(-20)) }
@@ -1791,8 +2247,9 @@ test("a browser reads a Mac's copy as a Mac's window does: its newest page from 
     return JsonSchema.parse(JSON.parse(data))
   }
   try {
-    const snapshot = z.object({ copy: z.object({ at: z.number() }), elsewhere: z.string(), session: z.object({ connection: z.string(), title: z.string() }), base: z.object({ start: z.number(), total: z.number(), entries: z.array(z.object({ id: z.string() })) }), history: z.object({ token: z.string(), before: z.object({ blocks: z.number(), base: z.number() }).nullable() }), requests: z.array(z.object({ id: z.string(), status: z.string() })) })
+    const snapshot = z.object({ copy: z.object({ at: z.number() }), elsewhere: z.string(), rail: z.object({ project: z.unknown(), worktree: z.unknown() }), session: z.object({ cwd: z.string(), connection: z.string(), title: z.string() }), base: z.object({ start: z.number(), total: z.number(), entries: z.array(z.object({ id: z.string() })) }), history: z.object({ token: z.string(), before: z.object({ blocks: z.number(), base: z.number() }).nullable() }), requests: z.array(z.object({ id: z.string(), status: z.string() })) })
     const opened = snapshot.parse(await copies.call(listed, "mako:live-snapshot", ["c31"]))
+    assert.deepEqual([opened.session.cwd, opened.rail.project, opened.rail.worktree], [listed.folder, listed.project, listed.worktree])
     assert.deepEqual([opened.copy.at, opened.elsewhere, opened.session.connection, opened.session.title], [header.at, "Studio", "hibernated", "Retry the webhooks"], "the Mac's copy, said as its, from when it was written")
     assert.equal(opened.base.total, 260)
     assert.equal(opened.base.entries.at(-1)?.id, "e-259", "it opens at the newest entry")

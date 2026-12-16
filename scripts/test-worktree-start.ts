@@ -289,6 +289,90 @@ assert.ok(existsSync(join(git(up.path, "rev-parse", "--absolute-git-dir"), "MERG
 await assert.rejects(service.update(up.path), /Commit or stash|Finish or abort the merge/)
 git(up.path, "merge", "--abort")
 
+// agents_start passes workspace.branch and workspace.base together. Each repository has its own
+// origin/main, and the checkout starting the Fin has moved on from both of them.
+const suite = join(root, "suite")
+const repositories = ["app", "api"].map((name) => {
+  const repo = join(suite, name)
+  git(root, "init", "-q", "-b", "main", repo)
+  identify(repo)
+  commit(repo, name)
+  git(repo, "remote", "add", "origin", origin)
+  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+  commit(repo, "parent")
+  writeFileSync(join(repo, "parent.txt"), "unfinished\n")
+  return { name, repo, head: git(repo, "rev-parse", "HEAD"), base: git(repo, "rev-parse", "origin/main") }
+})
+const fin = (branch: string, from?: string) => ({ kind: "branch", branch, make: from === undefined ? {} : { from } } as const)
+const suiteId = placed()
+const checkout = await service.prepare(suiteId, suite, "Suite", fin("fin/topic", "origin/main"))
+assert.deepEqual(repositories.map(({ name }) => git(join(checkout.path, name), "rev-parse", "HEAD")), repositories.map(({ base }) => base))
+for (const { name, repo, head } of repositories) {
+  assert.equal(git(join(checkout.path, name), "branch", "--show-current"), "fin/topic")
+  assert.equal(git(repo, "rev-parse", "HEAD"), head)
+  assert.equal(git(repo, "branch", "--show-current"), "main")
+  assert.equal(git(repo, "status", "--porcelain"), "M parent.txt")
+  assert.equal(await service.startedFrom(join(checkout.path, name)), "origin/main")
+}
+await service.settled()
+await assert.rejects(service.prepare(placed(), suite, "Taken", fin("fin/topic", "origin/main")), /checked out/)
+await assert.rejects(service.prepare(placed(), suite, "Bad name", fin("two..dots", "origin/main")), /isn't a name Git allows/)
+await assert.rejects(service.wantBranch(placed(), suite, { branch: "fin/move", base: "origin/main" }), /leave base out/)
+await assert.rejects(service.prepare(placed(), suite, "Base alone", { kind: "from", ref: "origin/main" }), /one repository/)
+
+// The folder name collides with fin/topic. A different branch still gets its own checkout.
+const implicitId = placed()
+const implicit = await service.prepare(implicitId, suite, "Default", fin("fin-topic"))
+assert.equal(implicit.path, `${checkout.path}-2`)
+for (const { name, head } of repositories) assert.equal(git(join(implicit.path, name), "rev-parse", "HEAD"), head)
+await service.abandon(implicitId)
+await service.abandon(suiteId)
+await service.settled()
+
+const app = join(suite, "app")
+const api = join(suite, "api")
+git(app, "tag", "invalid-base", "HEAD:parent.txt")
+git(api, "tag", "invalid-base", "HEAD")
+await assert.rejects(service.prepare(placed(), suite, "Blob", fin("fin/blob", "invalid-base")), /invalid-base.*app.*Choose/)
+assert.equal(git(api, "branch", "--list", "fin/blob"), "")
+git(app, "update-ref", "-d", "refs/remotes/origin/main")
+git(api, "update-ref", "refs/remotes/origin/existing", "HEAD")
+const projectState = () => repositories.map(({ repo }) => [git(repo, "show-ref"), git(repo, "worktree", "list", "--porcelain")])
+const untouched = projectState()
+for (const branch of ["fin/missing", "origin/existing"]) {
+  const id = placed()
+  await assert.rejects(service.prepare(id, suite, "Missing", fin(branch, "origin/main")), /origin\/main.*app.*Choose/)
+  assert.equal(existsSync(join(root, "worktrees", "receipts", `${id}.json`)), false)
+}
+assert.deepEqual(projectState(), untouched, "an absent base leaves even a remote-only branch and the spares alone")
+
+// Adopting origin/existing would also check out app's unrelated local branch of the shorter name.
+git(app, "branch", "existing")
+const collision = projectState()
+await assert.rejects(service.prepare(placed(), suite, "Collision", fin("origin/existing", "main")), /existing.*app.*another/)
+assert.deepEqual(projectState(), collision)
+git(app, "branch", "-d", "existing")
+
+// Only the repository making the branch needs the base. Giving it back keeps the adopted branch.
+git(app, "branch", "fin/mixed")
+const mixedId = placed()
+const mixed = await service.prepare(mixedId, suite, "Mixed", fin("fin/mixed", "origin/main"))
+assert.equal(mixed.spare, true)
+assert.equal(git(join(mixed.path, "app"), "rev-parse", "HEAD"), git(app, "rev-parse", "main"))
+assert.equal(git(join(mixed.path, "api"), "rev-parse", "HEAD"), git(api, "rev-parse", "origin/main"))
+await service.abandon(mixedId)
+assert.equal(git(app, "rev-parse", "fin/mixed"), git(app, "rev-parse", "main"))
+assert.equal(git(api, "branch", "--list", "fin/mixed"), "")
+await service.settled()
+
+const remoteId = placed()
+const remote = await service.prepare(remoteId, suite, "Adopt remote", fin("origin/existing", "main"))
+assert.equal(remote.branch, "existing")
+assert.equal(git(api, "rev-parse", "--abbrev-ref", "existing@{upstream}"), "origin/existing")
+await service.abandon(remoteId)
+assert.equal(git(app, "branch", "--list", "existing"), "")
+await service.settled()
+
 // The mark and the tip say the same thing in a glyph and in words.
 const opened = { path: "/w", into: "main", ahead: 3, changes: 2, landing: { kind: "open", into: "main", commits: 3 }, pull: null, behind: null } satisfies WorktreeSummary
 const worktree = { path: "/w", thread: ThreadIdSchema.parse(randomUUID()), repoRoot: "/r", project: "/r", branch: "mako/x", base: "abc", createdAt: 0, start: { from: "main", adopted: false, tookMs: 400, copied: 0, spare: true } }

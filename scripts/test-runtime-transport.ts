@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
+import { ensureRuntime, runtimeLocation } from "@mako/host/transport/service"
 import { startWebHost } from "@mako/host/transport/server"
 import { invokeRuntime, probeRuntime, runtimeInfo, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
@@ -296,4 +297,16 @@ try {
     await rm(dir, { recursive: true, force: true })
   }
   console.log("Event lines: headers read alone, payloads carried byte for byte, an older host's lines read and routed")
+}
+
+// A missing executable reports a failed attachment even when the host output log opened successfully.
+{
+  const dataRoot = await mkdtemp(join(tmpdir(), "mako-missing-host-"))
+  try {
+    const executable = join(dataRoot, "missing")
+    await assert.rejects(ensureRuntime({ dataRoot, executable, args: [], cwd: dataRoot, env: {} }), { code: "ENOENT" })
+  } finally {
+    await rm(dataRoot, { recursive: true })
+    await rmdir(runtimeLocation(dataRoot).directory)
+  }
 }

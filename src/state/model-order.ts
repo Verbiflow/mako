@@ -9,17 +9,15 @@ import {
   savedModelOrder,
   SHORTCUT_SLOTS,
   withPin,
-  withPins,
   type ModelEntry,
 } from "@mako/host/contracts/model-order"
 import { getMako } from "@/lib/bridge"
 import type { HarnessProfile } from "@/lib/types"
 import { chooseComposerModel, currentSettingsTarget, harnessDefaults } from "@/state/composer-settings"
-import { currentHarnessOrder, loadHarnessOrder, knownHarnessOrder, saveHarnessOrder, useHarnessOrder } from "@/state/harness-order"
+import { currentHarnessOrder, knownHarnessOrder, saveHarnessOrder, useHarnessOrder } from "@/state/harness-order"
 import { prefsStore, setPref } from "@/state/prefs"
 import { profileUnread, providerProfileKey, providerStore, providers, useProviders } from "@/state/providers"
-import { createHook, createStore } from "@/state/store"
-import { threadsStore } from "@/state/thread-store"
+import { createPreference, preferenceScope } from "./preference"
 
 export type { ModelEntry } from "@mako/host/contracts/model-order"
 
@@ -28,22 +26,17 @@ export type { ModelEntry } from "@mako/host/contracts/model-order"
  * person pinned, in the one order Mako picks harnesses, moves work on when a plan runs out, and the composer's picker
  * lists them. The rows of a harness that isn't signed in wait, out of sight, in their place.
  */
-const saved = createStore<{ list: ModelEntry[] | undefined; read: boolean }>({ list: undefined, read: false })
-const useSaved = createHook(saved)
+const saved = createPreference<readonly ModelEntry[] | undefined>(undefined)
 
 /** What the account says the list is (`models.order`), as each read of the preferences says it. */
-export function applyModelOrder(list: readonly ModelEntry[] | undefined): void {
-  const next = list?.map((entry) => ({ ...entry }))
-  if (!saved.get().read || JSON.stringify(next) !== JSON.stringify(saved.get().list)) saved.set({ list: next, read: true })
-  void mergeLoadout()
-}
+export const applyModelOrder = saved.apply
 
 export function currentModelOrder(): ModelEntry[] {
-  return modelOrder(saved.get().list, currentHarnessOrder())
+  return modelOrder(saved.get(), currentHarnessOrder())
 }
 
 export function useModelOrder(): ModelEntry[] {
-  const list = useSaved((state) => state.list)
+  const list = saved.useValue()
   const order = useHarnessOrder()
   return useMemo(() => modelOrder(list, order), [list, order])
 }
@@ -121,16 +114,13 @@ export function readyModel(entry: ModelEntry, cwd: string): { model: string | un
  * Saves `list`: the harness order beside it, which every build reads, and the whole list while a row is pinned. In
  * effect here at once; put back as it was if the host refuses it.
  */
-export async function saveModelOrder(list: readonly ModelEntry[]): Promise<void> {
-  const before = saved.get()
+export function saveModelOrder(list: readonly ModelEntry[]): Promise<void> {
   const { harnessOrder, models } = savedModelOrder(list, knownHarnessOrder())
-  saved.set({ list: models ?? undefined, read: before.read })
-  try {
-    await Promise.all([saveHarnessOrder(harnessOrder ?? []), getMako().setPreference("models.order", models)])
-  } catch (error) {
-    saved.set(before)
-    throw error
-  }
+  const scope = preferenceScope.get()
+  return saved.save(models ?? undefined, scope, (owner) => Promise.all([
+    saveHarnessOrder(harnessOrder ?? [], scope),
+    getMako().setPreference("models.order", models, owner),
+  ]))
 }
 
 function saving(list: readonly ModelEntry[]): void {
@@ -196,43 +186,4 @@ export function applyModelSlot(slot: number): void {
   setPref("composerHarness", entry.harness)
   if (ready.model) chooseComposerModel({ kind: "new", harness: entry.harness, cwd: target.cwd }, ready.model)
   toast(`Model: ${label}`)
-}
-
-let merging = false
-
-/**
- * A window's loadout from before this list (`Prefs.modelLoadout`), merged in once the account's list and the harness
- * order are read: each model the person pinned there lands after its harness's first row, so the order they chose
- * stays. The loadout is cleared only once the host kept the merge.
- */
-async function mergeLoadout(): Promise<void> {
-  const pins = prefsStore.get().modelLoadout
-  if (merging || !pins.length || !saved.get().read) return
-  merging = true
-  try {
-    await loadHarnessOrder()
-    if (!currentHarnessOrder().length) await known()
-    const list = currentModelOrder()
-    const profiles = providerStore.get().profiles
-    const merged = withPins(list, pins, (pin) => entryModel({ harness: pin.harness }, profiles[pin.harness]) === pin.model)
-    if (JSON.stringify(merged) !== JSON.stringify(list)) await saveModelOrder(merged)
-    setPref("modelLoadout", [])
-  } catch {
-    // Kept for the next launch: a fixture desk refuses the write, and a host that went away is asked again.
-  } finally {
-    merging = false
-  }
-}
-
-/** Until the host has said which harnesses it knows. */
-function known(): Promise<void> {
-  return new Promise((done) => {
-    const check = () => {
-      if (!currentHarnessOrder().length) return
-      stops.forEach((stop) => stop())
-      done()
-    }
-    const stops = [threadsStore.subscribe(check), providerStore.subscribe(check)]
-    check()
-  })
 }

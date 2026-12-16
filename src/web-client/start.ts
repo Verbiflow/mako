@@ -1,14 +1,18 @@
-import type { ClientSession, Json } from "@mako/protocol"
+import type { ListedSession } from "@mako/protocol/thread-listing"
+import { accountListStore } from "./account-list"
+import type { ClientSession } from "@mako/protocol"
 import { bootFolder, type CloudRepository } from "@mako/host/contracts/cloud-threads"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { harnessOrder as savedOrder } from "@mako/host/contracts/harness-defaults"
 import { webPreference } from "./account-preferences"
-import type { LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-conversations"
+import type { LiveSnapshot, LiveStartOptions, WebStartSource } from "@mako/host/contracts/live-conversations"
 import type { HarnessProfile, PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import type { ThreadWorktrees } from "@mako/host/contracts/thread-worktrees"
-import type { ThreadPlacement } from "@mako/host/contracts/thread-identity"
-import type { SessionModel } from "@mako/sessions/settings"
+import type { WebClient } from "./client"
+import { sameSource } from "./device-projects"
+import { places, startable } from "./places"
+import { modelByIdentity, resolveSessionSettings, type SessionModel, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
 import { z } from "zod"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { PlaceCheckoutSchema } from "@mako/host/contracts/place-checkout"
@@ -47,6 +51,7 @@ export interface OfferedHarness {
   models: readonly SessionModel[]
   /** The model it starts on when none is chosen: the person's configured one there, else the harness's own. */
   defaultModel?: string
+  settings?: SessionSettings
   error?: string
   /**
    * The nearest harness that starts there, which the sheet offers in its place: on a cloud machine one that doesn't run
@@ -70,8 +75,9 @@ export interface Catalog {
 
 function offered(profile: HarnessProfile): OfferedHarness {
   const harness: OfferedHarness = { harness: profile.id, available: profile.available, pending: profile.pending === true, models: profile.models.filter((model) => !model.unavailable) }
-  const model = profile.configuredModel ?? profile.defaultModel
+  const model = profile.settings?.model ?? profile.configuredModel ?? profile.defaultModel
   if (model) harness.defaultModel = model
+  if (profile.settings) harness.settings = profile.settings
   if (profile.error) harness.error = profile.error
   return harness
 }
@@ -164,10 +170,24 @@ export interface FirstMessage {
   placeholderTitle?: boolean
 }
 
-/** What a start runs with besides its message: the model, and the access mode the person chose for the harness. */
+/** Use the desk's precedence and option validation for both the chip and the launch. */
+export function startTuning(harness: OfferedHarness, preference: SettingsPreference | undefined, picked: string | undefined, remembered: string | undefined) {
+  const recent = !preference?.settings.model && modelByIdentity(harness.models, remembered) ? remembered : undefined
+  const model = picked ?? recent
+  return resolveSessionSettings({
+    context: "new",
+    phase: "launch",
+    models: harness.models,
+    overrides: model ? { model } : undefined,
+    preference,
+    defaults: { model: harness.defaultModel, ...harness.settings },
+  })
+}
+
+/** What a start runs with besides its message. */
 export interface Loadout {
   harness: string
-  model: string | undefined
+  tuning?: SessionSettings
   /** `accessInEffect(…).mode`: named, so the start runs in what the sheet showed, wherever it runs. */
   mode: string | undefined
 }
@@ -176,7 +196,7 @@ function startOptions(conversationId: string, message: FirstMessage, loadout: Lo
   const options: LiveStartOptions = { conversationId, initialRequest: { id: crypto.randomUUID(), text: message.text, attachments: message.attachments }, ...extra }
   if (message.title) options.title = message.title
   if (message.title && message.placeholderTitle) options.placeholderTitle = true
-  if (loadout.model) options.tuning = { model: loadout.model }
+  if (loadout.tuning) options.tuning = loadout.tuning
   if (loadout.mode) options.modeId = loadout.mode
   return options
 }
@@ -193,9 +213,9 @@ export interface Started {
  * `mako:live-start` in the folder, with the harness, its model, the person's access mode and the first message. Its
  * host lists it to the account as it starts, so every device sees it.
  */
-export async function startOnDevice(gateway: Gateway, webDeviceId: string, deviceId: string, start: Loadout & { folder: string; message: FirstMessage }): Promise<Started> {
+export async function startOnDevice(gateway: Gateway, webDeviceId: string, deviceId: string, start: Loadout & { folder: string; message: FirstMessage; webSource?: WebStartSource }): Promise<Started> {
   const conversationId = crypto.randomUUID()
-  const snapshot = await whileBusy(macCall<LiveSnapshot>(gateway, webDeviceId, deviceId, "mako:live-start", [start.harness, start.folder, startOptions(conversationId, start.message, start)], { history: true }))
+  const snapshot = await whileBusy(macCall<LiveSnapshot>(gateway, webDeviceId, deviceId, "mako:live-start", [start.harness, start.folder, startOptions(conversationId, start.message, start, { webSource: start.webSource })], { history: true }))
   return { conversationId, threadId: snapshot.threadId ?? conversationId }
 }
 
@@ -255,20 +275,32 @@ export async function ownerCall<Result>(gateway: HostCalling, webDeviceId: strin
   return decodeRuntimeValue(value) as Result
 }
 
-/**
- * The desk's `+` from here: on the Thread's owner (`mako:thread-create-session`) a new Thread in its place, or on an
- * Apex a new conversation of it, then the harness started in it in the Thread's folder, in the person's mode for it,
- * with the first message. `threadId` is the Thread the host placed it in, which a plain Thread's `+` makes anew.
- */
-export function addSession(gateway: Gateway, webDeviceId: string, owner: Owner, start: Loadout & { thread: string; folder: string; message: FirstMessage }): Promise<Started> {
-  return whileBusy(
-    (async () => {
-      const placement = await ownerCall<ThreadPlacement>(gateway, webDeviceId, owner, "mako:thread-create-session", [crypto.randomUUID(), start.thread])
-      const conversationId = crypto.randomUUID()
-      await ownerCall<Json>(gateway, webDeviceId, owner, "mako:live-start", [start.harness, start.folder, startOptions(conversationId, start.message, start, { session: placement.session })], { history: true })
-      return { conversationId, threadId: placement.thread }
-    })()
-  )
+/** Check the same account, destination and listing after every asynchronous step before dispatch. */
+export function checkStart(account: string, device: string | undefined, source: ListedSession): WebStartSource
+export function checkStart(account: string, device?: string, source?: ListedSession): WebStartSource | undefined
+export function checkStart(account: string, device?: string, source?: ListedSession): WebStartSource | undefined {
+  const list = accountListStore.get()
+  if (list.accountId !== account || list.phase !== "live" ||
+      (device && (list.quiet.has(device) || !places(list, false).some((place) => place.key === device && startable(place)))))
+    throw new Error("Reconnect to the Thread’s computer before starting a new conversation.")
+  if (!source) return
+  const row = list.rows.find((each) => each.session === source.session)
+  if (!row?.folder || !sameSource(source, row) || (row.runsOn.kind === "device" ? row.runsOn.deviceId : undefined) !== device ||
+      list.archived.some((entry) => entry.thread === source.thread))
+    throw new Error("The Thread’s checkout changed. Reopen the Thread or choose the project again.")
+  return { account, device, session: row.session, thread: row.thread, conversation: row.conversation, generation: row.generation,
+    folder: row.folder, branch: row.worktree?.branch }
+}
+
+/** The owner creates the Session with its journal. A failed start leaves no sibling and no change of Fin ownership. */
+export async function addSession(client: Pick<WebClient, "gateway" | "deviceId" | "account">, source: ListedSession, start: Loadout & { message: FirstMessage }): Promise<Started> {
+  const device = source.runsOn.kind === "device" ? source.runsOn.deviceId : undefined
+  const owner: Owner = source.runsOn.kind === "cloud" ? source.runsOn : { kind: "mac", deviceId: source.runsOn.deviceId }
+  const webSource = checkStart(client.account.id, device, source)
+  const conversationId = crypto.randomUUID()
+  const options = startOptions(conversationId, start.message, start, { session: crypto.randomUUID(), webSource })
+  const snapshot = await whileBusy(ownerCall<LiveSnapshot>(client.gateway, client.deviceId, owner, "mako:live-start", [start.harness, webSource.folder, options], { history: true }))
+  return { conversationId, threadId: snapshot.threadId ?? conversationId }
 }
 
 /** What the gateway answers for a preview: the address that opens it, on an origin of its own, and until when. */

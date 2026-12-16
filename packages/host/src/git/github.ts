@@ -11,6 +11,7 @@ import { MACHINE_GITHUB_ENV } from "../contracts/machine-agent.js"
 import type { PullRequest, GitHubStatus, CheckSummary, ReviewSummary } from "../contracts/git-workspace-search.js"
 import type { PullRequestListing } from "../contracts/pull-request-search.js"
 import { CI_INCOMPLETE_MS, type PullReading, type QueueRemoval } from "../contracts/pull-waits.js"
+import { afterChecksPending } from "../contracts/poll-words.js"
 import type { WorktreeBranchPull, WorktreePull } from "../contracts/thread-worktrees.js"
 import { MERGE_METHODS, type MergeMethod } from "../contracts/git-actions.js"
 import type { BranchPull } from "./pull-request-credit.js"
@@ -598,25 +599,17 @@ function toPull(raw: RawPull): PullRequest {
 
 /** The pull request for the branch you are on, if there is one. */
 export async function pullForBranch(cwd: string): Promise<PullRequest | null> {
-  const raw = await ghJson(
-    cwd,
-    ["pr", "view", "--json", PULL_FIELDS],
-    parseRawPull
-  )
-  return raw ? toPull(raw) : null
+  return (await pullSnapshot(cwd))?.pull ?? null
 }
 
-/**
- * A pull request of the folder's repository by its number, whatever branch it's on, with its head commit; null when
- * the repository has none of that number. Read only.
- */
-export async function pullByNumber(cwd: string, number: number): Promise<(PullRequest & { headCommit?: string }) | null> {
-  const raw = await ghJson(cwd, ["pr", "view", String(number), "--json", `${PULL_FIELDS},headRefOid`], (value) => {
-    const pull = parseRawPull(value)
-    return pull && { pull, head: isJsonObject(value) ? stringValue(value.headRefOid) : undefined }
+/** Read the id and head with the checks. A second lookup after taking a turn could pick up a later push. */
+export async function pullSnapshot(cwd: string, number?: number) {
+  const selector = number === undefined ? [] : [String(number)]
+  return ghJson(cwd, ["pr", "view", ...selector, "--json", `${PULL_FIELDS},id,headRefOid`], value => {
+    if (!isJsonObject(value)) return null
+    const raw = parseRawPull(value)
+    return raw && { pull: toPull(raw), id: stringValue(value.id), headRefOid: stringValue(value.headRefOid) }
   })
-  if (!raw) return null
-  return { ...toPull(raw.pull), ...(raw.head && { headCommit: raw.head }) }
 }
 
 export async function listPulls(
@@ -818,7 +811,7 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
   const repository = target.repository ?? pullRefRepository(url)
   const requires = required && base && repository ? await required.read(target.cwd, repository, base) : undefined
   const queueEntry = state === "OPEN" && required && base && repository && await required.queue(target.cwd, repository, base)
-    ? await readQueueEntry(target.cwd, repository, Number(target.number), runner)
+    ? await readQueueEntry(target.cwd, repository, target.number, runner) ?? await readQueueEvents(target.cwd, repository, target.number, runner)
     : undefined
   // Auto-merge on, out of the queue, and GitHub blocking it with its checks finished: it won't join until something
   // changes. A check still running keeps it quiet (code scanning's analysis decides its alerts), but not one running
@@ -860,7 +853,7 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
 
 // The queue's last word on the pull request, added or removed, and for a removal the merge group's checks: its
 // `beforeCommit` is the group's head, whose failed checks name what to fix and link the run.
-const QUEUE_ENTRY_QUERY = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { isInMergeQueue autoMergeRequest { enabledAt } mergeStateStatus mergeable reviewDecision timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { statusCheckRollup { contexts(first: 50) { nodes { __typename ... on CheckRun { name conclusion checkSuite { workflowRun { url } } } ... on StatusContext { context state targetUrl } } } } } } } } } } }"
+const QUEUE_ENTRY_QUERY = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid isInMergeQueue autoMergeRequest { enabledAt } mergeStateStatus mergeable reviewDecision timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { __typename ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { statusCheckRollup { contexts(first: 50) { nodes { __typename ... on CheckRun { name conclusion checkSuite { workflowRun { url } } } ... on StatusContext { context state targetUrl } } } } } } } } } } }"
 
 const GroupCheckSchema = z.lazy(() => z.looseObject({
   __typename: z.string().optional(),
@@ -877,6 +870,7 @@ const QueueEntrySchema = z.lazy(() => z.object({
     repository: z.object({
       pullRequest: z.object({
         isInMergeQueue: z.boolean(),
+        headRefOid: z.string().optional(),
         autoMergeRequest: z.looseObject({}).nullish(),
         mergeStateStatus: z.string().nullish(),
         mergeable: z.string().nullish(),
@@ -908,6 +902,7 @@ function groupFailures(nodes: readonly (z.infer<typeof GroupCheckSchema> | null)
 /** An open pull request's place with its base's merge queue, as `readQueueEntry` reads it. */
 interface QueueEntry {
   entry: NonNullable<PullReading["mergeQueue"]>
+  headRefOid?: string
   /** Auto-merge is on: it joins the queue once GitHub lets it, which `gh pr merge` and older Macs rely on. */
   armed: boolean
   /** GraphQL's `mergeStateStatus` (`BLOCKED`, `DIRTY`, `CLEAN` …), `mergeable` and `reviewDecision`, as given. */
@@ -919,8 +914,7 @@ interface QueueEntry {
 /**
  * Whether an open pull request is in its base's merge queue, the queue's last removal of it (when, why, and the merge
  * group's failed checks and run), and what GitHub says of merging it, over GraphQL: `gh pr view` has none of the
- * queue's. When GraphQL can't say, the issue's REST events still can whether the queue's last word was taking it out
- * (`readQueueEvents`), so a wait for its merge isn't left on a pull request that will never merge by itself.
+ * queue's. Only waits can fall back to issue events. Events lack the head needed to confirm a submission.
  */
 async function readQueueEntry(cwd: string, repository: string, number: number, runner: GitHubRunner): Promise<QueueEntry | undefined> {
   const [owner, name] = repository.split("/")
@@ -930,9 +924,9 @@ async function readQueueEntry(cwd: string, repository: string, number: number, r
     read = QueueEntrySchema.safeParse(JSON.parse(await runner(cwd, ["api", "graphql", "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`, "-f", `query=${QUEUE_ENTRY_QUERY}`])))
   } catch (cause) {
     if (cause instanceof GitHubRateLimitError) throw cause
-    return readQueueEvents(cwd, repository, number, runner)
+    return undefined
   }
-  if (!read.success) return readQueueEvents(cwd, repository, number, runner)
+  if (!read.success) return undefined
   const pull = read.data.data.repository.pullRequest
   const last = pull.timelineItems.nodes.at(-1)
   // A node without its type is a removal as builds before the added event read them: only removals were asked for.
@@ -946,6 +940,7 @@ async function readQueueEntry(cwd: string, repository: string, number: number, r
       ...(at !== undefined && { removed: { at, ...(removal?.reason && { reason: removal.reason }), ...group } }),
     },
     armed: Boolean(pull.autoMergeRequest),
+    headRefOid: pull.headRefOid,
     ...(pull.mergeStateStatus && { state: pull.mergeStateStatus }),
     ...(pull.mergeable && { mergeable: pull.mergeable }),
     ...(pull.reviewDecision && { reviewDecision: pull.reviewDecision }),
@@ -1308,63 +1303,82 @@ export async function mergeQueueRequired(cwd: string, repository: string, branch
 
 const ENQUEUE_MUTATION = "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head }) { mergeQueueEntry { position } } }"
 
-const EnqueuedSchema = z.lazy(() => z.object({ data: z.object({ enqueuePullRequest: z.object({ mergeQueueEntry: z.looseObject({ position: z.number().int().positive().optional() }).nullish() }) }) }))
+const EnqueuedSchema = z.lazy(() => z.object({ data: z.object({ enqueuePullRequest: z.object({ mergeQueueEntry: z.looseObject({ position: z.number().int().positive().optional() }).nullable() }) }) }))
 /** The pull request `queuePull` pins: its node id and the head its checks passed on. */
-const QueueTargetSchema = z.lazy(() => z.object({ id: z.string().min(1), headRefOid: z.string().regex(/^[a-f0-9]{40,64}$/) }))
+const QueueTargetSchema = z.lazy(() => z.object({ id: z.string().regex(/^\S+$/), headRefOid: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/) }))
+
+interface QueueTarget {
+  repository: string
+  base: string
+  id: string | undefined
+  headRefOid: string | undefined
+}
 
 /**
  * Adds the pull request to its base's merge queue, pinned to the head its checks passed on, and says its place in line.
  * GraphQL's `enqueuePullRequest`, not `gh pr merge`, which only turns auto-merge on: a pull request GitHub blocks (a
  * code scanning alert, a review it needs) then sits outside the queue while the call said it joined. Queued only with
- * the queue's entry to show for it, read back if the answer had none; otherwise refused, naming what holds it back
- * (`mergeBlockers`). No method: the queue's own setting decides.
+ * an entry for the checked head. Only a definite refusal warrants looking for blockers. A lost answer leaves the
+ * outcome unknown and must never start another write.
  */
-export async function queuePull(cwd: string, number: number, target: { repository: string; base: string }, env?: Readonly<Record<string, string>>, runner: GitHubRunner = (at, args) => gh(at, args, env)): Promise<{ position?: number }> {
-  const view = await runner(cwd, ["pr", "view", String(number), "--json", "id,headRefOid"]).catch((cause) => { throw ghFailure(cause) })
-  const pull = QueueTargetSchema.safeParse(JSON.parse(view))
-  if (!pull.success) throw new Error(`GitHub didn't say which commit #${number} is at, so it wasn't queued. Call pull_request_merge again.`)
-  let said: string | undefined
-  let output = ""
+export async function queuePull(cwd: string, number: number, target: QueueTarget, env?: Readonly<Record<string, string>>, runner: GitHubRunner = (at, args) => gh(at, args, env)): Promise<{ position?: number }> {
+  const status = `Use pull_request_status with number ${number} in ${target.repository}`
+  const pull = QueueTargetSchema.safeParse(target)
+  if (!pull.success) {
+    const missing = pull.error.issues.map(issue => issue.path[0] === "id" ? "pull request ID" : "head commit").join(" and ")
+    throw new Error(`GitHub didn't return a valid ${missing} for #${number}. No queue request was sent. ${status} to verify the head and checks. Queueing requires both fields.`)
+  }
+  const uncertain = `GitHub didn't confirm whether #${number} joined ${target.base}'s merge queue at ${pull.data.headRefOid}. Do not resubmit. ${status} to see if it merged or the head changed. An open pull request alone doesn't settle the outcome.`
+  let output: string
   try {
     output = await runner(cwd, ["api", "graphql", "-f", `id=${pull.data.id}`, "-f", `head=${pull.data.headRefOid}`, "-f", `query=${ENQUEUE_MUTATION}`])
   } catch (cause) {
     if (cause instanceof GitHubRateLimitError) throw cause
-    said = ghFailure(cause).message
+    const said = ghFailure(cause).message
+    if (!/\(enqueuePullRequest\)|HTTP (?:401|403|404|422)\b/.test(said)) throw new Error(uncertain, { cause })
+    throw new Error(await notQueuedWords(cwd, number, target, said, runner), { cause })
   }
-  if (said === undefined) {
-    let answer: unknown
-    try { answer = JSON.parse(output) } catch { answer = undefined }
-    const parsed = EnqueuedSchema.safeParse(answer)
-    const entry = parsed.success ? parsed.data.data.enqueuePullRequest.mergeQueueEntry : undefined
-    if (entry) return entry.position === undefined ? {} : { position: entry.position }
-    // No entry in the answer: queued only if GitHub says so when asked.
-    if ((await readQueueEntry(cwd, target.repository, number, runner))?.entry.queued) return {}
-  }
-  throw new Error(await notQueuedWords(cwd, number, target, said, runner))
+  let answer: unknown
+  try { answer = JSON.parse(output) } catch { answer = undefined }
+  const parsed = EnqueuedSchema.safeParse(answer)
+  const entry = parsed.success ? parsed.data.data.enqueuePullRequest.mergeQueueEntry : undefined
+  if (entry) return entry.position === undefined ? {} : { position: entry.position }
+  // A lost reply can follow a successful write. Only a read can confirm it, and only for the checked head.
+  const current = await readQueueEntry(cwd, target.repository, number, runner).catch(cause => {
+    // A limit on the read says nothing about the write.
+    throw new Error(cause instanceof GitHubRateLimitError ? `${uncertain} ${cause.message}` : uncertain, { cause })
+  })
+  if (current?.headRefOid !== pull.data.headRefOid) throw new Error(uncertain)
+  if (current.entry.queued) return {}
+  if (!parsed.success) throw new Error(uncertain)
+  throw new Error(await notQueuedWords(cwd, number, target, undefined, runner))
 }
 
-/** "#371 isn't in main's merge queue: code scanning alert #731 (…) at …. Fix …": what holds it back, read now. */
+/** Read the current blockers after a refusal. A refusal alone gives no reason to change the branch. */
 async function notQueuedWords(cwd: string, number: number, target: { repository: string; base: string }, said: string | undefined, runner: GitHubRunner): Promise<string> {
   let reasons: string[] = []
+  let running = false
   try {
     const value: JsonValue = JSON.parse(await runner(cwd, ["pr", "view", String(number), "--json", "mergeable,reviewDecision,statusCheckRollup"]))
     const facts = isJsonObject(value) ? value : {}
+    const checks = rollupChecks(facts.statusCheckRollup)
+    running = checks.some(check => check.state === "running")
     const required = await new RequiredChecks(runner).read(cwd, target.repository, target.base)
     reasons = await mergeBlockers(cwd, target.repository, number, {
       base: target.base,
       ...(stringValue(facts.mergeable) && { mergeable: stringValue(facts.mergeable) }),
       ...(stringValue(facts.reviewDecision) && { reviewDecision: stringValue(facts.reviewDecision) }),
-      checks: rollupChecks(facts.statusCheckRollup),
+      checks,
       ...(required && { required }),
     }, runner)
   } catch (cause) {
     if (cause instanceof GitHubRateLimitError) throw cause
   }
-  const why = reasons.length ? reasons.join("; ") : said ? `GitHub said: ${said}` : "GitHub didn't put it in the queue and didn't say why"
-  const fix = reasons.some((reason) => reason.startsWith("code scanning alert"))
-    ? " Fix the alerts in the change (or, for a false positive, have the person dismiss it on GitHub), push, let its checks pass, then merge again."
-    : " Fix that, push, let its checks pass, then merge again."
-  return `#${number} isn't in ${target.base}'s merge queue: ${why}.${fix}`
+  const why = reasons.length ? reasons.join("; ") : said ? `GitHub said: ${said}` : "GitHub didn't say why"
+  const next = running
+    ? afterChecksPending(`${target.repository}#${number}`)
+    : `Use pull_request_status with number ${number} in ${target.repository}. Only request a merge after ${reasons.length ? "the blockers clear" : "the head, checks, reviews or merge eligibility change"}.`
+  return `#${number} isn't in ${target.base}'s merge queue: ${why}. ${next}`
 }
 
 /** The ways the repository lets a pull request merge, in the order Mako offers them. */

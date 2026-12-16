@@ -390,8 +390,42 @@ async function checkWindow() {
   await both("cloud-start-17-machine-accounts", [...composer, '[role="menu"]'])
   await press('[data-device-account="work"]')
   await until(`document.querySelector('[data-device-model-picker] [data-picker-account]')?.dataset.pickerAccount === 'work'`, "the work account there, on the chip")
-  await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
-  assert.equal(await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('claude', '/Users/you/mako', 'profile the importer', []))`), true)
+  await evaluate(`(() => {
+    window.__mockDeviceStarts.length = 0
+    const read = window.mako.deviceHarnesses
+    window.mako.deviceHarnesses = async (...args) => {
+      if (window.stale === "offline") throw new Error("Offline")
+      const catalog = await read(...args)
+      const harness = catalog.harnesses.find(each => each.harness === "claude")
+      if (window.stale === "model") harness.models = harness.models.filter(each => each.id !== "opus")
+      if (window.stale === "account") harness.accounts = harness.accounts.filter(each => each.name !== "work")
+      if (window.stale === "signed-out") harness.accounts.find(each => each.name === "work").signedOut = true
+      return catalog
+    }
+    return true
+  })()`)
+  await evaluate("document.querySelector('.composer-input').focus()")
+  await page.insertText("profile the importer")
+  const send = (missing) => evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => {
+    window.stale = ${JSON.stringify(missing)}
+    return startNewThread('claude', '/Users/you/mako', 'profile the importer', [])
+  })`)
+  for (const missing of ["model", "account", "signed-out", "offline"]) {
+    assert.equal(await send(missing), false, `a stale ${missing} choice holds the send`)
+    assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0)
+    assert.equal(await evaluate("document.querySelector('.composer-input').value"), "profile the importer")
+    if (missing === "offline") continue
+    await until(`Boolean(document.querySelector('[data-device-start-act="defaults"]'))`, "a choice before switching to the device defaults")
+    if (missing === "account") await both("device-choice-unavailable", [...composer, "[data-device-start]"])
+  }
+  await evaluate("window.stale = 'ready'")
+  await click('[data-device-start-act="defaults"]')
+  await until(`!document.querySelector('[data-device-start]')`, "only the missing account reset")
+  assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0, "the reset does not resend")
+  await press("[data-device-model-picker]")
+  await press('[data-device-accounts="claude"]')
+  await press('[data-device-account="work"]')
+  assert.equal(await send("ready"), true, "the original choices still stand when both return")
   await until(`window.__mockDeviceStarts.length === 1`, "the start sent to build-box")
   const [loaded] = await evaluate("window.__mockDeviceStarts")
   assert.deepEqual([loaded.harness, loaded.tuning, loaded.account], ["claude", { model: "opus" }, "work"], "build-box's model and account")

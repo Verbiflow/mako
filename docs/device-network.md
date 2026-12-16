@@ -25,6 +25,122 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
+On the desktop, opening a listed Thread uses its conversation ID. The project’s **+** opens a choice at the
+button. A new Thread on the original device starts in the project the account lists there, even if it has no Git
+remote. The desk waits for the owner to confirm its checkout before displaying the workspace. It checks the
+account, device, Thread, Session, generation and project again at send. An offline device leaves the local folder
+choice available. Only **Choose a local folder** opens the system picker.
+A new worktree’s owner includes its project and branch with the start reply so the rail can group it with the
+existing Thread immediately. If the account has already listed that Session, the listing takes precedence.
+Only a listing supplies a source for another project start. Equal folder names alone never group Threads.
+
+A definite refusal keeps the first message editable for that account, device and project. If the reply was
+lost, the desktop checks the original receipt, including after restart, before offering another send.
+
+**Start here** asks that device for the relative paths and GitHub origins of the published project’s repositories.
+The person reviews them before **Open here** can use a matching checkout or clone the pushed version. The desk
+checks the project again before placement and checks every local origin before opening a blank composer. This
+keeps local edits and leaves work in progress on the original device. Use Move to bring an existing Thread and
+its worktree. The blank local tab drops the previous device’s workspace when the person was reading a remote
+Thread. Opening a row or listing projects never asks Git to prepare a checkout.
+
+Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.
+A desktop read is available only to the matching account on this device. The host checks the placement after
+looking for a local checkout, before each clone or signed read and again before publishing the project.
+A move can use a grant for a fresh clone. If an existing checkout lacks a commit its own Git cannot fetch,
+the sending device supplies the missing history.
+
+The desk-only `mako:project-here` and peer read `mako:project-source` use the existing host-call envelope.
+An older owner can still take the ordinary start. An unsupported preview leaves the folder choice available.
+The optional listed source stays on the requesting desktop and is removed from the ordinary start sent over the link.
+
+Opening the rail menu for a Thread on another device reads its controls from the owner. The account
+list keeps supplying status and attention for an unopened Session. Opening the conversation starts
+its live stream. Switching away releases the focus lease used for Fin results while the stream keeps
+delivering background updates.
+
+After a move, a desktop can still ask the previous owner for history or prompt versions. The previous
+owner forwards that read with its original correlation ID and a fresh operation ID. A desktop refuses
+to send the read straight back to its caller or forward the same outstanding read from that caller twice.
+This ends cycles in stale listings without marking a device offline. Independent requests can still reach
+the new owner. The router forgets the check as soon as the forward settles.
+
+Overview reads the newest Session’s roster even when you open an older Session or select a Fin in place.
+It stays available on an offline copy without opening the project folder. The account lists up to 100 Fins.
+When the owner supplies a larger count, Overview shows that total and says how many rows have details.
+A full roster replaces the compact list, including questions and answer choices. A copy keeps the last
+reported questions readable. If activity changes which 100 Fins fit in the listing, the live roster
+still supplies their details. A changed membership that the live roster cannot explain leaves just the
+listed rows until the owner sends its next roster.
+
+The Overview, Shiver card, composer and Inbox check which Session supplied a question or stop before
+acting. A disconnected Session or a copy cannot approve a request. The project’s Setup asks remain
+available separately in the Inbox. The local checkout chip and workspace picker ignore remote paths,
+even when a local project has the same folder name.
+
+### Opening a Fin from another device
+
+A Fin running beside its parent appears in the parent's roster. Listing that roster reads no transcripts.
+When you select the Fin on another desktop, the desk sends its parent’s conversation ID and the Fin’s
+Thread ID. The owner looks up that one Fin in its roster and returns its current Session and conversation,
+without reading either journal. The compact roster names only the Fin’s Thread, so opening it again asks the
+owner for the current Session even when an older one is still on the desk. A Fin placed separately opens
+through its own account listing.
+
+The lookup is passive. Only an explicit open that finds a cloud machine asleep can wake it. A personal
+device can read another device’s [reading copy](peer-reading.md) without a compute plan. The first click can work offline, even
+after restart, if the desk already has both a verified route and readable history. A complete owner
+snapshot of the parent can establish all its same-device routes at once. The desk never looks up each
+Fin to populate the roster.
+
+The route index stores up to 2,048 owner confirmations for seven days. It holds the account, device,
+generation, parent and child identities, harness bindings and timestamps. It stores no transcript or
+native path. It checks these identities against the account again after restart and when a copy read
+finishes. A refusal, withdrawal, change of owner or new binding retires the old route. A separately
+listed Session retains its own authority. An older Session on the same device can coexist with the
+one the parent names. A history page that contradicts the selected Session cannot replace it.
+
+The compact list names at most 100 Fins. A child beyond the cap needs explicit owner proof tied to
+the current listing. After that listing changes, another owner answer must establish the omitted
+child again. An incomplete snapshot cannot establish or withdraw membership. A parent’s revision
+can stand still while children change. For equal revisions in one epoch, only a later issued read
+can replace the roster. Each Fin’s own work times and state determine its refresh. Working and
+waiting Fins stay eligible even when their last activity predates the week. A plain idle or settled
+Fin ages from its last work. Reading the parent never advances that clock.
+
+On the owner, a history token confirms the roster as well as the transcript. A roster change
+rotates the token even when the transcript revision stays the same. A second viewer with the old
+token receives the new roster too. The three previous tokens can still page through the same
+pinned history. This keeps one copy of the blocks, base and any open journal for that revision.
+A Fin’s own journal names the parent Session that started it. A lookup names the Session whose
+roster the person opened. Two tabs in one Thread can legitimately give different parent Sessions.
+
+If identity is missing, the desk offers a retry. A verified Fin without history can keep a draft. An outstanding selection follows
+the owner’s return until the person navigates away. An ordinary roster update cannot trigger a retry.
+The desktop’s existing listing event can mark that return with `ownerBack`. Older windows ignore
+the optional hint. Neither the account list nor the device operation format changes.
+
+The desk’s local call (`mako:remote-fin`) uses a narrow owner read (`mako:live-fin`) over the existing host
+link. This is additive. Only an owner that explicitly reports the new call missing needs the compatibility
+read of the parent’s newest history page. An empty answer, a refusal or a dropped connection never triggers
+that larger read.
+
+Run `npx tsx --test scripts/test-remote-fin-{open,router}.ts scripts/test-fin-history-roster.ts` for synthetic
+owner, gateway and reader checks. The switch test measures selection through the next event loop turn
+in memory. It requires zero owner calls and zero repeated copy reads across 128 retained selections.
+
+### Following a conversation
+
+When a device stream has lost updates that the gateway can no longer replay, the desktop host tells its
+windows which conversation missed them. Each open view checks its history with the owner, who can confirm
+that nothing changed or return the current page with its roster and wait. A check already underway finishes
+before one more check covers the gap. This local host event adds no device or gateway operation. Older windows
+ignore the event and still refresh on open. A history check never resends a message.
+
+The desktop asks the current owner for app status, even when the window opened the folder before a move.
+A device answers on its runtime connection. The viewer shows the processes and checks but omits the device's
+loopback address, which would open a port on the viewing computer. Cloud machines use the preview route.
+
 **Today.** A Mac's Thread moves to the cloud and comes back; it moves to a Linux machine only as a cloud Thread run in
 that machine's slots ("Run cloud Threads here", `placeOn`), and comes back only to the Mac it left. A Thread a Linux
 machine or another Mac runs shows its place on the desk (`DeviceRunPlace`) and offers nothing. A Thread can't go
@@ -41,7 +157,7 @@ answer and how the bytes travel:
 | Asked of | the owner's host (`mako:thread-move`) | the same |
 | Weighed first | tree (`treeCut`), harnesses (`checkHarnesses`), access (`checkMoveAccess`) | the same, against the device's harnesses |
 | Destination made ready | a cloud Thread and its machine (`mako:move-ready` through the Thread) | the device clones the remote or finds its checkout, makes the Thread's worktree (`mako:move-ready` on the device) |
-| Bytes | the cloud Thread's records | the owner's own originals in the account (`/v1/devices/<owner>/originals`), read by the destination |
+| Bytes | the cloud Thread's records | private temporary files over the runtime link, or the owner's originals for older devices |
 | Keeper | the cloud Thread's object | the destination's Thread store |
 | Hand-over | the account runs the operations (`MoveHandOverRequest`) | the destination runs the same request itself (`mako:move-hand-over`) |
 | The owner after | follows it as the cloud's | follows it as the device's, as any other device's Thread |
@@ -73,6 +189,19 @@ kept as one, and the worktree the plan made first goes. The device it came from 
 the other device and records it so (`ThreadStore.movedOn`), so its windows, rail and `thread_move` treat it as that
 device's (`test-cloud-takes.ts`, `test-cloud-conversations.ts`).
 
+A return and a follow check each registered worktree against its repository, Git directory and backlink.
+A missing worktree can reconnect to its original branch and index. A replacement clone at that path cannot
+stand in for it. When taking a project from the cloud, repository slots stay relative to the carried project
+folder, including shared subdirectories. Older carries that named only the first repository use the common parent.
+
+Before changing files, the host imports every bundle and checks each local snapshot. It plans any three-way
+merge from the saved copies and checks the member again before writing it. A take leaves an existing branch
+at another commit alone. A return records the exact result it expects before each write. After a restart
+it accepts only a verified result. Before rollback, the host records that the project may be partly updated.
+If a late edit or an interruption prevents verified rollback, the warning and original copies stay with the
+return plan. Restarting reconciles ownership without repeating the checkout or rollback. A failed take removes
+only disposable worktrees that still match what it created or applied.
+
 ## 2. A move to a device
 
 The owner's host runs it, the same `CloudMoves` with its destination named (`MoveDestination`, `@mako/protocol/moves`).
@@ -82,16 +211,18 @@ Each step is the cloud's, in order:
    `moves`: the version of device moves it speaks, and each harness with whether it's signed in and resumes a session
    in another folder). A Session on a harness the device lacks, hasn't signed in, or can't resume in another folder
    refuses the move here, before anything changes, with its fix (section 4).
-2. **Ahead.** The checkpoint, the carry and each Session's records go to the account under this device's own originals
-   (`deviceOriginals(self)`, where its harness records are kept whole), content-addressed, so a repeat sends nothing.
-   Only the device itself writes there and any device of the account reads it. A checkpoint there is kept as a cold
-   one is, never collected; an account without the cloud's records (the free tier) moves between devices later, its
-   bytes in chunks over the runtime links. The destination is asked to get ready
+2. **Ahead.** Device moves version 3 sends required bytes over the same direct or relayed runtime link
+   as the other calls. Neither an archive nor a cloud machine is needed. Older devices keep reading the
+   owner's originals. A Windows sender requires version 3 so drive and UNC paths can be mapped
+   under the destination checkout. The destination is asked to get ready
    (`mako:move-ready`, with `from`, this device's ID): it finds its checkout of the Thread's remote, or clones it
-   (`PlacedCheckouts`, as a placed Fin's start does), makes the Thread's worktree on its branch at the checkpoint's
-   head, and answers the folder there. When it retries a project it compares the resolved project folder with
-   Git's checkout paths so a symlink above the folder doesn't cause another clone. It can stage the checkpoint
-   and records ahead (`mako:move-stage`). If the destination is off or can't clone, the Thread stays here.
+   (`PlacedCheckouts`). It reserves an exclusive detached worktree for each repository and records its identity,
+   HEAD and original checkout state. A return uses the last departure's recorded state. When it retries a project it compares the resolved project folder with
+   Git's checkout paths so a symlink above the folder doesn't cause another clone. The sender binds the
+   temporary files to the account, both devices, project, Thread, Session generations and move. The receiver
+   checks the calling device, access switch and grant before taking files and again before claiming the move.
+   The checkpoint and records must stage successfully (`mako:move-stage`) before a version 3 release.
+   If any required part fails, the Thread stays here.
 3. **Released.** As for the cloud: only once nothing in it works, or with its turns paused for a handoff.
    The provider has a short grace period to stop. The move waits separately for outstanding workspace saves,
    up to five minutes or the earlier shutdown deadline. It checks every Session again before release. While the
@@ -104,11 +235,20 @@ Each step is the cloud's, in order:
    since a harness whose own session keeps none (Codex's) would go on untitled there; the Thread's own name, which
    every device's list reads, comes with the hand-over's Thread. The destination:
    - applies the checkpoint and the carry, writes each Session's records into its harness's store, reading them from
-     the owner's originals (`MoveArrival`, the machine's own, with the owner's records link);
+     the move's local record link or the owner's originals through the same `MoveArrival` code.
    - reads Git at the destination after applying the checkpoint. It registers the whole checkout, claims each
      Session one generation on and records the answer in one transaction (`ThreadStore.claim`). A sender that
      sees the claim can move the Thread on immediately with every repository. A restart after that commit can
      use the receipt without registering the checkout or opening the Sessions again.
+   - sets up a multi-repository mirror before opening a Session. Every slot must match the destination project's
+     complete repository layout and Git worktree registrations. The destination writes its own
+     `.mako-project.json` exclusively and uses its approved recipe and local instructions under the checkout's
+     existing grants. Sender-side project files, home files and files outside the project stay out of the mirror.
+     A conflicting marker or a change to existing instructions stops the move. A carry never overwrites a local file.
+   - records the recipe fingerprint and pending setup before claiming. After a restart, a claimed, pending
+     setup can finish locally after checking ownership, access, the recipe and each checkout again. If placement
+     or opening was interrupted, access changed or a revoked file cannot be removed, the Thread stays on the
+     destination. Check its project there before continuing. Mako does not replay an uncertain operation.
    - then runs the rest in order, each once by its operation's ID. One that fails after the claim leaves the Thread
      the device's, as after a cloud claim. The next message starts it again. Before resuming or retrying an
      operation, the destination checks that it still owns the exact Session generations it claimed. A receipt
@@ -119,14 +259,58 @@ Each step is the cloud's, in order:
    `MOVE_ANSWER_WAIT_MS`). Claimed, it confirms in its own store and follows the Thread as the device's. Refused, it
    takes the Thread back (`reclaim`) and any paused turn goes on here. An answer lost on the way is asked for again;
    until one comes the Thread runs nowhere (`unsettled`), said with the device's name and state. A refusal the owner
-   asks for itself (it couldn't send the hand-over) is recorded only if the destination hasn't claimed
-   (`mako:move-refuse`); otherwise the claim stands and the move goes on.
+   asks for itself goes through `mako:move-refuse`. For a device transfer, the sender saves its intent
+   before dispatch. If it restarts there or loses confirmation, it never repeats the handover.
+   The receiver handles refusal and acceptance in order. It can refuse an unaccepted move for good,
+   even if the original request arrives later. Once accepted, the handover runs through to its stored
+   outcome. A timeout alone never returns ownership to the sender.
+
+The required set includes every repository checkpoint, the carry and each moving Session's native records.
+The catalog uses `RecordSync` with immutable pages and packed chunks. The receiver only accepts those files
+under its private move directory. Each Thread can stage up to 512 MiB of encoded records and Git bundles
+across 32,768 files, including the existing 96 MiB limit per checkpoint. This bounds a disconnected
+move's disk use and the memory and inode cost of many small records. It allows five full checkpoints
+with 32 MiB left for records and the carry. An over-limit set found during preparation stops the move
+before any turns pause. Push large commits first or keep the Thread on the source device.
+
+Space is checked separately. The scratch copy driver verifies existing ranges and estimates all required
+files before sending. It checks free blocks and any reported quota again while writing, leaving a 64 MiB
+reserve. Restoring Git and native records may need additional space. A failed restore prevents the claim.
+Move calls carry up to 2 MiB at once so base64 and metadata fit the direct route's 4 MiB frame. After
+a disconnect the sender can recheck and resume the files. After dispatch it asks for the ownership
+receipt by move ID. A claim or refusal retires the temporary files.
+
+A move offers up to 64 first-parent commits per repository. The receiver selects the newest one it
+can prove it holds. If it lacks a published base it tries ordinary Git without updating any branch,
+tag or tracking ref. A signed, explicit desktop move with a current device grant may also ask for a
+read-only GitHub operation scoped to that account, destination and repository. A confirmed project
+start can supply its own scoped access. Checking the offer, listing projects and placing agents never
+activate that access. An older device keeps its original checkout path.
+
+If Git cannot reach the remote, a device can start with an empty repository. The move sends the
+screened history the recipient lacks, the staged tree and the working tree including untracked files.
+No branch is pushed. A large number of source files cannot make a directory optional. An untracked
+source file larger than the 8 MiB screening limit stops the move until it is handled separately.
+Non-Git folders, conflicting names and submodules require a different checkout.
+The destination checks every repository, ignored-file collision and project instruction before writing
+the first checkout. A returning linked worktree must still share Git’s common directory with the
+registered repository and point back to its original path. A separate clone with identical contents
+cannot take its place. The device checks again under the index lock before writing. It verifies
+the resulting trees, ownership and access again before claiming the
+Thread. Another Thread sharing the checkout prevents a move. If the host stops during a write, only
+a matching recorded result can complete that step.
+
+Version 3 leaves files outside the project on their original device and lists them in the move result.
+Optional scratch stays separate. Use `scratchList` to page through a folder, then preview and copy just
+the files or subfolders needed with `scratch`. This selection can be smaller than the folder and can wait
+until after the move. It never replaces a required checkpoint or authorizes credentials. Each device
+resolves repository paths under its own project root, including Windows drive and share roots.
 
 The destination's folder isn't the owner's: `/Users/ada/app` on one Mac is `/home/ada/projects/app` on a Linux
 machine. Each Session opens there resumed in a folder other than its own, as its harness declares it can
 (`live.resume.elsewhere`), the way a slot's Thread does (`slot-folders.ts`, whose mapping moves into the arrival). Where
-the paths match (two Macs of one user, the same projects folder) nothing is mapped. The carry's files outside the
-folder land only where the same path can be written; the rest stay and are named (`MoveLeft`, `elsewhere`).
+the paths match (two Macs of one user, the same projects folder) nothing is mapped. Older devices also accept files outside the
+folder where the same path can be written. The rest stay and are named (`MoveLeft`, `elsewhere`).
 
 Each ready device names where the worktree and sessions go and whether the device can use the project’s variables.
 During the move the location button names the destination, including for screen readers.
@@ -152,10 +336,29 @@ harness and has not expired. Sessions using the default login rely on the destin
 The source keeps each Session’s exact account binding through launch, including an explicit default.
 Changing that binding during preparation stops the move.
 
+Once the parent’s machine passes its readiness checks and receives the checkout and Session records,
+it can apply them while up to three selected Fins prepare on their own machines. Only the first
+batch can start before the parent finishes staging. A partial batch goes first, so for four Fins
+only one machine starts early. Time on those machines can count even if the parent fails. All
+machines must finish staging before the first pause. Each Thread sends its final changes after
+its own release.
+
+The source records each reservation intent before dispatch and waits for outstanding transfers
+before cancelling unused reservations. A timeout, disconnect or incomplete answer after a reserve
+or start can leave the outcome unknown even when another Fin was refused first. If that happens,
+or the host stops during admission, the move stays here for recovery. The source cancels outstanding
+reservations by ID without repeating a reserve or start or automatically refusing the parent.
+
 For another device the selection goes in `MoveTarget.withFins`. Without it, moving a parent leaves the Fins running where they are. Each selected
 worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
 checks the whole selection and confirms every report route. It transfers up to three Fin worktrees at
 once and applies their checkpoints in turn because sibling worktrees share Git’s temporary refs.
+Version 3 releases each receiver slot as soon as its batch commits. The receiver keeps at most eight open file transfers.
+Before sending a Fin's files, the source records that an unused destination needs cleanup. Only a Fin
+about to move replaces that record with its move plan. If preparation fails, the parent stays here or
+a sibling's receipt is missing, the source discards unstarted Fins' temporary files and asks the receiver
+to refuse those probes. A restarted host retries outstanding cleanup without starting a Fin. A dispatched
+move keeps its own state until the destination answers.
 `mako:move-ready` takes an optional `from.following` with the parent, its move ID and the original start operation. Only a receiver
 that accepts Fin worktrees answers `following: true`. An older receiver refuses the extra field or omits
 the answer. This leaves ordinary device moves compatible without a new minimum link version.
@@ -245,7 +448,20 @@ driver finds both phone Threads by their title again.
 
 ## 3. Starting anywhere
 
-**Today.** The desk's composer chooses Local or Cloud. The phone and the laptop browser choose a Mac or the cloud.
+On the phone and in a browser, **New Thread** lists each device and project folder separately. A common
+GitHub origin groups the choices for display. A listed folder starts directly on its device, including folders
+without a remote. Only typing a repository asks the device to find or clone it. Devices need no cloud subscription.
+When a listing omits the project, the chosen device must resolve its worktrees before its folders appear.
+Changing the destination clears the project. A remembered choice applies only to that account, device and folder.
+
+The composer pins the Session that named the project. It checks the account, device, Thread, conversation,
+Session and generation again after asking which Apex covers a message. The owner checks its own listing after
+preparing the start. A Thread’s **+** uses the exact Session folder, including a shared worktree. The store
+commits the sibling or Apex handover only after its first journal is written. Refusal leaves the draft in place.
+
+The optional `webSource` on `mako:live-start` uses the existing host call. Existing callers omit it. Older owners
+can still take a listed project start with the browser’s checks. A **+** carries a fresh Session ID, so an owner
+without this support refuses the unknown Session before starting. There is no second placement request.
 
 A new Thread starts on the place the composer's picker names. On a device it's `mako:live-start` on that device's
 host with the project's folder there: the device's checkout of the project's remote, cloned when it has none
@@ -255,19 +471,37 @@ asleep isn't offered (section 4).
 **Built:** PR 2. `mako:live-start` takes `options.device`; the desk's host (`CloudConversations`, `#startOn`) reads
 the folder's `origin`, asks the device for its checkout of it with `mako:place-checkout` (gateway-allowed,
 `PlacedCheckouts.find`, so a clone under way for a placed Fin is the start's too) rather than a move's preparation,
-starts there in that folder, and follows the conversation as that device's from its first batch. The web app's New
-starts on any device the same way, cloning a GitHub repository typed for a device first. A device that's quiet, never
-connected or behind on Mako isn't offered; a project with no remote says so on each device's row.
+starts there in that folder, and follows the conversation as that device's from its first batch. A device that’s quiet, has never connected or needs an update cannot take a start.
 
 PR 4: a device has one checkout finder (`Conversations.checkouts`), which a start there, a Thread moved there and a Fin
-placed there all ask, and it keys a find by remote from its first look, so a start and a move of the same project at
-once clone it once. With a device chosen, the desk's harness and model chip lists that device's harnesses, each one's
+placed there all ask. Only requests for the same repositories under the same authorization and with
+the same fallback can share a clone in progress. With a device chosen, the desk's harness and model chip lists that device's harnesses, each one's
 models and accounts there, read from it (`mako:device-harnesses`, relayed to the device's `mako:place-harnesses`), and
 the start carries the model and account chosen there, nothing of this Mac's. The web app and the phone already list a
 Mac's harnesses from that Mac (`macCatalog`). A harness is signed in there when its profile doesn't refuse for want of
 a login and its active account isn't read signed out (`HarnessAccount.signedOut`): Codex lists its models whatever its
 login, so its own login with no credentials and no other provider in its config is read signed out. A key in the
 host's environment doesn't count, since no launch passes it on (docs/multiple-accounts.md, rule 5). The live proof found a Codex with no login there read ready.
+
+The desktop checks the chosen device again on Send. If it cannot answer, or a model or account chosen there is
+gone or signed out, the message stays in the composer. Choosing a replacement or accepting that device’s default
+for the missing choice keeps the other choice. The destination checks explicit choices again before starting.
+A paired device needs no cloud subscription for these checks.
+
+An open Thread takes its model and tuning from its owner. A matching local folder or native session ID says
+nothing about that remote Session. A move carries the running model and its options ahead of older saved settings.
+The source checks each tab’s settings and account again when it releases ownership. The move plan keeps the
+live access mode separately from the grant it sends. A harness reporting no mode can use the saved grant.
+If the tab and the saved grant disagree, either may be newer. Open the tab on its device and choose its
+access level again before moving. The source also checks a recovered release before sending a handoff
+that has no answer yet. After restart or eviction, the host
+reads the pin from the active binding in the journal listing, without opening the transcript. The pin stays
+on the host. A missing binding stops the move until the tab reconnects.
+
+A named account is local to one device. Switch the Thread to the harness’s default account before moving
+between devices. An explicit default requires the destination’s own default login, even when a named account
+is active. The destination reports a missing login as it prepares and checks again before claiming the Thread.
+An unpinned tab can use the destination’s active account. Cloud moves use their own provisioned sign-ins.
 
 ## 4. What stops a place, and the one action for each
 
@@ -327,6 +561,35 @@ ends; and with `--ssh`, a Linux container this Mac set up, set up again by itsel
 Asleep and off are the account's word: a device's runtime link says why it goes quiet (`going-quiet` with `sleep`,
 `quit` or `sign-out`), the account keeps it, and `device-quiet` and `/v1/devices` carry it. Quiet without a word (a
 crash, a pulled cable, a lost network) reads as off.
+
+A wake checks both the account link and the device runtime link, even when the last reply was recent. A network
+change can strand both sockets without closing either. Each open link gets one ping and the same 1.5 seconds to
+answer as a machine wake. Repeated wakes and watched sends share that check without extending the deadline.
+Only an unanswered link reconnects. An ordinary request to reach the account still trusts a recent frame.
+
+While signed in, a device host listens for address and default route changes even with direct routes off. On
+macOS the bundled helper watches System Configuration. On Windows the host helper listens to IP Helper. Linux
+uses `ip monitor` where installed. A burst shares a single 200 ms window starting at the first notification.
+The host checks the account and runtime links as above. Each viewer session also runs its existing wake check.
+Watches on the same connection share one ping. If the connection stays silent, the watches end so their readers
+can subscribe again. A call that lost its answer stays unknown and is never replayed by this check. Healthy
+connections and the HTTP pool stay open.
+If the links need a new token after the switch, the next refresh uses a fresh HTTP connection. Going to sleep
+cancels pending notifications and holds off new ones until wake or the end of the runtime's quiet period.
+
+A missing or failed listener falls back to address changes seen by the direct listener's existing check, where
+enabled. Without a signal, an otherwise idle link still checks for over 60 seconds of silence at each 25-second
+heartbeat. A switch that keeps the same addresses can still be heard through a default route change.
+
+When an owner sends an update to a gateway watcher, three seconds of silence on its runtime link trigger one
+ping. Any incoming frame settles that check immediately. A later send starts its own check, even if the previous
+deadline hasn't passed.
+
+The host lets the socket deliver queued frames before acting on a missed heartbeat or probe. A watched update
+and a machine wake each allow 1.5 seconds for a reply. Ownership work waiting on the account allows three seconds.
+A frame counts only if it arrived after the probe began, even when the timestamps match. The idle heartbeat leaves
+an active wake to finish its own check. A reply keeps the original socket and closes any unused spare. An unanswered
+probe replaces the link without repeating an operation or changing the account's rules for reporting a device quiet.
 
 A device's version of moves is its own word (`AgentsCapabilities.moves`), read as the picker opens, never guessed from
 the app's version: an older device's answer has none, and it reads "needs Mako's update".
@@ -415,6 +678,60 @@ desk: an open Thread's chip lists every other device of the account that runs Th
 there, Use Claude Code). A Thread another device runs has the same chip (`DeviceRunPlace`): this Mac, the other devices and the
 cloud, its moves asked of the device that runs it (`CloudConversations` relays `mako:thread-move` and its check to
 that device), which takes it straight there. `test-thread-move-ui.mjs` scenes 16 and 17.
+
+A device checks for waiting messages when it receives the list, when a Session returns to it, or
+when that Session’s queue changes. Before asking the account to take a message off the list, the
+owner commits its input and placement to a private intake record. It checks the same account,
+device, Thread, conversation, Session and owner generation again at admission. It leaves a Session
+alone while it is unlisted, moving, archived or owned elsewhere.
+
+A lost claim reply or a process exit can leave only that record. On a matching listing the owner
+checks the local request journal. A matching receipt stands, even for a turn that already finished.
+Without a receipt the journal shows the original message as uncertain. Neither a missing message
+on the list nor an unanswered claim permits another claim or another turn. A refusal or a durable
+journal result clears the intake immediately.
+
+The local intake holds at most 128 reservations and 8 MiB of input. At capacity new messages stay
+with the account. Released slots wake only messages held back before a claim. The owner checks
+the current listing and placement again without polling the account.
+
+After seven days, or at the next intake access if the desktop was off, unresolved reservations
+release their slots and lose their words and identities. A fixed Bloom filter keeps six bits per
+expired ID in a shared pool of 8,388,608 bits. Its bits never clear. A collision can leave a fresh
+message waiting at the account, but an expired claim cannot run again. The intake stays on the
+receiving desktop and never travels with the Session.
+
+Sending to a Thread on another device and moving it are separate actions. The owner can accept a message or
+steer while a move is blocked. An offline copy hides the picker. When the account reports that a quiet
+device is back, the window reads the live Thread again without waiting for the next wake probe. A move
+check from an open picker can also reach the owner while the host remembers it as offline. Even a refusal
+to move proves it answered. A failed check leaves the copy in place. These reads never resend a message
+or move a Thread.
+
+When the live Thread is running a turn, choosing a device asks its owner to hand off that turn. The owner
+checks the worktree, the destination and the Fin routes before pausing. Picking the cloud from another
+device still moves between turns. An offline copy cannot request a pause based on stale activity.
+
+Watched conversations on the same device connection share a liveness check while it waits for an
+answer. A wake or another silent conversation can shorten the wait but never extend it. Any frame on
+that socket answers the check. A replacement socket inherits no pending check.
+
+The host closes its account before the last calls finish. While those calls drain, a conversation
+that loses its stream cannot open another connection through the closed account.
+
+The desktop and web readers combine a whole Session list with changes on the account stream.
+A refresh can fill a gap even if a later event arrived while the read was in flight. For each
+Session, waiting queue, quiet device and archived Thread, `AccountSessions` keeps the number
+of the latest change since the last snapshot. A withdrawal counts even when the reader has
+yet to see the row. The snapshot replaces everything it covers and leaves later changes intact.
+Only a snapshot older than the last whole read is discarded. A snapshot at the same number
+can correct the list. A change of account clears the list, pending events and numbers together.
+This is local bookkeeping. The messages exchanged between builds stay the same.
+
+When the account reconnects during a session list request, it needs a fresh list for the new connection.
+The host combines overlapping requests into one follow-up read even if the earlier read failed. A failure
+alone does not schedule a retry. See `test-cloud-conversations.ts` and `test-owner-check.ts`.
+
 PR 9, on the phone and in the laptop's browser: a Thread a Mac or a machine runs offers Move to… when the account has
 another device or the cloud; its sheet (`MoveSheet`) lists the cloud and every other device (`places`), each awake one
 weighed by the Thread's device as the sheet opens (`mako:thread-move-check`, `checkDeviceMove`) and said on its row:

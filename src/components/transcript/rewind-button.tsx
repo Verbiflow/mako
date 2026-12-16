@@ -7,7 +7,7 @@ import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { acp, useAcp } from "@/state/acp"
 import { requestOf } from "@/state/acp-state"
 import { scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
-import { useThreadTitles } from "@/state/thread-titles"
+import { useThreadTitleLookup } from "@/state/thread-titles"
 import type { RewindPreview } from "@/lib/types"
 import { useViewOnly } from "./view-only"
 
@@ -293,12 +293,12 @@ function OthersWarning({ preview, thread }: { preview: RewindPreview; thread: st
 
 /** Who changed one file since the checkpoint, in a few words. */
 function WritersLabel({ writers, thread }: { writers: RewindWriter[] | undefined; thread: string | undefined }) {
-  const titles = useThreadTitles((state) => state.byThread)
+  const titleOf = useThreadTitleLookup()
   if (!writers?.length) return null
   const words = writers.map((writer) => {
     if (writer.kind === "person") return "You"
     if (writer.kind === "unknown") return "Unknown"
-    const name = writer.thread === thread ? "This thread" : (titles[writer.thread]?.title ?? "Another thread")
+    const name = writer.thread === thread ? "This thread" : (titleOf(writer.thread) ?? "Another thread")
     return writer.sure ? name : `${name}?`
   })
   const others = writers.some((writer) => other(writer, thread))

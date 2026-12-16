@@ -115,6 +115,23 @@ async function holding(conversation: Awaited<ReturnType<typeof open>>) {
 
 try {
   {
+    // Stop alone has no subsequent Close to tell the host that the turn ended.
+    const first = await open({ interrupt: "exit" })
+    await holding(first)
+    await assert.rejects(codex.cancel(first.id))
+    assert.ok(providerProcessGone(first.process.child))
+    assert.equal(session(first.id)?.connection, "disconnected")
+    assert.equal(session(first.id)?.status, "failed")
+    const second = await open({}, { id: first.id, resume: first.thread })
+    assert.equal(second.thread, first.thread)
+    await second.prompt("next")
+    await until(() => session(second.id)?.status === "ready", "the new turn finishes")
+    assert.deepEqual(texts(first.id), ["holding", "answered next"])
+    await codex.close(second.id)
+    console.log("PASS: exit during Stop disconnects the session and the next message resumes without replay")
+  }
+
+  {
     // (1) A graceful end, idle: one SIGTERM and the process is gone.
     const idle = await open()
     await idle.prompt("hello")

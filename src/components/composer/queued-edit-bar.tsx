@@ -48,7 +48,7 @@ export function QueuedEditBar({
           </button>
         </>
       ) : (
-        <span className="min-w-0 truncate font-medium text-muted-foreground">Editing queued message</span>
+        <span className="min-w-0 truncate font-medium text-muted-foreground">{standing.kind === "missing" ? "Original no longer waiting. Copy your draft before canceling." : "Editing queued message"}</span>
       )}
       <span className="ml-auto flex shrink-0 items-center gap-2">
         {!said && canSteer ? (

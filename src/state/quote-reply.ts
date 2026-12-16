@@ -1,4 +1,6 @@
 import type { QuoteDetail } from "@/lib/context-detail"
+import { referenceName } from "@/state/reference-names"
+import { threadTitle } from "@/state/thread-titles"
 import { threadReferenceId } from "@/lib/mentions"
 import { activeAcp, type AcpState } from "@/state/acp-state"
 import type { ThreadRef } from "@/lib/types"
@@ -50,10 +52,10 @@ export function quoteConversation(
     ? (threads.threads.find((entry) => entry.path === path) ??
       (threads.viewing?.ref.path === path ? threads.viewing.ref : undefined))
     : undefined
-  if (ref) return named(ref.harness, threadReferenceId(ref), ref.title ?? live?.title)
+  if (ref) return named(ref.harness, threadReferenceId(ref), referenceName(ref) ?? ref.title ?? live?.title)
   const nativeId = live?.kind === "live" ? live.session.nativeId : undefined
   if (!live || !nativeId) return undefined
-  return named(live.harness, nativeId, live.title ?? (live.kind === "live" ? live.session.title : undefined))
+  return named(live.harness, nativeId, threadTitle(live.threadId, path) ?? live.title ?? (live.kind === "live" ? live.session.title : undefined))
 }
 
 function named(harness: string, id: string, title: string | undefined): NonNullable<QuoteDetail["conversation"]> {

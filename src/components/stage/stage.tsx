@@ -273,7 +273,7 @@ export function Stage() {
               <SideRail surfaces={sideSurfaces} activeId={shownSide.id} />
               <div ref={companionBody} className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <ErrorBoundary key={shownSide.id} surface={shownSide.label}>
-                  <CompanionBody render={shownSide.render} />
+                  <CompanionBody render={shownSide.render} agents={shownSide.id === APEX_COMPANION} />
                 </ErrorBoundary>
               </div>
             </div>
@@ -345,7 +345,9 @@ const AgentSurface = memo(function AgentSurface({ session, composer, paneId }: A
 
 const CompanionBody = memo(function CompanionBody({
   render: Render,
+  agents,
 }: {
+  agents?: boolean
   render: React.ComponentType<Record<never, never>>
 }) {
   const focus = useWorkspaceFocus()
@@ -355,6 +357,9 @@ const CompanionBody = memo(function CompanionBody({
   const kept = useSession((state) => Boolean(off && state.git?.cwd === focus.cwd && state.elsewhere === focus.elsewhere))
   const why = useQuietWhy()
   if (!off) return <Render />
+  // The roster comes from the conversation, independently of its folder. Folding and opening a Fin
+  // still work while the owner is off. The panel checks the roster's own owner before offering actions.
+  if (agents) return <><QuietPanelLine device={off} why={why} /><div className="min-h-0 flex-1"><Render /></div></>
   if (kept)
     return (
       <div className="flex h-full min-h-0 flex-col">
@@ -367,7 +372,7 @@ const CompanionBody = memo(function CompanionBody({
     )
   return (
     <div data-device-off className="h-full">
-      <Blank icon={<MoonIcon />} title={quietTitle(off, why)} body={`${quietFix(off, why)} Its changes, files and agents show here once it's back.`} action={<WakeOrContinue device={off} />} />
+      <Blank icon={<MoonIcon />} title={quietTitle(off, why)} body={`${quietFix(off, why)} Its changes and files show here once it's back.`} action={<WakeOrContinue device={off} />} />
     </div>
   )
 })

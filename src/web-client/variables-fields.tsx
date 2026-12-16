@@ -1,7 +1,5 @@
-import { useRef, useState, type FormEvent } from "react"
-import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
 import { VARIABLE_VALUE_MAX } from "@mako/host/contracts/project-variables"
-import { answerVariables, variablesReady } from "@/state/project-variables"
+import { VariableForm, type VariableCard, type VariableFields } from "@/components/composer/variable-form"
 
 /**
  * The values an agent asked for (`variables` ask), typed on the phone or in a browser: a secure field each, then
@@ -9,27 +7,11 @@ import { answerVariables, variablesReady } from "@/state/project-variables"
  * there as Settings' are, and only then answers the ask; or Not now, which tells the agent plainly so it goes on without
  * them. A value lives in this card until Provide sends it, and is cleared as it goes.
  */
-export function WebVariablesFields({ provide, allow, keep, onAnswer }: { provide: VariablesProvide; allow: string; keep: string; onAnswer: (allow: boolean) => Promise<boolean> }) {
-  const [values, setValues] = useState<Record<string, string>>({})
-  const [busy, setBusy] = useState(false)
-  const sending = useRef(false)
-  const ready = variablesReady(provide.names, values)
-  const answer = async (allowed: boolean) => {
-    if (sending.current) return
-    sending.current = true
-    setBusy(true)
-    const typed = values
-    setValues({})
-    const landed = await answerVariables(provide, typed, allowed, onAnswer)
-    if (!landed) {
-      sending.current = false
-      setBusy(false)
-    }
-  }
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (ready) void answer(true)
-  }
+export function WebVariablesFields(card: VariableCard) {
+  return <VariableForm {...card} fields={BrowserFields} />
+}
+
+function BrowserFields({ provide, allow, keep, values, busy, ready, change, decline, submit }: VariableFields) {
   return (
     <form data-variables-ask={provide.names.join(",")} aria-busy={busy || undefined} className="flex flex-col gap-2" onSubmit={submit}>
       {provide.names.map((name, index) => (
@@ -49,13 +31,13 @@ export function WebVariablesFields({ provide, allow, keep, onAnswer }: { provide
             data-variable={name}
             disabled={busy}
             value={values[name] ?? ""}
-            onChange={(event) => setValues((typed) => ({ ...typed, [name]: event.target.value }))}
+            onChange={(event) => change(name, event.target.value)}
             className="web-ask-input font-mono"
           />
         </label>
       ))}
       <div className="web-ask-actions">
-        <button type="button" data-agent-answer="keep" disabled={busy} onClick={() => void answer(false)} className="web-ask-dismiss">
+        <button type="button" data-agent-answer="keep" disabled={busy} onClick={decline} className="web-ask-dismiss">
           {keep}
         </button>
         <button type="submit" data-agent-answer="allow" data-primary disabled={busy || !ready} className="web-ask-send">

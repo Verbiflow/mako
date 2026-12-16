@@ -2,10 +2,12 @@ import { agentOrder, harnessesByRecency } from "@mako/host/contracts/agent-order
 import type { ThreadWorktrees } from "@mako/host/contracts/thread-worktrees"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
-import { projectFolder, pathInside } from "@mako/host/contracts/worktree-paths"
+import { DeviceProjects, type StartProject } from "./device-projects"
+export type { StartProject } from "./device-projects"
 import type { AccountListState } from "./account-list"
 import type { Catalog, OfferedHarness } from "./start"
 import { choosable, CLOUD_PLACE, defaultPlace, placeList, type Place } from "@mako/host/contracts/run-places"
+import { typedRepository } from "./account"
 import { deviceReadings } from "./device-readings"
 
 /**
@@ -61,29 +63,9 @@ export function awakeMacs(list: ListParts): DevicePlace[] {
  */
 export { defaultPlace }
 
-/** A project a Thread can start in: a Mac's folder, by its own path, or a cloud repository's address. */
-export interface StartProject {
-  /** The folder on the Mac, or the repository's URL for the cloud. */
-  id: string
-  name: string
-  usedAt: number
-}
-
-/**
- * A Mac's projects, read from the account's own list of its Sessions (each row carries its folder), the most recently
- * worked in first. A Session in one of Mako's worktrees counts for the project it was made from (`projectFolder`, the
- * desk's own mapping); one under the worktree root that no worktree claims any more is passed over.
- */
+/** The projects of the single device chosen for a new Apex. */
 export function macProjects(rows: readonly ListedSession[], deviceId: string, worktrees: ThreadWorktrees | undefined): StartProject[] {
-  const used = new Map<string, number>()
-  for (const row of rows) {
-    if (row.runsOn.kind !== "device" || row.runsOn.deviceId !== deviceId || !row.folder) continue
-    const inWorktree = projectFolder(worktrees?.worktrees, row.folder)
-    if (!inWorktree && worktrees && pathInside(worktrees.root, row.folder)) continue
-    const folder = inWorktree ?? row.folder
-    used.set(folder, Math.max(used.get(folder) ?? 0, Date.parse(row.activityAt)))
-  }
-  return [...used].sort(([, left], [, right]) => right - left).map(([folder, usedAt]) => ({ id: folder, name: folder.split("/").filter(Boolean).at(-1) ?? folder, usedAt }))
+  return new DeviceProjects().read(rows, worktrees && new Map([[deviceId, worktrees]])).filter((each) => each.device === deviceId)
 }
 
 /**
@@ -94,30 +76,44 @@ export function harnessOrder(rows: readonly ListedSession[], signedIn: readonly 
   return agentOrder({ signedIn, order, recent: harnessesByRecency(rows.map((row) => ({ harness: row.harness, updatedAt: row.activityAt }))) })
 }
 
+/** Once a draft has a project, a list update can never redirect it. A null
+ * choice means the destination changed and needs a fresh choice. */
+export function draftProject(projects: readonly StartProject[] | undefined, picked: string | null | undefined, remembered?: string): string | undefined {
+  if (picked === undefined) return projects?.find((each) => each.id === remembered)?.id
+  if (!picked) return undefined
+  if (projects?.some((each) => each.id === picked)) return picked
+  return picked.startsWith("https://github.com/") && typedRepository(picked) ? picked : undefined
+}
+
 /** What a phone remembers of its starts, per place: the project and the harness and model last started there. */
 const StartMemorySchema = z.object({
   place: z.string().optional(),
   loadouts: z.record(z.string(), z.object({ project: z.string().optional(), harness: z.string().optional(), model: z.string().optional() })).default({}),
 })
 export type StartMemory = z.infer<typeof StartMemorySchema>
-const MEMORY_KEY = "mako:web:start"
+// The old unscoped key may hold another account's project paths. Never adopt it.
+const startKey = (account: string) => `mako:web:start:${account}`
 
-export function readStartMemory(): StartMemory {
+export function readStartMemory(account: string): StartMemory {
   try {
-    return StartMemorySchema.parse(JSON.parse(localStorage.getItem(MEMORY_KEY) ?? "{}"))
+    return StartMemorySchema.parse(JSON.parse(localStorage.getItem(startKey(account)) ?? "{}"))
   } catch {
     return StartMemorySchema.parse({})
   }
 }
 
 /** A start, remembered: its place becomes the default, and its project and loadout the defaults there. */
-export function rememberStart(place: PlaceKey, loadout: { project: string; harness: string; model: string | undefined }): void {
-  const memory = readStartMemory()
+export function rememberStart(account: string, place: PlaceKey, loadout: { project: string; harness: string; model: string | undefined }): void {
+  const memory = readStartMemory(account)
   memory.place = place
   const kept: StartMemory["loadouts"][string] = { project: loadout.project, harness: loadout.harness }
   if (loadout.model) kept.model = loadout.model
   memory.loadouts[place] = kept
-  localStorage.setItem(MEMORY_KEY, JSON.stringify(memory))
+  try {
+    localStorage.setItem(startKey(account), JSON.stringify(memory))
+  } catch {
+    // The Thread already started. Refused storage only loses the next default.
+  }
 }
 
 /** A place's harnesses, signed-in first, in the desk's own order (`agentOrder`: recent on the account, then the person's). */
@@ -128,6 +124,18 @@ export function orderedHarnesses(catalog: Catalog, rows: readonly ListedSession[
     return at === -1 ? order.length + catalog.order.indexOf(harness) : at
   }
   return [...catalog.harnesses].sort((left, right) => rank(left.harness) - rank(right.harness))
+}
+
+/** A folder can belong to several computers. A routed start then needs a destination choice. */
+export function projectPlace(rows: readonly ListedSession[], folder: string): PlaceKey | undefined {
+  let place: PlaceKey | undefined
+  for (const row of rows) {
+    if (row.folder !== folder && row.project?.folder !== folder) continue
+    const next = row.runsOn.kind === "cloud" ? CLOUD_PLACE : row.runsOn.deviceId
+    if (place && place !== next) return undefined
+    place = next
+  }
+  return place
 }
 
 /**

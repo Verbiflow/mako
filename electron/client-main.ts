@@ -16,7 +16,9 @@ import { FixtureDeskRefusedError, fixtureDeskRefusal } from "@mako/host/contract
 import { AGENT_VIEWS_CLIENT, clientRoot, ensureRuntime, hostCommand, runtimeDataRoot, runtimeLocation } from "@mako/host/transport/service"
 import { hostLockHolder, hostLockName } from "@mako/host/base/host-lock"
 import { hostProbe } from "@mako/host/base/host-command"
-import { elapsedMs, endHungHost, holdsAny, HostReconnect } from "./host-reconnect.js"
+import type { CheckoutBuilder } from "./windows-checkout.js"
+import { defaultProfile, CHECKOUT_PRODUCTION, desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
+import { elapsedMs, endHungHost, holdsAny, HostReconnect, later, shareAttachment } from "./host-reconnect.js"
 import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { decodeRuntimeValue, encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { previewFramesSocket, runtimeEventRouting } from "@mako/host/contracts/runtime"
@@ -28,7 +30,7 @@ import { HostLiveness, type HostProbe } from "@mako/host/contracts/host-liveness
 import { HOST_OUTAGE_MESSAGE } from "@mako/host/contracts/host-connection"
 import { electronDesktopNotifier, openNotificationSettings, surfaceWindow } from "./desktop-notifications-electron.js"
 import { DESK_BACKGROUND, DESK_TITLE_BAR_OVERLAY, DESK_TRAFFIC_LIGHTS, deskUrl, privilegedSchemes } from "./desk-scheme.js"
-import { DEEP_LINK_SCHEME, deepLinkInArgv, parseDeepLink, projectLinkOpener, type DeepLink } from "./desktop-deep-link.js"
+import { DEEP_LINK_SCHEME, parseDeepLink, projectLinkOpener, type DeepLink } from "./desktop-deep-link.js"
 import { pageFileHandler, serveDesk } from "./desk-protocol.js"
 import { adoptDeskOrigin } from "./renderer-storage.js"
 import { installCrashReporting } from "@mako/host/base/crash"
@@ -65,6 +67,9 @@ const directory = dirname(fileURLToPath(import.meta.url))
 const role: DesktopRole = process.env[AGENT_VIEWS_ENV] === "1" ? "agent-views" : "desktop"
 /** The agent views app ends itself once it has had no window this long. */
 const AGENT_VIEWS_IDLE_MS = 60_000
+const windowsChrome = process.platform === "win32"
+// A taskbar relaunch of a built checkout needs the same renderer and host as the original launch.
+if (windowsChrome && !app.isPackaged && app.commandLine.hasSwitch(CHECKOUT_PRODUCTION)) process.env.MAKO_PROD = "1"
 const isDev = !app.isPackaged && !process.env.MAKO_PROD
 const dataRoot = runtimeDataRoot(app.getPath("appData"), process.env)
 const flavor = role === "agent-views"
@@ -96,6 +101,12 @@ const hostReady = new Promise<void>((resolve) => { attachHost = resolve })
  */
 const earlyBoots = new Map<string, { answer: Promise<Awaited<ReturnType<typeof invokeRuntimeEncoded>>>; heard: number }>()
 let secretKeys: SecretKeyLink | undefined
+const recoverHost = shareAttachment(async () => {
+  const next = await ensureRuntime(launch)
+  if (next.info.instanceId !== runtime.info.instanceId) earlyBoots.clear()
+  runtime = next
+  await secretKeys?.attached()
+})
 let desktopLink: DesktopLink | undefined
 /** The desk pages this app made for its host, by page id: a window paints the one its preview shows from its own capture. */
 let deskPages: ((page: string) => Electron.WebContents | undefined) | undefined
@@ -105,7 +116,7 @@ let updates: DesktopUpdates | undefined
 let agentViewsIdle: ReturnType<typeof setTimeout> | undefined
 /** Hidden windows hosts asked for, for agents to drive: never a window the person keeps open. */
 const agentViews = new Set<number>()
-const personWindows = () => BrowserWindow.getAllWindows().filter((window) => !agentViews.has(window.webContents.id))
+const personWindows = () => BrowserWindow.getAllWindows().filter((window) => clients.has(window.webContents.id) && !agentViews.has(window.webContents.id))
 let shuttingDown = false
 type AppCommand = "app.quit" | "app.restart" | "app.updates" | "workspace.open"
 let pendingCommand: AppCommand | null = null
@@ -120,16 +131,14 @@ let pendingConversation: string | null = null
  * the Dock icon goes with the last window and comes back with the next.
  */
 let menuBar: MenuBar | null = null
-/** What the menu bar asked the host for, so the desktop follows the host out and, for a restart, comes back. */
-let leavingFor: "quit" | "restart" | null = null
 /** What the preload reports of the renderer's theme, for the caption buttons (`mako:window-theme`). */
 const WindowThemeSchema = z.tuple([z.enum(["light", "dark"])])
-/** Windows: the caption buttons are drawn by the system over the title strip, not by macOS beside it. */
-const windowsChrome = process.platform === "win32"
+const taskbar = windowsChrome ? windowsTaskbar(app.getAppPath(), process.execPath, app.isPackaged, process.env) : undefined
 /** Started by Windows at sign-in (the login item): the host starts, the first window stays hidden until asked for. */
-const startedAtLogin = windowsChrome && app.commandLine.hasSwitch("at-login")
+let hideFirstWindow = false
 /** A window of the person's has opened: until one has, no window closing is theirs. */
 let personWindowOpened = false
+let checkoutBuilder: CheckoutBuilder | undefined
 let shutdownAction: "quit" | "install" | "restart" | null = null
 const draftShutdown = new WindowShutdown()
 let closingLocally = false
@@ -332,7 +341,7 @@ function closeClient(how: "exit" | "menu-bar" | "relaunch" = "exit", beforeRelau
     }
     shuttingDown = true
     if (how === "relaunch") await beforeRelaunch?.()
-    if (how === "relaunch") app.relaunch()
+    if (how === "relaunch") relaunch()
     app.quit()
   })
 }
@@ -404,12 +413,28 @@ function closeOnSignals(): void {
   }
 }
 
+function relaunch(): void {
+  app.relaunch(windowsChrome ? { args: restartArgs(process.argv) } : undefined)
+}
+
 function finishClientShutdown(): void {
   if (!shutdownAction || shuttingDown || personWindows().length) return
   // This app's own update: the host asks for the install once its work has stopped (`update-install`).
   if (shutdownAction === "install" && updates?.ready()) return
   shuttingDown = true
-  if (shutdownAction === "restart") app.relaunch()
+  if (shutdownAction === "restart") {
+    const verified = checkoutBuilder?.take()
+    if (verified) {
+      void verified.then((launch) => app.relaunch(launch), () => {
+        dialog.showErrorBox("The build changed", "Mako will reopen the original checkout. Build the update again from Settings.")
+        relaunch()
+      }).catch(() => {
+        dialog.showErrorBox("Reopen Mako", "Check whether Mako restarted. If it did not, use the original launcher.")
+      }).finally(() => app.quit())
+      return
+    }
+    relaunch()
+  }
   app.quit()
 }
 
@@ -457,6 +482,26 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
     }).then((outcome) => hostLog("desktop", "restart found its host", { outcome }))).catch((error) => {
       closingLocally = false
       for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
+    })
+  },
+  "mako:checkout-update": async (event, action) => {
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    if (!windowsChrome || app.isPackaged || isDev || !defaultProfile(process.env) || role !== "desktop" ||
+        !parent || !personWindows().includes(parent) || runtime.info.fixture || !process.env.LOCALAPPDATA ||
+        closingLocally || shutdownAction || shuttingDown) throw new Error("Use the original checkout launcher.")
+    const { CheckoutBuilder } = await import("./windows-checkout.js")
+    checkoutBuilder ??= new CheckoutBuilder(app.getAppPath(), process.execPath, process.env.LOCALAPPDATA)
+    return checkoutBuilder.request(action, async (message, detail, button) => {
+      if (!parent.isFocused() || !parent.isVisible()) return false
+      return (await dialog.showMessageBox(parent, { message, detail, buttons: ["Cancel", button], cancelId: 0, defaultId: 0 })).response === 1
+    }, async (arm) => {
+      const id = randomUUID()
+      const before = LifecycleStateSchema.parse(await invokeRuntime(runtime.socket, id, "mako:lifecycle-state", []))
+      if (before.operation.kind !== "idle" && before.operation.kind !== "error") throw new Error("Already closing")
+      if (closingLocally || shutdownAction || shuttingDown || parent.isDestroyed()) throw new Error("Window closed")
+      arm()
+      const next = LifecycleStateSchema.parse(await invokeRuntime(runtime.socket, id, "mako:lifecycle-command", [{ kind: "wait", action: "restart" }]))
+      if (next.operation.kind === "error") throw new Error("Could not restart")
     })
   },
   "mako:quit-client": (event) => {
@@ -533,8 +578,8 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
       backgroundColor: DESK_BACKGROUND,
       show: false,
       // The same frameless strip on both: macOS's traffic lights inset into it, Windows's caption buttons over its end.
-      ...(windowsChrome
-        ? { titleBarStyle: "hidden" as const, titleBarOverlay: { ...DESK_TITLE_BAR_OVERLAY.dark } }
+      ...(taskbar
+        ? { icon: taskbar.icon, titleBarStyle: "hidden" as const, titleBarOverlay: { ...DESK_TITLE_BAR_OVERLAY.dark } }
         : { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { ...DESK_TRAFFIC_LIGHTS } }),
       webPreferences,
     })
@@ -545,6 +590,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     clearTimeout(agentViewsIdle)
     guardDeskNavigation(window.webContents, isDeskUrl, (url) => hostLog("desktop", "blocked agent view navigation", { url }))
   } else {
+    if (taskbar) window.setAppDetails(taskbar.details)
     watchRendererHealth(window, crashes, { closing: () => shuttingDown || closingLocally || shutdownAction !== null })
     trackCover(window)
   }
@@ -553,10 +599,10 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   // keeps test windows hidden until something activates them explicitly.
   let shown = false
   // The window a sign-in launch opens stays hidden; a second launch, a link or the taskbar brings it (`surfaceWindow`).
+  const hidden = hideFirstWindow && !personWindowOpened
   if (!agentView) personWindowOpened = true
   // A window of the person's brings the Dock icon back, which the last one's closing hid (`toMenuBar`).
   if (!agentView && menuBar) void app.dock?.show()
-  const hidden = startedAtLogin && personWindows().length === 1
   const reveal = () => {
     if (agentView || shown || hidden || window.isDestroyed() || app.commandLine.hasSwitch("background")) return
     shown = true
@@ -576,9 +622,9 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   })
   // Its way back once the stream ends: quiet, and `gone` only when no host could be had (`host-reconnect.ts`).
   const reconnect = new HostReconnect({
-    attach: () => ensureRuntime(launch).then(async (next) => { runtime = next; await secretKeys?.attached(); connect() }),
+    attach: () => recoverHost().then(connect),
     gone: () => { if (!window.isDestroyed()) sendEvent(window.webContents, { type: "host-disconnected", message: DISCONNECTED_MESSAGE, gone: true }) },
-    later: (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) },
+    later,
     wanted: () => !closed && !shuttingDown && !shutdownAction && !window.isDestroyed(),
   })
   const client = { id, link, sent: () => sent, reconnectNow: () => reconnect.now(), dispose() { closed = true; reconnect.dispose(); subscription?.(); link.dispose(); earlyBoots.delete(id) } }
@@ -598,13 +644,19 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
         // Routed by its header; only the two events this process acts on are read.
         const { type } = runtimeEventRouting(packet)
         if (type === "app-shutdown") shutdownAction = z.object({ action: z.enum(["quit", "install", "restart"]) }).parse(JSON.parse(packet.payload)).action
-        if (type === "application-lifecycle" && z.object({ lifecycle: z.object({ operation: z.object({ kind: z.literal("error") }) }) }).safeParse(JSON.parse(packet.payload)).success) shutdownAction = null
+        if (type === "application-lifecycle") {
+          const state = z.object({ lifecycle: LifecycleStateSchema }).safeParse(JSON.parse(packet.payload))
+          const operation = state.data?.lifecycle.operation
+          if (operation?.kind === "error") shutdownAction = null
+          if (!operation || operation.kind === "idle" || operation.kind === "error" || operation.action !== "restart") checkoutBuilder?.cancel()
+        }
         // Event names only: never retain prompts, tool output or arguments.
         if (type !== undefined) crashes.breadcrumb(`window=${window.id} event ${type}`)
         sent += 1
         window.webContents.send(packet.channel === "event" ? "mako:event" : "mako:terminal-event", packet.payload)
       }
     }, (end) => {
+      if (!closed && !shutdownAction) checkoutBuilder?.cancel()
       stream.ended(end)
       // The agent views app never starts a host; its link ends with this one and it leaves.
       if (closed || window.isDestroyed() || role === "agent-views") return
@@ -658,21 +710,30 @@ async function start() {
   }
   if (role === "agent-views") return startAgentViews()
   app.on("second-instance", (_event, argv) => {
-    const link = deepLinkInArgv(argv)
+    const { link, hidden } = desktopLaunch(argv, windowsChrome)
+    if (hidden || closingLocally || shuttingDown || shutdownAction) return
+    // If the first window is still being built, it must open visibly for this request.
+    hideFirstWindow = false
     if (link) openDeepLink(link)
-    // Windows: launching Mako again (its Start menu entry, its taskbar button) brings back the window it has.
-    else if (windowsChrome && personWindows()[0]) surfaceWindow(personWindows()[0]!)
+    else if (windowsChrome) showMako()
     else if (runtime) void openWindow()
   })
-  if (windowsChrome) {
-    // Toasts are attributed to the Start menu entry the installer made, which carries the app's id.
-    app.setAppUserModelId("dev.mako.app")
-    if (app.isPackaged) {
+  if (taskbar) {
+    const { link, hidden } = desktopLaunch(process.argv, true)
+    hideFirstWindow = hidden
+    app.setAppUserModelId(taskbar.processAppId)
+    if (installedDesktop(app.isPackaged, app.commandLine.hasSwitch("background"), process.env)) {
       // `mako:` links open here; the uninstaller removes the registration (`build/installer.nsh`).
       // `"Mako.exe" "--" "%1"`: after `--` Chromium reads no switch, so a link can't pass one.
       app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME, process.execPath, ["--"])
-      // Mako starts at sign-in, its window hidden, so its host is there for agents and Fins; Windows's Startup apps turns it off.
-      app.setLoginItemSettings({ openAtLogin: true, name: "Mako", args: ["--at-login"] })
+      const args = [SIGN_IN]
+      try {
+        if (!hideFirstWindow && needsLoginItem(app.getLoginItemSettings({ args }))) {
+          app.setLoginItemSettings({ openAtLogin: true, name: "Mako", args })
+        }
+      } catch (error) {
+        hostWarn("desktop", "could not register for sign-in", { reason: error instanceof Error ? error.message : String(error) })
+      }
     }
     // The caption buttons follow the renderer's theme, which the preload reports (`electron/preload.ts`).
     ipcMain.on("mako:window-theme", (event: IpcMainEvent, ...raw: unknown[]) => {
@@ -680,8 +741,6 @@ async function start() {
       const theme = WindowThemeSchema.safeParse(raw)
       if (window && !window.isDestroyed() && theme.success) window.setTitleBarOverlay({ ...DESK_TITLE_BAR_OVERLAY[theme.data[0]] })
     })
-    // The link Windows started this launch with.
-    const link = deepLinkInArgv(process.argv)
     if (link) openDeepLink(link)
   }
   app.on("browser-window-focus", (_event, window) => { if (!agentViews.has(window.webContents.id)) lastPersonWindow = window.webContents.id })
@@ -787,6 +846,14 @@ async function start() {
     ...(!app.isPackaged && Number(process.env.MAKO_DRIVE_PROOF_PERSON) > 0 && { proofPerson: Number(process.env.MAKO_DRIVE_PROOF_PERSON), capturable: true }),
     ...(!app.isPackaged && (process.env.MAKO_DRIVE_PROOF_THEME === "light" || process.env.MAKO_DRIVE_PROOF_THEME === "dark") && { theme: process.env.MAKO_DRIVE_PROOF_THEME }),
   })))
+  let disconnect: DesktopDisconnect
+  const menuOnly = () => !personWindows().length && !shuttingDown && !closingLocally && !shutdownAction
+  const menuReconnect = new HostReconnect({
+    attach: recoverHost,
+    wanted: () => menuOnly() && disconnect === "lost",
+    later,
+    gone: () => hostWarn("desktop", "the menu bar could not restart the host"),
+  })
   desktopLink = new DesktopLink({
     socket: () => runtime.socket,
     role,
@@ -799,8 +866,13 @@ async function start() {
       "update-check": () => updater.check(),
       "update-install": async () => { updater.install(); return null },
     },
-    attached: () => desktopLink?.frame({ kind: "update", state: updater.state() }),
-    detached: () => {
+    attached: () => {
+      disconnect = undefined
+      menuReconnect.reconnected()
+      desktopLink?.frame({ kind: "update", state: updater.state() })
+    },
+    detached: (complete) => {
+      disconnect = complete ? "ended" : "lost"
       video.forget()
       pages.forget()
       void agentPointer?.then((overlay) => overlay.dispose())
@@ -819,7 +891,6 @@ async function start() {
     menuBar = new MenuBar({
       // Beside the windows' own event streams, so it reads the host with no window open.
       lifecycle: async (command) => {
-        if (!runtime) throw new Error("Mako's host isn't running.")
         const answer = command
           ? await invokeRuntime(runtime.socket, menuBarClient, "mako:lifecycle-command", [command])
           : await invokeRuntime(runtime.socket, menuBarClient, "mako:lifecycle-state", [])
@@ -828,14 +899,20 @@ async function start() {
       stateFile: join(uiRoot, "menu-bar.json"),
       open: showMako,
       openConversation,
-      leaving: (action) => { leavingFor = action },
-      hostGone: (seen) => {
-        // With a window open, the window's own link follows the host (a restart, an install, a lost host).
-        if (personWindows().length || shuttingDown || closingLocally) return
-        const relaunch = (leavingFor ?? seen) === "restart"
-        hostLog("desktop", "the host left while Mako was only in the menu bar; leaving too", { pid: process.pid, relaunch })
+      quitOffline: () => {
+        if (!menuOnly() || !disconnect) return false
+        app.quit()
+        return true
+      },
+      missed: (operation) => {
+        // The windows follow their own streams. A slow lifecycle read can miss while the desktop still answers.
+        if (!menuOnly()) return
+        const action = menuRecovery(disconnect, operation, isDev || Boolean(process.env.MAKO_PROFILE))
+        if (action === "wait") return
+        if (action === "recover") return menuReconnect.lost()
+        hostLog("desktop", "the host left while Mako was only in the menu bar", { pid: process.pid, action })
         shuttingDown = true
-        if (relaunch) app.relaunch()
+        if (action === "restart") relaunch()
         app.quit()
       },
       log: (message, fields) => hostLog("desktop", message, fields),
@@ -1021,8 +1098,8 @@ app.on("will-quit", () => {
 void start().catch(async (error) => {
   crashes.record("main-rejection", error, "startup")
   await log.flush()
-  // Nobody is looking at the agent views app; the host tells the agent that asked.
-  if (role === "agent-views") app.exit(1)
+  // An unattended launch must release the singleton, even when nobody can dismiss a dialog.
+  if (role === "agent-views" || hideFirstWindow) return app.exit(1)
   await app.whenReady()
   dialog.showErrorBox("Mako could not attach to its shared host", error instanceof Error ? error.message : "Shared host startup failed")
   app.exit(1)

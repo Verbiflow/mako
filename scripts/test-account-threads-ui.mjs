@@ -114,6 +114,23 @@ async function checkWindow() {
   }
   /** An event as this Mac's host sends it, through the window's own event path. */
   const hostEvent = (event) => evaluate(`(globalThis.makoMockHost.emit(${JSON.stringify(event)}), true)`)
+  const projectRail = async (width) => {
+    await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
+    // A late account snapshot replaces window-only choices. Set the view on the fixture host too.
+    await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => getMako().setPreference('rail.grouping', 'project'))`)
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: ${width}, theme: 'dark'}))`)
+    await until(`Boolean(document.querySelector('[data-project-section]'))`, "By project applied")
+  }
+  // Older Sessions belong on later project pages. Reveal them before checking where they are filed.
+  const showApiRows = async () => {
+    const more = '[data-project-section="/Users/you/api"] [data-folder-more]'
+    const left = `document.querySelector('${more}')?.dataset.folderMore`
+    await until(left, "the project's first page")
+    for (let count = await evaluate(left); count; count = await evaluate(left)) {
+      await evaluate(`document.querySelector('${more}').click()`)
+      await until(`${left} !== '${count}'`, "the next page of the project")
+    }
+  }
   const ID = "4d2f8e61-3c7a-4b9e-8f10-6a5b2c9d7e31"
   const title = "Reproduce the flaky upload on Linux"
   const listed = (status) => ({
@@ -126,8 +143,7 @@ async function checkWindow() {
 
   {
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events`)
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
-    await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
+    await projectRail(264)
     assert.equal(await evaluate(`Boolean(${row})`), false, "not listed before the account says so")
     // The fixture desk's own toast (its deliberately broken plugin) isn't what's shown here.
     await until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the fixture's toasts closed")
@@ -145,18 +161,34 @@ async function checkWindow() {
 
     // 1b. Another Mac's Session, waiting on an approval there: the row needs the person here too, says for what, and where.
     const STUDIO = "7e3a9d14-2b6c-4f8e-9a1d-5c0b3e2f4a61"
+    const identity = {
+      threadId: "1c046ed5-745e-46ae-a1a7-e0f40c44a0c8",
+      sessionId: "72dada28-9382-4f18-b027-914b7e562af9",
+      accountListed: true,
+    }
     const studioTitle = "Bump the harness versions"
+    const checkout = "/Users/you/.mako/worktrees/api-abcd/update-agents"
     const studioRow = `[...document.querySelectorAll('[data-thread-row]')].find(row => row.innerText.includes(${JSON.stringify(studioTitle)}))`
-    await hostEvent({ type: "live-listed", summaries: [{ ...listed("running"), session: { ...listed("running").session, id: STUDIO, harness: "claude", title: studioTitle }, elsewhere: "Studio", waitingOn: "Approve: npm test" }] })
+    await hostEvent({ type: "live-listed", summaries: [{ ...listed("running"), ...identity, session: { ...listed("running").session, id: STUDIO, harness: "claude", cwd: checkout, title: studioTitle }, rail: { project: { folder: "/Users/you/api" } }, elsewhere: "Studio", waitingOn: "Approve: npm test" }] })
     await until(`Boolean(${studioRow})`, "the Studio's Session in the rail")
     const studioLabel = await evaluate(`${studioRow}.getAttribute('aria-label')`)
     assert.match(studioLabel, /on Studio/, "it says where it runs")
     assert.match(studioLabel, /Approve: npm test/, "and what it waits on, as a local approval is said")
     // The row's tip: its title, then where it runs and what it waits on (the calm rail's tips are a line a fact).
-    assert.equal(await evaluate(`${studioRow}.getAttribute('data-tip')`), `${studioTitle}\non Studio · Approve: npm test`)
+    const tip = await evaluate(`${studioRow}.getAttribute('data-tip')`)
+    assert.equal(tip.split("\n")[0], studioTitle)
+    assert.match(tip, /\nStarted · [^\n]+\non Studio · Approve: npm test(\n|$)/)
+    assert.ok(!tip.includes(checkout))
     await settle()
     await both("listed-waiting", ["[data-thread-row]"])
+    // The project's full path occurs in neither the checkout nor the title.
+    await evaluate(`import('/src/state/rail-search.ts').then(({ railSearchStore }) => railSearchStore.set({ query: "/USERS/YOU/API" }))`)
+    await until(`!document.querySelector('[data-project-section]') && Boolean(${studioRow})`, "the remote checkout found by its project")
+    await evaluate(`import('/src/state/rail-search.ts').then(({ setRailSearching }) => setRailSearching(false))`)
+    await until(`Boolean(${studioRow}?.closest('[data-project-section]'))`, "the project group restored after search")
 
+
+    await showApiRows()
     // 1c. The Studio is off: opened here, its conversation reads from the copy the Studio keeps in the account, and the
     // window says what it's reading, how old it is, and that a message waits for the Studio.
     await evaluate(`(() => { ${studioRow}.setAttribute('data-studio-row', ''); return true })()`)
@@ -169,25 +201,31 @@ async function checkWindow() {
       { id: "a-2", type: "text", text: "Opened it with both fixtures named in the description. Waiting on CI." },
     ]
     const copySnapshot = {
-      session: { id: STUDIO, harness: "claude", cwd: "/Users/you/api", title: studioTitle, status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
+      ...identity,
+      session: { id: STUDIO, harness: "claude", cwd: checkout, title: studioTitle, status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
       revision: copyAt, epoch: `copy-${copyAt}`, createdAt: copyAt - 3_600_000, copy: { at: copyAt }, elsewhere: "Studio",
       base: { ref: { harness: "claude", nativeId: "0b7e", path: `copy:${STUDIO}`, title: studioTitle, revision: "n:7" }, entries, start: 0, total: entries.length, hasEarlier: false, translator: "t-1" },
       blocks: [], permissions: [], requests: [],
     }
     await evaluate(`import('/src/state/live-recovery.ts').then(({ applyLiveSnapshot }) => (applyLiveSnapshot(${JSON.stringify(copySnapshot)}), true))`)
     await until(`Boolean(document.querySelector('[data-copy-notice]'))`, "the copy's notice above the composer")
+    const projectOfStudio = () => evaluate(`[${studioRow}?.closest('[data-project-section]')?.dataset.projectSection, Boolean(document.querySelector('[data-project-section="${checkout}"]'))]`)
+    assert.deepEqual(await projectOfStudio(), ["/Users/you/api", false], "opening the copy adds no project for the checkout")
     const notice = await evaluate(`document.querySelector('[data-copy-notice]').innerText`)
     assert.match(notice, /Studio is asleep or offline/, "where it runs, and that it's off, in the words a browser says it")
     assert.match(notice, /copy from 4m ago/, "never heard going quiet: what's on screen, and how old")
     // The notice is one line; the rest is a click away.
     await click("[data-copy-notice] [aria-label='More about this']")
     const more = `[...document.querySelectorAll('[data-radix-popper-content-wrapper]')].map(node => node.innerText).join(' ')`
-    await until(`${more}.includes('A message you send')`, "the notice's detail")
-    assert.match(await evaluate(more), /copy it keeps in your account, from 4 minutes ago\. A message you send waits in your account and runs on Studio once it's back/, "and that a message waits for it")
+    await until(`${more}.includes('reading a copy')`, "the notice's detail")
+    const detail = await evaluate(more)
+    assert.match(detail, /You're reading a copy from 4 minutes ago\./)
+    assert.match(detail, /Text messages wait in your account until the Session can take them\./)
+    assert.doesNotMatch(detail, /History is unavailable|Keep a draft/)
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 })
-    await until(`!${more}.includes('A message you send')`, "the detail closed")
+    await until(`!${more}.includes('reading a copy')`, "the detail closed")
     await until(`document.body.innerText.includes('Waiting on CI.')`, "the copy's history on screen")
-    assert.equal(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Message — waits until it's back", "the composer says a message waits")
+    assert.equal(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Queue a message for when it reconnects", "the composer says a message waits")
     // What waits is its words alone, as a phone's composer has it: nothing to attach, no harness, model, access or meter.
     assert.deepEqual(await evaluate(`[Boolean(document.querySelector("[aria-label='Add to message']")), document.querySelector('.composer-routing')?.childElementCount]`), [false, 0], "the composer offers only what applies to a copy")
     // Its panels ask nothing of the Studio. Its folder was read as its row opened, so each keeps what it showed then,
@@ -206,7 +244,10 @@ async function checkWindow() {
     // A message sent meanwhile waits in the account for the Studio: queued, saying for whom and when it runs.
     await evaluate(`import('/src/state/live-recovery.ts').then(({ applyLiveSnapshot }) => (applyLiveSnapshot(${JSON.stringify({ ...copySnapshot, revision: copyAt + 1, requests: [{ id: "6b1f0e2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b", text: "Merge it once CI is green, then tag the release", attachments: [], status: "queued" }] })}), true))`)
     await until(`document.querySelector('[aria-label="Queued messages"]')?.innerText.includes('Waiting for Studio')`, "the message waiting for the Studio")
-    assert.match(await evaluate(`document.querySelector('[data-queue-when]').innerText`), /Runs there once it's back/)
+    const queue = await evaluate(`document.querySelector('[aria-label="Queued messages"]').innerText`)
+    assert.match(queue, /Merge it once CI is green, then tag the release/)
+    assert.equal(await evaluate(`document.querySelector('[data-queue-when]').innerText`), "Queued in your account")
+    assert.ok(await evaluate(`document.body.innerText.includes('Waiting on CI.')`), "the queued text leaves the copy's history visible")
     await settle()
     await both("waiting-for-studio", ["[aria-label=\"Queued messages\"]", "[data-copy-notice]"])
     await capture("waiting-for-studio-window")
@@ -214,9 +255,10 @@ async function checkWindow() {
     // The Studio is back: the conversation is read there again, live, and the notice and the panels' line go.
     await evaluate(`import('/src/state/live-recovery.ts').then(({ applyLiveSnapshot }) => (applyLiveSnapshot(${JSON.stringify({ ...copySnapshot, copy: undefined, epoch: "studio-live", revision: 1 })}), true))`)
     await until(`!document.querySelector('[data-copy-notice]') && !document.querySelector('[data-device-off]')`, "the copy's notice and panel gone")
-    assert.notEqual(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Message — waits until it's back")
+    assert.notEqual(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Queue a message for when it reconnects")
     await until(`Boolean(document.querySelector("[aria-label='Add to message']")) && document.querySelector('.composer-routing')?.childElementCount > 0`, "the composer's choices back")
     await settle()
+    assert.deepEqual(await projectOfStudio(), ["/Users/you/api", false], "the live owner snapshot keeps the account project")
     await capture("studio-back-window")
 
     // 2. It finished there: the row says so as the list changes.
@@ -240,8 +282,7 @@ async function checkWindow() {
     // The sidebar lists Threads, wherever they run: this Mac's Thread with two Sessions, another Mac's with three and a
     // cloud machine's with two are one row each, its Sessions folded under it, saying where it runs.
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 300, theme: 'dark'}))`)
-    await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
+    await projectRail(300)
     await until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the fixture's toasts closed")
     const now = Date.now()
     const session = (id, harness, title, status, minutes, extra) => ({
@@ -261,6 +302,7 @@ async function checkWindow() {
       inCloud("8f0e2a14-1c3b-4d5e-8f7a-9b0c1d2e3f44", "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c54", "claude", "Review the migration before it ships", "ready", 20),
       inCloud("8f0e2a14-1c3b-4d5e-8f7a-9b0c1d2e3f43", "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c53", "codex", "Migrate the billing tables to the ledger", "running", 70),
     ] })
+    await showApiRows()
     const rowsSaying = (text) => `[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].filter(row => row.innerText.includes(${JSON.stringify(text)}))`
     await until(`${rowsSaying("Flaky upload on Linux")}.length > 0 && ${rowsSaying("Migrate the billing tables")}.length > 0`, "the listed Threads in the rail")
     await settle()
@@ -292,11 +334,9 @@ async function checkWindow() {
   }
 
   {
-    // The Studio went quiet three hours ago: its Thread's row stops saying anything runs or waits there, and says when
-    // the Studio was last seen instead, in the row and in its tip. Heard from again, the row is as it says.
+    // The Studio went quiet three hours ago. Its tip keeps the device time separate.
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 300, theme: 'dark'}))`)
-    await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
+    await projectRail(300)
     await until(`(document.querySelectorAll('[data-sonner-toast] [data-close-button]').forEach(button => button.click()), !document.querySelector('[data-sonner-toast]'))`, "the fixture's toasts closed")
     const now = Date.now()
     const quietSince = now - 3 * 60 * 60_000 - 5 * 60_000
@@ -306,13 +346,16 @@ async function checkWindow() {
       revision: 0, createdAt: now - minutes * 60_000, elsewhere: "Studio", threadId: studioThread, sessionId, threadTitle: "Retry the webhooks", ...extra,
     })
     const quiet = [
-      studio("2b4d6f81-3a5c-4e7f-9a1b-3c5d7e9f1a21", "3c5e7a92-4b6d-4f8a-8b2c-4d6e8f0a2b31", "claude", "Retry the webhooks with backoff", "ready", 240, { quietSince }),
-      studio("2b4d6f81-3a5c-4e7f-9a1b-3c5d7e9f1a22", "3c5e7a92-4b6d-4f8a-8b2c-4d6e8f0a2b32", "codex", "Add the dead-letter queue", "ready", 200, { quietSince }),
+      studio("2b4d6f81-3a5c-4e7f-9a1b-3c5d7e9f1a21", "3c5e7a92-4b6d-4f8a-8b2c-4d6e8f0a2b31", "claude", "Retry the webhooks with backoff", "ready", 25 * 60, { quietSince, promptedAt: now - 24 * 60 * 60_000 }),
+      studio("2b4d6f81-3a5c-4e7f-9a1b-3c5d7e9f1a22", "3c5e7a92-4b6d-4f8a-8b2c-4d6e8f0a2b32", "codex", "Add the dead-letter queue", "ready", 820, { quietSince, promptedAt: now - 785 * 60_000 }),
     ]
     await hostEvent({ type: "live-listed", summaries: quiet })
+    await showApiRows()
     const studioRow = `[...document.querySelectorAll('.thread-jump-scope [data-thread-row]')].find(row => row.innerText.includes("Retry the webhooks"))`
-    await until(`Boolean(${studioRow}?.querySelector('[data-last-seen]'))`, "the quiet Studio's row saying when it was last seen")
-    assert.equal(await evaluate(`${studioRow}.querySelector('[data-last-seen]').innerText`), "seen 3h", "in the row's time column, told apart from an idle row's time")
+    await until(`Boolean(${studioRow}?.querySelector('[data-offline]'))`, "the offline device mark")
+    await evaluate(`${studioRow}.scrollIntoView({ block: "center" })`)
+    assert.equal(await evaluate(`${studioRow}.querySelector('[data-row-end]').innerText.trim()`), "13h")
+    assert.match(await evaluate(`${studioRow}.getAttribute('data-tip')`), /Last message ·/)
     assert.match(await evaluate(`${studioRow}.getAttribute('aria-label')`), /Studio is asleep or offline, last seen 3 hours ago/, "what it is, by what it said going (nothing, here), and when it was last seen")
     assert.match(await evaluate(`${studioRow}.getAttribute('data-tip')`), /(^|\n)Studio is asleep or offline, last seen 3 hours ago/)
     assert.doesNotMatch(await evaluate(`${studioRow}.getAttribute('aria-label')`), /working|needs your approval/, "nothing there shown at work or asking")
@@ -322,7 +365,7 @@ async function checkWindow() {
 
     // Heard from again: the Studio says one Session is at work, and the row says so, with nothing about when it was seen.
     await hostEvent({ type: "live-listed", summaries: [{ ...quiet[0], session: { ...quiet[0].session, status: "running" }, quietSince: undefined }, { ...quiet[1], quietSince: undefined }] })
-    await until(`!${studioRow}?.querySelector('[data-last-seen]')`, "the row without its last-seen time")
+    await until(`!${studioRow}?.querySelector('[data-offline]')`, "the row without its offline mark")
     assert.doesNotMatch(await evaluate(`${studioRow}.getAttribute('aria-label')`), /last seen/)
     await settle()
     await both("quiet-device-back", [".thread-jump-scope"])

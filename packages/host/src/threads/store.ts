@@ -4,7 +4,8 @@ import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
-import { realPath } from "../base/real-folders.js"
+import { FileLockBusyError, withFileLock, withFileLockSync } from "../base/file-lock.js"
+import { realPath, sameFolder } from "../base/real-folders.js"
 import { dirname, join } from "node:path"
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite"
 import { z } from "zod"
@@ -135,7 +136,7 @@ const PLACE_BATCH = 500
 export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "neither">(Object.entries({
   thread_parents: "edges", native_claims: "edges", sources: "edges",
   memberships: "both", threads: "both", sessions: "both",
-  journals: "threads",
+  journals: "threads", journal_accounts: "neither", journal_natives: "neither",
   agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
@@ -298,6 +299,21 @@ export interface JournalFacts {
 
 export type SourceRef = Pick<ThreadRef, "harness" | "nativeId" | "path" | "identity" | "parentNativeId">
 
+/** Local evidence for the uploader. An incomplete view may add rows, but cannot replace an inventory. */
+export interface SessionPublication {
+  conversations: ReadonlySet<string>
+  sessions: ReadonlySet<string>
+  threads: ReadonlySet<string>
+  natives: ReadonlyMap<string, string>
+  review: boolean
+}
+
+const ReviewCandidateSchema = z.lazy(() => z.object({
+  thread: ThreadIdSchema, session: SessionIdSchema, conversation: z.string(),
+  harness: z.string(), native: z.string(), revision: z.number(), title: z.string().nullable(), path: z.string().nullable(),
+}))
+type ReviewCandidate = z.infer<typeof ReviewCandidateSchema>
+
 export interface ThreadRecord {
   id: ThreadId
   owner: PrincipalId
@@ -455,6 +471,7 @@ const ThreadPlaceRowSchema = z.lazy(() => z.object({ place: z.number(), id: z.st
 const OperationRowSchema = z.lazy(() => z.object({ kind: z.string(), digest: z.string(), result: z.string() }))
 const PlacementSchema = z.lazy(() => z.object({ thread: ThreadIdSchema, session: SessionIdSchema }))
 const CountSchema = z.lazy(() => z.object({ count: z.number() }))
+const ReminderCounts = z.lazy(() => z.object({ total: z.number(), delegated: z.number(), deferred: z.number() }))
 const ReportPositionSchema = z.lazy(() => z.object({ position: z.number() }))
 const FirstJournalSchema = z.lazy(() => z.object({ count: z.number(), first: z.number().nullable() }))
 const VersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
@@ -1069,6 +1086,7 @@ export class ThreadStore {
   private readonly threadWrites = new Set<string>()
   private threadsTouched = false
   /** The statements that write what a Session's execution is read from (`writesExecutions`), and whether one ran since. */
+  private readonly publicationWrites = new Set<string>()
   private readonly executionWrites = new Set<string>()
   private executionsTouched = false
   /** Moves whenever a placement this store holds is new, changed or forgotten (`placementVersion`). */
@@ -1080,6 +1098,7 @@ export class ThreadStore {
   private readonly versionPerTurn: boolean
   /** Whether this turn of the loop has looked for other processes' commits already (`versionPerTurn`). */
   private versionRead = false
+  private published?: { owner: string; value: SessionPublication }
   /**
    * Counts the commits this store has seen, this host's and every other's. What's read of many Sessions or Threads at
    * once (`executionsOf`, `titlesOf`, `groups`) is answered from memory until it moves; never inside a write.
@@ -1304,8 +1323,113 @@ export class ThreadStore {
     })
   }
 
-  registerJournal(facts: JournalFacts, actor: Actor): ThreadPlacement {
-    return this.write(() => this.placeSession(this.registerOne(facts, actor)))
+  registerJournal(facts: JournalFacts, actor: Actor, creator?: string): ThreadPlacement {
+    return this.write(() => {
+      // Only a new launch can attest to its creator. Discovery, reopening and migration cannot.
+      const fresh = creator && !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path) &&
+        !this.sql("SELECT 1 FROM journals WHERE conversation_id = ?").get(facts.conversationId) ? creator : undefined
+      const placed = this.placeSession(this.registerOne(facts, actor))
+      if (fresh) this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, fresh)
+      return placed
+    })
+  }
+
+  /** On request only. An isolated local launch must have one journal and one undisputed native identity. */
+  reviewCandidates(): ReviewCandidate[] {
+    if (!this.writable) return []
+    const rows = this.sql(`WITH bindings AS (
+        SELECT session_id, harness, native_id FROM locators
+        UNION SELECT session_id, harness, native_id FROM native_claims
+        UNION SELECT session_id, harness, key FROM sources
+      ), unique_bindings AS (
+        SELECT *, count(*) OVER (PARTITION BY session_id) AS identities,
+          count(*) OVER (PARTITION BY harness, native_id) AS claims FROM bindings
+      )
+      SELECT j.conversation_id AS conversation, s.id AS session, t.id AS thread, t.revision, t.title, n.harness, n.native, l.path
+      FROM journals j JOIN sessions s ON j.session_id=s.id JOIN memberships m ON m.session_id=s.id
+      JOIN threads t ON t.id=m.thread_id JOIN journal_natives n ON n.conversation=j.conversation_id
+      JOIN unique_bindings b ON b.session_id=s.id AND b.harness=n.harness AND b.native_id=n.native
+      LEFT JOIN locators l ON l.session_id=s.id
+      WHERE b.identities=1 AND b.claims=1 AND s.origin='started' AND s.parent_session IS NULL
+        AND s.merged_into IS NULL AND t.merged_into IS NULL AND t.owner_id=?
+        AND s.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
+        AND s.id NOT IN (SELECT parent_session FROM sessions WHERE parent_session IS NOT NULL)
+        AND t.id NOT IN (SELECT merged_into FROM threads WHERE merged_into IS NOT NULL)
+        AND t.id NOT IN (SELECT child_thread FROM thread_parents UNION SELECT parent_thread FROM thread_parents)
+        AND t.id NOT IN (SELECT thread_id FROM memberships GROUP BY thread_id HAVING count(*)>1)
+        AND s.id NOT IN (SELECT session_id FROM journals GROUP BY session_id HAVING count(*)>1)
+        AND s.id NOT IN (SELECT session_id FROM locators GROUP BY session_id HAVING count(*)>1)
+        AND n.conversation NOT IN (SELECT conversation FROM journal_natives GROUP BY conversation HAVING count(*)>1)
+        AND (n.harness,n.native) NOT IN (SELECT harness,native FROM journal_natives GROUP BY harness,native HAVING count(*)>1)
+        AND n.conversation NOT IN (SELECT conversation FROM journal_accounts)
+        AND s.id NOT IN (SELECT session FROM journal_accounts) AND t.id NOT IN (SELECT thread FROM journal_accounts)`).all(this.localPrincipal)
+    return rows.map(row => ReviewCandidateSchema.parse(row)).filter(row => {
+      const execution = this.executionState(row.session)
+      return execution.state === "here" && execution.generation === 1
+    })
+  }
+
+  /** Recheck under the write lock. A stale choice invalidates the entire selection. */
+  confirmSessions(owner: string, choices: string[], choiceOf: (candidate: ReviewCandidate) => string | undefined): boolean {
+    const selected = new Set(choices)
+    if (!selected.size || selected.size !== choices.length || !owner || !this.writable) return false
+    return this.write(() => {
+      const rows = this.reviewCandidates().filter(row => {
+        const choice = choiceOf(row)
+        return choice && selected.delete(choice)
+      })
+      if (selected.size) return false
+      for (const row of rows)
+        this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(row.conversation, row.session, row.thread, owner)
+      return true
+    })
+  }
+
+  /** Every journal in a Session must agree. Neither a merged Session nor a reused native ID carries ownership across. */
+  publication(owner: string): SessionPublication {
+    this.syncVersion()
+    if (this.published?.owner === owner) return this.published.value
+    const conversations = new Set<string>()
+    const sessions = new Set<string>()
+    const threads = new Set<string>()
+    const natives = new Map<string, string>()
+    let review = !this.writable
+    if (this.writable) {
+      const withheld = new Set<string>()
+      const rows = this.sql(`SELECT m.thread_id AS thread, m.session_id AS session, j.conversation_id AS conversation, a.owner
+        FROM memberships m LEFT JOIN journals j ON j.session_id=m.session_id
+        LEFT JOIN journal_accounts a ON a.conversation=j.conversation_id AND a.session=m.session_id AND a.thread=m.thread_id`).all()
+      for (const row of rows) {
+        if (!row.owner) review = true
+        if (row.owner !== owner) withheld.add(String(row.thread))
+      }
+      for (const row of rows) {
+        if (withheld.has(String(row.thread))) {
+          if (row.owner === owner) review = true
+          continue
+        }
+        threads.add(String(row.thread))
+        sessions.add(String(row.session))
+        conversations.add(String(row.conversation))
+      }
+      const disputed = new Set<string>()
+      for (const row of this.sql(`SELECT n.harness, n.native, n.conversation, a.session
+        FROM journal_natives n LEFT JOIN journal_accounts a ON n.conversation=a.conversation`).all()) {
+        const key = `${row.harness}\n${row.native}`
+        if (!conversations.has(String(row.conversation)) || (natives.has(key) && natives.get(key) !== row.session)) disputed.add(key)
+        else natives.set(key, String(row.session))
+      }
+      for (const key of disputed) if (natives.delete(key)) review = true
+      for (const row of this.sql(`SELECT harness, native_id, session_id FROM locators WHERE native_id IS NOT NULL
+        UNION ALL SELECT harness, native_id, session_id FROM native_claims
+        UNION ALL SELECT harness, key AS native_id, session_id FROM sources`).all()) {
+        const key = `${row.harness}\n${row.native_id}`
+        if (natives.get(key) !== row.session_id && natives.delete(key)) review = true
+      }
+    }
+    const value = { conversations, sessions, threads, natives, review }
+    this.published = { owner, value }
+    return value
   }
 
   /** Where a journal's Session is, answered from memory until any commit moves a Session. */
@@ -1944,6 +2068,21 @@ export class ThreadStore {
   /** Source Apex retains custody decisions even when source/receiver native work stops or is archived. */
   reportActionInbox(thread: string): ReportActionsPage {
     return this.reportActionPage("parent_thread = ? OR json_extract(record, '$.owner') = ?", [thread, thread])
+  }
+
+  /** A prompt highlights recent changes. Only the public pages use insertion order and durable cursors. */
+  reportActionReminders(thread: string) {
+    this.syncVersion()
+    if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get())
+      return { total: 0, delegated: 0, deferred: 0, items: [] }
+    const scope = "(parent_thread = ? OR json_extract(record, '$.owner') = ?) AND pending = 1"
+    const counts = ReminderCounts.parse(this.sql(`SELECT count(*) AS total,
+      count(*) FILTER (WHERE parent_thread <> ?) AS delegated,
+      count(*) FILTER (WHERE json_extract(record, '$.disposition.kind') = 'defer') AS deferred
+      FROM agent_report_actions WHERE ${scope}`).get(thread, thread, thread))
+    const rows = counts.total ? this.sql(`SELECT record FROM agent_report_actions WHERE ${scope}
+      ORDER BY json_extract(record, '$.updatedAt') DESC, rowid DESC LIMIT 8`).all(thread, thread) : []
+    return { ...counts, items: rows.map(row => ReportActionSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))) }
   }
 
   /** A custodian can inspect only the explicit work assigned to itself, not sibling conversations. */
@@ -2848,6 +2987,48 @@ export class ThreadStore {
     return current
   }
 
+  /** A move transfers one Thread. Its checkout cannot also belong to another Thread, in either direction. */
+  assertMovePlace(id: string, paths: readonly string[] = []): void {
+    const thread = ThreadIdSchema.parse(id)
+    const owner = this.placeOf(thread)
+    // The stored owner may have since merged into this Thread. Follow its old ids too.
+    const shared = this.sql(`WITH RECURSIVE owners(id) AS (
+      SELECT ? UNION SELECT t.id FROM threads t JOIN owners o ON t.merged_into = o.id
+    ) SELECT 1 FROM thread_places WHERE place_thread IN owners OR thread_id IN owners LIMIT 1`).get(owner)
+    if (owner !== thread || shared) throw new SharedMovePlaceError()
+    if (!paths.length) return
+    const rows = this.worktrees()
+    const own = rows.filter(row => row.thread === owner)
+    const changed = own.length > 0 && (own.length !== paths.length || own.some(row => !paths.some(path => sameFolder(path, row.path))))
+    if (changed || rows.some(row => row.thread !== owner && paths.some(path => sameFolder(path, row.path))))
+      throw new Error("The Thread’s worktree changed. Continue on its current device and check its project before moving it.")
+  }
+
+  /** Serialize only the checkout write with making a sibling. An earlier sibling transaction must commit
+   * before the check, and a later one checks this lock inside its own transaction. A crash drops the lock. */
+  async writeMovePlace<T>(id: string, paths: readonly string[], write: () => Promise<T>): Promise<T> {
+    const thread = ThreadIdSchema.parse(id)
+    return withFileLock(this.placeLock(thread), async () => {
+      this.write(() => this.assertMovePlace(thread, paths))
+      return write()
+    })
+  }
+
+  private placeLock(thread: ThreadId): string {
+    return join(this.path + ".places", thread)
+  }
+
+  private checkPlaceChange(thread: string): void {
+    const path = this.placeLock(this.placeOf(ThreadIdSchema.parse(thread)))
+    if (!existsSync(path)) return
+    try {
+      withFileLockSync(path, () => {}, { waitMs: 0 })
+    } catch (error) {
+      if (error instanceof FileLockBusyError) throw new Error("This worktree is being updated. Try again when the update finishes.", { cause: error })
+      throw error
+    }
+  }
+
   /** The Threads a split made, each with the Thread and Session it came from, for a window carrying what it kept by Thread. */
   threadSplits(): { thread: ThreadId; from: ThreadId; session: SessionId; fromTitle?: string }[] {
     return this.sql("SELECT thread_id, from_thread, session_id, from_title FROM thread_splits ORDER BY from_thread, position").all().map((row) => {
@@ -2858,6 +3039,7 @@ export class ThreadStore {
 
   /** A Thread of its own for a fork or a second conversation, in `source`'s place. */
   private mintBeside(source: string, why: "fork" | "new", origin: SessionOrigin, parent: string | null, actor: Actor, owner: ExecutionOwner = this.self, id?: SessionId): string {
+    this.checkPlaceChange(source)
     const session = this.mintSession(origin, parent, actor, owner, id)
     const thread = randomUUID()
     this.sql("INSERT INTO threads (id, owner_id, created_at, created_by) VALUES (?, ?, ?, ?)").run(thread, this.localPrincipal, this.now(), JSON.stringify(actor))
@@ -3143,6 +3325,7 @@ export class ThreadStore {
     return this.write(() => {
       const dropped = this.sql("DELETE FROM apexes WHERE thread_id = ?").run(thread).changes > 0
       if (dropped && this.oneConversation) {
+        this.checkPlaceChange(thread)
         const made = splitApex(this.prepared, thread, this.now())
         if (made.length) hostLog("threads", "an Apex made a Thread again keeps its newest conversation; its earlier ones are Threads beside it", { thread, made: made.length })
       }
@@ -3329,10 +3512,11 @@ export class ThreadStore {
     this.write(() => {
       const found = this.sql("SELECT checkout FROM thread_worktree_repositories WHERE path = ?").get(path)
       const checkout = found ? z.object({ checkout: z.string() }).parse(found).checkout : path
+      const owner = this.sql("SELECT thread_id FROM thread_worktrees WHERE path = ? AND device_id = ?").get(checkout, this.deviceId)
+      if (owner) this.checkPlaceChange(MembershipRowSchema.parse(owner).thread_id)
       this.sql("DELETE FROM thread_worktree_repositories WHERE path = ?").run(path)
       if (checkout !== path && this.sql("SELECT 1 AS found FROM thread_worktree_repositories WHERE checkout = ? LIMIT 1").get(checkout)) return
       this.sql("DELETE FROM thread_worktree_repositories WHERE checkout = ?").run(checkout)
-      const owner = this.sql("SELECT thread_id FROM thread_worktrees WHERE path = ? AND device_id = ?").get(checkout, this.deviceId)
       this.sql("DELETE FROM thread_worktrees WHERE path = ? AND device_id = ?").run(checkout, this.deviceId)
       // The place is gone: a Thread that shared it doesn't inherit the owner's next worktree.
       if (owner && !this.sql("SELECT 1 AS found FROM thread_worktrees WHERE thread_id = ?").get(MembershipRowSchema.parse(owner).thread_id))
@@ -3600,6 +3784,26 @@ export class ThreadStore {
     return { conversations: this.journalsOf(session), natives }
   }
 
+  /** Keep a sibling's shared place and an Apex's Fin handover provisional until the first journal is written. */
+  startBeside(source: { thread: string; session: string; generation: number }, facts: JournalFacts, creator: string | undefined, commit: () => void): ThreadId {
+    return this.write(() => {
+      const session = SessionIdSchema.parse(source.session)
+      const placed = this.sessionPlacement(session)
+      const execution = this.execution(session)
+      if (placed?.session !== session || placed.thread !== source.thread || execution?.state !== "here" || execution.generation !== source.generation)
+        throw new Error("The Thread moved. Reopen it before starting another conversation.")
+      if (creator && !this.publication(creator).sessions.has(session)) throw new Error("Reopen this Thread on its account.")
+      if (!facts.session || this.sessionPlacement(facts.session) || this.journalPlacement(facts.conversationId))
+        throw new Error("This conversation already exists. Open it again.")
+      const actor = this.person()
+      const tab = this.createSession({ operationId: facts.conversationId, thread: placed.thread, session: facts.session, actor })
+      const registered = this.registerJournal(facts, actor, creator)
+      if (registered.session !== facts.session || registered.thread !== tab.thread) throw new Error("Reopen the Thread before starting another conversation.")
+      commit()
+      return registered.thread
+    })
+  }
+
   /**
    * A new, empty Session in an existing Thread: the `+` tab. It exists before
    * anything is sent so its draft and chips have an identity; its first
@@ -3826,6 +4030,37 @@ export class ThreadStore {
   private titleRow(id: string): TitleRow | undefined {
     const found = this.sql(`${TITLE_ROW} WHERE id = ?`).get(id)
     return found ? TitleRowSchema.parse(found) : undefined
+  }
+
+  /**
+   * Placement evidence for a transcript note. Each host sees only some moves.
+   * A Session added later must never inherit its siblings' earlier handoffs.
+   * The local owner is the preparing host, which can itself be a cloud runtime.
+   */
+  transcriptSource(sessionId: string | undefined) {
+    const session = SessionIdSchema.safeParse(sessionId).data
+    if (!session) return undefined
+    const placement = this.sessionPlacement(session)
+    if (!placement || placement.session !== session) return undefined
+    const sessions = this.thread(placement.thread)?.sessions
+    if (!sessions?.includes(session)) return undefined
+    const execution = this.execution(session)
+    const owner = execution?.state === "elsewhere" ? execution.owner.kind
+      : execution?.state === "here" ? "preparing host"
+      : execution?.state === "leaving" ? "preparing host (leaving)"
+      : execution?.state === "in-transit" ? "none (in transit)" : undefined
+    const moves = this.sql(`SELECT m.source_kind, m.target_kind FROM moves m, json_each(m.handoff, '$.sessions') s
+      WHERE m.thread_id = ? AND m.phase = 'arrived' AND json_extract(s.value, '$.id') = ?
+      ORDER BY json_extract(s.value, '$.generation') DESC LIMIT 3`).all(placement.thread, session)
+    const worktree = this.sql("SELECT 1 FROM thread_worktrees WHERE thread_id = ? AND device_id = ?").get(placement.thread, this.deviceId)
+    return {
+      number: sessions.indexOf(session) + 1,
+      total: sessions.length,
+      fork: this.forksOf([session]).has(session),
+      owner,
+      worktree: Boolean(worktree),
+      moves: moves.reverse().map(({ source_kind, target_kind }) => `${source_kind}→${target_kind}`),
+    }
   }
 
   /** Who may execute a Session now, following merges; undefined for a Session this store never saw. */
@@ -4055,6 +4290,13 @@ export class ThreadStore {
       }
       return { move: input.move, thread: thread.id, sessions: thread.sessions }
     }, MoveBeganSchema))
+  }
+
+  /** The last checkout this store sent away. A return can arrive before the claim receipt does. */
+  lastDeparture(thread: string): MoveId | undefined {
+    const row = this.sql(`SELECT id AS move FROM moves WHERE thread_id = ? AND source_kind = ? AND source_id = ?
+      AND phase IN ('released', 'arrived') ORDER BY rowid DESC LIMIT 1`).get(thread, ...ownerColumns(this.self))
+    return row ? MovedSchema.parse(row).move : undefined
   }
 
   moveStatus(move: MoveId): MoveStatus | undefined {
@@ -4367,6 +4609,8 @@ export class ThreadStore {
   }
 
   private registerOne(facts: JournalFacts, actor: Actor): string {
+    for (const binding of facts.bindings)
+      if (binding.nativeId) this.sql("INSERT OR IGNORE INTO journal_natives VALUES (?, ?, ?)").run(facts.conversationId, binding.provider, binding.nativeId)
     const known = this.sql("SELECT session_id FROM journals WHERE conversation_id = ?").get(facts.conversationId)
     if (known) {
       const session = SessionRowSchema.parse(known).session_id
@@ -4592,6 +4836,8 @@ export class ThreadStore {
   private merge(loser: string, winner: string, reason: string, actor: Actor): void {
     const membership = MembershipRowSchema.parse(this.sql("SELECT thread_id FROM memberships WHERE session_id = ?").get(loser))
     const winnerThread = this.placeSession(winner).thread
+    this.checkPlaceChange(membership.thread_id)
+    this.checkPlaceChange(winnerThread)
     for (const table of ["journals", "sources", "locators", "native_claims"])
       this.sql(`UPDATE ${table} SET session_id = ? WHERE session_id = ?`).run(winner, loser)
     this.sql("UPDATE sessions SET parent_session = ? WHERE parent_session = ?").run(winner, loser)
@@ -4800,6 +5046,11 @@ export class ThreadStore {
   }
 
   private migrate(self: ExecutionOwner | undefined): void {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS journal_accounts (
+      conversation TEXT PRIMARY KEY, session TEXT NOT NULL, thread TEXT NOT NULL, owner TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS journal_natives (
+        conversation TEXT NOT NULL, harness TEXT NOT NULL, native TEXT NOT NULL,
+        PRIMARY KEY (conversation, harness, native))`)
     this.db.exec(EXECUTION_TABLES)
     this.db.exec(PLACEMENT_LOG)
     this.db.prepare("DELETE FROM placement_changes WHERE seq <= (SELECT max(seq) FROM placement_changes) - ?").run(PLACEMENT_LOG_KEEP)
@@ -5046,8 +5297,10 @@ export class ThreadStore {
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
       if (writesExecutions(text)) this.executionWrites.add(text)
+      if (/^(journal_accounts|journal_natives|journals|memberships|locators|sources|native_claims)$/.test(TABLE_WRITE.exec(text)?.[1] ?? "")) this.publicationWrites.add(text)
     }
     // Asked for to be run: what the edges are read from is about to change.
+    if (this.publicationWrites.has(text)) this.published = undefined
     if (this.edgeWrites.has(text)) {
       this.edgesEpoch += 1
       // A claim or a source of this device's is added where it's written (`nativeAdded`); anything else reads them again.
@@ -5131,8 +5384,10 @@ export class ThreadStore {
     this.titlesSeen.clear()
     // Each Thread's record and conversations stand through a commit that wrote none of what they're read from: read
     // again at every commit, 30 Fins ending their turns at once re-read every Fin's of 356 for each of their commits.
-    if (external) this.dropHeld()
-    else if (this.threadsTouched) {
+    if (external) {
+      this.published = undefined
+      this.dropHeld()
+    } else if (this.threadsTouched) {
       this.conversationsSeen.clear()
       this.threadsSeen.clear()
       this.threadsTouched = false
@@ -5202,6 +5457,12 @@ export class ThreadStore {
     } finally {
       this.depth -= 1
     }
+  }
+}
+
+export class SharedMovePlaceError extends Error {
+  constructor() {
+    super("Another Thread shares this worktree. Keep working on the current device or start a separate Thread in its own worktree.")
   }
 }
 

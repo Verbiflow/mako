@@ -91,6 +91,9 @@ async function command(input: LifecycleCommand): Promise<void> {
 }
 
 export const application = {
+  checkoutUpdate(action: "state" | "build" | "switch") {
+    return getMako().checkoutUpdate(action)
+  },
   async load() {
     if (!hasBridge()) return
     try {

@@ -1,7 +1,8 @@
 import { getMako } from "@/lib/bridge"
 import { harnessOrder, isDefaultOrder } from "@mako/host/contracts/harness-defaults"
 import { providerStore, useProviders } from "./providers"
-import { createHook, createStore, shallowEqual } from "./store"
+import { createPreference, type PreferenceScope } from "./preference"
+import { shallowEqual } from "./store"
 import { threadsStore, useThreads } from "./thread-store"
 
 /**
@@ -9,24 +10,32 @@ import { threadsStore, useThreads } from "./thread-store"
  * out): each harness at its first row in Settings › Models (`model-order.ts`). The host keeps the person's order, so
  * every window reads the same one; until it answers, and until the person reorders, it is Mako's own.
  */
-const saved = createStore<{ order: string[] }>({ order: [] })
-const useSaved = createHook(saved)
+const saved = createPreference<string[]>([], shallowEqual)
+const loaded = Promise.resolve()
 let loading: Promise<void> | null = null
 
+/** A full preference snapshot supersedes any older read of the compatibility file. */
+export function applyHarnessOrder(order: string[] = []): void {
+  loading = loaded
+  saved.apply(order)
+}
+
 export function loadHarnessOrder(): Promise<void> {
-  loading ??= getMako()
+  if (loading) return loading
+  const read = getMako()
     .savedHarnessOrder()
-    .then((order) => saved.set({ order }))
+    .then((order) => { if (loading === read) applyHarnessOrder(order) })
     .catch(() => {
-      loading = null
+      if (loading === read) loading = null
     })
-  return loading
+  loading = read
+  return read
 }
 
 /** These harnesses, by default every one Mako knows, in the person's order. */
 export function currentHarnessOrder(known?: readonly string[]): string[] {
   const descriptors = threadsStore.get().descriptors
-  return harnessOrder(saved.get().order, known ? inMakoOrder(known, descriptors) : knownHarnesses(Object.keys(providerStore.get().profiles), descriptors))
+  return harnessOrder(saved.get(), known ? inMakoOrder(known, descriptors) : knownHarnesses(Object.keys(providerStore.get().profiles), descriptors))
 }
 
 /** `known` in the order the host describes harnesses in; any it doesn't describe follow. */
@@ -45,32 +54,20 @@ export function knownHarnessOrder(): string[] {
   return knownHarnesses(Object.keys(providerStore.get().profiles), threadsStore.get().descriptors)
 }
 
-/** The order the person saved; empty while it is Mako's own. */
-export function useSavedHarnessOrder(): string[] {
-  return useSaved((state) => state.order)
-}
-
 export function useHarnessOrder(): string[] {
   const profiles = useProviders((state) => Object.keys(state.profiles), shallowEqual)
   const descriptors = useThreads((state) => state.descriptors)
-  const order = useSaved((state) => state.order)
+  const order = saved.useValue()
   return harnessOrder(order, knownHarnesses(profiles, descriptors))
 }
 
 /** Save a new order; Mako's own is saved as none, so later defaults still reach it. */
-export async function saveHarnessOrder(order: string[]): Promise<void> {
-  const known = knownHarnesses(Object.keys(providerStore.get().profiles), threadsStore.get().descriptors)
+export function saveHarnessOrder(order: string[], scope: PreferenceScope): Promise<void> {
+  const known = knownHarnessOrder()
   const next = isDefaultOrder(order, known) ? [] : order
-  const previous = saved.get().order
-  saved.set({ order: next })
-  try {
-    await getMako().saveHarnessOrder(next)
-  } catch (error) {
-    saved.set({ order: previous })
-    throw error
-  }
+  // An initial read that hasn't returned yet predates this choice.
+  loading = loaded
+  return saved.save(next, scope, (owner) => getMako().saveHarnessOrder(next, owner))
 }
 
-export function subscribeHarnessOrder(listener: () => void): () => void {
-  return saved.subscribe(listener)
-}
+export const subscribeHarnessOrder = saved.subscribe

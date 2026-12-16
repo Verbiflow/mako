@@ -1,3 +1,4 @@
+import type { DispatchHost } from "./dispatch-origin.js"
 import type { Git } from "@mako/git"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import type { Admission } from "../base/admission.js"
@@ -37,7 +38,7 @@ import type {
   ConversationTools,
   WriteHolds,
 } from "../harnesses/index.js"
-import type { ControlInstructions, ControlSaid } from "./control-cadence.js"
+import type { ControlInstructions, ControlSaid, ReminderCadence } from "./control-cadence.js"
 import type { RoleRuleLines } from "../contracts/fin-tuning.js"
 import type { LiveJournal } from "./live-journal.js"
 import type { JournalReclaims } from "./journal-reclaim.js"
@@ -245,7 +246,7 @@ export function noteStartedWith(resident: Resident, bindingId: string, cwd: stri
 /** A launch's native routing (`ProviderStartOptions.nativeRouting`): only a Thread given Mako's tools has `agents_start` to route to. */
 export function launchRouting(dependencies: Pick<Dependencies, "agents">, session: string, tools: ConversationTools | undefined): (() => RoutedThread) | undefined {
   const agents = dependencies.agents
-  if (!tools || !agents) return undefined
+  if (!tools?.makoUrl || !agents) return undefined
   return () => ({ role: agents()?.leadsFins(session) ? "lead" : "thread" })
 }
 
@@ -329,11 +330,13 @@ export interface ConversationChildren {
   /** Whether the conversation's Thread leads Fins (`Agents.leadsFins`). */
   leadsFins(conversation: string): boolean
   /** The person's front door, or the precedence of newer instructions that overtook an agent's queued message. */
-  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean): string[]
+  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[]
   /** The person's standing rules the conversation reads, as standing lines of Mako's note by name (`roleRuleLines`). */
   ruleLines(conversation: string): RoleRuleLines & import("../contracts/apexes.js").ApexStandingLines
   /** Whether a turn of the conversation a usage limit cut may go on now: a Fin's takes a place as anything else does. */
   mayWake?(conversation: string): boolean
+  /** Hold a local Fin's automatic restart until it has a place. */
+  deferRestart?(conversation: string, resume: () => void): boolean
   /**
    * At a request's handoff: whether a message Mako sent a Fin by itself (a pull request's outcome) still holds. False
    * refuses it with nothing sent; any other request is always admitted.
@@ -527,6 +530,10 @@ export interface Dependencies {
    * run as before and carry no Thread identity.
    */
   threads?: ThreadStore
+  dispatchHost?(): DispatchHost
+  /** Only a fresh launch can establish the account that may publish a local journal. */
+  publicationOwner?: () => string | undefined
+  checkWebStart?(source: NonNullable<LiveStartOptions["webSource"]>, cwd: string, beside: boolean): Promise<void>
   /**
    * Whether the account this binding's process runs on is being removed: the
    * session then lets go of it as soon as it is idle. Called on every idle
@@ -630,7 +637,7 @@ export interface LiveAccess {
   snapshot(id: string): LiveSnapshot | null
   summaries(): LiveSummary[]
   actor(explicit?: Actor): Actor | undefined
-  register(snapshot: LiveSnapshot, actor: Actor | undefined): void
+  register(snapshot: LiveSnapshot, actor: Actor | undefined, creator?: string, registeredThread?: string): void
   markPurpose(conversationId: string, purpose: StartPurpose, options: LiveStartOptions): void
   /** The name a new Thread was started under, kept as its own (`LiveThreads.markTitle`). */
   markTitle(conversationId: string, title: string): void
@@ -654,6 +661,7 @@ export interface LiveAccess {
     bindingId: string,
     start: () => Promise<LiveSessionState>
   ): Promise<LiveSessionState>
+  driverAttachments(attachments: PromptAttachment[]): Promise<PromptAttachment[]>
   /** `key`: the request the attachments were held for ahead of this (`LiveAssets.hold`), whose kept files are taken. */
   retainAttachments(attachments: PromptAttachment[], key?: string): PromptAttachment[]
   /** Keep a request's attachments off this turn, for `retainAttachments` under the same key. */

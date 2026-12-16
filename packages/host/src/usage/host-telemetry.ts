@@ -118,6 +118,12 @@ export class HostTelemetry {
     if (account) await this.telemetry.linkAccount(account)
   }
 
+  /** A new sign-in starts without the previous account's queued events or turn timers. */
+  signedOut(): void {
+    this.#dispatched.clear()
+    this.telemetry.signedOut()
+  }
+
   /** A call to the Mako cloud ended. Its correlation ID finds the cloud's side of it. */
   cloudRequest(call: DiagnosticEvents["cloud.request"]): void {
     this.telemetry.report("cloud.request", call)

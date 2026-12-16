@@ -1,10 +1,10 @@
 import { useEffect } from "react"
 import { toast } from "sonner"
-import { apexWorkedAt, type ApexBelongs, type ApexElsewhere } from "@mako/host/contracts/apex-belonging"
-import { rollup } from "@mako/host/contracts/children"
+import type { ApexBelongs, ApexElsewhere } from "@mako/host/contracts/apex-belonging"
+import { parentWorkedAt } from "@/state/fin-rollup"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
-import { railAcpStore, threadChildren, useRailAcp } from "@/state/acp-state"
+import { railAcpStore, useRailAcp } from "@/state/acp-state"
 import { selectAcpPresence } from "@/state/acp-presence"
 import { threadsStore } from "@/state/thread-store"
 import { threads } from "@/state/threads"
@@ -110,9 +110,7 @@ function dropElsewhere(apex: string, thread: string): void {
  * starting, never a Fin's report waking it. Undefined while a Fin of it is at work: it's being worked now.
  */
 export function useApexWorkedAt(thread: string | undefined, promptedAt: number | undefined): number | undefined {
-  const fins = useRailAcp((state) => threadChildren(state, thread))
-  const working = useRailAcp((state) => rollup(threadChildren(state, thread)).working > 0)
-  return working ? undefined : apexWorkedAt(promptedAt, fins)
+  return useRailAcp((state) => parentWorkedAt(state, thread, promptedAt))
 }
 
 /** Opens a Thread an Apex's Overview names: its session a terminal runs, else its conversation, else its row. */

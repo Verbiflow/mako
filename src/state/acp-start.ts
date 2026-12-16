@@ -3,7 +3,7 @@ import { MARKER, readMessage } from "@/lib/context/wire"
 import { takeStartAccount } from "@/state/start-account"
 import { readLiveSnapshot } from "@/state/live-history"
 import { stagePrompt } from "@/state/acp-pending"
-import { revealWorkedProject } from "@/state/prefs"
+import { revealWorkedProject } from "@/state/rail-projects"
 import { chosenAccessModes } from "@/state/access-choices"
 import { projectAcp } from "@/state/live-projection"
 import {
@@ -30,6 +30,7 @@ import { threadsStore } from "@/state/thread-store"
 import { parseThreadReferenceAppendix } from "@/lib/thread-references"
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
+import { listedDraftKey } from "@/state/synced-project"
 import { draftText, projectDraftKey, rememberDraft } from "@/state/drafts"
 import { restorePendingPlan, takePendingPlan, withNativePlan } from "@/state/plan-choice"
 import { beginDelivery, commandId, deliveryState, durableAttachments, pendingMessages, refusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
@@ -74,6 +75,7 @@ export function titleFromPrompt(
 
 interface BeginStartInput {
   settingsTarget?: ComposerTarget
+  deviceTuning?: LiveStartOptions["tuning"]
   harness: string
   cwd: string
   title?: string
@@ -94,6 +96,7 @@ export function beginStart(input: BeginStartInput): StartingAcpConversation {
   const key = crypto.randomUUID()
   const conversation: StartingAcpConversation = {
     kind: "starting",
+    deviceTuning: input.deviceTuning,
     settingsTarget:
       input.settingsTarget ?? currentSettingsTarget(input.harness),
     key,
@@ -241,6 +244,11 @@ export async function launch(
           : { id: requestId, text: prompt, attachments },
     }
     saveMessage({ kind: "start", args: [starting.harness, starting.cwd, input], draftKey: starting.draftKey })
+    // The durable command now owns these words. Only a definite refusal returns them to a sendable draft.
+    if (input.listedProject) {
+      const draft = listedDraftKey(input.listedProject, starting.cwd)
+      if (draftText(draft) === prompt) rememberDraft(draft, "")
+    }
     return deliverStart(starting, input)
   } catch (error) {
     failStart(starting.key)
@@ -263,6 +271,7 @@ function startAccepted(snapshot: LiveSnapshot | null, input: LiveStartOptions): 
 export async function restorePendingStart(command: Extract<OutboxCommand, { kind: "start" }>): Promise<void> {
   const [harness, cwd, input] = command.args
   const starting: StartingAcpConversation = { kind: "starting", key: input.conversationId, draftKey: command.draftKey,
+    deviceTuning: input.device ? input.tuning ?? {} : undefined,
     settingsTarget: currentSettingsTarget(harness), harness, cwd, threadPath: input.threadPath, sessionId: input.session, title: input.title,
     blocks: [], queued: [], hiddenUserPrompt: null, createdAt: Date.now(), updatedAt: Date.now(), unconfirmedStart: input }
   const existing = acpStore.get().conversations[input.conversationId]
@@ -348,7 +357,7 @@ async function attemptStart(starting: StartingAcpConversation, input: LiveStartO
       return restoreStartDraft(starting, input)
     }
     failure = error instanceof Error ? error : new Error(String(error))
-    if (hostInterruption(failure)?.unconfirmed === false) refusedDelivery(id, "start")
+    if (!input.listedProject && hostInterruption(failure)?.unconfirmed === false) refusedDelivery(id, "start")
   }
   // The receipt confirms the operation separately from whether its snapshot can update the window's state.
   // A newer batch may overtake it while it is out; that must not turn a durably accepted start into a failure.
@@ -369,7 +378,9 @@ async function attemptStart(starting: StartingAcpConversation, input: LiveStartO
     retryDelays.delete(starting.key)
     return true
   }
-  if (!failure || hostInterruption(failure) || isHostReconnectingError(failure)) {
+  // A listed device that definitely refused the start returns the words to its own composer.
+  const refused = input.listedProject && failure && hostInterruption(failure)?.unconfirmed === false
+  if (!failure || (!refused && (hostInterruption(failure) || isHostReconnectingError(failure)))) {
     updateAcpConversation(starting.key, (current) => current.kind === "starting"
       ? { ...current, unconfirmedStart: input } : current)
     // Retain the complete original command. The owner may have accepted it
@@ -394,7 +405,7 @@ function restoreStartDraft(starting: StartingAcpConversation, input: LiveStartOp
   restorePendingPlan(starting.settingsTarget, starting.key)
   // The person's message goes back where they wrote it, unless they've written something there since.
   const text = input.initialRequest?.text
-  const draft = projectDraftKey(starting.cwd)
+  const draft = input.listedProject ? listedDraftKey(input.listedProject, starting.cwd) : projectDraftKey(starting.cwd)
   if (text?.trim() && !draftText(draft).trim()) rememberDraft(draft, text)
   return false
 }

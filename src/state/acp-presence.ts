@@ -228,7 +228,8 @@ export type SessionPaths = Pick<AcpPresence, "harness" | "nativeId" | "title" | 
  * across harnesses stays one row after the app restarts.
  */
 export const selectSessionOwners = railDerived((state: AcpState): SessionOwner[] =>
-  Object.values(state.conversations).map((conversation) => ({
+  // A followed Session can add a native path after opening. That path only identifies a file on its owner.
+  Object.values(state.conversations).filter((conversation) => !conversation.elsewhere).map((conversation) => ({
     harness: conversation.harness,
     nativeId: conversation.kind === "live" ? conversation.session.nativeId : undefined,
     title: conversation.title,
@@ -262,13 +263,15 @@ export function sameSessionOwners(left: SessionOwner[], right: SessionOwner[]): 
  */
 export function readsThreadRefs(
   refs: readonly { path: string; harness?: string; nativeId?: string; identity?: string }[]
-): (conversation: Pick<AcpPresence, "harness" | "threadPath" | "nativePaths" | "nativeId">) => boolean {
+): (conversation: Pick<AcpPresence, "harness" | "threadPath" | "nativePaths" | "nativeId" | "elsewhere">) => boolean {
   const paths = new Set(refs.map((ref) => ref.path))
   const identities = new Set(refs.map((ref) => `${ref.harness}:${ref.identity ?? ref.nativeId}`))
-  return (conversation) =>
+  // Sessions shared across devices fold by Session ID. A matching filename or harness ID alone cannot bind one.
+  return (conversation) => !conversation.elsewhere && (
     (conversation.threadPath !== undefined && paths.has(conversation.threadPath)) ||
     (conversation.nativePaths?.some((path) => paths.has(path)) ?? false) ||
     (conversation.nativeId !== undefined && identities.has(`${conversation.harness}:${conversation.nativeId}`))
+  )
 }
 
 /** Preserve native references while choosing one row for an app-owned conversation. */

@@ -42,7 +42,7 @@ assert.equal(folders[0]?.cwd, presence.cwd)
 assert.equal(folders[0]?.running, 1)
 assert.equal(folders[0]?.priority, 2)
 assert.equal(
-  folders[0]?.refs.length,
+  folders[0]?.rows.filter((row) => "path" in row).length,
   0,
   "An unbound live session must not invent a native path"
 )
@@ -69,8 +69,8 @@ const inWorktree = groupThreadFolders({
   sortBy: "recent",
   folderMap: (path) => (path === worktree || path.startsWith(`${worktree}/`) ? `/Users/me/shop${path.slice(worktree.length)}` : undefined),
 })
-assert.deepEqual(inWorktree.map((folder) => [folder.cwd, folder.refs.map((ref) => ref.path)]).sort(), [
-  ["/Users/me/shop", []],
+assert.deepEqual(inWorktree.map((folder) => [folder.cwd, folder.rows.map((ref) => "path" in ref ? ref.path : ref.key)]).sort(), [
+  ["/Users/me/shop", [presence.key]],
   ["/Users/me/shop/web", ["/b.jsonl", "/a.jsonl"]],
 ])
 assert.equal(inWorktree.find((folder) => folder.cwd === "/Users/me/shop")?.running, 1, "a live agent at the worktree's root counts for the project")
@@ -95,7 +95,7 @@ const withChats = groupThreadFolders({
   sortBy: "recent",
   folderMap: (path) => chatGroupOf(path, chats),
 })
-assert.deepEqual(withChats.map((folder) => [folder.name, folder.refs.map((ref) => ref.path)]), [
+assert.deepEqual(withChats.map((folder) => [folder.name, folder.rows.map((ref) => "path" in ref ? ref.path : ref.key)]), [
   ["Chats", ["/c1.jsonl", "/c2.jsonl"]],
   ["2026-09-26-9a0b1c", ["/c3.jsonl"]],
   ["shop", ["/s.jsonl"]],

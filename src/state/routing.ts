@@ -5,7 +5,6 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { projectDraftKey, rememberDraft } from "@/state/drafts"
 import { actions } from "@/state/session"
 import { createHook, createStore } from "@/state/store"
-import { windowRoutesStore } from "@/state/window-routes"
 
 /**
  * Where routed tasks came from and went (`mako:routing-*`, design §7 and §27): each conversation's records, read once
@@ -96,9 +95,7 @@ export async function draftForCluster(key: string): Promise<string | undefined> 
 export function openAsThread(text: string, folder: string | undefined): void {
   if (!folder) return
   rememberDraft(projectDraftKey(folder), text)
-  const { routes } = windowRoutesStore.get()
-  if (routes) routes.newThreadIn(folder)
-  else void actions.newConversationIn(folder)
+  void actions.newConversationIn(folder)
 }
 
 /** The routing record of the message at `request` in `conversation`, read once its transcript shows. */

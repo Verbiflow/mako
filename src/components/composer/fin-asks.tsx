@@ -6,8 +6,8 @@ import { FinMark } from "@/components/stage/child-tabs"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { LiveMark } from "@/components/ui/live-mark"
 import { cn } from "@/lib/utils"
-import { activeAcp, useAcp } from "@/state/acp"
-import { apexConversation, useApexView, useThreadAsks, useThreadChildren } from "@/state/apex-fins"
+import { activeAcp, finActionOwner, useAcp, useRailAcp } from "@/state/acp-state"
+import { useApexView, useThreadAsks, useThreadChildren } from "@/state/apex-fins"
 import { useOnScreen } from "@/state/thread-sessions"
 import {
   scrollShiverNeedsIntoView,
@@ -82,8 +82,8 @@ export function FinsNeedYou({
  * hears the answer.
  */
 export function FinAsks() {
-  const key = useAcp((state) => activeAcp(state)?.key)
   const thread = useAcp((state) => activeAcp(state)?.threadId)
+  const key = useRailAcp(state => finActionOwner(state, thread))
   const card = useShiverCardVisible(thread)
   // A limit's notice asks nothing: its card says the reset and offers the next place (`LimitNoticeRow`).
   const asks = useThreadAsks(thread).filter((ask) => !ask.limit)
@@ -137,7 +137,7 @@ function FinAskSteps({ apex, asks, own = false }: { apex: string; asks: readonly
         </>
       }
     >
-      <FinAskRow key={`${ask.fin}:${ask.ask.id}`} apex={apex} ask={ask} />
+      <FinAskRow key={JSON.stringify([apex, ask.fin, ask.ask.id])} apex={apex} ask={ask} />
     </AskCard>
   )
 }
@@ -149,7 +149,7 @@ function FinAskSteps({ apex, asks, own = false }: { apex: string; asks: readonly
 function useShownFinAsks(): { apex: string | undefined; asks: readonly PersonAsk[]; waits?: string } {
   const here = useOnScreen().thread
   const open = useApexView((state) => (state.open && state.open.child === here ? state.open : null))
-  const apex = useAcp((state) => (open ? apexConversation(state, open.apex)?.key : undefined))
+  const apex = useRailAcp(state => finActionOwner(state, open?.apex))
   const asks = useThreadAsks(open?.apex)
   const children = useThreadChildren(open?.apex)
   // An approval its own conversation holds is drawn there already, by its own card above this composer.

@@ -137,6 +137,92 @@ transfer's or a connection's steps is written to `<user root>/devices/audit.json
 with who, which Thread, its access, what (secrets masked, `maskSecrets`), the
 outcome, the time and the size, never the bytes (`test-device-reach.ts`).
 
+### Selecting optional scratch files
+
+Use the same control calls in either direction between authorized endpoints.
+A scratch copy leaves other files alone and never changes ownership. It cannot
+satisfy a required move checkpoint or grant access to a project or sign-in.
+The existing device link chooses the route. A cloud caller still uses its own
+machine credential. These commands do not discover or start machines.
+
+For example, to take one frame from a 120 GB folder, list the source first.
+Keep the revision when following `next` or selecting files. The listing reads
+metadata only and returns up to 256 entries per page. Pass the same path,
+direction and revision with `cursor: page.next` to read the next page. Each
+page checks access and the root folder again. Pages share one snapshot for up
+to ten minutes within the caller's scope. If it expires or is evicted, start
+a new listing. Preview and copy rescan the source to validate the revision.
+
+```js
+const d = control.device("Studio")
+const page = await d.scratchList({ direction: "pull", path: "/work/renders" })
+const choice = {
+  direction: "pull", path: "/work/renders", local: "/work/review",
+  revision: page.revision, select: ["shots/frame.exr"],
+}
+const estimate = await d.scratch({ ...choice, preview: true })
+```
+
+For a push, list the local source with `direction: "push"` and its path. When
+copying, `local` always names the folder here and `path` names the remote one.
+Below full access include a reason. A selected subfolder includes its regular
+files. Empty directories are not copied. Links and special files in a selection
+stop the request. Select the desired regular files instead. A changed listing
+requires a fresh selection.
+
+Compare `estimate.scratch.required` to `available`. A verified file takes no
+additional space. Replacement requires `overwrite: true` and room for the
+staged file alongside the original. The estimate uses available filesystem
+blocks, any tighter remaining quota supplied by the receiver and a 64 MiB
+reserve. The default receiver reads filesystem space only. A separate hosted
+quota needs to be supplied by the destination. The 4 GiB piece cache for ordinary transfers is independent. A single
+file still needs room for the finished file. Choose another destination or
+narrow the selection if it won't fit.
+
+Preview and copy consider each selected file in listing order. They round its
+additional space up to a filesystem block and charge the running budget only
+for files that fit. With 4 KiB available, a folder with an 8 KiB file and a
+one-byte file can still send the one-byte file. Check `scratch.fitFiles` and
+`scratch.skipped` for exact counts. `fitPaths` and `skippedPaths` each show
+up to 256 relative paths. When `pathsTruncated` is true, preview a smaller
+selection for detail. A partial copy leaves the original selection intact.
+
+Run `await d.scratch({ ...choice, preview: false })` to copy. Each batch checks
+space before sending data and the receiver checks again before each write.
+Files cross in SHA-256 verified pieces up to 4 MiB with one 8 MiB call at
+a time. The receiver stages files beside their destinations and publishes
+each complete file independently. If space shrinks during a call, the receiver
+keeps the verified pieces and continues with files that fit. Bytes sent can
+include an in-flight piece that no longer fits. Use `await d.transfer(id)`
+to see completed files, verified bytes and bytes sent, or
+`await d.cancelTransfer(id)` to stop further work. Cancellation cannot undo
+a publication already in flight. After a disconnect, check the destination
+with a preview before continuing. The receiver rechecks partial files against
+the source and only missing or damaged ranges cross. When publication was
+interrupted, preview verifies the final file's identity and contents without
+changing it. Continuing removes only the matching private receipt and any
+remaining staging link. A changed destination stops recovery. Never replay
+an unconfirmed commit. No other destination files are removed.
+
+Scratch is an opt-in extension to the existing manifest and plan calls.
+Their strict schemas on older hosts refuse the new fields before any write.
+The existing ticketed commit remains the publication step. No host method,
+link envelope or existing request shape changes.
+
+### Using a signed-in device or CLI
+
+For a CLI signed in on another device, run the operation there with
+`d.run({cmd, reason})` or use an already shared tool. The command inherits
+that device host's environment. The calling Thread's variables stay here.
+Choose a command that returns the result without printing secrets.
+
+If a CLI must run here, check existing access first. For Hugging Face, for
+example, look for the name `HF_TOKEN` with `environment_variables`. The same
+works for any allowed variable name the CLI understands. Request a missing
+name with its purpose and scope, then use a fresh shell once approved.
+Desktop requests can be for one Thread. Cloud requests apply to the project.
+Keep values out of commands, device calls and messages.
+
 A cloud Thread may copy one of a device's sign-ins when its work must run in
 the cloud (`device-secrets.ts`): `d.cookies(site)` reads one site's cookies
 (values included) and local storage from the person's browser through Mako's
@@ -144,7 +230,7 @@ browser control on the device (a task tab on `https://<site>`, closed after),
 and `d.credential({aws}|{gh})` takes one AWS profile as `aws configure
 export-credentials` exports it, or one GitHub host's token as `gh auth token`
 prints it; nothing else of either CLI or any credential store is read. The
-device's switch and full access are required, and its audit says "copied
+device checks its switch, grant policy and any required approval. Its audit says "copied
 cookies and local storage of <site>" or the profile or host, never a value.
 The values cross host to host (`secret-cookies`, `secret-credential`, which a
 program can't call itself) into the cloud machine's `Vault`
@@ -156,8 +242,20 @@ with no vault (a Mac) refuses to copy and points at `d.run` on the device
 (`test-device-copies.ts`). Where the account's cloud access gives the Thread an
 AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
 `MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
-and asks the device nothing: `aws` already works there. A copy made where no
-role is set says so in its `note`, pointing at Settings › Integrations.
+and never asks the device. A listed role awaiting refresh also prevents copying.
+When the machine has a cloud access folder, the host requires a valid list
+without an AWS target before asking for a profile. A missing, unreadable or
+invalid file stops the request before it reaches the device. An empty list
+allows the copy. On a machine with no cloud access folder configured, an
+explicit copy still warns that Mako could not confirm the role.
+
+A static AWS profile uses the requested lifetime. When AWS supplies an expiration,
+the earlier of that time and the requested deadline wins, even for the last few
+seconds. Invalid or expired dates prevent placement. A failed write or a copy
+that expires while being written leaves the previous copy intact and removes
+the new files. Disabling remote access or revoking a grant does not erase
+an existing copy. Use `d.copies()` to list copies and `d.forget(name)` to
+delete one as soon as the work is done, even if the device is offline.
 
 Settings › Integrations (`cloud-access.tsx`, one account page on the
 desktop, in a laptop's browser and, laid out for a finger, in a phone's or

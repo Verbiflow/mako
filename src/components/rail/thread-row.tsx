@@ -1,5 +1,4 @@
 import { useHarnessIdentity } from "@/lib/harness-label"
-import { useApexWorkedAt } from "@/state/apex-belonging"
 import { threadName } from "@mako/host/contracts/thread-names"
 import { useApexes, useIsMadeApex } from "@/state/apexes"
 import { clearPicked, offerPick, pickByClick, useRailSelection } from "@/state/rail-selection"
@@ -35,8 +34,9 @@ import { finNeedsYou } from "@/lib/rail-marks"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
 import { loadOrigin, ORIGIN_WORDS, useKnownThreadOrigin, useThreadName } from "@/state/thread-origins"
-import { renameThreadTitle, useThreadTitles } from "@/state/thread-titles"
-import { openFoldedThread, sessionPromptedAt } from "@/state/thread-sessions"
+import { ThreadNameInput } from "@/components/rail/thread-name-input"
+import { useThreadTitle } from "@/state/thread-titles"
+import { openFoldedThread } from "@/state/thread-sessions"
 import { onScreenSession } from "@/state/session-panes"
 import { pressTab, useTabDrag } from "@/state/tab-drag"
 import { pressApex } from "@/components/rail/apex-drag"
@@ -115,7 +115,7 @@ export const TWO_LINE_ACTIONS = "items-start pt-0.5"
  * beside a dot that asks for the person (`finsWorking`) is their ring a mark of its own. Hover gives the slot to the
  * row's actions; ⌘ held, to its jump key.
  */
-export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: { status: ThreadStatus; updatedAt?: string; finsWorking?: boolean; work?: WorkStatus | null; dot?: ReactNode; children?: ReactNode }) {
+export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: { status: ThreadStatus; updatedAt?: string | number; finsWorking?: boolean; work?: WorkStatus | null; dot?: ReactNode; children?: ReactNode }) {
   return (
     <span data-row-end className="flex min-w-7 shrink-0 items-center justify-end gap-1.5">
       {finsWorking ? <span ref={observeVisibleAnimation} data-fins-working className="rail-spin spinner" aria-hidden /> : null}
@@ -199,6 +199,8 @@ function shownPath(state: ThreadsState): string | undefined {
 export const ThreadRow = memo(function ThreadRow({
   threadRef: ref,
   folded,
+  age,
+  at,
   indent,
   showFolder,
   detailed,
@@ -206,6 +208,10 @@ export const ThreadRow = memo(function ThreadRow({
   threadRef: ThreadRef
   /** Set when this row stands for a Thread with several Sessions. */
   folded?: FoldedThread
+  at?: number
+  age?: string
+  /** Read the age again on each minute of the project list. */
+  now?: number
   indent?: boolean
   /** In a list of every project's Threads: the row leads with its project's icon, and names it in its tip. */
   showFolder?: boolean
@@ -213,7 +219,6 @@ export const ThreadRow = memo(function ThreadRow({
   detailed?: boolean
 }) {
   useHarnessIdentity()
-  const override = usePrefs((prefs) => prefs.titleOverrides[ref.path])
   const [editing, setEditing] = useState<string | null>(null)
   // A thread whose CLI is being driven from here right now wears a pulse —
   // the same promise a tab's dot makes: something is working behind this row.
@@ -240,7 +245,7 @@ export const ThreadRow = memo(function ThreadRow({
   const origin = useKnownThreadOrigin(thread)
   const originName = useThreadName(origin ? origin.from : undefined)
   const originLine = origin ? `${ORIGIN_WORDS[origin.why]} ${originName ?? origin.fromTitle ?? "another Thread"}` : undefined
-  const named = useThreadTitles((state) => (thread ? state.byThread[thread]?.title : undefined))
+  const named = useThreadTitle(thread, ref.path)
   const purpose = useThreadPurposes((state) => (thread ? state.byThread[thread] : undefined))
   const setup = purpose?.kind === "setup"
   const draftOpen = useThreadGroups((state) => state.open !== null && state.open === thread)
@@ -251,9 +256,6 @@ export const ThreadRow = memo(function ThreadRow({
   const allOpen = use(ApexesOpen)
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
-  // A row with Fins says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
-  const promptedAt = useRailAcp((state) => (withFins && ref.sessionId ? sessionPromptedAt(state, ref.sessionId) : undefined))
-  const workedAt = useApexWorkedAt(withFins ? thread : undefined, promptedAt)
   // What a deliberate Apex holds, owes and queues: a few faint marks on its row, and its tip in words (design §33.4).
   const health = useApexes((state) => (thread ? state.byThread[thread]?.health : undefined))
   // An Apex takes a Thread dragged onto it (Move into Apex), softly lit while one is over it.
@@ -262,7 +264,7 @@ export const ThreadRow = memo(function ThreadRow({
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
   const working = status.kind === "working"
   const activeElsewhere = status.kind === "external-active"
-  const isPinned = usePrefs((prefs) => prefs.pinnedThreads.includes(ref.path))
+  const isPinned = usePrefs((prefs) => prefs.pinnedThreads.includes(ref.path) || Boolean(thread && prefs.railPins.includes(thread)))
   // The rail follows project folders; a row in a worktree, or moved by its harness, follows its own for the branch.
   const ownCheckouts = [...(ref.worktrees ?? []).filter((worktree) => !worktree.mirrors).map((worktree) => worktree.path), ref.currentCwd ?? ""].filter(Boolean).join("\n")
   useEffect(() => {
@@ -293,7 +295,9 @@ export const ThreadRow = memo(function ThreadRow({
     return folded ? folded.members.some((member) => member.kind === "native" && member.ref.path === path) : path === ref.path
   })
   const liveFocus = useRailAcp((state) => {
-    const path = activeAcp(state)?.threadPath
+    const current = activeAcp(state)
+    if (current?.elsewhere) return "other"
+    const path = current?.threadPath
     return path ? (path === ref.path ? "this" : "other") : "none"
   })
   const liveProvider = useRailAcp((state) => acpForThread(state, ref)?.harness)
@@ -321,7 +325,7 @@ export const ThreadRow = memo(function ThreadRow({
     : viewing
       ? viewingThis
       : selectedLive || (liveFocus === "none" ? active : liveFocus === "this"))
-  const title = override ?? named ?? threadName(undefined, ref, harnessLabel)
+  const title = named ?? threadName(undefined, ref, harnessLabel)
   // A folded row wears the agent of the Session its status comes from; any other row, its own.
   const markHarness = foldState
     ? (foldState.sessions.find((session) => session.status.kind === status.kind)?.harness ?? (folded ? foldRowHarness(folded.members[0]!) : ref.harness))
@@ -339,8 +343,8 @@ export const ThreadRow = memo(function ThreadRow({
     cwd: ref.cwd,
     archiveTargets: folded?.members.map(foldRowTarget),
     pinned: isPinned,
-    onPin: () => togglePinned(ref.path),
-    onRename: () => setEditing(override ?? named ?? ref.title ?? ""),
+    onPin: () => togglePinned(ref.path, thread),
+    onRename: () => setEditing(named ?? ref.title ?? ""),
   }
   // ⌘-click and ⇧-click pick the row instead of opening it (`rail-selection.ts`).
   const pickRow = useMemo(() => ({ key: ref.path, thread, target: nativeThreadTarget(ref) }), [ref, thread])
@@ -375,7 +379,7 @@ export const ThreadRow = memo(function ThreadRow({
   const end = (
     <>
       {health ? <HealthMarks health={health} /> : null}
-      <RowEnd status={status} updatedAt={withFins && workedAt !== undefined ? new Date(workedAt).toISOString() : ref.updatedAt} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
+      <RowEnd status={status} updatedAt={at ?? ref.updatedAt} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
     </>
   )
 
@@ -423,6 +427,7 @@ export const ThreadRow = memo(function ThreadRow({
         // arrive late or not at all. What the row no longer draws (the branch, its Sessions, an app, setup) is here.
         data-tip={threadRowTip({
           title,
+          age,
           ...(originLine && { origin: originLine }),
           mark,
           quiet,
@@ -477,20 +482,11 @@ export const ThreadRow = memo(function ThreadRow({
       >
         {lead}
         {editing !== null ? (
-          <input
-            autoFocus
-            value={editing}
-            onClick={(event) => event.stopPropagation()}
-            onChange={(event) => setEditing(event.target.value)}
-            onKeyDown={(event) => {
-              event.stopPropagation()
-              if (event.key === "Enter") {
-                void renameThreadTitle({ thread, path: ref.path, title: editing, shown: override ?? named ?? ref.title ?? "", native: ref.title })
-                setEditing(null)
-              }
-              if (event.key === "Escape") setEditing(null)
-            }}
-            onBlur={() => setEditing(null)}
+          <ThreadNameInput
+            thread={thread}
+            row={ref}
+            shown={editing}
+            close={() => setEditing(null)}
             className="min-w-0 flex-1 bg-raised px-1 text-ui text-foreground ring-1 ring-hairline focus:outline-none"
           />
         ) : (
@@ -501,7 +497,7 @@ export const ThreadRow = memo(function ThreadRow({
                 data-row-title
                 onDoubleClick={(event) => {
                   event.stopPropagation()
-                  setEditing(override ?? named ?? ref.title ?? "")
+                  setEditing(named ?? ref.title ?? "")
                 }}
                 className={cn("rail-fade min-w-0 flex-1 text-ui", titleTone(lit, status, { work, unread: unreadMark }))}
               >

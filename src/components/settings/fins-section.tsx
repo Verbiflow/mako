@@ -1,3 +1,4 @@
+import { usePreferenceScope, type PreferenceScope } from "@/state/preference"
 import { useEffect, useState, type ReactNode } from "react"
 import { STARTED_IT } from "@mako/host/contracts/agents"
 import { notSaved } from "@/lib/quiet-retry"
@@ -28,6 +29,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * catalog through the composer's own picker.
  */
 export function FinsSection() {
+  const scope = usePreferenceScope()
   useHarnessIdentity()
   useEffect(() => {
     void providers.loadListed()
@@ -37,7 +39,7 @@ export function FinsSection() {
   const profiles = useProviders((state) => state.profiles)
   const failed = useFinDefaults((state) => state.failed)
   return (
-    <div className="flex flex-col gap-8">
+    <div key={scope.generation} className="flex flex-col gap-8">
       <FinLimit />
       <FinRules order={order} profiles={profiles} />
       <RoleRules target={(target) => targetLine(target, profiles)} />
@@ -69,6 +71,7 @@ export function FinsSection() {
  * across every place.
  */
 export function FinLimit() {
+  const scope = usePreferenceScope()
   const reading = useFinDefaults((state) => state.reading)
   if (!reading) return null
   const capacity = reading.capacity
@@ -77,7 +80,7 @@ export function FinLimit() {
   const ceiling = reading.ceiling ?? FIN_CEILING
   const saved = (save: () => Promise<void>) => void save().catch((error: Error) => notSaved("That number wasn't saved", { error }, { retry: save }))
   const saveLimit = (next: number | null) => saved(() => setFinLimit(next))
-  const saveCeiling = (next: number) => saved(() => setFinCeiling(next))
+  const saveCeiling = (next: number) => saved(() => setFinCeiling(next, scope))
   const based = capacity ? [capacity.pressure ?? capacity.why, ...capacity.measured ? [] : ["defaults so far"]].join(" · ") : undefined
   // Another place's operations this Mac runs take Fins' places from the same number.
   const lending = capacity?.lent?.length ? `${capacity.lent.length} lent: ${capacity.lent.join(", ")}` : undefined
@@ -112,7 +115,7 @@ export function FinLimit() {
         ) : null}
         {reading.cloud && reading.cloud.unavailable !== "no-cloud" ? (
           <PlaceRow place="Cloud spend a day" detail="Your ceiling for Fins, automations and API runs there, each UTC day">
-            <CloudSpend />
+            <CloudSpend scope={scope} />
           </PlaceRow>
         ) : null}
         <PlaceRow place="Across every place" detail="A safety net over each place's own number">
@@ -127,7 +130,7 @@ export function FinLimit() {
  * The person's ceiling on the cloud's spend each day, in dollars: kept as they leave the field or press Return, and
  * the account holds the next cloud start to it. Mako's $20 until they set one; Escape puts back what's kept.
  */
-function CloudSpend() {
+function CloudSpend({ scope }: { scope: PreferenceScope }) {
   const cents = useCloudSpend() ?? CLOUD_SPEND_DEFAULT_CENTS
   const [draft, setDraft] = useState<string | null>(null)
   const wrong = draft !== null && spendCents(draft) === undefined
@@ -136,7 +139,7 @@ function CloudSpend() {
     const next = spendToSave(draft, cents)
     setDraft(null)
     if (next === undefined) return
-    const save = () => setCloudSpend(next)
+    const save = () => setCloudSpend(next, scope)
     void save().catch((error: Error) => notSaved("That ceiling wasn't saved", { error }, { retry: save }))
   }
   return (
@@ -237,8 +240,9 @@ function FinRow({ harness, profile }: { harness: string; profile: HarnessProfile
 }
 
 function FinPicker({ harness, profile, chosen }: { harness: string; profile: HarnessProfile; chosen: SessionSettings | undefined }) {
+  const scope = usePreferenceScope()
   const save = (settings: SessionSettings | null) => {
-    const again = () => chooseFinDefault(harness, settings)
+    const again = () => chooseFinDefault(harness, settings, scope)
     void again().catch((error: Error) => notSaved("That choice wasn't saved", { error }, { retry: again }))
   }
   const { resolved, model, options } = harnessDefaults(harness, profile, chosen ? { source: "saved", settings: chosen } : undefined)

@@ -225,6 +225,10 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
     ...turnOn,
     cloudAccount: async () => account,
     syncStatus: async () => (account.state.status === "signed-in" ? (person.entitlements.includes("cloud") ? sync.status() : { state: "off", reason: "no-cloud" }) : { state: "off", reason: "signed-out" }) satisfies SyncStatus,
+    reviewSessions: async () => account.cloud && account.state.status === "signed-in"
+      ? { account: person.id, device: thisMac.id, email: person.email, cloud: account.cloud, sessions: [] }
+      : null,
+    confirmSessions: async () => false,
     syncReadAgain: async () => {
       await new Promise((resolve) => setTimeout(resolve, 400))
       return sync.readAgain()

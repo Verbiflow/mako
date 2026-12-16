@@ -257,6 +257,19 @@ The unit expects `mako-host` on its `PATH`: `install.sh` puts it in
 `ln -s "$PWD/packages/host/dist/mako-host.js" ~/.local/bin/mako-host` runs
 that checkout's build, which nothing updates.
 
+Enabling the unit starts it with the user's systemd manager. With lingering
+enabled that happens at boot, even before login. On a crash systemd waits
+five seconds before restarting it. On stop it signals the launcher, which
+passes the signal to the host once so the host can finish cleanup.
+
+Without user systemd, SSH setup starts a background process and uses
+`@reboot` where cron is available. This launcher (`launch --recover`) retries
+a crash after 1, 2, 4, 8 and 16 seconds, then stops. A run lasting 30 seconds
+resets the retry count. A clean quit stays stopped. During a delay,
+`mako-host stop` cancels the pending retry. The first requested
+restart and an update start immediately. Repeated rapid restart requests
+use the same delays, even under a supervisor.
+
 ## How it stays current
 
 Mako's host and the harness builds it pins move forward on every Linux machine
@@ -307,6 +320,10 @@ older image.
 
 `MAKO_HOST_RELEASE_URL` names another manifest (a test's). `mako-host update`
 asks the running host for its update now and says how it stands.
+Only an absent host lets setup switch builds immediately. If the check
+fails, setup leaves the new build staged. For an older host without an
+updater, SSH setup waits for its own stop command to succeed before
+switching builds.
 
 A host from a checkout run by hand has no launcher, so it doesn't update itself
 and says so.

@@ -70,9 +70,9 @@ export interface GitIpcContext {
 
 /** The person's harness order as their account keeps it (`harnessOrder` in `contracts/preferences.ts`). */
 export interface HarnessOrderPreference {
-  /** The order in effect, or undefined for Mako's; `has` says whether there's an edit at all, a cleared one included. */
+  /** The order in effect, or undefined for Mako's. */
   read(): readonly string[] | undefined
-  has(): boolean
+  owner(): string
   /** The person's edit here (null: back to Mako's order). */
   save(order: readonly string[] | null): Promise<void>
   /** Another program's edit, made at `at`: kept if it's later than the one in effect. Whether it was. */
@@ -181,8 +181,9 @@ export function installGitIpc(methods: MethodTable, context: GitIpcContext): voi
     await work.choose(parsedTask, parsedChoice)
   })
   const order = context.harnessOrder
-  methods.handle("mako:harness-order-saved", async () => (order?.has() ? [...(order.read() ?? [])] : models.harnessOrder()))
-  methods.handle("mako:harness-order", async (next: string[]) => {
+  methods.handle("mako:harness-order-saved", async () => (order ? [...(order.read() ?? [])] : models.harnessOrder()))
+  methods.handle("mako:harness-order", async (next: string[], scope?: string) => {
+    if (scope !== undefined && scope !== order?.owner()) throw new Error("The account changed.")
     const parsed = HarnessOrderSchema.parse(next)
     if (order) await order.save(parsed.length ? parsed : null)
     else await models.saveHarnessOrder(parsed)
@@ -266,22 +267,21 @@ export function openUtilityModels({ dataRoot, appData }: Pick<HostEnvironment, "
 function mirrorHarnessOrder(models: UtilityModelStore, order: HarnessOrderPreference): void {
   let mirroring = Promise.resolve()
   const mirror = async () => {
-    const { order: kept, mirrored } = await models.harnessOrderMirror()
+    const owner = order.owner()
+    const { order: kept, mirrored, owner: writtenBy } = await models.harnessOrderMirror()
+    if (order.owner() !== owner) return
     const said = JSON.stringify(kept)
-    if (mirrored !== undefined && said !== mirrored && order.edit(kept.length ? kept : null, (await models.choicesEdited()) ?? Date.now())) return
-    if (!order.has()) return
-    const want = JSON.stringify([...(order.read() ?? [])])
-    if (want !== said || want !== mirrored) await models.mirrorHarnessOrder(order.read() ?? [])
+    if (mirrored === undefined) order.offer(kept.length ? kept : undefined, 0)
+    else if (writtenBy === owner && said !== mirrored) {
+      const at = await models.choicesEdited() ?? Date.now()
+      if (order.owner() !== owner || order.edit(kept.length ? kept : null, at)) return
+    }
+    const want = order.read() ?? []
+    if (writtenBy !== owner || said !== mirrored || JSON.stringify(want) !== said) await models.mirrorHarnessOrder(want, owner)
   }
   const again = () => {
     mirroring = mirroring.then(mirror).catch((error: Error) => hostWarn("utility-models", "the harness order wasn't mirrored into its file", { error: error.message }))
   }
-  void models.harnessOrder().then(
-    (kept) => {
-      order.offer(kept.length ? kept : undefined, 0)
-      order.onChange(again)
-      again()
-    },
-    (error: Error) => hostWarn("utility-models", "the harness order kept here wasn't offered to the account", { error: error.message })
-  )
+  order.onChange(again)
+  again()
 }

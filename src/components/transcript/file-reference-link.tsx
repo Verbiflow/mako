@@ -94,10 +94,9 @@ function changedFiles(changes: NonNullable<LiveRequest["changes"]>): Map<string,
 }
 
 /**
- * A file link in an answer, drawn only once the host finds the file the
- * spelling meant: a link to it, a chooser when several fit equally well,
- * and plain text when nothing does. `bare` names link only through the
- * host; others fall back to today's unchecked link when it can't say.
+ * Explicit paths open through their conversation while the journal answers.
+ * Bare names wait for a match. A tie opens the chooser and a known miss
+ * stays plain text.
  */
 export function FileReferenceLink({ href, target, bare, children }: { href: string; target: FileCitation; bare: boolean; children: ReactNode }) {
   const source = useReferenceSource()
@@ -107,9 +106,9 @@ export function FileReferenceLink({ href, target, bare, children }: { href: stri
   const here = useChangedHere(source.liveId, answer?.kind === "file" ? answer.file.path : undefined)
   // "3 min ago" as of when the answer was drawn; the chooser takes its own time when it opens.
   const [drawn] = useState(() => Date.now())
-  const open = (path: string, line = target.line) => void viewer.open(path, line, source.threadPath, source.liveId, target.anchor)
-  if (answer === undefined || answer?.kind === "none" || (answer === null && bare)) return <span data-file-reference={answer === undefined ? "asking" : "none"}>{children}</span>
-  if (answer === null)
+  const open = (path: string, line = target.line) => void viewer.open(path, line, source.threadPath, source.liveId, target.anchor, target.query)
+  if (answer?.kind === "none" || (!answer && bare)) return <span data-file-reference={answer === undefined ? "asking" : "none"}>{children}</span>
+  if (!answer)
     return (
       <a href={href} title={target.purpose ? `${target.purpose}: ${target.path}` : target.path} onClick={(event) => { event.preventDefault(); open(target.path) }} className={linkClass}>
         {children}

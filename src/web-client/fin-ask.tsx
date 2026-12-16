@@ -71,7 +71,7 @@ function AnswerableFinAskCard({ apex, ask, more, from, onOpen }: { apex: string;
           {ask.ask.provide && canProvideHere(ask.ask.provide) ? (
             // The Fin's values are typed here and written to the account, then its allow goes through its Apex.
             <div className="w-full">
-              <WebVariablesFields provide={ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => { noteAnswered(); return answerFin(apex, ask, { allow }) }} />
+              <WebVariablesFields key={JSON.stringify([apex, ask.fin, ask.ask.id])} provide={ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => { noteAnswered(); return answerFin(apex, ask, { allow }) }} />
             </div>
           ) : ask.ask.review || ask.ask.provide ? (
             // A proposal is approved only where its change is shown, and an MCP server's values are kept on the Mac that runs it.

@@ -237,7 +237,7 @@ function ShortcutKeys() {
 export function WorkspaceChoice() {
   const here = useOnScreen()
   // A Thread's new tab works where the Thread works.
-  if (here.draft) return null
+  if (here.draft || here.elsewhere) return null
   return here.thread ? <ThreadWorkspace thread={here.thread} cwd={here.cwd} /> : <NewThreadWorkspace />
 }
 

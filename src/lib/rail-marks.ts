@@ -1,5 +1,5 @@
 import type { ThreadPurposeKind } from "@mako/host/contracts/thread-purposes"
-import { workspaceName } from "@/lib/format"
+import { formatDay, formatTime, workspaceName } from "@/lib/format"
 import type { AppMark } from "@/state/thread-app"
 import { WORK_STATUS_WORDS, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import type { RailGrouping } from "@/state/prefs"
@@ -54,6 +54,7 @@ export function railIssueCount(lines: number, servers: number): number {
 
 /** What a Thread row's tip says, top to bottom: each line the row has, those it hasn't left out. */
 export interface ThreadRowTip {
+  age?: string
   title: string
   /** Where the Thread came from, as its header's crumb says it ("Split from …"). */
   origin?: string
@@ -88,6 +89,7 @@ export function threadRowTip(tip: ThreadRowTip): string {
   return [
     tip.title,
     tip.origin,
+    tip.age,
     tip.mark.fins === "dot" ? tip.mark.label : tip.quiet ? (tip.markedUnread ? "Marked unread" : undefined) : tip.statusLabel,
     tip.project,
     tip.work ? WORK_STATUS_WORDS[tip.work] : undefined,
@@ -113,4 +115,32 @@ export function threadRowTip(tip: ThreadRowTip): string {
 /** The words an Apex's own dot says while one of its Fins asks the person. */
 export function finNeedsYou(ask: string): string {
   return `A Fin needs you: ${ask}`
+}
+
+/** A label only. The folder's existing tip still has its path. Never show a home, drive or network share here. */
+export function projectHints(folders: readonly { name: string; key: string }[]): Map<string, string> {
+  const groups = new Map<string, string[]>()
+  for (const { name, key } of folders) {
+    const group = groups.get(name)
+    if (group) group.push(key)
+    else groups.set(name, [key])
+  }
+  const hints = new Map<string, string>()
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    group.sort()
+    const parents = group.map((path) => {
+      const parent = path.slice(0, path.lastIndexOf("/"))
+      if (/^(?:\/\/|(?:[a-z]:)?\/(?:users|home)\/[^/]+$)/i.test(parent)) return ""
+      return parent.slice(parent.lastIndexOf("/") + 1)
+    })
+    const clear = parents.every((part) => /^[\p{L}\p{N}_-]{1,20}$/u.test(part)) && new Set(parents).size === group.length
+    group.forEach((key, i) => hints.set(key, clear ? parents[i]! : "#" + (i + 1)))
+  }
+  return hints
+}
+
+/** The exact date behind the short age, separate from a device's last contact. */
+export function railAge(source: string, at: number | string | undefined): string | undefined {
+  return at === undefined ? undefined : `${source} · ${formatDay(at)}, ${formatTime(at)}`
 }

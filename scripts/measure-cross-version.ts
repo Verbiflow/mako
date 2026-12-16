@@ -1,14 +1,13 @@
-import { spawn } from "node:child_process"
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { z } from "zod"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { AGY_KEY_DATA } from "@mako/sessions"
+import { AGY } from "./scripted-agy.ts"
 import { RecordStore } from "../packages/sessions/src/record-store.ts"
 import { newestWriter } from "../packages/sessions/src/record-writers.ts"
 import { storeReader } from "./decode-compare.ts"
-import { assertSealed, rpcPeer, stop, type Sandbox } from "./harness-sandbox.ts"
+import { assertSealed, type Sandbox } from "./harness-sandbox.ts"
 import { harnessNamed, nativePath, run, type Harness } from "./native-harnesses.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
 import { restoringResume } from "@mako/host/conversations/kept-resume"
@@ -43,44 +42,8 @@ const [harness = "", writerDir = "", readerDir = ""] = process.argv.slice(2)
 if (!harness || !writerDir || !readerDir) throw new Error("usage: measure-cross-version.ts <harness> <writer's folder> <reader's folder>")
 
 const DevinSessionsSchema = z.array(z.object({ id: z.string() }))
-const AgyNewSchema = z.object({ sessionId: z.string() }).loose()
-const AgyUpdateSchema = z.object({ update: z.object({ sessionUpdate: z.string(), content: z.object({ text: z.string().optional() }).loose().optional() }).loose() }).loose()
-const AgyPermissionSchema = z.object({ options: z.array(z.object({ optionId: z.string(), kind: z.string() }).loose()) }).loose()
-/**
- * One agy turn over ACP, as Mako runs it with a key (`agyAcpArgs`: its own data folder), by the build first on PATH:
- * in a new session, or in the session `load` names. Its permission asks are allowed once, as an access mode would.
- */
-async function agyTurn(env: NodeJS.ProcessEnv, cwd: string, prompt: string, load?: string): Promise<{ id: string; out: string }> {
-  const child = spawn(join((env.PATH ?? "").split(delimiter)[0] ?? "", "agy"), ["acp", "--process-per-session", "--app-data-dir", AGY_KEY_DATA], { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
-  let said = ""
-  const peer = rpcPeer(child, {
-    jsonrpc: true, timeoutMs: 120_000, refusal: "the cross-version measure doesn't answer this",
-    received: (message) => {
-      const update = message.method === "session/update" ? AgyUpdateSchema.safeParse(message.params).data?.update : undefined
-      if (update?.sessionUpdate === "agent_message_chunk") said += update.content?.text ?? ""
-    },
-    answer: (message) => {
-      if (message.method !== "session/request_permission") return undefined
-      const option = AgyPermissionSchema.parse(message.params).options.find((each) => each.kind === "allow_once")
-      return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : undefined
-    },
-  })
-  try {
-    await peer.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } })
-    await peer.call("authenticate", { methodId: "gemini-api-key" })
-    const id = load ?? AgyNewSchema.parse(await peer.call("session/new", { cwd, mcpServers: [] })).sessionId
-    if (load) await peer.call("session/load", { sessionId: load, cwd, mcpServers: [] })
-    said = ""
-    await peer.call("session/prompt", { sessionId: id, prompt: [{ type: "text", text: prompt }] })
-    return { id, out: said }
-  } finally {
-    peer.close()
-    await stop(child)
-  }
-}
 /** Devin's print mode, by the build given rather than the one this process would find. */
 const devinAt = (env: NodeJS.ProcessEnv) => join((env.PATH ?? "").split(delimiter)[0] ?? "", "devin")
-const AGY: Harness = { start: (cwd, prompt, env) => agyTurn(env, cwd, prompt), resume: async (cwd, id, prompt, env) => (await agyTurn(env, cwd, prompt, id)).out }
 const spec: Harness = harness === "antigravity" ? AGY : harness !== "devin" ? harnessNamed(harness) : {
   async start(cwd, prompt, env) {
     const out = await run(devinAt(env), ["-p", prompt, "--respect-workspace-trust", "false"], cwd, env)
@@ -144,9 +107,7 @@ async function homeFor(name: string, exe: string): Promise<{ home: string; env: 
     XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
   })
   assertSealed(env, root, `${harness} ${name}`)
-  // agy reads a Gemini key and endpoint from its environment, as Mako passes a key; its updater stays off.
-  if (harness === "antigravity") Object.assign(env, { GEMINI_API_KEY: `key-${name}`, GOOGLE_GEMINI_BASE_URL: model.url, AGY_ACP_FORCE_FILE_STORAGE: "1", AGY_CLI_DISABLE_AUTO_UPDATE: "true" })
-  else await pointAt(harness, { root, home, project, env, scrub: (text) => text } satisfies Sandbox, model.url, env, `key-${name}`)
+  await pointAt(harness, { root, home, project, env, scrub: (text) => text } satisfies Sandbox, model.url, env, `key-${name}`)
   // OpenCode ignores PATH order for its own binary.
   if (harness === "opencode") env.OPENCODE_BIN_PATH = join(exe, "opencode")
   if (harness === "devin") {
@@ -175,7 +136,7 @@ try {
   if (process.env.PINNED) {
     // Mako's rule for a session another build wrote, the reader being Mako's own copy (`restoringResume`): within the
     // declared span it resumes natively; outside it goes on from Mako's transcript (docs/pinned-harness-builds.md).
-    const readerVersion = parseVersion(await run(join(readerDir, harness), ["--version"], project, reader.env)) ?? ""
+    const readerVersion = parseVersion(await run(join(readerDir, harness === "antigravity" ? "agy" : harness), ["--version"], project, reader.env)) ?? ""
     const declared = createHarnessHost(detachedHarnessContext(new NativeStores(false))).updateSources.get(harness)?.versions?.interchangeable
     const installed = { version: readerVersion, sole: true, ...declared && { interchangeable: { from: declared.from, through: declared.through } }, offer: { kind: "owner" as const, owner: "Mako" } }
     const path = await nativePath(harness, id, writer.home)
