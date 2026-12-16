@@ -122,7 +122,7 @@ export function rpcPeer(child: ChildProcessWithoutNullStreams, options: RpcPeerO
   let stderr = ""
   child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-2_000) })
   const failure = (what: string) => new Error(`${what}${stderr.trim() ? `; its stderr ends: ${stderr.trim().slice(-600)}` : ""}`)
-  const replies = new Map<number | string, { resolve: (message: RpcMessage) => void; reject: (error: Error) => void }>()
+  const replies = new Map<number | string, { method: string; resolve: (message: RpcMessage) => void; reject: (error: Error) => void }>()
   const send = (message: RpcOutgoing) => child.stdin.write(`${JSON.stringify(options.jsonrpc ? { jsonrpc: "2.0", ...message } : message)}\n`)
   const lines = createInterface({ input: child.stdout })
   lines.on("line", (line) => {
@@ -146,11 +146,16 @@ export function rpcPeer(child: ChildProcessWithoutNullStreams, options: RpcPeerO
   })
   let next = 0
   return {
+    /** At the current line, even when the answer and the next notification arrive in the same read. */
+    pending(method: string): boolean {
+      for (const reply of replies.values()) if (reply.method === method) return true
+      return false
+    },
     /** The answer's `result`. */
     call: (method: string, params: JsonObject) => new Promise<RpcMessage["result"]>((resolve, reject) => {
       const id = ++next
       const timer = setTimeout(() => { replies.delete(id); reject(failure(`no answer to ${method} within ${options.timeoutMs / 1000}s`)) }, options.timeoutMs)
-      replies.set(id, { resolve: (message) => { clearTimeout(timer); resolve(message.result) }, reject: (error) => { clearTimeout(timer); reject(error) } })
+      replies.set(id, { method, resolve: (message) => { clearTimeout(timer); resolve(message.result) }, reject: (error) => { clearTimeout(timer); reject(error) } })
       send({ id, method, params })
     }),
     notify: (method: string, params?: JsonObject) => send(params ? { method, params } : { method }),
