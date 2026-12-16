@@ -79,7 +79,7 @@ async function pair(t: TestContext, count = 1, options: {
   const sibling = rows.find(item => item.conversation === older)!
   assert.ok(row && sibling)
   const state = {
-    seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false, enrolled: true, allowed: true, text: "first",
+    seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
@@ -114,7 +114,10 @@ async function pair(t: TestContext, count = 1, options: {
       }, subscribe: (request) => client.subscribe(request),
       watch: (request) => client.watch(request), ssh: (request) => client.ssh(request), close() {}, wake() {}, probe() {},
     }),
-    devices: async () => ({ devices: state.allowed ? [{ id: mac, name: "Studio", kind: "desktop" }] : [], current: local }),
+    devices: async () => {
+      if (state.devicesUnavailable) throw new Error("Membership unknown")
+      return { devices: state.allowed ? [{ id: mac, name: "Studio", kind: "desktop" }] : [], current: local }
+    },
     ...options.queue && {
       waitMessage: async (session, id, input) => {
         assert.equal(local, windows)
@@ -570,6 +573,65 @@ test("repair refuses stale detail handles while offline and revokes an owner mis
   try { await assert.rejects(detail(), /Session has changed/) } finally { release.resolve() }
   await t.waitFor(() => assert.deepEqual(d.saved(), []))
   await assert.rejects(detail(), /left the account/)
+})
+
+test("cold restore retires withdrawn Sessions and rejects a device removed while the viewer was closed", async t => {
+  const d = await pair(t)
+  await d.filled()
+  const id = d.row.conversation
+  d.state.rows = [d.row]
+  await d.offline()
+  assert.ok(!d.router.has(d.sibling.conversation))
+  assert.ok(!d.saved().some(body => body.includes(d.sibling.conversation)))
+  const child = d.agents[0]!.child
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.base)
+  d.state.allowed = false
+  await d.offline()
+  assert.deepEqual(d.saved(), [])
+  await assert.rejects(d.bridge.liveSnapshot(id), /left the account/)
+  assert.equal(await d.bridge.remoteFin(id, child.thread), null)
+  assert.equal(d.calls.length, 3)
+})
+
+test("partial device authority preserves dormant pages and restores Fin access only after a complete listing", async t => {
+  const d = await pair(t)
+  await d.filled()
+  d.state.devicesUnavailable = true
+  await d.offline()
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  assert.equal(d.saved().length, 3)
+  await assert.rejects(d.bridge.liveSnapshot(id), /device list/)
+  assert.equal(await d.bridge.remoteFin(id, child.thread), null)
+  d.state.devicesUnavailable = false
+  d.notice("linked")
+  await t.waitFor(() => assert.equal(d.router.summaries().find(row => row.session.id === id)?.elsewhere, "Studio"))
+  assert.equal((await d.bridge.remoteFin(id, child.thread))?.sessionId, child.session)
+  assert.ok((await d.bridge.liveSnapshot(child.conversation))?.base)
+  assert.equal(d.calls.length, 3)
+})
+
+test("a full answer behind a reported gap cannot remove a copy or resume reading", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const fetched = Promise.withResolvers<void>()
+  d.state.beforeList = async () => fetched.resolve()
+  d.state.rows = [d.sibling]
+  d.notice({ gap: { after: 1, seq: 3, why: "skipped" } })
+  await fetched.promise
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.ok(d.router.has(id))
+  assert.equal(d.saved().length, 3)
+  await assert.rejects(d.bridge.liveSnapshot(id), /Session has changed/)
+  d.state.seq = 3
+  d.state.rows = [d.row]
+  d.notice("linked")
+  await t.waitFor(() => assert.ok(!d.router.has(d.sibling.conversation)))
+  assert.ok((await d.bridge.liveSnapshot(id))?.base)
+  assert.equal(d.saved().length, 2)
 })
 
 test("a joined multipart foreground edit replaces the saved page without another owner read", async t => {
