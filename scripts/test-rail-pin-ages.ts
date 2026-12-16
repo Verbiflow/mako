@@ -12,7 +12,8 @@ import { threadsStore } from "@/state/thread-store"
 // change the age, including when the pin leaves the first page and when the person changes views.
 const id = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0")
 const cwd = "/Users/someone/desk"
-const ago = (minutes: number) => Date.now() - minutes * 60_000
+const now = Date.now()
+const ago = (minutes: number) => now - minutes * 60_000
 const refs = Array.from({ length: 10 }, (_, n) => ({
   harness: "codex", title: "Catalog " + n, nativeId: "native" + n, path: "/catalog/" + n,
   cwd, threadId: id(n), sessionId: id(100 + n), updatedAt: new Date(ago(3)).toISOString(),
@@ -67,10 +68,10 @@ const folder = "D:\\projects\\orchard"
 const first: LiveSummary = {
   session: { ...summaries[0]!.session, id: key, cwd: "", status: "ready", title: "Original review", nativeId: refs[0]!.nativeId },
   threadPath: refs[0]!.path, threadId: remote, sessionId: id(702), threadTitle: title, elsewhere: "Studio", accountListed: true,
-  revision: 1, createdAt: ago(8_000), promptedAt: ago(6_000), movedAt: ago(1), quietSince: Date.now(),
+  revision: 1, createdAt: ago(8_000), promptedAt: ago(6_000), movedAt: ago(1), quietSince: now,
   fins: Array.from({ length: 127 }, (_, n) => ({
     thread: id(1000 + n), name: "Review " + n, harness: "codex", state: { kind: "idle" as const },
-    startedAt: new Date(ago(5_800)).toISOString(),
+    startedAt: new Date(ago(n === 83 ? 5_800 : 7_100 + n)).toISOString(),
   })),
 }
 listLive([first])
@@ -98,7 +99,7 @@ const project = rail("project")
 assert.match(project, /data-project-name="orchard"/)
 assert.match(parentRow(project), />4d</)
 const palette = catalogItems([], new Set(), threadTitle, selectAcpPresence(acpStore.get())).find((item) => item.id === "thread:" + remote)!
-assert.equal(palette.at, Date.parse(first.fins![0]!.startedAt!))
+assert.equal(palette.at, ago(5_800), "the latest Fin start wins even in the middle of the roster")
 assert.ok(palette.fields.some((field) => field.text === "Original review"))
 assert.match(palette.meta!, /orchard.*Studio.*offline/)
 assert.ok(!palette.meta!.includes(folder))
