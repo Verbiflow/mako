@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { mock } from "node:test"
 import type { CloudAccount } from "@mako/host/contracts/cloud-account"
 import type { PromptVersionsByRequest } from "@mako/host/contracts/live-conversations"
-import { acpStore, replaceAcpConversation, type LiveAcpConversation } from "@/state/acp-state"
+import { replaceAcpConversation, type LiveAcpConversation } from "@/state/acp-state"
 import { cloudAccountStore } from "@/state/cloud-account"
 import { hostConnectionStore } from "@/state/host-connection"
 import { promptVersion, watchPromptVersions } from "@/state/prompt-versions"
@@ -52,24 +52,27 @@ await tick()
 for (const release of rows) release()
 for (let i = 0; i < 1_000; i++) mount()()
 assert.equal(reads.length, 1, "a rejection and a page of remounts do not start a retry loop")
+const stillMounted = mount()
 now += 60_000
 assert.equal(reads.length, 1, "no background polling")
 const stop = mount()
 assert.equal(reads.length, 2, "a later visit can recover without a connection signal")
 reads[1].resolve({})
 await tick()
-replaceAcpConversation("edit", {
-  ...live("edit"),
+const addFork = (key: string) => replaceAcpConversation(key, {
+  ...live(key),
   control: {
     activeBindingId: "binding", actions: [], bindings: [], transfers: [], merges: [],
     ancestry: { kind: "fork", parentId: id, point: JSON.stringify({ kind: "before-run", requestId: "request" }), sourceRevision: 1 },
   },
 })
+addFork("edit")
 assert.equal(reads.length, 3, "a new edit refreshes mounted prompts even after an empty answer")
 reads[2].resolve(answer("edit"))
 await tick()
 assert.deepEqual(version(), answer("edit").request)
 stop()
+stillMounted()
 
 for (const unavailable of [{ copy: { at: 1 } }, { quietSince: 1 }]) {
   replaceAcpConversation(id, { ...live(id), ...unavailable })
@@ -100,6 +103,17 @@ await tick()
 mount()()
 assert.equal(reads.length, 6)
 assert.deepEqual(version(), answer("current").request)
+// A fork overtaking a read invalidates it once, however many rows or forks arrived meanwhile.
+addFork("next")
+addFork("latest")
+assert.equal(reads.length, 7)
+reads[6].resolve(answer("next"))
+await tick()
+assert.deepEqual(version(), answer("current").request, "the superseded reply was never published")
+assert.equal(reads.length, 8)
+reads[7].resolve(answer("latest"))
+await tick()
+assert.deepEqual(version(), answer("latest").request)
 done()
 mock.restoreAll()
 console.log("Prompt versions share reads, refresh edits and reject stale owners.")
