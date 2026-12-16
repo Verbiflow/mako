@@ -4,10 +4,11 @@ import { dirname } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { WaitingMessageSchema, type WaitingMessage } from "@mako/protocol/waiting"
 import { z } from "zod"
+import { hostWarn } from "../base/host-log.js"
 
-const IntakeSchema = z.object({
+const IntakeSchema = z.lazy(() => z.object({
   attempt: z.uuid(), thread: z.string(), generation: z.number().int().positive(), message: WaitingMessageSchema,
-})
+}))
 export type PendingIntake = z.infer<typeof IntakeSchema>
 
 export interface WaitingSource {
@@ -35,6 +36,7 @@ const RETENTION = 7 * 24 * 60 * 60 * 1000
  */
 export class WaitingIntake {
   readonly #file: string
+  #unreadable = false
 
   constructor(file: string) {
     this.#file = file
@@ -61,15 +63,25 @@ export class WaitingIntake {
   /** Read once on a fresh account listing, including messages that have left its waiting list. */
   pending(source: WaitingSource): PendingIntake[] {
     if (!existsSync(this.#file)) return []
-    return this.#withStore(db => {
-      // Age out the words and identities, never the fence. A delayed listing must not revive an expired claim.
-      db.prepare("UPDATE intake SET owner = '', saved = 0, value = '' WHERE saved > 0 AND saved < ?").run(Date.now() - RETENTION)
-      return db.prepare("SELECT value FROM intake WHERE owner = ? ORDER BY rowid").all(owner(source))
-        .map(row => IntakeSchema.parse(JSON.parse(String(row.value))))
-    })
+    try {
+      const records = this.#withStore(db => {
+        // Age out the words and identities, never the fence. A delayed listing must not revive an expired claim.
+        db.prepare("UPDATE intake SET owner = '', saved = 0, value = '' WHERE saved > 0 AND saved < ?").run(Date.now() - RETENTION)
+        return db.prepare("SELECT value FROM intake WHERE owner = ? ORDER BY rowid").all(owner(source))
+          .map(row => IntakeSchema.parse(JSON.parse(String(row.value))))
+      })
+      this.#unreadable = false
+      return records
+    } catch {
+      // A failed intake read must not prevent the rest of the account from reconciling or log any stored text.
+      this.#unreadable = true
+      hostWarn("waiting-intake", "waiting claims are paused until the intake journal can be checked")
+      return []
+    }
   }
 
   begin(source: WaitingSource, thread: string, generation: number, message: WaitingMessage): PendingIntake {
+    if (this.#unreadable) throw new Error("The intake journal is unavailable.")
     const intake = IntakeSchema.parse({ attempt: randomUUID(), thread, generation, message })
     const value = JSON.stringify(intake)
     return this.#withStore(db => {

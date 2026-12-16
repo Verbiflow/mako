@@ -27,6 +27,11 @@ test("a waiting claim survives process exit without crossing accounts or clearin
   const thread = randomUUID()
   const message = { session: randomUUID(), conversation: randomUUID(), id: randomUUID(), from: randomUUID(), at: new Date().toISOString(), text: "Check the tests" }
   writeFileSync(join(folder, "input.json"), JSON.stringify({ source, thread, message }))
+  const broken = join(folder, "unreadable.sqlite")
+  writeFileSync(broken, "Unreadable intake")
+  const unavailable = new WaitingIntake(broken)
+  assert.deepEqual(unavailable.pending(source), [])
+  assert.throws(() => unavailable.begin(source, thread, 1, message), /intake journal is unavailable/)
   const child = spawnSync(process.execPath, ["--import", "tsx", fileURLToPath(import.meta.url), "claim-child", folder], { encoding: "utf8" })
   assert.equal(child.status, 71, child.stderr)
   assert.equal(readFileSync(join(folder, "claimed"), "utf8"), message.id)
@@ -46,12 +51,12 @@ test("a waiting claim survives process exit without crossing accounts or clearin
   assert.deepEqual(intake.pending(source), [])
   assert.ok(!readFileSync(file).includes(message.text), "settled text is erased")
   const large = { ...message, text: "x".repeat(100_000) }
-  const heldBatch = []
-  for (let count = 0; count < 81; count++) heldBatch.push(intake.begin(source, thread, 1, { ...large, id: randomUUID() }))
+  const first = intake.begin(source, thread, 1, large)
+  for (let count = 1; count < 81; count++) intake.begin(source, thread, 1, { ...large, id: randomUUID() })
   assert.throws(() => intake.begin(source, thread, 1, { ...large, id: randomUUID(), text: "猫".repeat(100_000) }))
-  assert.equal(intake.pending(source).length, heldBatch.length)
+  assert.equal(intake.pending(source).length, 81)
   t.mock.method(Date, "now", () => Date.parse(message.at) + 8 * 24 * 60 * 60 * 1000)
   assert.deepEqual(intake.pending(source), [])
   assert.ok(!readFileSync(file).includes(large.text))
-  assert.throws(() => intake.begin(source, thread, 1, heldBatch[0].message), "expiration cannot authorize another claim")
+  assert.throws(() => intake.begin(source, thread, 1, first.message), "expiration cannot authorize another claim")
 })
