@@ -1,6 +1,6 @@
 import type { OwnPrice, OwnPrices } from "@mako/host/contracts/own-prices"
 import { getMako } from "@/lib/bridge"
-import { createPreference } from "./preference"
+import { createPreference, preferenceScope } from "./preference"
 
 /**
  * The person's own prices for models no list names (the `usage.prices` preference that follows their account), as
@@ -17,9 +17,9 @@ export function applyUsagePrices(next: OwnPrices = {}): void {
 }
 
 /** Sets `model`'s price, or clears it (`null`): in effect here at once, and every device's once the account has it. */
-export function setOwnPrice(model: string, price: OwnPrice | null): Promise<void> {
+export function setOwnPrice(model: string, price: OwnPrice | null, scope = preferenceScope.get()): Promise<void> {
   const next = { ...prices.get() }
   if (price) next[model] = price
   else delete next[model]
-  return prices.save(next, () => getMako().setPreference("usage.prices", Object.keys(next).length ? next : null))
+  return prices.save(next, scope, (owner) => getMako().setPreference("usage.prices", Object.keys(next).length ? next : null, owner))
 }

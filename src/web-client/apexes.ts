@@ -8,7 +8,7 @@ import { createHook, createStore } from "@/state/store"
 import { accountListStore, type AccountListState } from "./account-list"
 import type { WebClient } from "./client"
 import type { WebThread } from "./threads"
-import { macCall } from "./start"
+import { checkStart, macCall } from "./start"
 
 /**
  * A deliberate Apex as the account lists it (`ListedApex` on the row of its own conversation): what its owner said of
@@ -327,13 +327,22 @@ followListed()
  * Apexes it names on `clear` or `likely`, the first the one it fits best; none on doubt, or when the Mac can't say in
  * time, so the message goes as a Thread of its own.
  */
-export async function webRoute(client: WebClient, deviceId: string, text: string, folder: string | undefined, apexes: readonly (ApexEntry & { deviceId: string })[]): Promise<(ApexEntry & { deviceId: string })[]> {
+export async function webRoute(client: Pick<WebClient, "gateway" | "deviceId" | "account">, deviceId: string, text: string, folder: string, apexes: readonly (ApexEntry & { deviceId: string })[], source?: ListedSession) {
+  checkStart(client.account.id, deviceId, source)
+  const rows = accountListStore.get().rows
   if (!apexes.some((apex) => apex.deviceId === deviceId && apex.conversation && apex.description)) return []
   const asked = macCall<RouteAnswer>(client.gateway, client.deviceId, deviceId, "mako:apex-route", [{ text, ...(folder && { folder }) }])
   const route = await Promise.race([asked, new Promise<undefined>((resolve) => setTimeout(resolve, ROUTE_TIMEOUT_MS + 1_000))]).catch(() => undefined)
+  checkStart(client.account.id, deviceId, source)
   if (!route || !("to" in route)) return []
   const ids = [route.to, route.also].filter((id): id is string => id !== undefined)
-  return ids.flatMap((id) => apexes.find((apex) => apex.thread === id && apex.deviceId === deviceId && apex.conversation) ?? [])
+  return ids.flatMap((id) => {
+    const apex = apexes.find((each) => each.thread === id && each.deviceId === deviceId && each.conversation)
+    const row = apex && rows.find((each) => each.thread === apex.thread && each.conversation === apex.conversation)
+    if (!row || !apex) return []
+    checkStart(client.account.id, deviceId, row)
+    return [{ ...apex, row }]
+  })
 }
 
 /** Pause all on each Mac that runs an Apex of the person's, as the phone's header holds it: since when, by Mac. */

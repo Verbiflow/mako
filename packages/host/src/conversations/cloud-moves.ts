@@ -231,6 +231,8 @@ export const MovePlanSchema = z.lazy(() => z.object({
   groupAccount: z.string().optional(),
   centsPerHour: z.number().optional(),
   groupDevice: z.uuid().optional(),
+  /** A stopped source cannot tell which of its recorded reservations or starts reached the account. */
+  admittingFins: z.literal(true).optional(),
   binding: CloudFinMoveSchema.optional(),
   group: z.array(z.object({
     child: ThreadIdSchema, name: z.string(), op: z.string(), conversation: z.string(), move: MoveIdSchema,
@@ -326,6 +328,34 @@ export const MovePlanSchema = z.lazy(() => z.object({
 }))
 const PlanSchema = MovePlanSchema
 type Plan = z.infer<typeof PlanSchema>
+
+/** A failed group move can reclaim a Thread or cancel its reservation. Finish every transfer first. */
+async function finishTransfers(plan: Plan, work: (Promise<unknown> | false)[]): Promise<void> {
+  if (!plan.groupDevice) {
+    await Promise.all(work)
+    return
+  }
+  const failures = (await Promise.allSettled(work)).filter(result => result.status === "rejected")
+  // A second failure must never turn an unconfirmed operation into a refusal.
+  const failure = failures.find(result => result.reason instanceof CloudRecoveryError && result.reason.unconfirmed)
+    ?? failures.find(result => result.reason instanceof CloudRecoveryError) ?? failures[0]
+  if (failure) throw failure.reason
+}
+
+const CLOUD_FIN_CONCURRENCY = 3
+
+/** mapLimit stops at the first failure. A sibling can still lose its answer while the pool drains. */
+async function prepareCloudFins<T>(items: readonly T[], prepare: (item: T) => Promise<void>): Promise<void> {
+  let recovery: CloudRecoveryError | undefined
+  try {
+    await mapLimit(items, CLOUD_FIN_CONCURRENCY, item => prepare(item).catch(error => {
+      if (error instanceof CloudRecoveryError && !recovery?.unconfirmed) recovery = error
+      throw error
+    }))
+  } catch (error) {
+    throw recovery ?? error
+  }
+}
 
 function groupQuote(limits: CloudFinStatus | null | undefined) {
   if (!limits?.moves || limits.unavailable || limits.sandboxCentsPerHour === undefined || limits.planSandboxes === undefined) return undefined
@@ -1422,7 +1452,7 @@ export class CloudMoves {
       if (owner?.state !== "here" || owner.owner.kind !== "device") throw new Error("The owner of a selected Session changed.")
       return owner.generation
     }
-    const placements = await mapLimit(children.map((child, i) => ({ child, fin: group[i]! })), 3, async ({ child, fin }) => {
+    const placements = await mapLimit(children.map((child, i) => ({ child, fin: group[i]! })), CLOUD_FIN_CONCURRENCY, async ({ child, fin }) => {
       const edge = this.#options.finEdge?.(child.thread)
       if (!edge || edge.op !== child.following?.op || edge.parent !== parent.thread || !parent.sessions.some(session => session.session === edge.parentSession))
         throw new Error("The Fin selection changed. Choose the Fins again.")
@@ -1440,11 +1470,12 @@ export class CloudMoves {
     this.#checkGroup(parent, children)
     const owns = (request: typeof placements[number]["start"], held: typeof placements[number]["start"] & { by: string; cancel: boolean }) =>
       held.by === device && !held.cancel && request.op === held.op && request.thread === held.thread && request.inputSha256 === held.inputSha256
-    for (let first = 0; first < placements.length; first += 3) {
-      const batch = placements.slice(first, first + 3)
+    parent.admittingFins = true
+    for (let first = 0; first < placements.length; first += CLOUD_FIN_CONCURRENCY) {
+      const batch = placements.slice(first, first + CLOUD_FIN_CONCURRENCY)
       for (const { start, fin } of batch) fin.reservation = start
       await this.#write(parent)
-      await mapLimit(batch, 3, async ({ start, fin }) => {
+      await prepareCloudFins(batch, async ({ start, fin }) => {
         this.#checkAccount(parent)
         const answer = await account.reserveCloudFin!(start)
         if (!answer.ok || !owns(start, answer.reservation) || answer.reservation.phase !== "reserved") {
@@ -1455,14 +1486,35 @@ export class CloudMoves {
           throw new Error("The Fin price changed. Check the selection again.")
       })
     }
-    await this.#ahead(parent)
-    await mapLimit(placements, 3, async ({ child, start, where }) => {
-      this.#checkAccount(parent)
-      const placed = await account.startCloudFin!({ ...start, ...where })
-      if (!placed.ok || !owns(start, placed.reservation) || placed.reservation.phase !== "running" || placed.thread !== child.cloudThread || placed.folder !== child.folder)
-        throw new Error("Mako Cloud couldn’t prepare a selected Fin. Check the worktrees and try again.")
-      await this.#ahead(child, apply => apply())
+    parent.timings.reserved = Date.now() - parent.began
+    await this.#ahead(parent, async stageParent => {
+      // The parent passed readiness and sent its files. Save the cleanup receipt before starting Fins.
+      // Its machine can apply that checkpoint while up to three Fins prepare on separate machines.
+      await this.#write(parent)
+      this.#checkGroup(parent, children)
+      let failed = false
+      const staged = stageParent().catch(error => {
+        failed = true
+        throw error
+      })
+      const prepare = async ({ child, start, where }: typeof placements[number]) => {
+        this.#checkAccount(parent)
+        const placed = await account.startCloudFin!({ ...start, ...where })
+        if (!placed.ok || !owns(start, placed.reservation) || placed.reservation.phase !== "running" || placed.thread !== child.cloudThread || placed.folder !== child.folder)
+          throw new Error("Mako Cloud couldn’t prepare a selected Fin. Check the worktrees and try again.")
+        if (!failed) await this.#ahead(child, apply => apply())
+      }
+      // Start the short batch first. Four Fins still take two rounds, but only one machine starts
+      // before the parent confirms its checkout. A slow parent can never launch a second batch.
+      const first = placements.length % CLOUD_FIN_CONCURRENCY || CLOUD_FIN_CONCURRENCY
+      await finishTransfers(parent, [staged, prepareCloudFins(placements.slice(0, first), prepare)])
+      if (placements.length > first) {
+        this.#checkGroup(parent, children)
+        await prepareCloudFins(placements.slice(first), prepare)
+      }
     })
+    delete parent.admittingFins
+    await this.#write(parent)
     this.#checkGroup(parent, children)
   }
 
@@ -1626,6 +1678,7 @@ export class CloudMoves {
       try {
         // The store commits before the plan is renamed. A restart in between needs only the release receipt.
         if (previous !== "released") {
+          if (plan.admittingFins) throw new CloudRecoveryError(true)
           if (previous === "cancelled") throw new Error("The move was cancelled before release.")
           step({ kind: "packing" })
           if (plan.group && selection !== "selected") throw new Error("The group move was interrupted before release. Choose the Fins again.")
@@ -1658,6 +1711,7 @@ export class CloudMoves {
             fins()
           }
           if (plan.handingOff) {
+            if (plan.groupDevice) plan.timings.pausing = Date.now() - plan.began
             step({ kind: "pausing" })
             await this.#pause(plan, fins)
           }
@@ -1821,7 +1875,7 @@ export class CloudMoves {
     // can't clone keeps the Thread here. A machine from before carries takes none of these, and says so by refusing.
     const repositories = plan.others.map(({ path, url, branch }) => ({ path, url, ...branch && { branch } }))
     const moving = [...new Set(plan.sessions.map((session) => session.harness))]
-    await Promise.all([
+    await finishTransfers(plan, [
       !plan.transfer && this.#sendRequired(plan),
       // Never queued: a cloud that can't start the machine now says so now, and the Thread stays here. A device gets
       // ready from this device's word on where it's from: the Thread, its repository to find or clone there.
@@ -2392,7 +2446,7 @@ export class CloudMoves {
     const local = this.#temporary(plan)
     const when = plan.phase === "preparing" ? "ahead" : "after the release"
     if (!local || !plan.transfer || !plan.to) {
-      await Promise.all([
+      await finishTransfers(plan, [
         named(`Its worktree couldn't be sent ${when}`, this.#sendCheckout(plan)),
         named(`Its sessions' records couldn't be sent ${when}`, this.#sendRecords(plan)),
       ])
@@ -2527,6 +2581,7 @@ export class CloudMoves {
     // A continue the cloud refused leaves the Thread here: what it paused as this Mac went off goes on here now.
     if (plan.continued) await this.#goOnHere((turn) => turn.thread === plan.thread)
     plan.phase = "kept-here"
+    delete plan.admittingFins
     plan.reason = reason
     await this.#write(plan)
     await this.#cancelUnused(plan)

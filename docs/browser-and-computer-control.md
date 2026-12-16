@@ -209,6 +209,20 @@ Their strict schemas on older hosts refuse the new fields before any write.
 The existing ticketed commit remains the publication step. No host method,
 link envelope or existing request shape changes.
 
+### Using a signed-in device or CLI
+
+For a CLI signed in on another device, run the operation there with
+`d.run({cmd, reason})` or use an already shared tool. The command inherits
+that device host's environment. The calling Thread's variables stay here.
+Choose a command that returns the result without printing secrets.
+
+If a CLI must run here, check existing access first. For Hugging Face, for
+example, look for the name `HF_TOKEN` with `environment_variables`. The same
+works for any allowed variable name the CLI understands. Request a missing
+name with its purpose and scope, then use a fresh shell once approved.
+Desktop requests can be for one Thread. Cloud requests apply to the project.
+Keep values out of commands, device calls and messages.
+
 A cloud Thread may copy one of a device's sign-ins when its work must run in
 the cloud (`device-secrets.ts`): `d.cookies(site)` reads one site's cookies
 (values included) and local storage from the person's browser through Mako's
@@ -216,7 +230,7 @@ browser control on the device (a task tab on `https://<site>`, closed after),
 and `d.credential({aws}|{gh})` takes one AWS profile as `aws configure
 export-credentials` exports it, or one GitHub host's token as `gh auth token`
 prints it; nothing else of either CLI or any credential store is read. The
-device's switch and full access are required, and its audit says "copied
+device checks its switch, grant policy and any required approval. Its audit says "copied
 cookies and local storage of <site>" or the profile or host, never a value.
 The values cross host to host (`secret-cookies`, `secret-credential`, which a
 program can't call itself) into the cloud machine's `Vault`
@@ -228,8 +242,20 @@ with no vault (a Mac) refuses to copy and points at `d.run` on the device
 (`test-device-copies.ts`). Where the account's cloud access gives the Thread an
 AWS role (`$MAKO_CLOUD_ACCESS/access.json` lists an `aws` target,
 `MACHINE_CLOUD_ACCESS_ENV`), `d.credential({aws})` refuses, naming the role,
-and asks the device nothing: `aws` already works there. A copy made where no
-role is set says so in its `note`, pointing at Settings › Integrations.
+and never asks the device. A listed role awaiting refresh also prevents copying.
+When the machine has a cloud access folder, the host requires a valid list
+without an AWS target before asking for a profile. A missing, unreadable or
+invalid file stops the request before it reaches the device. An empty list
+allows the copy. On a machine with no cloud access folder configured, an
+explicit copy still warns that Mako could not confirm the role.
+
+A static AWS profile uses the requested lifetime. When AWS supplies an expiration,
+the earlier of that time and the requested deadline wins, even for the last few
+seconds. Invalid or expired dates prevent placement. A failed write or a copy
+that expires while being written leaves the previous copy intact and removes
+the new files. Disabling remote access or revoking a grant does not erase
+an existing copy. Use `d.copies()` to list copies and `d.forget(name)` to
+delete one as soon as the work is done, even if the device is offline.
 
 Settings › Integrations (`cloud-access.tsx`, one account page on the
 desktop, in a laptop's browser and, laid out for a finger, in a phone's or

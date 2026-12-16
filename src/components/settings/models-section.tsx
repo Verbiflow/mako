@@ -1,3 +1,4 @@
+import { usePreferenceScope } from "@/state/preference"
 import { useEffect, useState, type DragEvent, type KeyboardEvent } from "react"
 import { ChevronDownIcon, GripVerticalIcon, PlusIcon, XIcon } from "lucide-react"
 import { ModelList } from "@/components/composer/agent-model-picker"
@@ -33,6 +34,7 @@ const DRAG_TYPE = "application/x-mako-model"
  * out under it. Accounts and connections are Accounts'.
  */
 export function ModelsSection() {
+  const scope = usePreferenceScope()
   useEffect(() => {
     void providers.loadListed()
     void loadHarnessOrder()
@@ -47,7 +49,7 @@ export function ModelsSection() {
             are ⌃⌘1–5 in the composer.
           </p>
         </div>
-        <YourModels />
+        <YourModels key={scope.generation} />
         <RunOutRow />
       </section>
     </>
@@ -98,7 +100,7 @@ function YourModels() {
                 setOver(null)
                 setDragging(null)
                 const from = Number(event.dataTransfer.getData(DRAG_TYPE))
-                if (Number.isInteger(from)) moveModel(from, row.index)
+                if (dragging === from) moveModel(from, row.index)
               }}
               onMove={(by) => {
                 const next = rows[at + by]

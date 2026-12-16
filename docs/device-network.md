@@ -336,6 +336,19 @@ harness and has not expired. Sessions using the default login rely on the destin
 The source keeps each Session’s exact account binding through launch, including an explicit default.
 Changing that binding during preparation stops the move.
 
+Once the parent’s machine passes its readiness checks and receives the checkout and Session records,
+it can apply them while up to three selected Fins prepare on their own machines. Only the first
+batch can start before the parent finishes staging. A partial batch goes first, so for four Fins
+only one machine starts early. Time on those machines can count even if the parent fails. All
+machines must finish staging before the first pause. Each Thread sends its final changes after
+its own release.
+
+The source records each reservation intent before dispatch and waits for outstanding transfers
+before cancelling unused reservations. A timeout, disconnect or incomplete answer after a reserve
+or start can leave the outcome unknown even when another Fin was refused first. If that happens,
+or the host stops during admission, the move stays here for recovery. The source cancels outstanding
+reservations by ID without repeating a reserve or start or automatically refusing the parent.
+
 For another device the selection goes in `MoveTarget.withFins`. Without it, moving a parent leaves the Fins running where they are. Each selected
 worktree needs a distinct folder and a harness that can resume there. Before the first pause, the host
 checks the whole selection and confirms every report route. It transfers up to three Fin worktrees at
@@ -435,7 +448,20 @@ driver finds both phone Threads by their title again.
 
 ## 3. Starting anywhere
 
-**Today.** The desk's composer chooses Local or Cloud. The phone and the laptop browser choose a Mac or the cloud.
+On the phone and in a browser, **New Thread** lists each device and project folder separately. A common
+GitHub origin groups the choices for display. A listed folder starts directly on its device, including folders
+without a remote. Only typing a repository asks the device to find or clone it. Devices need no cloud subscription.
+When a listing omits the project, the chosen device must resolve its worktrees before its folders appear.
+Changing the destination clears the project. A remembered choice applies only to that account, device and folder.
+
+The composer pins the Session that named the project. It checks the account, device, Thread, conversation,
+Session and generation again after asking which Apex covers a message. The owner checks its own listing after
+preparing the start. A Thread’s **+** uses the exact Session folder, including a shared worktree. The store
+commits the sibling or Apex handover only after its first journal is written. Refusal leaves the draft in place.
+
+The optional `webSource` on `mako:live-start` uses the existing host call. Existing callers omit it. Older owners
+can still take a listed project start with the browser’s checks. A **+** carries a fresh Session ID, so an owner
+without this support refuses the unknown Session before starting. There is no second placement request.
 
 A new Thread starts on the place the composer's picker names. On a device it's `mako:live-start` on that device's
 host with the project's folder there: the device's checkout of the project's remote, cloned when it has none
@@ -445,9 +471,7 @@ asleep isn't offered (section 4).
 **Built:** PR 2. `mako:live-start` takes `options.device`; the desk's host (`CloudConversations`, `#startOn`) reads
 the folder's `origin`, asks the device for its checkout of it with `mako:place-checkout` (gateway-allowed,
 `PlacedCheckouts.find`, so a clone under way for a placed Fin is the start's too) rather than a move's preparation,
-starts there in that folder, and follows the conversation as that device's from its first batch. The web app's New
-starts on any device the same way, cloning a GitHub repository typed for a device first. A device that's quiet, never
-connected or behind on Mako isn't offered; a project with no remote says so on each device's row.
+starts there in that folder, and follows the conversation as that device's from its first batch. A device that’s quiet, has never connected or needs an update cannot take a start.
 
 PR 4: a device has one checkout finder (`Conversations.checkouts`), which a start there, a Thread moved there and a Fin
 placed there all ask. Only requests for the same repositories under the same authorization and with

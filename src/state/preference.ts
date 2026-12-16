@@ -1,5 +1,19 @@
 import { createHook, createStore } from "./store"
 
+// Keep the scope object stable across ordinary snapshots. Leaving an account retires its
+// editors and retry actions, even if the same account signs back in.
+export interface PreferenceScope {
+  localScope: string | undefined
+  generation: number
+}
+
+// Before the first snapshot only a signed-out host may accept a local edit.
+export const preferenceScope = createStore<PreferenceScope>({ localScope: "local", generation: 0 })
+const useScope = createHook(preferenceScope)
+export function usePreferenceScope(): PreferenceScope {
+  return useScope((scope) => scope)
+}
+
 /**
  * A host snapshot can belong to a different account even when it equals the edit on screen.
  * It retires every pending save. Between snapshots, keep newer edits visible while earlier
@@ -17,12 +31,14 @@ export function createPreference<Value>(initial: Value, same: (a: Value, b: Valu
     const shown = get()
     if (shown !== value && !same(value, shown)) store.set({ value })
   }
-  async function save<Reply>(value: Value, send: () => Promise<Reply>): Promise<void> {
+  async function save<Reply>(value: Value, scope: PreferenceScope, send: (owner: string | undefined) => Promise<Reply>): Promise<void> {
+    if (scope !== preferenceScope.get()) return
     const edit = { value }
     pending.push(edit)
     store.set(edit)
     try {
-      await send()
+      // An optimistic update can synchronously bring another account's snapshot.
+      if (scope === preferenceScope.get()) await send(scope.localScope)
     } catch (error) {
       const index = pending.indexOf(edit)
       if (index !== -1) {

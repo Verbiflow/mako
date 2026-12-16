@@ -348,7 +348,7 @@ export class LiveConversations {
       snapshot: (id) => this.snapshot(id),
       summaries: () => this.summaries(),
       actor: (explicit) => this.threads.actor(explicit),
-      register: (snapshot, actor, creator) => this.threads.register(snapshot, actor, creator),
+      register: (snapshot, actor, creator, registeredThread) => this.threads.register(snapshot, actor, creator, registeredThread),
       markPurpose: (conversationId, purpose, options) => this.threads.markPurpose(conversationId, purpose, options),
       markTitle: (conversationId, title) => this.threads.markTitle(conversationId, title),
       markParent: (conversationId, parent) => this.threads.markParent(conversationId, parent),
@@ -1198,7 +1198,7 @@ export class LiveConversations {
   }
 
   /** Where a start in `cwd` runs (`LiveLaunches.folder`). */
-  startFolder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session">): string {
+  startFolder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session" | "webSource">): string {
     return this.launches.folder(provider, cwd, options)
   }
 
