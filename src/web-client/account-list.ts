@@ -221,22 +221,23 @@ export class AccountList {
   }
 
   /**
-   * The list read again now, as a pull to refresh asks: the same read a follow starts with, kept if it's newer than
-   * what the stream brought, and the socket checked at once. The follow goes on as it was.
+   * The list read again now, as a pull to refresh asks: the same read a follow starts with. A later event
+   * can cover only part of this snapshot. AccountSessions keeps that change while applying the rest.
    */
   async refresh(): Promise<void> {
     this.#gateway.wake()
     const listings = await this.#read()
-    if (this.#list.seq === undefined || listings.seq >= this.#list.seq) this.#list.listed(listings)
+    if (this.#stopped) return
+    this.#list.listed(listings)
     await this.refreshDevices().catch((error) => this.#failed({ error }))
-    this.#publish("live")
+    if (!this.#stopped) this.#publish("live")
   }
 
   /** The account's devices, read again: a device that joined is named once a row names it. */
   async refreshDevices(current: () => boolean = () => true): Promise<void> {
     this.#devicesAsked = Date.now()
     const { devices } = DevicesSchema.parse(await this.#gateway.rest("GET", "/v1/devices"))
-    if (!current()) return
+    if (this.#stopped || !current()) return
     accountListStore.set({ devices: new Map(devices.map((device) => [device.id, device])) })
     // Whether each is quiet is said of every Mac the account has, one just named included.
     const { phase } = accountListStore.get()
@@ -276,10 +277,12 @@ export class AccountList {
         // round trip sooner on a phone's network.
         const devices = this.#devicesAsked ? undefined : this.refreshDevices().catch((error) => this.#failed({ error }))
         const listings = await this.#read()
+        if (this.#stopped) return
         this.#list.listed(listings)
         void this.#preferences?.sync()
         if (devices) await devices
         else if (this.#unnamedDevice()) await this.refreshDevices().catch((error) => this.#failed({ error }))
+        if (this.#stopped) return
         this.#publish("live")
         failures = 0
         // Hidden while it was read: read again once shown.
