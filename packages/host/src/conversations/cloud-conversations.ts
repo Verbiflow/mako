@@ -27,7 +27,8 @@ import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-polic
 import { AdmissionRefusedError, FIN_SESSION_UNAVAILABLE, OwnerUnavailableError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
 import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
-import type { WaitingMessage } from "@mako/protocol/waiting"
+import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
+import { WaitingIntake, type PendingIntake } from "./waiting-intake.js"
 import type { ListedContinue } from "@mako/protocol/continues"
 import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLine, type EncodedValue, type RuntimeEvent } from "../contracts/runtime-value.js"
 import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
@@ -315,7 +316,7 @@ export type CloudConversationsOptions = {
    * moved; its owner takes it), `later` when the host can't take one yet, `refused` when the account gave it to no one
    * here: none of those runs it.
    */
-  takeWaiting?(message: WaitingMessage, claim: () => Promise<boolean>): Promise<"taken" | "not-mine" | "later" | "refused">
+  takeWaiting?(message: WaitingMessage, claim: () => Promise<boolean>, guard: { recovering: boolean; current(): boolean; thread: string; generation: number }): Promise<"taken" | "recorded" | "not-mine" | "later" | "refused">
   /**
    * One of this Mac's Sessions that the account continued in the cloud while this Mac was off, still run here: this
    * Mac joins the continue as a move (`CloudMoves.joinContinue`), so it never runs here again until it's brought back.
@@ -556,12 +557,8 @@ export class CloudConversations {
   readonly #waitingChanges = new Map<string, number>()
   /** Waiting messages being taken here now, by ID: a list heard twice meanwhile takes each once. */
   readonly #taking = new Map<string, { relisted: boolean }>()
-  /**
-   * Waiting messages claimed here and not settled yet, by ID: the claim went unanswered (the network, the cloud
-   * failing), or was granted and the message didn't run. Retried while its Session is here even if the message left the list, as a grant
-   * removes it. Admission always uses the same ID.
-   */
-  readonly #unsettled = new Map<string, WaitingMessage>()
+  readonly #intake: WaitingIntake
+  readonly #unsettled = new Map<string, PendingIntake>()
   #takeAgain: ReturnType<typeof setTimeout> | undefined
   /**
    * Conversations this Mac started on another device (`#startOn`), by when, until the account's list names them: a
@@ -577,6 +574,7 @@ export class CloudConversations {
 
   constructor(options: CloudConversationsOptions) {
     this.#options = options
+    this.#intake = new WaitingIntake(join(dirname(options.file), "waiting-intake.sqlite"))
     if (options.peerFolder) this.#reading = DesktopPeerReading.open({
       folder: options.peerFolder,
       account: options.account,
@@ -1305,72 +1303,86 @@ export class CloudConversations {
     if (entry.summary) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [entry.summary] }))
   }
 
-  /**
-   * Takes the messages waiting for this Mac's own Sessions, each claimed from the account before it runs here: the
-   * account's take is the one claim on a message (its Session's owner alone, while it waits, by its ID), so a list
-   * heard late or replayed, which may still hold a message the cloud took with a continue or the person took back,
-   * never runs it. Granted, it's admitted here under its own ID, which settles a message taken twice as one. Heard on
-   * the account's list, read whole when this Mac comes back and changed on its stream while it's on; what the list
-   * says of the Session only spares asking for one that's plainly another's.
-   */
+  /** A fresh listing also restores claims removed from the account before this host stopped. */
   #takeWaiting(changed?: ReadonlySet<string>): void {
-    if (!this.#options.takeWaiting || !this.#options.account()?.claimWaiting || !this.#device || this.#closed) return
+    if (!this.#options.takeWaiting || !this.#options.account()?.claimWaiting || !this.#device || !this.#accountId || this.#closed) return
     const here = (session: string) => (!changed || changed.has(session)) && this.#takesHere(session)
-    for (const [session, messages] of this.#list.allWaiting()) {
-      if (here(session)) for (const message of messages) this.#claimAndTake(message)
+    if (!changed) {
+      const pending = this.#intake.pending({ account: this.#accountId, device: this.#device })
+      this.#unsettled.clear()
+      for (const record of pending) this.#unsettled.set(record.message.id, record)
     }
-    for (const message of this.#unsettled.values()) if (here(message.session)) this.#claimAndTake(message)
+    for (const record of this.#unsettled.values())
+      if (here(record.message.session)) this.#claimAndTake(record.message, record)
+    for (const [session, messages] of this.#list.allWaiting()) {
+      if (here(session)) for (const message of messages) if (!this.#unsettled.has(message.id)) this.#claimAndTake(message)
+    }
   }
 
   #takesHere(session: string): boolean {
     const row = this.#list.sessions().get(session)
-    return row?.runsOn.kind === "device" && row.runsOn.deviceId === this.#device && (!row.continued || row.continued.phase === "failed")
+    return row?.runsOn.kind === "device" && row.runsOn.deviceId === this.#device && !row.move && row.state !== "moving" &&
+      !this.#list.archived().has(row.thread) && (!row.continued || row.continued.phase === "failed")
   }
 
-  /** One waiting message claimed, then run here if the account granted it (`#takeWaiting`). Once at a time. */
-  #claimAndTake(message: WaitingMessage): void {
+  /** An outstanding claim authorizes a receipt check alone, even if an older list still shows it waiting. */
+  #claimAndTake(message: WaitingMessage, recovery?: PendingIntake): void {
     const take = this.#options.takeWaiting
     const account = this.#options.account()
-    if (!take || !account?.claimWaiting || this.#taking.has(message.id)) return
+    if (!take || !account?.claimWaiting || !this.#device || !this.#accountId || this.#taking.has(message.id)) return
     const listed = this.#list.sessions().get(message.session)
-    if (!listed || listed.conversation !== message.conversation || listed.move || listed.state === "moving") return
+    if (!listed || listed.conversation !== message.conversation ||
+        (recovery && (recovery.thread !== listed.thread || recovery.generation !== listed.generation))) return
+    const source = { account: this.#accountId, device: this.#device }
     const attempt = { relisted: false }
     this.#taking.set(message.id, attempt)
-    const current = () => !this.#closed && this.#taking.get(message.id) === attempt
+    const current = () => !this.#closed && this.#taking.get(message.id) === attempt &&
+      this.#device === source.device && this.#accountId === source.account
     const owns = () => {
       const row = this.#list.sessions().get(message.session)
-      return this.#takesHere(message.session) && row?.conversation === message.conversation &&
-        row.generation === listed.generation && !row.move && row.state !== "moving"
+      return current() && this.#takesHere(message.session) && row?.conversation === message.conversation &&
+        row.thread === listed.thread && row.generation === listed.generation
     }
-    const fields = { session: message.session, requestId: message.id, from: message.from }
-    let granted = false
+    const fields = { session: message.session, requestId: message.id }
+    let held = recovery
+    const settle = () => {
+      if (!held) return
+      this.#intake.settle(source, held)
+      this.#unsettled.delete(message.id)
+      held = undefined
+    }
     const claim = async () => {
-      if (!current() || !owns()) return false
-      this.#unsettled.set(message.id, message)
+      if (held || !owns()) return false
+      const queued = this.#list.waiting(message.session).find(item => item.id === message.id)
+      if (!queued || queued.from !== message.from || queued.at !== message.at || !sameWaiting(queued, message)) return false
+      held = this.#intake.begin(source, listed.thread, listed.generation, message)
+      this.#unsettled.set(message.id, held)
       const claimed = await account.claimWaiting!(message.session, message.id)
       if (!current()) return false
-      if (claimed.granted && !owns()) throw new Error("The Session moved while its message was being claimed.")
-      if (!claimed.granted) hostLog("cloud-conversations", "the account refused this Mac a message that waited for it; it doesn't run here", { ...fields, status: claimed.status, why: claimed.why })
-      granted = claimed.granted
-      return granted
+      if (!claimed.granted) {
+        settle()
+        return false
+      }
+      const latest = this.#list.waiting(message.session).find(item => item.id === message.id)
+      if (!owns() || (latest && (latest.from !== message.from || latest.at !== message.at || !sameWaiting(latest, message))))
+        throw new Error("The waiting message or its owner changed during the claim.")
+      return true
     }
-    void take(message, claim)
-      .then((outcome) => {
+    void take(message, claim, { recovering: !!recovery, current: owns, thread: listed.thread, generation: listed.generation })
+      .then(outcome => {
         if (!current()) return
-        if (outcome !== "later") this.#unsettled.delete(message.id)
-        if (outcome === "taken") hostLog("cloud-conversations", "a message that waited for this Mac was claimed and taken", fields)
+        if (outcome === "taken" || outcome === "recorded") settle()
         else if (outcome === "later") this.#takeLater()
       })
-      .catch((error: Error) => {
+      .catch(() => {
         if (!current()) return
-        hostWarn("cloud-conversations", "a message that waited for this Mac couldn't be taken yet", { ...fields, granted, error: error.message })
-        this.#takeLater()
+        hostWarn("cloud-conversations", "a waiting message needs a receipt before it can be settled", fields)
+        if (held && !recovery) attempt.relisted = true
       })
       .finally(() => {
         if (!current()) return
         this.#taking.delete(message.id)
-        // A re-list can race the lost answer. Consume that one wake only if this claim is still outstanding.
-        if (attempt.relisted && this.#unsettled.has(message.id) && this.#takesHere(message.session)) this.#claimAndTake(message)
+        if (attempt.relisted && held && !recovery && this.#takesHere(message.session)) this.#claimAndTake(message, held)
       })
   }
 
@@ -2852,7 +2864,7 @@ export class CloudConversations {
           this.#takeWaiting(new Set([event.session]))
           this.#retoldWaiting(event.session)
         } else if (returning?.size) {
-          for (const [id, message] of this.#unsettled) {
+          for (const [id, { message }] of this.#unsettled) {
             const taking = this.#taking.get(id)
             if (taking && returning.has(message.session) && this.#takesHere(message.session)) taking.relisted = true
           }

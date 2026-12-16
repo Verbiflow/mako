@@ -3702,7 +3702,7 @@ test("a message that waited in the account for this Mac's own Session is claimed
   assert.equal(taken.length, 1)
 })
 
-test("a message on a list heard late, which went to the cloud with a continue, is refused to this Mac and never runs here; a claim the network lost is asked again, and runs once", async (t) => {
+test("a message on a list heard late, which went to the cloud with a continue, is refused to this Mac and never runs here; a lost claim is checked locally without replay", async (t) => {
   const machine = await cloudMachine()
   const myDevice = await machine.account.deviceId()
   const session = randomUUID()
@@ -3723,9 +3723,15 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   let answer: (id: string) => Promise<WaitingClaim> = async () => ({ granted: false, status: 409, why: "That message isn't waiting any more" })
   machine.account.claimWaiting = async (_session, id) => (claims.push(id), answer(id))
   const ran: string[] = []
+  const uncertain: string[] = []
   const router = new CloudConversations({
     account: () => machine.account, file: join(scratch, "taking-late", "conversations.json"), emit: () => {}, repositoryOf: async () => REPOSITORY,
-    takeWaiting: async (waiting, claim) => {
+    takeWaiting: async (waiting, claim, guard) => {
+      if (guard.recovering) {
+        assert.equal(await claim(), false)
+        uncertain.push(waiting.id)
+        return "recorded"
+      }
       if (!(await claim())) return "refused"
       ran.push(waiting.id)
       return "taken"
@@ -3742,7 +3748,7 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.deepEqual([claims, ran], [[gone.id], []], "asked once, refused, and nothing ran here")
 
-  // Back on this Mac, a claim whose answer the network lost: asked again on the next change heard, granted, run once.
+  // Losing the claim reply leaves the outcome unknown, even if the list no longer names it.
   tell?.({ seq: 5, event: { type: "sessions-listed", sessions: [{ ...row, generation: 3 }] } })
   const turn = () => new Promise<void>((done) => setImmediate(done))
   t.mock.timers.enable({ apis: ["setTimeout"] })
@@ -3757,7 +3763,7 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   await turn()
   tell?.({ seq: 8, event: { type: "messages-waiting", session, messages: [] } })
   await turn()
-  assert.deepEqual([claims, ran], [[gone.id, lost.id, lost.id], [lost.id]], "asked again until answered, and run once")
+  assert.deepEqual([claims, ran, uncertain], [[gone.id, lost.id], [], [lost.id]], "one receipt check, no replay")
 
   // A lost answer can outlive the listing, including when the claim already removed the message.
   const missing = message("Wait until this Session returns")
@@ -3777,7 +3783,7 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   await turn()
   tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [{ ...row, runsOn: { kind: "cloud", threadId: row.thread }, generation: 4 }] } })
   await turn()
-  assert.equal(claims.length, 4, "neither the queue nor an unsettled claim retries while ownership is away")
+  assert.equal(claims.length, 3, "neither the queue nor an unsettled claim retries while ownership is away")
   answer = async () => ({ granted: true })
   tell?.({ seq: ++seq, event: { type: "sessions-listed", sessions: [{ ...row, generation: 5 }] } })
   await turn()
@@ -3785,8 +3791,9 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   await turn()
   tell?.({ seq: ++seq, event: { type: "messages-waiting", session, messages: [] } })
   await turn()
-  assert.deepEqual(claims.slice(4).sort(), [missing.id, queued.id].sort())
-  assert.deepEqual(ran.slice(1).sort(), [missing.id, queued.id].sort(), "each grant reaches admission once")
+  assert.deepEqual(claims.slice(3), [queued.id])
+  assert.deepEqual(ran, [queued.id], "only a fresh message reaches admission")
+  assert.deepEqual(uncertain, [lost.id, missing.id])
 
   const hanging = message("Answer overtaken by a re-list")
   const pending = Promise.withResolvers<WaitingClaim>()
@@ -3799,8 +3806,9 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   answer = async () => ({ granted: true })
   pending.reject(new Error("Answer lost"))
   await turn()
-  assert.deepEqual(claims.slice(6), [hanging.id, hanging.id])
-  assert.deepEqual(ran.slice(3), [hanging.id], "the re-list still counts when the first answer settles late")
+  assert.deepEqual(claims.slice(4), [hanging.id])
+  assert.deepEqual(uncertain, [lost.id, missing.id], "the wrong generation cannot read the pending intake")
+  assert.deepEqual(ran, [queued.id])
 
   const previous = message("Previous account")
   const old = Promise.withResolvers<WaitingClaim>()
@@ -3810,7 +3818,7 @@ test("a message on a list heard late, which went to the cloud with a continue, i
   tell?.("account-changed")
   old.resolve({ granted: true })
   await turn()
-  assert.deepEqual(claims.slice(8), [previous.id])
+  assert.deepEqual(claims.slice(5), [previous.id])
   assert.ok(!ran.includes(previous.id), "a former account's grant cannot run here")
 })
 

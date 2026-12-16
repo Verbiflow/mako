@@ -1774,24 +1774,43 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           // Turns paused as this Mac went off, for a Thread still here, go on now (`CloudMoves.unpark`).
           void late.cloudMoves?.unpark().catch((error: Error) => hostWarn("moves", "turns paused as this Mac went off couldn't go on yet", { error: error.message }))
         },
-        takeWaiting: async (message, claim) => {
+        takeWaiting: async (message, claim, guard) => {
           const store = threads.store
           const live = late.conversations?.live
           if (!store || !live || !catalog.ready()) return "later"
           const session = SessionIdSchema.safeParse(message.session)
           if (!session.success) return "not-mine"
-          const execution = store.execution(session.data)
-          if (execution && execution.state !== "here") return "not-mine"
-          // A session a terminal ran, which Mako here hasn't opened: opened as the conversation the list named.
-          const opened = live.listedOne(message.conversation) !== undefined
-          if (opened && store.journalPlacement(message.conversation)?.session !== session.data) return "not-mine"
-          const ref = opened ? undefined : reportWindow().rows.find((row) => row.sessionId === message.session)
-          if (!opened && !ref) return "not-mine"
+          const owns = () => {
+            const execution = store.execution(session.data)
+            const place = store.journalPlacement(message.conversation)
+            return guard.current() && execution?.state === "here" && execution.generation === guard.generation &&
+              place?.session === session.data && place.thread === guard.thread
+          }
+          // Materialize a terminal Session before claiming, so even a lost grant has a local journal to check.
+          if (!live.listedOne(message.conversation)) {
+            if (guard.recovering || !guard.current()) return "not-mine"
+            const ref = reportWindow().rows.find(row => row.sessionId === message.session)
+            if (!ref) return "not-mine"
+            await methods.invoke("mako:live-capture", [message.conversation, ref.path])
+          }
+          if (!owns()) return "not-mine"
+          const receipt = live.waitingReceipt(message, guard.recovering)
+          if (receipt === "recorded") return "recorded"
+          if (receipt !== "missing" || guard.recovering) return "not-mine"
           if (!(await claim())) return "refused"
-          if (ref) await methods.invoke("mako:live-capture", [message.conversation, ref.path])
-          if (store.journalPlacement(message.conversation)?.session !== session.data) return "not-mine"
-          await methods.invoke("mako:live-prompt", [message.conversation, message.id, message.text, [], undefined])
-          return "taken"
+          if (!owns()) return "not-mine"
+          const target = live.session(message.conversation)
+          if (!target) return "not-mine"
+          // Recheck placement in the admission turn, after launch settings and any earlier sends have settled.
+          return live.admitInOrder(message.conversation, harnesses.profiles.resolveLaunch(target.harness, target.cwd, undefined), tuning => {
+            if (!owns()) return "not-mine" as const
+            const existing = live.waitingReceipt(message, false)
+            if (existing === "recorded") return "recorded" as const
+            if (existing === "conflict") return "not-mine" as const
+            live.submit(message.conversation, message.id, message.text, [], tuning, undefined, message.displayText)
+            if (live.waitingReceipt(message, false) !== "recorded") throw new Error("The waiting message needs a journal receipt.")
+            return "taken" as const
+          })
         },
         // Another device's Session while that device is off: read from the copy it keeps in the account.
         copies: {
