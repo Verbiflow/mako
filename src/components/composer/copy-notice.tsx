@@ -39,7 +39,7 @@ export function useCopyNotice(): ComposerNotice | null {
   // Wake, where another of the account's devices is awake on its network (`useWake`): the line's one action.
   const wake = useWake(copy && { name: copy.device, quiet: true })
   if (!copy) return null
-  const { line } = copy
+  const { device, line } = copy
   const history = copy.missing ? "History is unavailable here." : `You're reading a copy from ${copyAge(copy.at)}.`
   const sending = copy.draft ?? "Text messages wait in your account until the Session can take them."
   const fix = wake.kind === "waking" ? wakingWords(wake) : wake.kind === "failed" ? `${wake.why} ${wake.fix}` : line.fix
