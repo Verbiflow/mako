@@ -36,7 +36,7 @@ import { ShellRunContext } from "@/components/transcript/shell-run-context"
  * Settings, every section and what each imports (the plugin compiler among them), isn't part of a
  * launch: it loads once the window is idle, so the first open is as quick as before.
  */
-const SyncedProjectDialog = lazy(() => import("@/components/composer/synced-project-dialog"))
+const SyncedProjectPopover = lazy(() => import("@/components/composer/synced-project-popover"))
 const loadSettings = () => import("@/components/settings/settings-dialog")
 const SettingsDialog = lazy(() => loadSettings().then((module) => ({ default: module.SettingsDialog })))
 /** Settings' sections, for the palette to find them by their words. */
@@ -221,7 +221,7 @@ export function AppShell() {
         </div>
         <CommandPaletteSlot settings={loadSettingsSections} />
         <OpenProjectPaletteSlot />
-        {synced && <Suspense fallback={null}><SyncedProjectDialog project={synced} /></Suspense>}
+        {synced && <Suspense fallback={null}><SyncedProjectPopover key={synced.folder} project={synced} /></Suspense>}
         <ApexDialogSlot />
         <ShareDialogSlot />
         {/* Settings takes the whole window under the palette's z-50, so the

@@ -492,10 +492,11 @@ export const acp = {
     /** Run it on a cloud machine, in a clone of `cwd`'s GitHub repository; only a new Thread asks. */
     cloud = false,
     /** Run it on another of the account's devices, by its ID, in its checkout of `cwd`'s remote; only a new Thread asks. */
-    device?: string,
-    listedProject?: AcpStartOptions["listedProject"]
+    destination?: { device: string; listedProject?: AcpStartOptions["listedProject"] }
   ): Promise<boolean> {
     if (!hasBridge()) return false
+    const { device, listedProject } = destination ?? {}
+    if (destination && (!device || threadPath || placement || cloud || (listedProject && listedProject.device !== device))) return false
     const existing = threadPath
       ? acpForThread(acpStore.get(), { path: threadPath })
       : null
@@ -504,7 +505,7 @@ export const acp = {
       return acp.send(prompt, attachments)
     }
     const loadout = device ? await (await import("@/components/composer/start-elsewhere-code")).deviceStartLoadout(device, harness) : undefined
-    if (device && (!loadout || (listedProject ? listedProject.device !== device : runPlaceStore.get().device !== device))) return false
+    if (device && (!loadout || (!listedProject && runPlaceStore.get().device !== device))) return false
     // Named from the first prompt, the way every other thread is; the
     // provider's own title replaces it once the session file reports one.
     // The start says the title is only that, so the harness still writes its own.
@@ -570,7 +571,7 @@ export const acp = {
     // On another device: in its checkout of the project's remote, in a worktree of it when that's the choice here,
     // started there from its newest (a branch chosen here may not be there).
     const device = runPlaceStore.get().device
-    if (device) return acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false, device)
+    if (device) return acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false, { device })
     const chosen = own ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, chosen)
     if (sent && chosen) chooseWorktreeStart(cwd, null)

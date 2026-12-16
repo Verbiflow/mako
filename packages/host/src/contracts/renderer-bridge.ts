@@ -1,3 +1,4 @@
+import type { ProjectHere, ProjectPreview, ProjectRequest } from "./synced-project.js"
 import type { DeviceMcpAct, DeviceMcpRow } from "./device-mcp.js"
 import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
 import type { BackupEntry, BackupRestore } from "./backup-history.js"
@@ -674,6 +675,7 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<CloudPrepareOutcome>("mako:cloud-prepare", cwd, composingMs, launch),
     /** What a cloud start of `folder` starts from and leaves here, read as Cloud is chosen and again as its Git changes. */
     cloudStartPlan: (folder: string) => invokeTrustedHost<CloudStartPlan>("mako:cloud-start-plan", folder),
+    projectHere: (request: ProjectRequest, approved?: ProjectPreview) => invokeTrustedHost<ProjectHere>("mako:project-here", request, approved),
     folderRemote: (folder: string) => invokeTrustedHost<string | null>("mako:folder-remote", folder),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),
     deviceHarnessInstall: (device: string, harness: string) => invokeTrustedHost<PlaceInstall>("mako:device-harness-install", device, harness),

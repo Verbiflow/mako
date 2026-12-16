@@ -77,7 +77,7 @@ import type { EntryOriginal, OriginalPart } from "@mako/sessions/record-original
 import type { LiveHistoryAddress, LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environments"
 import { playSetupTurn } from "./mock-setup-turn"
-import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
+import { MOCK_GITHUB_USER_ID, MOCK_MACHINES, mockCloudAccount } from "./mock-cloud-account"
 import { mockCarriedFiles, mockGlobalInstructions } from "./mock-carried-files"
 import { mockProjectVariables } from "./mock-project-variables"
 import { mockEnvironmentSetup } from "./mock-environment-setup"
@@ -639,11 +639,18 @@ export function installMockBridge() {
     }, 600))
   }
   /** `?app=cloud-thread`: a Thread already in the cloud (`mock-cloud-thread`). */
-  if (cloudThreadScene()) {
+  if (cloudThreadScene() || scene === "synced-project") {
     const snapshot = cloudThreadSnapshot()
+    const summary = cloudThreadSummary()
+    if (scene === "synced-project" && summary.threadId && summary.sessionId) {
+      const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
+      snapshot.session.cwd = summary.session.cwd = "/home/example/worktrees/payments"
+      snapshot.elsewhere = summary.elsewhere = "build-box"
+      snapshot.rail = summary.rail = { source, project: { folder: "/home/example/store" }, worktree: { branch: "payments" } }
+    }
     liveSnapshots.set(snapshot.session.id, snapshot)
     acpSessions.set(snapshot.session.id, snapshot.session)
-    boot.live.push(cloudThreadSummary())
+    boot.live.push(summary)
   }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
@@ -4264,6 +4271,9 @@ export function installMockBridge() {
       return { ...mockTelemetry }
     },
     // Where the fixture's project moved to, for the way back and for a message waiting on its folder alike.
+    projectHere: async (_request, approved) => approved ? { folder: "/Users/someone/store" } : { preview: {
+      device: "d1", github: true, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
+    } },
     pickFolder: async () => (mockReturnScene.value === "project-gone" || [...liveSnapshots.values()].some((snapshot) => snapshot.requests.some((request) => request.folder)) ? MOCK_MOVED_PROJECT : null),
     ...projects,
     externalEditors: async () => [

@@ -1,3 +1,4 @@
+import type { ProjectRequest } from "../contracts/synced-project.js"
 import { HostCallInputs } from "../contracts/host-call-inputs.js"
 import { prepareFiles, type UploadCall } from "./prompt-files.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
@@ -1599,17 +1600,8 @@ export class CloudConversations {
     try {
       if (options.listedProject) {
         // Already there. Its project root can be a folder of repositories, or have no Git remote at all.
-        const source = options.listedProject
-        const account = this.#options.account()
-        const current = await account?.id()
-        const row = this.#list.sessions().get(source.session)
-        if (this.#closed || !current || current !== source.account || current !== this.#accountId || this.#options.account() !== account ||
-            source.device !== device || row?.runsOn.kind !== "device" || row.runsOn.deviceId !== device ||
-            row.thread !== source.thread || row.conversation !== source.conversation || row.generation !== source.generation ||
-            row.project?.folder !== folder || row.state === "moving" || row.move || this.#list.quietSince(device) ||
-            !this.#entries.get(row.conversation)?.summary?.rail?.source || (this.#reading && !this.#reading.member(device)))
-          throw new Error("The project or its device changed. Reopen the project and choose where to start.")
-        checkout = { folder: row.project.folder }
+        await this.projectDevice({ source: options.listedProject, folder }, device)
+        checkout = { folder }
       } else {
         const remote = await this.#options.folderRemote?.(folder)
         if (!remote) throw new Error(`${noRemoteLine(name)}.`)
@@ -1641,6 +1633,20 @@ export class CloudConversations {
     entry.summary = summaryOf({ ...started, ...where })
     hostLog("cloud-conversations", "a new Thread started on another device", { conversationId: id, device, harness, worktree: options.worktree === true, ms: Math.round(performance.now() - began) })
     return encodeRuntimeValue({ ...started, ...where })
+  }
+
+  /** The local device, while the account still lists this project on the chosen owner. */
+  async projectDevice({ source, folder }: ProjectRequest, device = source.device): Promise<string> {
+    const account = this.#options.account()
+    const current = await account?.id()
+    const row = this.#list.sessions().get(source.session)
+    if (hostClient().startsWith("gateway:") || this.#closed || !this.#device || device === this.#device || !current || current !== source.account || current !== this.#accountId || this.#options.account() !== account ||
+        source.device !== device || row?.runsOn.kind !== "device" || row.runsOn.deviceId !== device ||
+        row.thread !== source.thread || row.conversation !== source.conversation || row.generation !== source.generation ||
+        row.project?.folder !== folder || row.state === "moving" || row.move || this.#list.quietSince(device) ||
+        !this.#entries.get(row.conversation)?.summary?.rail?.source || (this.#reading && !this.#reading.member(device)))
+      throw new Error("The project or its device changed. Reopen the project and choose where to start.")
+    return this.#device
   }
 
   /** A start on another device that failed: no longer followed, and gone from the windows that heard its batches. */

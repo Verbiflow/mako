@@ -1,3 +1,6 @@
+import type { Json } from "@mako/protocol"
+import type { ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
+import { projectHere, readProjectSource } from "./synced-project.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
@@ -1061,6 +1064,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 export interface ConversationMethodsDeps {
+  syncedProject?: {
+    git: Git
+    destination(request: ProjectRequest): Promise<string>
+    read(request: ProjectRequest): Promise<Json | undefined>
+    current(request: ProjectRequest): Promise<boolean>
+  }
   /** The current account's publication on a personal device. */
   peerHistory?(): PeerHistoryAccess | undefined
   /** Where the `mako` command's refused calls are kept, beside those of the `mako` server (`mako:tool-told`). */
@@ -1536,6 +1545,18 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const { remote } = PlaceReachInputSchema.parse(input)
     if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
     return conversations.checkouts.reach(remote)
+  })
+  methods.handle("mako:project-source", async (request: ProjectRequest) => {
+    const project = deps.syncedProject
+    if (!project || !await project.current(request) || !deps.peerHistory || !threads.store) throw new Error("The project is no longer available.")
+    const members = await readProjectSource(project.git, deps.peerHistory, threads.store, request)
+    if (!await project.current(request)) throw new Error("The project’s device changed.")
+    return members
+  })
+  methods.handle("mako:project-here", async (request: ProjectRequest, approved?: ProjectPreview) => {
+    const project = deps.syncedProject
+    if (!project) throw new Error("Reconnect the project’s device to check its repositories.")
+    return projectHere(project.git, conversations.checkouts, request, approved, () => project.destination(request), () => project.read(request))
   })
   /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
   methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)

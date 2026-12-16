@@ -1,4 +1,7 @@
-import { listedProject, syncedProjectStore } from "./synced-project"
+import { HERE_PLACE } from "@mako/host/contracts/run-places"
+import type { ProjectPreview } from "@mako/host/contracts/synced-project"
+import { chooseRunPlace } from "./place-choice"
+import { listedProject, syncedProjectStore, type ProjectDevice } from "./synced-project"
 import { windowRoutesStore } from "@/state/window-routes"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { deviceTrust } from "@/state/device-trust"
@@ -1302,7 +1305,7 @@ export const actions = {
    * the previous tab's empty launcher on screen after a failed open, which
    * looks exactly like a new thread — in the wrong project.
    */
-  async newConversationIn(folder: string): Promise<boolean> {
+  async newConversationIn(folder: string, from?: "rail" | "remote"): Promise<boolean> {
     // A routed window opens a destination sheet. It hasn't confirmed a local composer for scoped callers.
     const { routes } = windowRoutesStore.get()
     if (routes) {
@@ -1313,9 +1316,13 @@ export const actions = {
     const project = folder && folder !== "/" && folder !== chatFoldersStore.get().root
     const listed = project && listedProject(folder)
     const foreign = platform !== "unknown" && !localProjectPath(folder, platform === "win32")
-    if (listed && (foreign || !threadsStore.get().threads.some(thread => thread.cwd && worktreePathKey(thread.cwd) === worktreePathKey(folder)))) {
-      syncedProjectStore.set({ project: listed })
-      return false
+    if (listed || from === "remote" || (from === "rail" && project && foreign)) {
+      const local = !foreign && listed ? listed.local ?? threadsStore.get().threads.find(thread =>
+        thread.cwd && worktreePathKey(thread.cwd) === worktreePathKey(folder))?.cwd : undefined
+      if (!local || from) {
+        syncedProjectStore.set({ project: { folder, local, devices: listed ? listed.devices : [] } })
+        return false
+      }
     }
     if (project && foreign) {
       const chosen = await chooseWorkspace()
@@ -1323,6 +1330,24 @@ export const actions = {
       return chosen ? await openLocalThread(chosen) && chosen === folder : false
     }
     return openLocalThread(folder)
+  },
+
+  async startHere(folder?: string) {
+    const chosen = folder ?? await chooseWorkspace()
+    if (!chosen || !localProjectPath(chosen, store.get().platform === "win32") || !await openLocalThread(chosen)) return false
+    chooseRunPlace(HERE_PLACE)
+    return true
+  },
+
+  /** Only an explicit local choice can prepare a checkout. Opening one still leaves a blank composer. */
+  async projectHere({ source, folder }: ProjectDevice, approved?: ProjectPreview) {
+    const result = await getMako().projectHere({ source, folder }, approved)
+    const state = cloudAccountStore.get().account?.state
+    const device = "preview" in result ? result.preview.device : approved?.device
+    if (state?.status !== "signed-in" || state.account.id !== source.account || device !== state.device.id)
+      throw new Error("Reopen the project and check the device.")
+    if ("preview" in result) return result.preview
+    if (!approved || !result.folder || !await actions.startHere(result.folder)) throw new Error("Choose the local folder to open this project.")
   },
 
   async newSession() {

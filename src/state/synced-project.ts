@@ -14,6 +14,7 @@ export interface ProjectDevice {
 export interface SyncedProject {
   folder: string
   devices: ProjectDevice[]
+  local?: string
 }
 
 export const syncedProjectStore = createStore<{ project: SyncedProject | null }>({ project: null })
@@ -25,12 +26,12 @@ export function listedProject(folder: string): SyncedProject | undefined {
   const account = cloudAccountStore.get().account?.state
   const devices = new Map<string, ProjectDevice>()
   let listed = false
-  let local = false
+  let local: string | undefined
   for (const session of Object.values(acpStore.get().conversations)) {
     const root = session.rail?.project?.folder
     if (worktreePathKey(session.cwd) !== key && (!root || worktreePathKey(root) !== key)) continue
     if (!session.elsewhere) {
-      if (session.kind === "live" && session.session.nativeId) local = true
+      if (session.kind === "live" && session.session.nativeId && worktreePathKey(session.cwd) === key) local = session.cwd
       continue
     }
     listed = true
@@ -42,5 +43,5 @@ export function listedProject(folder: string): SyncedProject | undefined {
     if (!devices.has(source.device) || devices.get(source.device)?.offline && !offline)
       devices.set(source.device, { name: session.elsewhere, folder: root, source, offline })
   }
-  if (listed && !local) return { folder, devices: [...devices.values()] }
+  if (listed) return { folder, local, devices: [...devices.values()] }
 }
