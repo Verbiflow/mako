@@ -2559,7 +2559,7 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
 })
 
 for (const via of ["gateway", "direct"]) {
-  test(`conflicting device listings cannot bounce transcript reads over the ${via} route`, async t => {
+  test(`conflicting device listings cannot bounce transcript reads or presence over the ${via} route`, async t => {
     const { account, gateway } = await cloudMachine()
     const first = randomUUID(), second = randomUUID(), third = randomUUID()
     const both = randomUUID(), owned = randomUUID()
@@ -2585,6 +2585,7 @@ for (const via of ["gateway", "direct"]) {
           ...sessionOf(client),
           call: async operation => {
             sent.push(operation)
+            assert.ok(sent.length <= 48, "a forwarded lookup returned to its caller")
             if (via === "gateway") return client.call(operation)
             assert.equal(operation.target.kind, "runtime")
             assert.equal(operation.actor.kind, "client")
@@ -2600,6 +2601,7 @@ for (const via of ["gateway", "direct"]) {
       methods.handle(versionsCall, id => { served.push(id); return versions(id) })
       methods.handle(readCall, id => { served.push(id); return { id } })
       methods.handle("mako:thread-watched", id => { served.push(id) })
+      methods.handle("mako:live-state", id => { served.push(id); return null })
       methods.handle("mako:live-close", id => { served.push(id) })
       const host = { runtimeId: `d-${deviceId}`, build: "test", invoke: methods.invoke.bind(methods) }
       direct.set(host.runtimeId, hostOperationHandler(host))
@@ -2617,16 +2619,24 @@ for (const via of ["gateway", "direct"]) {
     assert.deepEqual(sent.map(operation => operation.op), ["host.live-read", "host.live-prompt-versions"])
     assert.deepEqual(served, [], "neither side invents a local answer")
     sent.length = 0
+    for (const [name, args] of [["mako:thread-watched", [both, true]], ["mako:thread-watched", [both, false]], ["mako:live-state", [both]]] as const) {
+      await assert.rejects(sender.invoke(name, [...args]), AdmissionRefusedError)
+      assert.equal(sent.length, 1, "one call to the listed owner, no return trip")
+      assert.deepEqual(served, [])
+      sent.length = 0
+    }
     // The previous owner forwards to a third desktop, whose listing points back to the first.
     const last = await device(third, first, [both])
     await middle.router.adoptAway({ conversationId: both, device: third, harness: "codex" })
     await Promise.all([sender, middle.methods, last.methods].flatMap(methods => [
       assert.rejects(methods.invoke(readCall, [both, snapshot]), AdmissionRefusedError),
       assert.rejects(methods.invoke(versionsCall, [both]), AdmissionRefusedError),
+      assert.rejects(methods.invoke("mako:thread-watched", [both, true]), AdmissionRefusedError),
+      assert.rejects(methods.invoke("mako:live-state", [both]), AdmissionRefusedError),
     ]))
     assert.deepEqual(served, [])
     const reads = Map.groupBy(sent, operation => operation.correlationId)
-    assert.equal(reads.size, 6, "each origin and channel has its own read")
+    assert.equal(reads.size, 12, "each origin and channel has its own read")
     for (const hops of reads.values()) {
       assert.equal(hops.length, 4, "three devices plus the first repeated edge")
       assert.equal(new Set(hops.map(hop => hop.id)).size, 4, "a forward is a separate operation")

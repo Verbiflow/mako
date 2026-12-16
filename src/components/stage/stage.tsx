@@ -20,7 +20,7 @@ import { useSwitchFade } from "@/components/ui/use-switch-fade"
 import { ErrorBoundary } from "@/components/shell/error-boundary"
 import { useSurfaces } from "@/extend/surfaces"
 import { APEX_COMPANION, shownCompanion, stage, useStage } from "@/state/stage"
-import { useRailAcp } from "@/state/acp-state"
+import { refreshingCopy, useRailAcp } from "@/state/acp-state"
 import { apexOnScreen } from "@/state/agents-offered"
 import { useTabs } from "@/state/tabs"
 import { useThreads } from "@/state/threads"
@@ -355,7 +355,10 @@ const CompanionBody = memo(function CompanionBody({
   // The computer that has the conversation's folder is off. What the panels read of that folder before it went stays
   // (design.md, State), under one line of how old it is; read never, they say once that it shows when it's back.
   const kept = useSession((state) => Boolean(off && state.git?.cwd === focus.cwd && state.elsewhere === focus.elsewhere))
-  const why = useQuietWhy()
+  const why = useAcp(state => {
+    const active = activeAcp(state)
+    if (active?.kind === "live") return refreshingCopy(active) ? "refresh" : active.quietWhy
+  })
   if (!off) return <Render />
   // The roster comes from the conversation, independently of its folder. Folding and opening a Fin
   // still work while the owner is off. The panel checks the roster's own owner before offering actions.
@@ -370,6 +373,7 @@ const CompanionBody = memo(function CompanionBody({
         </fieldset>
       </div>
     )
+  if (why === "refresh") return <div data-device-off><Blank title="Waiting for the Thread to refresh" /></div>
   return (
     <div data-device-off className="h-full">
       <Blank icon={<MoonIcon />} title={quietTitle(off, why)} body={`${quietFix(off, why)} Its changes and files show here once it's back.`} action={<WakeOrContinue device={off} />} />
@@ -377,20 +381,13 @@ const CompanionBody = memo(function CompanionBody({
   )
 })
 
-/** Why the device of the conversation on screen went quiet, where it said (`QuietDevice.why`). */
-function useQuietWhy(): QuietWhy | undefined {
-  return useAcp((state) => {
-    const active = activeAcp(state)
-    return active?.kind === "live" ? active.quietWhy : undefined
-  })
-}
-
 /** Over a panel kept from a device that's off: that it's off, and as of when. Continue in the cloud is over the composer. */
-function QuietPanelLine({ device, why }: { device: string; why: QuietWhy | undefined }) {
+function QuietPanelLine({ device, why }: { device: string; why: QuietWhy | "refresh" | undefined }) {
   const at = useAcp((state) => {
     const active = activeAcp(state)
     return active?.kind === "live" ? (active.quietSince ?? active.copy?.at) : undefined
   })
+  if (why === "refresh") return <div data-device-off="kept" className="px-2.5 py-2 text-label text-faint">Waiting for the Thread to refresh</div>
   return (
     <div data-device-off="kept" className="flex h-8 shrink-0 items-center gap-2 px-2.5 text-label text-faint">
       <MoonIcon className="size-3 shrink-0" />

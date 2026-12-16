@@ -267,7 +267,10 @@ async function pair(t: TestContext, count = 1, options: {
         await state.before(id)
         return encodeRuntimeValue(file)
       }
-      if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
+      if (channel === "mako:live-state") {
+        await state.before(id)
+        return encodeRuntimeValue(value?.session)
+      }
       if (channel === "mako:live-read") {
         if (state.mixed) return encodeRuntimeValue({ old: true })
         const access = (): PeerHistoryAccess | undefined => value && state.enrolled ? {
@@ -344,8 +347,9 @@ async function pair(t: TestContext, count = 1, options: {
       router = await launch(windows)
       await t.waitFor(() => assert.ok(router.has(ready ?? (catalog.has("listed-parent") ? row.conversation : sibling.conversation))))
     },
-    online: async () => {
+    online: async (listed = true) => {
       owner = await serve()
+      if (!listed) return
       state.quiet = false
       change({ type: "device-quiet", deviceId: mac, since: null })
     },
@@ -539,6 +543,78 @@ test("a foreground selection and joined callers bypass backfill, and the head is
     resume.resolve()
     foreground.resolve()
   }
+})
+
+test("a verified owner read replaces a selected copy while the account still says quiet", async t => {
+  const d = await pair(t, 3, { queue: true })
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  const start = d.operations.length
+  const copy = await d.bridge.liveSnapshot(id)
+  assert.ok(copy?.copy)
+  assert.equal(d.operations.length, start, "opening a quiet desktop never waits for a round trip")
+  d.state.text = "returned"
+  d.state.revision++
+  await d.online(false)
+  const cursor = d.events.length
+  d.notice("linked")
+  await t.waitFor(() => assert.ok(d.events.slice(cursor).some(event => event.type === "live-listed" &&
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).ownerBack)))
+  assert.deepEqual(d.operations.slice(start), [{ op: "host.live-state", passive: true }])
+  const restored = d.events.slice(cursor).flatMap(event => event.type === "live-listed" ?
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
+  assert.deepEqual(restored.map(row => [row.session.id, row.quietSince, row.quietWhy]), [[id, undefined, undefined]])
+  const read = await d.bridge.liveRead(id, { kind: "snapshot", epoch: copy.epoch })
+  assert.ok(read.data.includes("returned"))
+  assert.ok(!read.data.includes('"copy":'))
+  await t.waitFor(() => assert.ok(d.watched.has(id)))
+  assert.deepEqual(d.state.waiting, [])
+  d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
+  const before = d.operations.length
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  assert.equal(d.operations.length, before, "a later sleep retires the proof")
+})
+
+test("a passive proof while still listed as quiet never turns a queue request into a live send", async t => {
+  const d = await pair(t, 0, { queue: true })
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  await d.online(false)
+  d.notice("linked")
+  await t.waitFor(() => assert.ok(d.events.some(event => event.type === "live-listed" &&
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).ownerBack)))
+  const before = d.operations.length
+  const requestId = randomUUID()
+  const receipt = await d.bridge.livePrompt(id, requestId, "Review", [])
+  assert.equal(receipt.status, "queued")
+  assert.deepEqual(d.state.waiting.map(item => item.id), [requestId])
+  assert.equal(d.operations.length, before)
+})
+
+test("a later sleep announcement wins over an in-flight owner check", async t => {
+  const d = await pair(t)
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  await d.online(false)
+  const checking = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.before = async () => { checking.resolve(); await release.promise }
+  d.notice("linked")
+  try {
+    await checking.promise
+    d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
+  } finally {
+    release.resolve()
+  }
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
+  assert.ok(!d.events.some(event => event.type === "live-listed" &&
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).ownerBack))
 })
 
 test("owner return refreshes an offline Fin even when the parent has never been opened", async t => {

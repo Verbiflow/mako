@@ -388,6 +388,8 @@ type Peer = {
   direct?: Extract<DirectRouteState, { via: "direct" }> | "removed"
   path: number
   heard: number
+  /** A passive answer on this route overtook this particular quiet notice. */
+  answeredQuiet?: string
   off?: { until: number; readers: Set<Entry>; checking?: AbortController; checkedPath?: number; checkedActivity?: true }
 }
 
@@ -399,8 +401,9 @@ type Connection = { deviceId: string; session: ClientSessionOverSockets; forward
 
 const ROUTE_CONFLICT = "The devices disagree about where this conversation runs."
 
-function desktopRead(channel: string, runtime?: string): boolean {
-  return (channel === "mako:live-prompt-versions" || channel === "mako:live-read") &&
+function desktopLookup(channel: string, runtime?: string): boolean {
+  return (channel === "mako:live-prompt-versions" || channel === "mako:live-read" ||
+    channel === "mako:live-snapshot" || channel === "mako:live-state" || channel === "mako:thread-watched") &&
     !!runtime?.startsWith("d-") && hostClient().startsWith("gateway:desktop:")
 }
 
@@ -781,8 +784,8 @@ export class CloudConversations {
     await this.start()
     const entry = await this.#current(id)
     if (!entry) return { handled: false }
-    // Sending the read straight back to its caller cannot resolve a move or prove either device offline.
-    if (desktopRead(channel, entry.runtime) && hostClient() === `gateway:desktop:${entry.runtime?.slice("d-".length)}`)
+    // A focus lease or a probe can loop just like a read. None can resolve ownership by asking its sender.
+    if (desktopLookup(channel, entry.runtime) && hostClient() === `gateway:desktop:${entry.runtime?.slice("d-".length)}`)
       throw new AdmissionRefusedError(ROUTE_CONFLICT)
     // A focus heartbeat is a lease renewal, never a reason to capture a Session, open a stream or wake a machine.
     if (channel === "mako:live-close" || (channel === "mako:thread-watched" && !args[1])) this.#reading?.release(id, hostClient())
@@ -810,15 +813,16 @@ export class CloudConversations {
         throw new Error("This device has left the account. Open the Thread on its current device.")
       if (!member) throw new Error("Waiting for the account’s device list. Reopen this Thread once connected.")
     }
-    if (peer && entry.runtime && this.#reading?.current(id) && this.#list.quietSince(entry.runtime.slice(2)) &&
-        !peer.direct && (writing || reading)) {
-      if (!peer.off) {
+    // A successful probe can refresh history. It never redirects a queued message to a live send.
+    const runtime = entry.runtime
+    if (peer && runtime && this.#reading?.current(id) && !peer.direct && this.#list.quietSince(runtime.slice(2)) && (writing || reading)) {
+      if (!peer.off && (writing || this.#quietForRead(runtime, peer))) {
         await this.#connected()
-        if (this.#peers.get(entry.runtime) !== peer || this.#entries.get(id) !== entry || !sameDestination())
+        if (this.#peers.get(runtime) !== peer || this.#entries.get(id) !== entry || entry.runtime !== runtime || !sameDestination())
           throw new Error("This Session has changed. Open it again from its Thread.")
-        this.#deviceOff(entry, peer, peer.path)
+        if (writing || (!peer.direct && this.#quietForRead(runtime, peer))) this.#deviceOff(entry, peer, peer.path)
       }
-      return { handled: true, value: await this.#offCall(entry, channel, args) }
+      if (writing || peer.off) return { handled: true, value: await this.#offCall(entry, channel, args) }
     }
     // A failed Fin lookup can be the only reason an unopened parent is waiting. Its first foreground
     // read can establish a connection just as a direct route can while the passive check is still out.
@@ -993,7 +997,7 @@ export class CloudConversations {
       return entry.summary ? { ...entry.summary, quietSince: parent.summary?.quietSince } : null
     }
     try {
-      if (runtime && peer && (peer.off && peer.off.until > Date.now() || this.#list.quietSince(runtime.slice(2)))) {
+      if (runtime && peer && (peer.off && peer.off.until > Date.now() || this.#quietForRead(runtime, peer))) {
         await this.#connected()
         return offline()
       }
@@ -1116,6 +1120,12 @@ export class CloudConversations {
     return peer
   }
 
+  #quietForRead(runtime: string, peer: Peer): boolean {
+    const device = runtime.slice(2)
+    const since = this.#list.quietSince(device)
+    return !!since && (since !== peer.answeredQuiet || this.#list.quietWhy(device) === "sign-out")
+  }
+
   #routeChanged(runtime: string, route: DirectRouteState): void {
     const peer = this.#peer(runtime)
     const direct = route.via === "direct" ? route : route.why === "removed" ? "removed" : undefined
@@ -1127,6 +1137,7 @@ export class CloudConversations {
       if (this.#list.known) this.#reconcileFins()
       this.#publishListings()
     } else if (direct) this.#reading?.reconnect(runtime.slice(2))
+    delete peer.answeredQuiet
     peer.path++
     peer.off?.checking?.abort()
     if (route.via === "direct" && peer.off) void this.#checkOwner(runtime, peer)
@@ -1139,6 +1150,7 @@ export class CloudConversations {
       peer.off = { until: 0, readers: new Set() }
       hostLog("cloud-conversations", "another device is off; its conversation is read from its copy", { runtime })
     }
+    delete peer.answeredQuiet
     peer.off.until = Date.now() + (this.#options.asleepMs ?? ASLEEP_MS)
     if (!entry.readerClosed && this.#following.has(entry.threadId)) peer.off.readers.add(entry)
     this.#watchForWaking()
@@ -1174,7 +1186,7 @@ export class CloudConversations {
       this.#lookups.delete(entry)
       this.#reading?.release(entry.conversationId)
       this.#copyHistory.released(entry.conversationId)
-      summaries.push(entry.summary)
+      summaries.push({ ...entry.summary, quietSince: undefined, quietWhy: undefined, cloudContinue: undefined })
     }
     hostLog("cloud-conversations", "another device is back; its conversations are read there again", { runtime, open: summaries.length })
     if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries, ownerBack: true }))
@@ -1182,7 +1194,10 @@ export class CloudConversations {
 
   /** A reconnect can leave the list unchanged. Check once on the new link after reconciling its owners. */
   #gatewayBack(why: "linked" | "wake"): void {
-    for (const peer of this.#peers.values()) if (!peer.direct) peer.off?.checking?.abort()
+    for (const peer of this.#peers.values()) if (!peer.direct) {
+      delete peer.answeredQuiet
+      peer.off?.checking?.abort()
+    }
     this.#ownerCheck.away(why)
     void this.#readList()
   }
@@ -1209,7 +1224,9 @@ export class CloudConversations {
     const off = peer.off
     const connection = this.#session
     if (!off || !connection || (off.checking && !off.checking.signal.aborted)) return
-    if (peer.direct === "removed") return
+    const device = runtime.slice(2)
+    const quiet = this.#list.quietSince(device)
+    if (peer.direct === "removed" || this.#list.quietWhy(device) === "sign-out") return
     const check = new AbortController()
     off.checking = check
     off.checkedPath = peer.path
@@ -1221,11 +1238,19 @@ export class CloudConversations {
         if (entry === first) break
         const id = entry.conversationId
         if (this.#entries.get(id) !== entry || entry.capture || entry.summary?.session.status === "closed") continue
+        const row = this.#reading?.current(id)
+        if (row && !this.#reading?.authorized(row)) return
         const state = await this.#callThread(entry.threadId, "mako:live-state", [id], { runtime, conversationId: id, passive: true, signal: check.signal }, connection)
-        if (check.signal.aborted || this.#session !== connection || peer.off !== off) return
-        if (this.#entries.get(id) === entry && off.readers.has(entry)) {
+        if (check.signal.aborted || this.#session !== connection || peer.off !== off ||
+            this.#list.quietSince(device) !== quiet || this.#list.quietWhy(device) === "sign-out") return
+        if (this.#entries.get(id) === entry && off.readers.has(entry) &&
+            (!row || (this.#reading?.current(id) === row && this.#reading.authorized(row)))) {
           const answer = decodeRuntimeValue(state)
-          if (LooseObjectSchema.safeParse(answer).data?.id === id) return this.#deviceBack(runtime, peer)
+          if (LooseObjectSchema.safeParse(answer).data?.id === id) {
+            // A stale account listing must not route the resulting refresh straight back to the copy.
+            peer.answeredQuiet = quiet
+            return this.#deviceBack(runtime, peer)
+          }
           off.readers.delete(entry)
           off.readers.add(entry)
           if (answer !== null) return
@@ -2574,7 +2599,7 @@ export class CloudConversations {
     if (entry.runtime && entry.finOf && (channel === "mako:live-read" || channel === "mako:live-snapshot")) passive = true
     const connection = await this.#connected()
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
-    const correlationId = desktopRead(channel, entry.runtime) ? hostCorrelation() : undefined
+    const correlationId = desktopLookup(channel, entry.runtime) ? hostCorrelation() : undefined
     const ask = async (pending?: Map<string, Promise<EncodedValue>>) => {
       const path = peer?.path
       const off = peer?.off
@@ -2597,7 +2622,7 @@ export class CloudConversations {
       // A move could have changed owners. A deferred close can be answered by the gateway itself.
       if (runtime && peer && peer.direct !== "removed" && peer.path === path && peer.off === off &&
           this.#session === connection && this.#entries.get(conversationId) === entry &&
-          !deferredWhenAsleep.has(channel) && channel !== "mako:thread-move" && channel !== "mako:live-fin" &&
+          !deferredWhenAsleep.has(channel) && channel !== "mako:thread-move" && channel !== "mako:live-fin" && channel !== "mako:thread-watched" &&
           (channel !== "mako:live-state" || LooseObjectSchema.safeParse(decodeRuntimeValue(value)).data?.id === conversationId))
         this.#deviceBack(runtime, peer)
       if (!FILE_READS.has(channel)) return value
@@ -3006,6 +3031,13 @@ export class CloudConversations {
       const event = heard.event
       const returning = event.type === "sessions-listed" ? new Set(event.sessions.filter(row => !this.#takesHere(row.session)).map(row => row.session)) : undefined
       if (this.#list.heard(heard)) {
+        if (event.type === "device-quiet") {
+          const peer = this.#peers.get("d-" + event.deviceId)
+          if (peer) {
+            delete peer.answeredQuiet
+            peer.off?.checking?.abort()
+          }
+        }
         // Only the rows the change names are looked at again: one Session's state, while hundreds are listed.
         this.#reconcile(named)
         if (event.type === "device-quiet" && event.since === null) {
@@ -3112,7 +3144,7 @@ export class CloudConversations {
           }
           // No changed row to prompt an open window. Ask once per unreachable owner, never per listing.
           for (const [runtime, peer] of this.#peers) {
-            if (peer.off && !peer.direct && !this.#list.quietSince(runtime.slice("d-".length))) void this.#checkOwner(runtime, peer)
+            if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
           }
         } catch (error) {
           hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { error: error instanceof Error ? error.message : String(error) })

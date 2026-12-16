@@ -252,13 +252,40 @@ async function checkWindow() {
     await both("waiting-for-studio", ["[aria-label=\"Queued messages\"]", "[data-copy-notice]"])
     await capture("waiting-for-studio-window")
 
-    // The Studio is back: the conversation is read there again, live, and the notice and the panels' line go.
-    await evaluate(`import('/src/state/live-recovery.ts').then(({ applyLiveSnapshot }) => (applyLiveSnapshot(${JSON.stringify({ ...copySnapshot, copy: undefined, epoch: "studio-live", revision: 1 })}), true))`)
+    // The account sees the Studio again before its Session can answer. A missing answer leaves
+    // the draft and the queued message intact, with a refresh action instead of a sleep claim.
+    await evaluate("document.querySelector('textarea').focus()")
+    await page.insertText("Keep this draft")
+    const returning = { ...identity, session: copySnapshot.session, elsewhere: "Studio", createdAt: copySnapshot.createdAt,
+      revision: 0, rail: { project: { folder: "/Users/you/api" } } }
+    await hostEvent({ type: "live-stream-gap", id: STUDIO })
+    await hostEvent({ type: "live-listed", summaries: [returning], ownerBack: true })
+    await until(`document.querySelector('[data-copy-notice]')?.innerText.includes('Refresh')`, "the Session has not answered yet")
+    assert.doesNotMatch(await evaluate(`document.querySelector('[data-copy-notice]').innerText`), /asleep|offline|Wake/)
+    assert.doesNotMatch(await evaluate(`document.querySelector('[data-device-off]').innerText`), /asleep|offline|Wake/)
+    assert.equal(await evaluate(`document.querySelector('textarea').value`), "Keep this draft")
+    assert.match(await evaluate(`document.querySelector('textarea').placeholder`), /Draft a message while this Thread refreshes/)
+    assert.match(await evaluate(`document.querySelector('[aria-label="Queued messages"]').innerText`), /Merge it once/)
+    await capture("studio-refresh-window")
+
+    // Refresh reads only the selected Session. Its owner now answers and the copy controls go away.
+    const live = { ...copySnapshot, copy: undefined, epoch: "studio-live", revision: 1 }
+    await evaluate(`(() => {
+      const previous = window.mako.liveSnapshot
+      window.mako.liveSnapshot = async id => {
+        if (id !== ${JSON.stringify(STUDIO)}) return previous(id)
+        window.mako.liveSnapshot = previous
+        return ${JSON.stringify(live)}
+      }
+      return true
+    })()`)
+    await click("[data-copy-notice] button:not([aria-label])")
     await until(`!document.querySelector('[data-copy-notice]') && !document.querySelector('[data-device-off]')`, "the copy's notice and panel gone")
     assert.notEqual(await evaluate(`document.querySelector('textarea')?.getAttribute('placeholder')`), "Queue a message for when it reconnects")
     await until(`Boolean(document.querySelector("[aria-label='Add to message']")) && document.querySelector('.composer-routing')?.childElementCount > 0`, "the composer's choices back")
     await settle()
     assert.deepEqual(await projectOfStudio(), ["/Users/you/api", false], "the live owner snapshot keeps the account project")
+    assert.equal(await evaluate(`document.querySelector('textarea').value`), "Keep this draft")
     await capture("studio-back-window")
 
     // 2. It finished there: the row says so as the list changes.
