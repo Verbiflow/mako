@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, renameSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, normalize } from "node:path"
 import { z } from "zod"
 import { decodeClientFrame, decodeGatewayFrame, encodeClientFrame, encodeGatewayFrame } from "@mako/protocol"
 import { newKeyPair, newNonce, signDeviceCall, signGrant, signRunnerCert, softwareSigner } from "@mako/protocol/device-trust"
@@ -1058,6 +1058,66 @@ async function offlineMove(reuse: boolean) {
   }
 }
 
+/** The same repository appears in many Thread rows. Only the current lookup may reuse its checks. */
+async function checkoutLookup() {
+  const projects = join(root, "lookup")
+  const linked = join(root, "linked")
+  sh(seed, "worktree", "add", "--quiet", "--detach", linked)
+  const empty = join(root, "empty")
+  sh(root, "init", "--quiet", empty)
+  sh(empty, "remote", "add", "origin", remote)
+  const partial = join(projects, "partial")
+  sh(root, "clone", "-q", remoteWeb, join(partial, "api"))
+  const rows = Array.from({ length: 12 }, () => [empty, linked, seed]).flat()
+  let lists = 0
+  const probes: string[] = []
+  const clones: string[] = []
+  const checkouts = new PlacedCheckouts({
+    projects, known: () => { lists++; return rows },
+    git: new class extends Git {
+      override async run(options: Parameters<Git["run"]>[0]) {
+        if (options.args.includes("--git-common-dir")) probes.push(options.cwd)
+        if (options.args[0] === "clone") clones.push(options.args.at(-2)!)
+        return super.run(options)
+      }
+    }(),
+  })
+  const members = [{ path: "api", remote }, { path: "web", remote: remoteWeb }]
+  const found = await checkouts.findProject("shop", members, undefined, true)
+  assert.ok("folder" in found)
+  assert.equal(lists, 1)
+  assert.equal(probes.filter(path => path === empty).length, 1)
+  assert.equal(probes.filter(path => path === linked).length, 1)
+  assert.ok(!probes.includes(join(partial, "api")), "a missing member rules out the folder before any Git probe")
+  const main = normalize(sh(seed, "rev-parse", "--show-toplevel"))
+  assert.deepEqual(clones.sort(), [main, remoteWeb].sort(), "reuse the populated main checkout and clone the missing repository")
+  assert.equal(sh(join(found.folder, "api"), "remote", "get-url", "origin"), remote)
+  assert.deepEqual(await checkouts.findProject("shop", members), found, "reuse both verified member roots")
+  const web = join(found.folder, "web")
+  renameSync(web, web + "-elsewhere")
+  symlinkSync(web + "-elsewhere", web, "junction")
+  const other = await checkouts.findProject("other", members)
+  assert.ok("folder" in other && other.folder !== found.folder, "an outside root with the correct origin cannot fill a slot")
+  sh(join(other.folder, "web"), "remote", "set-url", "origin", remote)
+  const next = await checkouts.findProject("shop", members, undefined, true)
+  assert.ok("folder" in next && next.folder !== other.folder && next.folder !== found.folder, "revalidate every origin on the next request")
+  assert.equal(lists, 4)
+
+  const drive = "D:\\Temp\\Device Trip\\web"
+  const windows = new PlacedCheckouts({
+    projects: join(root, "drive"), known: () => [drive],
+    git: new class extends Git {
+      override async output(cwd: string, args: readonly string[]) {
+        assert.equal(cwd, drive)
+        if (args.includes("--git-common-dir")) return "d:/Temp/Device Trip/web/.git"
+        return args[0] === "remote" ? remoteWeb : "HEAD"
+      }
+      override async run(): Promise<never> { throw new Error("Unexpected clone") }
+    }(),
+  })
+  assert.deepEqual(await windows.find(remoteWeb), { folder: drive })
+}
+
 /** The ordinary clone is deliberately unavailable. No test command reaches the example remote. */
 async function desktopReads() {
   const projects = join(root, "explicit")
@@ -1320,6 +1380,7 @@ try {
     target.store.close()
   }
 
+  await checkoutLookup()
   await desktopReads()
   await moveFileLimits()
   const cold = await offlineMove(false)
