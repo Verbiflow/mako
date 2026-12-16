@@ -17,6 +17,16 @@ import {
   type CloneView,
   type RecentProject,
 } from "../src/state/open-project"
+import { syncedProjectStore, listedProject } from "../src/state/synced-project"
+import { cloudAccountStore } from "../src/state/cloud-account"
+import { acpStore } from "../src/state/acp-state"
+import { changeWithAgent } from "../src/state/recipe-change"
+import { startThreadFromIssue } from "../src/components/pulls/start-from-issue"
+import { chatFoldersStore } from "../src/state/chat-folders"
+import { tabsStore } from "../src/state/tabs"
+import { threadsStore } from "../src/state/thread-store"
+import { acp } from "../src/state/acp"
+import { openConversation, routeWindow } from "../src/state/window-routes"
 import { actions, store } from "../src/state/session"
 import { draftText, projectDraftKey, rememberDraft } from "../src/state/drafts"
 import { FirstProject } from "../src/components/rail/first-project"
@@ -169,6 +179,150 @@ console.log("PASS: New empty project names, makes and opens the folder")
   assert.deepEqual(listed.map((each) => [each.name, each.path]), [["mako", `${HOME}/mako`], ["api", `${HOME}/api`]])
 }
 console.log("PASS: recent projects are the folders worked in, newest first")
+
+// A project from another computer needs a local choice, even if a folder here has the same path.
+{
+  const before = store.get()
+  const original = actions.openTab
+  const tabs: Array<string | undefined> = []
+  const frames: FrameRequestCallback[] = []
+  globalThis.requestAnimationFrame = (run) => frames.push(run)
+  const paint = () => {
+    while (frames.length) frames.shift()!(0)
+  }
+  const context: string[] = []
+  actions.openTab = async (options) => {
+    tabs.push(options?.cwd)
+    // SAFETY: the opened tab's metadata reduced to its folder.
+    store.set({ meta: { cwd: options?.cwd } as never })
+    return true
+  }
+  let picked: string | null = null
+  let choices = 0
+  Object.assign(globalThis, { window: {
+    mako: { unwatchFile() {}, pickFolder: async () => { choices++; return picked } },
+    dispatchEvent(event: Event) {
+      if (event.type === "mako:attach" || event.type === "mako:add-context") context.push(event.type)
+      event.preventDefault()
+    },
+  } })
+  store.set({ platform: "win32", machine: { fileManager: null, chooseFolder: true } })
+  const foreign = "/Users/someone/.mako/worktrees/example/simulator"
+  const recipe = (root: string) => changeWithAgent({ project: "simulator", root, recipe: {
+    kind: "ready", source: "mako", file: "recipe", earlier: 0, versions: [],
+    recipe: { values: {}, checks: {}, processes: [], prepare: [], carry: [], oneAtATime: false },
+  } })
+  const issue = (folder: string) => startThreadFromIssue({
+    key: "1", repository: "acme/simulator", number: 1, title: "Example", url: "https://example.com/issues/1",
+    state: "open", createdAt: 1, updatedAt: 1, assigned: false, labels: [], comments: 0,
+  }, folder)
+  for (const start of [recipe, issue]) {
+    picked = null
+    const count = tabs.length
+    await start(foreign)
+    paint()
+    assert.equal(tabs.length, count, "cancel keeps the current tab")
+    picked = "D:/src/simulator"
+    await start(foreign)
+    paint()
+    assert.equal(tabs.at(-1), picked, "the chosen folder gets a blank Thread")
+    assert.deepEqual(context, [], "neither cancel nor another checkout takes the original project's context")
+  }
+  const cwd = "C:/other/simulator"
+  const remote = {
+    kind: "starting" as const, key: "remote", draftKey: "remote", cwd, harness: "fixture", elsewhere: "Other device",
+    settingsTarget: { kind: "new" as const, harness: "fixture", cwd }, blocks: [], queued: [], hiddenUserPrompt: null, createdAt: 1, updatedAt: 1,
+  }
+  acpStore.set({ conversations: { remote } })
+  assert.equal(await actions.newConversationIn("c:/other/simulator"), false)
+  assert.equal(choices, 4, "a listed project never opens a picker on its own")
+  assert.deepEqual(syncedProjectStore.get().project?.devices, [], "a device name is not a route")
+  const account = cloudAccountStore.get().account
+  // SAFETY: account fields used by the new Thread destination choice.
+  cloudAccountStore.set({ account: { state: { status: "signed-in", account: { id: "person" }, device: { id: "here" }, connection: "connected" } } as never })
+  const source = { account: "person", device: "there", generation: 1, conversation: remote.key, thread: "a", session: "a1" }
+  const first = { ...remote, cwd: "/worktrees/a", threadId: "a", sessionId: "a1", rail: { source, project: { folder: foreign } } }
+  const second = { ...first, key: "second", cwd: "/worktrees/b", threadId: "b", sessionId: "b1", rail: { ...first.rail, source: { ...source, conversation: "second", thread: "b", session: "b1" } } }
+  acpStore.set({ conversations: { remote: first, second } })
+  const previous = acp.open
+  const opened: string[] = []
+  acp.open = key => !!opened.push(key)
+  openConversation({ ...first, status: "ready" })
+  openConversation({ ...second, status: "ready" })
+  acp.open = previous
+  assert.deepEqual(opened, ["remote", "second"], "existing worktrees open by conversation, never by project")
+  assert.equal(await actions.newConversationIn(foreign, "remote"), false)
+  assert.equal(syncedProjectStore.get().project?.devices.length, 1)
+  assert.equal(syncedProjectStore.get().project?.devices[0]?.folder, foreign)
+  assert.equal(choices, 4)
+  assert.equal(listedProject(first.cwd)?.devices.length, 0, "a worktree cannot stand in for its project")
+  acpStore.set({ conversations: { second: { ...second, quietSince: 1 } } })
+  assert.equal(listedProject(foreign)?.devices[0]?.offline, true)
+  acpStore.set({ conversations: {} })
+  await actions.newConversationIn(foreign, "remote")
+  await actions.newConversationIn(foreign, "rail")
+  assert.equal(choices, 4, "a stale remote + cannot open a system picker even when the last listing disappeared")
+  assert.deepEqual(syncedProjectStore.get().project?.devices, [])
+  acpStore.set({ conversations: { remote: first } })
+  cloudAccountStore.set({ account })
+  assert.equal(listedProject(foreign)?.devices.length, 0, "a route from a previous account cannot be used")
+  syncedProjectStore.set({ project: null })
+  acpStore.set({ conversations: { remote } })
+  picked = cwd
+  assert.equal(await actions.pickWorkspace(), true, "an explicit local choice opens a local draft")
+  picked = null
+  const local = recent[0]!.latest!
+  threadsStore.set({ threads: [{ ...local, cwd }] })
+  assert.equal(await actions.newConversationIn(cwd), true, "a local catalog entry also owns this path")
+  assert.equal(await actions.newConversationIn(cwd, "rail"), false)
+  assert.equal(syncedProjectStore.get().project?.local, cwd, "a matching path on two computers still needs a destination")
+  syncedProjectStore.set({ project: null })
+  threadsStore.set({ threads: [] })
+  const chat = "C:/Users/someone/Mako/Chats"
+  chatFoldersStore.set({ root: chat })
+  acpStore.set({ conversations: { remote: { ...remote, cwd: chat } } })
+  assert.equal(await actions.newChat(), true)
+  assert.equal(tabs.at(-1), chat)
+  assert.equal(await actions.newConversationIn("/"), true)
+  assert.equal(await actions.newConversationIn(""), true)
+  assert.equal(choices, 5)
+  const project = "C:/local/simulator"
+  await recipe(project)
+  await issue(project)
+  await actions.newConversationIn("C:/another")
+  paint()
+  assert.deepEqual(context, [], "a tab switch before the composer mounts cancels both attachments")
+  const routed: string[] = []
+  const stop = routeWindow({ newThreadIn: (folder) => routed.push(folder), open() {}, newSession: () => false, threadMenu: () => null })
+  await issue(foreign)
+  await recipe(foreign)
+  paint()
+  stop()
+  assert.deepEqual(routed, [foreign, foreign])
+  assert.deepEqual(context, [], "a destination sheet is not confirmation of a local composer")
+  await recipe(project)
+  paint()
+  await issue(project)
+  paint()
+  assert.deepEqual(context, ["mako:attach", "mako:add-context"], "a local project receives its own recipe and issue")
+  chatFoldersStore.set({ root: "" })
+  acpStore.set({ conversations: {} })
+  actions.openTab = original
+  const tabsBefore = tabsStore.get()
+  Object.assign(window.mako!, {
+    unfollowThread: async () => undefined,
+    openTab: async () => ({ id: "here", session: { meta: { cwd: project, sessionId: "fresh" }, messages: [], tree: [] } }),
+    gitStatus: async () => undefined,
+  })
+  store.set({ elsewhere: "remote" })
+  assert.equal(await actions.startHere(project), true)
+  assert.equal(store.get().elsewhere, undefined, "a local draft must not refocus the previous device’s workspace")
+  assert.equal(store.get().meta?.cwd, project)
+  assert.deepEqual(store.get().messages, [])
+  tabsStore.set(tabsBefore)
+  store.set(before)
+}
+console.log("PASS: a project choice opens the selected folder, and only the exact destination takes project context")
 
 // The window's side, on a stand-in bridge: what opens a project is recorded rather than run.
 const opened: string[] = []

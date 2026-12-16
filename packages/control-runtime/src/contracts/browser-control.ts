@@ -784,9 +784,10 @@ export type BrowserCommand = z.infer<typeof BrowserCommandSchema>
 
 /** Page evidence is invalidated by effects, not by using the raw transport. */
 export function browserCommandEffect(
-  command: BrowserCommand
+  command: BrowserCommand | { action: BrowserCommand["action"]; operation?: string; respond?: string; auto?: string }
 ): "read" | "observe" | "mutate" | "release" {
-  switch (command.action) {
+  const action = command.action
+  switch (action) {
     case "observe":
     case "screenshot":
       return "observe"
@@ -831,7 +832,7 @@ export function browserCommandEffect(
     case "upload":
       return "mutate"
     default: {
-      const exhaustive: never = command
+      const exhaustive: never = action
       return exhaustive
     }
   }

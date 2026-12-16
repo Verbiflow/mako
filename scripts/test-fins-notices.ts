@@ -343,8 +343,8 @@ async function placed(how: { online?: boolean; linked?: boolean; objective?: str
   const conversation = cloud.world.store.conversationsOf(cloud.world.store.thread(there.child)!.sessions[0]!).at(-1)!
   if (how.linked !== false) cloud.link("credential-1")
   /** A report the Fin makes itself, kept on its machine and queued for its Apex. */
-  const report = async (key: string, summary: string): Promise<Report> => {
-    const told = await cloud.world.agents.report(cloud.world.caller(conversation), { status: "done", summary, question: `Decide ${key}?`, clientKey: key })
+  const report = async (key: string, summary: string, artifacts?: Report["artifacts"]): Promise<Report> => {
+    const told = await cloud.world.agents.report(cloud.world.caller(conversation), { status: "done", summary, ...(artifacts && { artifacts }), question: `Decide ${key}?`, clientKey: key })
     assert.ok(!("refused" in told), JSON.stringify(told))
     return cloud.world.store.reportsOf(there.child).find((each) => each.id === `report:${there.child}:${key}`)!
   }
@@ -409,7 +409,7 @@ async function replaced(large = false, legacy = false): Promise<void> {
   })
   try {
     if (legacy) {
-      await world.report("prior", "Result retained by the parent.")
+      await world.report("prior", "Result retained by the parent.", [{ kind: "file", ref: "/tmp/result.txt", sha256: "b".repeat(64) }])
       await until("the parent to keep the result", () => summaries(mac, world.child).length === 1)
     }
     const bound = { key: "run-id", name: "limited", places: ["cloud"] }
@@ -476,6 +476,10 @@ async function replaced(large = false, legacy = false): Promise<void> {
       const before = await savedRead()
       assert.ok("text" in before && before.text.includes("Fix the parser.") && before.text.includes(prior.summary))
       assert.ok(before.unconfirmed && before.pending?.asks[0]?.id === prior.id)
+      assert.ok(before.text.includes(`file: /tmp/result.txt · reported SHA-256 ${"b".repeat(64)}`))
+      const small = await mac.world.agents.read(apex.caller, { child: there.child, view: "saved", report: prior.id, maxChars: 200 })
+      assert.ok("text" in small && small.truncated && small.text.length <= 200 && small.text.includes("b".repeat(64)))
+      assert.ok(small.unconfirmed && before.text.startsWith(small.text.slice(0, 40)), "the saved check keeps its provenance")
       mac.world.store.keepPlaced(there.child, { recorded: true })
       const original = HandoffSchema.parse(saved).sessions[0]!
       assert.deepEqual(original.journals, [conversation])

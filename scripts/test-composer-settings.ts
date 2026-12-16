@@ -1,7 +1,16 @@
 import assert from "node:assert/strict"
 
 // The renderer state layer is React-free, but modules read `window` at load.
+const savedWindow = new Map<string, string>()
 Object.assign(globalThis, {
+  localStorage: {
+    getItem: (key: string) => key === "mako.prefs.v1" ? JSON.stringify({
+      theme: "light", agentsEditRules: true, harnessDefaultsReset: true, terminalFontSize: 16,
+      providerSettings: { claude: { source: "saved", settings: { model: "other" } } },
+      modelLoadout: [{ harness: "claude", model: "other" }],
+    }) : null,
+    setItem(key: string, value: string) { savedWindow.set(key, value) },
+  },
   window: {
     mako: {},
     addEventListener() {},
@@ -16,6 +25,8 @@ const {
   composerModelLabel,
   composerProfile,
   currentSettingsTarget,
+  settingsForSend,
+  settingsTargetKey,
   resolveComposerSettingsInput,
   resolveSettingsTarget,
   threadSettingsTarget,
@@ -25,7 +36,15 @@ const { acpStore } = await import("../src/state/acp-state.ts")
 const { threadsStore } = await import("../src/state/thread-store.ts")
 type HarnessProfile = import("../src/lib/types.ts").HarnessProfile
 type JsonValue = import("../packages/host/src/contracts/json.ts").JsonValue
+type PreferenceValues = import("@mako/host/contracts/preferences").PreferenceValues
 type ThreadRef = import("../src/lib/types.ts").ThreadRef
+
+const { prefsStore: initial } = await import("../src/state/prefs.ts")
+assert.equal(initial.get().theme, "dark", "first paint cannot assume the last window's identity")
+assert.equal(initial.get().agentsEditRules, false)
+assert.equal(initial.get().terminalFontSize, 16, "local settings survive migration")
+assert.deepEqual(initial.get().providerSettings, {})
+assert.ok(!("modelLoadout" in initial.get()))
 
 const cwd = "/repo"
 const profile: HarnessProfile = {
@@ -109,6 +128,48 @@ assert.equal(
   "unknown",
   "a profile without defaults leaves an unrecorded model unknown"
 )
+
+// The destination reports the model. A local store at the same path and the local provider's defaults have no say.
+{
+  const { applyLiveSnapshot, hydrateLiveSummaries } = await import("../src/state/live-recovery.ts")
+  const remote: import("../src/lib/types.ts").LiveSnapshot = {
+    session: { id: starting.key, harness: "claude", cwd, status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] },
+    elsewhere: "build-box", elsewhereKind: "runtime", threadPath: "/same/path",
+    revision: 1, createdAt: 1, blocks: [], base: null, requests: [], permissions: [],
+  }
+  applyLiveSnapshot(remote)
+  const target = currentSettingsTarget("claude")
+  assert.ok(target.kind === "live" && target.elsewhere === "build-box")
+  assert.notEqual(settingsTargetKey(target), settingsTargetKey({ kind: "thread", path: "/same/path", cwd, harness: "claude" }))
+  assert.equal(resolveComposerSettingsInput({ target, profile }).resolved.model.kind, "unknown")
+  assert.deepEqual(await settingsForSend(target), {})
+  const tuned = { model: "owner-only", options: { effort: "high" } }
+  const reported = { ...remote, revision: 2, elsewhere: undefined, session: { ...remote.session, settings: tuned } }
+  applyLiveSnapshot(reported)
+  assert.deepEqual(await settingsForSend(currentSettingsTarget()), tuned)
+  acpStore.set({ activeKey: null })
+  const resumed = { model: "resumed", options: { effort: "low" } }
+  hydrateLiveSummaries([{ ...reported, revision: 3, session: { ...reported.session, settings: resumed } }], true)
+  assert.deepEqual(await settingsForSend(target), resumed)
+}
+
+// Device choices are independent of both the local defaults and the other device's same-named account.
+{
+  const { deviceStartLoadout, placeHarnessFix } = await import("../src/state/device-harness-fix.ts")
+  const { chooseDeviceSetting } = await import("../src/state/device-harnesses.ts")
+  const catalog = { harnesses: [{ harness: "fixture", ready: true, models: [{ id: "deep" }], accounts: [{ name: "work" }] }] }
+  const reading = Promise.withResolvers<typeof catalog>()
+  assert.ok(window.mako)
+  Object.assign(window.mako, { deviceHarnesses: () => reading.promise })
+  chooseDeviceSetting("one", "fixture", "model", "deep")
+  chooseDeviceSetting("one", "fixture", "account", "work")
+  const pending = deviceStartLoadout("one", "fixture")
+  placeHarnessFix("one", "Desk", { kind: "defaults", choice: "account", harness: "fixture", line: "" })
+  reading.resolve(catalog)
+  assert.equal(await pending, undefined, "a change during preflight holds the send")
+  assert.deepEqual(await deviceStartLoadout("one", "fixture"), { device: "one", tuning: { model: "deep" } })
+  assert.deepEqual(await deviceStartLoadout("two", "fixture"), { device: "two", tuning: {} })
+}
 
 // A stored target from another provider is never borrowed.
 const foreign = resolveSettingsTarget({
@@ -349,7 +410,7 @@ console.log("composer settings: role cycling walks only reported options")
 // The list in effect over the harness order (`model-order.ts`): a harness gone is dropped, a missing default row is
 // put ahead of its pins or where the order places it, and a list an older build reordered by harness alone is regrouped.
 {
-  const { modelOrder, savedModelOrder, withPins, entryFromWords, entryWords } = await import("../packages/host/src/contracts/model-order.ts")
+  const { modelOrder, savedModelOrder, entryFromWords, entryWords } = await import("../packages/host/src/contracts/model-order.ts")
   const order = ["claude", "codex", "cursor"]
   assert.deepEqual(modelOrder(undefined, order), [{ harness: "claude" }, { harness: "codex" }, { harness: "cursor" }])
   assert.deepEqual(
@@ -363,7 +424,6 @@ console.log("composer settings: role cycling walks only reported options")
   )
   assert.deepEqual(savedModelOrder(modelOrder(undefined, order), order), { harnessOrder: null, models: null })
   assert.deepEqual(savedModelOrder([{ harness: "codex" }, { harness: "claude" }], order), { harnessOrder: ["codex", "claude", "cursor"], models: null })
-  assert.deepEqual(withPins([{ harness: "claude" }, { harness: "codex" }], [{ harness: "nobody", model: "x" }, { harness: "codex", model: "a" }, { harness: "claude", model: "b" }], () => false), [{ harness: "claude" }, { harness: "codex" }, { harness: "codex", model: "a" }, { harness: "claude", model: "b" }])
   assert.deepEqual(entryFromWords("opencode:anthropic/claude:1"), { harness: "opencode", model: "anthropic/claude:1" })
   assert.equal(entryWords({ harness: "claude" }), "claude")
 }
@@ -371,7 +431,7 @@ console.log("composer settings: your models read over the harness order")
 
 // Your models: each signed-in harness's default, the person's pins after them, one order; a pin lands once and never
 // repeats a default, a drag moves it, ⌃⌘ takes the row in that place, and a same-harness pick writes the model the
-// picker would. A window's loadout from before merges in once, after its harness's first row.
+// picker would.
 {
   const { applyModelOrder, applyModelSlot, currentModelOrder, modelRows, moveModel, pinModel, unpinModel } = await import("../src/state/model-order.ts")
   const { providerStore, providerProfileKey } = await import("../src/state/providers.ts")
@@ -393,7 +453,6 @@ console.log("composer settings: your models read over the harness order")
   providerStore.set({ profiles: { claude: both, codex }, contexts: { [providerProfileKey("claude", cwd)]: both } })
   acpStore.set({ conversations: {}, activeKey: null })
   threadsStore.set({ composerHarness: "claude", viewing: null, opening: null })
-  setPref("modelLoadout", [])
   setPref("settingsOverrides", {})
   setPref("providerSettings", {})
   applyModelOrder(undefined)
@@ -423,15 +482,9 @@ console.log("composer settings: your models read over the harness order")
   await settle()
   assert.equal(currentModelOrder().length, 2)
   assert.deepEqual(writes.at(-1), ["models.order", null], "with nothing pinned, the harness order alone says the list")
-  // A loadout from before: merged after each harness's first row, in its own order; its default isn't added twice.
-  setPref("modelLoadout", [{ harness: "codex", model: "gpt-mini" }, { harness: "claude", model: "opus" }, { harness: "claude", model: "sonnet" }])
-  applyModelOrder(undefined)
-  for (let i = 0; i < 20 && prefsStore.get().modelLoadout.length; i++) await settle()
-  assert.deepEqual(currentModelOrder(), [{ harness: "claude" }, { harness: "codex" }, { harness: "codex", model: "gpt-mini" }, { harness: "claude", model: "sonnet" }])
-  assert.deepEqual(prefsStore.get().modelLoadout, [], "the loadout is merged once")
   providerStore.set({ contexts: {} })
 }
-console.log("composer settings: your models fill, pin, order and apply, and a loadout merges in")
+console.log("composer settings: your models fill, pin, order and apply")
 
 // A default chosen in Settings is kept; choosing the recommendation again
 // saves nothing, so the harness follows Mako's next recommendation.
@@ -602,3 +655,108 @@ console.log("composer settings: new Thread titles skip attachment markers")
   providerStore.set({ contexts: {} })
 }
 console.log("composer settings: per-model explicit choices restore across switches and stay scoped across the registry")
+
+// A host event overtakes a delayed window read, then a second account has no saved choices.
+{
+  const { applyPreferences, loadPreferences } = await import("../src/state/account-preferences.ts")
+  const { prefsStore, setPref } = await import("../src/state/prefs.ts")
+  const { currentHarnessOrder } = await import("../src/state/harness-order.ts")
+  const held = Promise.withResolvers<PreferenceValues>()
+  const writes: string[] = []
+  Object.assign(window.mako!, {
+    preferences: () => held.promise,
+    setPreference: async (key: string) => { writes.push(key); return { theme: "light" } },
+  })
+  const loading = loadPreferences()
+  applyPreferences({
+    theme: "light", "agents.editRules": true, harnessOrder: ["codex", "claude"],
+    "models.defaults": { claude: { source: "saved", settings: { model: "one" } } },
+  })
+  held.resolve({})
+  await loading
+  assert.equal(prefsStore.get().theme, "light")
+  assert.equal(prefsStore.get().providerSettings.claude?.settings.model, "one")
+  assert.equal(currentHarnessOrder(["claude", "codex"])[0], "codex")
+  await Promise.resolve()
+  assert.ok(!savedWindow.has("mako.prefs.v1"), "the older window’s file stays intact")
+  assert.deepEqual(JSON.parse(savedWindow.get("mako.prefs.v2")!).providerSettings, {})
+  setPref("theme", "system")
+  applyPreferences({})
+  await Promise.resolve()
+  assert.equal(prefsStore.get().theme, "dark")
+  assert.equal(prefsStore.get().agentsEditRules, false)
+  assert.deepEqual(prefsStore.get().providerSettings, {})
+  assert.equal(currentHarnessOrder(["claude", "codex"])[0], "claude")
+  const first = Promise.withResolvers<PreferenceValues>()
+  const second = Promise.withResolvers<PreferenceValues>()
+  Object.assign(window.mako!, { preferences: () => first.promise })
+  const oldRead = loadPreferences()
+  Object.assign(window.mako!, { preferences: () => second.promise })
+  const newRead = loadPreferences()
+  first.resolve({ theme: "light" })
+  await oldRead
+  assert.equal(prefsStore.get().theme, "dark", "the retired read cannot paint while the new one is pending")
+  second.resolve({ theme: "system" })
+  await newRead
+  assert.equal(prefsStore.get().theme, "system")
+  assert.deepEqual(writes, ["theme"], "no restored choice or reset echoed back")
+}
+
+// A failed save must not put one account's prices or pins into the next account's edit.
+{
+  const { applyPreferences } = await import("../src/state/account-preferences.ts")
+  const { setOwnPrice } = await import("../src/state/usage-prices.ts")
+  const { currentModelOrder, saveModelOrder } = await import("../src/state/model-order.ts")
+  const { currentHarnessOrder } = await import("../src/state/harness-order.ts")
+  const { providerStore } = await import("../src/state/providers.ts")
+  providerStore.set({ profiles: { claude: profile, codex: { ...profile, id: "codex" } } })
+  const pin = { harness: "codex", model: "a" }
+  const rates = { input: 5, output: 6 }
+  const writes = new Map<string, JsonValue>()
+  let reply: PromiseWithResolvers<void>
+  Object.assign(window.mako!, {
+    setPreference: (name: string, value: JsonValue) => {
+      writes.set(name, value)
+      return reply.promise
+    },
+    saveHarnessOrder: () => reply.promise,
+  })
+  for (const prices of [{ b: rates }, undefined]) {
+    applyPreferences({ "usage.prices": { a: rates }, "models.order": [pin], harnessOrder: ["codex", "claude"] })
+    reply = Promise.withResolvers<void>()
+    const removed = setOwnPrice("a", null)
+    const unpinned = saveModelOrder([{ harness: "claude" }, { harness: "codex" }])
+    applyPreferences({ "usage.prices": prices })
+    reply.reject(new Error("refused"))
+    await Promise.all([assert.rejects(removed, /refused/), assert.rejects(unpinned, /refused/)])
+    reply = Promise.withResolvers<void>()
+    reply.resolve()
+    await setOwnPrice("c", rates)
+    await saveModelOrder(currentModelOrder())
+    assert.deepEqual({
+      prices: writes.get("usage.prices"), models: writes.get("models.order"), first: currentHarnessOrder()[0],
+    }, { prices: { ...prices, c: rates }, models: null, first: "claude" })
+  }
+
+  // Newer saves can finish first, including a second edit that also clears the pin.
+  applyPreferences({ "models.order": [pin] })
+  reply = Promise.withResolvers<void>()
+  const older = reply
+  const removing = saveModelOrder([{ harness: "codex" }])
+  reply = Promise.withResolvers<void>()
+  reply.resolve()
+  await saveModelOrder([{ harness: "claude" }])
+  older.reject(new Error("refused"))
+  await assert.rejects(removing, /refused/)
+  assert.ok(!currentModelOrder().some((row) => row.model))
+  assert.equal(currentHarnessOrder()[0], "claude")
+
+  // With no newer snapshot or edit, the refused change still rolls back.
+  applyPreferences({ "models.order": [pin] })
+  reply = Promise.withResolvers<void>()
+  const change = saveModelOrder([{ harness: "codex" }])
+  reply.reject(new Error("refused"))
+  await assert.rejects(change, /refused/)
+  assert.ok(currentModelOrder().some((row) => row.model === "a"))
+  assert.equal(currentHarnessOrder()[0], "claude")
+}

@@ -34,11 +34,23 @@ A Thread whose work goes into another branch than the one new Threads start from
 
 `git.openRepository(cwd)` returns one `Repository` per working tree (an LRU of 64 that never evicts a watched one). It keeps status in memory. `packages/host/src/git/workspace-git.ts` calls `watch()` when the repository is at or under the watched workspace and passes changed paths to `changed()`. The next `status()` then reads only those paths (`status -- :(literal)<path>`) and merges them in. Git's object store, locks, `FETCH_HEAD` and the package's own index copies are noise. Any other `.git` path, `.gitignore`, `.gitattributes`, `.gitmodules` or more than 500 paths means a full read, and so does a failed partial read. An unwatched repository (a linked worktree, or one above the workspace) is read in full every time. Entries come in Git's order: changes, then untracked files, each in byte order. Status runs with `--no-renames`: a rename reads as a deletion and an addition. Writes run one at a time per repository; `settled()` waits for them. Each repository keeps one `cat-file --batch-command` reader, closed after 30 idle seconds. Previews are cached per repository within one 64 MB budget per `Git`, least recently used first; worktree previews are cached only while watched. Commit drafting reuses piece summaries only from the `DraftSummaries` a caller passes; the host keeps one in `GitDrafting`.
 
+A Thread can recover a missing or retired worktree from its root or any folder inside it. Windows paths match across case and separator differences. When the project moves, choosing its new repository keeps the same subfolder. A sibling with a similar name stays separate.
+
 A worktree made from a worktree is filed under the project, not under the worktree it was made from. A Fin's is made from its Apex's: its rows and its receipt name the Apex's checkout as where it came from (`repoRoot`, `project`, `source`), which is what its branch starts at and what it merges into, and a checkout of several repositories names the project itself in `.mako-project.json` (`homeOf`), so it reads the project's recipe as a worktree of one repository does through Git. Whatever asks which project a folder is in follows those records to where they end (`projectEnd` in `contracts/worktree-paths.ts`: `projectFolder`, the window's `folderMap`, `WorktreeOrigins.of`, the Session report's `project`), eight back at most and never round a loop, and reads `worktree-origins.json` for a checkout between them that is gone; `test-rail-grouping.ts`, `test-worktree-origins.ts` and `test-account-threads.ts` hold it.
+
+A Fin can override that default. When `agents_start` gives a Fin both `workspace.branch` and `workspace.base`, each repository that needs the new branch resolves the base locally to a commit. For example, `origin/main` can name a different commit in each repository. A repository that already has the branch keeps its tip and doesn't need the base. Without a base, each new branch uses that repository's usual start point. Mako checks the requested commits and the shared branch name before it creates branches or takes a spare. A missing base names the repository to fix. A remote branch that would shorten to an unrelated local branch in another repository needs a different name.
+
+For a project with several repositories, a Fin can't name a base alone. `worktree_move` still requires a new branch and leaves the base out so it can carry changes from each checkout's own commit.
 
 A spare belongs to a project, whatever a start comes from: a Fin started from its Apex's worktree takes one of the real project's (`homeOf`), at the commit it asked for, and its start asks for more there. Keyed by the folder asked from, 27 of 30 starts with no spare on 2026-11-06 were these, looking for spares of a worktree, which has none. One taken is made again at once, behind the rest of that start (`fromSpare`), and a spare whose cloned install outputs were made for a lockfile the main checkout has since changed is made again when its project is next filled (`outdated`: a start there, a composer set to Worktree, or the hourly `tidy`), where it used to be handed over and its packages thrown away on the send. A start with a spare ready runs six Git processes and one without, five once its repository's start point is known (`test-worktree-start-cost.ts`): the main checkout's ignored files are listed once a start rather than once a carried entry, the hook's path is asked once per repository, and a name is reserved by making its branch, with no listing first.
 
 A spare's tracked files are cloned from the main checkout wherever it holds the same file (`cloneTracked`), so a worktree shares their blocks rather than writing them: 59 MB of its own for `mako-backend` where a checkout wrote 694 MB, with a stale main checkout too, since only what differs is written. It's a hint for Git: the index is refreshed, which hashes every clone, and `reset --hard` writes what's missing or came out different. That costs time, 7.3 s against 3.3 s for `mako-backend` on a busy Mac, so only a spare's fill does it, in the background: a start with no spare ready writes its checkout as Git does. Node's `COPYFILE_FICLONE` copies on macOS, reporting success, and `FICLONE_FORCE` is `ENOSYS` there, so this calls `clonefile` itself.
+
+If a restore fails, Mako keeps the retirement record and rolls back only the worktrees Git confirmed it added. It moves each one to a private sibling folder before checking the folder identity, branch, commit, index and every file against the original commit or the checkpoint it successfully applied. That includes ignored files and the checkpoint's own staged and untracked work. It removes only a verified copy, so a new file at the original path stays there. A changed checkout goes back if its path is still free. If Git's result is uncertain or another writer took that path, the failure names where to check for the files. Empty parent folders are pruned. A readable partial checkout alone never completes the retirement record.
+
+Carry lists nested repositories with Git’s slash-separated paths on every platform. A parent folder containing a repository stays separate from ignored files, and carry refuses a destination through a directory link outside the checkout.
+
+Install outputs use a separate copy-on-write check. On Linux a linked checkout can supply its Git file for the probe, and a project with several repositories can use its checkout marker on the same volume. If cloning fails, the install runs in full. When npm lockfiles differ, Mako removes stale packages only from the unpublished clone. It leaves an existing install alone and never prunes through a workspace link. Package links into the project stay relative so a moved spare and a checkout taking ownership both use their own workspace code.
 
 Every spawn holds the host's thread for a moment, so a worktree's summary is asked of Git only where what it was read at moved. A window asking (`mako:worktree-summaries`) is answered at once with what's held (`heldNow`), marked with what is still being read, and never waits for a pass; each summary follows as it's read, in an event that carries only those that changed (`worktree-summary-changes`), and the whole list (`worktree-summaries`) is said only while a window that knows no other form may listen. One pass runs at a time (`readListed`): the main checkout's branch and each branch's commit are read from Git's files (`storedFacts`), the start point once per change of what it depends on (`WorktreeStarts.pointKey`: HEAD, the branch's and upstream's commits, the configuration files), and a summary stands while those commits and its index's time are as they were. A worktree's `status` is read on what says its files may have changed: its index or HEAD moving, a turn in it ending, a tool call reporting a write there (`mako:tool-effects`, `wrote`), and a file changing in it while a window shows its row or has it open (`filesHeard`). File events come from the tree watches the host already keeps, through the one backend they all use (`WatchedTrees`): the folder a tab has open, each checkout attribution follows while a Thread works in it, a conversation's files, an automation's folder. The summaries start no watch of their own and walk no tree. Writes are waited out (`FILES_SETTLE_MS`, 3 s after the last, the wait between reads doubling to 30 s while they keep coming), so a turn editing two hundred files is a handful of reads; a file event in a worktree nobody shows only marks it (`unseen`), read once a window shows it. A window coming to focus says so, and the worktrees it shows that no tree watch covers are read then, each at most once a minute. A worktree a delivering tree watch covers, with nothing heard, is never read on a timer; one nothing covers is read again past an hour (`STATUS_BACKSTOP_MS`), since nothing would say an editor changed a file there. A shared ref moving reads no status. `ahead` and `behind` for every worktree of a repository are one `for-each-ref` (`ahead-behind`, `countBranches`), and a landing only a merge in memory can tell is an idle read, made first for the worktrees a window shows or a conversation works in and one at a time for the rest (`laterLandings`), whose `behind` and `ahead` are current meanwhile and whose landing follows. Landings, counts, each worktree's summary with its index time, each repository's pull requests and start point are kept in `<worktrees>/summaries.json` (`WorktreeSummaryCache`, the store-format rule), so the first pass after a start with nothing moved starts no Git process; cold, 107 worktrees were about 700 processes four at a time, and one ask stayed open 12 to 31 minutes. A caller says how it wants a checkout's `status` (`checkoutStatuses`, `StatusAsk`): one that decides on it (a review, a merge, what a removal would meet, an agent's `worktree_status`, opening a pull request) asks for `fresh` and gets a read made after it asked, shared with others asking the same then; one that only shows it takes the status held since the checkout's last signal, and where a tab has the checkout open, the one its watcher keeps (`Repository.status`) when that lists the same files. A removal reads its own. Settings › Worktrees is drawn from what's held and asks Git nothing: a worktree with no count that still stands is listed with its last one and `refreshing`, read behind the answer as sizes are measured behind it (kept until the checkout's HEAD or index moves), and `worktree-sizes` says when either is in. What the list shows never decides a removal. `test-worktree-summary-passes.ts` counts the processes of each of these.
 
@@ -96,9 +108,9 @@ person can use are ⌃⌘1–5 and the picker's first rows. A harness that isn't
 signed in keeps its rows, out of sight. It's kept as `harnessOrder`, which every
 build reads, and `models.order`, the whole list, only while a row is pinned;
 every writer writes both (`savedModelOrder`), and where an older build changed
-the harness order alone, the list is read regrouped by it (`modelOrder`). A
-window's loadout from before (`Prefs.modelLoadout`) is merged in once, each
-pin after its harness's first row, so the harness order stays. Agents read and
+the harness order alone, the list is read regrouped by it (`modelOrder`).
+A window’s old loadout has no recorded account, so it stays in the old window
+storage and is never added to the signed-in person’s list. Agents read and
 change it, and when a model runs out, with the `settings` tool (`models`,
 `run-out`). The web's and phone's Settings › Models show the same list.
 
@@ -310,12 +322,26 @@ said 14 a minute, of which about 8 were checkouts that were gone, failing in
 a millisecond, and under one a minute at rest reached GitHub.
 `test-github-idle.ts` holds a minute at rest over such a world.
 
+For a numbered pull request, job or run, `pull_request_status` needs one
+repository. If the project folder leaves that choice open, it lists the folder
+names before contacting GitHub. A log that GitHub says is still in progress
+returns `state: running`. With a pull request number, its running checks name
+the `wait` to use until checks settle. A running check linked to the requested
+job or run already answers the question, so Mako skips that log request.
+Read the log with the same repository and ID once the job or run finishes.
+
 When a base uses GitHub's merge queue, the full pull request query reads the
 node ID and head commit alongside the checks. The Git sidebar and
 `pull_request_merge` send that same pair to `enqueuePullRequest` even if a
 push invalidates the cached answer while they wait. GitHub checks
 `expectedHeadOid` against the current head. If either field is missing, Mako
-stops before sending the mutation. A lost reply never triggers a second write.
+stops before sending the mutation. A queue entry in the reply confirms the
+submission. Otherwise a read can confirm it only for the same head. Issue
+events lack that head, so only merge waits use them as a fallback. After a
+confirmed refusal Mako names the blockers it can read. Check
+`pull_request_status` for a change in eligibility or use `wait` for running
+checks. A lost reply leaves the outcome uncertain. An open pull request
+alone cannot resolve it, and Mako never repeats the write.
 
 ### Rate limits
 
@@ -350,7 +376,7 @@ limit ("API rate limit exceeded for 192.0.2.7 … Authenticated requests get a
 higher rate limit"). `githubAnonymous` reads both as the failure they are, and
 the log says `github anonymous`.
 
-Every GitHub call Mako makes on a Mac goes through `gh` and its one sign-in:
+Ordinary local GitHub operations go through `gh` and its one sign-in:
 the desk, the pull request tools, pull waits, the board and landing. Mako
 keeps no GitHub token of its own there (a cloud machine uses Mako's GitHub
 App or the person's token for cloud pull requests instead). So a locked
@@ -369,3 +395,39 @@ long, never a request's arguments. `test-github-reads.ts` replays that
 answer, a per-pool limit, a secondary limit with and without `Retry-After`,
 and an early lift; `test-identity-ui.tsx` and `test-pull-wait-delays.ts` hold
 the desk and the waits to them.
+
+## One GitHub read for a trusted desktop
+
+Signing in to Mako identifies the account. GitHub sign-in can supply a verified
+GitHub identity directly. A linked GitHub identity also works. Neither an email
+address nor a remote URL authorizes a clone.
+
+For an explicit project sync, start or move, the destination can use
+`CloudAccount.desktopGitRead` after its own Git cannot clone a selected repository.
+The desktop signs a single request for that repository. This works on Free.
+Listing and opening Threads, background checks and agent placements have no such
+permission. A missing identity, a revoked device, an older service or an existing
+checkout leaves the caller free to copy from a trusted peer instead.
+
+The host runs the clone in a new private folder through a dedicated `@mako/git`
+runner so neither the Git helper nor its trace receives the temporary read
+credential. It asks GitHub to revoke it when Git exits. Losing the connection
+can leave that credential valid until expiry. The clone keeps an ordinary HTTPS
+origin. Git identity, credential helpers and `gh` sign-in stay as they were.
+Publishing and choosing who authors a commit are separate decisions.
+
+On a paired desktop without a cloud plan, open **Settings → Projects & Git →
+GitHub for project sync** to connect GitHub. Enter the code on GitHub’s own
+approval page. Mako keeps the verified identity on your account for your
+trusted desktops. Connecting leaves the GitHub CLI, commit author and push
+permissions alone. A GitHub sign-in already identifying you needs no second
+connection. Cancel stops the pending link. An older service or a desktop
+without a live pairing cannot start this flow.
+
+To switch a linked GitHub identity, choose **Disconnect** and confirm
+**Disconnect everywhere**. This removes the link for all devices on the
+Mako account. It leaves local copies, the GitHub CLI and Mako sign-in alone.
+Choose **Connect GitHub** again and approve the intended account on GitHub.
+A GitHub identity used to sign in to Mako has no disconnect action here.
+The service checks the link again at removal. Older services cannot remove
+it this way, so the desktop never sends an unconditional deletion.

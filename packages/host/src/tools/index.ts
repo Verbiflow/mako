@@ -149,13 +149,15 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
       return integrationCatalog(snapshot, permissions, github.authenticated, opened.browser.status(), driver)
     })
   )
-  methods.handle("mako:mcp-list-change", (change: McpListChange) =>
-    workspace().then(async (cwd) => {
-      if (!tools.mcpList) throw new Error("This host keeps no MCP servers of its own.")
-      await tools.mcpList.change(change)
-      return mcp.discover(cwd)
-    })
-  )
+  methods.handle("mako:mcp-list-change", async (change: McpListChange) => {
+    const list = tools.mcpList
+    if (!list) throw new Error("This host keeps no MCP servers of its own.")
+    const enrollment = list.enrollment
+    const cwd = await workspace()
+    list.checkEnrollment(enrollment)
+    await list.change(change)
+    return mcp.discover(cwd)
+  })
   methods.handle("mako:mcp-sync-preview", (serverId: string, target: McpSyncTarget) =>
     workspace().then(async (cwd) => tools.mcpSync.preview(await mcp.discover(cwd), serverId, target))
   )
@@ -195,10 +197,10 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
     })
   )
 }
-export { McpAccount, portableUserServers } from "./mcp-account.js"
+export { accountMcpServers } from "./mcp-account.js"
 export { McpProxy } from "./mcp-proxy.js"
 export { SkillAccount } from "./skill-account.js"
-export { RulesAccount } from "./rules-account.js"
+export { RulesAccount, accountRulesRoot } from "./rules-account.js"
 export { SkillTool, declareSkillToolMethods } from "./skill-tool.js"
 export { SkillSnapshots } from "./skill-snapshots.js"
 export { BackupHistory, declareBackupHistoryMethods } from "./backup-history.js"

@@ -538,7 +538,7 @@ export function registerVariableTools(
     "environment_variables",
     {
       description:
-        "List the person's variables for this project (names and scopes, never values), or request a key, token or password. Look for it yourself first: your environment, this list, .env files and config you may read, signed-in CLIs (gh auth token, aws, gcloud, op), the keychain. Request only when none has it, never in chat. Read one as $NAME; never print it or write it to a file, a commit or your reply.",
+        "List available variable names or request a missing key, token or password. Look for it yourself first in the environment, this list, permitted .env files and config, signed-in CLIs and the keychain. Never print values, including gh auth token output, or put them in files, commits or replies. Request only when none has it, never in chat. Supply names and why for the secure card. Use $NAME.",
       inputSchema: z.object({
         action: z.enum(["list", "request"]).optional().describe("list (the default) or request: the person types each value on a secure card; you never see it, and Mako tells you once it's provided or declined."),
         names: z.array(z.string().max(64)).max(VARIABLES_ASKED_MAX).optional().describe(`request: the names, up to ${VARIABLES_ASKED_MAX}.`),

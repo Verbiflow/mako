@@ -1,0 +1,182 @@
+# Reading a personal device's recent conversations
+
+`PeerReadingWindow` keeps local display pages for the rolling seven days since the owner's
+last activity, including the instant exactly seven days later. Personal desktops can read each
+other's Threads and Fins without a compute plan.
+The owner index decides which device, Sessions and Fin routes this account may read. The cache
+cannot grant access. It has no machine route, archive client, provider, credential or file reader.
+
+## What the desktop supplies
+
+- Open one window per profile and call `account(id)` when the account is known. Restore the owner's
+  verified rows with `update(row)`, including offline rows. Use the owner device ID, placement
+  generation, Thread, Session, conversation, harness and native ID when known. A same-device
+  Fin also names its parent Thread, Session and conversation. Each tuple has its own disk key.
+- After a fully authoritative restore of the account, devices and Fin routes, call `retain(keys)`
+  once with every retained identity, including offline ones. Omit withdrawn and opted-out rows.
+  An empty set retires everything. Skip this step if any part of the listing is uncertain or
+  incomplete. The store compares hashes in one transaction, bounded by the existing disk index.
+  Missing reads are cancelled and their copies become inaccessible before incremental reclamation.
+  Use the individual removal methods for subsequent changes.
+- Supply the latest authoritative activity in milliseconds and an opaque content revision.
+  Carry live epoch and revision when known. A changed revision queues one newest read. A repaired
+  stream gap that invalidates a previously complete revision needs a changed revision as well.
+  Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
+  interrupted reads. Reserve `read = beginRead()` just before a foreground newest request and
+  pass `observe(row, snapshot, read)` the same number and the original row on completion.
+  Background reads use the same local counter. It stays off the wire. A Fin withdrawal can
+  share the previous transcript revision, so only a later issued read at that revision can
+  replace it. Background synchronization never holds up a foreground answer.
+- Set `busy: true` only for an owner-confirmed working or waiting row. Keep its actual activity
+  timestamp through restarts and clear the flag on settlement. The ordinary seven-day limit then
+  applies immediately, including the usual hold for an open reader.
+- For a still-listed expired parent needed to locate recent Fins, set `rosterOnly: true`.
+  This permits one bounded newest-page validation per revision while listed. It cannot open,
+  store or backfill a parent body. Switching to this scope invalidates existing parent reads.
+  Release the corresponding `CopyHistory` view and remove the row when the need or permission ends.
+  Supply a new revision when the parent's Fin evidence changes.
+- The injected reader sends only passive `mako:live-read` requests to the specified device. Use
+  the supplied abort signal. The caller's `authorized` check must cover current membership, device
+  trust, opt-outs, ownership and verified parentage. Never supply a local, machine or unverified row.
+- A matching newest page may prove the parent's same-device Fin roster in one read. Only a
+  complete explicit roster can yield an empty set. The index receives its epoch and revision
+  before the body is written, even if the page is too large for the store.
+  Absent, limited, stale, ambiguous or unparseable
+  evidence has no authority. The index reconciles the result against current withdrawals and
+  independently listed rows, persists accepted routes and submits their deltas. A compact Fin name
+  alone cannot identify a Session. An older owner without a matching paged view needs the ordinary
+  foreground route.
+- `capture(key, conversation)` returns a local `CopyCapture` or a miss. Only the contiguous part
+  already saved is offered. While earlier owner entries remain, `copy.partial` stays true even at
+  the oldest local page. Backfill and restart preserve `copy.at`, the time the newest page was saved.
+  Waiting messages come from the caller each time. Gate every copy call,
+  including part and detail reads, and release the corresponding `CopyHistory` view when access
+  ends. Call `release(key)` when the last window stops reading. An active reader delays ordinary
+  expiry. Call `remove(key)` for withdrawal, opt-out or ownership change, including affected children,
+  and `revoke(device)` for a lost device grant. Confirmed sign-out uses `account(undefined)`.
+  These retire copies immediately even for active readers. Shutdown uses `close()` to preserve them.
+
+## Bounds and failure behavior
+
+The scheduler admits 8,192 rows. It starts at most four pages per second, with two reads in
+flight and at most one per device. Received payload bytes delay subsequent pages at 512 KiB/s.
+A page can burst up to eight frames and 2 MiB of accepted JSON. A continuously changing conversation
+gets a newest read at most every ten seconds. After 32 newest reads an older page gets a turn.
+A disconnected device waits for a link event. An expired older cursor can reacquire the newest
+page once. Restart resumes a partial copy only when the epoch, revision and newest page still match.
+
+The separate SQLite file is capped at 512 MiB, plus SQLite's temporary rollback journal. Older
+reads stop at half capacity to reserve room for newest pages. A copy holds at most 64 pages and
+4 MiB of display data, with 512 KiB per page. Excess history stays with the owner. No unexpired
+copy is evicted to make space. The store retains message text, plans and display markers.
+Original records, raw tool inputs and outputs, attachments, queued requests, controls and
+routing proofs stay out of display pages. Pruning reclaims at most one copy per event loop turn.
+
+Run `npx tsx scripts/test-peer-reading-window.ts` for the synthetic history reader, scheduler,
+disk restart and offline paging checks.
+
+## Desktop integration
+
+Each personal desktop host opens one window under its profile. After a restart it waits for the
+account’s device list and current Session placements. A sleeping owner can stay offline. An unknown
+device, a signed-out profile or a compact Fin name on its own cannot authorize a page. Before and
+after a desktop history read, the owner checks that the journal still belongs to the current
+account, stays published at the same placement and remains visible. This includes parts and
+details of an open view. An explicit Fin lookup checks both journal placements and their
+publication before returning the Session identity. A device removed from the account loses
+its copies, and changing compute entitlement leaves device access alone.
+
+An offline copy keeps the parent, Session order and current compact Fin listing so Overview
+can show it without a project checkout. When the account lists 100 Fins, a complete parent
+page can also prove additional members up to the native roster limit. The desktop keeps only
+their masked names and basic standing beside their routes. It checks the original compact
+membership, listing time, exact owner, grant and seven-day route lifetime before adding them
+to the local Overview. A lookup of one Fin cannot extend this proof. If an older owner omits
+a name or standing, the verified member still counts but gets no invented row. Without a full
+proof the compact listing stands alone. If open Fins keep the Thread on its device, the notice
+uses the verified roster to count them and omits the number when details are incomplete.
+Only the live owner can supply actions. Without a
+readable page, a listed Session can still show its account queue. A Fin known only from the
+parent can keep a draft. Both have a null history base until the owner supplies a page.
+Neither waiting messages nor a missing history page can authorize a new route.
+
+A new listing time alone cannot confirm a Fin beyond the first hundred. The desktop immediately
+closes its views, cancels pending reads and withholds its history and outputs, even across restart.
+An unexpired copy can wait on disk while the owner is offline. One complete parent page can
+confirm the same placement, membership and unchanged work for all of those Fins. An incomplete
+answer leaves them inaccessible. A withdrawal, conflicting placement, changed work or lost grant
+retires the old copy. Reconfirmation never extends the original activity time.
+
+The desktop compares the newest activity in a Thread with the current time. Listing, opening,
+and pinning the Thread never renew its history. A working or waiting Session keeps its own
+exception until it settles. If several old Sessions list the same Fins, the desktop uses a
+busy Session for discovery or checks the newest listed Session with a roster once. A change
+to roster evidence can trigger another check. The Fin's own activity and work state determine
+whether it has a readable copy. When a parent becomes eligible only for roster discovery,
+the desktop releases its open history handles as well.
+
+On restart, confirmed rows can resume before the catalog finishes checking other Sessions.
+The desktop retires absent disk pages once a complete device list, uncapped Session listing and
+the local catalog agree. It checks every confirmed identity before applying the job limit.
+While the catalog checks a placement, the desktop keeps its unchanged Fin routes dormant.
+Withdrawal, revocation, a new owner or a conflicting placement still invalidates them.
+
+The account stream updates placements and the latest activity across sibling Sessions. A gap
+pauses access while a full read reconciles the list with newer changes. A new link resumes
+interrupted work. A foreground newest read goes directly to the owner even during backfill.
+Callers sharing that request and its parts share one issue number. A validated response can fill
+the local copy while the foreground reader continues. Closing the last reader releases its
+history handles. A returning device refreshes the selected conversation, including a Fin whose
+parent has never been opened.
+
+Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-desktop-peer-reading.ts` after building the
+workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
+calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.
+
+## Opening files generated on another desktop
+
+An absolute link can point outside a project, including to a temporary file the owner has removed.
+A personal desktop first checks the usual folder and attachment permissions. If those fail, the
+owner can answer from an exact `show` copy or a completed whole-document write in the conversation.
+It checks publication and placement again after the read. Commands, prose, observed edits and
+ambiguous versions grant nothing. A later partial edit, deletion or rename rules out a previous
+whole-document write. Up to two reads run together. The owner lets up to 16 opens and four previews
+wait and serves opens first. A reply from before a live batch cannot replace a newer copy or refusal.
+The displayed content can be the original output even when the path now contains something else.
+A page opens in a sandbox with only inline assets. A Markdown report cannot open local files or
+load images beside it.
+
+A parent can also open a local Fin’s reported document, screenshot or PDF when both conversations
+are still shared. The recorded notice must match the Session in the parent’s current roster.
+The file must be in the Fin’s own evidence directory and match the notice’s SHA-256. A link or a
+hash alone cannot read a file. The owner refuses symlinks and hard links for this read.
+
+An explicit open can keep a document, raster image or PDF up to 256 KiB in the desktop’s existing
+reading database. It protects up to 64 explicit opens. All opened and passive files together use at most
+16 MiB of distinct bodies within the overall database limit. One account and SHA-256 pair stores the verified bytes once across filenames and
+Threads. Each reference requires its own enrollment, device, placement, conversation and exact
+path hash. A Fin report also requires its producer’s current route and reading copy. Losing either
+page removes the reference. Deleting the last reference frees the bytes. Both the activity window
+and the copy’s own age limit offline use to seven days. A local hit checks the digest again.
+
+The compact listing alone cannot prove a file. A settled Thread’s existing passive newest-page
+read can also keep up to two recent outputs totaling 16 KiB. Up to 512 additional lightweight references
+are kept in activity order. A newer page can replace older passive references. A first local
+open can fill a free protected slot without displacing another open file or renewing the
+grant. Previews never promote a reference. An already scheduled recheck after a Thread
+settles can fill missing files on the same page without renewing or replacing existing grants.
+A Fin outside the compact roster needs complete parent evidence.
+The owner can confirm a complete, unambiguous Markdown, text or HTML
+write already in a full page. For an explicit `show` it matches a completed media entry to the
+conversation’s retained digest and includes verified HTML, raster or PDF bytes. After committing the bytes, the reader
+can acknowledge up to two recent digests to that same owner for one minute. A repeat can
+then carry proof alone. A lost reply, failed insertion or restart supplies no acknowledgement. The recipient checks the page,
+length and digest for each reference. It never looks up a file named in prose.
+
+The optional snapshot flag and optional reply field are additive. Older readers omit the flag
+and older owners ignore it. No version change is needed. No extra request, backfill or foreground
+read fetches these copies. Only a single frame of up to 131,072 UTF-16 code units can carry them. Their
+wire size counts against the same background rate. A busy owner, missed delivery, full cache or
+expired copy can still require an explicit online open. Larger retained binaries use the existing
+signed media route on demand. No signed URL is saved in the reading database. Older owners can
+answer ordinary file reads without an output identity. Those reads cannot seed an offline copy.

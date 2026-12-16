@@ -27,6 +27,7 @@ const row = (n: number, state: ListedSession["state"] = "idle", minute = 0): Lis
 function account() {
   const log: Array<{ seq: number; event: AccountEvent }> = []
   const listed = new Map<string, ListedSession>()
+  let held: Promise<void> | undefined
   const subscribes: number[] = []
   const counts = { reads: 0, subscribes, delivered: 0 }
   let open: { inbox: Inbox<EventFrame>; after: number } | undefined
@@ -44,7 +45,9 @@ function account() {
     value: async (_method: string, path: string) => {
       if (path === "/v1/sessions") {
         counts.reads += 1
-        return { sessions: [...listed.values()], seq: log.at(-1)?.seq ?? 0 }
+        const snapshot = { sessions: [...listed.values()], seq: log.at(-1)?.seq ?? 0 }
+        await held
+        return snapshot
       }
       if (path === "/v1/devices") return { devices: [] }
       throw new Error(`no ${path} in this test`)
@@ -64,6 +67,10 @@ function account() {
   return {
     gateway,
     counts,
+    repair(item: ListedSession, gate: Promise<void>) {
+      listed.set(item.session, item)
+      held = gate
+    },
     /** An event kept in the log, and sent to a browser following the stream now. */
     keep(event: AccountEvent) {
       const seq = (log.at(-1)?.seq ?? 0) + 1
@@ -240,6 +247,45 @@ test("hidden before its first read lands, the list follows from that read once s
     await until("read again and followed", () => shown().get(uuid(1)) === "working")
     assert.equal(cloud.counts.reads, 2, "the read from before the show isn't followed: the list is read again")
   } finally {
+    close()
+  }
+})
+
+test("a pull refresh repairs a missing row while newer changes arrive", async () => {
+  const { cloud, list, close } = browser()
+  const gate = Promise.withResolvers<void>()
+  try {
+    list.start()
+    await until("following", () => cloud.following())
+    cloud.repair(row(1), gate.promise)
+    const refresh = list.refresh()
+    await until("reading", () => cloud.counts.reads === 2)
+    cloud.keep({ type: "sessions-listed", sessions: [row(2, "working")] })
+    await until("later event", () => shown().has(uuid(2)))
+    gate.resolve()
+    await refresh
+    assert.deepEqual(shown(), new Map([[uuid(1), "idle"], [uuid(2), "working"]]))
+  } finally {
+    gate.resolve()
+    close()
+  }
+})
+
+test("a refresh still on its way when this account closes cannot publish its list", async () => {
+  const { cloud, list, close } = browser()
+  const gate = Promise.withResolvers<void>()
+  try {
+    list.start()
+    await until("following", () => cloud.following())
+    cloud.repair(row(1), gate.promise)
+    const refresh = list.refresh()
+    await until("reading", () => cloud.counts.reads === 2)
+    list.stop()
+    gate.resolve()
+    await refresh
+    assert.equal(shown().has(uuid(1)), false)
+  } finally {
+    gate.resolve()
     close()
   }
 })

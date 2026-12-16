@@ -332,6 +332,11 @@ assert.deepEqual(
   workspaceFocusOf({ sessionCwd: CLONE, sessionElsewhere: "cloud-1", live: { id: "cloud-2", cwd: CLONE, elsewhere: true } }),
   { cwd: CLONE, title: undefined, identity: "live:cloud-2", ready: false, elsewhere: "cloud-2" }
 )
+assert.deepEqual(
+  workspaceFocusOf({ sessionCwd: CLONE, live: { id: "pending", cwd: CLONE, title: "Retry", startingOnDevice: true } }),
+  { identity: "live:pending", title: "Retry", ready: false },
+  "a device start never opens its listed path here, even if the local path is identical",
+)
 assert.equal(workspaceFocusOf({ sessionCwd: CLONE, sessionElsewhere: "cloud-2", live: { id: "cloud-2", cwd: CLONE, elsewhere: true } }).ready, true)
 assert.equal(workspaceFocusOf({ sessionCwd: CLONE, live: { id: "cloud-2", cwd: CLONE, elsewhere: true } }).ready, false, "a folder opened for no conversation is this Mac's")
 assert.equal(workspaceFocusOf({ sessionCwd: "/repo/arca", sessionElsewhere: "cloud-1", live: { id: "live-1", cwd: "/repo/arca" } }).ready, false, "back on this Mac's folder from a cloud one: opened again, as this Mac's")
@@ -888,7 +893,7 @@ assert.deepEqual(
   }).map((folder) => ({
     cwd: folder.cwd,
     name: folder.name,
-    count: folder.refs.length,
+    count: folder.rows.length,
     current: folder.current,
   })),
   [{ cwd: "/Users/dev", name: "Home", count: 0, current: true }]
@@ -900,7 +905,7 @@ assert.deepEqual(
     pinnedThreads: [],
     pinnedFolders: [],
     sortBy: "recent",
-  }).map((folder) => ({ cwd: folder.cwd, count: folder.refs.length })),
+  }).map((folder) => ({ cwd: folder.cwd, count: folder.rows.length })),
   [{ cwd: "/repo", count: 2 }]
 )
 assert.deepEqual(
@@ -925,7 +930,7 @@ assert.deepEqual(
     pinnedFolders: [],
     priorities: { "/one": 5 },
     sortBy: "recent",
-  })[0]?.refs.map((ref) => ref.path),
+  })[0]?.rows.map((ref) => "path" in ref ? ref.path : ref.key),
   ["/two", "/one"],
   "urgency changes a row's mark, never its place"
 )

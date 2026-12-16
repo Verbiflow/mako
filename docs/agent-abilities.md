@@ -91,7 +91,7 @@ Today every portable, enabled server any harness has is projected into every oth
 handed by its name or its address (`isMakoExternal`), and Mako's list refuses the name. Two gaps remain: a server that needs a key or a header is never portable, so it reaches only
 the harness whose file holds the value; and there's nowhere to add a server for Mako itself.
 
-**Mako's list.** `<userRoot>/mcp-servers.json`: `McpServerDefinition`s (names, never values), each with its scope
+**Mako's list.** The active owner's `mcp-servers.json` holds `McpServerDefinition`s (names, never values), each with its scope
 (`you`, or a `ProjectKey`), `enabled`, and the secret names it needs (`envNames`, `headerNames`). Discovery reads it as
 origin provider `mako`. The `mako` origin and `isMakoManagedServer` today only exclude the retired built-in servers
 (nothing produces that origin any more): the exclusion and its labels ("Mako managed", "built in") are deleted, and
@@ -126,8 +126,9 @@ card with one secure field per name, its values kept for that server alone, its 
 the next launch (Claude's running query gets it through `setMcpServers`).
 
 **Following the account.** Mako's list follows the account through its own preference, `mcp.list` (built:
-`McpListAccount`), definitions and value names only, by name with the later edit winning. Not `mcp.servers`: a build
-before it reads that preference as harness servers to install (`McpAccount`) and writes it back as it read it. Values stay on the device that was given them. A cloud machine that needs
+`McpListAccount`), definitions and value names only, by name with the later edit winning. The device's signed-out list stays local.
+Shared harness files cannot establish an account owner. Earlier `mcp.servers` definitions reach eligible
+launches without changing those files ([MCP](mcp.md)). Values stay on the device that was given them. A cloud machine that needs
 a value raises the same card; carrying values to machines is a separate decision for the person.
 
 ### 4. One scope-and-approval model for config changes
@@ -205,7 +206,11 @@ and paragraphs, a server's or a hook's settings), never a line diff.
 
 ### 5. Rules and memory follow the account
 
-Today `rule-layers.json` is device-local and keyed by folder path, so a cloud machine and another Mac read none of it.
+A signed-in device keeps `rule-layers.json` and its sync journal together under
+`rules/<hash of cloud origin and account ID>/`. Signing out returns to the separate local files. Older files with
+no recorded owner stay there, including unsent edits. Signing back in to the same account restores its own edits,
+even after the device has enrolled again. A response from an earlier enrollment cannot fill the new one's files.
+After an interrupted write, the device reads the account before sending any outstanding changes.
 
 **Format.** `@mako/protocol/account-rules`: one record of entries, each a `PreferenceEntry` (value, `at`, `op`), the
 later edit winning by `applyPreferenceWrites`, `null` for one removed:
@@ -226,11 +231,13 @@ later edit and answers them all. Stored in the account's object under one key, a
 and writes; a cloud machine reads its own Thread's slice through `GET /v1/machines/<m>/rules?project=<key>`, answered
 with `rulesForProject` (the instruction-files work builds the machine half and its reader).
 
-**The Mac.** `rule-layers.json` keeps its folders by path for every read a turn makes; each folder entry gains its
-project key, read once from `git remote get-url origin` and `--show-prefix` when the folder is first saved or followed.
-The account follow (the same 10-minute tick as skills and servers) sends entries edited since the last answer and
-applies the account's newer ones; an entry for a project with no folder here is kept under its key until one opens.
-Memory ids are the same on every device, so a lesson forgotten on one is forgotten everywhere.
+**On a device.** A turn reads the local layers by path. Every ten minutes the host checks each folder's GitHub
+origin and repository prefix and checks them again before applying an answer. A missing remote suspends sync for
+that folder without deleting its account entries. If the folder now names a different project, Mako keeps the old
+layers and lessons under `detached` in the same local file. Their authorship is uncertain, so the new project starts
+with its own account entries. Edits made there after this check follow the new project. The host only sends a
+harness's folder trust when the person approved that repository under this account. A lesson keeps its ID across
+devices, so a lesson forgotten on one is forgotten everywhere.
 
 **Cloud changes that need the person's yes before production:** rules and memories leaving the Mac for the account,
 and a machine reading them.

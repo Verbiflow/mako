@@ -57,6 +57,7 @@ const ALLOWED: readonly string[] = [
   // once (`UsageViewers`, `UsageDigestUpload.soon`), so the screen isn't a ten-minute-old digest.
   "mako:usage-shown",
   "mako:live-start",
+  "mako:prompt-upload",
   "mako:live-state",
   "mako:live-fin",
   "mako:live-capture",
@@ -128,6 +129,7 @@ const ALLOWED: readonly string[] = [
   "mako:move-follow",
   // Another device of the account moving a Thread here (`DeviceArrivals`): its hand-over, and the answer this device's
   // Thread store keeps. `mako:move-ready` and `mako:move-stage` above take its move too, named by `from`.
+  "mako:move-bytes",
   "mako:move-hand-over",
   "mako:move-answer",
   "mako:move-refuse",
@@ -136,6 +138,8 @@ const ALLOWED: readonly string[] = [
   // this device's checkout of the project's remote, found or cloned, whose folder the `mako:live-start` that follows
   // names.
   "mako:place-checkout",
+  // Only the published project of a Session still owned here. The local checkout action stays off the gateway.
+  "mako:project-source",
   // What another device's composer offers for a Thread it starts here: this device's harnesses, models and accounts.
   "mako:place-harnesses",
   // Another of the person's devices' place picker updating this one (its Update <device>): this device looks for its

@@ -261,10 +261,17 @@ export type LocalBuildState =
       /** The failure in parts, when the build knows them; `message` says it whole. */
       failure?: BuildFailure
     }
+export type CheckoutUpdate =
+  | { kind: "idle" }
+  | { kind: "ready"; revision: string; edits: number; root: string }
+  | { kind: "error"; message: string }
+
 export interface UpdateInstallation {
   distribution: "development" | "local" | "signed" | "unsigned"
   build: BuildIdentity | null
   source: string | null
+  /** Only a compiled checkout on the default data root can reopen without a profile-specific launcher. */
+  defaultCheckout?: true
   local: LocalBuildState
   /** The source checkout against its upstream; null until read, and without a source. */
   checkout: UpdateSource | null

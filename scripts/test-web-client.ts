@@ -21,7 +21,7 @@ import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
-import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable } from "../src/web-client/places"
+import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
 import { placeLine } from "@mako/host/contracts/run-places"
 import { startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
@@ -413,6 +413,16 @@ test("a Mac's projects are its Sessions' folders, a worktree's counted for its p
   // SAFETY: a worktree as `mako:worktrees` answers it; its Thread ID is a branded string.
   const projects = macProjects(rows, STUDIO, worktrees as Parameters<typeof macProjects>[2])
   assert.deepEqual(projects.map((project) => [project.name, project.usedAt]), [["api", Date.parse(at(8))], ["web", Date.parse(at(4))]])
+})
+
+test("a routed project needs one exact destination, including worktree listings", () => {
+  const folder = "/Users/someone/api"
+  const first = row(30, { runsOn: { kind: "device", deviceId: STUDIO }, folder: "/worktrees/api", project: { folder } })
+  const second = row(31, { runsOn: { kind: "device", deviceId: uuid(901) }, folder })
+  assert.equal(projectPlace([first], folder), STUDIO)
+  assert.equal(projectPlace([first, second], folder), undefined)
+  assert.equal(projectPlace([second, first], folder), undefined)
+  assert.equal(projectPlace([first], "/other/api"), undefined)
 })
 
 test("the browser's New Apex is made on the Mac that runs Threads in its folder, one that's awake first", () => {

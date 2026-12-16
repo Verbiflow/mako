@@ -7,6 +7,7 @@ import { z } from "zod"
 import { checkName, MAX_CHUNK, MAX_ENTRIES, nameKey, PIECE_HASH } from "./device-transfer-manifest.js"
 import { checkParents, statKey } from "./device-transfer-write.js"
 
+export const SCRATCH_WINDOW = { chunk: MAX_CHUNK, batch: DEVICE_TRANSFER_BATCH_BYTES }
 export type Item = z.infer<typeof ScratchItem>
 export type Check = () => Promise<void>
 export const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex")
@@ -37,12 +38,12 @@ export function selected(path: string, select: string[]) {
 /** Hash-only requests stream one piece at a time. A larger window avoids a round trip for every 8 MiB already present. */
 export const VERIFY_BYTES = 128 * 1024 ** 2
 
-export function checkRanges(ranges: Slice[], lookup: (path: string) => Item | undefined, limit = DEVICE_TRANSFER_BATCH_BYTES) {
+export function checkRanges(ranges: Slice[], lookup: (path: string) => Item | undefined, limit = DEVICE_TRANSFER_BATCH_BYTES, chunk = MAX_CHUNK) {
   let bytes = 0
   for (const { path, offset, size } of ranges) {
     const file = lookup(path)
     bytes += size
-    if (!file || file.kind !== "file" || offset % MAX_CHUNK || size !== Math.min(MAX_CHUNK, file.size - offset)
+    if (!file || file.kind !== "file" || offset % chunk || size !== Math.min(chunk, file.size - offset)
       || (!size && file.size) || bytes > limit) throw new Error("Invalid scratch range.")
   }
 }
@@ -77,7 +78,10 @@ export class ScratchSource {
   #revision = ""
   #rootKey = ""
 
-  constructor(root: string) {
+  readonly #window: typeof SCRATCH_WINDOW
+
+  constructor(root: string, window = SCRATCH_WINDOW) {
+    this.#window = window
     this.#root = root
   }
 
@@ -154,7 +158,7 @@ export class ScratchSource {
   }
 
   async read(ranges: Slice[], hashesOnly: boolean, check: Check) {
-    checkRanges(ranges, (path) => this.#files.get(path)?.item, hashesOnly ? VERIFY_BYTES : DEVICE_TRANSFER_BATCH_BYTES)
+    checkRanges(ranges, (path) => this.#files.get(path)?.item, hashesOnly ? VERIFY_BYTES : this.#window.batch, this.#window.chunk)
     const hashes: string[] = []
     const data: string[] = []
     for (const range of ranges) {

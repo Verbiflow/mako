@@ -1,13 +1,19 @@
 import { MoonIcon } from "lucide-react"
 import type { ComposerNotice } from "@/extend/notices"
 import { copyAge } from "@/lib/format"
-import { quietLine, type QuietLine } from "@/lib/quiet-device"
+import { quietLine } from "@/lib/quiet-device"
 import { useWake, wakingWords } from "@/lib/wake-state"
+import type { LiveAcpConversation } from "@/state/acp-state"
 import { activeAcp, useAcp } from "@/state/acp"
 import { shallowEqual } from "@/state/store"
 
 /** The composer's placeholder while what it sends waits in the account (another device's copy on screen, named above it). */
-export const WAITING_PLACEHOLDER = "Message — waits until it's back"
+export const WAITING_PLACEHOLDER = "Queue a message for when it reconnects"
+
+/** A Fin known only through its parent's roster has no independent account queue. */
+export function draftOnlyCopy(live: LiveAcpConversation): boolean {
+  return Boolean(live.copy && (!live.sessionId || (live.parent && !live.accountListed)))
+}
 
 /**
  * The device whose copy the conversation on screen is read from, that device being off; null while it's live. A message
@@ -34,6 +40,8 @@ export function useCopyNotice(): ComposerNotice | null {
   const wake = useWake(copy && { name: copy.device, quiet: true })
   if (!copy) return null
   const { device, line } = copy
+  const history = copy.missing ? "History is unavailable here." : `You're reading a copy from ${copyAge(copy.at)}.`
+  const sending = copy.draft ?? "Text messages wait in your account until the Session can take them."
   const fix = wake.kind === "waking" ? wakingWords(wake) : wake.kind === "failed" ? `${wake.why} ${wake.fix}` : line.fix
   return {
     id: "device-copy",
@@ -41,9 +49,9 @@ export function useCopyNotice(): ComposerNotice | null {
     icon: <MoonIcon className="text-muted-foreground" />,
     title: line.title,
     keepTitle: true,
-    // The fix on the line itself, plainly, before since when: a short line cuts the time first.
-    description: line.description ? `${fix} · ${line.description}` : fix,
-    detail: <p>{`${fix} You're reading the copy it keeps in your account, from ${copyAge(copy.at)}. A message you send waits in your account and runs on ${device} once it's back.`}</p>,
+    // Put the missing history and what to do about it before any timestamps that may be cut short.
+    description: [copy.earlier, copy.hint ?? fix, copy.when].filter(Boolean).join(" · "),
+    detail: <p>{[fix, copy.earlier, history, sending].filter(Boolean).join(" ")}</p>,
     ...((wake.kind === "ready" || wake.kind === "failed") && { actions: [{ label: wake.kind === "ready" ? `Wake ${device}` : "Wake again", onClick: wake.wake, primary: true, title: wake.kind === "ready" ? `Sent from ${wake.by}, on its network` : undefined }] }),
     data: { "data-copy-notice": true, "data-wake": wake.kind },
   }
@@ -54,13 +62,22 @@ export function useCopyNotice(): ComposerNotice | null {
  * and its quiet line (`quietLine`: what it is, what brings it back, since when). Undefined while it's live. The desk's
  * notice and the phone's composer say it from this, in the same words.
  */
-export function useCopyLine(): { device: string; at: number; line: QuietLine } | undefined {
+export function useCopyLine() {
   const copy = useAcp((state) => {
     const active = activeAcp(state)
-    return active?.kind === "live" && active.copy ? { at: active.copy.at, where: active.elsewhere, seenAt: active.quietSince, activityAt: active.movedAt, why: active.quietWhy } : undefined
+    if (active?.kind !== "live" || !active.copy) return undefined
+    return {
+      at: active.copy.at, partial: active.copy.partial, missing: !active.copy.partial && !active.base && !active.blocks.length,
+      draftOnly: draftOnlyCopy(active), where: active.elsewhere, seenAt: active.quietSince, activityAt: active.movedAt, why: active.quietWhy,
+    }
   }, shallowEqual)
   if (!copy) return undefined
   const device = copy.where ?? "Its computer"
-  const line = quietLine({ name: device, copyAt: copy.at, ...(copy.why && { why: copy.why }), ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
-  return { device, at: copy.at, line }
+  const line = quietLine({ name: device, ...(!copy.missing && { copyAt: copy.at }), ...(copy.why && { why: copy.why }), ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
+  const earlier = copy.partial ? `Earlier messages are on ${device}.` : undefined
+  const draft = copy.draftOnly ? `Keep a draft here and send it when ${device} reconnects.` : undefined
+  const hint = draft ?? (copy.missing ? "History is unavailable here. You can still queue text." : undefined)
+  const when = line.description
+  if (earlier || hint) line.description = [earlier, hint, line.description].filter(Boolean).join(" · ")
+  return { device, at: copy.at, line, missing: copy.missing, draftOnly: copy.draftOnly, earlier, draft, hint, when }
 }

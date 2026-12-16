@@ -32,7 +32,7 @@ import {
 } from "../contracts/conversation-control.js"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { z } from "zod"
 import { ExecutionContextSchema } from "../contracts/execution-context.js"
@@ -53,6 +53,7 @@ import { laterPrompt, personPromptedAt, type PromptedRequest } from "../contract
 import { ACCESS_TIER_NAMES } from "../contracts/access.js"
 import type { LiveSessionMode } from "../contracts/providers-acp.js"
 import { hostWarn } from "../base/host-log.js"
+import { journalActivity, KEEP_ACTIVITY, STREAM_ACTIVITY, workChanged } from "./last-moved.js"
 import { foldMakoLog, MAKO_LOG_SCHEMA, makoFacts, makoLogDifference, type MakoLogEvent, type MakoLogState } from "./mako-log.js"
 import { baseKeptBecause, baseKeptOnceHeld, refreshedFacts, sourceOfPage, storedBase } from "./base-source.js"
 import { RECLAIM_MIN_BYTES, journalOpened, type Reclaimed } from "./journal-reclaim.js"
@@ -705,16 +706,22 @@ export function askedListing(asks: readonly AgentAsk[] | undefined): Pick<LiveSu
   return waiting ? { waitingOn: waiting.line, waitingFor: waiting.for } : {}
 }
 
+/** An older binding can name the same native session. Only the active one can supply its path and account. */
+export function bindingMetadata({ session, control }: Pick<LiveSnapshot, "session" | "control">) {
+  const binding = control?.bindings.find((each) => each.id === control.activeBindingId)
+  if (!binding || binding.provider !== session.harness || binding.nativeId !== session.nativeId)
+    return { path: undefined, pin: null }
+  return { path: binding.path, pin: binding.account === "" ? null : binding.account }
+}
+
 /** What a journal's metadata row says about the conversation, without its content. */
 export function journalSummary(metadata: string) {
   const { session, revision, threadPath, createdAt, control } =
     MetadataSchema.parse(JSON.parse(metadata))
-  // Session paths live on bindings in the stored metadata. Choose the active binding, never an older binding
-  // with the same provider/native ID: metadata readers must not load a journal to locate its current session.
-  const binding = control?.bindings.find((binding) => binding.id === control.activeBindingId)
-  const path = binding?.provider === session.harness && binding.nativeId === session.nativeId ? binding.path : undefined
+  const { path, pin } = bindingMetadata({ session, control })
   return {
     session: path ? { ...session, nativePath: path } : session,
+    pin,
     revision,
     threadPath,
     createdAt,
@@ -812,6 +819,12 @@ export class LiveJournal implements Sleeper {
   private writer?: JournalWriter
   private writes?: JournalWrites
   private queued?: { from: number; blocks: Entry[]; revision: number }
+  private activityReady: boolean
+  private moved: number
+  /** The latest work known to this open journal, including output handed to the writer. No database access. */
+  get lastMoved(): number {
+    return this.moved
+  }
   private settling = false
   /** Whether the turn index holds every block (`turnIndexed`): then each commit says so again at its revision. */
   private indexed = false
@@ -917,6 +930,9 @@ export class LiveJournal implements Sleeper {
       ${TURN_INDEX_TABLE};
       ${MAKO_LOG_TABLE};
       COMMIT`)
+      const activity = journalActivity(connection)
+      this.moved = activity.at
+      this.activityReady = activity.ready
       this.indexed = turnIndexed(connection)
       for (const value of this.db
         .prepare(
@@ -1040,6 +1056,7 @@ export class LiveJournal implements Sleeper {
         db.exec("BEGIN IMMEDIATE")
         db.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(queued.revision)
         if (this.indexed) db.prepare(TURN_INDEX_THROUGH).run(queued.revision)
+        db.prepare(STREAM_ACTIVITY).run(this.moved)
         const upsert = db.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?)")
         const clear = db.prepare("DELETE FROM block_appends WHERE block_id=?")
         for (let index = queued.from; index < queued.blocks.length; index += 1) {
@@ -1061,7 +1078,7 @@ export class LiveJournal implements Sleeper {
   }
 
   /**
-   * Hands a flush to the writer when it is only what a running turn streams: blocks new or grown, and the revision.
+   * Hands a flush to the writer when a turn streams new or growing blocks, its activity time and revision.
    * Anything else in it (a request, the session's state, the base, the controls, Mako's log) is this connection's to
    * commit, and so is every flush of a turn that isn't running that changes anything the journal keeps, so what a
    * window or a harness is told happened is committed before either hears it, as it always was. A flush that changes
@@ -1070,7 +1087,7 @@ export class LiveJournal implements Sleeper {
    * yet: one transaction under way and one waiting, whatever the disk does.
    */
   private streamed(next: LiveSnapshot, previous: LiveSnapshot | undefined, grown: ReadonlyMap<number, ToolGrowth> | undefined): boolean {
-    if ((!this.writes && !this.writer) || !previous || this.closed || this.settling) return false
+    if (!this.activityReady || (!this.writes && !this.writer) || !previous || this.closed || this.settling) return false
     // The writer closed every journal's writes as the host stops (`JournalWriter.closeAll`): this one writes its own.
     if (this.writes?.closed()) {
       this.settleWrites()
@@ -1128,6 +1145,10 @@ export class LiveJournal implements Sleeper {
       else this.appends.delete(index)
     }
     this.queued = { from: Math.min(this.queued?.from ?? from, from), blocks, revision: next.revision }
+    if (next.activityAt !== undefined && next.activityAt > this.moved) {
+      this.moved = next.activityAt
+      ops.push(["activity", this.moved])
+    }
     writes.write(next.revision, ops, this.indexed)
     return true
   }
@@ -1306,7 +1327,7 @@ export class LiveJournal implements Sleeper {
     const cut = this.cut()
     const hasSignInHold = this.db.prepare(`SELECT 1 FROM requests WHERE value LIKE '%"signIn":%' AND json_extract(value, '$.signIn') IS NOT NULL AND json_extract(value, '$.status') != 'canceled' LIMIT 1`).get() !== undefined
     const folderHold = HeldFolderRowSchema.parse(this.db.prepare(`SELECT json_extract(value, '$.folder.path') AS path FROM requests WHERE value LIKE '%"folder":%' AND json_extract(value, '$.folder.path') IS NOT NULL AND json_extract(value, '$.status') = 'held' LIMIT 1`).get())?.path
-    return { ...summary, revision: Math.max(summary.revision, this.revision()), ...wakeAt !== undefined && { wakeAt }, ...promptedAt !== undefined && { promptedAt }, ...unsettled && { unsettled }, ...cut && { cut }, ...hasSignInHold && { hasSignInHold: true }, ...folderHold !== undefined && { folderHold } }
+    return { ...summary, lastMoved: this.moved, revision: Math.max(summary.revision, this.revision()), ...wakeAt !== undefined && { wakeAt }, ...promptedAt !== undefined && { promptedAt }, ...unsettled && { unsettled }, ...cut && { cut }, ...hasSignInHold && { hasSignInHold: true }, ...folderHold !== undefined && { folderHold } }
   }
 
   /**
@@ -1514,14 +1535,15 @@ export class LiveJournal implements Sleeper {
     return this.log
   }
 
-  private appendLog(events: readonly MakoLogEvent[], origin: "host" | "journal"): void {
+  private appendLog(events: readonly MakoLogEvent[], origin: "host" | "journal"): number {
     const insert = this.db.prepare("INSERT INTO log (at, kind, value, origin, schema) VALUES (?, ?, ?, ?, ?)")
     const at = Date.now()
     for (const event of events) insert.run(at, event.kind, logRow(event), origin, MAKO_LOG_SCHEMA)
+    return at
   }
 
   /** `grown`: tool blocks of `next` that differ from `previous` only by these appends (`deliverLiveUpdates`). */
-  commit(next: LiveSnapshot, previous?: LiveSnapshot, grown?: ReadonlyMap<number, ToolGrowth>): void {
+  commit(next: LiveSnapshot, previous?: LiveSnapshot, grown?: ReadonlyMap<number, ToolGrowth>, cause: "live" | "restore" = "live"): void {
     this.writesBegun += 1
     if (this.streamed(next, previous, grown)) return
     const timed = journalCommits.heard ? performance.now() : undefined
@@ -1636,13 +1658,21 @@ export class LiveJournal implements Sleeper {
       }
       const events = [...(this.carried ?? []), ...this.logState().advance(makoFacts(next))]
       this.carried = undefined
-      if (events.length) this.appendLog(events, "host")
+      const loggedAt = events.length ? this.appendLog(events, "host") : 0
+      // Recovery can pause a goal or settle an interrupted turn. Those are facts about the previous host's work.
+      const moved = Math.max(this.moved, next.createdAt, next.activityAt ?? 0, cause === "live" && events.some(workChanged) ? loggedAt : 0)
+      // Create this row on a commit, so listing older journals never writes a schema change to each one.
+      if (!this.activityReady)
+        this.db.exec("CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, through INTEGER NOT NULL)")
+      if (!this.activityReady || events.length || moved !== this.moved) this.kept(KEEP_ACTIVITY).run(moved)
       if (events.length && process.env.MAKO_LOG_CHECK === "1") {
         const difference = makoLogDifference(this.makoLog(), makoFacts(next))
         if (difference) throw new Error(`Mako's log lost a change to ${next.session.id}'s facts. ${difference}`)
       }
       const rows = timed === undefined ? 0 : performance.now()
       this.db.exec("COMMIT")
+      this.moved = moved
+      this.activityReady = true
       if (timed !== undefined) journalCommits.publish({ conversation: next.session.id, running: next.session.status === "running", beginMs: begun - timed, rowsMs: rows - begun, commitMs: performance.now() - rows, background: this.checkpoints?.active() ?? false })
       this.checkpoints?.committed()
       this.checkpointWhile(next.session.status === "running")
@@ -2069,6 +2099,43 @@ function dropRowsAhead(path: string): void {
     }
   } catch (error) {
     hostWarn("journal", "a journal's history rows couldn't be dropped", { path, error: errorMessage({ error }) })
+  }
+}
+
+/** Look up a retained file without reading any transcript blocks or waking an idle conversation. */
+export function promptFile(root: string, id: string, real: string, resident?: LiveSnapshot) {
+  const match = (file: { path?: string }) => file.path === real
+  const fromControl = (control: LiveSnapshot["control"]) => {
+    for (const transfer of control?.transfers ?? []) {
+      const file = transfer.input.attachments.find(match)
+      if (file) return file
+    }
+    for (const action of control?.actions ?? []) {
+      if (action.input.kind === "compact") continue
+      const file = action.input.attachments.find(match)
+      if (file) return file
+    }
+  }
+  if (resident) {
+    for (const request of resident.requests) {
+      const file = request.attachments.find(match)
+      if (file) return file
+    }
+    return fromControl(resident.control)
+  }
+  const path = join(root, `${id}.sqlite`)
+  if (!existsSync(path)) return
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const name = basename(real)
+    for (const row of db.prepare("SELECT value FROM requests WHERE instr(value, ?) > 0").iterate(name)) {
+      const file = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value)).attachments.find(match)
+      if (file) return file
+    }
+    const metadata = metadataRow(db)
+    if (metadata?.includes(name)) return fromControl(MetadataSchema.parse(JSON.parse(metadata)).control)
+  } finally {
+    db.close()
   }
 }
 

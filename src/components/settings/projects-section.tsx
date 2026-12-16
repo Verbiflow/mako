@@ -1,3 +1,4 @@
+import { useRailProjects, setProjectHidden } from "@/state/rail-projects"
 import { useEffect, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { ChevronLeftIcon, ChevronRightIcon, EyeIcon } from "lucide-react"
@@ -16,7 +17,7 @@ import { EnvironmentSection } from "./project-environment"
 import { SetupPage } from "@/components/setup/setup-page"
 import { RoomSection } from "@/components/rail/room-section"
 import { desktop } from "@/state/desktop"
-import { prefsStore, setPref, setProjectHidden, usePrefs } from "@/state/prefs"
+import { prefsStore, setPref, usePrefs } from "@/state/prefs"
 import {
   PROJECT_SETUP_PART,
   projectSettingsStore,
@@ -152,7 +153,7 @@ function ProjectPage({ root, onBack }: { root: string; onBack: () => void }) {
 
 /** One project's page as read: `settings` null until the host answers, or on a Mako that keeps none. */
 export function ProjectPageView({ root, settings, onBack, onSaved }: { root: string; settings: ProjectSettingsView | null; onBack: () => void; onSaved: (next: ProjectSettingsView) => void }) {
-  const hidden = usePrefs((prefs) => prefs.hiddenProjects.includes(root))
+  const hidden = useRailProjects().hiddenProjects.includes(root)
   return (
     <div className="flex flex-col gap-8" data-project-page={folderName(root)}>
       <div>

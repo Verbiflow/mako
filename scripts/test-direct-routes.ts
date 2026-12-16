@@ -109,7 +109,8 @@ const hostOptions: ConstructorParameters<typeof DirectRoutesHost>[0] = {
   addresses: () => ["127.0.0.1"],
   webSockets: () => import("ws"),
 }
-const host = new DirectRoutesHost(hostOptions)
+let addresses = ["127.0.0.1"], changes = 0
+const host = new DirectRoutesHost({ ...hostOptions, addresses: () => addresses, addressesChanged: () => { changes += 1 } })
 after(async () => {
   await within(host.stop("the test ended"), "the device's listener stopping")
   cloud.close()
@@ -161,6 +162,20 @@ const lan = (): DirectRoute => {
   assert.ok(route, "the device says its local-network route")
   return route
 }
+
+test("the existing listener check reports only a changed address set", bounded, async () => {
+  assert.equal(changes, 0, "the initial reading is the baseline")
+  addresses = ["127.0.0.1", "127.0.0.1"]
+  await host.check()
+  assert.equal(changes, 0)
+  addresses = []
+  await host.check()
+  await host.check()
+  assert.equal(changes, 1)
+  addresses = ["127.0.0.1"]
+  await host.check()
+  assert.equal(changes, 2)
+})
 
 test("the device listens only on its own network's addresses, never a tunnel, a bridge or a public one", () => {
   const entry = (address: string, internal = false) => ({ address, netmask: "255.255.255.0", family: "IPv4" as const, mac: "00:00:00:00:00:00", internal, cidr: `${address}/24` })

@@ -395,6 +395,10 @@ export class AgentHost implements GitTab {
     return this.workspaceFiles.read(path, confined ? { confined } : undefined)
   }
 
+  readStaged(path: string): Promise<FileContents> {
+    return this.workspaceFiles.readStaged(this.attachments, path)
+  }
+
   async resolvePath(path: string): Promise<string> {
     return this.workspaceFiles.resolvePath(path)
   }

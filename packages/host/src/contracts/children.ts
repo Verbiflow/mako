@@ -645,7 +645,6 @@ function listedFinState(state: ChildState): ListedFinState {
         kind: "queued",
         reason: state.reason,
         ahead: state.ahead,
-        ...(state.evidence && { evidence: finNote(state.evidence) }),
         ...(state.after?.length && { after: state.after.slice(0, LISTED_AFTER).map(finNote) }),
         ...(state.held && { held: finNote(state.held) }),
         ...(state.refused && { refused: finNote(state.refused) }),

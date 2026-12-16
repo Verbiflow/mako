@@ -13,7 +13,14 @@ import type { MoveAnswer } from "@mako/protocol/moves"
 import type { ListedSession, SessionListings } from "@mako/protocol/thread-listing"
 import { followHostLog } from "@mako/host/base/host-log"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
-import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
+import { decodeOperation, encodeOperation } from "@mako/protocol"
+import { readMessage, writeMessage } from "@mako/sessions/context-wire"
+import { withHostClient } from "@mako/host/base/host-client"
+import { fromHostOperation, hostCallInput, toHostOperation } from "@mako/host/contracts/host-operations"
+import { promptFingerprint } from "@mako/host/conversations/live-assets"
+import { remotePromptArgs } from "@mako/host/conversations/remote-prompt"
+import { stageBytes } from "@mako/host/workspaces/staging"
+import { HostCallInputs, hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { AdmissionRefusedError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
@@ -22,7 +29,7 @@ import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runt
 import { describeOwnerChecks, SyncRecorder } from "@mako/host/contracts/sync-readings"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { CloudMoves } from "@mako/host/conversations/cloud-moves"
-import { promptArgs } from "@mako/host/conversations/move-messages"
+import { promptArgs, waitingOperations } from "@mako/host/conversations/move-messages"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { MoveIdSchema } from "@mako/host/contracts/thread-execution"
 import { SessionIdSchema } from "@mako/host/contracts/thread-identity"
@@ -337,6 +344,25 @@ after(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
+scenario("a recovered waiting claim checks its durable receipt and never dispatches missing words", async () => {
+  const w = await world("waiting-claim")
+  const message = { id: randomUUID(), from: phone, at: new Date().toISOString(), session: w.row().session, conversation: w.id, text: "Check the draft" }
+  const before = w.fx.prompts.length
+  const owner = w.crash()
+  assert.equal(owner.waitingReceipt(message, false), "missing")
+  assert.equal(owner.waitingReceipt(message, true), "recorded")
+  assert.equal(owner.waitingReceipt({ ...message, text: "Other" }, true), "conflict")
+  const next = w.crash()
+  assert.equal(next.waitingReceipt(message, true), "recorded")
+  assert.deepEqual(next.snapshot(w.id)?.requests.filter(r => r.id === message.id).map(r => r.status), ["uncertain"])
+  assert.equal(w.fx.prompts.length, before)
+  const accepted = { ...message, id: randomUUID(), text: "Review the test" }
+  next.submit(w.id, accepted.id, accepted.text, [])
+  await until(() => w.request(accepted.id)?.status === "completed", "owner receipt")
+  assert.equal(w.crash().waitingReceipt(accepted, true), "recorded")
+  assert.equal(w.fx.prompts.length, before + 1)
+})
+
 scenario("only the bytes retained at admission travel after a restart", async () => {
   const source = await world("files-here")
   const path = join(root, "transfer-note.txt")
@@ -374,6 +400,84 @@ scenario("only the bytes retained at admission travel after a restart", async ()
   assert.ok(received && received !== prompt.attachments[0]?.path)
   assert.equal(readFileSync(received, "utf8"), "admitted")
   assert.equal(arrival.request(id)?.status, "held")
+})
+
+scenario("waiting file chips follow the retained bytes from a desktop through another owner to a device or sandbox", async () => {
+  const first = await world("first-owner")
+  const { id } = first
+  const staged = join(root, "sender", "attachments")
+  const data = Buffer.from("tiny synthetic picture").toString("base64")
+  const file = { ...await stageBytes(staged, "image.png", data), mimeType: "image/png" }
+  const chip = (path: string, body: string) => writeMessage({ body, items: [{
+    n: 1, kind: "file", attrs: { name: file.name, type: file.mimeType, path }, body: `Saved at ${path}; read it from there.`,
+  }] })
+  const text = chip(file.path, "Mention mako:attachment:1 verbatim")
+  const displayText = chip(file.path, "Preview")
+  const remote = randomUUID()
+  const local = randomUUID()
+  const sent = await remotePromptArgs(new HostCallInputs(), "mako:live-prompt",
+    [id, remote, text, [file], undefined, undefined, { displayText, hold: "stop" }], staged)
+  function arrive(owner: LiveConversations, args: readonly unknown[]) {
+    const [conversation, key, words, files, tuning, , details] = hostCallSchema("mako:live-prompt").parse(args)
+    assert.equal(conversation, id)
+    assert.equal(details?.hold, "stop")
+    assert.equal(files?.[0]?.data, data)
+    assert.equal(files?.[0]?.path, undefined)
+    return withHostClient("gateway:desktop:fixture", () => owner.admitInOrder(id, owner.holdAttachments(key, files),
+      () => owner.submit(id, key, words, files, tuning, undefined, details?.displayText, undefined, { pause: "stop" }))
+      .finally(() => owner.releaseAttachments(key)))
+  }
+  function check(request: LiveRequest) {
+    const path = request.attachments[0]?.path
+    assert.ok(path && path !== file.path)
+    assert.equal(request.text, chip(path, "Mention mako:attachment:1 verbatim"))
+    assert.equal(request.displayText, chip(path, "Preview"))
+    assert.equal(request.status, "held")
+    assert.equal(readFileSync(path, "base64"), data)
+    return path
+  }
+  const accepted = await arrive(first.owner, sent)
+  const retained = check(accepted)
+  await first.owner.holdAttachments(local, [file])
+  const here = first.owner.submit(id, local, text, [file], undefined, undefined, displayText, undefined, { pause: "stop" })
+  check(here)
+  assert.equal(here.inputDigest, promptFingerprint(text, [file]))
+  rmSync(file.path)
+  const prompts = first.crash().waitingPrompts(id)
+  const before = JSON.stringify(first.owner.snapshot(id)?.requests)
+  const prior = prompts.find(prompt => prompt.id === local)
+  assert.ok(prior)
+  const legacy = { ...prior, text, displayText }
+  const portable = await promptArgs(id, prior)
+  assert.deepEqual(await promptArgs(id, legacy), portable, "the old chip still works after staging is gone")
+  await assert.rejects(promptArgs(id, { ...legacy, attachments: [...prior.attachments, ...prior.attachments] }), AdmissionRefusedError)
+  assert.equal((await promptArgs(id, { ...prior, text: `Quote ${retained} literally` }))[2], `Quote ${retained} literally`)
+  const same = readMessage(prior.text).items[0]!
+  const twice = writeMessage({ body: "Twice", items: [same, { ...same, n: 2 }] })
+  const repeated = { ...prior, text: twice, attachments: [...prior.attachments, ...prior.attachments] }
+  const [, , words] = hostCallSchema("mako:live-prompt").parse(await promptArgs(id, repeated))
+  assert.deepEqual(readMessage(words).items.map(item => item.attrs.path), ["mako:attachment:1", "mako:attachment:2"])
+  for (const device of [true, false]) {
+    const next = await world(device ? "device" : "sandbox", undefined, { conversation: id })
+    const target = device ? { kind: "runtime" as const, runtimeId: `d-${phone}` } : { kind: "thread" as const, threadId: first.cloudThread }
+    const { operations } = await waitingOperations([{ conversationId: id, prompts }], (key, args) =>
+      encodeOperation(toHostOperation("mako:live-prompt", hostCallInput(args, false), {
+        id: key, target, actor: { kind: "client", client: "desktop", deviceId: mac }, correlationId: randomUUID(), attempt: 1,
+      })), 8192, device)
+    assert.equal(operations.length, 2)
+    for (const operation of operations) {
+      assert.ok(!operation.includes("first-owner") && !operation.includes("sender"))
+      const call = fromHostOperation(decodeOperation(operation))
+      assert.ok(call.kind === "call")
+      const received = await arrive(next.owner, call.args)
+      assert.notEqual(check(received), retained)
+      assert.equal(received.inputDigest, accepted.inputDigest)
+      assert.equal((await arrive(next.owner, call.args)).inputDigest, received.inputDigest)
+      assert.throws(() => next.owner.submit(id, received.id, "different"), AdmissionRefusedError)
+    }
+    assert.deepEqual(next.owner.waitingPrompts(id).map(prompt => prompt.id), [remote, local])
+    assert.equal(JSON.stringify(first.owner.snapshot(id)?.requests), before)
+  }
 })
 
 scenario("a replacement owner missing both receipts receives neither message again", async () => {

@@ -148,9 +148,32 @@ clock and just after the edit in effect (`PreferenceStore.change`, the web's
 `set`), so an edit made after seeing a value always wins over it, whatever
 that device's clock says. A window reaches them
 through its host (`PreferenceStore`, `mako:preferences`, `mako:preference-set`,
-`<user root>/preferences.json` with what it couldn't send yet laid over it);
-the web app and the phone read and write the account directly
+with local edits laid over the last full answer).
+The web app and the phone read and write the account directly
 (`src/web-client/account-preferences.ts`), so they show with every Mac asleep.
+
+Desktop profiles share a user root but sign in separately. The saved sign-in
+selects `<user root>/preferences/<hash>/preferences.json` by cloud origin and
+account ID before a window can read it. That account keeps its revision, pending
+edits and record of past offers even while another account uses the desk.
+Edits made while signed out stay local. An older `<user root>/preferences.json`
+with an account and revision (including zero) is read only for that account on
+the cloud packaged with the app. The original stays in place. A file with no
+owner, revision or account values remains local. Signed-out
+settings go in `preferences/local/preferences.json` under the user root.
+
+Each device enrollment owns its requests, token retries and stream. A sign-out
+retires that queue immediately. A new enrollment of the same account resumes
+its pending edits from disk. A failed sync retries when the link opens, and a
+healthy link adds no read. Preferences need a device sign-in alone. A cloud
+machine uses its own link and may write only the appearance keys.
+
+When a host misses a revision, it reads the full preferences again. Changes
+replayed while a request is in flight share one queued refresh. That refresh
+includes any local edits still waiting to go out. A settings change waits for
+the write it queued because the answer already includes the full preferences.
+Moving a Thread still requires a fresh answer before the destination starts.
+
 A fresh page waits for the browser sign-in before it reads or displays an
 account's list, settings, palette or recent projects. While connecting it
 uses the system theme. If offline, the page offers another try. An already
@@ -170,17 +193,22 @@ recent model still offered there. Recent projects and models stay local to
 that account and place. Clearing the last saved model sends an empty map so a
 desk can clear its own copy too.
 
-What a device kept before is offered once (`offer`), at 0: no file says when a
-choice in it was made (`fin-defaults.json` is written at nearly every session
-start), so a first sync only fills what the account holds nothing for and
-never replaces a choice made since on another device. The account is the
+A window shows edits to model order, prices and spending limits immediately.
+Every host snapshot supersedes outstanding saves, even when it matches the
+value on screen. A refusal can only undo a pending edit in that snapshot,
+and a later edit stays visible when an earlier save fails.
+
+An unmarked Fin settings or harness order file predates account sync. It is
+offered once at time zero. The modification time tells little about the age
+of a choice because Mako writes `fin-defaults.json` at nearly every session
+start. This lets a first sync fill gaps while keeping newer choices. The account is the
 source of truth and those two files only mirror it, for an older Mako sharing
 `~/.mako` (`FinDefaultsStore.mirror`, `mirrorHarnessOrder`); each mirror write
 marks what it wrote (`preferencesMirror`, `orderMirror`), so every host of the
-user (the app and its profiles) reads a file that still matches its mark as a
-mirror. A synced field that no longer matches it was changed by another
-program (an older Mako keeps the mark as it found it): that's its edit, made
-when the file changed, and it's sent. What's each device's own stays in
+user (the app and its profiles) recognizes a mirror. The mark also names the
+owner by the same hash. Only that owner accepts an older program's edit to a
+mirrored value. A missing key takes its default even when the mirror holds a
+value from another profile. What's each device's own stays in
 its file: its number of Fins at once and the model it last used on each
 harness. `scripts/test-account-preferences.ts` covers the store, the merge and
 the mirror.
@@ -205,9 +233,11 @@ Another palette is one stylesheet (`themeCss`, `#mako-theme`) setting a dozen
 tokens on the root, written in one go (`paintAppearance`), with every control's
 colour transition held for that frame (`withoutTransitions`): one restyle, no
 layout and no React render (`npm run audit:desk -- --phases appearance`). The
-mode and the stylesheet are also kept in `mako.theme-early`, which `index.html`
-puts on the root before the first paint. Whatever draws colours of its own (the
-terminals) hears `mako:theme-painted` and recolours in place.
+desk starts in Mako's default look until the host sends the current settings.
+The previous window store (`mako.prefs.v1`) has no account identity. Desktop
+reads only local settings from it and saves those in `mako.prefs.v2`. The
+previous look, model choices and permissions cannot appear on first paint.
+Whatever draws colours of its own (the terminals) hears `mako:theme-painted` and recolours in place.
 
 Settings › Appearance has one model. **Theme** is a row of cards (`LOOKS`,
 `theme-picker.tsx`), each a palette with the background that suits it and glass
@@ -330,6 +360,27 @@ own Thread and messages from the Thread that started it keep the rules below.
 A Fin can acknowledge a note or answer while a timer or another blocking question still holds up the work.
 That acknowledgement leaves dependent Fins queued. Once the last blocking question is answered and no timer
 remains, the turn can finish normally. An explicit result still counts.
+
+### What a prompt repeats about Fin reports
+
+A wake carries the first paragraph of an explicit finished result in its structured report card.
+The heading keeps the Fin and outcome. If any card fails validation or the block exceeds its limit,
+the prose still describes every result. Waited results, decisions and host explanations keep their words.
+
+Each prompt checks the current open questions and actions. It shows up to eight recent questions with
+who decides, shortening unchanged ones to a preview. Of the eight most recently updated pending actions,
+it gives exact details for those new to this prompt or changed since the previous one. Counts include the
+whole backlog, including deferred work. Custody reminders keep the owner and request state. Only the
+running process remembers which rows it showed. A restart, failed send, compaction, rewind or switch to
+another harness restores detail from the store. Reading a reminder never answers or settles anything.
+
+For the oldest pending action, call `agents_status` and pass `actions.oldest.agents_read` to `agents_read`.
+This works even when the latest changes push that action out of the reminder. For an overview by Fin,
+`agents_list` gives pending counts. For each Fin, `agents_read` returns questions and actions.
+Page with `pending.next` as `afterAsk` or `actions.next` as `afterAction`. Use the exact question ID as
+`ask` with `agents_answer`. A custodian reads its assignments with its own Thread ID as `child` and
+`view: actions`. Only the source can settle the exact report, version and target with `agents_settle`.
+Dispatch, handoff, deferral and a custodian's result all leave the action pending.
 
 ### When a question stops waiting
 
@@ -786,6 +837,23 @@ updates go out through `gatewayEventLine`, as a cloud Thread's events do: a
 batch over `MAX_EVENT_BYTES` goes as the notice that its history changed
 (`historyChangedNotice`, the same one a window's event stream sends for a
 batch over its limit), which the watcher answers by reading it again.
+
+For a local conversation the seven-day list and project history use the time
+of recorded work (`LiveConversations.lastMoved`). The journal commits one
+`activity` row with requests, answers and other work, including output
+written by the streaming worker. Restoring a Session, updating a binding's
+coverage, changing a suggestion and checkpointing SQLite leave that time
+alone. Creation and the person's last prompt are lower bounds. A busy
+Session stays eligible even if its last activity is older.
+
+The existing startup listing reads the row and the last log header by
+sequence. If an older build wrote beyond the row or the row is missing,
+a host event supplies its recorded time. Importing old facts supplies no
+new time. Reports use the listing or the resident journal's in-memory
+value. The old `last-moved.json` file could preserve the time of a
+checkpoint, so the host ignores it even at the same revision. Project
+history also keeps local activity when an account row echoes an older
+host's estimate.
 
 A dropped or stalled link costs a watcher nothing it can see
 (`@mako/protocol/live-tail`, link version 9). The gateway numbers each

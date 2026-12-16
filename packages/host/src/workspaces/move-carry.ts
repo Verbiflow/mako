@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { existsSync } from "node:fs"
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
-import { dirname, join, relative } from "node:path"
+import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
+import { dirname, join, relative, sep } from "node:path"
 import { z } from "zod"
 import type { Git, RunOptions } from "@mako/git"
+import { checkName } from "../base/portable-names.js"
+import { pathInside } from "../contracts/worktree-paths.js"
 import { errorMessage } from "../base/error-message.js"
 import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol"
 import { GLOBAL_INSTRUCTION_BYTES, GLOBAL_INSTRUCTION_FILE_BYTES, GLOBAL_INSTRUCTION_FILES, globalInstructionPath, type GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
@@ -82,7 +84,7 @@ export async function readProjectFiles(folder: string, repositories: readonly st
   let total = 0
   const take = async (path: string) => {
     const at = join(folder, path)
-    if (repositories.some((repository) => at === repository || at.startsWith(`${repository}/`))) return
+    if (repositories.some((repository) => pathInside(repository, at))) return
     const info = await lstat(at).catch(() => undefined)
     if (!info?.isFile() || info.size > PROJECT_FILE_BYTES || total + info.size > PROJECT_BYTES) return
     const text = await readFile(at, "utf8").catch(() => undefined)
@@ -93,9 +95,30 @@ export async function readProjectFiles(folder: string, repositories: readonly st
   for (const name of PROJECT_FILES) await take(name)
   for (const rules of PROJECT_RULES) {
     const entries = await readdir(join(folder, rules), { recursive: true }).catch(() => [])
-    for (const entry of entries.map((each) => `${rules}/${each}`).sort()) if (projectPath(entry)) await take(entry)
+    for (const entry of entries.map((each) => `${rules}/${each.split(sep).join("/")}`).sort()) if (projectPath(entry)) await take(entry)
   }
   return Object.keys(files).length ? files : undefined
+}
+
+/** A device may already have instructions of its own, including ignored files and linked directories.
+ * Inspect every rule before the first checkout write and repeat the check when publishing. */
+export async function checkProjectFiles(folder: string, files: ProjectFiles, repositories: readonly string[]) {
+  for (const [path, text] of Object.entries(files)) {
+    const at = join(folder, path)
+    if (!projectPath(path) || relative(folder, at).split(sep).join("/") !== path || repositories.some(repo => pathInside(repo, at)))
+      throw new Error("A project instruction falls outside the prepared project.")
+    let current = folder
+    for (const part of path.split("/")) {
+      checkName(part)
+      current = join(current, part)
+      const entry = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error
+      })
+      if (!entry) continue
+      if (current === at ? !entry.isFile() || entry.size !== Buffer.byteLength(text) || await readFile(at, "utf8") !== text : !entry.isDirectory())
+        throw new Error("The receiving device has different project instructions. Save them elsewhere before moving.")
+    }
+  }
 }
 
 /**
@@ -103,14 +126,15 @@ export async function readProjectFiles(folder: string, repositories: readonly st
  * several repositories then reads the instructions the person keeps beside them. A path the carry may not hold is
  * never written; one that can't be written is said, never failing the move.
  */
-export async function placeProjectFiles(folder: string, files: ProjectFiles): Promise<{ placed: string[]; failed: string[] }> {
+export async function placeProjectFiles(folder: string, files: ProjectFiles, repositories?: readonly string[]): Promise<{ placed: string[]; failed: string[] }> {
   const placed: string[] = []
   const failed: string[] = []
   for (const [path, text] of Object.entries(files)) {
     const at = join(folder, path)
-    if (!projectPath(path) || relative(folder, at) !== path) continue
+    if (!projectPath(path) || relative(folder, at).split(sep).join("/") !== path) continue
     try {
-      if ((await readFile(at, "utf8").catch(() => undefined)) !== text) await writeCarried(at, "file", Buffer.from(text))
+      if (repositories) await checkProjectFiles(folder, { [path]: text }, repositories)
+      if ((await readFile(at, "utf8").catch(() => undefined)) !== text) await writeBeneath(folder, path, "file", Buffer.from(text), !!repositories)
       placed.push(path)
     } catch {
       failed.push(path)
@@ -173,7 +197,7 @@ const inside = (folder: string, path: string) => path === folder || path.startsW
 export function carriable(path: string, folder: string): MoveLeft["why"] | undefined {
   const at = carriedPath(path)
   const home = homeOf(folder)
-  if (inside(folder, at)) return "folder"
+  if (pathInside(folder, at)) return "folder"
   if (at.split("/").includes(".git")) return "elsewhere"
   if (home && (inside(join(home, ".mako"), at))) return "elsewhere"
   if (!(home && inside(home, at)) && !inside("/tmp", at)) return "elsewhere"
@@ -190,7 +214,7 @@ export type CapturedCarry = { ref: MoveCarryRef; file: string; carry: MoveCarry 
 type ReadOutside = { entry: MoveOutsideFile; bytes: Buffer }
 
 /** Reads each candidate that can go, deciding what's left and why; at most the per-file and whole limits. */
-export async function readOutside(candidates: readonly OutsideCandidate[], folder: string): Promise<{ read: ReadOutside[]; left: MoveLeft[] }> {
+export async function readOutside(candidates: readonly OutsideCandidate[], folder: string, projectOnly = false): Promise<{ read: ReadOutside[]; left: MoveLeft[] }> {
   const read: ReadOutside[] = []
   const left: MoveLeft[] = []
   const seen = new Map<string, OutsideCandidate>()
@@ -206,7 +230,7 @@ export async function readOutside(candidates: readonly OutsideCandidate[], folde
       left.push({ path: candidate.path, why: "secret" })
       continue
     }
-    const why = carriable(candidate.path, folder)
+    const why = carriable(candidate.path, folder) ?? (projectOnly ? "elsewhere" : undefined)
     if (why) {
       // Its own checkout's files are the checkpoint's, not left behind.
       if (why !== "folder") left.push({ path: candidate.path, why })
@@ -371,7 +395,7 @@ export async function currentSha256(path: string): Promise<string | undefined> {
 }
 
 /** Writes a carried file at `path`, whole or not at all: beside it, then renamed in. */
-export async function writeCarried(path: string, kind: MoveOutsideFile["kind"], bytes: Buffer): Promise<void> {
+export async function writeCarried(path: string, kind: MoveOutsideFile["kind"], bytes: Buffer, exclusive = false): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   const beside = `${path}.mako-${randomBytes(4).toString("hex")}`
   try {
@@ -380,7 +404,10 @@ export async function writeCarried(path: string, kind: MoveOutsideFile["kind"], 
       await writeFile(beside, bytes)
       await chmod(beside, kind === "executable" ? 0o755 : 0o644)
     }
-    await rename(beside, path)
+    if (exclusive) {
+      await link(beside, path)
+      await unlink(beside)
+    } else await rename(beside, path)
   } catch (error) {
     await unlink(beside).catch(() => undefined)
     throw error
@@ -445,12 +472,12 @@ export type OutsideReturned = { placed: string[]; removed: string[]; waiting: st
  * Writes a carried file at `path` beneath `root`, refusing one a link inside `root` would lead out of it: what's kept
  * apart stays apart, whatever the files before it made there.
  */
-async function writeBeneath(root: string, path: string, kind: MoveOutsideFile["kind"], bytes: Buffer): Promise<void> {
+async function writeBeneath(root: string, path: string, kind: MoveOutsideFile["kind"], bytes: Buffer, exclusive = false): Promise<void> {
   const target = join(root, path)
   await mkdir(dirname(target), { recursive: true })
   const [inside, folder] = await Promise.all([realpath(root), realpath(dirname(target))])
-  if (folder !== inside && !folder.startsWith(`${inside}/`)) throw new Error("a link in its path leads outside the folder it's kept in")
-  await writeCarried(target, kind, bytes)
+  if (!pathInside(inside, folder)) throw new Error("a link in its path leads outside the folder it's kept in")
+  await writeCarried(target, kind, bytes, exclusive)
 }
 
 /** Why a file couldn't be written, in the person's words, for the system's codes that have them. */

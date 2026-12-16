@@ -34,12 +34,22 @@ export function readLiveSnapshot(id: string, conditional: true): Promise<LiveHis
 export function readLiveSnapshot(id: string, conditional: false, from: LiveHistoryCursor): Promise<LiveSnapshot | null>
 export async function readLiveSnapshot(id: string, conditional: boolean | "check" = false, from?: LiveHistoryCursor): Promise<LiveHistorySnapshot> {
   const bridge = getMako()
+  const held = acpStore.get().conversations[id]
+  // An older owner can name a Fin's first Session even when a different Session owns its journal.
+  // The parent Thread must agree. Its snapshot names the Session that started it, while live-fin
+  // names the Session whose roster we opened. Another tab of the same parent can own that roster.
+  const selected = (snapshot: LiveHistorySnapshot) => {
+    if (!held?.elsewhere || !held.parent || held.accountListed || (snapshot && "kind" in snapshot)) return snapshot
+    if (!snapshot || snapshot.session.id !== id || snapshot.threadId !== held.threadId || snapshot.sessionId !== held.sessionId ||
+        (snapshot.parent && snapshot.parent.thread !== held.parent.thread))
+      throw new Error("This Fin’s Session changed. Open it again from its Thread.")
+    return snapshot
+  }
   if (Object.hasOwn(bridge, "liveRead")) {
-    const held = acpStore.get().conversations[id]
-    try { return await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch: held?.epoch,
+    try { return selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch: held?.epoch,
       ifCurrent: conditional === true && !from && held?.hydrated && held.history && held.revision !== undefined
         ? { token: held.history.token, revision: held.revision } : undefined,
-      from: from ?? (held?.history ? { blocks: held.history.blockStart, base: held.base?.start ?? 0 } : undefined) }, conditional === "check") }
+      from: from ?? (held?.history ? { blocks: held.history.blockStart, base: held.base?.start ?? 0 } : undefined) }, conditional === "check")) }
     catch (error) {
       // Existing hosts keep their old read API. A data/transport failure is
       // never a reason to silently retry an unbounded read.
@@ -47,7 +57,7 @@ export async function readLiveSnapshot(id: string, conditional: boolean | "check
     }
   }
   if (conditional !== "check" && cloudHold(id)) throw new CloudRecoveryError(false, id)
-  try { return await bridge.liveSnapshot(id) }
+  try { return selected(await bridge.liveSnapshot(id)) }
   catch (error) { throw holdCloud(id, { error }) ?? error }
 }
 

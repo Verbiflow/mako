@@ -2,11 +2,13 @@ import assert from "node:assert/strict"
 import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk"
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
+import { ClaudePermissions } from "@mako/host/harnesses/claude/sdk-permissions"
+import { ToolDelivery } from "@mako/host/harnesses/tool-delivery"
 import { claudeRoutedCall } from "@mako/host/harnesses/claude/routing"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { callGateAnswer, HookCall } from "@mako/host/harnesses/call-gate"
+import { callGateAnswer, hookMayWrite, HookCall } from "@mako/host/harnesses/call-gate"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { GROK_CALL_HOOKS } from "@mako/host/harnesses/grok/call-hooks"
 import { prepareDevinMcp } from "@mako/host/harnesses/devin/session-mcp"
@@ -269,6 +271,24 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
     const routed = claudeRoutedCall({ spawns: false, calls: () => inWorktree, conversation: "c" }, hook)
     return routed && Answer.parse(routed).hookSpecificOutput
   }
+  const missing = new ToolDelivery({ makoUrl: "thread", computerUrl: "computer" })
+  const permissions = new ClaudePermissions("c", () => {}, undefined, undefined, undefined, () => missing.calls(inWorktree))
+  const request = { signal: new AbortController().signal, toolUseID: "tool", requestId: "permission" }
+  assert.equal((await permissions.tool("mcp__mako__agents_list", {}, request))?.behavior, "allow")
+  missing.record("mako", "unavailable")
+  const pending = permissions.tool("mcp__mako__agents_list", {}, request)
+  assert.equal(permissions.open, 1, "a tool of the same name no longer gets an automatic allowance")
+  permissions.close()
+  assert.equal((await pending)?.behavior, "deny")
+  for (const subagent_type of ["general-purpose", "fin"]) {
+    const routed = claudeRoutedCall({ spawns: true, calls: () => missing.calls(inWorktree), conversation: "c" }, {
+      hook_event_name: "PreToolUse", tool_name: "Agent", tool_input: { subagent_type }, tool_use_id: "u", session_id: "s", transcript_path: "/t", cwd: worktree,
+    })
+    const unavailable = Answer.parse(routed).hookSpecificOutput
+    assert.equal(unavailable.permissionDecision, "deny")
+    assert.match(unavailable.permissionDecisionReason ?? "", /unavailable/)
+    assert.doesNotMatch(unavailable.permissionDecisionReason ?? "", /agents_start/)
+  }
   const denied = answer("Bash", { command: "gh pr merge --squash" })
   assert.equal(denied?.permissionDecision, "deny")
   assert.match(denied?.permissionDecisionReason ?? "", /mcp__mako__pull_request_merge/)
@@ -308,6 +328,28 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
   assert.match(z.object({ hookSpecificOutput: z.object({ additionalContext: z.string() }) }).parse(note).hookSpecificOutput.additionalContext, /port_holder/)
   assert.deepEqual(gate("pre", { tool_name: "exec", tool_input: { command: "npm test" } }), {})
   assert.deepEqual(callGateAnswer("pre", HookCall.safeParse("not json we know").data, inWorktree, "c"), {}, "an unreadable call goes on")
+}
+
+// An argv carries literal arguments. Only a shell takes its -c argument as a new command.
+{
+  const before = (tool_name: string, command: string | string[]) =>
+    callGateAnswer("before", HookCall.parse({ tool_name, tool_input: { command } }), inMain, "c")
+  const example = "git worktree add ../copy"
+  for (const name of ["shell", "local_shell", "exec_command", "Bash", "bash", "exec", "run_command"]) {
+    assert.match(String(before(name, ["git", "switch", "-c", "fix"]).reason), /worktree_move/)
+    assert.match(String(before(name, ["git", "-c", "color.ui=false", "worktree", "add", "../copy"]).reason), /worktree_move/)
+    assert.deepEqual(before(name, ["rg", "-c", example]), {})
+    assert.deepEqual(before(name, ["git", "commit", "-m", `It's fixed; ${example}`]), {})
+    assert.deepEqual(before(name, ["env", NATIVE_OVERRIDE, "bash", "-lc", "gh pr merge 42"]), {})
+    assert.match(String(before(name, ["env", NATIVE_OVERRIDE, "bash", "-lc", example]).reason), /worktree_move/)
+  }
+  assert.deepEqual(before("apply_patch", `*** Begin Patch\n+Example; ${example}\n*** End Patch`), {})
+  assert.deepEqual(before("mcp__docs__example", example), {})
+  assert.deepEqual(before("custom_example", "gh pr merge 42"), {})
+  assert.match(JSON.stringify(before("mcp__playwright__example", "gh pr merge 42")), /mako-computer/)
+  assert.equal(hookMayWrite({ tool_name: "mcp__docs__save", tool_input: { command: "git status" } }), true)
+  assert.equal(hookMayWrite({ tool_name: "shell", tool_input: { command: "git status" } }), false)
+  assert.equal(hookMayWrite(HookCall.parse({ tool_name: "shell", tool_input: { command: ["git", "diff", "--output=a b"] } })), true)
 }
 
 // Codex: its hooks ride in the session config with their trust; `before` answers a deny or a note before the call, and its own browser tools by server.

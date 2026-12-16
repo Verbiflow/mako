@@ -44,7 +44,7 @@ export interface HistoryAccess {
 }
 
 /** Device reads need the paired device's file grant. Only a machine needs hosted compute. */
-export async function access(places: HistoryPlaces | undefined, caller: string, apex: string, selected?: ReadonlySet<string>): Promise<HistoryAccess> {
+export async function access(places: HistoryPlaces | undefined, caller: string, apex: string, selected?: ReadonlySet<string> | { matchesDevice(id: string): boolean }): Promise<HistoryAccess> {
   const cloud = places?.cloud()
   const account = cloud?.accountId?.()
   const devices = new Set<string>()
@@ -54,24 +54,30 @@ export async function access(places: HistoryPlaces | undefined, caller: string, 
   if (!device) return local
   const wanted = new Set<string>()
   let machine = false
-  for (const row of places.listed()?.rows ?? []) {
+  // The dispatch device may have stopped owning any Session. Check its grant only, without listing or waking it.
+  const dispatch = selected !== undefined && "matchesDevice" in selected
+  if (!dispatch) for (const row of places.listed()?.rows ?? []) {
     if (selected && !selected.has(row.session)) continue
     if (row.runsOn.kind === "cloud") machine = true
     else if (row.runsOn.deviceId !== device) wanted.add(row.runsOn.deviceId)
   }
   const hosted = machine && !!cloud.cloudBlocked && await cloud.cloudBlocked().catch(() => "signed-out") === undefined
-  if (!wanted.size && !cloud.historyPage) return { account, device, hosted, devices, partial: false }
+  if (!dispatch && !wanted.size && !cloud.historyPage) return { account, device, hosted, devices, partial: false }
   const env = cloud.cloudOrigin?.()
   const trust = await cloud.deviceTrust?.().catch(() => undefined)
   if (env && trust) {
     const revoked = new Set(trust.revokes.map((each) => each.grant))
     const keys = new Map(trust.keys.map(({ key }) => [key.id, key]))
     for (const grant of trust.grants) {
-      if ((!cloud.historyPage && !wanted.has(grant.device)) || devices.has(grant.device)) continue
+      if (devices.has(grant.device)) continue
       if (grant.scope.kind === "thread" ? grant.scope.thread !== caller : grant.scope.apex !== apex) continue
       if (revoked.has(grant.id) || grant.expires <= Date.now() || grant.at > Date.now() || !grant.caps.includes("files")) continue
+      if (dispatch ? !selected.matchesDevice(grant.device) : !cloud.historyPage && !wanted.has(grant.device)) continue
       const key = keys.get(grant.key)
-      if (key?.device === grant.device && places.paired(grant.device, key.id, caller, apex) && await keyIdOf(key.spki, key.mldsa?.spki) === key.id && await grantSigned(grant, { env, account, device: grant.device, key })) devices.add(grant.device)
+      if (key?.device !== grant.device || !places.paired(grant.device, key.id, caller, apex)) continue
+      if (await keyIdOf(key.spki, key.mldsa?.spki) !== key.id || !await grantSigned(grant, { env, account, device: grant.device, key })) continue
+      if (dispatch && (grant.expires <= Date.now() || !places.paired(grant.device, key.id, caller, apex))) continue
+      devices.add(grant.device)
     }
   }
   return { account, device, hosted, devices, partial: !trust }

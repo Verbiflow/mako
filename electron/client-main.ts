@@ -16,7 +16,8 @@ import { FixtureDeskRefusedError, fixtureDeskRefusal } from "@mako/host/contract
 import { AGENT_VIEWS_CLIENT, clientRoot, ensureRuntime, hostCommand, runtimeDataRoot, runtimeLocation } from "@mako/host/transport/service"
 import { hostLockHolder, hostLockName } from "@mako/host/base/host-lock"
 import { hostProbe } from "@mako/host/base/host-command"
-import { desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
+import type { CheckoutBuilder } from "./windows-checkout.js"
+import { defaultProfile, CHECKOUT_PRODUCTION, desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
 import { elapsedMs, endHungHost, holdsAny, HostReconnect, later, shareAttachment } from "./host-reconnect.js"
 import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { decodeRuntimeValue, encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
@@ -66,6 +67,9 @@ const directory = dirname(fileURLToPath(import.meta.url))
 const role: DesktopRole = process.env[AGENT_VIEWS_ENV] === "1" ? "agent-views" : "desktop"
 /** The agent views app ends itself once it has had no window this long. */
 const AGENT_VIEWS_IDLE_MS = 60_000
+const windowsChrome = process.platform === "win32"
+// A taskbar relaunch of a built checkout needs the same renderer and host as the original launch.
+if (windowsChrome && !app.isPackaged && app.commandLine.hasSwitch(CHECKOUT_PRODUCTION)) process.env.MAKO_PROD = "1"
 const isDev = !app.isPackaged && !process.env.MAKO_PROD
 const dataRoot = runtimeDataRoot(app.getPath("appData"), process.env)
 const flavor = role === "agent-views"
@@ -129,13 +133,12 @@ let pendingConversation: string | null = null
 let menuBar: MenuBar | null = null
 /** What the preload reports of the renderer's theme, for the caption buttons (`mako:window-theme`). */
 const WindowThemeSchema = z.tuple([z.enum(["light", "dark"])])
-/** Windows: the caption buttons are drawn by the system over the title strip, not by macOS beside it. */
-const windowsChrome = process.platform === "win32"
-const taskbar = windowsChrome ? windowsTaskbar(app.getAppPath(), app.isPackaged ? process.execPath : undefined) : undefined
+const taskbar = windowsChrome ? windowsTaskbar(app.getAppPath(), process.execPath, app.isPackaged, process.env) : undefined
 /** Started by Windows at sign-in (the login item): the host starts, the first window stays hidden until asked for. */
 let hideFirstWindow = false
 /** A window of the person's has opened: until one has, no window closing is theirs. */
 let personWindowOpened = false
+let checkoutBuilder: CheckoutBuilder | undefined
 let shutdownAction: "quit" | "install" | "restart" | null = null
 const draftShutdown = new WindowShutdown()
 let closingLocally = false
@@ -419,7 +422,19 @@ function finishClientShutdown(): void {
   // This app's own update: the host asks for the install once its work has stopped (`update-install`).
   if (shutdownAction === "install" && updates?.ready()) return
   shuttingDown = true
-  if (shutdownAction === "restart") relaunch()
+  if (shutdownAction === "restart") {
+    const verified = checkoutBuilder?.take()
+    if (verified) {
+      void verified.then((launch) => app.relaunch(launch), () => {
+        dialog.showErrorBox("The build changed", "Mako will reopen the original checkout. Build the update again from Settings.")
+        relaunch()
+      }).catch(() => {
+        dialog.showErrorBox("Reopen Mako", "Check whether Mako restarted. If it did not, use the original launcher.")
+      }).finally(() => app.quit())
+      return
+    }
+    relaunch()
+  }
   app.quit()
 }
 
@@ -467,6 +482,26 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
     }).then((outcome) => hostLog("desktop", "restart found its host", { outcome }))).catch((error) => {
       closingLocally = false
       for (const window of BrowserWindow.getAllWindows()) sendEvent(window.webContents, { type: "notice", level: "error", message: error instanceof Error ? error.message : "A draft could not be saved. Mako stayed open." })
+    })
+  },
+  "mako:checkout-update": async (event, action) => {
+    const parent = BrowserWindow.fromWebContents(event.sender)
+    if (!windowsChrome || app.isPackaged || isDev || !defaultProfile(process.env) || role !== "desktop" ||
+        !parent || !personWindows().includes(parent) || runtime.info.fixture || !process.env.LOCALAPPDATA ||
+        closingLocally || shutdownAction || shuttingDown) throw new Error("Use the original checkout launcher.")
+    const { CheckoutBuilder } = await import("./windows-checkout.js")
+    checkoutBuilder ??= new CheckoutBuilder(app.getAppPath(), process.execPath, process.env.LOCALAPPDATA)
+    return checkoutBuilder.request(action, async (message, detail, button) => {
+      if (!parent.isFocused() || !parent.isVisible()) return false
+      return (await dialog.showMessageBox(parent, { message, detail, buttons: ["Cancel", button], cancelId: 0, defaultId: 0 })).response === 1
+    }, async (arm) => {
+      const id = randomUUID()
+      const before = LifecycleStateSchema.parse(await invokeRuntime(runtime.socket, id, "mako:lifecycle-state", []))
+      if (before.operation.kind !== "idle" && before.operation.kind !== "error") throw new Error("Already closing")
+      if (closingLocally || shutdownAction || shuttingDown || parent.isDestroyed()) throw new Error("Window closed")
+      arm()
+      const next = LifecycleStateSchema.parse(await invokeRuntime(runtime.socket, id, "mako:lifecycle-command", [{ kind: "wait", action: "restart" }]))
+      if (next.operation.kind === "error") throw new Error("Could not restart")
     })
   },
   "mako:quit-client": (event) => {
@@ -609,13 +644,19 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
         // Routed by its header; only the two events this process acts on are read.
         const { type } = runtimeEventRouting(packet)
         if (type === "app-shutdown") shutdownAction = z.object({ action: z.enum(["quit", "install", "restart"]) }).parse(JSON.parse(packet.payload)).action
-        if (type === "application-lifecycle" && z.object({ lifecycle: z.object({ operation: z.object({ kind: z.literal("error") }) }) }).safeParse(JSON.parse(packet.payload)).success) shutdownAction = null
+        if (type === "application-lifecycle") {
+          const state = z.object({ lifecycle: LifecycleStateSchema }).safeParse(JSON.parse(packet.payload))
+          const operation = state.data?.lifecycle.operation
+          if (operation?.kind === "error") shutdownAction = null
+          if (!operation || operation.kind === "idle" || operation.kind === "error" || operation.action !== "restart") checkoutBuilder?.cancel()
+        }
         // Event names only: never retain prompts, tool output or arguments.
         if (type !== undefined) crashes.breadcrumb(`window=${window.id} event ${type}`)
         sent += 1
         window.webContents.send(packet.channel === "event" ? "mako:event" : "mako:terminal-event", packet.payload)
       }
     }, (end) => {
+      if (!closed && !shutdownAction) checkoutBuilder?.cancel()
       stream.ended(end)
       // The agent views app never starts a host; its link ends with this one and it leaves.
       if (closed || window.isDestroyed() || role === "agent-views") return
@@ -680,8 +721,7 @@ async function start() {
   if (taskbar) {
     const { link, hidden } = desktopLaunch(process.argv, true)
     hideFirstWindow = hidden
-    // Toasts are attributed to the Start menu entry the installer made, which carries the app's id.
-    app.setAppUserModelId(taskbar.details.appId)
+    app.setAppUserModelId(taskbar.processAppId)
     if (installedDesktop(app.isPackaged, app.commandLine.hasSwitch("background"), process.env)) {
       // `mako:` links open here; the uninstaller removes the registration (`build/installer.nsh`).
       // `"Mako.exe" "--" "%1"`: after `--` Chromium reads no switch, so a link can't pass one.

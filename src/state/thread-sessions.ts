@@ -1,3 +1,6 @@
+import { projectRowKey, type ProjectRow, type RailTime, type RailTimes } from "@/lib/thread-folders"
+import { parentWorkedAt, threadRollup } from "@/state/fin-rollup"
+import { railDerived } from "@/state/acp-state"
 import { useEffect, useMemo, useState } from "react"
 import { everyWhileShown } from "@/lib/window-shown"
 import type { ThreadGroup } from "@mako/host/contracts/thread-groups"
@@ -6,7 +9,7 @@ import { laterPrompt } from "@mako/host/contracts/worked-at"
 import type { PromptAttachment, ThreadRef } from "@/lib/types"
 import { harnessLabel } from "@/lib/harness-label"
 import { getMako } from "@/lib/bridge"
-import { foldRowSession, type FoldRow } from "@/lib/thread-fold"
+import { EMPTY_FOLD, foldRowSession, type FoldRow, type ThreadFold } from "@/lib/thread-fold"
 import { acp, acpForThread, acpStore, activeAcp, useAcp, type AcpState, type StartFirst } from "@/state/acp"
 import { sameAcpPresence, selectAcpPresence, type AcpPresence } from "@/state/acp-presence"
 import { currentDescriptor, sayUnavailable } from "@/state/new-thread-start"
@@ -41,6 +44,7 @@ import { threadViewingActions } from "@/state/thread-viewing"
 interface LiveSlot {
   key: string
   starting: boolean
+  elsewhere?: string
   cwd: string
   title?: string
   threadPath?: string
@@ -56,7 +60,7 @@ interface ViewSlot {
 function liveSlot(state: AcpState): LiveSlot | null {
   const live = activeAcp(state)
   return live
-    ? { key: live.key, starting: live.kind === "starting", cwd: live.cwd, title: live.title, threadPath: live.threadPath, threadId: live.threadId, sessionId: live.sessionId }
+    ? { key: live.key, starting: live.kind === "starting", cwd: live.cwd, elsewhere: live.elsewhere, title: live.title, threadPath: live.threadPath, threadId: live.threadId, sessionId: live.sessionId }
     : null
 }
 
@@ -67,6 +71,7 @@ function viewSlot(state: ThreadsState): ViewSlot | null {
 
 /** What the conversation area shows, as a Thread and one of its Sessions. */
 export interface OnScreen {
+  elsewhere?: string
   thread?: string
   session?: string
   draft?: SessionDraft
@@ -85,7 +90,7 @@ function onScreen(view: ViewSlot | null, live: LiveSlot | null, draft: SessionDr
   if (live) {
     const thread = rowThread(live, threadOf)
     const cwd = liveMovedTo ? workingFolder(places, { cwd: live.cwd, currentCwd: liveMovedTo }) : live.cwd
-    return { thread, session: live.sessionId, cwd, path: live.threadPath, title: live.title }
+    return { thread, session: live.sessionId, cwd, ...(live.elsewhere && { elsewhere: live.elsewhere }), path: live.threadPath, title: live.title }
   }
   if (draft) return { thread: draft.thread, draft, cwd: draft.cwd, title: draft.title }
   return {}
@@ -93,7 +98,7 @@ function onScreen(view: ViewSlot | null, live: LiveSlot | null, draft: SessionDr
 
 /** The folder the harness last recorded for the live conversation, when it isn't where it started. */
 function movedTo(state: ThreadsState, live: LiveSlot | null): string | undefined {
-  return live?.threadPath ? state.threads.find((ref) => ref.path === live.threadPath)?.currentCwd : undefined
+  return live?.threadPath && !live.elsewhere ? state.threads.find((ref) => ref.path === live.threadPath)?.currentCwd : undefined
 }
 
 export function currentOnScreen(): OnScreen {
@@ -111,7 +116,7 @@ export function useOnScreen(): OnScreen {
   const threadOf = useThreadGroups((state) => state.threadOf)
   const places = useWorktrees((state) => state)
   // Whether the folder a harness moved to is a worktree is read from its checkout.
-  const moved = liveMovedTo ?? view?.ref.currentCwd
+  const moved = live?.elsewhere ? undefined : liveMovedTo ?? view?.ref.currentCwd
   useEffect(() => {
     if (moved) followCheckouts([moved])
   }, [moved])
@@ -347,13 +352,84 @@ export function sessionTabFacts(tab: Extract<SessionTab, { kind: "session" }>, g
   return facts
 }
 
+// Index closed conversations too. A catalog entry can stand for a conversation by path
+// or by native identity before the Session id lands (see readsThreadRefs).
+const promptsBySession = railDerived((state) => {
+  const sessions = new Map<string, number>()
+  const paths = new Map<string, number>()
+  const identities = new Map<string, number>()
+  const keep = (index: Map<string, number>, key: string, at: number) => {
+    if (at > (index.get(key) ?? -Infinity)) index.set(key, at)
+  }
+  for (const conversation of Object.values(state.conversations)) {
+    if (conversation.kind === "starting" || conversation.promptedAt === undefined) continue
+    const { sessionId, promptedAt, threadPath, nativePaths } = conversation
+    if (sessionId) keep(sessions, sessionId, promptedAt)
+    if (conversation.elsewhere) continue
+    if (threadPath) keep(paths, threadPath, promptedAt)
+    for (const path of nativePaths ?? []) keep(paths, path, promptedAt)
+    if (conversation.session.nativeId) keep(identities, `${conversation.harness}:${conversation.session.nativeId}`, promptedAt)
+  }
+  return { sessions, paths, identities }
+})
+
 /** When the person last sent a Session a message, from any conversation of it this window holds, closed ones too. */
 export function sessionPromptedAt(state: AcpState, session: string): number | undefined {
-  let latest: number | undefined
-  for (const conversation of Object.values(state.conversations))
-    if (conversation.sessionId === session && conversation.kind !== "starting" && conversation.promptedAt !== undefined)
-      latest = Math.max(latest ?? 0, conversation.promptedAt)
-  return latest
+  return promptsBySession(state).sessions.get(session)
+}
+
+/** A journal write can outlive the last message by days. Use the person's clock where known,
+ * even if an older owner listed a later write. A native file without one keeps its stable rank. */
+export function railRowTimes(
+  state: AcpState,
+  shownRefs: readonly ThreadRef[],
+  shownLive: readonly AcpPresence[],
+  threadOf: Readonly<Record<string, string>>,
+  apexThreads: ReadonlySet<string>,
+  fold: ThreadFold = EMPTY_FOLD
+): RailTimes {
+  const times = new Map<string, RailTime>()
+  const prompts = promptsBySession(state)
+  const prompt = (row: ProjectRow) => {
+    const session = row.sessionId ? prompts.sessions.get(row.sessionId) : undefined
+    if ("key" in row) return laterPrompt(session, row.promptedAt)
+    return session ?? prompts.paths.get(row.path) ?? prompts.identities.get(`${row.harness}:${row.identity ?? row.nativeId}`)
+  }
+  const add = (row: ProjectRow) => {
+    const key = projectRowKey(row)
+    const thread = rowThread(row, threadOf)
+    const folded = fold.byLead.get(key)
+    let prompted = folded ? undefined : prompt(row)
+    let latest: RailTime | undefined
+    for (const member of folded?.members ?? []) {
+      const each = member.kind === "live" ? member.presence : member.ref
+      const sent = prompt(each)
+      prompted = laterPrompt(prompted, sent)
+      const clock = sent === undefined ? sessionActivity(each) : { at: sent, source: "Last message" as const }
+      if (clock && (!latest || clock.at > latest.at)) latest = clock
+    }
+    if (thread && (apexThreads.has(thread) || threadRollup(state, thread).total)) {
+      const worked = parentWorkedAt(state, thread, prompted) ?? prompted
+      if (worked !== undefined) latest = { at: worked, source: worked === prompted ? "Last message" : "Fin started" }
+    } else if (!folded && prompted !== undefined) {
+      latest = { at: prompted, source: "Last message" }
+    }
+    // A plain file keeps stableThreadRanks for its order, while the row shows the actual file date.
+    if (!latest && ("key" in row || !row.updatedAt)) latest = sessionActivity(row)
+    if (latest && Number.isFinite(latest.at)) times.set(key, latest)
+  }
+  shownRefs.forEach(add)
+  shownLive.forEach(add)
+  return times
+}
+
+function sessionActivity(row: ProjectRow): RailTime | undefined {
+  if ("key" in row) {
+    if (row.movedAt !== undefined) return { at: row.movedAt, source: "Listed activity" }
+    return { at: row.createdAt, source: "Started" }
+  }
+  const at = Date.parse(row.updatedAt ?? row.startedAt ?? "")
+  return Number.isFinite(at) ? { at, source: row.updatedAt ? "File updated" : "Started" } : undefined
 }
 
 /** The time, read again each minute: a Session's age moves on while it shows. */

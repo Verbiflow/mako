@@ -17,7 +17,7 @@ import { latestPendingQuestion, activeInputQuestions, type LiveInputQuestion } f
 import type { LivePermissionRequest, PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { bareCommand, identifyTool } from "@mako/sessions/tool-identity"
 import { PromptQueue } from "@/components/composer/prompt-queue"
-import { useCopyLine, useReadingCopy, WAITING_PLACEHOLDER } from "@/components/composer/copy-notice"
+import { useCopyLine, WAITING_PLACEHOLDER } from "@/components/composer/copy-notice"
 import { QuietDeviceLine } from "./quiet-line"
 import type { QueueTarget } from "@/state/acp-queue"
 import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedBody, queuedEditKey, saveQueuedEdit, useEditStanding, useQueuedEdit } from "@/state/queued-edit"
@@ -170,13 +170,13 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const editing = useEditingQueued(draftKey, send, steering)
   // Read from its Mac's copy while that Mac is off: a message waits in the account for it, its words alone, so nothing
   // to attach and no choices to make here, as on the desk.
-  const waits = useReadingCopy() !== null
   // Its Mac off, what it is and what brings it back, over the words, as the desk's notice says it.
   const copyLine = useCopyLine()
+  const waits = Boolean(copyLine)
   const quiet = copyLine?.line
   // Where the line over the field names the Session, the placeholder doesn't say its harness again.
   const whom = sendsTo ? "" : ` ${harness}`
-  const placeholder = answering ? "Tap an answer above, or type your own" : addressee ? `Send a note to ${addressee.title}` : waits ? WAITING_PLACEHOLDER : switchTo ? `Reply — moves this conversation to ${webHarnessLabel(switchTo)}` : running ? (steering.canSteer && steerByDefault ? `Steer${whom}` : `Queue${sendsTo ? "" : ` for ${harness}`}`) : leads ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
+  const placeholder = answering ? "Tap an answer above, or type your own" : addressee ? `Send a note to ${addressee.title}` : copyLine?.draftOnly ? `Draft a message until ${copyLine.device} reconnects` : waits ? WAITING_PLACEHOLDER : switchTo ? `Reply — moves this conversation to ${webHarnessLabel(switchTo)}` : running ? (steering.canSteer && steerByDefault ? `Steer${whom}` : `Queue${sendsTo ? "" : ` for ${harness}`}`) : leads ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
   return (
     <div className="web-dock shrink-0" data-asking={ask ? ask.kind : fin ? "fin" : undefined}>
       <div aria-hidden className="web-dock-fade" />
@@ -225,7 +225,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             key={draftKey}
             draftKey={draftKey}
             placeholder={placeholder}
-            sendable={!held}
+            sendable={!held && !copyLine?.draftOnly}
             running={running && !held}
             stopping={canceling}
             onStop={() => void acp.cancel()}
@@ -345,6 +345,7 @@ function useEditingQueued(draftKey: string, send: (text: string, attachments: Pr
         // The words the person changed, before what Mako appended to them, which goes as it was.
         const words = text + edit.expectedText.slice(body.length)
         const now = editStanding(edit)
+        if (now.kind === "missing") return false
         if (now.kind === "sent" || now.kind === "removed") {
           const files = heldMessage(edit)?.attachments ?? []
           const id = crypto.randomUUID()

@@ -45,6 +45,7 @@ import { mockApexes, mockBelonging, mockGathers, mockReleases } from "./mock-ape
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
 import type { ThreadMarkChange, ThreadMarkEntry } from "@mako/host/contracts/thread-marks"
+import type { GitHubCloudAccount } from "@mako/host/contracts/github-sign-in"
 import type { FileWriters, RewindPreview, WorkspaceSnapshot } from "@mako/host/contracts/workspace-snapshots"
 import type { UtilityModelOption, UtilityTask, UtilityTaskState, UtilityWorkChoices, UtilityWorkSettings } from "@mako/host/contracts/utility-work"
 import type { NativeRequestInput, NativeRequest } from "@mako/host/contracts/native-requests"
@@ -77,7 +78,7 @@ import type { EntryOriginal, OriginalPart } from "@mako/sessions/record-original
 import type { LiveHistoryAddress, LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environments"
 import { playSetupTurn } from "./mock-setup-turn"
-import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
+import { MOCK_GITHUB_USER_ID, MOCK_MACHINES, mockCloudAccount } from "./mock-cloud-account"
 import { mockCarriedFiles, mockGlobalInstructions } from "./mock-carried-files"
 import { mockProjectVariables } from "./mock-project-variables"
 import { mockEnvironmentSetup } from "./mock-environment-setup"
@@ -306,7 +307,7 @@ function mockContinueCheckpoint(since: number): Pick<ContinueOffer & { offer: tr
   return {}
 }
 /** `?move=access`: whether the fixture's GitHub App has been given the private repository yet. */
-let mockGitHubLinked = false
+let mockGitHubLinked: GitHubCloudAccount | null = null
 let mockDeviceAskedAt = 0
 let mockAccessGranted = false
 const MOCK_PROVIDERS: UtilityProviderInfo[] = [
@@ -399,7 +400,14 @@ const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied"
 const mockDeviceStarts: Array<{ device: string; harness: string; cwd: string; worktree: boolean; cloud: boolean; tuning?: unknown; account?: string }> = []
 Object.assign(globalThis, { __mockDeviceStarts: mockDeviceStarts })
 
+async function mockTurnMedia(checks: readonly unknown[]) {
+  return checks.map(() => ({ kind: "dropped" as const, reason: "The browser mock has no filesystem" }))
+}
+
 export function installMockBridge() {
+  const params = new URLSearchParams(globalThis.location?.search)
+  if (params.get("github") === "linked")
+    mockGitHubLinked = { id: "9100224", login: "previous", source: "linked", linkedAt: new Date().toISOString() }
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
   const terminalListeners = new Set<(event: TerminalEvent) => void>()
@@ -635,11 +643,18 @@ export function installMockBridge() {
     }, 600))
   }
   /** `?app=cloud-thread`: a Thread already in the cloud (`mock-cloud-thread`). */
-  if (cloudThreadScene()) {
+  if (cloudThreadScene() || scene === "synced-project") {
     const snapshot = cloudThreadSnapshot()
+    const summary = cloudThreadSummary()
+    if (scene === "synced-project" && summary.threadId && summary.sessionId) {
+      const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
+      snapshot.session.cwd = summary.session.cwd = "/home/example/worktrees/payments"
+      snapshot.elsewhere = summary.elsewhere = "build-box"
+      snapshot.rail = summary.rail = { source, project: { folder: "/home/example/store" }, worktree: { branch: "payments" } }
+    }
     liveSnapshots.set(snapshot.session.id, snapshot)
     acpSessions.set(snapshot.session.id, snapshot.session)
-    boot.live.push(cloudThreadSummary())
+    boot.live.push(summary)
   }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
@@ -1445,7 +1460,8 @@ export function installMockBridge() {
     threadChanges: async () => null,
     changeUsage: async () => null,
     resolveFileReferences: async () => null,
-    resolveTurnMedia: async (checks) => checks.map(() => ({ kind: "dropped" as const, reason: "The browser mock has no filesystem" })),
+    liveTurnMedia: (_id, checks) => mockTurnMedia(checks),
+    resolveTurnMedia: mockTurnMedia,
     chooseFileReference: async () => undefined,
     lostVersions: async () => [],
     restoreVersion: async () => { throw new Error("The mock bridge keeps no versions") },
@@ -1468,10 +1484,6 @@ export function installMockBridge() {
       if (name === "cloud.dailySpendCents" && finChoices.cloud) finChoices = { ...finChoices, cloud: { ...finChoices.cloud, dailySpendCents: readPreference("cloud.dailySpendCents", value) ?? CLOUD_SPEND_DEFAULT_CENTS } }
       emit({ type: "preferences", values: preferenceValues })
       preferenceWindows?.postMessage(preferenceValues)
-      return preferenceValues
-    },
-    offerPreference: async (name, value) => {
-      if (preferenceValues[name] === undefined) preferenceValues = { ...preferenceValues, [name]: value }
       return preferenceValues
     },
     finDefaults: async () => finChoices,
@@ -1566,7 +1578,7 @@ export function installMockBridge() {
       // A tab opened in a folder is a new Thread there, as the host opens it: nothing said yet.
       return {
         ...tab,
-        session: { meta: { ...meta, cwd, sessionName: undefined }, messages: [], tree: [] },
+        session: { meta: { ...meta, cwd, sessionId: tab.id, sessionFile: undefined, sessionName: undefined, leafId: null }, messages: [], tree: [] },
         git: { ...GIT, cwd, root: cwd },
       }
     },
@@ -2107,16 +2119,26 @@ export function installMockBridge() {
     // `?github=cloud-unknown`: an account Mako knows no GitHub account of; Connect GitHub links one through the App's
     // device flow, its code approved a few seconds after it's asked for, and the access is granted from then on.
     githubConnect: async () => ({ connected: false as const, reason: "no-sign-in" as const }),
-    githubAccount: async () => (mockGitHubLinked ? { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked" as const, linkedAt: new Date().toISOString() } : null),
+    githubAccount: async () => {
+      if (params.get("signin") === "github")
+        return { id: MOCK_GITHUB_USER_ID, login: "you", source: "sign-in" as const }
+      return mockGitHubLinked
+    },
+    githubDisconnect: async (expected) => {
+      if (expected.id !== mockGitHubLinked?.id || expected.linkedAt !== mockGitHubLinked.linkedAt) return "changed" as const
+      mockGitHubLinked = null
+      Object.assign(globalThis, { __mockGitHubLinked: false })
+      return "disconnected" as const
+    },
     githubDeviceStart: async () => {
       mockDeviceAskedAt = Date.now()
       return { flow: "6f0c9c46-0d4e-4a43-9d4b-4f1f4f1a2b3c", userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 900_000, intervalMs: 5_000 }
     },
     githubDevicePoll: async () => {
       if (Date.now() - mockDeviceAskedAt < 8_000) return { state: "pending" as const, retryInMs: 5_000 }
-      mockGitHubLinked = true
+      mockGitHubLinked = { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked", linkedAt: new Date().toISOString() }
       Object.assign(globalThis, { __mockGitHubLinked: true })
-      return { state: "linked" as const, github: { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked" as const } }
+      return { state: "linked" as const, github: mockGitHubLinked }
     },
     githubDeviceCancel: async () => {},
     githubStatus: async () => {
@@ -2866,7 +2888,7 @@ export function installMockBridge() {
         const device = listed?.devices.find((each) => each.id === options.device)
         if (!device) throw new Error("That device isn't on your account.")
         mockDeviceStarts.push({ device: device.id, harness, cwd, worktree: options.worktree === true, cloud: options.cloud !== undefined, tuning: options.tuning, ...(options.account && { account: options.account }) })
-        const folder = device.kind === "runtime" ? `/home/ada/projects/${cwd.split("/").filter(Boolean).at(-1) ?? "project"}` : cwd
+        const folder = !options.listedProject && device.kind === "runtime" ? `/home/ada/projects/${cwd.split("/").filter(Boolean).at(-1) ?? "project"}` : cwd
         const there: LiveSnapshot = { ...snapshot, session: { ...snapshot.session, cwd: folder }, elsewhere: device.name, elsewhereKind: device.kind }
         acpSessions.set(session.id, there.session)
         liveSnapshots.set(session.id, there)
@@ -3285,6 +3307,8 @@ export function installMockBridge() {
       if (!snapshot) throw new Error("Mock session is closed")
       return snapshot
     },
+    preparePromptFiles: async (_id, files) => files,
+    cancelPromptFiles: async () => undefined,
     livePrompt: async (
       id: string,
       requestId: string,
@@ -3958,6 +3982,7 @@ export function installMockBridge() {
     }),
     quitClient: async () => {},
     reconnectHost: async () => {},
+    checkoutUpdate: async () => ({ kind: "idle" }),
     restartClient: async () => {},
     acknowledgeShutdown: async () => {},
     installationState: async () => ({
@@ -4260,6 +4285,9 @@ export function installMockBridge() {
       return { ...mockTelemetry }
     },
     // Where the fixture's project moved to, for the way back and for a message waiting on its folder alike.
+    projectHere: async (_request, approved) => approved ? { folder: "/Users/someone/store" } : { preview: {
+      device: "d1", github: true, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
+    } },
     pickFolder: async () => (mockReturnScene.value === "project-gone" || [...liveSnapshots.values()].some((snapshot) => snapshot.requests.some((request) => request.folder)) ? MOCK_MOVED_PROJECT : null),
     ...projects,
     externalEditors: async () => [

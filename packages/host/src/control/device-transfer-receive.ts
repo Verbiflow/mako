@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path"
 import { z } from "zod"
 import { MAX_CHUNK, MAX_PIECES, nameKey } from "./device-transfer-manifest.js"
 import { checkParents, claim, destination, existing, expectPath, statKey } from "./device-transfer-write.js"
-import { VERIFY_BYTES, checkRanges, digest, portablePath, readRange, selected, type Check, type Item, type Receive, type Slice } from "./device-transfer-scratch.js"
+import { SCRATCH_WINDOW, VERIFY_BYTES, checkRanges, digest, portablePath, readRange, selected, type Check, type Item, type Receive, type Slice } from "./device-transfer-scratch.js"
 
 export type Capacity = (path: string) => Promise<{ free: number; quotaRemaining?: number; block: number }>
 const RESERVE = 64 * 1024 ** 2
@@ -30,6 +30,8 @@ export class ScratchReceiver {
   readonly #root: string
   readonly #records: string
   readonly #options: Receive
+  readonly #chunk: number
+  readonly #batch: number
   readonly #capacity: Capacity
   readonly #targets = new Map<string, Target>()
   #volume = ""
@@ -39,7 +41,10 @@ export class ScratchReceiver {
   #committing = false
   readonly #writers: Set<string>
 
-  constructor(dest: string, records: string, options: Receive, writers: Set<string>, capacity: Capacity = disk) {
+  constructor(dest: string, records: string, options: Receive, writers: Set<string>, capacity: Capacity = disk, chunk = MAX_CHUNK, batch = SCRATCH_WINDOW.batch) {
+    if (!Number.isSafeInteger(chunk) || chunk <= 0 || chunk > MAX_CHUNK) throw new Error("Invalid transfer chunk size.")
+    this.#chunk = chunk
+    this.#batch = batch
     this.#root = destination(dest)
     this.#records = records
     this.#options = options
@@ -67,7 +72,7 @@ export class ScratchReceiver {
     for (const item of items) {
       portablePath(item.path)
       const key = nameKey(item.path)
-      pieces += Math.max(1, Math.ceil(item.size / MAX_CHUNK))
+      pieces += Math.max(1, Math.ceil(item.size / this.#chunk))
       if (pieces > MAX_PIECES || names.has(key) || item.kind !== "file" || !selected(item.path, this.#options.select))
         throw new Error("Choose distinct regular files within the scratch selection.")
       names.add(key)
@@ -107,7 +112,7 @@ export class ScratchReceiver {
 
   async verify(ranges: Slice[], hashes: string[]) {
     if (this.#committing || this.#sealed || hashes.length !== ranges.length) throw new Error("Unexpected scratch verification.")
-    checkRanges(ranges, (path) => this.#targets.get(path)?.item, VERIFY_BYTES)
+    checkRanges(ranges, (path) => this.#targets.get(path)?.item, VERIFY_BYTES, this.#chunk)
     for (const [i, range] of ranges.entries()) {
       const file = this.#targets.get(range.path)!
       if (file.checked !== range.offset) throw changed(file.path)
@@ -142,7 +147,7 @@ export class ScratchReceiver {
       if (!file.same && current && !this.#options.overwrite)
         throw new Error(`"${item.path}" differs. Choose a new destination or explicitly allow overwrite.`)
       let verified = 0
-      for (const offset of matched) verified += Math.min(MAX_CHUNK, item.size - offset)
+      for (const offset of matched) verified += Math.min(this.#chunk, item.size - offset)
       if (file.same) verified = item.size
       file.remaining = item.size - verified
       const required = allocation(file.remaining, block)
@@ -157,7 +162,7 @@ export class ScratchReceiver {
   async stage(ranges: Slice[], hashes: string[], data: string[], check: Check) {
     if (this.#committing || this.#options.preview || !this.#sealed || data.length !== ranges.length || hashes.length !== ranges.length)
       throw new Error("Unexpected scratch data.")
-    checkRanges(ranges, (path) => this.#targets.get(path)?.item)
+    checkRanges(ranges, (path) => this.#targets.get(path)?.item, this.#batch, this.#chunk)
     const skipped = new Set<string>()
     let verified = 0
     for (const [i, range] of ranges.entries()) {
@@ -222,7 +227,7 @@ export class ScratchReceiver {
     const files = [...this.#targets.values()].filter((file) => file.admitted)
     if (this.#writers.has(nameKey(this.#root)) || this.#committing || !this.#sealed || this.#options.preview || !files.length) throw new Error("No scratch files ready to publish.")
     for (const file of files) {
-      if (!file.same && (file.partial?.size !== file.item.size || file.matched.size !== Math.max(1, Math.ceil(file.item.size / MAX_CHUNK))))
+      if (!file.same && (file.partial?.size !== file.item.size || file.matched.size !== Math.max(1, Math.ceil(file.item.size / this.#chunk))))
         throw new Error("Incomplete scratch transfer. Resume this selection.")
     }
     this.#committing = true

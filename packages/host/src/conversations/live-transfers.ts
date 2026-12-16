@@ -1,3 +1,5 @@
+import { promptFingerprint } from "./live-assets.js"
+import { bindAttachments } from "./prompt-chips.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import type { AccessTier } from "../contracts/access.js"
 import { childMode } from "../contracts/agents.js"
@@ -168,7 +170,9 @@ export class LiveTransfers {
       throw new AdmissionRefusedError(
         `${command.provider} has no available interactive transport`
       )
+    const requestDigest = command.attachments.length ? promptFingerprint(command.text, command.attachments, command.tuning) : undefined
     command.attachments = this.host.retainAttachments(command.attachments, command.id)
+    bindAttachments(command, input.attachments)
     const previous = resident.snapshot
     resident.snapshot = {
       ...previous,
@@ -183,6 +187,7 @@ export class LiveTransfers {
             actor,
             continues,
             inputDigest,
+            requestDigest,
             createdAt: Date.now(),
             state: { kind: "queued" },
             ...inFlight && { behind: inFlight },
@@ -937,6 +942,7 @@ function messageOf(transfer: ContextTransfer, createdAt: number, fields: Pick<Li
     text: transfer.input.text,
     displayText: transfer.input.displayText ?? transfer.input.text,
     attachments: transfer.input.attachments,
+    inputDigest: transfer.requestDigest,
     ...transfer.input.grants && { grants: transfer.input.grants },
     ...transfer.input.notification && { notification: transfer.input.notification },
     ...fields,

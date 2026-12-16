@@ -1,5 +1,7 @@
 /** @jsxRuntime automatic */
 import assert from "node:assert/strict"
+import { apexSnapshot } from "@/dev/mock-apex-thread"
+import { applyLiveSnapshot } from "@/state/live-recovery"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { AgentAsk, AgentAskWant, VariablesProvide } from "@mako/host/contracts/agent-asks"
 import type { FinAsk, NativeAgent } from "@mako/host/contracts/native-agents"
@@ -286,6 +288,10 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
 // SAFETY: a Fin as its Apex's roster lists it, its ask in the shape `FinAsk` holds; the rows read nothing else.
 const fin = (thread: string, title: string, finAsk: Pick<FinAsk, "kind" | "id" | "options"> & Partial<FinAsk>, question: string): NativeAgent =>
   ({ nativeId: `n-${thread}`, bindingId: "b", provider: "codex", title, observedAt: 0, child: { thread, state: { kind: "blocked", on: "person", question, ask: finAsk } } }) as never
+function showAsks(...items: FinInboxItem[]) {
+  const owner = apexSnapshot()
+  applyLiveSnapshot({ ...owner, session: { ...owner.session, id: CONVERSATION }, threadId: "apex", nativeAgents: { agents: items.map(item => item.agent), limited: false } })
+}
 const inboxItem = (agent: NativeAgent): FinInboxItem => {
   const [asked] = personAsks([agent])
   assert.ok(asked, `${agent.title} asks the person`)
@@ -296,6 +302,7 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   assert.deepEqual(approvalWords(named), { allow: "Move to the cloud", refuse: "Keep here" }, "a Fin's ask through Mako's tools answers in its own words")
   assert.deepEqual(approvalWords({ options: [{ label: "Yes" }, { label: "No" }] }), { allow: "Allow once", refuse: "Refuse" }, "a command's approval says Allow once")
   const item = inboxItem(fin("f-dictation", "Dictation fallback", named, "Wants to move this Thread to the cloud"))
+  showAsks(item)
   const row = html(<AskRow item={item} selected onSelect={() => {}} />)
   assert.deepEqual(answersOf(row, "data-inbox-answer"), [["allow", "Move to the cloud"], ["refuse", "Keep here"]], "the Inbox answers in the ask's words")
   assert.doesNotMatch(row, /Allow once|waits on this command/, "and not as a command's approval")
@@ -375,6 +382,7 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   const speech: VariablesProvide = { names: ["SPEECH_API_KEY"], scope: "project", cwd: "/Users/you/mako" }
   const first = inboxItem(fin("f-1", "Dictation fallback", { kind: "approval", id: "v-1", named: true, provide: speech, options: [{ label: "Provide" }, { label: "Not now" }] }, "Wants SPEECH_API_KEY for this project"))
   const second = inboxItem(fin("f-2", "Voice notes", { kind: "approval", id: "v-2", named: true, provide: speech, options: [{ label: "Provide" }, { label: "Not now" }] }, "Wants SPEECH_API_KEY for this project"))
+  showAsks(first, second)
   const rows = byCause([first, second])
   assert.equal(rows.length, 1, "one row for the two Fins' value")
   const cause = rows[0]!
