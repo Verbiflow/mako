@@ -126,8 +126,10 @@ eligible Session activity (`SYNC_WINDOW_MS`). The next millisecond is outside
 the window, even across daylight saving changes. The owner compares its wall
 clock to `activityAt`. A timestamp ahead of that clock counts as recent until
 the clock catches up and the week passes. A native Session uses the catalog's
-`updatedAt`. A journal or native edit checks all eligible Sessions in the
-Thread together, including older siblings of a Thread that had aged out.
+`updatedAt`, which may come from a file timestamp when the harness has no
+better record. A journal takes precedence over its native capture. An archive
+takes effect even while the catalog refreshes. A journal or native edit
+checks all eligible Sessions in the Thread together, including older siblings of a Thread that had aged out.
 A Session working, waiting or moving stays eligible on its own. A deliberate
 Apex stays listed. Busy Sessions go first, then the most recent Threads.
 The limit of 2,000 Sessions per owner can split a Thread. Paired devices
@@ -152,7 +154,8 @@ Output without a recorded time cannot be dated retrospectively.
 The cloud plan also keeps reading copies for the sync window. A local Fin
 working now or active this week qualifies even if its parent is older or
 lacks a readable path. The owner checks the whole roster before selecting
-up to 100 entries to show. It uses the Fin's own start, journal activity,
+up to 100 entries to show. Details supporting a queued state stay with the
+owner. It uses the Fin's own start, journal activity,
 observed work and recorded result, leaving the parent's own time unchanged.
 A pending decision for the person keeps the parent listed. That decision alone
 does not qualify a copy. A Fin whose parent runs elsewhere has its own row.

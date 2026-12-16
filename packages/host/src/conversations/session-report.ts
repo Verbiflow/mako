@@ -34,6 +34,11 @@ import { asks, needsYouWaiting, type Waiting } from "@mako/protocol/attention"
 /** A rail row as the report reads it: a session one of this Mac's harnesses keeps, placed in its Thread and Session. */
 export type NativeRow = Pick<ThreadRef, "harness" | "nativeId" | "path" | "cwd" | "workspace" | "worktrees" | "lineage" | "title" | "startedAt" | "updatedAt" | "threadId" | "sessionId" | "archived" | "copyOnly" | "nativeArchived" | "locked" | "heldBy" | "parent">
 
+/** An archive can arrive before the catalog refreshes the row. */
+function hiddenNative(hidden: ReadonlySet<string>, harness: string, nativeId: string, path: string): boolean {
+  return hidden.size > 0 && (hidden.has(threadArchiveKey({ kind: "native", provider: harness, nativeId })) || hidden.has(threadArchiveKey({ kind: "file", path })))
+}
+
 /** What the report reads of this host: its conversations, their work, the sessions its harnesses keep, and its Thread store. */
 export type ReportSources = {
   publication?: SessionPublication
@@ -286,7 +291,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   }
   const natives: { ref: NativeRow; session: SessionId; thread: ThreadId }[] = []
   for (const ref of sources.native()) {
-    if (ref.archived || ref.copyOnly || ref.nativeArchived || !ref.updatedAt) continue
+    if (ref.archived || ref.copyOnly || ref.nativeArchived || !ref.updatedAt || hiddenNative(hidden, ref.harness, ref.nativeId, ref.path)) continue
     // A child's Session is listed inside its parent's Thread, as that Thread's roster, never as a row.
     if (!listedAsThread(ref)) continue
     const sessionId = SessionIdSchema.safeParse(ref.sessionId)
@@ -695,7 +700,7 @@ export class ReportWindow {
     return (parent: string, harness: string, nativeId: string) => {
       const ref = this.native(harness, nativeId)
       if (!ref?.threadId || localParent(ref.threadId) !== parent || ref.archived || ref.copyOnly || ref.nativeArchived || internalReviewSession(ref)) return undefined
-      if (hidden.has(threadArchiveKey({ kind: "native", provider: harness, nativeId })) || hidden.has(threadArchiveKey({ kind: "file", path: ref.path }))) return undefined
+      if (hiddenNative(hidden, harness, nativeId, ref.path)) return undefined
       return { threadId: ref.threadId, path: ref.path }
     }
   }

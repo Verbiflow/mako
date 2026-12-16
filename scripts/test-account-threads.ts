@@ -2426,3 +2426,37 @@ test("the next sweep publishes the last sub-minute activity and an older correct
   assert.equal(sent.at(-1)?.listed[0]?.activityAt, new Date(activity).toISOString())
   publisher.close()
 })
+
+test("local queue evidence cannot invalidate the parent on the strict listing wire", () => {
+  const old = NOW - SYNC_WINDOW_MS - 1
+  const state: ChildState = { kind: "queued", reason: "place-full", ahead: 2, evidence: "local detail" }
+  const agent: NativeAgent = {
+    nativeId: "queued", work: "agent", background: true, state: entryState(state), bindingId: CHILDREN_BINDING,
+    provider: "fixture", observedAt: old, startedAt: old,
+    child: { thread: ThreadIdSchema.parse(uuid(201)), name: "queued", origin: "started", state },
+  }
+  const rows = ownedSessions({ ...host([summary("c-1", old)]), roster: () => [agent] })
+  assert.equal(rows.length, 1)
+  assert.deepEqual(ReportedSessionSchema.parse(rows[0]).fins?.[0]?.state, { kind: "queued", reason: "place-full", ahead: 2 })
+  assert.equal(state.evidence, "local detail")
+})
+
+test("a native clock change only revives a listable standalone record, never a capture of an old journal", () => {
+  const old = NOW - SYNC_WINDOW_MS - 1
+  const journal = summary("c-1", old, { harness: "claude", nativeId: "native-1" })
+  const ref = nativeRow(1, NOW, { threadId: uuid(100) })
+  const secondary = nativeRow(2, NOW)
+  const read = (at: number) => ownedSessions({
+    ...host([journal], { native: [ref, secondary, nativeRow(3, NOW, { copyOnly: true }), nativeRow(4, at)] }),
+    hidden: () => new Set([threadArchiveKey({ kind: "file", path: secondary.path })]),
+  })
+  assert.deepEqual(read(old), [])
+  assert.deepEqual(read(NOW).map(row => row.nativeId), ["native-4"])
+  const window = ReportWindow.read({ recent: (_, paths) => {
+    paths?.set("claude\nnative-1", ref.path)
+    return [nativeRow(3, old, { copyOnly: true })]
+  } }, new Date(NOW - SYNC_WINDOW_MS).toISOString())
+  assert.equal(window.path("claude", "native-1"), ref.path)
+  assert.equal(window.path("claude", "native-3"), undefined)
+  assert.equal(window.hasPath(ref.path), false)
+})
