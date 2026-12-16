@@ -169,16 +169,18 @@ export class Gateway {
    * is JSON not yet read as anything: each caller parses it with the schema of the route it asked. `correlationId`: the
    * one to send it under, for a caller that keeps it (a continue's Diagnostics); else a fresh one.
    */
-  rest<Body>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: Body, options: { correlationId?: string } = {}): Promise<JsonValue | undefined> {
-    return this.#rest(method, path, body, { network: false, renewed: false }, options.correlationId ?? crypto.randomUUID())
+  rest<Body>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: Body, options: { correlationId?: string; authorize?: (account: string, device: string) => boolean } = {}): Promise<JsonValue | undefined> {
+    return this.#rest(method, path, body, { network: false, renewed: false, authorize: options.authorize }, options.correlationId ?? crypto.randomUUID())
   }
 
   /**
    * One try of a request. Its two second chances are separate: a read the network failed is asked once more, and a
    * token refused as run out is renewed once, whichever came first.
    */
-  async #rest<Body>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body: Body | undefined, tried: { network: boolean; renewed: boolean }, correlationId: string): Promise<JsonValue | undefined> {
-    const { token } = await this.connection()
+  async #rest<Body>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body: Body | undefined, tried: { network: boolean; renewed: boolean; authorize?: (account: string, device: string) => boolean }, correlationId: string): Promise<JsonValue | undefined> {
+    const connection = await this.connection()
+    if (tried.authorize && !tried.authorize(connection.account.id, connection.deviceId)) throw new Error("The sign-in changed.")
+    const { token } = connection
     const headers = new Headers({ authorization: `Bearer ${token}`, [CORRELATION_HEADER]: correlationId })
     // This build reads a borrower in no project (a cloud Thread in no repository): the broker leaves none out of its answers.
     if (path.startsWith("/v1/borrow/")) headers.set(PROJECTLESS_READER.header, PROJECTLESS_READER.value)

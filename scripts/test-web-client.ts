@@ -4,6 +4,8 @@ import { createHash } from "node:crypto"
 import { zstdCompressSync } from "node:zlib"
 import { test } from "node:test"
 import type { ListedFin, ListedSession } from "@mako/protocol/thread-listing"
+import { answerVariables, setVariablesWriter } from "../src/state/project-variables"
+import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
 import { foldThreads, openingSession, projectOf, sessionTarget, subtitle } from "../src/web-client/threads"
@@ -243,6 +245,60 @@ function signedToken(asked: number, issuedAt: number, lifeSeconds: number) {
   const claims = Buffer.from(JSON.stringify({ sub: uuid(2), did: uuid(1), iat: issuedAt, exp: issuedAt + lifeSeconds, n: asked })).toString("base64url")
   return { token: `${head}.${claims}.sig${asked}`, expiresAt: (issuedAt + lifeSeconds) * 1000 }
 }
+
+for (const change of ["account", "device", "neither"]) test(`a separate browser renewal during the final variable write changes ${change}`, async (t) => {
+  let account = uuid(2)
+  let device = uuid(1)
+  let connections = 0
+  const gateway = new Gateway({
+    origin: "https://example.test",
+    connect: async () => ({
+      ...signedToken(++connections, Math.floor(Date.now() / 1000), 300),
+      deviceId: device,
+      account: { id: account, name: "Ana", email: "ana@example.com", image: null, entitlements: [] },
+    }),
+  })
+  const end = setVariablesWriter(webVariablesWriter(gateway, account, device))
+  gateway.onSignedOut(end)
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let writes = 0
+  let approvals = 0
+  t.mock.method(globalThis, "fetch", async (_url: URL, init: RequestInit) => {
+    if (init.method === "GET") return new Response(null, { status: connections === 1 ? 401 : 204 })
+    if (++writes === 2) {
+      held.resolve()
+      await release.promise
+    }
+    return new Response(null, { status: 204 })
+  })
+  try {
+    if (change === "neither") {
+      const field = { name: "FIELD", value: "fixture", scope: "thread" as const, thread: uuid(4) }
+      await assert.rejects(webVariablesWriter(gateway, account, device)(field, () => false), /sign-in changed/)
+      await assert.rejects(webVariablesWriter(gateway, uuid(5), device)(field, () => true), /sign-in changed/)
+      await assert.rejects(webVariablesWriter(gateway, account, uuid(5))(field, () => true), /sign-in changed/)
+      assert.equal(writes, 0)
+    }
+    const saving = answerVariables({ names: ["ONE", "TWO"], scope: "thread", thread: uuid(4), cwd: "/demo" },
+      { ONE: "one", TWO: "two" }, true, async () => { approvals++; return true })
+    await held.promise
+    assert.equal(connections, 1, "both writes use one connection")
+    if (change === "account") account = uuid(5)
+    if (change === "device") device = uuid(3)
+    const renewal = gateway.rest("GET", "/refresh")
+    if (change === "neither") await renewal
+    else await assert.rejects(renewal, SignedOutError)
+    release.resolve()
+    assert.equal(await saving, change === "neither")
+    assert.equal(approvals, change === "neither" ? 1 : 0)
+    assert.equal(writes, 2)
+  } finally {
+    end()
+    setVariablesWriter(undefined)
+    gateway.close()
+  }
+})
 
 test("a connection token is renewed before it runs out, never on every ask, however short it lives or wrong the phone's clock", async () => {
   // A gateway once sent `expiresAt` in seconds. Read as milliseconds, every token looked due at once: a phone

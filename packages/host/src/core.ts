@@ -794,13 +794,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     : new ProjectVariables({
         git,
         values: variableValues,
-        account: async () => {
-          const cloud = late.cloud
-          if (!cloud?.variables) return { blocked: "signed-out" as const }
-          const blocked = await cloud.cloudBlocked?.().catch(() => "signed-out" as const)
-          if (blocked) return { blocked }
-          return { store: cloud.variables, device: await cloud.deviceId().catch(() => undefined) }
-        },
+        account: () => ProjectVariables.deviceAccount(late.cloud),
         repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
       })
   if (config.machineAgentFd !== undefined && onLinux()) variableValues.followPlaced()

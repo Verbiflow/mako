@@ -137,7 +137,7 @@ function FinAskSteps({ apex, asks, own = false }: { apex: string; asks: readonly
         </>
       }
     >
-      <FinAskRow key={`${ask.fin}:${ask.ask.id}`} apex={apex} ask={ask} />
+      <FinAskRow key={JSON.stringify([apex, ask.fin, ask.ask.id])} apex={apex} ask={ask} />
     </AskCard>
   )
 }

@@ -165,7 +165,7 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
           <ProposalAsk item={item} sending={sending} setSending={setSending} />
         ) : item.kind === "agent-ask" && item.ask.want.kind === "variables" ? (
           <div data-ask-answers className="flex min-w-0 flex-col gap-1.5 pt-1 pl-7">
-            <VariablesAsk said={[item.ask.want.why]} provide={item.ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(item.conversation, item.ask, allow)} />
+            <VariablesAsk key={item.key} said={[item.ask.want.why]} provide={item.ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(item.conversation, item.ask, allow)} />
           </div>
         ) : item.kind === "cause" ? (
           <CauseAsk item={item} />
@@ -173,7 +173,7 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
           <FinProposalAsk item={item} review={item.ask.ask.review} sending={sending} send={(answer) => settle(answerFin(item.apex.conversation, item.ask, answer))} />
         ) : item.kind === "fin" && item.ask.ask.provide ? (
           <div data-ask-answers className="flex min-w-0 flex-col pt-1 pl-7">
-            <VariablesAsk provide={item.ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => answerFin(item.apex.conversation, item.ask, { allow })} />
+            <VariablesAsk key={item.key} provide={item.ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => answerFin(item.apex.conversation, item.ask, { allow })} />
           </div>
         ) : (
           <div data-ask-answers className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1 pl-7">
@@ -207,7 +207,7 @@ function CauseAsk({ item }: { item: CauseInboxItem }) {
   const provide = first.kind === "agent-ask" ? (first.ask.want.kind === "variables" ? first.ask.want : undefined) : first.ask.ask.provide
   return (
     <div data-ask-answers data-inbox-cause={item.cause} className="flex min-w-0 flex-col gap-1.5 pt-1 pl-7">
-      {provide ? <VariablesAsk provide={provide} allow={`Provide to ${item.members.length}`} keep="Not now" onAnswer={(allow) => answerCause(item, allow)} /> : null}
+      {provide ? <VariablesAsk key={JSON.stringify(item.members.map((member) => member.key))} provide={provide} allow={`Provide to ${item.members.length}`} keep="Not now" onAnswer={(allow) => answerCause(item, allow)} /> : null}
     </div>
   )
 }

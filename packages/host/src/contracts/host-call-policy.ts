@@ -604,11 +604,6 @@ const replays = [
   "mako:cloud-carried-files-keep",
   /** The same word on the person's instruction files twice is one. */
   "mako:cloud-global-instructions-decide",
-  /** A variable written again with the same value, deleted again, or a project turned on again: the same end state. */
-  "mako:project-variables-write",
-  "mako:variables-put",
-  "mako:project-variables-remove",
-  "mako:project-variables-here",
   /** Asking for the snapshot to be made again while one is made is the same build. */
   "mako:environment-setup-rebuild",
   /** Connecting GitHub again with the same sign-in links the same GitHub user; a flow cancelled twice is gone. */

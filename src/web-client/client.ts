@@ -10,6 +10,8 @@ import { loadReadState } from "./read-state"
 import { RETURNED_EVENT, watchReturns, type Returned, type ReturnKind } from "./resume"
 import { setWakeDriver } from "@/lib/wake-device"
 import { setShareBridge } from "@/state/thread-shares"
+import { setVariablesWriter } from "@/state/project-variables"
+import { webVariablesWriter } from "./variables-writer"
 import { webWakeDriver } from "./wake-web"
 
 /** What the page that hosts the client gives it: where the gateway is, and this browser's sign-in. */
@@ -54,6 +56,8 @@ export class WebClient {
     this.gateway = gateway
     this.account = who.account
     this.deviceId = who.deviceId
+    const endWriter = setVariablesWriter(webVariablesWriter(gateway, who.account.id, who.deviceId))
+    this.#stops.push(endWriter, gateway.onSignedOut(endWriter))
     this.appViews = new RemoteAppViews(this)
     this.list = new AccountList(gateway, who.account.id)
     this.preferences = new WebPreferences(gateway, who.account.id)

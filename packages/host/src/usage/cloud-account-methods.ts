@@ -10,7 +10,7 @@ import type { DeviceTrust, TrustPostAnswer } from "@mako/protocol/device-trust"
 import type { SetupRepository, SetupStatus } from "@mako/protocol/setup-builds"
 import type { LandLeaseAnswer, LandLeaseAsk } from "@mako/protocol/land-lease"
 import { join } from "node:path"
-import type { AutomationCloudApi } from "../workspaces/index.js"
+import type { AutomationCloudApi, VariablesStore } from "../workspaces/index.js"
 import type { CloudFinAnswer, CloudFinPlace, CloudFinPlaced, CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { SourceProjectCommand, SourceProjectReceipt } from "@mako/protocol/source-project"
 import type { TreeEvidence, TreeEvidenceAsk, TreeEdgeAnswer, TreeEdgeAsk, TreeNoticeAnswer } from "@mako/protocol/tree-notices"
@@ -37,7 +37,6 @@ import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest, MoveHandOverState
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import type { CloudRepository, GitHubAccessAnswer } from "../contracts/cloud-threads.js"
 import type { CloudCarriedFile } from "../contracts/cloud-carried-files.js"
-import type { VariableListing, VariablePut, VariableScope, VariablesAnswer, VariablesTaken } from "@mako/protocol/variables"
 import type { CommitAuthor, GitHubAuthorship } from "../contracts/github-authorship.js"
 import type { GitHubCloudAccount } from "../contracts/github-sign-in.js"
 import type { CloudConnectionInput } from "../contracts/cloud-access.js"
@@ -313,15 +312,8 @@ export interface CloudAccount {
     put(repository: string, file: { path: string; data: Buffer; names: string[] }): Promise<CloudCarriedFile>
     remove(repository: string, path?: string): Promise<string[]>
   }
-  /** A project's environment variables in the account (`@mako/protocol/variables`): listed by name, written, removed; values only to a Mac turned on for the project. */
-  variables?: {
-    accountId?(): string | undefined
-    list(repository: string | undefined, thread?: string): Promise<VariablesAnswer | undefined>
-    put(put: VariablePut): Promise<VariableListing>
-    remove(name: string, scope: VariableScope, where: { repository?: string; thread?: string }): Promise<boolean>
-    here(repository: string, on: boolean): Promise<string[]>
-    take(repository: string, thread?: string): Promise<VariablesTaken>
-  }
+  /** Only a device enabled for the project can take values. */
+  variables?: VariablesStore
   /** The account's broker, for Setup: what it holds for this person, this device's answer to an ask, a revoke. */
   borrow?: {
     snapshot(since: number): Promise<BorrowSnapshot | null>
@@ -906,7 +898,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     variables: {
       accountId: () => cloud.accountId(),
       list: (repository, thread) => cloud.variables(repository, thread),
-      put: (put) => cloud.putVariable(put),
+      put: (put, owner) => cloud.putVariable(put, owner),
       remove: (name, scope, where) => cloud.removeVariable(name, scope, where),
       here: (repository, on) => cloud.variablesHere(repository, on),
       take: (repository, thread) => cloud.takeVariables(repository, thread),

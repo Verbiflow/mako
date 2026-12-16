@@ -463,6 +463,7 @@ function AgentAskCard({ ask, conversation, harness }: { ask: AgentAsk; conversat
       </div>
       {fields ? (
         <WebVariablesFields
+          key={JSON.stringify([conversation, ask.id])}
           provide={fields}
           allow="Provide"
           keep="Not now"

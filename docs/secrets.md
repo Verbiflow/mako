@@ -67,17 +67,43 @@ with OAuth and need no key.
 
 ## Environment values at process launch
 
-A device needs explicit permission under Settings › Projects & Git › Environment. Answering a variable
+A signed-in computer can manage project variables without access to hosted machines.
+To receive values it needs explicit permission under Settings › Projects & Git › Environment. Answering a variable
 request saves the value at its chosen scope. It leaves device permissions alone, including when a phone
 answers a request from another computer.
+
+The card keeps a draft only for its request and the sign-in that opened it. Switching accounts,
+devices or browser sessions clears the fields. Each write checks the original sign-in, including
+after token renewal. A change while saving stops subsequent fields and withholds approval. A write
+already sent may have landed. Check Environment before entering it again.
+
+The host binds listing, reading, writing, deleting and device access changes to the device
+enrollment that started them. An explicit 401 permits one retry under that same enrollment.
+A replacement device on the same account cannot inherit the request or its reply. In a browser,
+a renewal that discovers a different account or device ends the old session, even if another
+request triggered the renewal while the card was saving.
 
 Launches for the same account, device, repository and Thread can share a read only if they started
 before the account answered. A later launch asks for fresh authorization for the whole set, even while
 the first launch is saving redaction prints. An earlier success saves the preliminary listing only.
+Concurrent launches on the same account and device share a checkout lookup and a
+listing for the same repository while each is in progress. Each Thread takes its own
+values and rechecks its checkout. A failed lookup leaves the next launch free to retry.
 The host checks the account before and after Git resolves the project and checks the repository again
 before using the answer. If access changes or the account cannot answer, a new process starts without
 the old values. Existing processes keep their starting environment.
-Cloud machines use their separate placement path. Neither path puts values in the Thread's Git checkpoint.
+Devices and hosted machines use the same scoped variable grants. A device takes values only
+for a project enabled on that computer. If the gateway has no variable endpoint, later
+launches on that device and account skip the lookup. Opening Environment checks again.
+A network failure leaves the next launch free to retry. A hosted machine receives its authorized variables at
+placement. Syncing the project grants neither permission and puts no values in the Git checkpoint.
+
+Environment discards open forms and pending replies when the account or device changes.
+The host checks each edit against the account, device and repository that supplied the form.
+If the host disconnects before confirming a write, removal or device switch, Mako leaves the
+outcome unconfirmed. Reopen Environment to check the current state before making another edit.
+A folder without a GitHub origin receives no account variables, including personal ones.
+Open its repository to manage them.
 
 Settings matches a Thread to the local checkout or its mapped worktree. A matching
 folder name on another server is insufficient. Changing access supersedes earlier
