@@ -358,8 +358,8 @@ test("a Mac's projects are its Sessions' folders, a worktree's counted for its p
     row(34, { folder: "/home/node/cloud-only", activityAt: at(9) }),
   ]
   const worktrees = { root: "/Users/ana/.mako/worktrees", worktrees: [{ path: "/Users/ana/.mako/worktrees/w1/api", thread: uuid(77), repoRoot: "/Users/ana/api", project: "/Users/ana/api", branch: "mako/w1", base: "abc", createdAt: 0 }] }
-  // SAFETY: a worktree as `mako:worktrees` answers it; its Thread ID is a branded string.
   assert.deepEqual(macProjects(rows, STUDIO, undefined), [], "legacy worktrees stay hidden until their owner resolves them")
+  // SAFETY: a worktree as `mako:worktrees` answers it; its Thread ID is a branded string.
   const projects = macProjects(rows, STUDIO, worktrees as Parameters<typeof macProjects>[2])
   assert.deepEqual(projects.map((project) => [project.name, project.usedAt]), [["api", Date.parse(at(8))], ["web", Date.parse(at(4))]])
 })
