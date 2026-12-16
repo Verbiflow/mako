@@ -8876,7 +8876,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     return {
       source: "live",
       conversation,
-      session: thread?.sessions[0],
+      // The newest Session or an older one with a question can own this journal. Both arrays use membership order.
+      session: thread?.sessions[this.sessionsOf(edge.child).findIndex((journals) => journals.includes(conversation))],
       ...(session.nativeId && { nativeId: session.nativeId }),
       ...(session.nativePath && { path: session.nativePath }),
       ...(title && { title }),
