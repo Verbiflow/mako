@@ -292,9 +292,35 @@ coverage, not global uniqueness. Truncated text cannot establish exact equality.
 Returning a view emits compact lines once; `.nodes` exposes structured data and
 `.diff(previous)` returns changes without carrying old refs. Images are explicit.
 
-Refs belong to the exact target's latest observation and expire on mutation.
-Coordinates require that target's latest screenshot `view` token. Reobserve
-before the next ref-based action; never carry tokens by label or position.
+A page ref names the same DOM node across reads. A replacement that looks
+identical gets a different ref. Navigation, including a same-document route
+change, retires earlier refs and screenshot coordinates. A native ref lasts
+for one window snapshot. Observe after claiming a tab, including a claim
+after reconnect. A preview frame cannot authorize input.
+
+The browser checks the lease and document again after a queue or live pointer
+wait. A small script in an isolated world tracks composition, focus, route and
+viewport changes without reading typed text. If the document cannot answer,
+input waits for a fresh observation. The check cannot certify physical IME
+state outside this renderer. Native input checks the host's Stop decision,
+window and snapshot before dispatch. A configured host that stops answering
+cannot grant input. A standalone session needs no host.
+
+An SDK receipt identifies agent input and the selected device. The host
+already associates each session with its acting Thread. Tab events distinguish
+an agent dispatch from a person starting a picker. Watching a preview confers
+no input rights. A later popup or a change observed in the page alone cannot
+identify who caused it.
+
+For optional evidence, use `await toggle.click({effects:true})` on a locator.
+The same option works with `setValue`, `pressKey` and `selectOption`. It adds
+one scoped read of at most two matches. The receipt's `effect` reports a
+changed route or document, or the control's role and which states changed.
+A value change is reported without the value. Unchanged means the sampled
+states looked the same. Missing identity, an interrupted guard or ambiguous
+evidence leaves the effect unavailable. Test the intended result separately
+with `await toggle.expect({states:{checked:true}})`.
+
 Unknown outcomes require observation and are never automatically replayed.
 A caught control fault, the CLI error and the js report's error carry
 `recovery.dispatch` for that call or failing step alone (`not-sent`, `sent`

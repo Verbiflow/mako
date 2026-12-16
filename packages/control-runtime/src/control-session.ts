@@ -98,7 +98,7 @@ import {
   type ComputerDriverProcess,
   type DriverSuperseded,
 } from "./computer-driver-client.js"
-import { connectBrokeredDriver, type BrokeredDriverEndpoint } from "./driver-broker-client.js"
+import { connectBrokeredDriver, DriverNotDispatchedError, type BrokeredDriverEndpoint } from "./driver-broker-client.js"
 import { execFile } from "./processes.js"
 
 import { realpath } from "node:fs/promises"
@@ -1132,12 +1132,14 @@ export function createControlSession(
     name: string,
     args: JsonObject,
     options: { signal?: AbortSignal; timeout: number },
-    hasCursor: boolean
+    hasCursor: boolean,
+    beforeRenewal?: () => Promise<void>
   ) => {
     const reply = await connection.callTool(name, { ...args, session }, options)
     if (!endedDriverSession(toolResultSchema.parse(reply), session)) return reply
     session = `mako-${taskId}-${randomUUID().slice(0, 8)}`
     if (hasCursor) await quietAgentCursor(options.signal)
+    await beforeRenewal?.()
     return connection.callTool(name, { ...args, session }, options)
   }
   const AGENT_CURSOR_TOOLS = new Set([
@@ -1454,19 +1456,6 @@ export function createControlSession(
       )
         args.window_id = remembered.window_id
     }
-    if (args.delivery_mode === "foreground" && input.properties?.pid) {
-      try {
-        await verifyForegroundInput(connection, args, signal)
-      } catch (error) {
-        throw new ControlFault(
-          "foreground-unavailable",
-          error instanceof Error
-            ? error.message
-            : "Target focus could not be verified.",
-          "not-dispatched"
-        )
-      }
-    }
     let checkPlace = sdkPlace
     // Coordinates read off a screenshot are refused once its window moved, resized or got a sheet over it.
     if (COORDINATE_TOOLS.has(tool.name) && args.view !== undefined) {
@@ -1515,28 +1504,50 @@ export function createControlSession(
         : undefined
       await nativePointer.before({ ...pointed, visible: nativePointVisible(onScreen, pointed) }, signal)
       signal.throwIfAborted()
-      // A sheet can open during the glide. Ask about Stop last, even after a slow window read.
+    }
+    // Nothing may wait for a pointer glide or a session renewal on the strength
+    // of the earlier focus or Stop answer. Ask about Stop last.
+    const checkInput = async () => {
       await checkPlace?.()
+      if (args.delivery_mode === "foreground" && input.properties?.pid) {
+        try {
+          await verifyForegroundInput(connection, args, signal)
+        } catch (error) {
+          throw new ControlFault(
+            "foreground-unavailable",
+            error instanceof Error
+              ? error.message
+              : "Target focus could not be verified.",
+            "not-dispatched"
+          )
+        }
+      }
       if (driven) {
         const refused = driveRefusal(await nativeDrive.before(driven, signal, "check"))
         if (refused) throw refused
       }
       signal.throwIfAborted()
-      if (snapshotId && remembered && snapshots.get(snapshotId) !== remembered)
+      if (closed || connection !== client)
+        throw new ControlFault("session-closed", "The driver changed. Observe the exact window again. Nothing was sent.", "not-dispatched")
+      if (snapshotId && remembered && (snapshots.get(snapshotId) !== remembered ||
+          (driven && (driven.pid !== remembered.pid || (driven.windowId !== undefined && driven.windowId !== remembered.window_id)))))
         throw new ControlFault(
           "stale-reference",
-          "The window's snapshot changed while the pointer was moving. Observe this window again. Nothing was sent.",
+          "The snapshot changed or belongs to a different window. Observe this window again. Nothing was sent.",
           "not-dispatched"
         )
     }
+    if (driven || pointed || checkPlace) await checkInput()
     const startedAt = Date.now()
     invocation.beforeDispatch?.(driverArgs)
     let reply: Awaited<ReturnType<ComputerDriverClient["callTool"]>>
     try {
       reply = driverArgs.session === session
-        ? await callInSession(connection, tool.name, driverArgs, { signal, timeout: 60_000 }, hasCursor)
+        ? await callInSession(connection, tool.name, driverArgs, { signal, timeout: 60_000 }, hasCursor, checkInput)
         : await connection.callTool(tool.name, driverArgs, { signal, timeout: 60_000 })
     } catch (error) {
+      if (error instanceof DriverNotDispatchedError)
+        throw new ControlFault("driver-unavailable", error.message, "not-dispatched")
       if (!(error instanceof ComputerDriverExitedError) || closed) throw error
       throw NATIVE_READ_TOOLS.has(tool.name)
         ? new ControlFault(
@@ -2083,6 +2094,9 @@ export function createControlSession(
       )
     }
     const state = parsedSnapshot.data
+    if ((state.pid !== undefined && state.pid !== request.target.pid) ||
+        (state.window_id !== undefined && state.window_id !== request.target.window_id))
+      throw new ControlFault("stale-target", "The driver returned a different window. Observe the exact window again.", "not-dispatched")
     const availableLines = elementLines(state.elements, {
       interactive: request.interactive,
       query: request.query,
@@ -3156,7 +3170,7 @@ export function createControlSession(
       handles:
         "control.app({pid}).windows(), control.app({pid}).window(window_id), control.window({pid,window_id}), control.tab({kind:'page',browser,tab,generation,lease}) or control.tab(receipt) with a whole CLI open/claim receipt, await control.openTab({browser?,url?,name?,background?,disposition?,lifetime?,context?}), await control.claimTab({browser,tab,takeover?}). Store handles in state across exec commands. App windows are selected explicitly; no implicit first window.",
       actions:
-        "await handle.capabilities() returns this window’s routes or this page transport’s supported workflows, without a screenshot. handle.locator({role,name,within?}) keeps semantic intent; name is an exact string or {prefix}, {contains} or a RegExp for live text. .locator({role,name}) nests scopes, .read({max?}) reads just that element’s subtree, .click(), .setValue(value), .pressKey(key), .selectOption({value}|{label}) and, on pages, .hover(), .dragTo(locator|ref|point), .scrollIntoView() and .inspect() each read once, require one complete match, then dispatch once. No retries. await handle.observe({within?:[{role,name}],match?:{role,name?},query?,interactive?,max?}); match:{role:'button'} keeps every button; Native window.observe also accepts maxDepth:1..25 (e.g. 5 for outer dialog controls); depth-limited reads remain incomplete when descendants are omitted and cannot prove absence or uniqueness. handle.setValue(ref,value), click(ref|{x,y,view},{button?,count?}), activate(ref), pressKey(key,{modifiers?,ref?}), scroll({deltaX?,deltaY?,at?}), selectOption(ref,{value}|{label}), events({after?,limit?}). Mutations return {status:'dispatched',actionId,route,delivery,verification:'not-requested',guard,settling?,focus_change?}, printed as one line (dispatched set-text e4 · route · delivery, plus guard, settling or focus_change when they say something); focus_change reports an observed native focus interruption (even if restored); reobserve before another action, never replay it. Missing focus_change is not proof of continuous focus isolation. native settling reports notification quiet/deadline/unavailable, never action success. A page ref (e12) names one element of the current document. Reads (observe, screenshot, inspect, expect, waitFor) keep it valid; anything that can change the page expires the tab's refs: actions, evaluate, cdp, hover, scroll and navigation. A native ref (n12) is valid only in that window's latest observation. A ref from another target is refused. handle.steps([{do:'click'|'setValue'|'pressKey'|'scroll'|'selectOption', at?:{role,name,within?}|{x,y,view}, text?, key?, modifiers?, option?, deltaX?, deltaY?, button?, count?, expect?, timeoutMs?, destructive?, say?}], {allowDestructive?}) sends several inputs in one call, each once and in order, each element found fresh by role and name (refs expire after the first input, so steps take none). A step's expect is an element expectation or, on a tab, a page condition, waited for before the next step; the first that doesn't appear throws step-unmet with the step, what it expected and what the target showed, and the steps after it are not sent. A failed step keeps its own code and outcome; an unknown one is never sent again. Every step and expectation is checked before the first is sent. A press on a control named for deleting, sending, paying, publishing or closing, or a command chord that quits, closes, sends or deletes, is destructive and refused with destructive-step unless {allowDestructive:true}; a point click must say destructive:true or false itself. Returns {status:'completed',steps:[{step,did,receipt,saw?}]}, printed one line per step.",
+        "await handle.capabilities() returns this window’s routes or this page transport’s supported workflows, without a screenshot. handle.locator({role,name,within?}) keeps semantic intent; name is an exact string or {prefix}, {contains} or a RegExp for live text. .locator({role,name}) nests scopes, .read({max?}) reads just that element’s subtree, .click(), .setValue(value), .pressKey(key), .selectOption({value}|{label}) and, on pages, .hover(), .dragTo(locator|ref|point), .scrollIntoView() and .inspect() each read once, require one complete match, then dispatch once. No retries. Pass {effects:true} to locator.click, setValue, selectOption or pressKey for one scoped readback. receipt.effect reports observed changes without field text, or unavailable. Use expect for exact confirmation. await handle.observe({within?:[{role,name}],match?:{role,name?},query?,interactive?,max?}); match:{role:'button'} keeps every button; Native window.observe also accepts maxDepth:1..25 (e.g. 5 for outer dialog controls); depth-limited reads remain incomplete when descendants are omitted and cannot prove absence or uniqueness. handle.setValue(ref,value), click(ref|{x,y,view},{button?,count?}), activate(ref), pressKey(key,{modifiers?,ref?}), scroll({deltaX?,deltaY?,at?}), selectOption(ref,{value}|{label}), events({after?,limit?}). Mutations return {status:'dispatched',actionId,route,delivery,verification:'not-requested',guard,settling?,focus_change?}, printed as one line (dispatched set-text e4 · route · delivery, plus guard, settling or focus_change when they say something); focus_change reports an observed native focus interruption (even if restored); reobserve before another action, never replay it. Missing focus_change is not proof of continuous focus isolation. native settling reports notification quiet/deadline/unavailable, never action success. A page ref (e12) names one element of the current document. Reads (observe, screenshot, inspect, expect, waitFor) keep it valid; anything that can change the page expires the tab's refs: actions, evaluate, cdp, hover, scroll and navigation. A native ref (n12) is valid only in that window's latest observation. A ref from another target is refused. handle.steps([{do:'click'|'setValue'|'pressKey'|'scroll'|'selectOption', at?:{role,name,within?}|{x,y,view}, text?, key?, modifiers?, option?, deltaX?, deltaY?, button?, count?, expect?, timeoutMs?, destructive?, say?}], {allowDestructive?}) sends several inputs in one call, each once and in order, each element found fresh by role and name (refs expire after the first input, so steps take none). A step's expect is an element expectation or, on a tab, a page condition, waited for before the next step; the first that doesn't appear throws step-unmet with the step, what it expected and what the target showed, and the steps after it are not sent. A failed step keeps its own code and outcome; an unknown one is never sent again. Every step and expectation is checked before the first is sent. A press on a control named for deleting, sending, paying, publishing or closing, or a command chord that quits, closes, sends or deletes, is destructive and refused with destructive-step unless {allowDestructive:true}; a point click must say destructive:true or false itself. Returns {status:'completed',steps:[{step,did,receipt,saw?}]}, printed one line per step.",
       observations:
         "A printed page observation starts with page \"title\" url · viewport at y=N of H, then one element per line, indented under its shown container: ref role \"name\" then value=, url= (unnamed links), level= (headings) and states such as checked, expanded=false, disabled, focused. Prose prints as text: lines with plain links inside as [name](e12). Each fact prints once: unnamed wrappers, names cells take from their contents, and text, images or headings a control's name already holds are left out; an unnamed list, row or cell with one row gives way to it. Text and unnamed grouping lines carry no printed ref, but every node keeps its ref in nodes. interactive, query and match print a flat list, never joined. A page past max prints rows a–b of N and the observe({offset}) that reads on; offset applies to pages only. Observation has page, viewport, nodes, lines, coverage, nextOffset; get({role,name,within?}) returns one node object; pass node.ref (a string) to setValue/click/activate, not the node object. select({role?,name?,text?,roles?,states?,includeAncestors?,max?}), diff(previous). Return .nodes only when full structured output is needed. role/name match like get/locator: a string name is exact, and {prefix}, {contains} (both ignore case and repeated spaces) or {regex,flags} match live text; text searches role, accessibility name, value and visibleText, not arbitrary DOM text. Page controls report visibleText when the accessible name does not contain their shown label (a button showing 'Generate' may be named 'Create image'); matching still uses the name, and a miss names the control whose visible text you asked for. Each within scope is an observed role and name, e.g. [{role:'form',name:'Shipping'}], or the role alone when only one container has it, e.g. [{role:'main'}]; do not invent a container. An ambiguous or missing scope is refused before anything runs. A miss lists the observed names of that role. No automatic emission or screenshots. Native web text fields report inputRoute:page and pageBrowser when connected; claim and observe that exact page before typing. Roles ignore case and macOS's AX prefix (Button, button and AXButton are one role), but native and browser roles still differ (TextField vs textbox): copy the role from an observation. No app-specific instructions are assumed.",
       assertions:
@@ -3176,6 +3190,7 @@ export function createControlSession(
       ? { version: reference.version, [args.topic]: reference[args.topic] }
       : { ...reference, topics: CONTROL_HELP_TOPICS }
   }
+  const stopped = new AbortController()
   let controlTail: Promise<unknown> = Promise.resolve()
   const commands: Array<{
     id: string
@@ -3224,12 +3239,12 @@ export function createControlSession(
     command: ComputerArguments,
     signal: AbortSignal
   ): Promise<JsonValue> => {
-    const args = { ...command }
+    signal = AbortSignal.any([signal, stopped.signal])
+    const args = structuredClone(command)
     delete args.action
     const invoke = async () => {
-      if (closed)
-        throw new Error("Local Control is closing; no new action was accepted")
-      signal.throwIfAborted()
+      if (closed || signal.aborted)
+        throw new ControlFault("cancelled", "Control stopped while queued. Nothing was dispatched.", "not-dispatched")
       if (action === "status") {
         controlInput(z.object({}).strict().safeParse(args), "status options", "Use control.status().")
         return status()
@@ -3568,6 +3583,7 @@ export function createControlSession(
     close(): Promise<void> {
       return (finishing ??= (async () => {
         closed = true
+        stopped.abort()
         const pendingConnection = starting
         observations.close()
         await runtime?.close()

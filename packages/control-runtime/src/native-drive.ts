@@ -8,7 +8,7 @@ import { NativeDriveAnswerSchema, type NativeDriveAnswer, type NativeDriveReques
  * when they take over with their own keyboard, mouse or trackpad. A paused or stopped Thread's input is refused here,
  * before the driver is asked, with words that say it is the person's decision and how it resumes.
  *
- * A host that can't be reached lets the input go: without it nothing on the person's screen offers a pause either.
+ * Standalone control has no host. Once a host is configured, losing its answer cannot undo a person's Stop.
  */
 
 const AnswerSchema = z.lazy(() => z.object({ ok: z.literal(true), value: NativeDriveAnswerSchema }))
@@ -46,7 +46,10 @@ export function driveRefusal(answer: NativeDriveAnswer): ControlFault | undefine
     )
 }
 
-/** Asks the host before an input; every failure of the request itself lets the input go. */
+function unavailable(): never {
+  throw new ControlFault("drive-unavailable", "Cannot confirm that computer control is still active. Reconnect and observe the window again. Nothing was sent.", "not-dispatched")
+}
+
 export class NativeDriveGate {
   private readonly env: NodeJS.ProcessEnv
   private readonly send: typeof fetch
@@ -58,10 +61,12 @@ export class NativeDriveGate {
   async before(request: NativeDriveRequest, signal?: AbortSignal, mode: "show" | "check" = "show"): Promise<NativeDriveAnswer> {
     const url = this.env.MAKO_CONTROL_URL
     const token = this.env.MAKO_CONTROL_TOKEN
-    if (!url || !token) return { state: "active" }
+    signal?.throwIfAborted()
+    if (!url && !token) return { state: "active" }
+    if (!url || !token) unavailable()
     try {
       const endpoint = new URL(url)
-      if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1") return { state: "active" }
+      if (endpoint.protocol !== "http:" || endpoint.hostname !== "127.0.0.1") unavailable()
       endpoint.pathname = "/computer-drive"
       const timeout = AbortSignal.timeout(DRIVE_ANSWER_LIMIT_MS)
       const response = await this.send(endpoint, {
@@ -76,10 +81,10 @@ export class NativeDriveGate {
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       })
       const answer = AnswerSchema.safeParse(await response.json())
-      return answer.success ? answer.data.value : { state: "active" }
+      if (response.ok && answer.success) return answer.data.value
     } catch {
       signal?.throwIfAborted()
-      return { state: "active" }
     }
+    unavailable()
   }
 }
