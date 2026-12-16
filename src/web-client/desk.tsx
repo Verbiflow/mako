@@ -64,7 +64,7 @@ import { useWebClient } from "./client"
 import { followListing } from "./desk-listing"
 import { FinOfApexContext, childSession, placedSessionOf } from "./fin-of-apex"
 import { PhoneApexDigest } from "./apex-digest"
-import { StartForm, StartSheet, type StartIn } from "./new-thread"
+import { StartForm, StartSheet, type AddingTo, type StartIn } from "./new-thread"
 import { projectPlace } from "./places"
 import type { ScreenRoute, WebRoute } from "./route"
 import { routeHref } from "./route"
@@ -75,7 +75,7 @@ import { useIsWebApex } from "./apexes"
 import { archiveWithUndo } from "./archive-thread"
 import { ThreadActions, ThreadBody } from "./thread"
 import { TranscriptLoading } from "./transcript-loading"
-import { foldThreads, openingSession, sessionTarget, subtitle, threadById, type WebThread } from "./threads"
+import { CLOUD_WHERE, foldThreads, openingSession, ownerOf, subtitle, threadById, type WebThread } from "./threads"
 import { useThread } from "./use-thread"
 import { ConnectMac } from "./connect-mac"
 import { macConnection } from "./mac-connection"
@@ -518,7 +518,7 @@ function DeskThread({ threadId, sessionId, addSessionRef, onArchived, onSession,
   }, [client, seenThread])
   const session = thread ? (thread.sessions.find((each) => each.row.session === (sessionId ?? openedOn)) ?? openingSession(thread)) : undefined
   if (thread && session && sessionId === undefined && openedOn !== session.row.session && !thread.sessions.some((each) => each.row.session === openedOn)) setOpenedOn(session.row.session)
-  const addingTo = thread && session && !thread.archived ? sessionTarget(session, apex) : undefined
+  const addingTo: AddingTo | undefined = thread && session?.row.folder && !thread.archived && !session.quietSince ? { thread: thread.id, folder: session.row.folder, owner: ownerOf(session), where: session.where === CLOUD_WHERE ? "Cloud" : session.where, conversation: session.row.conversation, harness: session.row.harness, ...(apex && { apex: true as const }) } : undefined
   const canAdd = addingTo !== undefined
   useEffect(() => {
     addSessionRef.current = canAdd

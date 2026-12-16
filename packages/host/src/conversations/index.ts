@@ -284,7 +284,6 @@ export interface ConversationsDeps {
   elsewhere?(conversation: string): boolean
   git: Git
   publicationOwner?: () => string | undefined
-  checkWebStart?: LiveDependencies["checkWebStart"]
   threads: Threads
   harnesses: Harnesses
   workspaces: Workspaces
@@ -531,7 +530,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...(deps.start && { start: deps.start }),
     threads: threads.store ?? undefined,
     publicationOwner: deps.publicationOwner,
-    checkWebStart: deps.checkWebStart,
     mcpSnapshot: deps.mcpSnapshot,
     workspaceSnapshots,
     rewindWriters: deps.rewindWriters,
@@ -1172,8 +1170,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-start", async (harness: string, asked: string, options: LiveStartOptions) => {
     // Only the account router can confirm a listed project. A disconnected router cannot turn it into a local start.
     if (options.listedProject) throw new Error("Reconnect to the project’s device before starting a Thread.")
-    if (options.webSource && (options.resume || options.threadPath || options.parent || options.apex || options.apiRun || options.worktree || options.worktreeStart || options.device || options.cloud || options.purpose || !options.initialRequest))
-      throw new Error("Open the project again to start a conversation.")
     // On a slot, a conversation begun in the cloud (a new tab of the Thread) names the device's folder: it's the slot's.
     const cwd = deps.slotFolders?.here(asked) ?? asked
     const began = performance.now()

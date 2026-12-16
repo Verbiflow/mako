@@ -8,7 +8,6 @@ import { byLastWorked, openingChoice, sessionStanding, staleTarget, type OpenedB
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { runPlace, type RunPlace } from "@mako/host/contracts/account-devices"
 import { leadSession, threadName } from "@mako/host/contracts/thread-names"
-import { projectName } from "./device-projects"
 import { webHarnessLabel } from "./labels"
 import type { AccountListState, WebDevice } from "./account-list"
 import type { Owner } from "./start"
@@ -92,21 +91,6 @@ export function waitingRank(thread: Pick<WebThread, "waitingFor">): number {
 }
 export const CLOUD_WHERE = "the cloud"
 
-/**
- * The `+` of a Thread that's already running somewhere: a new Thread in its place, or on an Apex a new conversation of
- * it (`docs/one-conversation.md`). Its place and folder are the Thread's.
- */
-export interface AddingTo {
-  row: ListedSession
-  where: string
-  apex?: true
-}
-
-export function sessionTarget(session: WebSession, apex: boolean): AddingTo | undefined {
-  if (!session.row.folder || session.quietSince) return
-  return { row: session.row, where: session.where === CLOUD_WHERE ? "Cloud" : session.where, ...apex && { apex: true } }
-}
-
 /** The words for where a Session runs: its device's name, or the cloud. */
 export function whereOf(row: ListedSession, devices: ReadonlyMap<string, WebDevice>): string {
   // A cloud Thread on one of the person's own machines is where that machine is.
@@ -124,7 +108,9 @@ function standingOf(state: ListedState, quiet: boolean, moving: boolean): Thread
 }
 
 export function projectOf(folder: string | undefined): string | undefined {
-  return folder ? projectName(folder) : undefined
+  if (!folder) return undefined
+  const parts = folder.split("/").filter(Boolean)
+  return parts.at(-1)
 }
 
 /** One listed row as the browser holds it: who answers it, where it runs, and how a window lists it. */

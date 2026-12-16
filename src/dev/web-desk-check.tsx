@@ -166,36 +166,20 @@ const OTHER_PLACES: Array<[string, WebDevice]> = [
   ["5f0d0000-0000-4000-8000-00000000a0a0", { id: "5f0d0000-0000-4000-8000-00000000a0a0", kind: "desktop", name: "Den", platform: "macOS 26.0", appVersion: "0.4.0", link: { up: false, at: new Date(Date.now() - 40 * 60_000).toISOString(), quiet: true, why: "sleep" } }],
   [STALE_MAC, { id: STALE_MAC, kind: "desktop", name: "Attic", platform: "macOS 26.0", appVersion: "0.1.37", link: LINK_UP }],
 ]
-// `?projects` shows an account without hosted compute, including two locations for the same repository.
-const WINDOWS = uuid("windows", 1)
-const projectRows = search.has("projects") ? [
-  [STUDIO, "/Users/someone/shop", "https://github.com/example/shop"],
-  [WINDOWS, "D:\\work\\storefront", "https://github.com/example/shop"],
-  [OTHER_PLACES[0]![0], "/srv/projects/ledger"],
-  [OTHER_PLACES[1]![0], "/home/dev/training"],
-] as const : []
-const projects = projectRows.map(([deviceId, folder, url], index) => row({
-  session: uuid(folder, 1), thread: uuid(folder, 2), conversation: uuid(folder, 3), harness: "claude", title: "Work in " + folder,
-  runsOn: { kind: "device", deviceId }, folder, createdAt: now, activityAt: new Date(Date.now() - index * 60_000).toISOString(),
-  ...url && { repository: { url } },
-}))
 threadsStore.set({ composerHarness: "claude", descriptors: fixtureHarnesses })
 store.set({ messages: [], stream: null })
 accountListStore.set({
-  accountId: "account-check",
   phase: "live",
-  ...projects.length && { quiet: new Map([[OTHER_PLACES[1]![0], now]]) },
   ...(LISTED === "off" && { quiet: new Map([[STUDIO, new Date(Date.now() - 25 * 60_000).toISOString()]]) }),
   // `&why=sleep|quit|sign-out`: what the Mac said as it went, as the account's stream carries it.
   ...(QUIET_WHY && { quietWhy: new Map([[STUDIO, QUIET_WHY]]) }),
-  rows: projects.length ? projects : [...busy, pictures, apex, ...native],
+  rows: [...busy, pictures, apex, ...native],
   // `?machine`: the Threads run on a machine of the person's own, so the rail, the strip and the chip wear its server.
   // Each online by its runtime link, as the account's devices say a device that's on.
   devices: new Map([
     [STUDIO, search.has("machine") ? { id: STUDIO, kind: "runtime", name: "build-box", platform: "Linux x64 · Ubuntu 24.04", link: LINK_UP } : { id: STUDIO, kind: "desktop", name: "Studio", platform: "darwin", link: LINK_UP }],
     [PLACED_DEVICE, { id: PLACED_DEVICE, kind: "runtime", name: PLACED_WHERE, platform: "Linux x64 · Debian GNU/Linux 12", link: LINK_UP }],
-    ...(search.has("places") || projects.length ? OTHER_PLACES : []),
-    ...(projects.length ? [[WINDOWS, { id: WINDOWS, kind: "desktop", name: "Work PC", platform: "win32", link: LINK_UP }] as const] : []),
+    ...(search.has("places") ? OTHER_PLACES : []),
   ]),
 })
 
@@ -352,7 +336,6 @@ if (search.get("side") === "setup") openSetup()
 if (search.get("setup")) setSetupSource(webSetup(client.gateway, "acct", () => []))
 
 function initialRoute(): WebRoute {
-  if (projects.length) return { kind: "new" }
   if (search.get("thread") === "busy") return { kind: "thread", thread: BUSY_THREAD, session: BUSY_SESSIONS[0].session }
   if (search.get("thread") === "pictures") return { kind: "thread", thread: PICTURE_THREAD, session: PICTURE_SESSION }
   if (search.get("thread") === "apex") return { kind: "thread", thread: APEX_THREAD, session: APEX_SESSION }

@@ -3784,26 +3784,6 @@ export class ThreadStore {
     return { conversations: this.journalsOf(session), natives }
   }
 
-  /** Keep a sibling's shared place and an Apex's Fin handover provisional until the first journal is written. */
-  startBeside(source: { thread: string; session: string; generation: number }, facts: JournalFacts, creator: string | undefined, commit: () => void): ThreadId {
-    return this.write(() => {
-      const session = SessionIdSchema.parse(source.session)
-      const placed = this.sessionPlacement(session)
-      const execution = this.execution(session)
-      if (placed?.session !== session || placed.thread !== source.thread || execution?.state !== "here" || execution.generation !== source.generation)
-        throw new Error("The Thread moved. Reopen it before starting another conversation.")
-      if (creator && !this.publication(creator).sessions.has(session)) throw new Error("Reopen this Thread on its account.")
-      if (!facts.session || this.sessionPlacement(facts.session) || this.journalPlacement(facts.conversationId))
-        throw new Error("This conversation already exists. Open it again.")
-      const actor = this.person()
-      const tab = this.createSession({ operationId: facts.conversationId, thread: placed.thread, session: facts.session, actor })
-      const registered = this.registerJournal(facts, actor, creator)
-      if (registered.session !== facts.session || registered.thread !== tab.thread) throw new Error("Reopen the Thread before starting another conversation.")
-      commit()
-      return registered.thread
-    })
-  }
-
   /**
    * A new, empty Session in an existing Thread: the `+` tab. It exists before
    * anything is sent so its draft and chips have an identity; its first

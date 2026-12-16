@@ -533,7 +533,6 @@ export interface Dependencies {
   dispatchHost?(): DispatchHost
   /** Only a fresh launch can establish the account that may publish a local journal. */
   publicationOwner?: () => string | undefined
-  checkWebStart?(source: NonNullable<LiveStartOptions["webSource"]>, cwd: string, beside: boolean): Promise<void>
   /**
    * Whether the account this binding's process runs on is being removed: the
    * session then lets go of it as soon as it is idle. Called on every idle
@@ -637,7 +636,7 @@ export interface LiveAccess {
   snapshot(id: string): LiveSnapshot | null
   summaries(): LiveSummary[]
   actor(explicit?: Actor): Actor | undefined
-  register(snapshot: LiveSnapshot, actor: Actor | undefined, creator?: string, registeredThread?: string): void
+  register(snapshot: LiveSnapshot, actor: Actor | undefined, creator?: string): void
   markPurpose(conversationId: string, purpose: StartPurpose, options: LiveStartOptions): void
   /** The name a new Thread was started under, kept as its own (`LiveThreads.markTitle`). */
   markTitle(conversationId: string, title: string): void
