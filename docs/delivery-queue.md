@@ -375,6 +375,12 @@ retry kind directly.
 An exception while inspecting native recovery evidence returns a typed retryable
 unavailability. Permanent unavailability still refuses; neither result permits a
 replacement session without the existing source and ownership checks.
+When a crash continuation is next in line, its transfer checks who holds the
+native session and reads the interrupted turn before opening a provider. This
+order also applies when a retry wakes a sleeping Thread. Opening the session
+first made Mako mistake its own provider for another owner on every retry.
+Messages already ahead of an ordinary switch still run on the current session.
+
 Transcript-only error messages carry an optional typed verdict through exchange
 splitting to the renderer. Without a verdict they show their original first line;
 the renderer never guesses a quota from unmarked or legacy error prose.

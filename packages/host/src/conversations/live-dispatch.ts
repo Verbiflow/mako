@@ -11,7 +11,6 @@ import { fromAnotherThread } from "../contracts/children.js"
 import { isMakoNote } from "../contracts/thread-identity.js"
 import { captureDispatchOrigin } from "./dispatch-origin.js"
 import { promptFingerprint } from "./live-assets.js"
-import { quietSwitch } from "../contracts/conversation-control.js"
 import { retireQuestionsForInput } from "../contracts/live-questions.js"
 import { nativePromptReference } from "../contracts/native-prompt-identity.js"
 import { advancePromptDelivery, type PromptDelivery, type PromptDeliveryEvidence } from "../contracts/prompt-delivery.js"
@@ -32,7 +31,7 @@ import { contextConversation, contextPrompt } from "./live-context.js"
 import { activeBinding, letGoLingering, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
-import type { LiveTransfers } from "./live-transfers.js"
+import { transferGoesFirst, type LiveTransfers } from "./live-transfers.js"
 import { baseUnread } from "./base-source.js"
 import { turnStart, usageMark } from "./live-settlement.js"
 import { captureNativeHistory, transcriptHolds, digestReceipt } from "./native-history.js"
@@ -414,10 +413,8 @@ export class LiveDispatch {
       return
     // Nor while a transfer is under way: once committed, its source may still be closing, and nothing goes on it.
     if (resident.transferring) return
-    // A switch waits for what was queued before it, as a switch asked for behind another waits for that one's message.
-    // A quiet one goes first: what's queued is for its destination.
     const transfer = transfers.pending(resident)
-    if (transfer && !(transfer.state.kind === "queued" && !quietSwitch(transfer) && resident.snapshot.requests.some((request) => request.status === "queued" && request.id !== transfer.input.id && (request.createdAt ?? 0) <= transfer.createdAt))) {
+    if (transferGoesFirst(transfer, resident.snapshot.requests)) {
       transfers.start(resident)
       return
     }

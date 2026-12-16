@@ -91,6 +91,14 @@ function closeRetiredMove({ error }: FailureBoundary): string {
   return `Its harness couldn't be closed: ${errorMessage({ error })} Nothing changed.`
 }
 
+/** Earlier messages go to the current session first. A quiet switch carries the queue to its destination. */
+export function transferGoesFirst(transfer: ContextTransfer | undefined, requests: readonly LiveRequest[]): boolean {
+  if (!transfer) return false
+  if (transfer.state.kind !== "queued" || quietSwitch(transfer)) return true
+  return !requests.some((request) => request.status === "queued" && request.id !== transfer.input.id &&
+    (request.createdAt ?? 0) <= transfer.createdAt)
+}
+
 /** Durable switch acceptance and provider preparation, separate from token ingestion. */
 export class LiveTransfers {
   private readonly host: LiveAccess

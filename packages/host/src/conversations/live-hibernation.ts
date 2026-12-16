@@ -17,7 +17,7 @@ import { releaseHold } from "./live-ledger.js"
 import { activeBinding, conversationControl, markSessionLost, launchAccount, launchCalls, launchFinStop, launchRouting, launchSuggestions, noteStartedWith, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import type { ThreadEnvironment } from "../contracts/thread-environments.js"
 import { updateBinding } from "./live-sources.js"
-import { reconnectError } from "./live-transfers.js"
+import { reconnectError, transferGoesFirst } from "./live-transfers.js"
 import { WARM_FLOOR } from "./warm-limit.js"
 import { liveStep, stagedCall, stagedWait } from "../base/live-steps.js"
 
@@ -26,7 +26,7 @@ export const PROVIDER_IDLE_MS = 10 * 60_000
 export const PROVIDER_WARM_LIMIT = WARM_FLOOR
 
 type HibernationAccess = Pick<LiveAccess,
-  "dependencies" | "residents" | "resident" | "load" | "flush" | "noteWork" | "drain" | "moves" | "retireFromAccount" | "locateNativePath" |
+  "dependencies" | "residents" | "resident" | "load" | "flush" | "noteWork" | "pending" | "drain" | "moves" | "retireFromAccount" | "locateNativePath" |
   "failedStart" | "returnFromRemovedWorktree" | "restoreRetiredWorktree" | "driverEvents" | "reconcileCut" | "restartContinued" | "reconnectQueued" | "stopMark">
 
 /**
@@ -531,6 +531,9 @@ export class LiveHibernation {
       resident.snapshot.session.status === "closed"
     )
       return
+    // The drain after this wake lets the transfer open its own session. Opening it here first would
+    // make the crash check see our own process holding the native file on every retry.
+    if (transferGoesFirst(this.access.pending(resident), resident.snapshot.requests)) return
     const binding = activeBinding(resident)
     const driver = dependencies.driver(binding?.provider ?? "")
     if (
