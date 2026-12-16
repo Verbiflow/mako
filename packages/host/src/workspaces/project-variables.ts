@@ -53,6 +53,9 @@ export type ProjectVariablesOptions = {
 /** How long a start waits for an answer before proceeding without account variables. */
 const TAKE_WAIT_MS = 3_000
 
+/** Personal changes can cancel an app read even while Git is still resolving its repository. */
+type AppRead = { repository?: string }
+
 type LaunchRead = {
   scope: VariableAccount
   repository: string
@@ -66,8 +69,8 @@ type LaunchRead = {
 export class ProjectVariables {
   readonly #options: ProjectVariablesOptions
   readonly #taken = new Map<string, LaunchRead>()
+  readonly #appReads = new Set<AppRead>()
   #sequence = 0
-  #revision = 0
 
   constructor(options: ProjectVariablesOptions) {
     this.#options = options
@@ -160,7 +163,12 @@ export class ProjectVariables {
   }
 
   #forget(repository?: string, onlyThread?: string): void {
-    if (!onlyThread) this.#revision++
+    // Apps never take Thread values. A personal change affects every app, a project change only its own.
+    if (!onlyThread) {
+      for (const read of this.#appReads) {
+        if (!repository || read.repository === repository) this.#appReads.delete(read)
+      }
+    }
     for (const [thread, entry] of this.#taken) {
       if ((repository && entry.repository !== repository) || (onlyThread && thread !== onlyThread)) continue
       this.#taken.delete(thread)
@@ -171,11 +179,12 @@ export class ProjectVariables {
   /** An app can outlive its caller and be shared. Take only the device's personal and project grants, without a Thread. */
   async prepareApp(checkout: string, cwd: string, approved: () => Promise<boolean>): Promise<Record<string, string>> {
     const { git, repositoryOf, values } = this.#options
-    const revision = this.#revision
+    const read: AppRead = {}
+    this.#appReads.add(read)
     try {
       const scope = await this.#account()
       if ("blocked" in scope || !scope.device || !scope.account) return {}
-      const current = async () => sameAccount(scope, await this.#account()) && this.#revision === revision
+      const current = async () => sameAccount(scope, await this.#account()) && this.#appReads.has(read)
       // A mirrored parent can point at any project. Require the process itself to be in the approved Git checkout,
       // even after setup or a change to a link, nested repository, or worktree-specific origin.
       const resolve = async () => {
@@ -186,6 +195,7 @@ export class ProjectVariables {
         if (await recipeProjectKey(git, checkout) === recipeRepositoryKey(repository)) return repository
       }
       const repository = await resolve()
+      read.repository = repository
       if (!repository || !await current()) return {}
       const listing = await withDeadline(scope.store.list(repository), TAKE_WAIT_MS)
       if (!listing?.local?.devices.includes(scope.device) || !await current()) return {}
@@ -200,6 +210,8 @@ export class ProjectVariables {
     } catch {
       // A missing origin, sign-out or refused lease leaves this launch without account values.
       return {}
+    } finally {
+      this.#appReads.delete(read)
     }
   }
 
@@ -326,6 +338,8 @@ function askedNames(names: readonly string[]): { names: string[] } | { refused: 
   return { names: asked }
 }
 
+const THREAD_APP_SCOPE = "Shared apps never receive Thread-only values."
+
 /** What the agent hears of the names it asked for that are already set. */
 function alreadyWords(already: readonly string[], here = true): string {
   if (already.length && !here) return localWords(`${namesWords(already)} ${already.length === 1 ? "is" : "are"} already set in the account. Access on this Mac is off. Don't request the same values again.`)
@@ -387,11 +401,13 @@ export class VariableAsks implements VariableAsking {
     const missing = want.names.filter((name) => !set.has(name))
     if (missing.length) throw new Error(`${namesWords(missing)} ${missing.length === 1 ? "has" : "have"} no value yet.`)
     const them = want.names.length === 1 ? "it" : "them"
-    const reach = !view.here
-      ? localWords(`${want.names.length === 1 ? "It reaches" : "They reach"} this project's cloud Threads; this Mac's Threads get ${them} once the person turns the project on here in Settings.`)
+    const shell = !view.here
+      ? localWords("Access on this Mac is off.")
       : this.#deps.refresh?.(conversationId) === "next-message"
-        ? `Your shell has ${them} from this message on: read ${them} as $NAME, and never print ${them}.`
-        : `Apps you start from now on have ${them}; your own shell gets ${them} when this Thread's harness next starts. Read ${them} as $NAME, never print ${them}.`
+        ? `Your shell has ${them} from this message on.`
+        : `Your shell gets ${them} when this Thread's harness next starts.`
+    const apps = want.scope === "thread" ? THREAD_APP_SCOPE : view.here ? `Approved apps in this project can use ${them} on their next start.` : ""
+    const reach = [shell, apps, view.here && `Read ${them} as $NAME and never print ${them}.`].filter(Boolean).join(" ")
     await this.#deps.tell(conversationId, `variables\0${askId}\0provided`, `Provided ${namesWords(want.names)}. ${reach}`)
   }
 
@@ -560,7 +576,8 @@ export function registerVariableTools(
         const effective = variablesInEffect(view.variables.filter((row) => row.scope !== "thread" || (thread && row.thread === thread)))
         const listed = [...effective.values()].map((row) => `${row.name} (${row.scope === "personal" ? "the person's own" : row.scope === "thread" ? "this Thread's" : "this project's"})`)
         if (!listed.length) return text("No variables are set for this project. Ask for what you need with request.")
-        return text(`${listed.join(", ")}. ${localWords(view.here ? "Every new process of this Thread on this Mac has them." : "They reach this project's cloud Threads; this Mac's Threads get them once the person turns the project on here in Settings.")}`)
+        const reach = view.here ? "Your shell gets them when this Thread's harness next starts." : localWords("Access on this Mac is off.")
+        return text(`${listed.join(", ")}. ${reach} ${THREAD_APP_SCOPE}`)
       } catch (error) {
         return text(`The variables couldn't be ${input.action === "request" ? "asked for" : "listed"}: ${error instanceof Error ? error.message : String(error)}`)
       }

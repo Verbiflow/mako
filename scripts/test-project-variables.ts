@@ -365,9 +365,9 @@ test("an agent's request is one ask only the person answers; the card's values a
   assert.equal((await variables.view(root)).here, false, "a card on another device grants no access here")
   assert.equal(agent.kept.length, 0)
   assert.equal(agent.told.length, 1)
-  assert.match(agent.told[0]!.text, /^Provided STRIPE_KEY\. It reaches this project/)
   holdsNoValue(JSON.stringify([answer, agent.told, ask]), "the ask, its answer and the note")
-  // Hidden from the write on, and in the processes of the Thread's next app.
+  assert.match(agent.told[0]!.text, /^Provided STRIPE_KEY\. Access .* is off\.$/)
+  // Hidden from the write on and available to the agent only after device approval.
   await values.settled()
   assert.equal(redactHeld(`token ${VALUES.thread}`, values.redaction()), `token ${hiddenValue("STRIPE_KEY")}`)
   const thread = ThreadIdSchema.parse(LOCAL_THREAD)
@@ -398,7 +398,36 @@ test("a provided value is in the agent's shell from its next message when its ha
   await variables.put({ name: "OPENAI_API_KEY", scope: "project", repository: REPOSITORY, value: VALUES.project })
   await agent.gate.answer("c-1", agent.kept[0]!.id, true)
   assert.deepEqual(refreshed, ["c-1"], "the conversation's harness starts again on its values before the note")
-  assert.equal(agent.told.at(-1)?.text, "Provided OPENAI_API_KEY. Your shell has it from this message on: read it as $NAME, and never print it.")
+  const message = agent.told.at(-1)!.text
+  holdsNoValue(message, "the refresh note")
+  assert.match(message, /^Provided OPENAI_API_KEY\. Your shell has it from this message on\./)
+  assert.match(message, /Read it as \$NAME and never print it\./)
+})
+
+test("a delayed harness refresh distinguishes Thread-only values from project grants for shared apps", async () => {
+  const account = memoryAccount()
+  const variables = variablesFor(account)
+  const root = await checkout()
+  await variables.setHere(root, true)
+  const agent = await requestingAgent(variables, root, LOCAL_THREAD, () => "next-start")
+  for (const scope of ["thread", "project"] as const) {
+    const name = scope === "thread" ? "PRIVATE_SETTING" : "SHOP_SETTING"
+    await agent.call({ action: "request", names: [name], why: "Check the setup", scope })
+    await variables.put({ name, scope, value: VALUES[scope], ...(scope === "thread" ? { thread: LOCAL_THREAD } : { repository: REPOSITORY }) })
+    await agent.gate.answer("c-1", agent.kept[0]!.id, true)
+    const message = agent.told.at(-1)!.text
+    holdsNoValue(message, "the provision note")
+    assert.match(message, /harness next starts/)
+    assert.match(message, scope === "thread" ? /Shared apps never receive Thread-only values/ : /Approved apps .*project/)
+  }
+  const listing = await agent.call({ action: "list" })
+  holdsNoValue(listing, "the scope guidance")
+  assert.match(listing, /Shared apps never receive Thread-only values/)
+  await variables.setHere(root, false)
+  const disabled = await agent.call({ action: "list" })
+  holdsNoValue(disabled, "the disabled project's listing")
+  assert.match(disabled, /Access .* is off/)
+  assert.doesNotMatch(disabled, /this project's cloud Threads/)
 })
 
 test("a cloud machine's agent asks the same way: the card writes to the account by repository, and the allow waits until the machine has it", async () => {
@@ -771,6 +800,12 @@ test("only an approved app command gets this device's personal and project value
     await desk.restart(root)
     assert.match((await desk.output(root, "process:web")).text, /empty/)
     assert.equal(requests.length, 4)
+    await variables.setHere(root, true)
+    await desk.restart(root)
+    const restarted = (await desk.output(root, "process:web")).text
+    holdsNoValue(restarted, "re-enabled app output")
+    assert.match(restarted, /granted/)
+    assert.deepEqual(requests.slice(4), [undefined])
     for (const file of await readdir(join(scratch, "runs"), { recursive: true, withFileTypes: true })) {
       if (file.isFile()) holdsNoValue(await readFile(join(file.parentPath, file.name), "utf8"), "run metadata or raw log")
     }
@@ -778,6 +813,66 @@ test("only an approved app command gets this device's personal and project value
     await reap()
     threads.close()
   }
+})
+
+test("viewing a disabled sibling leaves a pending app grant intact", async () => {
+  const root = await realpath(await checkout())
+  const sibling = await realpath(await checkout())
+  const other = "https://github.com/acme/other"
+  await run("git", ["-C", root, "remote", "add", "origin", REPOSITORY])
+  await run("git", ["-C", sibling, "remote", "add", "origin", other])
+  const { store } = memoryAccount()
+  const list = store.list
+  store.list = (repository, thread) => repository === other ? Promise.resolve({ variables: [], local: { devices: [] } }) : list(repository, thread)
+  store.accountId = () => "one"
+  const variables = new ProjectVariables({ git, values: new VariableValues(), account: async () => ({ store, device: DEVICE }), repositoryOf })
+  await store.put({ name: "SHOP_KEY", scope: "project", value: VALUES.project, repository: REPOSITORY })
+  await variables.setHere(root, true)
+  const launch = async () => Object.keys(await variables.prepareApp(root, root, async () => true))
+  const take = store.take
+  const duringTake = async (action: () => Promise<void>) => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    store.take = async (...args) => {
+      const answer = await take(...args)
+      entered.resolve()
+      await release.promise
+      return answer
+    }
+    const pending = launch()
+    try {
+      await Promise.race([entered.promise, pending.then(() => assert.fail("the launch ended before the take"))])
+      store.take = take
+      await action()
+    } finally {
+      release.resolve()
+    }
+    return pending
+  }
+  assert.deepEqual(await duringTake(async () => {
+    assert.equal((await variables.view(root)).here, true)
+    assert.equal((await variables.view(sibling)).here, false)
+  }), ["SHOP_KEY"])
+  assert.deepEqual(await duringTake(async () => {
+    await store.here(REPOSITORY, false)
+    assert.equal((await variables.view(root)).here, false)
+  }), [], "a view that discovers this project's withdrawal cancels its pending grant")
+  await variables.setHere(root, true)
+  assert.deepEqual(await duringTake(async () => {
+    await variables.setHere(root, false)
+    assert.deepEqual(await launch(), [])
+    await variables.setHere(root, true)
+    assert.deepEqual(await launch(), ["SHOP_KEY"])
+  }), [], "re-enabling the project cannot revive a withdrawn grant")
+  assert.deepEqual(await duringTake(async () => {
+    await variables.put({ name: "SHOP_KEY", scope: "project", repository: REPOSITORY, value: VALUES.replaced })
+  }), [], "a project edit discards a pending response with the old value")
+  assert.deepEqual(await duringTake(async () => {
+    await variables.put({ name: "PERSONAL_SETTING", scope: "personal", value: VALUES.personal })
+  }), [], "a personal edit invalidates app grants across projects")
+  assert.deepEqual(await duringTake(async () => {
+    await variables.put({ name: "PRIVATE_SETTING", scope: "thread", thread: LOCAL_THREAD, value: VALUES.thread })
+  }), ["PERSONAL_SETTING", "SHOP_KEY"], "a Thread-only edit leaves the app's grant alone")
 })
 
 test("app grants stay with one canonical checkout, account, device and approved recipe through the read", async () => {

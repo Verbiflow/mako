@@ -85,6 +85,10 @@ naming a Thread. Only an agent's own launch asks for that Thread's values. Recip
 win on a shared name. The process must run in the approved checkout itself or a folder of that same Git
 checkout. A parent project cannot borrow grants from its children, or a child from its sibling.
 
+Changing a project variable or withdrawing access cancels pending app grants for that repository.
+Viewing another project with access turned off leaves those launches alone. A personal variable
+change cancels pending grants across projects. Turning access back on requires a fresh grant.
+
 The host checks the actual working directory, origin, recipe approval and account again before launch.
 Status, setup, refresh, readiness probes, checks, verification and cleanup get no app grant. The host keeps
 redaction prints before spawning. For an app with granted values the detached runner masks them on
