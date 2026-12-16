@@ -15,7 +15,7 @@ const standing = z.lazy(() => z.discriminatedUnion("kind", [
 ]))
 const display = z.lazy(() => z.object({ name: z.string().min(1).max(200), state: standing }))
 export const OverflowProof = z.lazy(() => z.object({
-  compact: z.string().length(64), total: z.int().positive().max(NATIVE_AGENT_LIMIT), display: display.optional(),
+  listing: z.string().length(64).optional(), compact: z.string().length(64), total: z.int().positive().max(NATIVE_AGENT_LIMIT), display: display.optional(),
 }))
 
 // Older owners can prove the route even when they have no name or no standing to display.
@@ -33,6 +33,18 @@ export function compactRoster(row: ListedSession): string {
   if (!fingerprint) {
     fingerprint = createHash("sha256").update(JSON.stringify(row.fins?.map(fin => [fin.thread, fin.harness, fin.startedAt]))).digest("hex")
     fingerprints.set(row, fingerprint)
+  }
+  return fingerprint
+}
+
+const listings = new WeakMap<ListedSession, string>()
+
+/** A new publication time alone can put a copy on hold. Any other change retires it. */
+export function listingFingerprint(row: ListedSession): string {
+  let fingerprint = listings.get(row)
+  if (!fingerprint) {
+    fingerprint = createHash("sha256").update(JSON.stringify({ ...row, listedAt: undefined })).digest("hex")
+    listings.set(row, fingerprint)
   }
   return fingerprint
 }

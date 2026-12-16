@@ -608,11 +608,15 @@ export class CloudConversations {
         }
       },
     })
-    this.#finIndex = new PeerFinIndex(() => this.#saveSoon(), (key) => {
-      const entry = this.#entries.get(key.conversation)
-      if (!entry?.finOf || entry.finOf.conversationId !== key.parent?.conversation) return
-      this.#forget(entry)
-      this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids: [key.conversation] }))
+    this.#finIndex = new PeerFinIndex(() => this.#saveSoon(), keys => {
+      const ids: string[] = []
+      for (const key of keys) {
+        const entry = this.#entries.get(key.conversation)
+        if (!entry?.finOf || entry.finOf.conversationId !== key.parent?.conversation) continue
+        this.#forget(entry)
+        ids.push(key.conversation)
+      }
+      if (ids.length) this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids }))
     }, this.#reading ?? options.peerWindow)
     this.#ownerCheck = new OwnerCheck({
       ended: (outcome) => { options.account()?.checkAccountWaiting?.(); options.ownerChecked?.(outcome) },
@@ -1018,7 +1022,7 @@ export class CloudConversations {
     } catch (error) {
       if (!current() || !runtime || !peer) throw error
       if (error instanceof OwnerUnavailableError && !error.unconfirmed && peer.heard === heard) return offline()
-      if (roster === this.#rosters.get(parent)) this.#finIndex.forget(id, thread)
+      if (roster === this.#rosters.get(parent) && row && this.#finIndex.get(account, row, thread)) this.#finIndex.forget(id, thread)
       throw error
     } finally {
       if (routes.get(thread) === opening) routes.delete(thread)
@@ -3267,7 +3271,7 @@ export class CloudConversations {
     } else this.#pendingCatalog.clear()
     this.#reading?.listed(everyRow, only, device => !!this.#list.quietSince(device))
     this.#reconcileFins()
-    if (this.#list.known) this.#reading?.restored(everyRow, this.#completeListing && !this.#pendingCatalog.size && !undecided.size)
+    if (this.#list.known) this.#reading?.restored(everyRow, this.#completeListing && !this.#pendingCatalog.size && !undecided.size, this.#finIndex.suspended())
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))
     const gone = unlisted.filter((id) => !relisted.has(id))
