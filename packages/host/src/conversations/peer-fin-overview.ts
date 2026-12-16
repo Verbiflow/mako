@@ -6,26 +6,24 @@ import { NATIVE_AGENT_LIMIT } from "../contracts/native-agents.js"
 
 // Even after a restart an overflow entry can say only its name and standing. A lookup never supplies
 // this evidence. Only a complete parent page can bind these entries to the same compact roster.
-const standing = z.discriminatedUnion("kind", [
+const standing = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("idle") }),
   z.object({ kind: z.literal("working") }),
   z.object({ kind: z.literal("starting"), step: z.enum(["placing", "preparing", "booting", "launching"]) }),
   z.object({ kind: z.literal("blocked"), on: z.enum(["lead", "person", "approval"]) }),
   z.object({ kind: z.literal("ended"), outcome: z.enum(["done", "failed", "stopped"]), unfinished: z.literal(true).optional() }),
-])
-const display = z.object({ name: z.string().min(1).max(200), state: standing })
-export const OverflowProof = z.object({
+]))
+const display = z.lazy(() => z.object({ name: z.string().min(1).max(200), state: standing }))
+export const OverflowProof = z.lazy(() => z.object({
   compact: z.string().length(64), total: z.int().positive().max(NATIVE_AGENT_LIMIT), display: display.optional(),
-})
+}))
 
-const source = z.object({ child: z.object({ name: z.string().max(512), state: standing }) })
-
-export function finDisplay(value: unknown): z.infer<typeof display> | undefined {
-  const child = source.safeParse(value).data?.child
-  if (!child) return
-  const name = maskWritten(child.name).trim().slice(0, 200)
-  if (name) return { name, state: child.state }
-}
+// Older owners can prove the route even when they have no name or no standing to display.
+export const FinDisplay = z.lazy(() => z.object({ child: z.object({ name: z.string().max(512), state: standing }) })
+  .transform(({ child }) => {
+    const name = maskWritten(child.name).trim().slice(0, 200)
+    if (name) return { name, state: child.state }
+  }).catch(undefined))
 
 const fingerprints = new WeakMap<ListedSession, string>()
 

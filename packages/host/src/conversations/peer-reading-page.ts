@@ -6,7 +6,7 @@ import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
 import { type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
-import { finDisplay } from "./peer-fin-overview.js"
+import { FinDisplay } from "./peer-fin-overview.js"
 import { type FinLocationSchema, LegacyFinPage } from "./fin-location.js"
 
 /** The authorized owner, including the placement generation that proved a local Fin belongs to this parent. */
@@ -34,7 +34,7 @@ export interface PeerReadingRow extends PeerReadingKey {
   live?: { epoch: string; revision: number }
 }
 
-export type PeerLocation = z.infer<typeof FinLocationSchema> & { display?: ReturnType<typeof finDisplay> }
+export type PeerLocation = z.infer<typeof FinLocationSchema> & { display?: z.infer<typeof FinDisplay> }
 
 const Index = z.int().nonnegative()
 const Page = z.lazy(() => z.object({
@@ -50,7 +50,7 @@ const Identity = z.lazy(() => z.object({
   revision: Index,
 }))
 const Complete = z.lazy(() => z.object({
-  nativeAgents: z.object({ agents: z.array(z.unknown()).max(512), limited: z.literal(false) }),
+  nativeAgents: z.object({ agents: z.array(FinDisplay).max(512), limited: z.literal(false) }),
 }))
 
 export type PeerSnapshot = LiveSnapshot | Json | undefined
@@ -74,7 +74,7 @@ function locations(value: PeerSnapshot, row: PeerReadingRow): PeerLocation[] | u
     threads.add(child.thread)
     sessions.add(child.session)
     conversations.add(child.conversation)
-    const display = finDisplay(complete.nativeAgents.agents[index])
+    const display = complete.nativeAgents.agents[index]
     result.push({ parent: { thread: row.thread, session: row.session }, agent, ...display && { display } })
   }
   return result
