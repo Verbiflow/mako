@@ -337,8 +337,7 @@ export class DeviceArrivals {
       const members = record.project?.members ?? [{ path: record.here }]
       for (const [at, member] of members.entries()) {
         await this.#check(record)
-        const url = at === 0 ? from.repository.url : input.repositories![at - 1]!.url
-        bases.push(await moveBase(this.#deps.git, member.path, url, record.transfer.history[at]!, access))
+        bases.push(await moveBase(this.#deps.git, member.path, record.transfer.history[at]!))
       }
       await this.#check(record)
     }

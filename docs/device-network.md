@@ -38,6 +38,11 @@ checks the project again before placement and checks every local origin before o
 keeps local edits and leaves work in progress on the original device. Use Move to bring an existing Thread and
 its worktree. Opening a row or listing projects never asks Git to prepare a checkout.
 
+Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.
+A desktop read is available only to the matching account on this device. The host checks the placement again
+before spending a grant and before publishing the clone. A move can use a grant for a fresh clone. If an
+existing checkout lacks a commit its own Git cannot fetch, the sending device supplies the missing history.
+
 The desk-only `mako:project-here` and peer read `mako:project-source` use the existing host-call envelope.
 An older owner can still take the ordinary start. An unsupported preview leaves the folder choice available.
 The optional listed source stays on the requesting desktop and is removed from the ordinary start sent over the link.

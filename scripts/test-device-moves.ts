@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { decodeClientFrame, decodeGatewayFrame, encodeClientFrame, encodeGatewayFrame } from "@mako/protocol"
+import { newKeyPair, newNonce, signDeviceCall, signGrant, signRunnerCert, softwareSigner } from "@mako/protocol/device-trust"
 import { MoveCarrySchema } from "@mako/protocol/moves"
 import { fromHostOperation, hostCallInput, toHostOperation } from "@mako/host/contracts/host-operations"
 import { DIRECT_FRAME_BYTES } from "@mako/host/transport/direct-server"
@@ -46,6 +47,8 @@ import { ThreadStore } from "@mako/host/threads/store"
  * (`CloudMoves.check`), and a Thread of a project folder of several repositories there and back.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-device-moves-"))
+// The unavailable second origin must stay offline even if the person has GitHub access.
+process.env.GIT_ALLOW_PROTOCOL = "file"
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
@@ -127,6 +130,7 @@ type Device = {
   sessions: Map<string, { harness: string; nativeId: string; nativePath: string; cwd: string; currentMode: string | null; title?: string; account?: string; settings?: import("@mako/sessions/settings").SessionSettings }>
   /** This device's one checkout finder, which a Thread started here and a Thread moved here both ask. */
   checkouts: PlacedCheckouts
+  sign?: NonNullable<CloudMovesOptions["devices"]>["sign"]
   /** Run as the device takes `mako:move-ready`, before it gets ready. */
   onReady?: (input: z.infer<typeof MoveReadyInputSchema>) => void
   afterReady?: () => void
@@ -140,7 +144,7 @@ sh(root, "clone", "--quiet", remote, seed)
 writeFileSync(join(seed, "a.txt"), "one\n")
 sh(seed, "add", ".")
 sh(seed, "commit", "--quiet", "-m", "base")
-sh(seed, "push", "--quiet", "origin", "main")
+sh(remote, "fetch", "--quiet", seed, "main:main")
 const repository = { url: "https://github.com/octocat/Hello-World" }
 // A second repository, beside the first in a project folder of several.
 const remoteWeb = join(root, "web.git")
@@ -150,7 +154,7 @@ sh(root, "clone", "--quiet", remoteWeb, seedWeb)
 writeFileSync(join(seedWeb, "page.html"), "<p>one</p>\n")
 sh(seedWeb, "add", ".")
 sh(seedWeb, "commit", "--quiet", "-m", "base")
-sh(seedWeb, "push", "--quiet", "origin", "main")
+sh(remoteWeb, "fetch", "--quiet", seedWeb, "main:main")
 const repositoryWeb = { url: "https://github.com/octocat/Spoon-Knife" }
 /** A repository's GitHub URL as this test's remote folder; one it doesn't know reads as an unreachable remote. */
 const localRemote = (url: string) => (url === repository.url ? remote : url === repositoryWeb.url ? remoteWeb : join(root, "nowhere.git"))
@@ -177,6 +181,7 @@ const device = (name: string, oneConversation = false): Device => {
     departures: join(root, name, "cloud", "moves"),
     repositoryOf: async (path) => {
       const origin = sh(path, "remote", "get-url", "origin")
+      if (origin === repository.url || origin === repositoryWeb.url) return origin
       if (origin === remoteWeb) return repositoryWeb.url
       if (origin === remote) return repository.url
       throw new Error("Unknown repository")
@@ -193,7 +198,17 @@ const device = (name: string, oneConversation = false): Device => {
       recordsRoot: join(root, name, "records"),
       capacity: async () => made.oversize ? { free: 1024 ** 3, block: 4096 } : ({ free: 128 * 1024 ** 2, quotaRemaining: 64 * 1024 ** 2 + (made.space ?? 1024 ** 2), block: 4096 }),
       account: () => ({ deviceId: async () => id, gateway: () => new URL("https://gateway.test"), accountId: () => made.account ?? "acct" }),
-      authorize: async () => undefined,
+      authorize: async (from, thread, digest, proof) => {
+        if (!proof) return
+        const auth = proof.auth!
+        assert.deepEqual(auth.cert.issuer, { kind: "device", device: from, key: auth.cert.issuer.key })
+        assert.equal(auth.req.device, id)
+        assert.equal(auth.req.thread, thread)
+        assert.equal(auth.req.digest, digest)
+        assert.equal(auth.req.action, "mako:move-bytes")
+        return auth.grant
+      },
+      explicit: (remotes, allowed) => made.checkouts.explicit(remotes, allowed),
       allowed: async () => !made.revoked,
     },
     arrival: async ({ from, folder, take, local }): Promise<MoveArrivalDeps> => ({
@@ -254,7 +269,7 @@ const device = (name: string, oneConversation = false): Device => {
     }),
     // The account's repositories are this test's remotes, cloned from their folders.
     checkout: (url, access, peer) => made.checkouts.find(localRemote(url), access, peer),
-    projectCheckout: (project, members, access, peer) => made.checkouts.findProject(project, members.map((member) => ({ path: member.path, remote: localRemote(member.remote) })), access, peer),
+    projectCheckout: (project, members, access, peer) => made.checkouts.findProject(project, access ? members : members.map((member) => ({ path: member.path, remote: localRemote(member.remote) })), access, peer),
     arrivalFolder: (_repoRoot, folder) => {
       const path = join(root, name, "worktrees", folder)
       return existsSync(path) ? path + "-" + randomUUID() : path
@@ -466,6 +481,7 @@ const mover = (from: Device, checkout: (conversation: string) => string | { path
     },
     devices: {
       recordsRoot: join(root, from.name, "records"),
+      sign: from.sign,
       call: (target, channel, args) => withHostClient("gateway:desktop:" + from.id, () => call(target.id, channel, args)),
       adopt: async (conversation) => void from.followed.push(`${conversation.conversationId} on ${devices.get(conversation.device)?.name}`),
     },
@@ -774,7 +790,45 @@ function ignoredMemo(folder: string) {
   writeFileSync(join(folder, "memo.txt"), "existing local ignored")
 }
 
-async function freeMove(change?: typeof destinationChanges[number]) {
+/** Sign the transfer scope and let the destination read only the first repository. */
+async function signedMove(sender: Device, receiver: Device) {
+  const key = async () => softwareSigner(await newKeyPair())
+  const [source, target, runner] = await Promise.all([key(), key(), key()])
+  const at = Date.now()
+  const scope = { env: "https://gateway.test", account: "acct", at, expires: at + 60_000 }
+  const cert = await signRunnerCert({ ...scope, issuer: { kind: "device", device: sender.id, key: source.id }, runner: runner.spki }, source)
+  sender.sign = async (device, call) => {
+    const grant = await signGrant({ ...scope, id: randomUUID(), device, scope: { kind: "thread", thread: call.thread, label: "Move" }, caps: ["files"] }, target)
+    return { auth: await signDeviceCall({ cert, grant, req: { ...call, device, at, nonce: newNonce() } }, runner) }
+  }
+  const reads: string[] = []
+  const desktop = {
+    accountId: () => scope.account,
+    deviceId: async () => receiver.id,
+    desktopGitRead: async (input: { account: string; device: string; remote: string; folder: string; operation: string }) => {
+      assert.equal(input.account, scope.account)
+      assert.equal(input.device, receiver.id)
+      assert.equal(input.operation, "clone")
+      reads.push(input.remote)
+      if (input.remote !== repository.url) return false
+      sh(root, "clone", "-q", remote, input.folder)
+      sh(input.folder, "remote", "set-url", "origin", input.remote)
+      return true
+    },
+  }
+  receiver.checkouts = new PlacedCheckouts({
+    projects: join(root, receiver.name, "projects"), known: () => [], desktop: () => desktop,
+    git: new class extends Git {
+      override async run(options: Parameters<Git["run"]>[0]) {
+        if (options.args[0] === "clone") throw new Error("No local Git access")
+        return super.run(options)
+      }
+    }(),
+  })
+  return reads
+}
+
+async function freeMove(change?: typeof destinationChanges[number] | "mixed") {
   const sender = device(change ? change + "-source" : "source")
   const receiver = device(change ? change + "-target" : "target")
   const { writer, home } = nativeStores(sender, receiver)
@@ -803,8 +857,29 @@ async function freeMove(change?: typeof destinationChanges[number]) {
   sender.sessions.set(conversationId, { harness, nativeId, nativePath, cwd, currentMode: null })
   const run = (id: MoveId, missing = false) => mover(sender, () => ({ path: cwd, project: cwd, worktrees: members }), [], {
     ...missing && { sendRecords: async () => [] },
-  }).move(conversationId, id, undefined, { to: { device: receiver.id } })
+  }).move(conversationId, id, undefined, { to: { device: receiver.id }, desktopRead: change === "mixed" })
   try {
+    if (change === "mixed") {
+      // Only the first repository is reachable on the destination. Preserve the second index separately.
+      const reads = await signedMove(sender, receiver)
+      sh(web, "add", "page.html")
+      writeFileSync(join(web, "page.html"), "unstaged")
+      writeFileSync(join(web, "draft.txt"), "untracked")
+      const start = performance.now()
+      const result = await run(move())
+      assert.equal(result.kind, "moved", JSON.stringify(result))
+      const secondary = join(target, "web")
+      assert.equal(readFileSync(arrived, "utf8"), "required change")
+      assert.equal(sh(secondary, "rev-parse", "HEAD"), members[1]!.base)
+      assert.equal(sh(secondary, "show", ":page.html"), "second change")
+      assert.equal(readFileSync(join(secondary, "page.html"), "utf8"), "unstaged")
+      assert.equal(readFileSync(join(secondary, "draft.txt"), "utf8"), "untracked")
+      assert.equal(sh(secondary, "status", "--porcelain"), sh(web, "status", "--porcelain"))
+      assert.equal(receiver.opened.length, 1)
+      console.log("Free two-repository move with one inaccessible origin", { sent: receiver.transferred, ms: Math.round(performance.now() - start) })
+      assert.deepEqual(reads, [repository.url, repositoryWeb.url])
+      return
+    }
     if (change) {
       const primary = join(target, "api")
       const secondary = join(target, "web")
@@ -960,6 +1035,8 @@ async function offlineMove(reuse: boolean) {
     assert.equal(readFileSync(join(row.path, "memo.txt"), "utf8"), "new file")
     assert.deepEqual(readFileSync(join(row.path, "base.txt")), readFileSync(join(folder, "base.txt")))
     assert.deepEqual(temporary(sender), { stores: 0, bytes: 0 })
+    // The claim can reach the sender before the receiver finishes releasing the transfer.
+    await receiver.arrivals.resume()
     assert.deepEqual(temporary(receiver), { stores: 0, bytes: 0 })
     if (reuse) {
       assert.equal(row.repoRoot, held)
@@ -1248,6 +1325,7 @@ try {
   const cold = await offlineMove(false)
   const warm = await offlineMove(true)
   assert.ok(warm > 0 && warm < cold / 4, "only missing history goes over the device link")
+  await freeMove("mixed")
   await freeMove()
   for (const change of destinationChanges) await freeMove(change)
   for (const scenario of ["large", "all", "partial", "lost", "subset"] as const) await groupMove(scenario)
