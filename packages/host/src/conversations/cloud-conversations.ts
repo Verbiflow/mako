@@ -396,7 +396,7 @@ function snapshotRead(channel: string, args: unknown[]): boolean {
 type Connection = { deviceId: string; session: ClientSessionOverSockets }
 
 // Only reads of the same immutable answer can share it. Watches renew a lease, and calls that change work never join.
-const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state"])
+const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state", "mako:live-prompt-versions"])
 
 /** The calls whose answer is a file its owner read, with the URLs it signed. */
 const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:read-file"])
@@ -704,6 +704,11 @@ export class CloudConversations {
     await this.start()
     const entry = await this.#current(id)
     if (!entry) return { handled: false }
+    // A forward mints a new operation. Two devices with conflicting listings can keep forwarding a read
+    // or wait on their own outstanding lookup. Neither can answer locally or conclude the other is offline from that conflict.
+    if ((channel === "mako:live-prompt-versions" || channel === "mako:live-read") && entry.runtime?.startsWith("d-") &&
+        hostClient() === `gateway:desktop:${entry.runtime.slice("d-".length)}`)
+      throw new AdmissionRefusedError("The devices disagree about where this conversation runs.")
     // A focus heartbeat is a lease renewal, never a reason to capture a Session, open a stream or wake a machine.
     if (channel === "mako:live-close" || (channel === "mako:thread-watched" && !args[1])) this.#reading?.release(id, hostClient())
     if (channel === "mako:thread-watched") {

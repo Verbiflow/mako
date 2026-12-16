@@ -60,8 +60,10 @@ import { finsAsChildren } from "@mako/host/contracts/children"
 import type { LiveBatch, LiveSummary, LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { HostMethods } from "@mako/host/transport/methods"
 import { withHostClient } from "@mako/host/base/host-client"
-import { serveHostThroughGateway } from "@mako/host/transport/gateway"
+import { hostOperationHandler, serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { CloudAccount } from "@mako/host/usage/cloud-account-methods"
 import type { WaitingClaim } from "@mako/host/usage/cloud-account"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
@@ -2470,6 +2472,81 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
   say({ seq: 5, event: { type: "device-quiet", deviceId: studio, since } })
   assert.deepEqual(states().slice(0, 2), [["ready", undefined], ["ready", undefined]], "and quiet again")
 })
+
+for (const via of ["gateway", "direct"]) {
+  test(`conflicting device listings cannot bounce transcript reads over the ${via} route`, async () => {
+    const { account, gateway } = await cloudMachine()
+    const first = randomUUID(), second = randomUUID()
+    const both = randomUUID(), owned = randomUUID()
+    const sent: Operation[] = []
+    const served: string[] = []
+    const direct = new Map<string, ReturnType<typeof hostOperationHandler>>()
+    const versions = { original: { conversations: [owned, randomUUID()], at: 0 } }
+    const versionsCall = "mako:live-prompt-versions"
+    const readCall = "mako:live-read"
+    async function device(deviceId: string, other: string, listed: string[]) {
+      const client = await gateway.connectClient({ kind: "client", client: "desktop", deviceId })
+      const sessions: ListedSession[] = listed.map(conversation => ({
+        thread: randomUUID(), session: randomUUID(), conversation, harness: "codex", state: "idle",
+        createdAt: "2026-12-01T00:00:00Z", activityAt: "2026-12-01T00:00:00Z", listedAt: "2026-12-01T00:00:00Z",
+        runsOn: { kind: "device", deviceId: other }, generation: 1,
+      }))
+      const { router } = conversations({
+        ...account, deviceId: async () => deviceId, cloudBlocked: async () => "no-cloud",
+        devices: async () => ({ devices: [{ id: other, name: "Studio" }], current: deviceId }),
+        sessionListings: async () => ({ sessions, seq: 1 }), onThreadListings: () => () => {},
+        session: () => ({
+          ...sessionOf(client),
+          call: async operation => {
+            sent.push(operation)
+            // Stop a regression before the sender would join its own outstanding read.
+            if (deviceId === second) return { v: PROTOCOL_VERSION, id: operation.id, ok: false,
+              problem: problem("failed", "Routing loop", operation.correlationId, "not-applied") }
+            if (via === "gateway") return client.call(operation)
+            assert.equal(operation.target.kind, "runtime")
+            assert.equal(operation.actor.kind, "client")
+            assert.equal(operation.actor.deviceId, deviceId)
+            return direct.get(operation.target.runtimeId)!(operation)
+          },
+        }),
+      }, join(scratch, deviceId, "conversations.json"))
+      const methods = new HostMethods({
+        fixtureDesk: false, route: (name, args) => router.route(name, args), work: unwatchedWork,
+        presentHistory: value => value, breadcrumb: () => {}, declaring: async () => {},
+      })
+      methods.handle(versionsCall, id => { served.push(id); return versions })
+      methods.handle(readCall, id => { served.push(id); return { id } })
+      methods.handle("mako:thread-watched", id => { served.push(id) })
+      methods.handle("mako:live-close", id => { served.push(id) })
+      const host = { runtimeId: `d-${deviceId}`, build: "test", invoke: methods.invoke.bind(methods) }
+      direct.set(host.runtimeId, hostOperationHandler(host))
+      const runtime = await serveHostThroughGateway(await gateway.connectRuntime(), host)
+      after(() => runtime.close())
+      await router.start()
+      await until("the other device's conversations", () => router.summaries().length === listed.length)
+      return methods
+    }
+    const sender = await device(first, second, [both, owned])
+    await device(second, first, [both])
+    const snapshot = { kind: "snapshot" }
+    await assert.rejects(sender.invoke(readCall, [both, snapshot]), AdmissionRefusedError)
+    await assert.rejects(sender.invoke(versionsCall, [both]), AdmissionRefusedError)
+    assert.deepEqual(sent.map(operation => operation.op), ["host.live-read", "host.live-prompt-versions"])
+    assert.deepEqual(served, [], "neither side invents a local answer")
+    sent.length = 0
+    const answers = await Promise.all(Array.from({ length: 100 }, () => sender.invoke(versionsCall, [owned])))
+    assert.equal(sent.length, 1, "overlapping reads share the owner lookup")
+    for (const answer of answers) assert.deepEqual(decodeRuntimeValue(answer), versions)
+    const other = `gateway:desktop:${second}0`
+    assert.deepEqual(decodeRuntimeValue(await sender.invoke(readCall, [owned, snapshot], other)), { id: owned })
+    assert.deepEqual(decodeRuntimeValue(await sender.invoke(versionsCall, [owned], other)), versions)
+    for (const name of ["mako:thread-watched", "mako:live-close"]) {
+      const args = name === "mako:thread-watched" ? [owned, true] : [owned]
+      await Promise.all([sender.invoke(name, args), sender.invoke(name, args)])
+    }
+    assert.deepEqual(served, Array(7).fill(owned), "the peer remains online and both leases and both closes reach it")
+  })
+}
 
 /** The real route picker over an in-memory socket. The gateway can lose the owner while its direct ping is in flight. */
 async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
