@@ -129,6 +129,18 @@ the local copy while the foreground reader continues. Closing the last reader re
 history handles. A returning device refreshes the selected conversation, including a Fin whose
 parent has never been opened.
 
+An online first open asks the owner for the newest page. A hydrated window keeps its text on
+screen while the owner checks the revision and view token. Live batches advance the view as
+they arrive. A missed range triggers a fresh read. The desktop compares restarts of the same
+owner data root by generation before comparing revisions, so a restart can replace an older
+copy even if the new revision number is lower.
+
+Disk updates run separately from the live view. If text arrives faster than a passive read
+can finish, the desktop may save the verified page it just received while the next read
+stays scheduled. That page cannot restore access, change the Fin roster or supply files.
+An offline open shows the last saved page and may trail the last text seen live. Devices
+that never overlap online cannot exchange new text through this local cache.
+
 A device can answer before the account clears its quiet notice. One passive Session check per
 unreachable owner can resume reads for that connection and that notice. A newer quiet event or
 a route change retires the answer. It gives no permission to send or repeat a message. Focus

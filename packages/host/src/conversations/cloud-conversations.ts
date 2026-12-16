@@ -47,7 +47,7 @@ import { OwnerCheck } from "./owner-check.js"
 import { CloudPreviews } from "./cloud-previews.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import type { ConversationRoutingResult } from "./shared-conversations.js"
-import { LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "../contracts/live-history.js"
+import { olderLiveVersion, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
 import { DesktopPeerReading } from "./desktop-peer-reading.js"
 import { PeerFinIndex, SavedFinRoutes, readingOwner, sameReading, type FinWindow, type ReadingKey } from "./peer-fin-index.js"
@@ -954,13 +954,13 @@ export class CloudConversations {
     if (!entry || !row || !scope || !sameReading(scope, key)) return
     const held = entry.summary
     const previous = this.#rosters.get(entry)
-    if (held?.epoch && (stamp.epoch !== held.epoch || stamp.revision < held.revision)) return
+    if (held?.epoch && (!stamp.epoch || olderLiveVersion(stamp, held) !== false)) return
     if (previous?.generation === key.generation) {
       const later = stamp.read !== undefined && previous.read !== undefined && stamp.read > previous.read
       // Child work can change while the parent's transcript stands still. Compare when the reads began.
       if (stamp.epoch === previous.epoch) {
         if (stamp.revision < previous.revision || (stamp.revision === previous.revision && !later)) return
-      } else if (!held?.epoch && !later) return
+      } else if (olderLiveVersion(stamp, previous) || (!held?.epoch && !later)) return
     }
     this.#rosters.set(entry, { generation: key.generation, ...stamp })
     this.#finIndex.record(key.account, row, locations.filter(({ agent }) =>

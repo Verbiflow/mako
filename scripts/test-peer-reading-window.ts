@@ -1472,3 +1472,67 @@ test("neither a prior listing's delayed roster nor a partial reply can confirm s
   await advance()
   assert.equal(proofs, 1)
 })
+
+test("a streamed owner restart outranks its previous revision, including a delayed reply after viewer restart", async t => {
+  const advance = clock(t)
+  const path = folder(t)
+  const reader = new LiveHistoryReader()
+  const row = { ...listed(), live: { epoch: "g7.samehost.one", revision: 45 } }
+  const previous = reader.capture({ ...snapshot(row), ...row.live })
+  const newer = reader.capture({ ...snapshot(row, 2), epoch: "g8.samehost.two" })
+  assert.ok(peerSnapshot(row, newer))
+  assert.equal(peerSnapshot(row, { ...newer, epoch: "g9.unrelated.two" }), undefined)
+  assert.equal(peerSnapshot(row, { ...newer, epoch: undefined, revision: 99 }), undefined)
+  const options = { authorized: () => true, read: async () => undefined }
+  const first = open(t, path, options)
+  first.update(row)
+  first.observe(row, newer, first.beginRead())
+  await advance()
+  first.close()
+  const cache = open(t, path, options)
+  const restored = { ...row, live: undefined }
+  cache.update(restored)
+  cache.observe(restored, previous, cache.beginRead())
+  await advance()
+  assert.equal((await capture(cache, restored))?.snapshot.base?.entries.length, 2)
+})
+
+test("text streaming faster than a passive round trip still advances the saved page without publishing an old roster", async t => {
+  const advance = clock(t)
+  const row = { ...listed(), live: { epoch: "first", revision: 1 } }
+  const reader = new LiveHistoryReader()
+  let calls = 0
+  let rosters = 0
+  let pending = Promise.withResolvers<void>()
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: () => { rosters++ },
+    read: async (key, input) => {
+      const revision = ++calls
+      const answer = await reader.read(key.conversation, input, async () => ({
+        ...snapshot(row, revision), revision, nativeAgents: { limited: false, agents: [] },
+      }))
+      await pending.promise
+      return answer
+    },
+  })
+  cache.update(row)
+  await advance()
+  for (const revision of [2, 3]) {
+    cache.update({ ...row, live: { epoch: "first", revision } })
+    pending.resolve()
+    await turn()
+    assert.equal((await capture(cache, row))?.snapshot.base?.entries.length, revision - 1)
+    assert.equal(rosters, 0)
+    pending = Promise.withResolvers<void>()
+    await advance(9999)
+    assert.equal(calls, revision - 1)
+    await advance()
+  }
+  pending.resolve()
+  await turn()
+  assert.equal((await capture(cache, row))?.snapshot.base?.entries.length, 3)
+  assert.equal(rosters, 1)
+  await advance(30_000)
+  assert.equal(calls, 3)
+})

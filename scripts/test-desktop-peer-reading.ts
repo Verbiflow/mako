@@ -104,7 +104,7 @@ async function pair(t: TestContext, count = 1, options: {
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
     unreachable: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
-    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
+    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, epoch: "owner", revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
   const calls: string[] = []
@@ -114,7 +114,7 @@ async function pair(t: TestContext, count = 1, options: {
   const eventsFor = new Map<string, (notice: AccountListNotice) => void>()
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
-    epoch: "owner", revision: state.revision, requests: [], permissions: [], base: null,
+    epoch: state.epoch, revision: state.revision, requests: [], permissions: [], base: null,
     blocks: options.long && listed.conversation === parent
       ? Array.from({ length: 161 }, (_, index) => ({ type: "text", text: "part-" + index, id: "reply-" + index }))
       : [{ type: "text", text: state.text + listed.conversation, id: "answer" }],
@@ -337,8 +337,8 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
   return { output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
-    batch: () => {
-      const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, revision: state.revision, updates: [] } })
+    batch: (epoch?: string) => {
+      const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, epoch, revision: state.revision, updates: [] } })
       owner.live(parent, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)), { n: 1 })
     },
     listedFins: () => events.flatMap(event => event.type === "live-listed" ?
@@ -511,6 +511,28 @@ test("route age hides offline overflow on the quiet desktop even without another
   assert.equal(rows(), 100)
   await d.offline()
   assert.equal(rows(), 100)
+})
+
+test("a restarted owner can refresh a streamed Session before another batch, even with a lower revision", async t => {
+  const d = await pair(t, 0)
+  const id = d.row.conversation
+  const read = () => readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  await d.filled()
+  d.state.epoch = "g1.testhost.one"
+  d.state.revision = 7
+  await read()
+  await t.waitFor(() => assert.ok(d.watched.has(id)))
+  d.batch(d.state.epoch)
+  await t.waitFor(() => assert.ok(d.events.some(event => event.type === "live-batch")))
+  d.state.epoch = "g2.testhost.two"
+  d.state.revision = 1
+  d.state.text = "recovered"
+  assert.equal((await read())?.revision, 1)
+  await t.waitFor(() => assert.ok(d.saved().some(page => page.includes("recovered"))))
+  await d.offline()
+  const reopened = await d.bridge.liveSnapshot(id)
+  assert.ok(reopened?.copy)
+  assert.ok(JSON.stringify(reopened.base?.entries).includes("recovered"))
 })
 
 test("a desktop starts a passive head without a foreground open", async (t) => {

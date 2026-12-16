@@ -4,7 +4,7 @@ import type { CloudAccount } from "../usage/index.js"
 import { hostWarn } from "../base/host-log.js"
 import { gatewayHostCalls, sendWithRepeats } from "../contracts/gateway-host-calls.js"
 import { AdmissionRefusedError, PEER_REFUSALS, type PeerRefusal } from "../contracts/host-connection.js"
-import { LiveHistoryChunkSchema, LiveHistoryReadSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk } from "../contracts/live-history.js"
+import { olderLiveVersion, LiveHistoryChunkSchema, LiveHistoryReadSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk } from "../contracts/live-history.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { CopyConversation } from "../contracts/copy-history.js"
 import { busyRow, newerSession, threadActivity } from "./session-report.js"
@@ -229,8 +229,10 @@ export class DesktopPeerReading {
 
   live(id: string, epoch: string | undefined, revision: number): void {
     const row = this.#rows.get(id)
-    if (!row || !epoch || row.live?.epoch === epoch && row.live.revision >= revision) return
-    this.#publish({ ...row, live: { epoch, revision } })
+    if (!row || !epoch) return
+    const live = { epoch, revision }
+    if (row.live && olderLiveVersion(row.live, live) === false) return
+    this.#publish({ ...row, live })
   }
 
   gap(id?: string): void {

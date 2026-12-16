@@ -2,7 +2,7 @@ import type { Json } from "@mako/protocol"
 import { hostWarn } from "../base/host-log.js"
 import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
-import { isHistoryExpired, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
+import { isHistoryExpired, olderLiveVersion, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
 import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 import { PeerReadingStore, readingId, readingRevision } from "./peer-reading-store.js"
@@ -127,7 +127,7 @@ export class PeerReadingWindow {
     const now = Date.now()
     const existing = this.#jobs.get(id)
     const live = existing?.row.live
-    if (live && row.live?.epoch === live.epoch && row.live.revision < live.revision) return
+    if (live && row.live && olderLiveVersion(row.live, live)) return
     if (due(row) <= now && !this.#held.has(id)) {
       if (existing) this.#forget(existing)
       this.#prune = 0
@@ -153,6 +153,11 @@ export class PeerReadingWindow {
       if (row.rosterOnly) this.#prune = 0
     }
     this.#expiry = Math.min(this.#expiry, due(row))
+    // Only live progress within the same listing may overtake a passive head.
+    // Abort even if a relist could change back before the answer arrives.
+    if (job.running && (job.earlier || !row.live || live && live.epoch !== row.live.epoch ||
+        job.row.revision !== row.revision || job.row.activity !== row.activity || job.row.busy !== row.busy))
+      job.running.abort()
     job.reopened = false
     job.row = row
     job.earlier = undefined
@@ -442,16 +447,31 @@ export class PeerReadingWindow {
       job.opened = false
       job.headRead = this.beginRead()
     }
-    const current = () => !controller.signal.aborted && job.row === row && this.#allowed(job)
+    const admitted = () => !controller.signal.aborted && this.#allowed(job)
+    const current = () => job.row === row && admitted()
     try {
       const page = await peerPage(row, earlier?.input, async (input) => {
-        if (!current()) throw new Error("Peer no longer available")
+        if (!admitted()) throw new Error("Peer no longer available")
         const frame = LiveHistoryChunkSchema.parse(await this.#options.read(row, input, controller.signal))
         const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs)) : 0
         this.#next = Math.max(this.#next, Date.now()) + Math.ceil((Buffer.byteLength(frame.data) + extra) * 1000 / BYTES_PER_SECOND)
         return frame
       }, this.#store.requestOutputs(row, this.#options.enrollment?.()))
-      if (!current()) return
+      if (!admitted()) return
+      if (job.row !== row) {
+        // A stream faster than the round trip would otherwise prevent every save.
+        // Keep only verified display text under the original revision. Never confirm
+        // access, publish a roster or advance an older cursor from an overtaken page.
+        const live = job.row.live
+        if (!row.rosterOnly && live && page?.identity?.epoch === live.epoch &&
+            page.identity.revision <= live.revision && (!job.latest || olderLiveVersion(job.latest, page.identity)) &&
+            !this.#store.refusal(row)) {
+          const held = this.#store.head(job.id)
+          if (!held || held.epoch && olderLiveVersion({ epoch: held.epoch, revision: held.version }, page.identity))
+            this.#store.save(job.id, row, page, Date.now())
+        }
+        return
+      }
       if (this.#foreground.has(job)) {
         this.#consume(job, page)
         if (!current()) return
@@ -493,7 +513,7 @@ export class PeerReadingWindow {
     catch { return } // A mixed-version answer may not be a display page.
     if (!page?.identity) return
     const pending = background?.identity
-    if (pending && page.identity.epoch === pending.epoch && page.identity.revision < pending.revision) return
+    if (pending && olderLiveVersion(page.identity, pending)) return
     this.#accept(job, page, observed.read, true)
   }
 
@@ -502,8 +522,8 @@ export class PeerReadingWindow {
     if (page.identity) {
       const { epoch, revision } = page.identity
       const held = job.latest ? undefined : this.#store.head(id)
-      const prior = job.latest ?? (held && { epoch: held.epoch, revision: held.version })
-      if (prior && ((prior.epoch && !epoch) || (prior.epoch === epoch && prior.revision > revision))) return
+      const prior = job.latest ?? (held && { epoch: held.epoch ?? undefined, revision: held.version })
+      if (prior && ((prior.epoch && !epoch) || olderLiveVersion(page.identity, prior))) return
       // The owner's roster can change without advancing the transcript revision. An unordered
       // equal answer cannot replace a withdrawal, even when it arrives last.
       if (job.latest && job.latest.epoch === epoch && job.latest.revision === revision &&
