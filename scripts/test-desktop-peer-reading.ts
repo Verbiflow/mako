@@ -1404,8 +1404,16 @@ test("a new listing clock suspends open overflow Fins until one matching parent 
   await d.online()
   await t.waitFor(() => assert.equal(d.ids.length, count + 1))
   await t.waitFor(async () => assert.ok((await d.routes()).includes(next.listedAt)))
+  // Keep the owner online past the refresh interval. A later head on this same device
+  // cannot finish until the scheduler has examined both reactivated Fins.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  t.mock.timers.tick(11_000)
+  const later = { ...d.row, thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), fins: undefined }
+  d.state.rows.push(later)
+  d.change({ type: "sessions-listed", sessions: [later] })
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(later.conversation))))
+  assert.deepEqual(d.ids.slice(count), [parent, later.conversation])
   await d.offline()
-  assert.deepEqual(d.ids.slice(count), [parent])
   assert.equal(d.listedFins(), 102)
   await open()
   assert.deepEqual((await d.bridge.liveSnapshot(id))?.copy, before.copy)
