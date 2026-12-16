@@ -111,7 +111,7 @@ export class DesktopPeerReading {
 
   /** A cold restore cannot infer a withdrawal from an incomplete list. Stage the exact placements
    * before admitting jobs so the scheduler's cap never shortens the set retained on disk. */
-  restored(rows: readonly ListedSession[], complete: boolean, suspended: Iterable<PeerReadingKey>): void {
+  restored(rows: readonly ListedSession[], complete: boolean): void {
     if (this.#retained || !this.#members || !this.#account || !this.#local || !this.sameProfile(this.#account, this.#local)) return
     if (complete) {
       const counts = new Map<string, number>()
@@ -120,7 +120,7 @@ export class DesktopPeerReading {
         counts.set(device, (counts.get(device) ?? 0) + 1)
       }
       if (![...counts.values()].some(count => count >= LISTED_PER_OWNER)) {
-        this.#window.retain(this.#rows.values(), suspended)
+        this.#window.retain(this.#rows.values())
         this.#retained = true
       }
     }
@@ -243,22 +243,12 @@ export class DesktopPeerReading {
     this.#window.reconnect(device)
   }
 
-  #withdraw(key: PeerReadingKey): void {
+  remove(key: PeerReadingKey): void {
     const row = this.#rows.get(key.conversation)
     if (row && sameReading(row, key)) {
       this.#release(key.conversation)
       this.#rows.delete(key.conversation)
     }
-  }
-
-  /** An uncertain Fin has no active route, even while its disk copy awaits confirmation. */
-  suspend(key: PeerReadingKey): void {
-    this.#withdraw(key)
-    this.#window.suspend(key)
-  }
-
-  remove(key: PeerReadingKey): void {
-    this.#withdraw(key)
     this.#window.remove(key)
   }
 

@@ -98,7 +98,7 @@ export class PeerReadingWindow {
   }
 
   /** Only after a complete, authoritative restore. A partial listing must never imply withdrawal. */
-  retain(keys: Iterable<PeerReadingKey>, suspended: Iterable<PeerReadingKey> = []): void {
+  retain(keys: Iterable<PeerReadingKey>): void {
     const account = this.#account
     if (this.#closed || !account) return
     const missing = new Map(this.#jobs)
@@ -109,8 +109,6 @@ export class PeerReadingWindow {
         missing.delete(id)
         yield id
       }
-      // Keep only the disk hashes. An uncertain membership cannot preserve a job or a reader.
-      for (const key of suspended) if (key.account === account) yield readingId(key)
     }
     this.#store.retain(retained())
     for (const job of missing.values()) this.#forget(job)
@@ -208,21 +206,12 @@ export class PeerReadingWindow {
     this.#schedule()
   }
 
-  suspend(key: PeerReadingKey): void {
-    if (this.#closed || key.account !== this.#account) return
-    this.#withdraw(readingId(key))
-  }
-
   remove(key: PeerReadingKey): void {
     if (this.#closed || key.account !== this.#account) return
     const id = readingId(key)
-    this.#withdraw(id)
-    this.#store.remove(id)
-  }
-
-  #withdraw(id: string): void {
     const job = this.#jobs.get(id)
     if (job) this.#forget(job)
+    this.#store.remove(id)
     this.#prune = 0
     this.#schedule()
   }

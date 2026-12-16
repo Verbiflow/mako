@@ -1,8 +1,8 @@
 import { z } from "zod"
-import { LISTED_FINS, ListedFinSchema, type ListedFin, type ListedSession } from "@mako/protocol/thread-listing"
+import { LISTED_FINS, ListedFinSchema, type ListedSession } from "@mako/protocol/thread-listing"
 import { CHILDREN_BINDING, NATIVE_AGENT_LIMIT } from "../contracts/native-agents.js"
 import { finsAsChildren, rollup } from "../contracts/children.js"
-import { compactRoster, listingFingerprint, OverflowProof } from "./peer-fin-overview.js"
+import { compactRoster, OverflowProof } from "./peer-fin-overview.js"
 import type { PeerLocation } from "./peer-reading-page.js"
 import { busyFin } from "./fin-location.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
@@ -27,7 +27,6 @@ export const SavedFinRoutes = z.lazy(() => z.object({ version: z.literal(1), rou
 export interface FinWindow {
   update(row: ReadingKey & { activity: number; revision: string; online: boolean; busy?: true }): void
   remove(key: ReadingKey): void
-  suspend?(key: ReadingKey): void
 }
 
 export function sameReading(left: ReadingKey, right: ReadingKey): boolean {
@@ -43,47 +42,13 @@ export function readingOwner(account: string, row: ListedSession): ReadingKey | 
     thread: row.thread, session: row.session, harness: row.harness, nativeId: row.nativeId }
 }
 
-const compactFins = new WeakMap<ListedSession, Map<string, ListedFin>>()
-
-// A single capped report is consulted for every member on restore and on each authorized read.
-function listedFin(row: ListedSession, thread: string) {
-  if (!row.fins?.length) return
-  let index = compactFins.get(row)
-  if (!index) {
-    index = new Map(row.fins.map(fin => [fin.thread, fin]))
-    compactFins.set(row, index)
-  }
-  return index.get(thread)
-}
-
-function sameOwner(route: Route, account: string, row: ListedSession): boolean {
-  const now = Date.now()
-  return route.account === account && row.runsOn.kind === "device" && route.device === row.runsOn.deviceId &&
-    route.parentHarness === row.harness && route.parentNativeId === row.nativeId &&
-    route.generation === row.generation && !row.move && !row.capture && row.thread === route.parent.thread &&
-    row.session === route.parent.session && row.conversation === route.parent.conversation &&
-    route.seen >= now - SYNC_WINDOW_MS && route.seen <= now
-}
-
-// Erase the old listing clock so even a rollback or a restart cannot authorize a suspended copy.
-function suspended(route: Route): boolean {
-  return !!route.proof && !route.overflowAt
-}
-
-// Only a fresh complete proof of the same work can release a copy. A single explicit lookup
-// may grant a new route, but it cannot say the old body is still usable.
-function reusable(previous: Route, next: Route, row: ListedSession): boolean {
-  if (!sameReading(previous, next)) return false
-  if (!suspended(previous)) return true
-  return sameOwner(previous, next.account, row) && !!next.proof && previous.started === next.started &&
-    previous.activity === next.activity && (next.activity ?? next.started) >= next.seen - SYNC_WINDOW_MS &&
-    !previous.rosterBusy && !next.rosterBusy && previous.proof?.listing === next.proof.listing &&
-    previous.proof?.compact === next.proof.compact && JSON.stringify(previous.proof.display) === JSON.stringify(next.proof.display)
-}
-
 function permits(route: Route, account: string, row: ListedSession): boolean {
-  if (suspended(route) || !sameOwner(route, account, row)) return false
-  const fin = listedFin(row, route.thread)
+  if (route.account !== account || row.runsOn.kind !== "device" || route.device !== row.runsOn.deviceId ||
+      route.parentHarness !== row.harness || route.parentNativeId !== row.nativeId ||
+      route.generation !== row.generation || row.move || row.capture || row.thread !== route.parent.thread ||
+      row.session !== route.parent.session || row.conversation !== route.parent.conversation ||
+      route.seen < Date.now() - SYNC_WINDOW_MS || route.seen > Date.now()) return false
+  const fin = row.fins?.find((item) => item.thread === route.thread)
   return fin ? fin.harness === route.harness && fin.state.kind !== "queued" && Date.parse(fin.startedAt) === route.started
     : row.fins?.length === LISTED_FINS && row.listedAt === route.overflowAt && (!route.proof || route.proof.compact === compactRoster(row))
 }
@@ -92,11 +57,11 @@ function permits(route: Route, account: string, row: ListedSession): boolean {
 export class PeerFinIndex {
   readonly #routes = new Map<string, Route>()
   readonly #changed: () => void
-  readonly #removed: (routes: readonly ReadingKey[]) => void
+  readonly #removed: (route: ReadingKey) => void
   readonly #published = new WeakMap<Route, { online: boolean; revision: string }>()
   readonly #window?: FinWindow
 
-  constructor(changed: () => void, removed: (routes: readonly ReadingKey[]) => void, window?: FinWindow) {
+  constructor(changed: () => void, removed: (route: ReadingKey) => void, window?: FinWindow) {
     this.#changed = changed
     this.#removed = removed
     this.#window = window
@@ -114,10 +79,6 @@ export class PeerFinIndex {
     const route = this.#routes.get(thread)
     if (!route || !permits(route, account, row)) return
     return route
-  }
-
-  *suspended(): Iterable<ReadingKey> {
-    for (const route of this.#routes.values()) if (suspended(route)) yield route
   }
 
   overviewParents(): Set<string> {
@@ -158,7 +119,7 @@ export class PeerFinIndex {
     if (!route || route.parent.conversation !== parent) return
     this.#routes.delete(thread)
     this.#window?.remove(route)
-    this.#removed([route])
+    this.#removed(route)
     this.#changed()
   }
 
@@ -179,7 +140,7 @@ export class PeerFinIndex {
       if (next.has(child.thread) || sessions.has(child.session) || conversations.has(child.conversation)) return
       sessions.add(child.session)
       conversations.add(child.conversation)
-      const fin = listedFin(row, child.thread)
+      const fin = row.fins?.find((item) => item.thread === child.thread)
       const started = agent.startedAt ?? (fin && Date.parse(fin.startedAt))
       if (started === undefined) continue
       const activity = Math.max(started, agent.observedAt ?? 0, agent.since ?? 0, agent.settledAt ?? 0)
@@ -195,10 +156,9 @@ export class PeerFinIndex {
     if (!single && row.fins?.length === LISTED_FINS && next.size > LISTED_FINS &&
         next.size === locations.length && row.fins.every(fin => next.has(fin.thread))) {
       const compact = compactRoster(row)
-      const listing = listingFingerprint(row)
       for (const { agent, display } of locations) {
         const route = next.get(agent.child!.thread)!
-        if (route.overflowAt) route.proof = { listing, compact, total: next.size, display }
+        if (route.overflowAt) route.proof = { compact, total: next.size, display }
       }
     }
     if (single) {
@@ -209,7 +169,7 @@ export class PeerFinIndex {
     }
     for (const route of next.values()) {
       const previous = this.#routes.get(route.thread)
-      if (previous && !reusable(previous, route, row)) this.forget(previous.parent.conversation, previous.thread)
+      if (previous && !sameReading(previous, route)) this.forget(previous.parent.conversation, previous.thread)
       else if (previous) {
         route.activity = Math.max(previous.activity ?? previous.started, route.activity ?? route.started)
         const unchanged = previous.overflowAt === route.overflowAt && previous.started === route.started
@@ -244,29 +204,16 @@ export class PeerFinIndex {
     account: string | undefined, parent: (route: ReadingKey) => ListedSession | undefined,
     online: (device: string) => boolean, pending?: ReadonlyMap<string, ReadingKey>
   ): void {
-    const paused: Route[] = []
     for (const route of this.#routes.values()) {
       const row = account && parent(route)
-      if (account && row && permits(route, account, row)) {
-        if (!pending?.has(route.parent.conversation)) this.#publish(route, row, online(route.device))
-      } else if (account && row && this.#window?.suspend && route.proof?.listing &&
-          sameOwner(route, account, row) && (route.activity ?? route.started) >= Date.now() - SYNC_WINDOW_MS &&
-          route.proof.listing === listingFingerprint(row)) {
-        if (suspended(route)) continue
-        delete route.overflowAt
-        this.#window.suspend(route)
-        paused.push(route)
-      } else this.forget(route.parent.conversation, route.thread)
-    }
-    if (paused.length) {
-      this.#removed(paused)
-      this.#changed()
+      if (!account || !row || !permits(route, account, row)) this.forget(route.parent.conversation, route.thread)
+      else if (!pending?.has(route.parent.conversation)) this.#publish(route, row, online(route.device))
     }
   }
 
   #publish(route: Route, row: ListedSession, online: boolean): void {
     if (!this.#window) return
-    const fin = listedFin(row, route.thread)
+    const fin = row.fins?.find((item) => item.thread === route.thread)
     const activity = route.activity ?? route.started
     const busy = fin ? busyFin(fin.state) : !!route.rosterBusy
     const revision = JSON.stringify([activity, fin?.state, busy])

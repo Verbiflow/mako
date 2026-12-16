@@ -100,13 +100,6 @@ readable page, a listed Session can still show its account queue. A Fin known on
 parent can keep a draft. Both have a null history base until the owner supplies a page.
 Neither waiting messages nor a missing history page can authorize a new route.
 
-A new listing time alone cannot confirm a Fin beyond the first hundred. The desktop immediately
-closes its views, cancels pending reads and withholds its history and outputs, even across restart.
-An unexpired copy can wait on disk while the owner is offline. One complete parent page can
-confirm the same placement, membership and unchanged work for all of those Fins. An incomplete
-answer leaves them inaccessible. A withdrawal, conflicting placement, changed work or lost grant
-retires the old copy. Reconfirmation never extends the original activity time.
-
 The desktop compares the newest activity in a Thread with the current time. Listing, opening,
 and pinning the Thread never renew its history. A working or waiting Session keeps its own
 exception until it settles. If several old Sessions list the same Fins, the desktop uses a
