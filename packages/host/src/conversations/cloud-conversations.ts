@@ -871,6 +871,7 @@ export class CloudConversations {
     this.#opening.set(parent, routes)
     const opening = Symbol()
     routes.set(thread, opening)
+    const roster = this.#rosters.get(parent)
     const listed = row?.fins?.find((fin) => fin.thread === thread)
     const stillListed = () => {
       const latest = this.#finParent(id)
@@ -911,12 +912,20 @@ export class CloudConversations {
       }
       const location = await this.#finLocation(parent, thread, current)
       if (!current()) return null
+      const latest = this.#finParent(id)
+      // A newer complete parent page can retire this selection before its narrow lookup returns.
+      // Unrelated sibling updates must still allow the matching answer through.
+      if (roster !== this.#rosters.get(parent)) {
+        const proof = latest && this.#finIndex.get(account, latest, thread)
+        const child = location?.agent.child
+        if (!proof || !child || child.conversation !== proof.conversation || child.session !== proof.session ||
+            child.nativeId !== proof.nativeId || location?.agent.provider !== proof.harness) return null
+      }
       if (!location || location.parent.thread !== source.threadId || location.parent.session !== source.sessionId ||
           !location.agent.child?.session || location.agent.child.thread !== thread) {
         this.#finIndex.forget(id, thread)
         return null
       }
-      const latest = this.#finParent(id)
       if (latest && !this.#independent(location.agent.child, runtime)) this.#finIndex.record(account, latest, [location], true, thread)
       const entry = this.#registerFin(parent, source, thread, location)
       if (!entry) {
@@ -929,7 +938,7 @@ export class CloudConversations {
     } catch (error) {
       if (!current() || !runtime || !peer) throw error
       if (error instanceof OwnerUnavailableError && !error.unconfirmed && peer.heard === heard) return offline()
-      this.#finIndex.forget(id, thread)
+      if (roster === this.#rosters.get(parent)) this.#finIndex.forget(id, thread)
       throw error
     } finally {
       if (routes.get(thread) === opening) routes.delete(thread)

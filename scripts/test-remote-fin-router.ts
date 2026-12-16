@@ -53,7 +53,7 @@ async function desk(t: TestContext, independent = false) {
   const operations: { op: string; passive: boolean }[] = []
   const updates: Parameters<FinWindow["update"]>[0][] = []
   const removed: string[] = []
-  const state = { wrongSession: false, missing: false, afterLookup: async () => {}, beforeRead: async () => {}, beforeLookup: async () => {} }
+  const state = { origin: row.session, wrongSession: false, missing: false, afterLookup: async () => {}, beforeRead: async () => {}, beforeLookup: async () => {} }
   const events: RuntimeEvent[] = []
   const listeners = new Set<(event: HostEvent) => void>()
   const notify = (event: HostEvent) => { for (const listener of [...listeners]) listener(event) }
@@ -75,7 +75,7 @@ async function desk(t: TestContext, independent = false) {
         return encodeRuntimeValue(finLocation(row, agents, String(args[1])))
       }
       const agent = agents.find((agent) => agent.child.conversation === id)
-      const value = id === parent ? snapshot : agent && { ...page(childRow(agent.child)), revision: state.wrongSession ? 1 : 2, ...(state.wrongSession && { sessionId: randomUUID() }), parent: { thread: row.thread, session: row.session } }
+      const value = id === parent ? snapshot : agent && { ...page(childRow(agent.child)), revision: state.wrongSession ? 1 : 2, ...(state.wrongSession && { sessionId: randomUUID() }), parent: { thread: row.thread, session: state.origin } }
       if (channel === "mako:live-read") return encodeRuntimeValue(await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null))
       if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
       if (channel === "mako:live-snapshot") return encodeRuntimeValue(value)
@@ -433,7 +433,10 @@ test("an older host's inconsistent Session cannot enter the selected transcript"
   await assert.rejects(readLiveSnapshot(d.first.conversation), /Session changed/)
   assert.equal(acpStore.get().conversations[d.first.conversation]?.hydrated, false)
   d.state.wrongSession = false
-  assert.equal((await readLiveSnapshot(d.first.conversation))?.sessionId, selected.sessionId)
+  d.state.origin = randomUUID()
+  const page = await readLiveSnapshot(d.first.conversation)
+  assert.equal(page?.parent?.session, d.state.origin)
+  assert.equal(page?.sessionId, selected.sessionId)
 })
 
 test("an incoming live-fin asks the local owner and never bounces through remote-fin", async (t) => {
@@ -493,4 +496,46 @@ test("changing the parent's binding invalidates a saved route without a generati
   assert.equal(d.router.finAuthorized(key), false)
   d.router.finRoster(d.key, d.locations, { revision: 2 })
   assert.equal(d.router.finAuthorized(key), false)
+})
+
+test("a delayed lookup cannot reverse a complete roster withdrawal", async (t) => {
+  const d = await desk(t)
+  d.router.finRoster(d.key, d.locations, { revision: 1, read: 1 })
+  const asked = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.beforeLookup = () => { asked.resolve(); return release.promise }
+  const pending = d.bridge.remoteFin(d.parent, d.first.thread)
+  await asked.promise
+  d.router.finRoster(d.key, [], { revision: 1, read: 2 })
+  release.resolve()
+  assert.equal(await pending, null)
+  assert.equal(d.router.finAuthorized(d.updates[0]!), false)
+  assert.equal(d.router.has(d.first.conversation), false)
+  const newAsk = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  d.state.beforeLookup = () => { newAsk.resolve(); return answer.promise }
+  const matching = d.bridge.remoteFin(d.parent, d.first.thread)
+  await newAsk.promise
+  d.router.finRoster(d.key, d.locations, { revision: 2, read: 3 })
+  answer.resolve()
+  assert.equal((await matching)?.sessionId, d.first.session)
+})
+
+test("a delayed selection cannot open after another Session takes over the same parent roster", async (t) => {
+  const d = await desk(t)
+  const { acpStore, listLive, open } = await renderer(t, d)
+  d.row.order = 0
+  const original = listedSummary(d.row, "Studio", undefined)
+  listLive([original])
+  const requested = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.afterLookup = () => { requested.resolve(); return release.promise }
+  open()
+  await requested.promise
+  const newer = { ...d.row, order: 1, session: randomUUID(), conversation: randomUUID() }
+  listLive([listedSummary(newer, "Studio", undefined)])
+  release.resolve()
+  await new Promise<void>((done) => setImmediate(done))
+  assert.equal(acpStore.get().activeKey, null)
+  assert.deepEqual(d.calls, ["mako:live-fin"])
 })

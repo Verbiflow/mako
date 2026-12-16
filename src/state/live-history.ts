@@ -36,7 +36,8 @@ export async function readLiveSnapshot(id: string, conditional: boolean | "check
   const bridge = getMako()
   const held = acpStore.get().conversations[id]
   // An older owner can name a Fin's first Session even when a different Session owns its journal.
-  // A canonical redirect cannot replace the selected child with a different conversation.
+  // The parent Thread must agree. Its snapshot names the Session that started it, while live-fin
+  // names the Session whose roster we opened. Another tab of the same parent can own that roster.
   const selected = (snapshot: LiveHistorySnapshot) => {
     if (!held?.elsewhere || !held.parent || held.accountListed || (snapshot && "kind" in snapshot)) return snapshot
     if (!snapshot || snapshot.session.id !== id || snapshot.threadId !== held.threadId || snapshot.sessionId !== held.sessionId ||
