@@ -7,7 +7,7 @@ import { homedir } from "node:os"
 import { basename, dirname, extname, join, relative, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
-import { promisify } from "node:util"
+import { parseArgs, promisify } from "node:util"
 import { z } from "zod"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
@@ -54,6 +54,7 @@ import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
 import { describeLeaks, literally, machineIdentity, rewriteDatabase, scrubJsonLines, scrubTree, treeLeaks, type Substitution } from "./fixture-privacy.ts"
 import { DEVIN_APP_USER, differences, liveDrawing, PairSchema, PAIRS_FOLDER, replayDrawings, storeDrawing, storeReader, drawing, type Difference, type Known, type Pair } from "./decode-compare.ts"
 import { RpcMessage, rpcPeer, sandboxed, stop, strayStores, type Sandbox } from "./harness-sandbox.ts"
+import { PairCoverage } from "./pair-coverage.ts"
 import { FIXTURE_ROOT, readRecording, type Frame, type Opening, type Prompt, type PromptFile, type Recording } from "./native-decoding.ts"
 import { scriptedModel, type ScriptedRequest } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
@@ -92,6 +93,8 @@ const servers = new OpenCodeServers()
  * difference the kept pair gives no reason for, so a bump's flows say what
  * changed, not what always differs. A harness whose recorder needs a program
  * this machine lacks (Devin's, Devin.app) is skipped whole, saying why.
+ * A bump supplies `--expect-version` and requires fresh recordings for all
+ * current pairs, even on a runner that only verifies them.
  */
 
 const SANDBOX = "mako-decode-pairs"
@@ -2112,20 +2115,20 @@ async function copyDatabase(from: string, target: string, replacements: readonly
  * is held to the same privacy check as a recorded one.
  */
 async function keepCapture(path: string): Promise<void> {
-  const [harness, name] = args.filter((arg) => !arg.startsWith("--") && ![path, option("--store"), option("--project"), option("--version"), option("--home")].includes(arg))
+  const [harness, name] = named
   const recorder = harness ? RECORDERS.get(harness) : undefined
   const scenario = SCENARIOS.find((candidate) => candidate.name === name)
-  const store = option("--store")
-  const project = option("--project")
+  const store = values.store
+  const project = values.project
   if (!harness || !recorder || !scenario || !store || !project) throw new Error("--capture needs a harness, a scenario, --store and --project")
   const recording = trimmed(await readRecording(path))
   // Mako's own capture names no version; the probe prints the CLI's.
-  const version = option("--version") ?? recording.native?.version
+  const version = values.version ?? recording.native?.version
   if (!version) throw new Error(`${path} names no ${harness} version; pass --version`)
   recording.native = { ...recording.native, version, origin: "captured" }
   await sandboxed(SANDBOX, harness, async (sandbox) => {
     // The session's store, staged under the sandbox's home where the home it ran in kept it.
-    const home = option("--home") ?? homedir()
+    const home = values.home ?? homedir()
     const file = store.replace(/#.*$/, "")
     const staged = join(sandbox.home, relative(home, file))
     await mkdir(dirname(staged), { recursive: true })
@@ -2217,30 +2220,26 @@ function sessionRows(from: string, to: string, session: string): void {
 
 /* ------------------------------------------------------------------- run */
 
-const args = process.argv.slice(2)
-const write = args.includes("--write")
-// The daily bump runs these unattended: a harness whose pairs need its own model would spend usage.
-const sealed = args.includes("--sealed")
-const option = (name: string): string | undefined => {
-  const at = args.indexOf(name)
-  if (at < 0) return undefined
-  const value = args[at + 1]
-  if (!value || value.startsWith("--")) throw new Error(`${name} needs a value`)
-  return value
-}
-const captured = option("--capture")
-if (captured) {
-  await keepCapture(captured)
+const { values, positionals: named } = parseArgs({
+  allowPositionals: true,
+  options: {
+    write: { type: "boolean" }, sealed: { type: "boolean" }, native: { type: "string" }, "expect-version": { type: "string" },
+    capture: { type: "string" }, store: { type: "string" }, project: { type: "string" }, home: { type: "string" }, version: { type: "string" },
+  },
+})
+const { write, sealed, capture, "expect-version": expected } = values
+if (expected === "") throw new Error("--expect-version needs a version")
+if (capture) {
+  if (expected) throw new Error("A saved capture cannot verify fresh session flows")
+  await keepCapture(capture)
   process.exit(process.exitCode ?? 0)
 }
-const nativeAt = args.indexOf("--native")
-const nativeArg = nativeAt >= 0 ? args[nativeAt + 1] : undefined
-if (nativeAt >= 0 && !nativeArg) throw new Error("--native needs the build to run")
 // Each harness runs from its sandbox's project, where a relative path names nothing.
-const native = nativeArg && resolve(nativeArg)
-const named = args.filter((arg, index) => arg !== "--write" && arg !== "--sealed" && (nativeAt < 0 || (index !== nativeAt && index !== nativeAt + 1)))
+const native = values.native && resolve(values.native)
 const harnesses = named.filter((arg) => RECORDERS.has(arg))
 const scenarios = named.filter((arg) => !RECORDERS.has(arg))
+if (expected && (!sealed || harnesses.length !== 1 || scenarios.length || native))
+  throw new Error("--expect-version needs one harness and --sealed, with no scenario or --native override")
 if (native && harnesses.length !== 1) throw new Error("--native runs one harness's build; name that harness")
 for (const name of scenarios)
   if (!SCENARIOS.some((scenario) => scenario.name === name))
@@ -2267,13 +2266,11 @@ function permissionRequests(harness: string, messages: readonly JsonValue[], sta
 let unexplained = 0
 for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
   const recorder = RECORDERS.get(harness)!
-  if (sealed && recorder.model.kind !== "scripted") {
-    console.log(`${harness}: skipped; its pairs run on its own model, which spends usage (${recorder.model.why})`)
-    continue
-  }
-  const unavailable = recorder.unavailable?.()
+  const unavailable = sealed && recorder.model.kind !== "scripted"
+    ? `its pairs run on its own model, which spends usage (${recorder.model.why})`
+    : recorder.unavailable?.()
+  const coverage = expected ? new PairCoverage(harness, expected, await readdir(join(FIXTURE_ROOT, harness, PAIRS_FOLDER)), unavailable) : undefined
   if (unavailable) {
-    // On stderr too, where the daily bump reads it for its pull request: a harness skipped whole recorded nothing.
     console.error(`${harness}: skipped; ${unavailable}`)
     continue
   }
@@ -2293,6 +2290,7 @@ for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
       for (const [file, body] of Object.entries(scenario.attached ?? {})) await writeFile(join(stagedFolder(sandbox.project), file), body)
       if (native && !recorder.takesBuild) throw new Error(`${harness} records only with its installed build`)
       const pair = await recorder.record(sandbox, scenario, native)
+      coverage?.record(scenario.name, pair.version)
       await credentialFree(pair, await recorder.secrets?.() ?? [])
       const asks = [...pair.asked ?? [], ...permissionRequests(harness, pair.recording.messages, stagedFolder(sandbox.project))]
       if (scenario.unasked && asks.length) {
@@ -2324,6 +2322,7 @@ for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
       if (write) console.log(`  kept ${relative(process.cwd(), await keep(harness, recorder, scenario, sandbox, pair, found, native))}`)
     })
   }
+  coverage?.check()
 }
 const stray = await strayStores(SANDBOX)
 if (stray.length) throw new Error(`A harness wrote outside its sandbox: ${stray.join(", ")}`)
