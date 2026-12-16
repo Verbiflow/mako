@@ -663,14 +663,14 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "larg
   if (scenario === "lost") {
     // The parent can still be kept here after every selected child staged successfully.
     let staged = 0
-    destination.staged = () => { if (++staged === fins.length + 1) refused = fins[0]!.thread }
+    destination.afterStage = () => { if (++staged === fins.length + 1) refused = fins[0]!.thread }
     const kept = await moving().move(parent.conversation, move(), { why: "asked" }, { to })
     assert.ok(kept.kind === "kept-here" && /pending approval/.test(kept.reason), JSON.stringify(kept))
     assert.deepEqual(source.pauses, [])
     assert.equal(destination.arrivals.receiving, 0)
     assert.deepEqual(temporary(source), { stores: 0, bytes: 0 })
     assert.deepEqual(temporary(destination), { stores: 0, bytes: 0 })
-    delete destination.staged
+    delete destination.afterStage
     refused = ""
     destination.holdClaim = Promise.withResolvers<void>()
     source.loseConfirm = fins[1]!.session
