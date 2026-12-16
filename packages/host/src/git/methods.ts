@@ -182,7 +182,8 @@ export function installGitIpc(methods: MethodTable, context: GitIpcContext): voi
   })
   const order = context.harnessOrder
   methods.handle("mako:harness-order-saved", async () => (order ? [...(order.read() ?? [])] : models.harnessOrder()))
-  methods.handle("mako:harness-order", async (next: string[]) => {
+  methods.handle("mako:harness-order", async (next: string[], scope?: string) => {
+    if (scope !== undefined && scope !== order?.owner()) throw new Error("The account changed.")
     const parsed = HarnessOrderSchema.parse(next)
     if (order) await order.save(parsed.length ? parsed : null)
     else await models.saveHarnessOrder(parsed)

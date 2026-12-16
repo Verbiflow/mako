@@ -214,6 +214,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     }
   }
 
+  // An older desk has no scope. Keep its argument list intact instead of sending a null slot.
+  const scopeArgument = (scope?: string) => scope === undefined ? [] : [scope]
+
   /** This connection's host refused `mako:worktree-summaries` for having an argument: it's from before the form that takes one. */
   let summariesTakeNoForm = false
 
@@ -342,7 +345,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** The file the preferences are kept in for this account, made when nothing is kept yet: Settings' Open settings file. */
     preferencesFile: () => invokeTrustedHost<string>("mako:preferences-file"),
     /** The person changed one here (null: back to Mako's default): in effect at once, and the account's once it takes it. */
-    setPreference: (name: PreferenceName, value: JsonValue | null, scope?: string) => invokeTrustedHost<PreferenceValues>("mako:preference-set", name, value, ...(scope === undefined ? [] : [scope])),
+    setPreference: (name: PreferenceName, value: JsonValue | null, scope?: string) => invokeTrustedHost<PreferenceValues>("mako:preference-set", name, value, ...scopeArgument(scope)),
     /** Every deliberate Apex (`contracts/apexes.ts`), as the rail, the Overview and the addressee picker read them. */
     apexes: () => invokeTrustedHost<ApexEntry[]>("mako:apexes"),
     /** A new Apex, its Thread started in its folder on its harness: from the New Apex form or the palette. */
@@ -410,17 +413,17 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** Settings › Models by harness, and the model the person last used on each (`contracts/fin-tuning.ts`). */
     finDefaults: () => invokeTrustedHost<FinChoicesReading>("mako:fin-defaults"),
     /** Fins on `harness` run on `settings`, or with null, on what the person uses there. */
-    chooseFinDefault: (harness: string, settings: SessionSettings | null) => invokeTrustedHost<FinChoicesReading>("mako:fin-default-choose", harness, settings),
+    chooseFinDefault: (harness: string, settings: SessionSettings | null, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-default-choose", harness, settings, ...scopeArgument(scope)),
     /** The person's rules for which work goes to which harness and model, saved whole. */
-    saveFinPolicy: (policy: FinPolicy) => invokeTrustedHost<FinChoicesReading>("mako:fin-policy-save", policy),
+    saveFinPolicy: (policy: FinPolicy, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-policy-save", policy, ...scopeArgument(scope)),
     /** The person's standing rules for every agent of one role, saved alone: everything else in the policy stays. */
-    saveRoleRules: (role: RoleRules, text: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-role-rules-save", role, text),
+    saveRoleRules: (role: RoleRules, text: string, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-role-rules-save", role, text, ...scopeArgument(scope)),
     /** This device's own number of Fins at once, 1 to `FIN_LIMIT_MAX`, or with null its capacity (Auto). */
     setFinLimit: (limit: number | null) => invokeTrustedHost<FinChoicesReading>("mako:fin-limit-set", limit),
     /** The person's Fins at once across every place, 1 to `FIN_CEILING_MAX`. */
-    setFinCeiling: (ceiling: number) => invokeTrustedHost<FinChoicesReading>("mako:fin-ceiling-set", ceiling),
+    setFinCeiling: (ceiling: number, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-ceiling-set", ceiling, ...scopeArgument(scope)),
     /** When a plan runs out mid-work, for every Thread, Apex and Fin: Settings › Models' row (the desk's or the web's). */
-    chooseRunOut: (choice: RunOut) => invokeTrustedHost<FinChoicesReading>("mako:fin-on-run-out", choice),
+    chooseRunOut: (choice: RunOut, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-on-run-out", choice, ...scopeArgument(scope)),
     planBuilds: () => invokeTrustedHost<PlanBuilds>("mako:plan-builds"),
     recordPlanBuild: (planId: string, build: PlanBuild) => invokeTrustedHost<void>("mako:plan-build-record", planId, build),
     claimPlanBuild: (claimId: string, planId: string, target: PlanBuildTarget, seen: number | null) =>
@@ -1243,8 +1246,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     chooseUtilityModel: (task: UtilityTask | typeof THREAD_TITLES | typeof import("./prompt-suggestions.js").PROMPT_SUGGESTIONS, choice: string) =>
       invokeTrustedHost<void>("mako:utility-choice", task, choice),
     /** The order Mako tries harnesses in for setup and commit messages; empty goes back to Mako's. */
-    saveHarnessOrder: (order: string[]) =>
-      invokeTrustedHost<void>("mako:harness-order", order),
+    saveHarnessOrder: (order: string[], scope?: string) =>
+      invokeTrustedHost<void>("mako:harness-order", order, ...scopeArgument(scope)),
     /** The harness order the person saved; empty until they reorder. */
     savedHarnessOrder: () =>
       invokeTrustedHost<string[]>("mako:harness-order-saved"),

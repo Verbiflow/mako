@@ -1,6 +1,6 @@
 import { CLOUD_SPEND_MAX_CENTS } from "@mako/host/contracts/fin-tuning"
 import { getMako } from "@/lib/bridge"
-import { createPreference } from "./preference"
+import { createPreference, preferenceScope } from "./preference"
 
 /**
  * The person's ceiling on a day's cloud spend, in cents (the `cloud.dailySpendCents` preference that follows their
@@ -12,8 +12,8 @@ export const applyCloudSpend = spend.apply
 export const useCloudSpend = spend.useValue
 
 /** A cleared ceiling uses the account default. */
-export function setCloudSpend(cents: number | null): Promise<void> {
-  return spend.save(cents ?? undefined, () => getMako().setPreference("cloud.dailySpendCents", cents))
+export function setCloudSpend(cents: number | null, scope = preferenceScope.get()): Promise<void> {
+  return spend.save(cents ?? undefined, scope, (owner) => getMako().setPreference("cloud.dailySpendCents", cents, owner))
 }
 
 /** A ceiling in cents as Settings › Models' field shows it, in dollars: "20", or "12.50". */
