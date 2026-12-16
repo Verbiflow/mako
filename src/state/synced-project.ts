@@ -20,6 +20,11 @@ export interface SyncedProject {
 export const syncedProjectStore = createStore<{ project: SyncedProject | null }>({ project: null })
 export const useSyncedProject = createHook(syncedProjectStore)
 
+/** A refused message belongs to this account's original device, even when a local folder has the same path. */
+export function listedDraftKey(source: ListedProjectSource, folder: string): string {
+  return "listed:" + JSON.stringify([source.account, source.device, worktreePathKey(folder)])
+}
+
 /** Only on a project action. A display name or a worktree's own cwd is never a project mapping. */
 export function listedProject(folder: string): SyncedProject | undefined {
   const key = worktreePathKey(folder)

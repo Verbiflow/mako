@@ -29,6 +29,8 @@ On the desktop, opening a listed Thread uses its conversation ID. The project’
 button. A new Thread on the original device starts in the project the account lists there, even if it has no Git
 remote. The desktop checks the account, device, Thread, Session, generation and project again at send. An offline
 device leaves the local folder choice available. Only **Choose a local folder** opens the system picker.
+A definite refusal keeps the first message editable for that account, device and project. If the reply was
+lost, the desktop checks the original receipt, including after restart, before offering another send.
 
 **Start here** asks that device for the relative paths and GitHub origins of the published project’s repositories.
 The person reviews them before **Open here** can use a matching checkout or clone the pushed version. The desk

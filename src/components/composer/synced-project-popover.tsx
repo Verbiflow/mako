@@ -10,14 +10,14 @@ import { useRailAcp } from "@/state/acp-state"
 import { useCloudAccount } from "@/state/cloud-account"
 import { usePrefs } from "@/state/prefs"
 import { actions } from "@/state/session"
-import { syncedProjectStore, type SyncedProject } from "@/state/synced-project"
+import { rememberDraft, useDrafts } from "@/state/drafts"
+import { listedDraftKey, syncedProjectStore, type SyncedProject } from "@/state/synced-project"
 import { useThreads } from "@/state/thread-store"
 import { DeviceChip, DeviceHarnessLineOn } from "./device-harness-picker"
 
 export default function SyncedProjectPopover({ project }: { project: SyncedProject }) {
   const [anchor] = useState(pressedAnchor)
   const [choice, choose] = useState(!project.local && project.devices.length === 1 ? project.devices[0] : undefined)
-  const [text, edit] = useState("")
   const [busy, setBusy] = useState(false)
   const [preview, review] = useState<ProjectPreview>()
   const [problem, explain] = useState("")
@@ -27,7 +27,10 @@ export default function SyncedProjectPopover({ project }: { project: SyncedProje
   const account = useCloudAccount(state => state.account?.state)
   const source = choice?.source
   const current = useRailAcp(state => source && state.conversations[source.conversation])
-  const available = source && account?.status === "signed-in" && account.account.id === source.account &&
+  const draft = choice && account?.status === "signed-in" && account.account.id === choice.source.account
+    ? listedDraftKey(choice.source, choice.folder) : undefined
+  const text = useDrafts(state => state.drafts.find(entry => entry.key === draft)?.text ?? "")
+  const available = draft && source && account?.status === "signed-in" &&
     account.connection === "connected" && current?.rail?.source?.device === source.device &&
     current.rail.source.generation === source.generation && current.sessionId === source.session &&
     current.threadId === source.thread && current.rail.project?.folder === choice?.folder && !current.quietSince
@@ -81,7 +84,7 @@ export default function SyncedProjectPopover({ project }: { project: SyncedProje
       {problem && <p role="alert" className="mt-3 text-ui">{problem}</p>}
       {available && preview && account?.status === "signed-in" && preview.device === account.device.id && (
         <div className="mt-4 space-y-3 text-ui">
-          <p>Use a matching checkout on {account.device.name} or clone the pushed version. Work in progress stays on {choice.name}.</p>
+          <p>Use a matching checkout on {account.device.name} or clone the pushed version with local Git. Work in progress stays on {choice.name}.</p>
           <ul className="max-h-44 overflow-auto break-all text-label">
             {preview.repositories.map(({ remote, path }) => <li key={remote}>{path && <span className="text-muted-foreground">{path} · </span>}{remote}</li>)}
           </ul>
@@ -94,8 +97,12 @@ export default function SyncedProjectPopover({ project }: { project: SyncedProje
       )}
       {choice && !preview && (available || text) && <>
         <textarea className="mt-4 min-h-28 w-full resize-none bg-transparent text-ui outline-hidden" aria-label="First message" placeholder={`Message an agent on ${choice.name}…`}
-          value={text} disabled={busy} onChange={event => edit(event.target.value)}
-          onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.nativeEvent.isComposing) void send() }} />
+          value={text} disabled={busy} onChange={event => { if (draft) rememberDraft(draft, event.target.value) }}
+          onKeyDown={event => {
+            if (!(event.ctrlKey || event.metaKey) || event.key !== "Enter" || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            if (!event.repeat) void send()
+          }} />
         {available && <DeviceHarnessLineOn device={choice.source.device} projectOnly />}
         {available && <div className="mt-2 flex items-center gap-2">
           <div className="min-w-0 flex-1"><DeviceChip device={choice.source.device} /></div>

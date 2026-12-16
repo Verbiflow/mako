@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
@@ -11,7 +11,7 @@ import type { ProjectPreview } from "@mako/host/contracts/synced-project"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { projectHere, projectOrigins, readProjectSource } from "@mako/host/conversations/synced-project"
 
-const scratch = mkdtempSync(join(tmpdir(), "project-here-"))
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "project-here-")))
 class LocalGit extends Git {
   override async run(options: RunOptions) {
     assert.ok(!options.args.some(arg => ["fetch", "clone", "push", "ls-remote"].includes(arg)))
