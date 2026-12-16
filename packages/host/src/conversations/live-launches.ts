@@ -86,8 +86,9 @@ export class LiveLaunches {
    * the project folder the worktree was made from; a resume does only when
    * its harness resumes a session in another folder.
    */
-  folder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session">): string {
+  folder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session" | "webSource">): string {
     const { dependencies } = this.access
+    if (options.webSource) return cwd
     const driver = dependencies.driver(provider)
     const moves = options.resume ? driver?.resume.kind === "native" && Boolean(driver.resume.elsewhere) : options.session !== undefined
     const home = moves ? dependencies.projectFolderOfRemoved?.(cwd) : undefined
@@ -114,7 +115,7 @@ export class LiveLaunches {
       throw new Error("Only a located native session with no message of its own starts hibernated.")
     // A Thread's worktree that's gone is made again where it was before anything decides where this starts: a new tab
     // goes on in it, on its branch, rather than in the project's checkout (`folder`).
-    await dependencies.restoreWorktree?.(options.conversationId, asked)
+    if (!options.webSource) await dependencies.restoreWorktree?.(options.conversationId, asked)
     const cwd = this.folder(provider, asked, options)
     // The tier a reopened session last ran under travels into the launch: a
     // launch-enforced tier (OpenCode's Ask, every Grok tier) is read from the
@@ -140,7 +141,7 @@ export class LiveLaunches {
     if (options.initialRequest?.attachments.length)
       await this.access.holdAttachments(options.initialRequest.id, options.initialRequest.attachments)
     const id = options.conversationId
-    const session = options.session === undefined ? undefined : this.access.startingSession(options.session)
+    const session = options.session === undefined || options.webSource ? options.session : this.access.startingSession(options.session)
     const snapshot: LiveSnapshot = {
       control: {
         merges: [],
@@ -207,12 +208,21 @@ export class LiveLaunches {
     if (snapshot.requests[0]) bindAttachments(snapshot.requests[0], options.initialRequest?.attachments)
     // Checked with no wait before the journal exists, so a move released
     // during the history read above is seen here.
-    this.access.moves.assertOpens(snapshotFacts(snapshot))
+    const source = options.webSource
+    if (source) {
+      if (!dependencies.checkWebStart || !dependencies.threads) throw new Error("Reconnect to the Thread’s owner before starting a conversation.")
+      await dependencies.checkWebStart(source, cwd, session !== undefined)
+      if (dependencies.folderMissing?.(cwd)) throw new Error("Restore the selected folder before starting a conversation.")
+      if (creator !== dependencies.publicationOwner?.()) throw new Error("The account changed. Reopen the Thread.")
+    }
+    const facts = snapshotFacts(snapshot)
+    if (!source || !session) this.access.moves.assertOpens(facts)
     const resident = residentOf(snapshot, new LiveJournal(dependencies.root, id), hibernated ? {} : {
       driver,
       opening: true,
       displayPrompt: snapshot.requests[0]?.displayText ?? options.displayPrompt,
     })
+    let registeredThread: string | undefined
     let held = false
     try {
       // The ledger hold is taken after every fallible history read but before
@@ -226,7 +236,8 @@ export class LiveLaunches {
         )
         held = true
       }
-      resident.journal.commit(snapshot)
+      if (source && session) registeredThread = dependencies.threads!.startBeside(source, facts, creator, () => resident.journal.commit(snapshot))
+      else resident.journal.commit(snapshot)
     } catch (error) {
       resident.journal.close()
       if (held && options.resume)
@@ -237,10 +248,10 @@ export class LiveLaunches {
     this.access.add(resident)
     this.access.bindingOwners.set(id, id)
     const parent = options.parent?.parent
-    const owner = creator && creator === dependencies.publicationOwner?.() &&
+    const owner = !registeredThread && creator && creator === dependencies.publicationOwner?.() &&
       (!parent || dependencies.threads?.publication(creator).threads.has(parent)) &&
       (!session || dependencies.threads?.publication(creator).sessions.has(session)) ? creator : undefined
-    this.access.register(snapshot, this.access.actor(actor), owner)
+    this.access.register(snapshot, this.access.actor(actor), owner, registeredThread)
     if (options.parent && !options.resume) this.access.markParent(id, options.parent)
     if (options.apex && !options.resume && !options.parent) this.access.markApex(id, options.apex)
     if (options.apiRun && !options.resume && options.session === undefined) this.access.markApiRun(id, options.apiRun)

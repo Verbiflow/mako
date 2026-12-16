@@ -8,7 +8,7 @@ import { answerVariables, setVariablesWriter } from "../src/state/project-variab
 import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
-import { foldThreads, openingSession, subtitle } from "../src/web-client/threads"
+import { foldThreads, openingSession, projectOf, sessionTarget, subtitle } from "../src/web-client/threads"
 import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
@@ -21,9 +21,10 @@ import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
-import { awakeMacs, CLOUD_PLACE, defaultPlace, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
+import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
+import { DeviceProjects, projectLocations } from "../src/web-client/device-projects"
 import { placeLine } from "@mako/host/contracts/run-places"
-import { startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
+import { addSession, checkStart, startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
@@ -65,7 +66,7 @@ import { endMove, followedWays, listedMove, movesStore, putMove, stepHeard } fro
 import { checkDeviceMove, followAnswer, installOnDevice, moveKept, startMove } from "../src/web-client/move-actions"
 import { movePlaceRow, moveStripTitle, type DeviceCheck } from "../src/web-client/move-rows"
 import type { DevicePlace } from "../src/web-client/places"
-import { deskApexes, type ListedWebApex } from "../src/web-client/apexes"
+import { deskApexes, webRoute, type ListedWebApex } from "../src/web-client/apexes"
 import type { Place } from "@mako/host/contracts/run-places"
 import type { DeviceMoveCheck } from "@mako/host/contracts/device-move-check"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
@@ -100,6 +101,9 @@ import type { CopyAnswer } from "@mako/host/contracts/copy-history"
 
 /** A call to the Mac as the gateway carries it: its arguments, each a runtime value. */
 const MacCallArgsSchema = z.object({ args: z.array(z.object({ value: z.unknown() })) })
+const WebSessionStartSchema = z.object({ session: z.string().uuid(), webSource: z.object({
+  account: z.string(), device: z.string(), thread: z.string(), session: z.string(), conversation: z.string(), generation: z.number(), folder: z.string(), branch: z.string()
+}) })
 /** What an install on another device asks for. */
 const InstallAskSchema = z.object({ action: z.string(), harness: z.string() })
 /** A move's ID. */
@@ -410,9 +414,179 @@ test("a Mac's projects are its Sessions' folders, a worktree's counted for its p
     row(34, { folder: "/home/node/cloud-only", activityAt: at(9) }),
   ]
   const worktrees = { root: "/Users/ana/.mako/worktrees", worktrees: [{ path: "/Users/ana/.mako/worktrees/w1/api", thread: uuid(77), repoRoot: "/Users/ana/api", project: "/Users/ana/api", branch: "mako/w1", base: "abc", createdAt: 0 }] }
+  assert.deepEqual(macProjects(rows, STUDIO, undefined), [], "legacy worktrees stay hidden until their owner resolves them")
   // SAFETY: a worktree as `mako:worktrees` answers it; its Thread ID is a branded string.
   const projects = macProjects(rows, STUDIO, worktrees as Parameters<typeof macProjects>[2])
   assert.deepEqual(projects.map((project) => [project.name, project.usedAt]), [["api", Date.parse(at(8))], ["web", Date.parse(at(4))]])
+})
+
+test("New lists each device root, joins only matching origins and removes stale choices without cloning", () => {
+  const pc = uuid(901)
+  const box = uuid(902)
+  const project = (deviceId: string, folder: string, n: number, url?: string) =>
+    row(n, { runsOn: { kind: "device", deviceId }, folder: "/worktrees/own", project: { folder }, ...url && { repository: { url } } })
+  const url = "https://github.com/Example/Store"
+  const rows = [
+    project(STUDIO, "/Users/someone/store", 1, url),
+    project(pc, "D:\\work\\storefront", 2, url.toLowerCase()),
+    project(box, "/srv/store", 3),
+    project(STUDIO, "/srv/store", 4),
+    row(5, { folder: "/srv/cloud" }),
+  ]
+  const index = new DeviceProjects()
+  const projects = index.read(rows)
+  const devices = new Set([STUDIO, pc, box])
+  assert.deepEqual(projectLocations(projects, devices).map((group) => group.map(({ device, name }) => [device, name])), [
+    [[STUDIO, "store"]], [[box, "store"]], [[pc, "storefront"], [STUDIO, "store"]],
+  ])
+  const studio = projects.filter((each) => each.device === STUDIO)
+  assert.equal(draftProject(studio, undefined), undefined, "recency never chooses an unrequested project")
+  assert.equal(draftProject(studio, undefined, "/removed"), undefined, "a stale remembered path needs an explicit choice")
+  const pinned = draftProject(studio, undefined, studio[1]!.id)
+  assert.equal(pinned, studio[1]!.id)
+  assert.equal(draftProject([...studio].reverse(), pinned), pinned)
+  assert.equal(draftProject(studio.slice(0, 1), pinned), undefined, "a removed project never redirects the draft")
+  assert.equal(draftProject(studio, null), undefined, "an ambiguous destination waits for a choice")
+  assert.equal(index.read(rows), projects)
+  assert.equal(index.read(rows.map((entry) => ({ ...entry, state: "working" }))), projects, "turn status alone changes no project")
+  const conflicted = index.read([...rows, project(pc, "D:\\work\\storefront", 6, "https://github.com/other/store")])
+  assert.equal(projectLocations(conflicted, devices).length, 4, "conflicting origin evidence keeps the destinations separate")
+  assert.equal(conflicted.find((entry) => entry.device === box), projects.find((entry) => entry.device === box), "an unrelated project stayed put")
+  assert.equal(projectLocations(index.read(rows), new Set([box])).length, 1, "removing devices hides their locations even with old rows")
+  assert.equal(index.read(rows.slice(1)).length, 3, "the last session leaving removes that checkout")
+  const twin = project(STUDIO, "/srv/twin", 7, url)
+  const together = index.read([twin, rows[0]!])
+  assert.deepEqual(projectLocations(together, devices).map((each) => each.map((location) => location.id)), [["/srv/twin", "/Users/someone/store"]])
+  assert.equal(index.read([{ ...twin, generation: 2 }])[0]?.source.generation, 2, "unchanged activity does not retain an old owner generation")
+  assert.deepEqual(index.read([{ ...twin, state: "moving" }]), [])
+  assert.deepEqual(index.read([]), [])
+})
+
+test("opening beside a Thread keeps its own worktree and refuses a change during placement", async (t) => {
+  const project = { folder: "/code/shop" }
+  const runsOn = { kind: "device" as const, deviceId: STUDIO }
+  const first = row(1, { runsOn, project, thread: uuid(41), folder: "/trees/a", worktree: { branch: "a" } })
+  const second = row(2, { runsOn, project, thread: uuid(42), folder: "/trees/b", worktree: { branch: "b" } })
+  const sibling = row(3, { runsOn, project, thread: uuid(43), folder: first.folder, worktree: first.worktree })
+  const rows = [second, first, sibling]
+  assert.deepEqual(new DeviceProjects().read(rows).map((each) => each.id), [project.folder])
+  const before = accountListStore.get()
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const calls: unknown[] = []
+  const account = { id: uuid(9), name: "Example", email: "you@example.com", image: null, entitlements: [] }
+  const client = { gateway, account, deviceId: uuid(7) }
+  const apex = { thread: uuid(41), deviceId: STUDIO, name: "Shop", handle: "shop", description: "Shop", conversation: first.conversation, createdAt: 1, from: "new" as const, by: "person" as const }
+  let change: (() => void) | undefined
+  t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
+    assert.equal(operation.target.kind === "runtime" && operation.target.runtimeId, `d-${STUDIO}`)
+    const args = MacCallArgsSchema.parse(operation.input.decode()).args
+    if (operation.op === "host.apex-route") change?.()
+    else if (operation.op === "host.live-snapshot" || operation.op === "host.live-prompt") calls.push(args[0]?.value)
+    else {
+      assert.equal(operation.op, "host.live-start")
+      const { session, webSource } = WebSessionStartSchema.parse(args[2]?.value)
+      const row = rows.find((each) => each.session === webSource.session)!
+      assert.notEqual(session, row.session)
+      assert.deepEqual(webSource, { account: account.id, device: STUDIO, session: row.session, thread: row.thread, conversation: row.conversation, generation: 1, folder: row.folder, branch: row.worktree?.branch })
+      calls.push(webSource.thread, args[1]?.value)
+    }
+    return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue({ threadId: uuid(44) })!) }
+  })
+  const add = (source: ListedSession) => addSession(client, source, { harness: source.harness, mode: undefined, message: { text: "Check", attachments: [] } })
+  const route = () => webRoute(client, STUDIO, "Work on the shop", project.folder, [apex], first)
+  try {
+    accountListStore.set({ accountId: account.id, phase: "live", asOf: Date.now(), devices, rows, quiet: new Map() })
+    assert.equal((await add(first)).threadId, uuid(44))
+    await add(second)
+    assert.deepEqual(calls, [first.thread, first.folder, second.thread, second.folder])
+    accountListStore.set({ quiet: new Map([[STUDIO, at(3)]]) })
+    await assert.rejects(add(first), /Reconnect/)
+    accountListStore.set({ quiet: new Map(), rows: [second] })
+    await assert.rejects(add(first), /checkout changed/)
+    assert.equal(calls.length, 4, "an offline or removed source cannot place a tab elsewhere")
+    const changes: ListedSession[] = [
+      { ...first, thread: second.thread }, { ...first, conversation: second.conversation }, { ...first, project: { folder: "/other" } },
+      { ...first, folder: second.folder }, { ...first, generation: 2 }, { ...first, worktree: second.worktree },
+      { ...first, runsOn: { kind: "device", deviceId: uuid(8) } }, { ...first, state: "moving" },
+    ]
+    for (const changed of changes) {
+      accountListStore.set({ rows })
+      change = () => accountListStore.set({ rows: [second, changed, sibling] })
+      await assert.rejects(route(), /checkout changed/)
+      await assert.rejects(add(first), /checkout changed/)
+    }
+    accountListStore.set({ rows })
+    change = () => accountListStore.set({ devices: new Map() })
+    await assert.rejects(route(), /Reconnect/)
+    accountListStore.set({ devices })
+    change = () => accountListStore.set({ accountId: uuid(8) })
+    await assert.rejects(route(), /Reconnect/)
+    await assert.rejects(add(first), /Reconnect/)
+    assert.deepEqual(calls.slice(4), [], "no placement or launch after the source changes")
+
+    change = undefined
+    calls.length = 0
+    accountListStore.set({ accountId: account.id, rows })
+    assert.throws(() => checkStart(account.id, uuid(8), first), /Reconnect|checkout changed/)
+    assert.equal(checkStart(account.id, STUDIO, first).folder, first.folder)
+    const { threads } = foldThreads(accountListStore.get())
+    const web = new WebConversations({ gateway, deviceId: uuid(7), row: (id) => rows.find((each) => each.conversation === id) })
+    for (const split of [first, sibling]) {
+      const opened = openingSession(threads.find((each) => each.id === split.thread)!)
+      assert.equal(opened.row.session, split.session)
+      const id = opened.row.conversation
+      await web.call(id, "mako:live-snapshot", [id])
+      await web.call(id, "mako:live-prompt", [id, crypto.randomUUID(), "Check"])
+      await add(sessionTarget(opened, false)!.row)
+    }
+    assert.deepEqual(calls, [first, sibling].flatMap((each) => [each.conversation, each.conversation, each.thread, first.folder]),
+      "split Threads view and continue independently while a new tab from either uses the same checkout")
+  } finally {
+    accountListStore.set(before)
+    gateway.close()
+  }
+})
+
+test("a Windows project mirrors both members under one root, and a listed worktree without a known owner is never offered", () => {
+  const project = "C:\\projects\\shop"
+  const path = "C:\\worktrees\\one"
+  assert.equal(projectOf(project), "shop")
+  const worktrees = ["api", "web"].map((name) => ({
+    project, path: path + "\\" + name, repoRoot: project + "\\" + name, thread: uuid(77), branch: "fix", base: "abc", createdAt: 0,
+  }))
+  const runsOn = { kind: "device" as const, deviceId: STUDIO }
+  const rows = [row(1, { runsOn, folder: path, worktree: { branch: "fix" } })]
+  assert.deepEqual(macProjects(rows, STUDIO, undefined), [])
+  // SAFETY: IDs on the host's worktree wire are branded UUIDs.
+  const known = { root: "C:\\worktrees", worktrees } as Parameters<typeof macProjects>[2]
+  assert.deepEqual(macProjects(rows, STUDIO, known).map((each) => [each.id, each.name]), [[project, "shop"]])
+})
+
+test("a browser never reuses another account's project and a cache failure cannot undo a start", (t) => withStorage((storage) => {
+  storage.set("mako:web:start", JSON.stringify({ place: STUDIO }))
+  assert.equal(readStartMemory("one").place, undefined)
+  const choice = { project: "/srv/store", harness: "claude", model: undefined }
+  rememberStart("one", STUDIO, choice)
+  assert.equal(readStartMemory("one").loadouts[STUDIO]?.project, choice.project)
+  assert.deepEqual(readStartMemory("two").loadouts, {})
+  storage.set("mako:web:start:two", "{")
+  assert.deepEqual(readStartMemory("two").loadouts, {})
+  t.mock.method(localStorage, "setItem", () => { throw new Error("storage full") })
+  assert.doesNotThrow(() => rememberStart("two", STUDIO, choice))
+}))
+
+test("renewal cannot use a different account to read projects or start work", async (t) => {
+  const now = Date.now()
+  const clock = t.mock.method(Date, "now", () => now)
+  let id = "one"
+  const gateway = new Gateway({ origin: "https://app.example.com", connect: async () => ({
+    token: "", expiresAt: 0, account: { id, name: id, email: "person@example.com", image: null, entitlements: [] }, deviceId: STUDIO,
+  }) })
+  await gateway.connection()
+  id = "two"
+  clock.mock.mockImplementation(() => now + 2_000)
+  await assert.rejects(gateway.connection(), SignedOutError)
+  gateway.close()
 })
 
 test("a routed project needs one exact destination, including worktree listings", () => {
@@ -816,12 +990,18 @@ test("a list painted from this browser's last one answers for what it shows unti
     storage.set("mako:web:list:ana", JSON.stringify({ at: Date.parse(at(0)), listings: { sessions: [shown], seq: 7, quiet: [{ deviceId: STUDIO, since: at(-5) }] }, devices: [...devices.values()] }))
     try {
       // SAFETY: a list only paints what it kept as it's made; nothing here asks the gateway.
-      const list = new AccountList({} as Gateway, "ana")
+      const gateway = {} as Gateway
+      const list = new AccountList(gateway, "ana")
       assert.equal(accountListStore.get().phase, "cached")
       assert.equal(list.byConversation("c40")?.session, shown.session, "the row on screen, with its Mac")
       assert.ok(accountListStore.get().quiet.has(STUDIO), "and that its Mac was off, so its copy is read without asking it")
       accountListStore.set({ ...accountListStore.get(), phase: "live" })
       assert.equal(list.byConversation("c40"), undefined, "once followed, only what the gateway lists")
+      list.stop()
+      const next = new AccountList(gateway, "ben")
+      assert.deepEqual(accountListStore.get().rows, [], "a different account inherits no rows while connecting")
+      assert.equal(accountListStore.get().devices.size, 0)
+      next.stop()
     } finally {
       accountListStore.set(before)
     }

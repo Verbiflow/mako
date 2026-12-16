@@ -67,6 +67,7 @@ interface ListFailure {
  * heard (`asOf`).
  */
 export interface AccountListState {
+  accountId?: string
   phase: "starting" | "cached" | "live" | "reconnecting" | "signed-out"
   rows: readonly ListedSession[]
   waiting: ReadonlyMap<string, readonly WaitingMessage[]>
@@ -87,7 +88,7 @@ export interface AccountListState {
   failure?: ListFailure
 }
 
-export const accountListStore = createStore<AccountListState>({
+const emptyList = (): AccountListState => ({
   phase: "starting",
   rows: [],
   waiting: new Map(),
@@ -97,6 +98,7 @@ export const accountListStore = createStore<AccountListState>({
   archived: [],
   devices: new Map(),
 })
+export const accountListStore = createStore(emptyList())
 webSync.listFrom(() => accountListStore.get().rows)
 export const useAccountList = createHook(accountListStore)
 
@@ -144,6 +146,7 @@ export class AccountList {
   /** Signed out: nothing is kept from now. */
   #forgotten = false
   #devicesAsked = 0
+  #deviceRead = 0
   /** Devices rows named before the list did, each asked about once. */
   readonly #namedAsked = new Set<string>()
 
@@ -151,6 +154,7 @@ export class AccountList {
     this.#gateway = gateway
     this.#accountId = accountId
     this.#storageKey = `mako:web:list:${accountId}`
+    accountListStore.set({ ...emptyList(), accountId, asOf: undefined, seq: undefined, joined: undefined, failure: undefined })
     this.#paintCached()
   }
 
@@ -191,6 +195,7 @@ export class AccountList {
   }
 
   stop(): void {
+    if (!this.#stopped && accountListStore.get().accountId === this.#accountId) accountListStore.set({ accountId: undefined })
     this.#stopped = true
     this.#subscription?.close()
     this.#wake?.()
@@ -235,33 +240,39 @@ export class AccountList {
 
   /** The account's devices, read again: a device that joined is named once a row names it. */
   async refreshDevices(current: () => boolean = () => true): Promise<void> {
+    const read = ++this.#deviceRead
     this.#devicesAsked = Date.now()
     const { devices } = DevicesSchema.parse(await this.#gateway.rest("GET", "/v1/devices"))
-    if (this.#stopped || !current()) return
+    if (this.#stopped || read !== this.#deviceRead || !current()) return
     accountListStore.set({ devices: new Map(devices.map((device) => [device.id, device])) })
     // Whether each is quiet is said of every Mac the account has, one just named included.
     const { phase } = accountListStore.get()
     if (phase === "live" || phase === "reconnecting") this.#publish(phase)
   }
 
-  /**
-   * Removes a device from the account, as Settings › Devices & sync › Devices asks: its sign-in ends within seconds, wherever it is,
-   * and its Sessions leave the list. Gone from this browser's devices at once; the account's stream says the rest.
-   */
   /** "Accept API runs" on one of the account's devices that runs Mako's host, as the person sets it from any client. */
   async setApiRuns(id: string, accept: boolean): Promise<void> {
     await this.#gateway.rest("PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept })
+    if (this.#stopped) return
     const devices = new Map(accountListStore.get().devices)
     const device = devices.get(id)
     if (device) devices.set(id, { ...device, apiRuns: accept })
     accountListStore.set({ devices })
   }
 
+  /** Drop this device from the picker immediately. The account stream removes its Sessions. */
   async removeDevice(id: string): Promise<void> {
     await this.#gateway.rest("DELETE", `/v1/devices/${encodeURIComponent(id)}`)
+    this.#removed(id)
+  }
+
+  #removed(id: string): void {
+    if (this.#stopped) return
     const devices = new Map(accountListStore.get().devices)
+    this.#deviceRead++
     devices.delete(id)
     accountListStore.set({ devices })
+    this.save()
   }
 
   async #run(): Promise<void> {
@@ -294,6 +305,7 @@ export class AccountList {
         let last = listings.seq
         for (;;) {
           const frame = await subscription.next()
+          if (this.#stopped) return
           if (frame.seq <= last) continue
           const skipped = frame.seq > last + 1
           const decoded = frame.event.decode()
@@ -308,7 +320,10 @@ export class AccountList {
           if (parsed.success && (parsed.data.type === "device-joined" || parsed.data.type === "device-removed")) {
             if (parsed.data.type === "device-joined") heardDeviceJoined(parsed.data.device)
             // A removed device's direct connection ends now, not when its token runs out (`DirectRoutedSession.removed`).
-            else this.#gateway.session.removed(`d-${parsed.data.deviceId}`)
+            else {
+              this.#gateway.session.removed(`d-${parsed.data.deviceId}`)
+              this.#removed(parsed.data.deviceId)
+            }
             void this.refreshDevices().catch((error) => this.#failed({ error }))
             continue
           }
@@ -381,6 +396,7 @@ export class AccountList {
   }
 
   #failed({ error }: FailureBoundary): void {
+    if (this.#stopped) return
     const failure: ListFailure = { message: errorMessage({ error }), at: Date.now() }
     // Only the gateway's refusals carry a correlation ID; a stream that ended has none to quote.
     if (error instanceof GatewayError && error.correlationId) failure.correlationId = error.correlationId
@@ -388,6 +404,7 @@ export class AccountList {
   }
 
   #publish(phase: AccountListState["phase"]): void {
+    if (this.#stopped) return
     const waiting = new Map<string, readonly WaitingMessage[]>()
     for (const [session, messages] of this.#list.allWaiting()) waiting.set(session, messages)
     const quiet = new Map<string, string>()
@@ -431,7 +448,7 @@ export class AccountList {
     clearTimeout(this.#saveTimer)
     this.#saveTimer = undefined
     const state = accountListStore.get()
-    if (this.#forgotten || (state.phase !== "live" && state.phase !== "reconnecting")) return
+    if (this.#stopped || this.#forgotten || (state.phase !== "live" && state.phase !== "reconnecting")) return
     const cached: Cached = {
       at: state.asOf ?? Date.now(),
       listings: { sessions: [...state.rows], seq: state.seq ?? 0, waiting: [...state.waiting.values()].flat(), quiet: [...state.quiet].map(([deviceId, since]) => quietDevice(deviceId, since, state.continues.has(deviceId), state.quietWhy.get(deviceId))), archived: [...state.archived] },

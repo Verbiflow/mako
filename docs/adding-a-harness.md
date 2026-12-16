@@ -51,13 +51,13 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 | Opening saved history | yes | yes | yes | yes | yes | yes | yes |
 
 - OpenCode, models: no default model: OpenCode's models are the person's own providers, so it starts on the model they configured.
-- Claude Code, versions: tested 2.1.346, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
-- Codex, versions: tested 0.177.4, oldest 0.142.0
+- Claude Code, versions: tested 2.1.348, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
+- Codex, versions: tested 0.178.0, oldest 0.142.0
 - Cursor, versions: tested 1.6.0, no oldest proven, bundled @cursor/sdk
 - OpenCode, versions: tested 2.5.1, oldest 2.0.0
 - Grok, versions: tested 1.0.112, oldest 0.2.97
-- Devin, versions: tested 3000.17.16, no oldest proven
-- Antigravity, versions: tested 1.5.30, oldest 1.5.15
+- Devin, versions: tested 3000.17.20, no oldest proven
+- Antigravity, versions: tested 1.5.31, oldest 1.5.15
 - Cursor, pinned build: none: it runs on the bundled @cursor/sdk
 - Cursor, runs in the cloud: gap to close: Mako hasn't proven it on a cloud machine: its model runs on Cursor's own service, so no test can stand in for it, and a machine would need a Cursor sign-in.
 

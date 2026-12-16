@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.16"
+    "version": "3000.17.20"
   },
   "about": "Reply with the word amber. A reply of words alone: no reasoning and no tool.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#polar-whip",
+      "path": ".local/share/devin/cli/sessions.db#innovative-appendix",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/7f0981e9-f3d7-4d7f-9065-19e13cd18b37.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/262d86fa-6924-4e01-b1db-f5cb767a1fcd.db",
       "known": []
     }
   ],

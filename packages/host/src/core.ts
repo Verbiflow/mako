@@ -1894,6 +1894,29 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   trace("catalog starting")
   const opened = await openConversations({
     ...deviceInventory && { publicationOwner },
+    // Rebuild the selected row after profile and attachment reads. A project can outlive the Session that named it.
+    checkWebStart: async (source, cwd, beside) => {
+      const changed = "The checkout changed. Choose the project again before starting a conversation."
+      const enrolled = enrollment()
+      if (beside) {
+        if (!workspaces.worktrees) throw new Error(changed)
+        await workspaces.worktrees.checkSessionFolder(source.session, cwd)
+      }
+      if (deviceInventory) {
+        if (!enrolled || !source.device || source.device !== await late.cloud?.deviceId() ||
+            enrolled !== enrollment() || source.account !== late.cloud?.accountId?.()) throw new Error("Reconnect to the project’s device.")
+      } else if (source.device || !beside || config.machineAgentFd === undefined) throw new Error(changed)
+      const paths = new Set<string>()
+      if (!threads.store?.journalPlacement(source.conversation)) {
+        const native = reportWindow().rows.find((ref) => ref.sessionId === source.session)
+        if (!native) throw new Error(changed)
+        paths.add(native.path)
+      }
+      const row = reportedRows(new Set([source.conversation]), paths)?.rows.find((each) => each.session === source.session)
+      if (!row || row.move || row.state === "moving" || row.thread !== source.thread || row.conversation !== source.conversation ||
+          row.generation !== source.generation || row.folder !== source.folder || row.worktree?.branch !== source.branch ||
+          (beside ? row.folder : row.project?.folder) !== cwd) throw new Error(changed)
+    },
     sessionProof: (session) => shell.sessionProofs?.prove(session),
     rulesRoot,
     ruleProposals: () => late.ruleProposals,

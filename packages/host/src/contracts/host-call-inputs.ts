@@ -3604,6 +3604,18 @@ const inputs = {
             conversation: z.string(),
           })
           .optional(),
+        webSource: z
+          .object({
+            account: z.string(),
+            device: z.string().optional(),
+            generation: z.number(),
+            session: z.string(),
+            thread: z.string(),
+            conversation: z.string(),
+            folder: z.string(),
+            branch: z.string().optional(),
+          })
+          .optional(),
         parent: z
           .object({
             op: z.string(),
