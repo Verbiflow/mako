@@ -523,6 +523,15 @@ that socket answers the check. A replacement socket inherits no pending check.
 The host closes its account before the last calls finish. While those calls drain, a conversation
 that loses its stream cannot open another connection through the closed account.
 
+The desktop and web readers combine a whole Session list with changes on the account stream.
+A refresh can fill a gap even if a later event arrived while the read was in flight. For each
+Session, waiting queue, quiet device and archived Thread, `AccountSessions` keeps the number
+of the latest change since the last snapshot. A withdrawal counts even when the reader has
+yet to see the row. The snapshot replaces everything it covers and leaves later changes intact.
+Only a snapshot older than the last whole read is discarded. A snapshot at the same number
+can correct the list. A change of account clears the list, pending events and numbers together.
+This is local bookkeeping. The messages exchanged between builds stay the same.
+
 When the account reconnects during a session list request, it needs a fresh list for the new connection.
 The host combines overlapping requests into one follow-up read even if the earlier read failed. A failure
 alone does not schedule a retry. See `test-cloud-conversations.ts` and `test-owner-check.ts`.

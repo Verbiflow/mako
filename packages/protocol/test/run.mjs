@@ -12,6 +12,7 @@ import { recipesOverHttp } from "../dist/recipes-http.js"
 import { createFakeGateway } from "../dist/fake-gateway.js"
 import { DIRECT_FRAME_BYTES, directRoutedSession } from "../dist/direct-routes.js"
 import { sessionStream, streamConversation } from "../dist/socket.js"
+import { AccountSessions } from "../dist/account-sessions.js"
 import { AccountEventSchema } from "../dist/account-events.js"
 import { AccessChoicesAnswerSchema, AccessChoosingSchema, applyAccessChoosing, sameAccessChoices } from "../dist/access-choices.js"
 import { WaitingInputSchema, WaitingMessageSchema, sameWaiting } from "../dist/waiting.js"
@@ -2655,6 +2656,61 @@ describe("an account's list of Threads, one row per Session", () => {
   const mac = { kind: "device", deviceId: "9c1f4a2e-5b6d-4e8f-a1b2-c3d4e5f60718" }
   const cloud = { kind: "cloud", threadId: "t-0123456789abcdef" }
   const listed = { ...session, runsOn: mac, listedAt: "2026-10-24T20:05:01.000Z" }
+
+  test("a late refresh fills a stream gap without undoing newer changes or withdrawals", () => {
+    const reader = new AccountSessions()
+    const peer = crypto.randomUUID()
+    const missed = { ...listed, session: crypto.randomUUID(), conversation: "missing" }
+    const stale = { ...listed, session: crypto.randomUUID(), conversation: "gone" }
+    const waiting = { id: crypto.randomUUID(), from: peer, conversation: listed.conversation, session: listed.session, at: listed.listedAt, text: "Old" }
+    const archived = { thread: cloud.threadId, archivedAt: listed.listedAt, move: crypto.randomUUID(), sessions: [{ ...listed, runsOn: cloud }] }
+    const returned = { ...archived, thread: "t-1123456789abcdef" }
+    reader.listed({ seq: 1, sessions: [listed] })
+    // Snapshot 3 includes a missed row, and older values for keys changed while it was in flight.
+    const snapshot = { seq: 3, sessions: [stale, listed, missed], waiting: [waiting, { ...waiting, session: stale.session }],
+      quiet: [{ deviceId: peer, since: listed.listedAt }], archived: [returned] }
+    const next = { ...listed, title: "Latest" }
+    reader.heard({ seq: 4, event: { type: "sessions-listed", sessions: [next] } })
+    reader.heard({ seq: 5, event: { type: "sessions-unlisted", sessions: [stale.session] } })
+    reader.heard({ seq: 6, event: { type: "messages-waiting", session: listed.session, messages: [{ ...waiting, text: "New" }] } })
+    reader.heard({ seq: 7, event: { type: "messages-waiting", session: stale.session, messages: [] } })
+    reader.heard({ seq: 8, event: { type: "device-quiet", deviceId: mac.deviceId, since: listed.listedAt, why: "sleep", continues: true } })
+    reader.heard({ seq: 9, event: { type: "device-quiet", deviceId: peer, since: null } })
+    reader.heard({ seq: 10, event: { type: "thread-archived", thread: archived } })
+    reader.heard({ seq: 11, event: { type: "thread-unarchived", thread: returned.thread } })
+    assert.equal(reader.listed(snapshot), true)
+    assert.equal(reader.seq, 11)
+    assert.deepEqual(reader.sessions(), new Map([[listed.session, next], [missed.session, missed]]))
+    assert.deepEqual(reader.allWaiting(), new Map([[listed.session, [{ ...waiting, text: "New" }]]]))
+    assert.deepEqual(reader.quiet(), [{ deviceId: mac.deviceId, since: listed.listedAt, why: "sleep", continues: true }])
+    assert.deepEqual([...reader.archived().values()], [archived])
+    assert.equal(reader.listed(snapshot), false, "a second late read preserves the same changes")
+    assert.equal(reader.listed({ seq: 2, sessions: [] }), false, "an older snapshot cannot undo the repair")
+    assert.equal(reader.listed({ ...snapshot, seq: 11 }), true, "a snapshot at the stream head can correct every key")
+    assert.equal(reader.sessions().get(listed.session).title, listed.title)
+    assert.deepEqual(reader.waiting(stale.session), snapshot.waiting.slice(1))
+    assert.deepEqual(reader.quiet(), snapshot.quiet)
+    assert.deepEqual([...reader.archived().values()], [returned])
+    assert.equal(reader.listed({ ...snapshot, seq: 11, archived: [{ ...returned, sessions: [] }] }), true, "the same archive ID with different contents is a change")
+  })
+
+  test("early changes survive repeated reads until covered, and end at the account boundary", () => {
+    const reader = new AccountSessions()
+    const event = { type: "sessions-listed", sessions: [listed] }
+    reader.heard({ seq: 9, event })
+    reader.heard({ seq: 7, event: { type: "sessions-unlisted", sessions: [listed.session] } })
+    assert.equal(reader.listed({ seq: 6, sessions: [] }), true)
+    assert.equal(reader.listed({ seq: 8, sessions: [] }), false)
+    assert.equal(reader.seq, 9)
+    assert.equal(reader.sessions().size, 1)
+    assert.equal(reader.heard({ seq: 9, event: { type: "sessions-unlisted", sessions: [listed.session] } }), false)
+    reader.clear()
+    reader.heard({ seq: 3, event })
+    reader.clear()
+    assert.equal(reader.listed({ seq: 1, sessions: [] }), false)
+    assert.equal(reader.seq, 1)
+    assert.equal(reader.sessions().size, 0)
+  })
 
   test("a Session's owner changing its order is news, including gaining or losing the field", () => {
     const ordered = { ...listed, order: 0 }
