@@ -238,7 +238,11 @@ try {
   uses = 0
   onUse = async () => { if (++uses === 2) finished = undefined }
   assert.match((await plan()).skip ?? "", /resumed/)
-  onUse = undefined
-  retention.close()
+  finished = now
+  const beforeClose = reads
+  onUse = async () => { retention.close() }
+  await assert.rejects(retention.preview(), /host is stopping/, "closing during a Settings preview cancels it before Git inspection")
+  assert.equal(reads, beforeClose)
+  await assert.rejects(retention.items(), /host is stopping/, "storage cannot start a new scan while the host drains")
   console.log("worktree retention: independent immediate packages; global/top-level Thread records; remote/current/detached HEAD; fetch cache; private data; open files; identity/resumption/claim/failure controls passed")
 } finally { await rm(root, { recursive: true, force: true }) }

@@ -4930,6 +4930,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       }), ms))
       try {
         jobs.stop()
+        // Settings scans are among the calls we drain. Cancel them before waiting for those calls.
+        workspaces.retention?.close()
         machineTracker?.saves.stop()
         unwatchSaves?.()
         const callsDrained = methods.close()

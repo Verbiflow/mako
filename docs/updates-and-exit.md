@@ -13,6 +13,10 @@ client (on a Mac, to the menu bar); explicit Stop closes managed agents and hold
 Do not close a window with failed draft persistence or interpret a missing
 acknowledgement as consent.
 
+Before waiting for host calls to finish, shutdown cancels worktree storage scans.
+A scan stops during the directory walk or between repository reads. A partial
+report can never authorize cleanup or hold the installer open for the remaining checkouts.
+
 Restart Mako sits in the app menu (Mako › Restart Mako, the `app.restart` app command), the menu bar item and the
 command palette. It restarts the host with the windows (`mako:relaunch`, the lifecycle's `restart`), waiting for
 agents as Install once agents finish does. Before 2026-12-10 the palette was the only way to restart it.
