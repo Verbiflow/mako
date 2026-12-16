@@ -2,10 +2,13 @@ import { readFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileStamp, gitFileText, parseGitConfig, personalGitConfigFiles, storedRef } from "@mako/git"
 import type { ContinueRepository } from "@mako/protocol/continues"
+import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { locateCheckout } from "../base/checkout-location.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
 import { hostLog } from "../base/host-log.js"
 import { CloudRepositorySchema, githubRepositoryUrl } from "../contracts/cloud-threads.js"
+import { busyRow, syncOrder, threadActivity } from "./session-report.js"
+import { SYNC_WINDOW_MS, syncTier } from "./sync-window.js"
 
 /** Folders whose reading is kept; the one read longest ago goes first. */
 const MAX_FOLDERS = 1_024
@@ -18,6 +21,8 @@ interface Reading {
 }
 
 export type CheckoutRepositoriesOptions = {
+  /** Only this desktop's published rows for the current enrollment. */
+  listed?(): readonly ReportedSession[] | undefined
   /** What Git itself says of the folder (`folderRepository`), null where it names no repository on GitHub: asked only where the files alone can't say. */
   ask(folder: string): Promise<ContinueRepository | null>
 }
@@ -38,14 +43,47 @@ export type CheckoutRepositoriesOptions = {
 export class CheckoutRepositories {
   readonly #options: CheckoutRepositoriesOptions
   readonly #known = new Map<string, Reading>()
+  readonly #recent = new Map<string, number>()
+  #prepared?: WeakRef<readonly ReportedSession[]>
 
   constructor(options: CheckoutRepositoriesOptions) {
     this.#options = options
   }
 
+  /** Reuse the owner's HEAD and origin readings. This pass never opens a directory, even on a miss.
+   * Incremental reports can append a busy Session after older rows, so use the upload order at the cap. */
+  prepare(): void {
+    const rows = this.#options.listed?.()
+    if (rows && this.#prepared?.deref() === rows) return
+    this.#recent.clear()
+    this.#prepared = rows && new WeakRef(rows)
+    if (!rows?.length) return
+    const now = Date.now()
+    const activity = threadActivity(rows)
+    const candidates = rows.filter(row => row.project?.head || row.repository && row.folder)
+    if (candidates.length * 2 > MAX_FOLDERS) candidates.sort((a, b) => syncOrder(a, b, activity))
+    const remember = (folder: string, until: number) => {
+      const before = this.#recent.get(folder)
+      if (before !== undefined || this.#recent.size < MAX_FOLDERS) this.#recent.set(folder, Math.max(before ?? 0, until))
+    }
+    for (const row of candidates) {
+      const at = Date.parse(activity.get(row.thread) ?? row.activityAt)
+      const tier = syncTier(at, busyRow(row), now)
+      if (!tier) continue
+      const until = (tier === "now" ? now : Math.min(at, now)) + SYNC_WINDOW_MS
+      if (row.project?.head) remember(row.project.folder, until)
+      if (row.repository && row.folder) remember(row.folder, until)
+      if (this.#recent.size === MAX_FOLDERS) break
+    }
+  }
+
   /** A past marker can send a placement straight to Git. A miss says nothing about the folder today. */
   hasCheckout(folder: string): boolean {
-    return !!this.#known.get(folder)?.files.length
+    if (this.#known.get(folder)?.files.length) return true
+    const until = this.#recent.get(folder)
+    if (until === undefined || until < Date.now()) return false
+    const rows = this.#prepared?.deref()
+    return !!rows && rows === this.#options.listed?.()
   }
 
   async read(folder: string): Promise<ContinueRepository | null> {

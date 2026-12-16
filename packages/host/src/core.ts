@@ -1034,7 +1034,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // What each project on the list has checked out, as the rail shows it beside the project: read once a project is
   // listed, then followed (a branch switched anywhere arrives as a `checkout-heads` event, which reports again).
   const headsAsked = new Map<string, number>()
-  const checkoutRepositories = new CheckoutRepositories({ ask: (folder) => folderRepository(git, folder) })
+  const checkoutRepositories = new CheckoutRepositories({
+    ask: (folder) => folderRepository(git, folder),
+    listed: () => late.sessions?.listed(),
+  })
   const repositories = new ListedRepositories({ read: (folder) => checkoutRepositories.read(folder), changed: () => late.sessions?.changed(), againMs: HEAD_ASK_AGAIN_MS, jobs: shell.jobs, needed: watchedOrAtWork })
   const listedHead = (project: string) => {
     const known = workspaces.checkoutHeads.known(project)
@@ -1267,7 +1270,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // reconcile for what changes without an event (the catalog's progress, the power, a link given late). A look that
     // left something undone, or failed, goes again on its own, 5 s after, doubling to the reconcile's minute.
     const looks = new SessionUploadLooks({
-      look: () => ticking.tick(),
+      look: () => {
+        // A local hint needs no compute grant. Skip this pass entirely while a start holds the foreground.
+        if (!shell.foreground.busy && !shell.stopping.signal.aborted) checkoutRepositories.prepare()
+        return ticking.tick()
+      },
       needsRetry: () => ticking.needsRetry(),
       run: (work) => shell.work.run(UPLOADS_WORK, work),
       warn: (error, repeats) => hostWarn("sync", "this device's Sessions couldn't be looked at", { error, ...(repeats && { repeats }) }),

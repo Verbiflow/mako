@@ -44,10 +44,16 @@ keeps local edits and leaves work in progress on the original device. Use Move t
 its worktree. The blank local tab drops the previous device’s workspace when the person was reading a remote
 Thread. Opening a row or listing projects never asks Git to prepare a checkout.
 
+On Free as well as paid plans, the desktop remembers up to 1,024 checkout locations from its own current
+Session list. Active work comes first, then the most recent week. It uses only HEAD and repository readings
+already in memory. A different list or device enrollment invalidates these hints. They expire without
+touching project files. A foreground request never waits for this preparation.
+
 When looking for a checkout, Mako tries its own clones first, then the folders its Threads use, in order.
-A prior listing can tell Mako to check a folder with Git immediately. Otherwise it skips Git only when the
-folder and its physical parents have no `.git` marker. Git still verifies the common directory, origin and
-committed HEAD before reuse. A matching origin does not mean two checkouts have the same branch or edits.
+A positive hint can send a folder straight to Git. Otherwise Mako skips Git only when the folder and its
+physical parents have no `.git` marker. Sibling folders share parent checks during that lookup only.
+Git still verifies the common directory, origin and committed HEAD before reuse. A matching origin does
+not mean two checkouts have the same branch or edits.
 
 Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.
 A desktop read is available only to the matching account on this device. The host checks the placement after

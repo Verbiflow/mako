@@ -108,19 +108,26 @@ async function hasMembers(folder: string, members: readonly Member[]): Promise<b
   return true
 }
 
-/** Git walks physical parents, including above a symlink target. Only a definite absence can skip Git. */
-async function mayHaveCheckout(folder: string): Promise<boolean> {
-  const path = await realpath(folder).catch(() => undefined)
-  if (!path) return true
-  for (let dir = path; ; dir = dirname(dir)) {
+/** Git walks physical parents, including above a symlink target. Siblings can share that walk
+ * within one lookup. Never carry the absence of a marker over to the next request. */
+function checkoutProbe() {
+  const parents = new Map<string, Promise<boolean>>()
+  const probe = async (dir: string): Promise<boolean> => {
     try {
       await lstat(join(dir, ".git"))
       return true
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) return true
     }
-    if (dirname(dir) === dir) return false
+    const parent = dirname(dir)
+    if (parent === dir) return false
+    const known = parents.get(parent)
+    if (known) return known
+    const reading = probe(parent)
+    if (parents.size < 1_024) parents.set(parent, reading)
+    return reading
   }
+  return (folder: string) => realpath(folder).then(probe, () => true)
 }
 
 /**
@@ -259,6 +266,7 @@ export class PlacedCheckouts {
   /** Look up all missing origins in one pass. Prefer our own clones in candidate order, even when
    * a later probe finishes first. Linked worktrees share their main checkout's origin and HEAD. */
   private async sources(candidates: string[], keys: string[]) {
+    const mayHaveCheckout = checkoutProbe()
     const wanted = new Set(keys)
     const found = new Map<string, string>()
     const seen = new Set<string>()
