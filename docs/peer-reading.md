@@ -1,0 +1,54 @@
+# Reading a personal device's recent conversations
+
+`PeerReadingWindow` keeps local display pages for the rolling seven days since the owner's
+last activity. Personal desktops can read each other's Threads and Fins without a compute plan.
+The owner index decides which device, Sessions and Fin routes this account may read. The cache
+cannot grant access. It has no machine route, archive client, provider, credential or file reader.
+
+## What the desktop supplies
+
+- Open one window per profile and call `account(id)` when the account is known. Restore the owner's
+  verified rows with `update(row)`, including offline rows. Use the owner device ID, placement
+  generation, Thread, Session, conversation, harness and native ID when known. A same-device
+  Fin also names its parent Thread, Session and conversation. Each tuple has its own disk key.
+- Supply the latest authoritative activity in milliseconds and an opaque content revision.
+  Carry live epoch and revision when known. A changed revision queues one newest read. A repaired
+  stream gap that invalidates a previously complete revision needs a changed revision as well.
+  Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
+  interrupted reads. Pass a foreground newest page to `observe(row, snapshot)` with the row as
+  it was when that read began. Background synchronization never holds up a foreground answer.
+- The injected reader sends only passive `mako:live-read` requests to the specified device. Use
+  the supplied abort signal. The caller's `authorized` check must cover current membership, device
+  trust, opt-outs, ownership and verified parentage. Never supply a local, machine or unverified row.
+- A matching newest page may prove the parent's same-device Fin roster in one read. Only a
+  complete explicit roster can yield an empty set. Absent, limited, stale, ambiguous or unparseable
+  evidence has no authority. The index reconciles the result against current withdrawals and
+  independently listed rows, persists accepted routes and submits their deltas. A compact Fin name
+  alone cannot identify a Session. An older owner without a matching paged view needs the ordinary
+  foreground route.
+- `capture(key, conversation)` returns a local `CopyCapture` or a miss. Only the contiguous part
+  already saved is offered. Waiting messages come from the caller each time. Gate every copy call,
+  including part and detail reads, and release the corresponding `CopyHistory` view when access
+  ends. Call `release(key)` when the last window stops reading. An active reader delays ordinary
+  expiry. Call `remove(key)` for withdrawal, opt-out or ownership change, including affected children,
+  and `revoke(device)` for a lost device grant. Confirmed sign-out uses `account(undefined)`.
+  These retire copies immediately even for active readers. Shutdown uses `close()` to preserve them.
+
+## Bounds and failure behavior
+
+The scheduler admits 8,192 rows. It starts at most four pages per second, with two reads in
+flight and at most one per device. Received payload bytes delay subsequent pages at 512 KiB/s.
+A page can burst up to eight frames and 2 MiB of accepted JSON. A continuously changing conversation
+gets a newest read at most every ten seconds. After 32 newest reads an older page gets a turn.
+A disconnected device waits for a link event. An expired older cursor can reacquire the newest
+page once. Restart resumes a partial copy only when the epoch, revision and newest page still match.
+
+The separate SQLite file is capped at 512 MiB, plus SQLite's temporary rollback journal. Older
+reads stop at half capacity to reserve room for newest pages. A copy holds at most 64 pages and
+4 MiB of display data, with 512 KiB per page. Excess history stays with the owner. No unexpired
+copy is evicted to make space. The store retains message text, plans and display markers.
+Original records, raw tool inputs and outputs, media, attachments, queued requests, controls and
+routing proofs stay out of the file. Pruning reclaims at most one copy per event loop turn.
+
+Run `npx tsx scripts/test-peer-reading-window.ts` for the synthetic history reader, scheduler,
+disk restart and offline paging checks.
