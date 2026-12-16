@@ -307,6 +307,32 @@ async function checkWindow() {
     assert.equal(await evaluate(`document.querySelector('textarea').value`), "Keep this draft")
     await capture("studio-back-window")
 
+    // Another window's refusal closes a visible live page immediately. No read is needed to clear it.
+    await evaluate(`(() => {
+      const previous = window.mako.liveSnapshot
+      window.studioReads = 0
+      window.mako.liveSnapshot = async id => {
+        if (id !== ${JSON.stringify(STUDIO)}) return previous(id)
+        window.studioReads++
+        return ${JSON.stringify(live)}
+      }
+      return true
+    })()`)
+    const access = (readRefusal) => hostEvent({ type: "live-listed", summaries: [{ ...returning, readRefusal }] })
+    await access("sharing")
+    await until(`Boolean(document.querySelector('[data-read-refusal]') && document.querySelector('[data-access-closed]'))`, "another window closed the transcript and workspace")
+    await settle()
+    assert.doesNotMatch(await evaluate("document.body.innerText"), /Waiting on CI\.|Two decoder fixtures changed/)
+    assert.equal(await evaluate("window.studioReads"), 0)
+    assert.equal(await evaluate("document.querySelector('textarea').value"), "Keep this draft")
+    await capture("studio-other-window")
+    await access(null)
+    await until(`!document.querySelector('[data-access-closed]') && document.body.innerText.includes('Waiting on CI.')`, "access returned at the same revision")
+    await settle()
+    assert.equal(await evaluate("window.studioReads"), 1)
+    assert.equal(await evaluate("document.querySelector('textarea').value"), "Keep this draft")
+    await capture("studio-restored-window")
+
     // 2. It finished there: the row says so as the list changes.
     await hostEvent({ type: "live-listed", summaries: [listed("ready")] })
     await settle()

@@ -555,6 +555,129 @@ test("a foreground selection and joined callers bypass backfill, and the head is
   }
 })
 
+function accessNotices(events: RuntimeEvent[]) {
+  return events.flatMap(event => event.type === "live-listed"
+    ? decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries
+        .filter(summary => "readRefusal" in summary)
+    : [])
+}
+
+for (const source of ["passive", "another window"]) test(`a refusal from ${source} retires the visible copy without another read`, async t => {
+  const d = await pair(t, 0, { queue: true })
+  await d.filled()
+  const { conversation: id, session } = d.row
+  const sibling = d.sibling.conversation
+  const waiting = { id: randomUUID(), session, conversation: id, from: randomUUID(), at: d.row.listedAt, text: "Queued" }
+  d.state.waiting.push(waiting)
+  await d.restart()
+  d.state.unreachable = true
+  const read = (key: string, client: string) => withHostClient(client, () =>
+    readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(key, part)))
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+    unlistLive([id, sibling])
+  })
+  listLive(d.router.summaries())
+  for (const key of [id, sibling]) {
+    applyLiveSnapshot(await read(key, "reader-a"), undefined, undefined, true)
+    assert.ok(acpStore.get().conversations[key]?.base)
+  }
+  const start = d.events.length
+  const notices = () => accessNotices(d.events.slice(start))
+  d.state.unreachable = false
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  if (source === "passive") {
+    d.change({ type: "sessions-listed", sessions: [{ ...d.row, changedAt: new Date().toISOString() }] })
+    await t.waitFor(() => assert.equal(d.saved().length, 1))
+  } else await assert.rejects(read(id, "reader-b"), /no longer shared/)
+  const calls = d.operations.length
+  listLive(notices())
+  const held = acpStore.get().conversations[id]
+  assert.equal(held?.base, undefined, "window A must release the visible page")
+  assert.equal(held?.projection, undefined)
+  assert.equal(held?.kind === "live" && held.readRefusal, "sharing")
+  assert.ok(acpStore.get().conversations[sibling]?.base)
+  assert.equal(d.operations.length, calls)
+  assert.deepEqual(d.state.waiting, [waiting])
+  await assert.rejects(read(id, "reader-b"), /no longer shared/)
+  assert.equal(notices().length, 1, "repeat refusals do not trigger more notices")
+  d.hidden.clear()
+  await read(id, "reader-b")
+  await t.waitFor(() => assert.equal(notices().length, 2))
+  assert.equal(notices()[1]?.readRefusal, null, "a verified head restores access at the same revision")
+  await d.filled()
+  assert.deepEqual(d.state.waiting, [waiting])
+})
+
+
+test("a late refusal shared by two windows cannot close a newer successful view", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.before = async () => {
+    sent.resolve()
+    await release.promise
+    throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+  }
+  const read = (client: string, wide?: true) => withHostClient(client, () => d.bridge.liveRead(id, { kind: "snapshot", wide }))
+  const cursor = d.events.length
+  const old = Promise.allSettled([read("a"), read("b")])
+  await sent.promise
+  d.state.before = async () => {}
+  d.state.text = "newer"
+  d.state.revision++
+  assert.ok((await read("b", true)).data.includes("newer"))
+  release.resolve()
+  const replies = await old
+  for (const reply of replies) {
+    assert.equal(reply.status, "rejected")
+    assert.doesNotMatch(String(reply.reason), /no longer shared/)
+  }
+  assert.equal(accessNotices(d.events.slice(cursor)).length, 0)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("newer"))))
+})
+
+test("idle passive refusals stay silent and an unlisted placement leaves no refusal on disk", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  await d.restart()
+  const id = d.row.conversation
+  const cursor = d.events.length
+  const disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
+  t.after(() => disk.close())
+  const count = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  const before = d.operations.length
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, changedAt: new Date().toISOString() }] })
+  await t.waitFor(() => assert.equal(count(), 1))
+  assert.deepEqual(d.operations.slice(before), [{ op: "host.live-read", passive: true }])
+  assert.equal(accessNotices(d.events.slice(cursor)).length, 0)
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  assert.equal(count(), 0)
+})
+
+test("a fresh foreground head can clear an old Session's refusal without renewing its history", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  t.mock.timers.enable({ apis: ["Date"], now: d.now + SYNC_WINDOW_MS + 60_000 })
+  await d.restart()
+  await t.waitFor(() => assert.deepEqual(d.saved(), []))
+  const id = d.row.conversation
+  const start = d.events.length
+  const read = () => d.bridge.liveRead(id, { kind: "snapshot" })
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(read(), /no longer shared/)
+  d.hidden.clear()
+  assert.ok((await read()).data.includes("first"))
+  assert.deepEqual(accessNotices(d.events.slice(start)).map(s => s.readRefusal), ["sharing", null])
+  assert.deepEqual(d.saved(), [])
+})
+
 function returnedReaders(events: RuntimeEvent[]) {
   return events.flatMap(event => {
     if (event.type !== "live-listed") return []

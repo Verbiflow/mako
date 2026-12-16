@@ -20,6 +20,7 @@ interface DesktopOptions {
   authorized(key: PeerReadingKey): boolean
   roster: NonNullable<PeerReadingOptions["roster"]>
   released(id: string): void
+  accessChanged(id: string, refusal: PeerRefusal | null): void
 }
 
 type Viewers = Map<string, "offline" | "recovering">
@@ -52,7 +53,10 @@ export class DesktopPeerReading {
       enrollment: () => this.#enrollment,
       authorized: key => this.authorized(key),
       roster: options.roster,
-      refused: key => this.#closeViews(key.conversation),
+      accessChanged: (key, refusal) => {
+        if (refusal) this.#closeViews(key.conversation)
+        options.accessChanged(key.conversation, refusal)
+      },
       read: async (key, input, signal) => {
         const { deviceId, session } = await options.connected()
         signal.throwIfAborted()
@@ -289,25 +293,35 @@ export class DesktopPeerReading {
   refused(row: PeerReadingRow, client: string, reason: PeerRefusal): void {
     if (this.current(row.conversation) !== row || !this.authorized(row)) return
     this.#window.refused(row, reason)
-    this.#closeViews(row.conversation, client)
+    // A repeated refusal has no listing event but still fences an older foreground answer.
+    if (this.current(row.conversation) === row) this.#closeViews(row.conversation)
+    this.#remember(row.conversation, client, "recovering")
   }
 
-  #closeViews(id: string, client?: string): void {
-    const readers: Viewers = this.#readers.get(id) ?? new Map()
+  #closeViews(id: string): void {
+    const readers = this.#readers.get(id)
     this.#release(id)
+    // Invalidate heads issued against the old row even when it had no background job.
+    const row = this.current(id)
+    if (row) this.#rows.set(id, { ...row })
     // Only remember who needs a fresh read. The refused pages and all their handles are gone.
-    if (client) readers.set(client, "recovering")
-    for (const viewer of readers.keys()) readers.set(viewer, "recovering")
-    if (readers.size) this.#readers.set(id, readers)
+    if (readers) {
+      for (const viewer of readers.keys()) readers.set(viewer, "recovering")
+      this.#readers.set(id, readers)
+    }
+  }
+
+  #remember(id: string, client: string, state: "offline" | "recovering"): void {
+    const readers: Viewers = this.#readers.get(id) ?? new Map()
+    readers.set(client, state)
+    this.#readers.set(id, readers)
   }
 
   async capture(row: PeerReadingRow, conversation: CopyConversation, client: string, recovering = false) {
     const copy = await this.#window.capture(row, conversation)
     if (copy && this.current(row.conversation) === row && this.authorized(row)) {
-      const readers: Viewers = this.#readers.get(row.conversation) ?? new Map()
-      readers.set(client, recovering ? "recovering" : "offline")
+      this.#remember(row.conversation, client, recovering ? "recovering" : "offline")
       if (recovering && copy.snapshot.copy) copy.snapshot.copy.recovering = true
-      this.#readers.set(row.conversation, readers)
       return copy
     }
     return null

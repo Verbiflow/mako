@@ -41,6 +41,48 @@ const window = (id: string) => {
 }
 
 {
+  // Another viewer learns of a refusal before the current read comes back. No event can reuse that read.
+  const owner = { ...conversation(41, 1), elsewhere: "Studio", threadId: auditId(541), sessionId: auditId(542) }
+  const id = owner.session.id
+  const reader = new LiveHistoryReader()
+  const release = Promise.withResolvers<void>()
+  let reads = 0
+  mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
+    const reply = await reader.read(asked, input, async () => owner)
+    if (++reads === 2) await release.promise
+    return reply
+  })
+  listLive([owner])
+  acpStore.set({ activeKey: id })
+  assert.ok(await hydrateLive(id))
+  const old = hydrateLive(id)
+  await tick()
+  const refused = { ...owner, readRefusal: "sharing" as const }
+  listLive([{ ...refused, sessionId: auditId(543) }])
+  assert.ok(window(id).hydrated)
+  listLive([refused])
+  release.resolve()
+  assert.equal(await old, false)
+  listLive([refused])
+  refreshAfterGap(id)
+  applyLiveBatch({ id, revision: owner.revision + 1, epoch: owner.epoch, updates: [] })
+  await tick()
+  const held = acpStore.get().conversations[id]
+  assert.ok(held?.kind === "live" && held.readRefusal === "sharing" && !held.history && !held.projection)
+  assert.equal(reads, 2)
+  listLive([{ ...owner, readRefusal: null }])
+  await tick()
+  assert.equal(window(id).revision, owner.revision)
+  assert.equal(window(id).readRefusal, undefined)
+  assert.equal(reads, 3)
+  listLive([{ ...owner, readRefusal: null }])
+  await tick()
+  assert.equal(reads, 3)
+  acpStore.set({ activeKey: null })
+  console.log("PASS: a host refusal retires outstanding reads, and an approved head recovers the selected viewer once")
+}
+
+{
   // A listed conversation can be ahead of the owner's read even without a waiting batch. Cap this
   // fixture's stale replies so a regression cannot starve the event loop.
   const owner = conversation(7, 1)

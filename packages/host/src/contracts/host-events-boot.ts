@@ -68,6 +68,9 @@ export interface ExternalThreadActivity {
   evidence?: "writes"
 }
 
+/** Local access changes travel only with the listing event. A verified new head sends null. */
+export type LiveListing = LiveSummary & { readRefusal?: import("./host-connection.js").PeerRefusal | null }
+
 export type HostEventBody =
   | { type: "view-hint"; hint: import("./view-hints.js").ViewHint }
   | { type: "application-lifecycle"; lifecycle: LifecycleState }
@@ -181,7 +184,7 @@ export type HostEventBody =
    * Conversations the account lists that this host doesn't run (another device's in the cloud): each listed as one is
    * at boot, unopened, or listed again as it changed. Opening one reads it where it runs.
    */
-  | { type: "live-listed"; summaries: LiveSummary[]; ownerBack?: true }
+  | { type: "live-listed"; summaries: LiveListing[]; ownerBack?: true }
   /** Conversations the account no longer lists here: gone from every window. */
   | { type: "live-unlisted"; ids: string[] }
   /** The device stream lost its place. Only the owner can say which revision is current. */
