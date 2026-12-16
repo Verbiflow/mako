@@ -1,0 +1,157 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test, type TestContext } from "node:test"
+import { Payload } from "@mako/protocol"
+import { createFakeGateway } from "@mako/protocol/fake-gateway"
+import type { AccountListHeard } from "@mako/protocol/account-sessions"
+import { LISTED_FINS, type ListedSession } from "@mako/protocol/thread-listing"
+import { finsAsChildren, listedFins } from "@mako/host/contracts/children"
+import { listedSummary } from "@mako/host/contracts/listed-conversations"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { LiveHistoryReadSchema } from "@mako/host/contracts/live-history"
+import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
+import { finLocation } from "@mako/host/conversations/fin-location"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { serveHostThroughGateway } from "@mako/host/transport/gateway"
+import type { CloudAccount } from "@mako/host/usage/cloud-account-methods"
+
+const unexpected = async () => assert.fail("A passive read tried to change something")
+
+async function desk(t: TestContext, independent = false) {
+  const root = await mkdtemp(join(tmpdir(), "remote-fin-"))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const mac = randomUUID()
+  const windows = randomUUID()
+  const at = new Date().toISOString()
+  const gateway = createFakeGateway({ lingerMs: 0 })
+  const client = await gateway.connectClient({ kind: "client", client: "desktop", deviceId: windows })
+  const agents = finsAsChildren(Array.from({ length: 127 }, (_, i) => ({
+    thread: randomUUID(), name: "Reader " + i, harness: "claude", startedAt: at, state: { kind: "idle" as const },
+  }))).map((agent, i) => ({
+    ...agent, child: { ...agent.child!, conversation: randomUUID(), session: randomUUID(), nativeId: "native-" + i,
+      ...(i % 5 === 1 && { place: "cloud" }) },
+  }))
+  const row: ListedSession = {
+    thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), harness: "codex", state: "idle",
+    createdAt: at, activityAt: at, listedAt: at, generation: 1, runsOn: { kind: "device", deviceId: mac }, fins: listedFins(agents),
+  }
+  const first = agents[0]!.child
+  const childRow = ({ thread, session, conversation, nativeId }: typeof first): ListedSession =>
+    ({ ...row, thread, session, conversation, nativeId, harness: "claude", fins: undefined })
+  const own = childRow(first)
+  const parent = row.conversation
+  const calls: string[] = []
+  const events: RuntimeEvent[] = []
+  const page = (listed: ListedSession): LiveSnapshot => ({
+    ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
+    requests: [], permissions: [], base: null, blocks: [{ type: "text", text: "Live history", id: "answer" }],
+  })
+  const snapshot = { ...page(row), nativeAgents: { agents, limited: false } }
+  const reader = new LiveHistoryReader()
+  const watched = new Set<string>()
+  const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
+    runtimeId: "d-" + mac, build: "test", watch: (ids) => { for (const id of ids) watched.add(id) },
+    invoke: async (channel, args) => {
+      const id = String(args[0])
+      calls.push(channel)
+      if (channel === "mako:live-fin") return encodeRuntimeValue(finLocation(row, agents, String(args[1])))
+      const agent = agents.find((agent) => agent.child.conversation === id)
+      const value = id === parent ? snapshot : agent && { ...page(childRow(agent.child)), parent: { thread: row.thread, session: row.session } }
+      if (channel === "mako:live-read") return encodeRuntimeValue(await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null))
+      if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
+      if (channel === "mako:live-snapshot") return encodeRuntimeValue(value)
+      return unexpected()
+    },
+  })
+  let owner = await serve()
+  t.after(() => owner.close())
+  let hear: (notice: AccountListHeard | "linked" | "account-changed") => void = unexpected
+  let seq = 1
+  const account: CloudAccount = {
+    token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => "account",
+    deviceId: async () => windows, cloudBlocked: async () => "no-cloud",
+    session: () => ({
+      call: (operation) => client.call(operation), subscribe: (request) => client.subscribe(request),
+      watch: (request) => client.watch(request), ssh: (request) => client.ssh(request), close() {}, wake() {}, probe() {},
+    }),
+    devices: async () => ({ devices: [{ id: mac, name: "Studio" }], current: windows }),
+    sessionListings: async () => ({ sessions: independent ? [row, own] : [row], seq }),
+    onThreadListings: (listen) => { hear = listen; return () => {} },
+    createThread: unexpected, askBases: unexpected, sendCheckpoint: unexpected, handOverMove: unexpected,
+    refuseMove: unexpected, moveAnswer: unexpected, threadRecords: unexpected, deviceRecords: unexpected, deviceOriginals: unexpected,
+    readCheckpoint: unexpected, beginReturn: unexpected, releaseReturn: unexpected, cancelReturn: unexpected, giveBackReturn: unexpected,
+    finishReturn: unexpected, archiveReturn: unexpected, returnState: unexpected, wake() {}, stop() {},
+  }
+  const copies: string[] = []
+  const launch = async () => {
+    const router = new CloudConversations({
+      account: () => account, file: join(root, "conversations.json"), emit: (event) => events.push(event), repositoryOf: unexpected,
+      copies: { page: async (device, harness, nativeId) => {
+        assert.deepEqual([device, harness], [mac, "claude"])
+        copies.push(nativeId)
+        return { header: { copy: 1, nativeId, harness, translator: "t-1", stamp: "saved", total: 1, at: 1234 },
+          entries: [{ type: "text", text: nativeId, id: "saved" }], start: 0, total: 1 }
+      } },
+    })
+    await router.start()
+    await t.waitFor(() => assert.ok(router.has(parent)))
+    return router
+  }
+  let router = await launch()
+  t.after(() => router.dispose())
+  const bridge = createMakoBridge({
+    async invoke<Result>(channel: string, ...args: unknown[]) {
+      const result = await router.route(channel, args)
+      assert.ok(result.handled, channel)
+      // SAFETY: the renderer and router pair every call in the desktop through this same bridge.
+      return decodeRuntimeValue(result.value) as Result
+    },
+    onEvent: () => () => {}, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
+  })
+  return { row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
+    change(event: AccountListHeard["event"]) { hear({ seq: ++seq, event }) },
+    restart: async () => { await router.dispose(); router = await launch() },
+    off: () => owner.close(),
+    back: async () => { owner = await serve(); hear("linked") },
+    batch(revision: number) {
+      const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, revision, updates: [], sessionChanges: { status: "running" } } })
+      owner.live(parent, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)), { n: revision })
+    },
+  }
+}
+
+test("a followed parent retains its compact roster through 661 batches, relisting and withdrawal", async (t) => {
+  const d = await desk(t)
+  const parent = () => d.router.summaries().find((item) => item.session.id === d.parent)!
+  assert.equal(parent().fins?.length, LISTED_FINS)
+  await d.bridge.liveSnapshot(d.parent)
+  await t.waitFor(() => assert.ok(d.watched.has(d.parent)))
+  for (let i = 1; i <= 661; i++) d.batch(i)
+  await t.waitFor(() => assert.equal(parent().revision, 661))
+  assert.equal(parent().children?.total, LISTED_FINS)
+  assert.deepEqual(parent().fins, d.row.fins)
+  const changed = { ...d.row, fins: d.row.fins!.slice(5) }
+  const before = d.events.length
+  d.change({ type: "sessions-listed", sessions: [changed] })
+  assert.deepEqual(parent().fins, changed.fins)
+  assert.equal(parent().session.status, "running")
+  assert.equal(parent().revision, 661)
+  d.change({ type: "sessions-listed", sessions: [changed] })
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, fins: undefined }] })
+  assert.equal(parent().children, undefined)
+  assert.equal(parent().fins, undefined)
+  assert.equal(d.events.slice(before).filter((event) => event.type === "live-listed").length, 2)
+  assert.deepEqual(d.calls, ["mako:live-snapshot"])
+})
+
+test("only a matching independent owner can answer the same Fin lookup", async (t) => {
+  const d = await desk(t, true)
+  assert.equal((await d.bridge.remoteFin(d.parent, d.first.thread))?.session.id, d.first.conversation)
+  d.change({ type: "sessions-listed", sessions: [{ ...d.own, runsOn: { kind: "device", deviceId: randomUUID() } }] })
+  assert.equal(await d.bridge.remoteFin(d.parent, d.first.thread), null)
+})

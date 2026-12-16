@@ -773,7 +773,15 @@ export class CloudConversations {
     if (agent.bindingId !== CHILDREN_BINDING || child?.thread !== thread || !child.conversation || child.place) return null
     const conversationId = child.conversation
     const known = this.#entries.get(conversationId)
-    if (known) return known.finOf === parent && known.summary?.threadId === thread && known.summary.sessionId === child.session ? known : null
+    if (known) {
+      const held = known.summary
+      if (known.runtime !== parent.runtime || (!parent.runtime && known.threadId !== parent.threadId) ||
+          known.capture || held?.threadId !== thread || held.sessionId !== child.session ||
+          known.harness !== agent.provider || (known.nativeId && child.nativeId && known.nativeId !== child.nativeId)) return null
+      if (known.finOf) return known.finOf === parent ? known : null
+      // The Fin may already have its own account row. Never demote it to a route through the parent.
+      return held.accountListed && held.parent?.thread === source.threadId && held.parent?.session === source.sessionId ? known : null
+    }
     const summary: LiveSummary = {
       session: { id: conversationId, harness: agent.provider, title: agent.title, cwd: "", status: "ready",
         connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
@@ -2715,7 +2723,9 @@ export class CloudConversations {
       if (known && this.#following.has(known.threadId)) {
         // A window follows it: its batches say the rest, but nothing comes from a device gone quiet, nor says it's back.
         const held = known.summary
-        if (held?.accountListed !== summary.accountListed || held?.quietSince !== summary.quietSince || JSON.stringify(held?.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
+        if (held?.threadId !== row.thread || held.sessionId !== row.session || known.harness !== row.harness ||
+            heard?.generation !== row.generation || heard?.nativeId !== row.nativeId ||
+            held.accountListed !== summary.accountListed || held?.quietSince !== summary.quietSince || JSON.stringify(held?.cloudContinue) !== JSON.stringify(summary.cloudContinue)) {
           // The window reads again on this listing. Don't send it straight back to the copy it just left.
           if (runtime && runtime === known.runtime && held?.quietSince !== undefined && summary.quietSince === undefined) {
             const peer = this.#peer(runtime)
@@ -2723,25 +2733,30 @@ export class CloudConversations {
             peer.off = undefined
             peer.heard++
           }
+          known.harness = row.harness
+          known.nativeId = row.nativeId
           known.summary = summary
           listed.push(summary)
           continue
         }
-        // Only the account lists its Thread's name and the project its checkout stands for, even while followed.
-        if (!held || (held.threadTitle === summary.threadTitle && sameListedFolder(held.rail, summary.rail))) continue
-        const named: LiveSummary = { ...held, rail: summary.rail }
+        // A new window may have only the compact roster. It follows the account even when a different
+        // window follows the live stream. A roster change must keep that stream's status and revision.
+        if (held.threadTitle === summary.threadTitle && sameListedFolder(held.rail, summary.rail) &&
+            (held.fins === summary.fins || JSON.stringify(held.fins) === JSON.stringify(summary.fins))) continue
+        const named: LiveSummary = { ...held, rail: summary.rail, children: summary.children, fins: summary.fins }
         if (summary.threadTitle === undefined) delete named.threadTitle
         else named.threadTitle = summary.threadTitle
         known.summary = named
         listed.push(named)
         continue
       }
-      if (known?.summary && JSON.stringify(known.summary) === JSON.stringify(summary)) continue
+      if (known?.summary && known.nativeId === row.nativeId && JSON.stringify(known.summary) === JSON.stringify(summary)) continue
       const entry: Entry = known ?? { conversationId: id, threadId, harness: row.harness, createdAt: summary.createdAt, created: true, seq: 0, listed: true }
       if (runtime) entry.runtime = runtime
       if (row.capture && runtime) entry.capture = row.capture.path
       else delete entry.capture
-      if (row.nativeId) entry.nativeId = row.nativeId
+      entry.harness = row.harness
+      entry.nativeId = row.nativeId
       entry.summary = summary
       this.#entries.set(id, entry)
       // Said on this listing alone: a later one (a rename) carries no fact, so a window reloaded since never hears it again.
@@ -2975,6 +2990,8 @@ function summaryOf(snapshot: LiveSummary): LiveSummary {
   if (snapshot.elsewhereKind) summary.elsewhereKind = snapshot.elsewhereKind
   // A Thread moved from this Mac has the same IDs in both stores: a window places its tabs by them.
   if (snapshot.parent) summary.parent = snapshot.parent
+  if (snapshot.fins) summary.fins = snapshot.fins
+  if (snapshot.children) summary.children = snapshot.children
   if (snapshot.threadId) summary.threadId = snapshot.threadId
   if (snapshot.sessionId) summary.sessionId = snapshot.sessionId
   if (snapshot.threadTitle) summary.threadTitle = snapshot.threadTitle
