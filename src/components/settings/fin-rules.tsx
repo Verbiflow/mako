@@ -1,3 +1,4 @@
+import { usePreferenceScope } from "@/state/preference"
 import { useEffect, useRef, useState, type KeyboardEvent } from "react"
 import { notSaved } from "@/lib/quiet-retry"
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react"
@@ -26,6 +27,7 @@ const STARTERS = ["Anything that isn't frontend", "UI, CSS and visual polish", "
  * names it on the Fin. Tiles on a recessed ground, no rules drawn between them.
  */
 export function FinRules({ order, profiles }: { order: readonly string[]; profiles: Readonly<Record<string, HarnessProfile>> }) {
+  const scope = usePreferenceScope()
   const policy = useFinDefaults((state) => state.reading?.policy)
   const [preview, setPreview] = useState(false)
   const [fresh, setFresh] = useState<string | undefined>(undefined)
@@ -34,7 +36,7 @@ export function FinRules({ order, profiles }: { order: readonly string[]; profil
   const signedIn = order.filter((harness) => profiles[harness]?.available)
   if (!policy) return null
   const save = (next: FinPolicy) => {
-    const again = () => saveFinPolicy(next)
+    const again = () => saveFinPolicy(next, scope)
     void again().catch((error: Error) => notSaved("Your rules weren't saved", { error }, { retry: again }))
   }
   const setRule = (index: number, rule: FinRule) => save({ ...policy, rules: policy.rules.map((each, at) => (at === index ? rule : each)) })

@@ -1,3 +1,4 @@
+import { usePreferenceScope } from "@/state/preference"
 import { useRef, useState, type KeyboardEvent } from "react"
 import { notSaved } from "@/lib/quiet-retry"
 import { ChevronDownIcon } from "lucide-react"
@@ -26,6 +27,7 @@ function RoleField({ role, description, placeholder, policy, target }: (typeof R
   policy: FinPolicy
   target: (target: FinTarget) => string
 }) {
+  const scope = usePreferenceScope()
   const saved = policy[role] ?? ""
   // Read when the field opened and kept current: untouched it takes newer rules from another device or an agent's
   // approved proposal, and being edited it keeps the person's words and offers the newer ones (`useSyncedText`).
@@ -39,7 +41,7 @@ function RoleField({ role, description, placeholder, policy, target }: (typeof R
   const id = `role-rules-${role}`
   const save = (next: string) => {
     field.saving(next)
-    const attempt = () => saveRoleRules(role, next).then(() => {
+    const attempt = () => saveRoleRules(role, next, scope).then(() => {
       setUnsaved(false)
       field.saved()
     })

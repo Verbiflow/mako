@@ -2880,7 +2880,7 @@ const inputs = {
         })
         .optional(),
     ]),
-  "mako:fin-ceiling-set": () => z.tuple([z.number()]),
+  "mako:fin-ceiling-set": () => z.tuple([z.number(), z.string().optional()]),
   "mako:fin-default-choose": () =>
     z.tuple([
       z.string(),
@@ -2893,12 +2893,14 @@ const inputs = {
             .optional(),
         }),
       ]),
+      z.string().optional(),
     ]),
   "mako:fin-defaults": () => z.tuple([]),
   "mako:fin-limit-set": () => z.tuple([z.union([z.null(), z.number()])]),
   "mako:fin-on-run-out": () =>
     z.tuple([
       z.union([z.literal("ask"), z.literal("wait"), z.literal("continue")]),
+      z.string().optional(),
     ]),
   "mako:fin-policy-save": () =>
     z.tuple([
@@ -2946,6 +2948,7 @@ const inputs = {
         forApexes: z.string().optional(),
         forLeads: z.string().optional(),
       }),
+      z.string().optional(),
     ]),
   "mako:fin-role-rules-save": () =>
     z.tuple([
@@ -2955,6 +2958,7 @@ const inputs = {
         z.literal("forLeads"),
       ]),
       z.string(),
+      z.string().optional(),
     ]),
   "mako:folder-remote": () => z.tuple([z.string()]),
   "mako:folders-browse": () =>
@@ -3082,7 +3086,8 @@ const inputs = {
   "mako:harness-availability": () => z.tuple([]),
   "mako:harness-descriptors": () => z.tuple([]),
   "mako:harness-install": () => z.tuple([z.string()]),
-  "mako:harness-order": () => z.tuple([z.array(z.string())]),
+  "mako:harness-order": () =>
+    z.tuple([z.array(z.string()), z.string().optional()]),
   "mako:harness-order-saved": () => z.tuple([]),
   "mako:harness-profiles": () => z.tuple([z.boolean().optional()]),
   "mako:harness-tuning": () =>

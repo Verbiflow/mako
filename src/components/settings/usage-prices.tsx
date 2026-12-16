@@ -1,3 +1,4 @@
+import { preferenceScope, usePreferenceScope, type PreferenceScope } from "@/state/preference"
 import { useEffect, useId, useRef, useState } from "react"
 import type { UsageWindow } from "@mako/host/contracts/automations-usage-updates"
 import { listedModels } from "@mako/host/contracts/model-prices"
@@ -25,6 +26,7 @@ interface Priceable {
  * million tokens, or the price of a model the list does name. Shown only while there's a model to price.
  */
 export function UsagePrices({ window, onChange }: { window: UsageWindow; onChange: () => void }) {
+  const scope = usePreferenceScope()
   const own = useOwnPrices()
   const rows = priceable(window, Object.keys(own))
   const [editing, setEditing] = useState<string | null>(null)
@@ -65,6 +67,8 @@ export function UsagePrices({ window, onChange }: { window: UsageWindow; onChang
             </div>
             {editing === row.model ? (
               <PriceEditor
+                key={scope.generation}
+                scope={scope}
                 model={row.model}
                 price={own[row.model]}
                 onDone={(changed) => {
@@ -128,7 +132,7 @@ function priceOfDraft(draft: Draft): OwnPrice | undefined {
   return { input, output, ...(cacheRead !== undefined && { cacheRead }) }
 }
 
-function PriceEditor({ model, price, onDone }: { model: string; price: OwnPrice | undefined; onDone: (changed: boolean) => void }) {
+function PriceEditor({ scope, model, price, onDone }: { scope: PreferenceScope; model: string; price: OwnPrice | undefined; onDone: (changed: boolean) => void }) {
   const [draft, setDraft] = useState(() => draftOf(price))
   const [error, setError] = useState<string>()
   const [saving, setSaving] = useState(false)
@@ -138,8 +142,8 @@ function PriceEditor({ model, price, onDone }: { model: string; price: OwnPrice 
     setSaving(true)
     setError(undefined)
     try {
-      await setOwnPrice(model, value)
-      onDone(true)
+      await setOwnPrice(model, value, scope)
+      if (scope === preferenceScope.get()) onDone(true)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
       setSaving(false)

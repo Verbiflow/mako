@@ -1,3 +1,4 @@
+import { usePreferenceScope } from "@/state/preference"
 import { useEffect } from "react"
 import { notSaved } from "@/lib/quiet-retry"
 import { Segmented } from "@/components/ui/kit"
@@ -10,6 +11,7 @@ import { RUN_OUT_OPTIONS, RUN_OUT_TITLE, runOutWords } from "@/lib/run-out-words
  * the reset holds it quietly. The web's Models page has the same control.
  */
 export function RunOutRow() {
+  const scope = usePreferenceScope()
   useEffect(() => {
     void loadFinDefaults()
   }, [])
@@ -24,7 +26,7 @@ export function RunOutRow() {
         options={RUN_OUT_OPTIONS}
         disabled={!reading}
         onChange={(next) => {
-          const save = () => chooseRunOut(next)
+          const save = () => chooseRunOut(next, scope)
           void save().catch((error: Error) => notSaved("That choice wasn't saved", { error }, { retry: save }))
         }}
       />

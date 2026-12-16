@@ -66,8 +66,9 @@ assert.equal(hostCallReplay("mako:live-steer-queued"), "replay", "queued steerin
 
 const { createMakoBridge } = await import("@mako/host/contracts/renderer-bridge")
 const routed: string[] = []
+let argumentsSent: unknown[] = []
 const bridge = createMakoBridge({
-  invoke: async (channel) => { routed.push(channel); throw Error("routing probe") },
+  invoke: async (channel, ...args) => { routed.push(channel); argumentsSent = args; throw Error("routing probe") },
   onEvent: () => () => {}, onTerminalEvent: () => () => {},
   pathForFile: () => null, resolveFileUrl: (url) => url,
 })
@@ -84,6 +85,14 @@ await assert.rejects(bridge.setPreference("rail.grouping", "project", "local"), 
 assert.equal(routed.at(-1), "mako:preference-set")
 assert.deepEqual(hostCallSchema("mako:preference-set").parse(["rail.grouping", "project", "local"]), ["rail.grouping", "project", "local"])
 assert.deepEqual(hostCallSchema("mako:preference-offer").parse(["theme", "dark", 0]), ["theme", "dark", 0], "older windows still offer their theme to the shared host")
+
+// The same desktop order edit also saves a harness order. Only a snapshot with an owner adds an argument.
+await assert.rejects(bridge.saveHarnessOrder(["codex"], "first"), /routing probe/)
+assert.deepEqual(hostCallSchema("mako:harness-order").parse(argumentsSent), [["codex"], "first"])
+await assert.rejects(bridge.saveRoleRules("forFins", "Draft", "first"), /routing probe/)
+assert.deepEqual(hostCallSchema("mako:fin-role-rules-save").parse(argumentsSent), ["forFins", "Draft", "first"])
+await assert.rejects(bridge.saveRoleRules("forFins", "Draft"), /routing probe/)
+assert.deepEqual(hostCallSchema("mako:fin-role-rules-save").parse(argumentsSent), ["forFins", "Draft"])
 
 // The Shiver notice extends existing UI calls; old Thread calls remain valid, with bounded exact work for a new press.
 const choice = { notice: "limit:fixture", place: "codex", waits: [{ thread: "21111111-1111-4111-8111-111111111111", request: "31111111-1111-4111-8111-111111111111" }] }

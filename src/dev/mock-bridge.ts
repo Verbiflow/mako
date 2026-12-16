@@ -2207,7 +2207,8 @@ export function installMockBridge() {
       return { ...fixture, threads: threads.map(withThreadId), activity: {} }
     },
     openThread: async (path: string) => ({
-      ref:
+      // Opening a transcript keeps the placement its listing supplied.
+      ref: withThreadId(
         [...keptThreads(), ...mockThreads().threads.map((ref) => (scene === "rail" ? railRef(ref) : ref))].find((ref) => ref.path === path) ??
         (path.includes("devin")
           ? {
@@ -2244,7 +2245,8 @@ export function installMockBridge() {
                 title: "Trace the flaky webhook retry",
                 model: "gpt-5.2-codex",
                 updatedAt: new Date().toISOString(),
-              }),
+              })
+      ),
       entries: [
         { type: "user", id: "u1", text: "The webhook retry is flaky under load — trace it." },
         { type: "thinking", id: "a1:0", text: "Look at the queue consumer first." },

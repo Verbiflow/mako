@@ -7,8 +7,10 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { machinePreferences, machinePreferencesPath } from "@mako/host/harnesses/machine-preferences"
 import { applyPreferenceWrites, laterEdit, PreferenceWritesSchema, type Preferences, type PreferencesAnswer } from "@mako/protocol/preferences"
-import { PreferenceStore } from "@mako/host/harnesses/preferences"
-import { FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
+import { HostMethods } from "@mako/host/transport/methods"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { declarePreferenceMethods, PreferenceStore } from "@mako/host/harnesses/preferences"
+import { declareFinDefaultMethods, FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
 import { readPreference, type AccountPreferences, type PreferenceValues } from "@mako/host/contracts/preferences"
 import { CLOUD_SPEND_DEFAULT_CENTS, CLOUD_SPEND_MAX_CENTS } from "@mako/host/contracts/fin-tuning"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -296,6 +298,32 @@ test("a profile's Fin mirror cannot fill another account's empty model choices o
   second.mirror(() => readings++)
   second.mirror(() => readings++)
   assert.equal(readings, 1, "one new reading for the signed-out window")
+})
+
+test("a desktop edit arriving after an account switch cannot reach the next owner", async () => {
+  const root = scratch()
+  const b = account(undefined, "bea")
+  const host = store(root, account())
+  const scope = host.owner
+  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  declarePreferenceMethods(methods, host)
+  declareFinDefaultMethods(methods, new FinDefaultsStore(join(root, "fin-defaults.json"), host))
+  host.bind(b.end)
+  await assert.rejects(methods.invoke("mako:preference-set", ["cloud.dailySpendCents", 3550, scope]), /account changed/)
+  await assert.rejects(methods.invoke("mako:fin-role-rules-save", ["forFins", "Old draft", scope]), /account changed/)
+  await assert.rejects(methods.invoke("mako:fin-ceiling-set", [5, scope]), /account changed/)
+  await assert.rejects(methods.invoke("mako:fin-default-choose", ["codex", null, scope]), /account changed/)
+  await assert.rejects(methods.invoke("mako:fin-policy-save", [{ rules: [] }, scope]), /account changed/)
+  await assert.rejects(methods.invoke("mako:fin-on-run-out", ["wait", scope]), /account changed/)
+  await host.sync()
+  assert.deepEqual(host.values(), {})
+  assert.deepEqual(b.writes, [])
+  await methods.invoke("mako:fin-ceiling-set", [5, host.owner])
+  await host.sync()
+  assert.equal(b.held()["fins.ceiling"]?.value, 5)
+  host.bind(undefined)
+  await assert.rejects(methods.invoke("mako:preference-set", ["cloud.dailySpendCents", 3550, scope]), /account changed/)
+  assert.deepEqual(host.values(), {})
 })
 
 test("the cloud spend ceiling follows the account in cents, whole and within bounds, cleared back to Mako's $20", async () => {

@@ -1,7 +1,7 @@
 import { getMako } from "@/lib/bridge"
 import { harnessOrder, isDefaultOrder } from "@mako/host/contracts/harness-defaults"
 import { providerStore, useProviders } from "./providers"
-import { createPreference } from "./preference"
+import { createPreference, type PreferenceScope } from "./preference"
 import { shallowEqual } from "./store"
 import { threadsStore, useThreads } from "./thread-store"
 
@@ -62,12 +62,12 @@ export function useHarnessOrder(): string[] {
 }
 
 /** Save a new order; Mako's own is saved as none, so later defaults still reach it. */
-export function saveHarnessOrder(order: string[]): Promise<void> {
+export function saveHarnessOrder(order: string[], scope: PreferenceScope): Promise<void> {
   const known = knownHarnessOrder()
   const next = isDefaultOrder(order, known) ? [] : order
   // An initial read that hasn't returned yet predates this choice.
   loading = loaded
-  return saved.save(next, () => getMako().saveHarnessOrder(next))
+  return saved.save(next, scope, (owner) => getMako().saveHarnessOrder(next, owner))
 }
 
 export const subscribeHarnessOrder = saved.subscribe
