@@ -388,7 +388,7 @@ export class DesktopPeerReading {
     if (channel !== "mako:live-snapshot" && input?.kind !== "snapshot" && input?.kind !== "part") return
     const head = input?.kind === "part" ? this.#pending.get(input.record) : { row, read: this.#window.beginRead() }
     if (!head || head.row !== row) return
-    return (value: EncodedValue) => {
+    const observe = (value: EncodedValue) => {
       if (!value || value.length > 2 * 1024 * 1024 || this.#rows.get(id) !== row || !this.authorized(row)) return
       try {
         if (!input) return this.#observe(head, value)
@@ -397,6 +397,7 @@ export class DesktopPeerReading {
         this.#part(head, chunk)
       } catch { /* Older builds can still answer a foreground read without a cacheable page. */ }
     }
+    return { observe, resume: this.#window.deferHead(row) }
   }
 
   #part(head: Head, frame: LiveHistoryChunk): void {

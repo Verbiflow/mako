@@ -2654,9 +2654,10 @@ export class CloudConversations {
       const reading = runtime && peerRead(channel) ? this.#reading : undefined
       const row = reading?.current(conversationId)
       if (row && !reading?.authorized(row)) throw new Error("This Session has changed. Open it again from its Thread.")
-      const observe = reading?.foreground(conversationId, channel, args)
+      const head = reading?.foreground(conversationId, channel, args)
       const accepts = channel === "mako:read-live-file" && row && reading?.beginOutput(row)
       const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, correlationId, ...passive && { passive } }, connection)
+        .finally(head?.resume)
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row) || accepts && !accepts(value)))
         throw new Error("This Session has changed. Open it again from its Thread.")
       // A batch can retire the joined reads even when the listing still has the same revision.
@@ -2665,7 +2666,7 @@ export class CloudConversations {
         const [, path, purpose] = this.#inputs.of(channel).parse(args)
         if (!purpose) reading?.output(row, path, value)
       }
-      observe?.(value)
+      head?.observe(value)
       if (row && snapshotRead(channel, args)) this.#historyAnswers.set(row, (this.#historyAnswers.get(row) ?? 0) + 1)
       // A move could have changed owners. A deferred close can be answered by the gateway itself.
       if (runtime && peer && peer.direct !== "removed" && peer.path === path && peer.off === off &&

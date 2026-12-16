@@ -49,6 +49,7 @@ interface Job {
   running?: AbortController
   opened?: boolean
   headRead?: number
+  pendingHeads?: number
   since: number
   started?: number
   earlier?: { input: Earlier; stamp: string }
@@ -159,6 +160,7 @@ export class PeerReadingWindow {
         job.row.revision !== row.revision || job.row.activity !== row.activity || job.row.busy !== row.busy))
       job.running.abort()
     job.reopened = false
+    job.pendingHeads = undefined
     job.row = row
     job.earlier = undefined
     this.#jobs.set(id, job)
@@ -175,6 +177,19 @@ export class PeerReadingWindow {
   /** Reserve before starting a newest-page request. Arrival order cannot prove a roster is newer. */
   beginRead(): number {
     return ++this.#issued
+  }
+
+  /** A foreground request can supply this queued head. Other Sessions can use the slot meanwhile. */
+  deferHead(key: PeerReadingKey): (() => void) | undefined {
+    const job = this.#jobs.get(readingId(key))
+    if (!job || !this.#heads.has(job)) return
+    const { row } = job
+    job.pendingHeads = (job.pendingHeads ?? 0) + 1
+    return () => {
+      if (job.row !== row || !job.pendingHeads) return
+      job.pendingHeads--
+      if (!job.pendingHeads && this.#heads.has(job)) this.#schedule()
+    }
   }
 
   /** A decoded newest page already obtained by a foreground read. Keep at most two pending references. */
@@ -412,7 +427,7 @@ export class PeerReadingWindow {
     for (const queue of queues) {
       for (const job of queue) {
         const { device } = job.row
-        if (job.running || this.#busy.has(device) || this.#paused.has(device)) continue
+        if (job.pendingHeads || job.running || this.#busy.has(device) || this.#paused.has(device)) continue
         if (!job.earlier && job.started !== undefined && job.started + REFRESH_MS > now) {
           this.#schedule(job.started + REFRESH_MS)
           continue

@@ -124,7 +124,9 @@ Withdrawal, revocation, a new owner or a conflicting placement still invalidates
 The account stream updates placements and the latest activity across sibling Sessions. A gap
 pauses access while a full read reconciles the list with newer changes. A new link resumes
 interrupted work. A foreground newest read goes directly to the owner even during backfill.
-Callers sharing that request and its parts share one issue number. A validated response can fill
+Callers sharing that request and its parts share one issue number. While it runs, the scheduler
+skips that queued head and can serve another Session. A failed read releases its slot. A passive
+read already on the wire never holds up the window. A validated response can fill
 the local copy while the foreground reader continues. Closing the last reader releases its
 history handles. A returning device refreshes the selected conversation, including a Fin whose
 parent has never been opened.

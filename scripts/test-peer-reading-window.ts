@@ -1536,3 +1536,39 @@ test("text streaming faster than a passive round trip still advances the saved p
   await advance(30_000)
   assert.equal(calls, 3)
 })
+
+test("an opening window defers only its own queued head and a failed foreground read releases it", async t => {
+  const advance = clock(t)
+  const selected = listed()
+  const sibling = listed()
+  const owner = new LiveHistoryReader()
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => {
+      calls.push(key.conversation)
+      return owner.read(key.conversation, input, async () => snapshot({ ...selected, ...key }))
+    },
+  })
+  cache.update(selected)
+  cache.update(sibling)
+  const read = cache.beginRead()
+  const release = cache.deferHead(selected)!
+  await advance()
+  assert.deepEqual(calls, [sibling.conversation])
+  release()
+  cache.observe(selected, owner.capture(snapshot(selected)), read)
+  await advance(1000)
+  assert.ok(await capture(cache, selected))
+  assert.deepEqual(calls, [sibling.conversation])
+
+  cache.update({ ...selected, revision: "two" })
+  const first = cache.deferHead(selected)!
+  const second = cache.deferHead(selected)!
+  first()
+  await advance(1000)
+  assert.deepEqual(calls, [sibling.conversation])
+  second()
+  await advance()
+  assert.deepEqual(calls, [sibling.conversation, selected.conversation])
+})
