@@ -308,6 +308,18 @@ export interface SessionPublication {
   review: boolean
 }
 
+// Only the original account can ignore a draft when publishing siblings or use it for a first send.
+// Read the small reservation table once per inventory, so imported Sessions need no individual lookups.
+const EMPTY_RESERVATIONS = `SELECT r.session
+  FROM session_reservations r JOIN memberships m ON m.session_id=r.session AND m.thread_id=r.thread
+  JOIN sessions s ON s.id=r.session JOIN executions e ON e.session_id=r.session
+  WHERE r.owner=? AND e.owner_kind=? AND e.owner_id=? AND e.generation=1 AND e.move_id IS NULL
+    AND s.origin='new' AND s.merged_into IS NULL
+    AND NOT EXISTS (SELECT 1 FROM journals WHERE session_id=r.session)
+    AND NOT EXISTS (SELECT 1 FROM locators WHERE session_id=r.session)
+    AND NOT EXISTS (SELECT 1 FROM native_claims WHERE session_id=r.session)
+    AND NOT EXISTS (SELECT 1 FROM sources WHERE session_id=r.session)`
+
 const ReviewCandidateSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, session: SessionIdSchema, conversation: z.string(),
   origin: z.enum(["started", "new"]), harness: z.string(), native: z.string(), revision: z.number(), title: z.string().nullable(), path: z.string().nullable(),
@@ -1326,27 +1338,17 @@ export class ThreadStore {
     })
   }
 
-  /** An empty desktop tab has no journal to publish. Its reservation only proves its first fresh send. */
-  private reservedFor(session: SessionId, owner: string): boolean {
-    const execution = this.execution(session)
-    return execution?.state === "here" && execution.generation === 1 && Boolean(this.sql(`SELECT 1
-      FROM session_reservations r JOIN memberships m ON m.session_id=r.session AND m.thread_id=r.thread
-      JOIN sessions s ON s.id=r.session
-      WHERE r.session=? AND r.owner=? AND s.origin='new' AND s.merged_into IS NULL
-        AND NOT EXISTS (SELECT 1 FROM journals WHERE session_id=r.session)
-        AND NOT EXISTS (SELECT 1 FROM locators WHERE session_id=r.session)
-        AND NOT EXISTS (SELECT 1 FROM native_claims WHERE session_id=r.session)
-        AND NOT EXISTS (SELECT 1 FROM sources WHERE session_id=r.session)`).get(session, owner))
-  }
-
   registerJournal(facts: JournalFacts, actor: Actor, creator?: string): ThreadPlacement {
     return this.write(() => {
       // Only a new launch can attest to its creator. Discovery, reopening and migration cannot.
       const fresh = creator && !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path) &&
-        (!facts.session || this.reservedFor(facts.session, creator)) &&
+        (!facts.session || this.sql(`${EMPTY_RESERVATIONS} AND r.session=?`).get(creator, ...ownerColumns(this.self), facts.session)) &&
         !this.sql("SELECT 1 FROM journals WHERE conversation_id = ?").get(facts.conversationId) ? creator : undefined
       const placed = this.placeSession(this.registerOne(facts, actor))
-      if (fresh) this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, fresh)
+      if (fresh) {
+        this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, fresh)
+        if (facts.session) this.sql("DELETE FROM session_reservations WHERE session=?").run(facts.session)
+      }
       return placed
     })
   }
@@ -1450,7 +1452,8 @@ export class ThreadStore {
       const withheld = new Set<string>()
       const rows = this.sql(`SELECT m.thread_id AS thread, m.session_id AS session, j.conversation_id AS conversation, a.owner
         FROM memberships m LEFT JOIN journals j ON j.session_id=m.session_id
-        LEFT JOIN journal_accounts a ON a.conversation=j.conversation_id AND a.session=m.session_id AND a.thread=m.thread_id`).all()
+        LEFT JOIN journal_accounts a ON a.conversation=j.conversation_id AND a.session=m.session_id AND a.thread=m.thread_id
+        WHERE m.session_id NOT IN (${EMPTY_RESERVATIONS})`).all(owner, ...ownerColumns(this.self))
       for (const row of rows) {
         if (!row.owner) review = true
         if (row.owner !== owner) withheld.add(String(row.thread))
@@ -5356,7 +5359,7 @@ export class ThreadStore {
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
       if (writesExecutions(text)) this.executionWrites.add(text)
-      if (/^(journal_accounts|journal_natives|journals|memberships|locators|sources|native_claims)$/.test(TABLE_WRITE.exec(text)?.[1] ?? "")) this.publicationWrites.add(text)
+      if (/^(journal_accounts|journal_natives|journals|memberships|locators|sources|native_claims|session_reservations|sessions|executions)$/.test(TABLE_WRITE.exec(text)?.[1] ?? "")) this.publicationWrites.add(text)
     }
     // Asked for to be run: what the edges are read from is about to change.
     if (this.publicationWrites.has(text)) this.published = undefined

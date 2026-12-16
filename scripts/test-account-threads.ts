@@ -2096,6 +2096,52 @@ test("an account switch keeps signed-out work local and protects prior inventori
   }
 })
 
+for (const mode of ["group", "apex", "beside"]) {
+  test(`empty tabs leave proven ${mode} Sessions available across restart and reverse first sends`, () => {
+    const root = mkdtempSync(join(tmpdir(), "mako-tabs-"))
+    const open = () => new ThreadStore(join(root, "threads.sqlite"), { oneConversation: mode !== "group" })
+    let store = open()
+    const actor = store.person()
+    const fresh = () => ({ conversationId: randomUUID(), harness: "codex", createdAt: NOW, bindings: [] })
+    try {
+      const source = store.registerJournal(fresh(), actor, "a")
+      if (mode === "apex") store.keepApex({ thread: source.thread, name: "Work", createdAt: NOW, changedAt: NOW,
+        from: "thread", by: "person", owner: { kind: "person", id: store.localPrincipal } })
+      const tab = () => store.createSession({ operationId: randomUUID(), thread: source.thread, actor, creator: "a" })
+      const first = tab()
+      const second = tab()
+      assert.equal(first.thread === source.thread, mode !== "beside")
+      store.close()
+      store = open()
+      const send = (session: typeof source.session) => store.registerJournal({ ...fresh(), session }, actor, "a")
+      send(second.session)
+      assert.deepEqual(store.publication("a").sessions, new Set([source.session, second.session]))
+      const abandoned = tab()
+      send(first.session)
+      const last = tab()
+      send(last.session)
+      const proven = new Set([source.session, first.session, second.session, last.session])
+      store.close()
+      store = open()
+      assert.deepEqual(store.publication("a").sessions, proven)
+      assert.equal(store.publication("a").conversations.size, proven.size)
+      const records = new DatabaseSync(store.path, { readOnly: true })
+      try {
+        assert.deepEqual(records.prepare("SELECT session FROM session_reservations").all().map(row => row.session), [abandoned.session])
+      } finally {
+        records.close()
+      }
+      assert.equal(store.publication("b").sessions.size, 0)
+      store.registerJournal({ ...fresh(), session: abandoned.session }, actor, "b")
+      assert.equal(store.publication("b").sessions.size, 0)
+      assert.deepEqual(store.publication("a").sessions, mode === "beside" ? proven : new Set(), "a mismatched journal withholds its group")
+    } finally {
+      store.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+}
+
 test("a reserved Session cannot inherit an account from a replay, another login, a resume or an unowned Thread", () => {
   const root = mkdtempSync(join(tmpdir(), "mako-reservation-"))
   const store = new ThreadStore(join(root, "threads.sqlite"), { oneConversation: true })
