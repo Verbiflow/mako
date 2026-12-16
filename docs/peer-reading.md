@@ -1,7 +1,7 @@
 # Reading a personal device's recent conversations
 
 `PeerReadingWindow` keeps local display pages for the rolling seven days since the owner's
-last activity. Personal desktops can read each other's Threads and Fins without a compute plan.
+last activity, including the instant exactly seven days later. Personal desktops can read each other's Threads and Fins without a compute plan.
 The owner index decides which device, Sessions and Fin routes this account may read. The cache
 cannot grant access. It has no machine route, archive client, provider, credential or file reader.
 
@@ -21,7 +21,9 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   the supplied abort signal. The caller's `authorized` check must cover current membership, device
   trust, opt-outs, ownership and verified parentage. Never supply a local, machine or unverified row.
 - A matching newest page may prove the parent's same-device Fin roster in one read. Only a
-  complete explicit roster can yield an empty set. Absent, limited, stale, ambiguous or unparseable
+  complete explicit roster can yield an empty set. The index receives its epoch and revision
+  before the body is written, even if the page is too large for the store.
+  Absent, limited, stale, ambiguous or unparseable
   evidence has no authority. The index reconciles the result against current withdrawals and
   independently listed rows, persists accepted routes and submits their deltas. A compact Fin name
   alone cannot identify a Session. An older owner without a matching paged view needs the ordinary

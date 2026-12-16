@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
@@ -73,15 +74,19 @@ test("a passive reader keeps only the display page, and the disk cursor survives
   again.close()
 })
 
+function finAgents(children: PeerReadingRow[]) {
+  return children.map(child => ({
+    bindingId: CHILDREN_BINDING, title: "Fin", provider: child.harness, observedAt: 1, nativeId: randomUUID(),
+    state: { kind: "working" as const }, child: { origin: "started" as const, thread: child.thread, session: child.session, conversation: child.conversation },
+  }))
+}
+
 test("only the matching complete parent proves a roster, including an explicit empty roster", () => {
   const row = listed()
   const view = new LiveHistoryReader().capture(snapshot(row))
-  const agents = Array.from({ length: 127 }, () => ({
-    bindingId: CHILDREN_BINDING, title: "Fin", provider: "fixture", observedAt: 1, nativeId: randomUUID(),
-    state: { kind: "working" as const }, child: { origin: "started" as const, thread: randomUUID(), session: randomUUID(), conversation: randomUUID() },
-  }))
+  const agents = finAgents(Array.from({ length: 137 }, listed))
   const full = { ...view, nativeAgents: { limited: false, agents } }
-  assert.equal(peerSnapshot(row, full)?.roster?.length, 127)
+  assert.equal(peerSnapshot(row, full)?.roster?.length, 137)
   assert.equal(peerSnapshot(row, view)?.roster, undefined)
   assert.equal(peerSnapshot(row, { ...view, nativeAgents: { limited: true, agents } })?.roster, undefined)
   assert.equal(peerSnapshot(row, { ...view, nativeAgents: { limited: false, agents: [...agents, agents[0]] } })?.roster, undefined)
@@ -313,11 +318,8 @@ test("a full owner roster schedules over a hundred unopened Fins in bounded turn
   const advance = clock(t)
   const parent = listed()
   const source = snapshot(parent)
-  const children = Array.from({ length: 127 }, listed)
-  const agents = children.map(child => ({
-    bindingId: CHILDREN_BINDING, title: "Fin", provider: child.harness, observedAt: 1, nativeId: randomUUID(),
-    state: { kind: "working" as const }, child: { origin: "started" as const, thread: child.thread, session: child.session, conversation: child.conversation },
-  }))
+  const children = Array.from({ length: 137 }, listed)
+  const agents = finAgents(children)
   source.nativeAgents = { limited: false, agents }
   const reader = new LiveHistoryReader()
   const rows = new Map<string, PeerReadingRow>([[parent.conversation, parent]])
@@ -339,10 +341,10 @@ test("a full owner roster schedules over a hundred unopened Fins in bounded turn
   })
   cache.update(parent)
   await advance()
-  assert.equal(rows.size, 128)
+  assert.equal(rows.size, 138)
   assert.equal(requests.length, 1)
-  for (let i = 0; i < 130; i++) await advance(300)
-  assert.deepEqual(requests, Array(128).fill("snapshot"))
+  for (let i = 0; i < 140; i++) await advance(300)
+  assert.deepEqual(requests, Array(138).fill("snapshot"))
   for (const row of rows.values()) {
     assert.ok(await capture(cache, row))
     cache.release(row)
@@ -453,4 +455,43 @@ test("activity remains eligible at 168 hours across restart and expires on disk 
   assert.equal(await capture(restart, row), null, "168 h plus 1 ms")
   assert.equal(disk.head(readingId(row)), undefined)
   disk.close()
+})
+
+test("a verified Fin roster survives oversized bodies and failed disk writes without authorizing stale answers", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const path = folder(t)
+  const agents = finAgents(Array.from({ length: 140 }, listed))
+  const owner = new LiveHistoryReader()
+  const source = snapshot(row)
+  source.blocks = [{ type: "text", text: "x".repeat(530_000) }]
+  source.nativeAgents = { limited: false, agents }
+  source.revision = 2
+  const counts: [number, string | undefined, number][] = []
+  let authorized = true
+  const cache = open(t, path, {
+    authorized: () => authorized,
+    read: async (_, input) => owner.read(row.conversation, input, async () => source),
+    roster: (_, locations, stamp) => counts.push([locations.length, stamp.epoch, stamp.revision]),
+  })
+  cache.update(row)
+  await advance()
+  assert.deepEqual(counts, [[140, "first", 2]])
+  assert.equal(await capture(cache, row), null)
+  const disk = new DatabaseSync(join(path, "peer-reading.db"))
+  disk.exec("CREATE TRIGGER refuse BEFORE INSERT ON copies BEGIN SELECT RAISE(ABORT, 'no space'); END")
+  disk.close()
+  const newest = { ...source, revision: 3, blocks: snapshot(row).blocks }
+  cache.observe(row, owner.capture(newest))
+  await advance()
+  assert.deepEqual(counts, [[140, "first", 2], [140, "first", 3]])
+  assert.equal(await capture(cache, row), null)
+  cache.observe(row, owner.capture({ ...newest, revision: 1, nativeAgents: { limited: false, agents: [] } }))
+  await advance()
+  cache.observe(row, owner.capture({ ...newest, revision: 4, nativeAgents: { limited: true, agents: [] } }))
+  await advance()
+  cache.observe(row, owner.capture({ ...newest, revision: 5, nativeAgents: { limited: false, agents: [] } }))
+  authorized = false
+  await advance()
+  assert.deepEqual(counts, [[140, "first", 2], [140, "first", 3]])
 })

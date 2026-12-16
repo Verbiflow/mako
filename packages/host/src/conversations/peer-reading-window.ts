@@ -19,6 +19,8 @@ const REFRESH_MS = 10_000
 const PAGE_INTERVAL = 250
 const BYTES_PER_SECOND = 512 * 1024
 
+interface Stamp { epoch?: string; revision: number }
+
 export interface PeerReadingOptions {
   folder: string
   /** Only a passive live-read on the named personal device. Never route through a window or wake a machine. */
@@ -26,7 +28,7 @@ export interface PeerReadingOptions {
   /** Consult the current account, trust, opt-outs, placement and (for Fins) parent proof on every read. */
   authorized(key: PeerReadingKey): boolean
   /** Only a complete, current owner answer can replace the index's same-device Fin routes. */
-  roster?(key: PeerReadingKey, locations: readonly PeerLocation[]): void
+  roster?(key: PeerReadingKey, locations: readonly PeerLocation[], stamp: Stamp): void
 }
 
 interface Job {
@@ -37,6 +39,7 @@ interface Job {
   earlier?: { input: Earlier; stamp: string }
   failed?: boolean
   reopened?: boolean
+  latest?: Stamp
 }
 
 /**
@@ -261,13 +264,7 @@ export class PeerReadingWindow {
       if (!this.#allowed(job)) return
       try {
         const page = peerSnapshot(job.row, value)
-        if (page) {
-          job.running?.abort()
-          this.#heads.delete(job)
-          this.#older.delete(job)
-          job.earlier = undefined
-          this.#accept(job, page)
-        }
+        if (page) this.#accept(job, page, true)
       } catch { /* A mixed-version foreground answer need not be a cacheable display page. */ }
       return
     }
@@ -290,7 +287,7 @@ export class PeerReadingWindow {
         if (!this.#allowed(job) || expiresAt(job.row.activity) <= now) continue
         const held = this.#store.head(job.id)
         if (!job.earlier && held?.complete && held.revision === readingRevision(job.row)) continue
-        if (!this.#store.room(!!job.earlier)) continue
+        if ((job.earlier || !this.#options.roster || job.row.parent) && !this.#store.room(!!job.earlier)) continue
         this.#headsRead = job.earlier ? 0 : this.#headsRead + 1
         this.#busy.add(device)
         this.#next = now + PAGE_INTERVAL
@@ -335,14 +332,30 @@ export class PeerReadingWindow {
     }
   }
 
-  #accept(job: Job, page: PeerPage): void {
+  #accept(job: Job, page: PeerPage, foreground = false): void {
     const { id, row } = job
+    if (page.identity) {
+      const { epoch, revision } = page.identity
+      const held = job.latest ? undefined : this.#store.head(id)
+      const prior = job.latest ?? (held && { epoch: held.epoch, revision: held.version })
+      if (prior && ((prior.epoch && !epoch) || (prior.epoch === epoch && prior.revision > revision))) return
+      job.latest = { epoch, revision }
+      if (foreground) {
+        job.running?.abort()
+        this.#heads.delete(job)
+        this.#older.delete(job)
+        job.earlier = undefined
+      }
+      // Owner evidence stands independently of the disk budget or a failed write. Reconciliation
+      // may itself withdraw this route, so check it once more before touching its display pages.
+      if (page.roster) this.#options.roster?.(row, page.roster, job.latest)
+      if (job.row !== row || !this.#allowed(job)) return
+    }
     job.failed = false
     const saved = this.#store.save(id, row, page, Date.now(), job.earlier?.stamp)
     if (saved?.next) {
       job.earlier = { input: saved.next, stamp: saved.stamp }
       this.#older.add(job)
     } else job.earlier = undefined
-    if (saved && page.roster) this.#options.roster?.(row, page.roster)
   }
 }
