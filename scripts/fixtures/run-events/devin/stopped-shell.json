@@ -122,8 +122,8 @@
   },
   {
    "v": 1,
-   "seq": 29,
-   "at": "2026-12-07T12:00:28.000Z",
+   "seq": 26,
+   "at": "2026-12-07T12:00:25.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
@@ -136,8 +136,8 @@
   },
   {
    "v": 1,
-   "seq": 52,
-   "at": "2026-12-07T12:00:51.000Z",
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.completed",
@@ -157,8 +157,8 @@
   },
   {
    "v": 1,
-   "seq": 52,
-   "at": "2026-12-07T12:00:51.000Z",
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.result",
@@ -171,8 +171,8 @@
   },
   {
    "v": 1,
-   "seq": 52,
-   "at": "2026-12-07T12:00:51.000Z",
+   "seq": 50,
+   "at": "2026-12-07T12:00:49.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",

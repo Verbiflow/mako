@@ -56,7 +56,13 @@ export function literally(text: string, standIn: string): Substitution {
  * too short to tell from ordinary words is left out.
  */
 export function machineIdentity(): Identity[] {
-  const identity: Identity[] = [{ kind: "home", pattern: new RegExp(escape(homedir()), "g"), standIn: STAND_INS.home }]
+  const identity: Identity[] = [
+    // A CLI may list its installation's built-in skills outside the session sandbox, or cut a file URL
+    // short in a title before the end of the account name. Neither contains just the sandbox path.
+    { kind: "home", pattern: /\/(?:Users|home)\/[^/\s]+\/\.mako\/thread-data\/[\w-]+\/scratch\//g, standIn: "/tmp/mako-pair/" },
+    { kind: "home", pattern: /file:\/\/\/(?:Users|home)\/[\w.-]+\.\.\./g, standIn: "file:///tmp/mako-pair..." },
+    { kind: "home", pattern: new RegExp(escape(homedir()), "g"), standIn: STAND_INS.home },
+  ]
   const email = gitEmail()
   if (email) identity.push({ kind: "email", pattern: new RegExp(escape(email), "gi"), standIn: STAND_INS.email })
   const host = hostname().split(".")[0] ?? ""

@@ -5,6 +5,10 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { describeLeaks, FIXTURE_FOLDERS, identifyingUser, leaksIn, machineIdentity, rewriteBlob, scrubIdentity, scrubJsonLines, scrubTree, STAND_INS, treeLeaks, type Identity } from "./fixture-privacy.ts"
 
+const identity = machineIdentity()
+assert.equal(scrubIdentity("file:///Users/ana...", identity), "file:///tmp/mako-pair...")
+assert.equal(scrubIdentity("/Users/someone/.mako/thread-data/example-id/scratch/build/share/docs", identity), "/tmp/mako-pair/build/share/docs")
+
 const ana: Identity[] = [
   { kind: "home", pattern: /\/Users\/ana/g, standIn: STAND_INS.home },
   { kind: "email", pattern: /ana@corp\.test/gi, standIn: STAND_INS.email },
@@ -128,7 +132,6 @@ try {
 }
 assert.equal(scrubJsonLines("not json\n/Users/ana", ana), "not json\n/Users/ana", "a text that isn't JSON Lines is left to the plain scrub")
 
-const identity = machineIdentity()
 const leaks = (await Promise.all(FIXTURE_FOLDERS.map((folder) => treeLeaks(folder, identity)))).flat()
 assert.equal(leaks.length, 0, `fixtures identify someone; run \`npx tsx scripts/fixture-privacy.ts --scrub\` and check what's left (values not printed):\n${describeLeaks(leaks)}`)
 
