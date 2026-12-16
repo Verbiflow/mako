@@ -270,7 +270,7 @@ const window = (id: string) => {
   for (let n = 0; n < 661; n++) applyLiveBatch({ id, epoch: owner.epoch, revision: ++owner.revision, updates: [] })
   const before = window(id)
   assert.equal(before.revision, owner.revision)
-  const fins = listedFins(agents)
+  const fins = listedFins(agents.slice(-100))
   const update = { ...summary, revision: owner.revision, fins, children: rollup(finsAsChildren(fins)) }
   listLive([update])
   await tick()

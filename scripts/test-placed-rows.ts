@@ -278,6 +278,18 @@ test("a remote Overview follows the newest Session from the account row through 
   assert.equal(source().action, id)
   hydrateLiveSummaries([{ ...structuredClone(compact), quietSince: undefined }])
   assert.equal(counts().total, 130, "an equivalent compact relist leaves the full roster in place")
+  // The publishing owner reserves space for busy Fins, then the most recent results. Its
+  // 100 rows need not be the first 100 in the live roster's display order.
+  const recent = listedFins(agents.slice(-100))
+  assert.notDeepEqual(recent, compact.fins)
+  hydrateLiveSummaries([{ ...compact, quietSince: undefined, fins: recent }])
+  assert.equal(counts().total, 130, "a different capped subset leaves the full live roster intact")
+  assert.equal(source().action, id)
+  const changed = listedFins([placedChild(), ...agents.slice(-99)])
+  hydrateLiveSummaries([{ ...compact, quietSince: undefined, fins: changed }])
+  assert.equal(counts().total, 100, "an incompatible listing still has its own details")
+  assert.equal(source().action, undefined, "the old owner's controls leave with its roster")
+  assert.equal(threadChildren(acpStore.get(), APEX_THREAD).length, 100)
   applyLiveBatch({ id, revision: 2, updates: [], nativeAgents: { agents: agents.slice(0, 3), limited: false } })
   assert.equal(counts().total, 3, "even a smaller full roster wins")
   applyLiveBatch({ id, revision: 3, updates: [], nativeAgents: { agents: [], limited: false } })

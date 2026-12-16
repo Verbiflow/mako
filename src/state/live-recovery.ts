@@ -1,7 +1,7 @@
 import { cloudHold, cloudRecovery, releaseCloud } from "./cloud-recovery"
 import { isHostReadTimeout } from "@/lib/quiet-retry"
-import { listedFins, rosterChildren } from "@mako/host/contracts/children"
-import { sameFins } from "@mako/protocol/thread-listing"
+import { rosterChildren } from "@mako/host/contracts/children"
+import { LISTED_FINS, sameFins } from "@mako/protocol/thread-listing"
 import { reconcileRoster } from "@/lib/native-roster"
 import { acknowledgeComposerSettings } from "@/state/composer-settings"
 import { playFeedback } from "@/state/feedback"
@@ -1127,9 +1127,10 @@ function relistedRoster(previous: LiveAcpConversation, summary: LiveSummary) {
   const fins = withdrew ? [] : summary.fins
   if (!sameRosterOwner(previous, summary)) return { children, fins, nativeAgents: undefined }
   if (!live.length || (fins?.length && sameFins(previous.fins, fins))) return { children, fins, nativeAgents }
-  const listed = listedFins(live)
-  const members = new Set(fins?.map(fin => fin.thread))
-  const matches = listed?.length === members.size && listed.every(fin => members.has(fin.thread))
+  // The owner chooses its compact window by activity. Any capped subset can describe
+  // the same live roster. A shorter list or an unknown member changes what we can trust.
+  const members = new Set(live.map(agent => agent.child?.thread))
+  const matches = fins?.length === Math.min(live.length, LISTED_FINS) && fins.every(fin => members.has(fin.thread))
   return { children, fins, nativeAgents: matches ? nativeAgents : undefined }
 }
 
