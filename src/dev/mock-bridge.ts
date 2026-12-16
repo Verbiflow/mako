@@ -1578,7 +1578,7 @@ export function installMockBridge() {
       // A tab opened in a folder is a new Thread there, as the host opens it: nothing said yet.
       return {
         ...tab,
-        session: { meta: { ...meta, cwd, sessionName: undefined }, messages: [], tree: [] },
+        session: { meta: { ...meta, cwd, sessionId: tab.id, sessionFile: undefined, sessionName: undefined, leafId: null }, messages: [], tree: [] },
         git: { ...GIT, cwd, root: cwd },
       }
     },

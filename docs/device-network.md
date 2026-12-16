@@ -27,8 +27,9 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 On the desktop, opening a listed Thread uses its conversation ID. The project’s **+** opens a choice at the
 button. A new Thread on the original device starts in the project the account lists there, even if it has no Git
-remote. The desktop checks the account, device, Thread, Session, generation and project again at send. An offline
-device leaves the local folder choice available. Only **Choose a local folder** opens the system picker.
+remote. The desk waits for the owner to confirm its checkout before displaying the workspace. It checks the
+account, device, Thread, Session, generation and project again at send. An offline device leaves the local folder
+choice available. Only **Choose a local folder** opens the system picker.
 A definite refusal keeps the first message editable for that account, device and project. If the reply was
 lost, the desktop checks the original receipt, including after restart, before offering another send.
 
@@ -36,7 +37,8 @@ lost, the desktop checks the original receipt, including after restart, before o
 The person reviews them before **Open here** can use a matching checkout or clone the pushed version. The desk
 checks the project again before placement and checks every local origin before opening a blank composer. This
 keeps local edits and leaves work in progress on the original device. Use Move to bring an existing Thread and
-its worktree. Opening a row or listing projects never asks Git to prepare a checkout.
+its worktree. The blank local tab drops the previous device’s workspace when the person was reading a remote
+Thread. Opening a row or listing projects never asks Git to prepare a checkout.
 
 Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.
 A desktop read is available only to the matching account on this device. The host checks the placement again
