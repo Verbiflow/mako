@@ -495,3 +495,78 @@ test("a verified Fin roster survives oversized bodies and failed disk writes wit
   await advance()
   assert.deepEqual(counts, [[140, "first", 2], [140, "first", 3]])
 })
+
+test("equal parent revisions respect request order before and after the pending observations drain", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const member = new LiveHistoryReader().capture({
+    ...snapshot(row), nativeAgents: { limited: false, agents: finAgents([listed()]) },
+  })
+  const withdrawn = { ...member, nativeAgents: { limited: false, agents: [] } }
+  const changes: [number | undefined, number][] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: (_, locations, stamp) => changes.push([stamp.read, locations.length]),
+    read: async () => assert.fail("a foreground snapshot already answered"),
+  })
+  cache.update(row)
+  const first = cache.beginRead()
+  cache.observe(row, member, first)
+  await advance()
+  const late = cache.beginRead()
+  const removal = cache.beginRead()
+  cache.observe(row, withdrawn, removal)
+  cache.observe(row, member, late)
+  cache.observe(row, member)
+  await advance()
+  assert.deepEqual(changes, [[first, 1], [removal, 0]])
+  cache.observe(row, member, late)
+  await advance()
+  cache.observe(row, member, removal)
+  await advance()
+  cache.observe(row, member)
+  await advance()
+  assert.deepEqual(changes, [[first, 1], [removal, 0]], "no replay or unordered reinstatement")
+  const fresh = cache.beginRead()
+  cache.observe(row, member, fresh)
+  await advance()
+  assert.deepEqual(changes, [[first, 1], [removal, 0], [fresh, 1]])
+})
+
+test("an older foreground observation cannot cancel a newer background head or undo its withdrawal", async (t) => {
+  const advance = clock(t)
+  const row = listed()
+  const early = new LiveHistoryReader().capture({
+    ...snapshot(row), nativeAgents: { limited: false, agents: finAgents([listed()]) },
+  })
+  const newest = { ...snapshot(row), nativeAgents: { limited: false, agents: [] } }
+  const pending = Promise.withResolvers<void>()
+  const changes: [number | undefined, number][] = []
+  let request: AbortSignal | undefined
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: (_, locations, stamp) => changes.push([stamp.read, locations.length]),
+    read: async (_, input, signal) => {
+      request = signal
+      await pending.promise
+      return new LiveHistoryReader().read(row.conversation, input, async () => newest)
+    },
+  })
+  cache.update(row)
+  const earlier = cache.beginRead()
+  await advance()
+  cache.observe(row, early, earlier)
+  await advance()
+  assert.equal(request?.aborted, false)
+  assert.deepEqual(changes, [])
+  pending.resolve()
+  await advance()
+  assert.deepEqual(changes, [[earlier + 1, 0]])
+  cache.observe(row, early, earlier)
+  await advance()
+  assert.deepEqual(changes, [[earlier + 1, 0]])
+  const fresh = cache.beginRead()
+  cache.observe(row, early, fresh)
+  await advance()
+  assert.deepEqual(changes, [[earlier + 1, 0], [fresh, 1]])
+})

@@ -15,8 +15,11 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   Carry live epoch and revision when known. A changed revision queues one newest read. A repaired
   stream gap that invalidates a previously complete revision needs a changed revision as well.
   Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
-  interrupted reads. Pass a foreground newest page to `observe(row, snapshot)` with the row as
-  it was when that read began. Background synchronization never holds up a foreground answer.
+  interrupted reads. Reserve `read = beginRead()` just before a foreground newest request and
+  pass `observe(row, snapshot, read)` the same number and the original row on completion.
+  Background reads use the same local counter. It stays off the wire. A Fin withdrawal can
+  share the previous transcript revision, so only a later issued read at that revision can
+  replace it. Background synchronization never holds up a foreground answer.
 - The injected reader sends only passive `mako:live-read` requests to the specified device. Use
   the supplied abort signal. The caller's `authorized` check must cover current membership, device
   trust, opt-outs, ownership and verified parentage. Never supply a local, machine or unverified row.
