@@ -5,25 +5,7 @@ import type { UncommittedChanges, UpdateBuildFrom } from "../contracts/app-lifec
 import { PERFORMANCE_VERDICT_VARIABLE } from "../contracts/performance-verdict.js"
 import { BUILD_UNCOMMITTED_VARIABLE } from "./local-update-source.js"
 
-/**
- * What an update checks before it packages, and the environment it checks
- * in. Only what protects the person's install: that it builds, starts,
- * shuts down and keeps their data (`test:application`), loads in a packaged
- * app (`test:renderer-assets`), and isn't grossly slower than the code
- * before it (`test:update-performance`). Lint, typecheck and the whole
- * performance suite are CI's: they gate every change before it merges.
- *
- * CI runs this same list in this same environment (`ci-update-checks.ts`,
- * through `LocalUpdates` itself), because an update once failed on a test
- * that broke only under the variable the updater sets for its performance
- * check, and nothing else ever set it.
- *
- * So a commit whose `update-checks` passed on the default branch has passed
- * all of this already (`readCi`), the performance check on a quiet runner
- * rather than a Mac at load 26. An update of one, clean from its upstream,
- * runs `machine` alone: what only this Mac can tell. A build with local
- * changes, or a commit CI hasn't vouched for, runs everything.
- */
+/** Local updates only compile. The standalone test runner also exercises the app and measures performance. */
 export const UPDATE_CHECKS = {
   /** Alone first: everything after reads its output. */
   compile: "build",
@@ -31,26 +13,17 @@ export const UPDATE_CHECKS = {
   checks: ["test:application", "test:renderer-assets"],
   /** Alone, last: a timing that shares the Mac with the other checks measures them too. */
   performance: "test:update-performance",
-  /** What an update of a commit CI passed still runs: a real host and this Mac's Electron, all of it among `checks`. */
+  /** The separate smoke test for a real host and Electron. */
   machine: "test:update-machine",
 } as const
 
 /** What a checkout from before `test:update-performance` checks its performance with. */
 export const LEGACY_PERFORMANCE = "test:performance"
 
-/**
- * A file naming, one per line, the files the build differs in from the
- * installed app; the performance check skips a benchmark none of whose
- * inputs is among them. Unset, every benchmark runs.
- */
+/** The standalone suite skips comparisons untouched by the files listed here. */
 export const UPDATE_CHANGED_VARIABLE = "MAKO_UPDATE_CHANGED"
 
-/**
- * How much slower than the code before it a row may measure under the
- * updater before it fails: a gross regression, not CI's 25%. CI's
- * `performance` job holds every change to 25% on its own runner; on a busy
- * Mac, a finer line than this fails on noise.
- */
+/** The standalone performance suite allows for measurement noise on a busy machine. */
 export const PERFORMANCE_ALLOWED_VARIABLE = "MAKO_PERFORMANCE_ALLOWED"
 export const UPDATE_PERFORMANCE_ALLOWED = 1.5
 
@@ -97,12 +70,8 @@ export async function writeChanged(folder: string, paths: string[]): Promise<str
 
 const scripts = z.lazy(() => z.object({ scripts: z.record(z.string(), z.string()) }))
 
-/**
- * What the checkout carries: its performance script, its own
- * `test:update-performance` else what it had before, and its machine checks,
- * which a commit from before them hasn't got: it runs everything.
- */
-export async function checkScripts(checkout: string): Promise<{ performance: string; machine: boolean }> {
+/** The standalone suite also works on older checkouts with only the full performance script. */
+export async function performanceScript(checkout: string): Promise<string> {
   const listed = scripts.parse(JSON.parse(await readFile(join(checkout, "package.json"), "utf8"))).scripts
-  return { performance: UPDATE_CHECKS.performance in listed ? UPDATE_CHECKS.performance : LEGACY_PERFORMANCE, machine: UPDATE_CHECKS.machine in listed }
+  return UPDATE_CHECKS.performance in listed ? UPDATE_CHECKS.performance : LEGACY_PERFORMANCE
 }

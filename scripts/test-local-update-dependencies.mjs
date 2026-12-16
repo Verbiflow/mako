@@ -120,7 +120,7 @@ try {
   const forward = await settingsBuild(source, first)
   const copy = join(forward.root, "upstream.noindex")
   assert.equal(run(source, "git", "rev-parse", "HEAD"), first, "the checkout is never moved")
-  assert.deepEqual(phases(forward.states), ["copying", "installing", "compiling", "checking", "packaging"], "installing comes after the copy; the fixture has no packaging script, so packaging is where it stops")
+  assert.deepEqual(phases(forward.states), ["copying", "installing", "compiling", "packaging"], "installing comes after the copy; the fixture has no packaging script, so packaging is where it stops")
   const installing = forward.states.find((state) => state.kind === "building" && state.phase === "installing")
   assert.equal(installing.revision, second)
   assert.equal(installing.from, "upstream")

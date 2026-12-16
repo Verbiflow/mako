@@ -40,11 +40,11 @@ const phaseSteps = {
   installing: 0,
   copying: 0,
   compiling: 1,
-  checking: 2,
-  packaging: 3,
-  verifying: 4,
+  checking: 1, // Older hosts still run checks after compiling.
+  packaging: 2,
+  verifying: 3,
 } satisfies Record<BuildPhase, number>
-const phaseLabels = ["Prepare", "Build", "Check", "Package", "Verify"]
+const phaseLabels = ["Prepare", "Build", "Package", "Verify"]
 
 /** The commit subjects a change count stands for, newest first, and how many more there are. */
 function ChangeList({ changes, label }: { changes: RevisionChanges; label: string }) {
@@ -549,7 +549,7 @@ export function UpdatesSection() {
 
         {building && !remeasuring && (
           <ol
-            className="grid grid-cols-5 gap-2 px-4 pb-5"
+            className="grid grid-cols-4 gap-2 px-4 pb-5"
             aria-label="Build progress"
           >
             {phaseLabels.map((name, index) => (
