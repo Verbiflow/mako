@@ -258,6 +258,9 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
   return { state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+    listedFins: () => events.flatMap(event => event.type === "live-listed" ?
+      decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
+      .filter(item => item.session.id === row.conversation).at(-1)?.fins?.length,
     routes: () => readFile(join(root, windows, "conversations.json"), "utf8"),
     offline: async (ready?: string) => {
       owner.close()
@@ -365,9 +368,7 @@ test("the quiet Overview retires overflow on a gap and same-clock replacement", 
   await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
   await d.offline()
   const rows = () => d.router.summaries().find(item => item.session.id === d.row.conversation)?.fins?.length
-  const listed = () => d.events.flatMap(event => event.type === "live-listed" ?
-    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
-    .filter(item => item.session.id === d.row.conversation).at(-1)?.fins?.length
+  const listed = d.listedFins
   assert.equal(rows(), 103)
   assert.equal(listed(), 103)
   const pause = Promise.withResolvers<void>()
@@ -387,13 +388,31 @@ test("the quiet Overview retires overflow on a gap and same-clock replacement", 
   assert.equal(d.calls.includes("mako:live-fin"), false)
 })
 
+test("a cold missing grant withholds overflow until membership returns and revocation removes it again", async t => {
+  const d = await pair(t, 101)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
+  d.state.devicesUnavailable = true
+  await d.offline()
+  const calls = d.calls.length
+  const last = d.listedFins
+  assert.equal(last(), 100)
+  d.state.devicesUnavailable = false
+  d.notice("linked")
+  await t.waitFor(() => assert.equal(last(), 101))
+  d.router.revoked(d.mac)
+  assert.equal(last(), 100)
+  assert.equal(d.calls.length, calls)
+})
+
 test("route age hides offline overflow on the quiet desktop even without another listing", async t => {
   const d = await pair(t, 102)
   await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
   await d.offline()
   const rows = () => d.router.summaries().find(item => item.session.id === d.row.conversation)?.fins?.length
   assert.equal(rows(), 102)
-  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + SYNC_WINDOW_MS + 1 })
+  t.mock.timers.tick(SYNC_WINDOW_MS + 1)
+  assert.equal(d.listedFins(), 100)
   assert.equal(rows(), 100)
   await d.offline()
   assert.equal(rows(), 100)

@@ -658,36 +658,47 @@ export class CloudConversations {
   }
 
   /** Only the local, quiet desktop view can exceed the compact account limit. */
-  #overview(summary: LiveSummary): LiveSummary {
+  #overview(summary: LiveSummary, publish = false): LiveSummary {
     const id = summary.session.id
     const row = summary.quietSince && summary.fins?.length === LISTED_FINS && this.#finParent(id)
     const reading = this.#reading
     const extra = row && reading && this.#accountId && this.#finIndex.overview(this.#accountId, row, key => reading.authorized(key))
-    const held = this.#expanded.get(id)
-    if (held && (!extra || held.until !== extra.until)) {
-      clearTimeout(held.timer)
-      this.#expanded.delete(id)
+    if (publish) {
+      const held = this.#expanded.get(id)
+      if (held && (!extra || held.until !== extra.until)) {
+        clearTimeout(held.timer)
+        this.#expanded.delete(id)
+      }
+      if (extra && !this.#expanded.has(id)) {
+        const { until } = extra
+        const timer = setTimeout(() => {
+          this.#reconcileFins()
+          this.#publishListings()
+        }, until - Date.now()).unref()
+        this.#expanded.set(id, { timer, until })
+      }
     }
-    if (!extra) return summary
-    const { fins, children, until } = extra
-    if (!this.#expanded.has(id)) {
-      const timer = setTimeout(() => this.#refreshOverviews(), until - Date.now()).unref()
-      this.#expanded.set(id, { timer, until })
-    }
-    return { ...summary, fins, children }
+    return extra ? { ...summary, fins: extra.fins, children: extra.children } : summary
   }
 
-  #refreshOverviews(listed: LiveSummary[] = []): void {
-    const ids = new Set(listed.map(summary => summary.session.id))
-    for (const id of [...this.#expanded.keys()]) {
-      if (ids.has(id)) continue
+  /** A grant, a gap or expiry can change what the window may show without changing the compact list. */
+  #publishListings(listed: LiveSummary[] = [], restore = false): void {
+    const changes = listed.map(summary => this.#overview(summary, true))
+    const check = restore ? this.#finIndex.overviewParents() : new Set<string>()
+    for (const id of this.#expanded.keys()) check.add(id)
+    for (const summary of changes) check.delete(summary.session.id)
+    for (const id of check) {
       const summary = this.#entries.get(id)?.summary
       if (!summary) {
         clearTimeout(this.#expanded.get(id)?.timer)
         this.#expanded.delete(id)
-      } else if (this.#overview(summary) === summary) listed.push(summary)
+        continue
+      }
+      const wasExpanded = this.#expanded.has(id)
+      const next = this.#overview(summary, true)
+      if (wasExpanded !== this.#expanded.has(id)) changes.push(next)
     }
-    if (listed.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: listed }))
+    if (changes.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: changes }))
   }
 
   /** A call this router answers: a cloud start, or a call naming one of its conversations. */
@@ -1102,7 +1113,7 @@ export class CloudConversations {
       this.#reading?.revoke(runtime.slice(2))
       peer.off?.readers.clear()
       if (this.#list.known) this.#reconcileFins()
-      this.#refreshOverviews()
+      this.#publishListings()
     } else if (direct) this.#reading?.reconnect(runtime.slice(2))
     peer.path++
     peer.off?.checking?.abort()
@@ -1343,7 +1354,7 @@ export class CloudConversations {
   #retold(entry: Entry): void {
     const session = entry.summary?.sessionId
     if (session) this.#waitingChanges.set(session, (this.#waitingChanges.get(session) ?? 0) + 1)
-    if (entry.summary) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [this.#overview(entry.summary)] }))
+    if (entry.summary) this.#publishListings([entry.summary])
   }
 
   /** A fresh listing also restores claims removed from the account before this host stopped. */
@@ -2935,7 +2946,7 @@ export class CloudConversations {
         if (this.#reading) this.#repairThrough = Math.max(this.#repairThrough, heard.gap.seq)
         this.#completeListing = false
         this.#reading?.gap()
-        this.#refreshOverviews()
+        this.#publishListings()
         this.#ownerCheck.away("gap")
         return void this.#readList()
       }
@@ -3019,7 +3030,6 @@ export class CloudConversations {
           // A stale full snapshot cannot account for missing per-key events. Keep the affected
           // views paused until a later link supplies the missing range.
           if (listings.seq < this.#repairThrough) return
-          const repaired = this.#repairThrough > 0
           this.#repairThrough = 0
           this.#device = deviceId
           this.#reading?.account(accountId, deviceId)
@@ -3048,10 +3058,7 @@ export class CloudConversations {
           this.#ownerCheck.read(generation, this.#heldQuiet())
           if (devices && devices.current === deviceId) {
             this.#reading?.reconnect()
-            if (repaired) {
-              const restored = this.summaries().filter(summary => this.#expanded.has(summary.session.id))
-              if (restored.length) this.#refreshOverviews(restored)
-            }
+            this.#publishListings([], true)
           }
           // No changed row to prompt an open window. Ask once per unreachable owner, never per listing.
           for (const [runtime, peer] of this.#peers) {
@@ -3249,7 +3256,7 @@ export class CloudConversations {
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))
     const gone = unlisted.filter((id) => !relisted.has(id))
-    this.#refreshOverviews(listed.map(summary => this.#overview(summary)))
+    this.#publishListings(listed)
     if (gone.length) this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids: gone }))
     if (listed.length || gone.length) hostLog("cloud-conversations", "the account's list changed what's listed here", { listed: listed.length, unlisted: gone.length, moved: unlisted.length - gone.length })
   }

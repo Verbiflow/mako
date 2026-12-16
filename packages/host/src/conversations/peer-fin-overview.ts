@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { maskWritten } from "../base/written-mask.js"
-import { ChildStateSchema, NATIVE_AGENT_LIMIT } from "../contracts/native-agents.js"
+import { NATIVE_AGENT_LIMIT } from "../contracts/native-agents.js"
 
 // Even after a restart an overflow entry can say only its name and standing. A lookup never supplies
 // this evidence. Only a complete parent page can bind these entries to the same compact roster.
@@ -18,12 +18,13 @@ export const OverflowProof = z.object({
   compact: z.string().length(64), total: z.int().positive().max(NATIVE_AGENT_LIMIT), display: display.optional(),
 })
 
-const source = z.lazy(() => z.object({ child: z.object({ name: z.string().max(512), state: ChildStateSchema }) }))
+const source = z.object({ child: z.object({ name: z.string().max(512), state: standing }) })
 
 export function finDisplay(value: unknown): z.infer<typeof display> | undefined {
   const child = source.safeParse(value).data?.child
   if (!child) return
-  return display.safeParse({ name: maskWritten(child.name).trim().slice(0, 200), state: child.state }).data
+  const name = maskWritten(child.name).trim().slice(0, 200)
+  if (name) return { name, state: child.state }
 }
 
 const fingerprints = new WeakMap<ListedSession, string>()

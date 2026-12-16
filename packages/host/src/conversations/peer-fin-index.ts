@@ -81,6 +81,12 @@ export class PeerFinIndex {
     return route
   }
 
+  overviewParents(): Set<string> {
+    const parents = new Set<string>()
+    for (const route of this.#routes.values()) if (route.proof) parents.add(route.parent.conversation)
+    return parents
+  }
+
   /** Missing names or standing on older builds leave a count, never a made-up row. */
   overview(account: string, row: ListedSession, allowed: (key: ReadingKey) => boolean) {
     if (row.fins?.length !== LISTED_FINS) return
@@ -90,12 +96,13 @@ export class PeerFinIndex {
     let known = LISTED_FINS
     for (const route of this.#routes.values()) {
       if (!route.proof || route.parent.conversation !== row.conversation) continue
-      if (!permits(route, account, row) || !allowed(route) || (total && total !== route.proof.total)) return
+      if (route.proof.compact !== compactRoster(row) || !permits(route, account, row) ||
+          !allowed(route) || (total && total !== route.proof.total)) return
       total = route.proof.total
       known++
       until = Math.min(until, route.seen + SYNC_WINDOW_MS + 1)
       const display = route.proof.display
-      if (!display) continue
+      if (!display || route.started > 8_640_000_000_000_000) continue
       const { state } = display
       const fin = ListedFinSchema.safeParse({
         name: display.name, harness: route.harness, thread: route.thread, startedAt: new Date(route.started).toISOString(),
