@@ -610,6 +610,11 @@ export class CloudConversations {
     options.readings?.listFrom(() => this.#list.sessions().values())
   }
 
+  revoked(device: string): void {
+    if (this.#closed) return
+    this.#routeChanged("d-" + device, { via: "gateway", why: "removed", failures: 0 })
+  }
+
   disconnected(client: string): void {
     this.#reading?.disconnected(client)
   }
@@ -712,6 +717,8 @@ export class CloudConversations {
       entry.readerClosed = true
       peer.off?.readers.delete(entry)
     } else if (entry.readerClosed && snapshotRead(channel, args)) delete entry.readerClosed
+    if (peer?.direct === "removed" && (channel === "mako:live-read" || channel === "mako:live-snapshot"))
+      throw new Error("This device has left the account. Open the Thread on its current device.")
     if (peer && entry.runtime && this.#reading?.current(id) && this.#list.quietSince(entry.runtime.slice(2)) &&
         !peer.direct && (channel === "mako:live-read" || channel === "mako:live-snapshot")) {
       if (!peer.off) {
@@ -1000,6 +1007,7 @@ export class CloudConversations {
     peer.direct = direct
     if (direct === "removed") {
       this.#reading?.revoke(runtime.slice(2))
+      peer.off?.readers.clear()
       this.#reconcileFins()
     } else if (direct) this.#reading?.reconnect(runtime.slice(2))
     peer.path++
@@ -1124,13 +1132,13 @@ export class CloudConversations {
     const key = entry.finOf ? this.finKey(entry.conversationId) : undefined
     if (entry.finOf && !key) throw new Error("This Fin’s Session has changed. Open it again from its Thread.")
     const row = this.#reading?.current(entry.conversationId)
-    const valid = () => this.#entries.get(entry.conversationId) === entry && (!key || this.finAuthorized(key)) &&
+    const valid = () => !this.#closed && this.#entries.get(entry.conversationId) === entry && (!key || this.finAuthorized(key)) &&
       (!row || this.#reading?.authorized(row) && this.#reading.current(entry.conversationId) === row)
     if (!valid()) throw new Error("This Session has changed. Open it again from its Thread.")
     const answer = await this.#copyHistory.call(channel, args, this.#copyCall(entry))
     if (!valid()) {
       this.#copyHistory.released(entry.conversationId)
-      throw new Error("This Fin’s Session has changed. Open it again from its Thread.")
+      throw new Error("This Session has changed. Open it again from its Thread.")
     }
     return encodeRuntimeValue(answer)
   }
@@ -1185,6 +1193,7 @@ export class CloudConversations {
       const captured = await this.#reading.capture(row, conversation, hostClient())
       if (captured || !this.#continuable) return captured
     }
+    if (this.#reading && !this.#continuable) return null
     const copies = this.#options.copies
     const nativeId = entry.nativeId
     if (!copies || !entry.runtime || !nativeId) return null
@@ -2320,9 +2329,13 @@ export class CloudConversations {
       const path = peer?.path
       const off = peer?.off
       const { conversationId, runtime, threadId } = entry
-      const observe = runtime && !passive ? this.#reading?.foreground(conversationId, channel, args) : undefined
+      const reading = runtime && !passive && (channel === "mako:live-read" || channel === "mako:live-snapshot") ? this.#reading : undefined
+      const row = reading?.current(conversationId)
+      const observe = reading?.foreground(conversationId, channel, args)
       const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, ...passive && { passive } }, connection)
-      if (observe && this.#session === connection && this.#entries.get(conversationId) === entry) observe(value)
+      if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row)))
+        throw new Error("This Session has changed. Open it again from its Thread.")
+      observe?.(value)
       // A move could have changed owners. A deferred close can be answered by the gateway itself.
       if (runtime && peer && peer.direct !== "removed" && peer.path === path && peer.off === off &&
           this.#session === connection && this.#entries.get(conversationId) === entry &&
@@ -2687,6 +2700,9 @@ export class CloudConversations {
         this.#accountId = undefined
         const current = account.currentDevice?.()
         this.#reading?.account(current?.account, current?.device)
+        this.#askedNames.clear()
+        this.#deviceNames.clear()
+        this.#deviceKinds.clear()
         this.#taking.clear()
         this.#unsettled.clear()
         clearTimeout(this.#takeAgain)
@@ -2782,10 +2798,11 @@ export class CloudConversations {
           // A sign-in can change while the old account's response is in flight. Never restore its routes.
           if (this.#ownerCheck.behind(generation)) continue
           if (this.#closed) return
-          if (this.#list.seq !== undefined && listings.seq < this.#list.seq) continue
           this.#device = deviceId
           this.#reading?.account(accountId, deviceId)
-          if (devices) this.#reading?.devices(devices)
+          if (devices) {
+            for (const removed of this.#reading?.devices(devices) ?? []) this.revoked(removed)
+          }
           for (const device of devices?.devices ?? []) this.#heardDevice(device)
           this.#accountId = accountId
           this.#continuable = blocked === undefined
@@ -2922,6 +2939,7 @@ export class CloudConversations {
       if (runtime && runtime === known?.runtime && known.summary?.quietSince !== undefined && summary.quietSince === undefined) {
         const peer = this.#peer(runtime)
         peer.off?.readers.delete(known)
+        this.#reading?.release(id)
         this.#deviceBack(runtime, peer)
       }
       if (known && this.#following.has(known.threadId)) {
@@ -3046,12 +3064,15 @@ export class CloudConversations {
    */
   #nameDevice(device: string): void {
     const account = this.#options.account()
+    const enrollment = account?.sessionEnrollment?.()
     if (this.#askedNames.has(device) || !account?.devices) return
     this.#askedNames.add(device)
     void account.devices().then((devices) => {
+      if (this.#closed || account.sessionEnrollment?.() !== enrollment) return
+      this.#reading?.devices(devices)
       const unheard = devices.devices.filter((known) => this.#deviceNames.get(known.id) !== known.name)
       for (const known of devices.devices) this.#heardDevice(known)
-      if (unheard.length && !this.#closed) this.#reconcile()
+      if (unheard.length) this.#reconcile()
     }, () => {})
   }
 

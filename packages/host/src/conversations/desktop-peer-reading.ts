@@ -6,6 +6,7 @@ import { gatewayHostCalls, sendWithRepeats } from "../contracts/gateway-host-cal
 import { LiveHistoryChunkSchema, LiveHistoryReadSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk } from "../contracts/live-history.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { CopyConversation } from "../contracts/copy-history.js"
+import { threadActivity } from "./session-report.js"
 import { readingOwner, sameReading } from "./peer-fin-index.js"
 import { PeerReadingWindow, type PeerReadingOptions, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-window.js"
 
@@ -35,6 +36,7 @@ export class DesktopPeerReading {
   #enrollment?: string
   #local?: string
   #gap?: string
+  #repair = false
 
   constructor(options: DesktopOptions) {
     this.#options = options
@@ -69,16 +71,18 @@ export class DesktopPeerReading {
     this.#rows.clear()
     this.#pending.clear()
     this.#devices.clear()
+    if (account && account === this.#account) this.#window.account(undefined)
     this.#account = account
     this.#local = device
     this.#enrollment = enrollment
     this.#window.account(account)
   }
 
-  devices(grant: Grant): void {
+  devices(grant: Grant): string[] {
     const next = new Set(grant.devices.filter(d => d.kind === "desktop" && d.id !== grant.current && grant.current === this.#local).map(d => d.id))
-    for (const device of this.#devices) if (!next.has(device)) this.revoke(device)
+    const removed = [...this.#devices].filter(device => !next.has(device))
     this.#devices = next
+    return removed
   }
 
   revoke(device: string): void {
@@ -93,6 +97,8 @@ export class DesktopPeerReading {
   #granted(key: PeerReadingKey): boolean {
     const account = this.#options.account()
     const current = account?.currentDevice?.()
+    const state = account?.sessionAccount?.().state
+    if (state && (state.status !== "signed-in" || state.device.kind !== "desktop" || state.kept === "fixture")) return false
     return !!current && current.account === key.account && current.account === this.#account && current.device === this.#local &&
       this.#devices.has(key.device) && !!this.#enrollment && account?.sessionEnrollment?.() === this.#enrollment &&
       this.#options.authorized(key)
@@ -100,7 +106,7 @@ export class DesktopPeerReading {
 
   authorized(key: PeerReadingKey): boolean {
     const row = this.#rows.get(key.conversation)
-    return !!row && sameReading(row, key) && this.#granted(row)
+    return !this.#repair && !!row && sameReading(row, key) && this.#granted(row)
   }
 
   current(id: string): PeerReadingRow | undefined {
@@ -109,35 +115,43 @@ export class DesktopPeerReading {
 
   /** Withdraw old placements before admitting replacements, even for the same conversation ID. */
   listed(rows: readonly ListedSession[], only: ReadonlySet<string> | undefined, quiet: (device: string) => boolean): void {
-    const owners = new Map<string, PeerReadingRow>()
-    const activity = new Map<string, number>()
-    for (const row of rows) activity.set(row.thread, Math.max(activity.get(row.thread) ?? 0, Date.parse(row.activityAt)))
+    const owners = new Set<string>()
+    const activity = threadActivity(rows)
     for (const row of rows) {
+      const at = Date.parse(activity.get(row.thread) ?? row.activityAt)
+      if (only && !only.has(row.conversation) && this.#rows.get(row.conversation)?.activity === at) continue
       const owner = this.#account && readingOwner(this.#account, row)
       if (!owner || !this.#granted(owner)) continue
       // A capped roster cannot speak for the Fins it omitted after a new listing.
       const revision = JSON.stringify([row.activityAt, row.changedAt, row.state, row.fins,
         row.fins?.length === LISTED_FINS ? row.listedAt : undefined])
-      owners.set(row.conversation, { ...owner, activity: activity.get(row.thread)!, online: !quiet(owner.device), revision })
+      owners.add(row.conversation)
+      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision })
     }
     for (const row of this.#rows.values()) {
       if (!row.parent && (!only || only.has(row.conversation)) && !owners.has(row.conversation)) this.remove(row)
     }
-    for (const row of owners.values()) this.update(row)
   }
 
   update(input: PeerReadingRow): void {
     if (!this.#granted(input)) return
     const old = this.#rows.get(input.conversation)
-    if (old && !sameReading(old, input)) this.remove(old)
-    const row = old && sameReading(old, input) && old.live ? { ...input, live: old.live } : input
-    if (old && sameReading(old, row) && old.revision === row.revision && old.activity === row.activity && old.online === row.online) return
-    this.#publish(row)
+    if (old && sameReading(old, input)) {
+      if (old.revision === input.revision && old.activity === input.activity && old.online === input.online) return
+      this.#publish({ ...input, live: old.live })
+    } else {
+      if (old) this.remove(old)
+      this.#publish(input)
+    }
   }
 
   #publish(row: PeerReadingRow): void {
     this.#rows.set(row.conversation, row)
-    this.#window.update(this.#gap ? { ...row, revision: row.revision + this.#gap } : row)
+    if (!this.#repair) this.#window.update(this.#effective(row))
+  }
+
+  #effective(row: PeerReadingRow) {
+    return this.#gap ? { ...row, revision: row.revision + this.#gap } : row
   }
 
   live(id: string, epoch: string | undefined, revision: number): void {
@@ -150,10 +164,19 @@ export class DesktopPeerReading {
     if (id) {
       const held = this.#rows.get(id)
       if (held) this.#publish({ ...held, revision: crypto.randomUUID() })
-    } else this.#gap = crypto.randomUUID()
+    } else {
+      this.#repair = true
+      this.#pending.clear()
+      for (const row of this.#rows.values()) this.#window.update({ ...row, online: false })
+    }
   }
 
   reconnect(device?: string): void {
+    if (!device && this.#repair) {
+      this.#repair = false
+      this.#gap = crypto.randomUUID()
+      for (const row of this.#rows.values()) this.#publish({ ...row })
+    }
     this.#window.reconnect(device)
   }
 
@@ -253,6 +276,6 @@ export class DesktopPeerReading {
   #observe(head: Head, text: string): void {
     const { row, read } = head
     if (Buffer.byteLength(text) > 2 * 1024 * 1024) return
-    this.#window.observe(this.#gap ? { ...row, revision: row.revision + this.#gap } : row, decodeRuntimeValue(text), read)
+    this.#window.observe(this.#effective(row), decodeRuntimeValue(text), read)
   }
 }

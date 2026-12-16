@@ -422,6 +422,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   watched,
   media,
   removed,
+  peerRemoved,
   liveVersions,
   banners,
   deviceTrust,
@@ -448,6 +449,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   waitingForAccount?: () => boolean
   /** A device the person removed from here, after the account removed it: a machine this Mac set up is uninstalled too. */
   removed?: (deviceId: string) => void
+  /** Invalidate local reading grants even without a direct network route. */
+  peerRemoved?: (deviceId: string) => void
   /** Each device's Mako as it said it lately, by device, which `mako:cloud-devices` lists in place of the account's record. */
   liveVersions?: () => ReadonlyMap<string, string> | undefined
   signedIn?: () => void
@@ -591,7 +594,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       // Another device removed or signed out: its direct connections to this one end now, not when its token runs out.
       if (event.type === "device-removed") {
         deviceRevision++
-        if (!heard.mine) direct?.revoke(event.deviceId)
+        if (!heard.mine) {
+          direct?.revoke(event.deviceId)
+          peerRemoved?.(event.deviceId)
+        }
       }
       if (isAccountListEvent(event)) {
         for (const listener of threadListeners) listener({ seq: heard.seq, event })
@@ -714,6 +720,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   methods.handle("mako:device-api-runs-set", (id: string, accept: boolean) => cloud.setDeviceApiRuns(id, accept))
   methods.handle("mako:cloud-device-remove", async (id: string) => {
     const account = await cloud.removeDevice(id)
+    peerRemoved?.(id)
     removed?.(id)
     return account
   })

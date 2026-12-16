@@ -1556,6 +1556,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       watchNetwork: (changed, signal) => watchNetwork(() => sleepWatchHelper(environment), changed, signal),
     }),
     // A machine this Mac set up over SSH leaves with its device: Mako comes off it too (`MachineSetups.uninstall`).
+    peerRemoved: (deviceId) => late.cloudConversations?.revoked(deviceId),
     removed: (deviceId) => void late.machineSetups?.uninstall(deviceId).catch(() => undefined),
     liveVersions: () => late.deviceFollow?.versions(),
     banners: () => readMacBanners(environment),
