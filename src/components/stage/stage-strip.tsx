@@ -57,6 +57,8 @@ export function StageStrip({
     here.cwd ??
     (shownTab?.kind === "draft" ? shownTab.draft.cwd : refCwd ?? shownTab?.presence?.cwd) ??
     (bound ? undefined : workspaceCwd)
+  // A remote path can happen to name a different local checkout.
+  const elsewhere = bound ? shownTab?.kind === "session" && shownTab.presence?.elsewhere : active.elsewhere
   // Observe the existing strip, which has geometry even before its app's first answer.
   const followApp = useCallback((element: HTMLDivElement | null) => {
     if (element && checkoutCwd) return observeVisibleRead(element, () => threadAppDriver()?.watch?.(checkoutCwd))
@@ -82,7 +84,7 @@ export function StageStrip({
         <>
           <ShareButton />
           <AppControl cwd={checkoutCwd} focused={!bound} />
-          <CheckoutChip cwd={checkoutCwd} />
+          {!elsewhere ? <CheckoutChip cwd={checkoutCwd} /> : null}
           {!canClosePane ? (
             <div className="flex shrink-0 items-center gap-0.5 px-1">
               <IconAction

@@ -44,6 +44,7 @@ import { threadViewingActions } from "@/state/thread-viewing"
 interface LiveSlot {
   key: string
   starting: boolean
+  elsewhere?: string
   cwd: string
   title?: string
   threadPath?: string
@@ -59,7 +60,7 @@ interface ViewSlot {
 function liveSlot(state: AcpState): LiveSlot | null {
   const live = activeAcp(state)
   return live
-    ? { key: live.key, starting: live.kind === "starting", cwd: live.cwd, title: live.title, threadPath: live.threadPath, threadId: live.threadId, sessionId: live.sessionId }
+    ? { key: live.key, starting: live.kind === "starting", cwd: live.cwd, elsewhere: live.elsewhere, title: live.title, threadPath: live.threadPath, threadId: live.threadId, sessionId: live.sessionId }
     : null
 }
 
@@ -70,6 +71,7 @@ function viewSlot(state: ThreadsState): ViewSlot | null {
 
 /** What the conversation area shows, as a Thread and one of its Sessions. */
 export interface OnScreen {
+  elsewhere?: string
   thread?: string
   session?: string
   draft?: SessionDraft
@@ -88,7 +90,7 @@ function onScreen(view: ViewSlot | null, live: LiveSlot | null, draft: SessionDr
   if (live) {
     const thread = rowThread(live, threadOf)
     const cwd = liveMovedTo ? workingFolder(places, { cwd: live.cwd, currentCwd: liveMovedTo }) : live.cwd
-    return { thread, session: live.sessionId, cwd, path: live.threadPath, title: live.title }
+    return { thread, session: live.sessionId, cwd, ...(live.elsewhere && { elsewhere: live.elsewhere }), path: live.threadPath, title: live.title }
   }
   if (draft) return { thread: draft.thread, draft, cwd: draft.cwd, title: draft.title }
   return {}
@@ -96,7 +98,7 @@ function onScreen(view: ViewSlot | null, live: LiveSlot | null, draft: SessionDr
 
 /** The folder the harness last recorded for the live conversation, when it isn't where it started. */
 function movedTo(state: ThreadsState, live: LiveSlot | null): string | undefined {
-  return live?.threadPath ? state.threads.find((ref) => ref.path === live.threadPath)?.currentCwd : undefined
+  return live?.threadPath && !live.elsewhere ? state.threads.find((ref) => ref.path === live.threadPath)?.currentCwd : undefined
 }
 
 export function currentOnScreen(): OnScreen {
@@ -114,7 +116,7 @@ export function useOnScreen(): OnScreen {
   const threadOf = useThreadGroups((state) => state.threadOf)
   const places = useWorktrees((state) => state)
   // Whether the folder a harness moved to is a worktree is read from its checkout.
-  const moved = liveMovedTo ?? view?.ref.currentCwd
+  const moved = live?.elsewhere ? undefined : liveMovedTo ?? view?.ref.currentCwd
   useEffect(() => {
     if (moved) followCheckouts([moved])
   }, [moved])

@@ -46,7 +46,8 @@ listed rows until the owner sends its next roster.
 
 The Overview, Shiver card, composer and Inbox check which Session supplied a question or stop before
 acting. A disconnected Session or a copy cannot approve a request. The project’s Setup asks remain
-available separately in the Inbox.
+available separately in the Inbox. The local checkout chip and workspace picker ignore remote paths,
+even when a local project has the same folder name.
 
 ### Opening a Fin from another device
 
