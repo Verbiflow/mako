@@ -222,7 +222,7 @@ assert.equal(inboxCount(inboxModel(), []), 1, "and its badge")
   const session = { ...snapshot.session, cwd: "/Users/you/shop" }
   applyLiveSnapshot({ ...snapshot, session, threadId: asked.by.thread, elsewhere: "Studio" })
   acpStore.set({ activeKey: session.id })
-  let choose: (() => unknown) | undefined
+  let choose: (() => void) | undefined
   function Notice() {
     const shown = useSetupAskNotice()
     choose = shown?.actions?.[0]?.onClick
@@ -233,7 +233,7 @@ assert.equal(inboxCount(inboxModel(), []), 1, "and its badge")
   assert.ok(retained)
   markLiveOwnerDisconnected([session.id])
   assert.equal(renderToStaticMarkup(<Notice />), "")
-  await retained()
+  retained()
   assert.equal(attempts, 0)
   unlistLive([session.id])
   acpStore.set({ activeKey: null })
