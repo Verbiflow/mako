@@ -1040,6 +1040,8 @@ const devin: Recorder = {
       const { loads, ...wire } = await acpSession({
         command: launch.command, args: launch.args, env, cwd: sandbox.project,
         mode: devinAcpSource.access?.native?.edits, source: devinAcpSource, rewind: devinRewind, scriptDone: steps.done,
+        // A tool call can precede the shell process. Stop only after the command has streamed its first output.
+        stopOn: (params) => DevinTerminalPreview.safeParse(params).success,
         meta: {
           ...scenario.turns.some((turn) => turn.rewind !== undefined) && { "cognition.ai/revert": true },
           // Devin.app 3.10.23 advertises it, and sends each prompt with a `clientMessageId`; Devin 3000.10.23 still sends no prompt back.
@@ -1238,6 +1240,14 @@ async function devinAppJournal(home: string, recording: Recording, loads: readon
   return file
 }
 
+const DevinTerminalPreview = z.object({
+  update: z.object({
+    sessionUpdate: z.literal("tool_call_update"),
+    status: z.literal("in_progress"),
+    content: z.array(z.object({ content: z.object({ text: z.string().min(1) }) })).min(1),
+    _meta: z.object({ "cognition.ai/terminalPreview": z.literal(true) }),
+  }),
+})
 const DevinAppUpdate = z.object({ method: z.literal("session/update"), params: z.object({ sessionId: z.string(), update: z.record(z.string(), z.json()) }) })
 const DevinAppJournalRun = z.object({ problems: z.array(z.string()) })
 
@@ -1503,6 +1513,7 @@ interface AgentWork {
 async function acpSession(
   input: {
     command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; mode?: string; source: ProviderAcpSource
+    stopOn?: (params: unknown) => boolean
     rewind?: (call: AcpCall, sessionId: string, target: number) => Promise<void>
     /** Client capabilities beyond Mako's, which a scenario needs and Mako doesn't advertise. */
     meta?: JsonObject
@@ -1526,6 +1537,7 @@ async function acpSession(
   const params = (message: RpcMessage): JsonObject => z.record(z.string(), z.json()).parse(message.params ?? {})
   const updates = await acpSessionNotificationSchema()
   let stopTurn: (() => void) | undefined
+  let stopOn: typeof input.stopOn
   let steered: Promise<void> | undefined
   let compaction: AcpCompaction | undefined
   /** The session Mako opened: another's updates, a subagent's own, Mako's client drops unrecorded (`sessionUpdate` in `acp.ts`). */
@@ -1669,10 +1681,11 @@ async function acpSession(
         agentWork.running = true
       }
       messages.push(message.id === undefined ? { method: message.method, params: params(message) } : { request: message.method, params: params(message) })
-      if (message.method === "session/update" && AcpToolStarted.safeParse(message.params).success) {
+      if (stopTurn && message.method === "session/update" && (stopOn ? stopOn(message.params) : AcpToolStarted.safeParse(message.params).success)) {
         const stopping = stopTurn
         stopTurn = undefined
-        if (stopping) setTimeout(stopping, STOP_AFTER_MS)
+        if (stopOn) stopping()
+        else setTimeout(stopping, STOP_AFTER_MS)
       }
       if (!compaction || message.id !== undefined) return
       // Settled as Mako's host settles it: by the source's own observer, or by the harness's decoded notice.
@@ -1821,6 +1834,7 @@ async function acpSession(
       const spec = input.source.compaction
       // Mako asks for a compaction only where the source can confirm one; elsewhere the person's `/compact` is a prompt like any other.
       sent.push(turn.compact && spec.kind === "supported" ? { at: messages.length } : prompted(messages.length, turn.prompt, attachments))
+      stopOn = turn.stop && input.stopOn
       if (turn.stop) stopTurn = () => peer.notify("session/cancel", { sessionId: session.sessionId })
       const text = turn.steer
       if (text) stopTurn = () => {
@@ -1848,6 +1862,7 @@ async function acpSession(
       waitingOn = true
       await prompt(turn.prompt, attachments).catch(() => undefined)
       waitingOn = false
+      if (turn.stop && stopTurn) throw new Error(`${input.command} never reached the point where the command could be stopped`)
       if (text && !steered) throw new Error(`${input.command} ran no tool to steer ${JSON.stringify(text)} into`)
       await steered
       steered = undefined
