@@ -116,6 +116,8 @@ export { answeredElsewhere, ElsewhereBoards, openElsewhereWords, type ElsewhereF
 export { RemoteTerminals, parseRemoteTerminalId, remoteTerminalId } from "./remote-terminals.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
+export { fileIdentity, filePreviewUrl } from "./file-previews.js"
+export { openConfined } from "./confined-read.js"
 export type { FileOwner } from "./file-previews.js"
 export { OwnedFiles, ownerFileRead } from "./owned-files.js"
 export { MediaRenditions } from "./media-renditions.js"
