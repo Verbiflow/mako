@@ -21,7 +21,7 @@ import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
-import { hostClient, hostCorrelation, hostHistoryPaging, withHostClient } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostHistoryPaging, withHostClient } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
@@ -406,6 +406,10 @@ function desktopRead(channel: string, runtime?: string): boolean {
 
 // Only reads of the same immutable answer can share it. Watches renew a lease, and calls that change work never join.
 const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state", "mako:live-prompt-versions"])
+
+function peerRead(channel: string): boolean {
+  return channel === "mako:live-read" || channel === "mako:live-snapshot" || channel === "mako:read-live-file"
+}
 
 /** The calls whose answer is a file its owner read, with the URLs it signed. */
 const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:read-file"])
@@ -795,14 +799,15 @@ export class CloudConversations {
       entry.readerClosed = true
       peer.off?.readers.delete(entry)
     } else if (entry.readerClosed && snapshotRead(channel, args)) delete entry.readerClosed
-    if (this.#reading && entry.runtime && (writing || channel === "mako:live-read" || channel === "mako:live-snapshot")) {
+    const reading = peerRead(channel)
+    if (this.#reading && entry.runtime && (writing || reading)) {
       const member = this.#reading.member(entry.runtime.slice(2))
       if (peer?.direct === "removed" || member === false)
         throw new Error("This device has left the account. Open the Thread on its current device.")
       if (!member) throw new Error("Waiting for the account’s device list. Reopen this Thread once connected.")
     }
     if (peer && entry.runtime && this.#reading?.current(id) && this.#list.quietSince(entry.runtime.slice(2)) &&
-        !peer.direct && (writing || channel === "mako:live-read" || channel === "mako:live-snapshot")) {
+        !peer.direct && (writing || reading)) {
       if (!peer.off) {
         await this.#connected()
         if (this.#peers.get(entry.runtime) !== peer || this.#entries.get(id) !== entry || !sameDestination())
@@ -1244,6 +1249,11 @@ export class CloudConversations {
       (!this.#reading || !!entry.runtime && this.#reading.member(entry.runtime.slice(2))) &&
       (!row || this.#reading?.authorized(row) && this.#reading.current(entry.conversationId) === row)
     if (!valid()) throw new Error("This Session has changed. Open it again from its Thread.")
+    if (channel === "mako:read-live-file" && row && !hostClient().startsWith(GATEWAY_CLIENT)) {
+      const file = this.#reading?.output(row, this.#inputs.of(channel).parse(args)[1])
+      if (file) return encodeRuntimeValue(file)
+      throw new Error("This file isn’t saved here. Open it again when the other computer is online.")
+    }
     const answer = await this.#copyHistory.call(channel, args, this.#copyCall(entry))
     if (!valid()) {
       this.#copyHistory.released(entry.conversationId)
@@ -2554,17 +2564,23 @@ export class CloudConversations {
     const connection = await this.#connected()
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
     const correlationId = desktopRead(channel, entry.runtime) ? hostCorrelation() : undefined
-    const ask = async () => {
+    const ask = async (pending?: Map<string, Promise<EncodedValue>>) => {
       const path = peer?.path
       const off = peer?.off
       const { conversationId, runtime, threadId } = entry
-      const reading = runtime && (channel === "mako:live-read" || channel === "mako:live-snapshot") ? this.#reading : undefined
+      const reading = runtime && peerRead(channel) ? this.#reading : undefined
       const row = reading?.current(conversationId)
       if (row && !reading?.authorized(row)) throw new Error("This Session has changed. Open it again from its Thread.")
       const observe = reading?.foreground(conversationId, channel, args)
       const value = await this.#callThread(threadId, channel, args, { conversationId, runtime, correlationId, ...passive && { passive } }, connection)
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row)))
         throw new Error("This Session has changed. Open it again from its Thread.")
+      // A batch can retire the joined reads even when the listing still has the same revision.
+      // Never let an older reply restore a file refused or replaced in the meantime.
+      if (channel === "mako:read-live-file" && row && pending && this.#lookups.get(entry) === pending && peer?.path === path && value) {
+        const [, path, purpose] = this.#inputs.of(channel).parse(args)
+        if (!purpose) reading?.output(row, path, value)
+      }
       observe?.(value)
       // A move could have changed owners. A deferred close can be answered by the gateway itself.
       if (runtime && peer && peer.direct !== "removed" && peer.path === path && peer.off === off &&
@@ -2572,7 +2588,10 @@ export class CloudConversations {
           !deferredWhenAsleep.has(channel) && channel !== "mako:thread-move" && channel !== "mako:live-fin" &&
           (channel !== "mako:live-state" || LooseObjectSchema.safeParse(decodeRuntimeValue(value)).data?.id === conversationId))
         this.#deviceBack(runtime, peer)
-      return value
+      if (!FILE_READS.has(channel)) return value
+      // The receiving window loads a URL signed here for that owner.
+      const owner: FileOwner = runtime ? { kind: "device", deviceId: runtime.slice("d-".length) } : { kind: "thread", threadId }
+      return ownerFileRead(owner, value)
     }
     if (correlationId) {
       // A previous owner can forward a read after a move. Joining another request here can make
@@ -2583,26 +2602,22 @@ export class CloudConversations {
       try { return await ask() }
       finally { connection.forwardedReads.delete(key) }
     }
-    if (SHARED_LOOKUPS.has(channel)) {
+    const opening = channel === "mako:read-live-file" && entry.runtime && !hostClient().startsWith(GATEWAY_CLIENT)
+    if (opening || SHARED_LOOKUPS.has(channel)) {
       // A move replaces the entry. A batch, a write (on either side of it), a wake or a new session ends sharing.
       const key = JSON.stringify([channel, !!passive, hostHistoryPaging(), args, peer?.path])
       const pending = this.#lookups.get(entry) ?? new Map<string, Promise<EncodedValue>>()
       const earlier = pending.get(key)
       if (earlier) return earlier
       this.#lookups.set(entry, pending)
-      const answer = ask().finally(() => pending.delete(key))
+      const answer = ask(pending).finally(() => pending.delete(key))
       pending.set(key, answer)
       return answer
     }
     const changes = hostCallReplay(channel) !== "read"
     if (changes) this.#lookups.delete(entry)
-    let value: EncodedValue
-    try { value = await ask() }
+    try { return await ask() }
     finally { if (changes) this.#lookups.delete(entry) }
-    if (!FILE_READS.has(channel)) return value
-    // A file read there is signed there: served by this host for its owner, so a window here can load it.
-    const owner: FileOwner = entry.runtime ? { kind: "device", deviceId: entry.runtime.slice("d-".length) } : { kind: "thread", threadId: entry.threadId }
-    return ownerFileRead(owner, value)
   }
 
   /** `#call` to a Thread by its ID, for its conversation when it has one, or made ahead of a person's message. */

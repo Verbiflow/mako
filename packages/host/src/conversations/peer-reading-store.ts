@@ -3,10 +3,31 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
+import { INLINE_OUTPUT_BYTES } from "../contracts/git-workspace-search.js"
+import { SYNC_WINDOW_MS } from "./sync-window.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { EntrySchema } from "@mako/sessions/entries"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
 import type { Earlier, PeerPage, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
+
+// No owner URL, tool payload or path is retained. Only the exact bytes a desktop opened.
+const OUTPUTS = 64
+const Output = z.lazy(() => z.object({
+  path: z.string(), generatedSha256: z.string().regex(/^[a-f0-9]{64}$/), contents: z.string(),
+  size: z.int().nonnegative().max(INLINE_OUTPUT_BYTES), binary: z.boolean(), truncated: z.literal(false),
+  previewUrl: z.string().optional(), media: z.enum(["image", "pdf"]).optional(), mimeType: z.string().optional(),
+  reportedBy: z.object({ thread: z.uuid(), session: z.uuid(), conversation: z.string().max(512) }).optional(),
+  width: z.number().optional(), height: z.number().optional(),
+}).strict())
+const Mime = z.enum(["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"])
+
+function outputBytes(file: z.infer<typeof Output>) {
+  if (!file.binary) return !file.previewUrl && !file.mimeType && !file.media ? Buffer.from(file.contents) : undefined
+  const mime = Mime.safeParse(file.mimeType).data
+  if (!mime || file.contents || file.media !== (mime === "application/pdf" ? "pdf" : "image")) return
+  const prefix = `data:${mime};base64,`
+  if (file.previewUrl?.startsWith(prefix)) return Buffer.from(file.previewUrl.slice(prefix.length), "base64")
+}
 
 const MIB = 1024 * 1024
 const PAGE_BYTES = MIB / 2
@@ -64,11 +85,72 @@ export class PeerReadingStore {
         id TEXT REFERENCES copies(id) ON DELETE CASCADE, tail INTEGER NOT NULL, body TEXT NOT NULL,
         PRIMARY KEY(id,tail)
       );
+      CREATE TABLE IF NOT EXISTS output_bytes (
+        account TEXT NOT NULL, sha TEXT NOT NULL, content BLOB NOT NULL, PRIMARY KEY(account,sha)
+      );
+      CREATE TABLE IF NOT EXISTS outputs (
+        id TEXT REFERENCES copies(id) ON DELETE CASCADE, name TEXT NOT NULL, account TEXT NOT NULL, sha TEXT NOT NULL,
+        mime TEXT, at INTEGER NOT NULL, producer TEXT REFERENCES copies(id) ON DELETE CASCADE,
+        PRIMARY KEY(id,name), FOREIGN KEY(account,sha) REFERENCES output_bytes(account,sha)
+      );
+      CREATE INDEX IF NOT EXISTS output_refs ON outputs(account,sha);
+      CREATE TRIGGER IF NOT EXISTS release_output AFTER DELETE ON outputs BEGIN
+        DELETE FROM output_bytes WHERE account=OLD.account AND sha=OLD.sha
+          AND NOT EXISTS (SELECT 1 FROM outputs WHERE account=OLD.account AND sha=OLD.sha);
+      END;
     `)
   }
 
   close(): void {
     this.#db.close()
+  }
+
+  /** A replaced page generation drops its outputs by cascade. A profile enrollment never inherits another's. */
+  output(row: PeerReadingRow, enrollment: string, path: string, routes: {
+    current(conversation: string): PeerReadingRow | undefined
+    producer(id: string): PeerReadingRow | undefined
+  }, value?: string) {
+    const now = Date.now()
+    const id = readingId(row)
+    const valid = (source: PeerReadingRow | undefined) => source && source.activity >= now - SYNC_WINDOW_MS &&
+      this.head(readingId(source))?.revision === readingRevision(source)
+    if (!valid(row)) return
+    const name = digest([enrollment, path])
+    if (value !== undefined) {
+      // An owner's newer refusal invalidates even an earlier successful read.
+      const parsed = value.length <= 512 * 1024 ? Output.safeParse(JSON.parse(value)).data : undefined
+      const file = parsed?.path === path ? parsed : undefined
+      const by = file?.reportedBy
+      const child = by && routes.current(by.conversation)
+      const producer = child && by?.session === child.session && by.thread === child.thread ? readingId(child) : null
+      const bytes = file && outputBytes(file)
+      if (!file || (by && (!producer || !valid(routes.producer(producer)))) || !bytes || bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.generatedSha256) {
+        this.#db.prepare("DELETE FROM outputs WHERE id=? AND name=?").run(id, name)
+        return
+      }
+      const account = digest(row.account)
+      const sha = file.generatedSha256
+      const previous = this.#db.prepare("SELECT sha,producer,at FROM outputs WHERE id=? AND name=?").get(id, name)
+      if (previous?.sha === sha && previous.producer === producer && Number(previous.at) >= now - SYNC_WINDOW_MS) return
+      this.#write(() => {
+        if (previous) this.#db.prepare("DELETE FROM outputs WHERE id=? AND name=?").run(id, name)
+        if (!this.room(false)) return
+        this.#db.prepare("INSERT OR IGNORE INTO output_bytes VALUES (?,?,?)").run(account, sha, bytes)
+        this.#db.prepare("INSERT INTO outputs VALUES (?,?,?,?,?,?,?)").run(id, name, account, sha, file.mimeType ?? null, now, producer)
+        this.#db.exec(`DELETE FROM outputs WHERE rowid IN (SELECT rowid FROM outputs ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET ${OUTPUTS})`)
+      })
+      return
+    }
+    const saved = this.#db.prepare(`SELECT sha,mime,content,producer FROM outputs JOIN output_bytes USING(account,sha)
+      WHERE id=? AND name=? AND account=? AND at>=?`).get(id, name, digest(row.account), now - SYNC_WINDOW_MS)
+    if (!(saved?.content instanceof Uint8Array) || saved.content.length > INLINE_OUTPUT_BYTES) return
+    if (saved.producer !== null && !valid(routes.producer(String(saved.producer)))) return
+    const bytes = Buffer.from(saved.content)
+    const sha = createHash("sha256").update(bytes).digest("hex")
+    if (sha !== saved.sha) return
+    const mime = saved.mime === null ? undefined : Mime.parse(saved.mime)
+    return { path, generatedSha256: sha, size: bytes.length, binary: !!mime, truncated: false, contents: mime ? "" : bytes.toString("utf8"),
+      ...mime && { mimeType: mime, media: mime === "application/pdf" ? "pdf" : "image", previewUrl: `data:${mime};base64,${bytes.toString("base64")}` } }
   }
 
   // Retire first. Even if the process exits before reclamation, these pages cannot be read again.
@@ -107,10 +189,15 @@ export class PeerReadingStore {
       this.#db.prepare("DELETE FROM copies WHERE id=?").run(retired.id)
       return 0
     }
+    const output = this.#db.prepare("SELECT rowid,at FROM outputs ORDER BY at LIMIT 1").get()
+    if (output && Number(output.at) < cutoff) {
+      this.#db.prepare("DELETE FROM outputs WHERE rowid=?").run(output.rowid)
+      return 0
+    }
     const first = this.#db.prepare("SELECT id,activity FROM copies WHERE retired=0 ORDER BY activity LIMIT ?")
       .all(held.size + working.size + 1).find(({ id }) => !held.has(String(id)) && !working.has(String(id)))
-    if (!first) return
-    if (Number(first.activity) >= cutoff) return Number(first.activity)
+    if (!first) return output && Number(output.at)
+    if (Number(first.activity) >= cutoff) return Math.min(Number(first.activity), output ? Number(output.at) : Infinity)
     this.#db.prepare("DELETE FROM copies WHERE id=?").run(first.id)
     return 0
   }

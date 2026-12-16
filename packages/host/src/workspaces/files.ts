@@ -37,6 +37,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * renderer. Above it the head is shown and the viewer says the rest was cut.
  */
 const FILE_VIEW_LIMIT = 2_000_000
+type GeneratedFile = () => Promise<FileContents | undefined>
 type ConversationDataDir = () => Promise<string | string[] | undefined>
 /**
  * `preview`: the read is for a preview the transcript shows unasked (an
@@ -45,7 +46,7 @@ type ConversationDataDir = () => Promise<string | string[] | undefined>
  * else comes back `withheld`, so an answer's `![](~/.ssh/id_rsa)` stays a
  * link rather than a key on screen.
  */
-type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; preview?: boolean; confined?: boolean; kept?: KeptFile }
+type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; preview?: boolean; confined?: boolean; kept?: KeptFile; generated?: GeneratedFile }
 
 /**
  * Said of a file another device asked for that resolves, after its symlinks, outside the Thread's folders (its folder,
@@ -172,13 +173,19 @@ export class WorkspaceFiles {
    * applied — a truncated file that does not say so is a lie about the code.
    */
   async read(requested: string, options?: FileReadOptions): Promise<FileContents> {
-    const located = await this.locate(requested, options)
+    // An absolute link may outlive the original. Ask only for that exact output, even on a miss.
+    const located = options?.confined && options.generated && isAbsolute(requested)
+      ? { path: requested, absolute: requested }
+      : await this.locate(requested, options)
     const { path } = located
     // Another device's read is opened once, verified, and read only through that descriptor (`openConfined`).
     const confined = options?.confined
       ? await openConfined(located.absolute, await confinedRoots([this.cwdValue, await this.git.root().catch(() => null), await options.dataDir?.()].flat()), options.kept)
       : undefined
-    if (options?.confined && !confined) return { path, contents: "", size: 0, binary: false, truncated: false, withheld: OUTSIDE_THREAD_WORDS }
+    if (options?.confined && !confined) {
+      const withheld = options.preview && options.generated ? "Open this link to check for a saved copy." : OUTSIDE_THREAD_WORDS
+      return await options.generated?.() ?? { path, contents: "", size: 0, binary: false, truncated: false, withheld }
+    }
     try {
       return await this.readAt(path, confined?.real ?? located.absolute, options, confined?.handle, confined?.bytes)
     } finally {
@@ -441,7 +448,7 @@ export class ConversationFiles {
 
   /** `confined`: the caller is another device, through the gateway, which reads only the Thread's folders. */
   /** `kept`: whether a resolved path outside the Thread's folders is one of its conversation's kept media copies. */
-  read(cwd: string, path: string, dataDir?: ConversationDataDir, purpose?: FileReadPurpose, confined = false, kept?: KeptFile): Promise<FileContents> {
+  read(cwd: string, path: string, dataDir?: ConversationDataDir, purpose?: FileReadPurpose, confined = false, kept?: KeptFile, generated?: GeneratedFile): Promise<FileContents> {
     const key = resolve(cwd)
     const now = Date.now()
     for (const [folder, held] of this.held)
@@ -458,7 +465,7 @@ export class ConversationFiles {
       reader?.files.index.close()
       if (oldest !== undefined) this.held.delete(oldest)
     }
-    return held.files.read(path, { relativeTo: "cwd", dataDir, preview: purpose === "preview", confined, ...kept && { kept } })
+    return held.files.read(path, { relativeTo: "cwd", dataDir, preview: purpose === "preview", confined, kept, generated })
   }
 
   /** The index of a conversation's folder, kept and watched until nobody has looked at it for `INDEX_KEPT_MS`. */
