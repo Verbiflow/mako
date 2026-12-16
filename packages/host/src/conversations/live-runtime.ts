@@ -320,7 +320,7 @@ export interface ConversationChildren {
   /** Whether the conversation hears its Thread's Fins move: its Thread's newest Session's. Its Fins hold no other. */
   showsFins?(conversation: string): boolean
   /** Stops one of them, by its Thread: false when it isn't the conversation's or has nothing running. */
-  stopChild(conversation: string, child: string): Promise<boolean>
+  stopChild(conversation: string, child: string, stopId: string): Promise<boolean>
   /** One of the conversation's requests settled. */
   settled(conversation: string, request: string): void
   /** The live engine stamped activity in the conversation (`Resident.activityAt`): output, a step. Called for every stamp, so it must cost next to nothing. */

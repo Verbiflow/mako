@@ -368,6 +368,26 @@ A Fin can acknowledge a note or answer while a timer or another blocking questio
 That acknowledgement leaves dependent Fins queued. Once the last blocking question is answered and no timer
 remains, the turn can finish normally. An explicit result still counts.
 
+### Recovering a start or a decision
+
+If a start's reply is lost, call `agents_read` with `child: "start:<clientKey>"` from the Session
+that asked. This checks the queue and the recorded start without launching work. A missing receipt
+leaves the outcome unknown. A receipt names the Fin to read for the result. A second start under
+the same key shares the first launch, even if the Fin already reported before the reply came back.
+
+For local follow-ups, `agents_send` returns the request ID and, when known, how the conversation
+continued. `reuse` uses the running session, `reopen` resumes it and `fresh` starts a session with
+the Thread's transcript. A queued or uncertain delivery can still be pending. Check the Fin's report
+before sending more work. If the session cannot open, the refusal explains why. Stop on a Fin row
+applies only to the attempt shown when the press began.
+
+When a local supervisor finishes, the nearest surviving Thread sees its helpers' unanswered
+decisions at the next prompt. Use the helper's exact Thread ID as `to` and the report ID as
+`ask` with `agents_answer`. The same question appears under the original Fin in the Inbox.
+Reading it, changing the supervisor’s harness or moving that supervisor to another Apex preserves the question.
+Only one answer wins. Person-only questions and tool approvals stay with their original recipients.
+A separate action stays with its source and keeps its target and version until explicitly settled.
+
 ### What a prompt repeats about Fin reports
 
 A wake carries the first paragraph of an explicit finished result in its structured report card.

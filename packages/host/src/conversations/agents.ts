@@ -396,6 +396,7 @@ const ExchangeGroup = z.lazy(() => z.string().uuid())
 
 /** What a message into a Fin's Thread attaches: what `reachOf` passed, or with `passedOn` what the person's own message granted. */
 interface Attaching {
+  closes?: readonly string[]
   refs?: readonly string[]
   passedOn?: string[]
   notification?: true
@@ -408,7 +409,7 @@ interface Attaching {
 type SteerDelivered = Pick<LiveRequest, "id" | "text" | "actor"> & Partial<Pick<LiveRequest, "digest" | "continues" | "goal" | "preserveQuestions">>
 
 /** What a message into a child's Thread became, and when the child hears it. */
-interface Delivered {
+interface Delivered extends Pick<AgentsSent, "continuity"> {
   delivery: FinDelivery
   hears: string
   deduped?: true
@@ -2404,11 +2405,16 @@ export class Agents implements AgentOperations, ConversationChildren {
     store.dropApexMessagesOf(thread)
   }
 
-  async stopChild(conversation: string, child: string): Promise<boolean> {
+  async stopChild(conversation: string, child: string, stopId?: string): Promise<boolean> {
     const store = this.store()
     const thread = store?.journalPlacement(conversation)?.thread
     const edge = store?.edges().of(child)
-    if (!edge || edge.parent !== thread) return false
+    if (!edge && thread && stopId) {
+      const queued = this.heldFor(thread).find(item => item.placeholder.child === child)
+      if (!queued || this.attemptOf(queued.placeholder) !== stopId) return false
+      return await this.stopUnstarted(queued.op, this.starts.get(queued.op), "the person stopped it") === true
+    }
+    if (!edge || edge.parent !== thread || (stopId !== undefined && this.attemptOf(edge) !== stopId)) return false
     const open = !edgeStopped(edge)
     const ended = await this.end(edge, "the person stopped it")
     // Said where the person stopped it, in its Apex's conversation: the Apex's own stops are its tool rows.
@@ -2598,6 +2604,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (prepared) { apex.source = prepared.source; apex.sourceRoot = prepared.root }
     if (rules && apex.away) apex.away.rules = rules
     const op = `start:${apex.session}:${input.clientKey}`
+    // A handoff can remove the original edge while the launch journal still belongs to its Thread.
+    // The key must never launch a second copy, or reveal the new supervisor's work.
+    const store = this.store()!
+    const existing = store.edges().byOp(op)
+    if (existing ? existing.parent !== apex.thread : !this.starts.has(op) && store.journalPlacement(namedUuid(op)))
+      return Promise.resolve({ refused: "conflict", why: "That start already made a Thread. It is no longer yours to start again." })
     const { record, joined } = this.starts.open(op, () => startRecord(op, apex.thread, input.name ?? input.title))
     if (joined && !sameRequirements(record.requires, input.requires))
       return Promise.resolve({ refused: "conflict", why: "This clientKey already names a different start. Use a fresh key for changed evidence." })
@@ -4137,6 +4149,17 @@ export class Agents implements AgentOperations, ConversationChildren {
   async read(caller: AgentCaller, input: AgentsReadInput): Promise<AgentsReadResult> {
     const apex = this.apexOf(caller)
     if ("refused" in apex) return apex
+    if (input.child.startsWith("start:")) {
+      if (apex.away || Object.keys(input).some(key => key !== "child"))
+        return { refused: "conflict", why: "Look up a start from its original Session using only child start:<clientKey>." }
+      const op = `start:${apex.session}:${input.child.slice(6)}`
+      const edge = this.store()!.edges().byOp(op)
+      if (edge && edge.parent === apex.thread && edge.parentSession === apex.session)
+        return { child: edge.child, name: edge.name, state: this.stateOf(edge), text: "Start recorded. Read this Fin by its Thread ID for its current report." }
+      const held = this.heldFor(apex.thread).find(item => item.op === op)
+      if (held) return { child: held.placeholder.child, name: held.placeholder.name, state: { kind: "queued", ...held.queued }, text: "The start is queued. It has no result yet." }
+      return { refused: "unavailable", why: "No receipt is available for that start in this Session. Its outcome is unknown. Check agents_list before starting more work." }
+    }
     if (input.view === "actions") {
       if (apex.away || input.child !== apex.thread || input.report !== undefined || input.afterAsk !== undefined || input.snapshot !== undefined || input.offset !== undefined || input.limit !== undefined)
         return { refused: "conflict", why: "view actions reads only your own delegated custody with your exact Thread ID and optional afterAction; it grants no source conversation access." }
@@ -4284,6 +4307,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       return { refused: "conflict", why: "followUp pairs action with an exact target/version on a done/failed action-only result. Questions/person decisions use their retained ask; progress stays quiet." }
     if (input.followUp && (edge.placed || edge.remote))
       return { refused: "unsupported", why: "Action-only follow-up requires a local parent/Fin; remote ownership capability is not negotiated. Use the existing explicit question/answer contract." }
+    const session = SessionIdSchema.parse(apex.session)
+    const owner = this.store()!.execution(session)
+    const attempt = this.attemptOf(edge)
     const own = new Set(this.store()!.reportsOf(edge.child).filter((report) => report.question?.trim()).map((report) => report.id))
     if (input.supersedes && (input.supersedes.length > 8 || input.supersedes.some((id) => !own.has(id)) || (input.supersedes.length > 0 && !input.summary.trim()))) return { refused: "conflict", why: "supersedes needs a reason in summary and at most eight exact question report IDs owned by this Fin." }
     // A done Fin that named its touches: the files it edited outside them, as a line of its digest, never a refusal.
@@ -4292,8 +4318,16 @@ export class Agents implements AgentOperations, ConversationChildren {
       const outside = this.outsideTouchesOf(edge, await this.editedFilesOf(edge))
       if (outside.length) outsideTouches = outside.slice(0, 64)
     }
+    const id = `report:${edge.child}:${input.clientKey}`
+    const store = this.stopped ? undefined : this.store()
+    const current = store?.edges().of(edge.child)
+    const execution = store?.execution(session)
+    if (!store?.hasReport(id) && (!current || edgeStopped(current) ||
+      execution?.state !== "here" || execution.generation !== owner?.generation || this.attemptOf(current) !== attempt ||
+      (apex.conversation && this.conversationOf(edge.child) !== apex.conversation)))
+      return { refused: "stale-owner", why: "This Fin stopped or changed attempts while reporting. Read its current state before continuing." }
     const report: Report = {
-      id: `report:${edge.child}:${input.clientKey}`,
+      id,
       child: ThreadIdSchema.parse(edge.child),
       status: input.status,
       summary: input.summary,
@@ -4403,7 +4437,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const op = `send:${apex.session}:${input.clientKey}`
     const request = namedUuid(op)
     const kept = this.sent.get(op)
-    if (kept) return { ...kept, deduped: true }
+    if (kept) return kept.child === edge.child ? { ...kept, deduped: true } : { refused: "conflict", why: "This send key already addressed another Fin." }
     if (edge.placed) return this.sendAway(apex, edge, input, op, began)
     const own = input.text?.trim()
     let text: string
@@ -4425,16 +4459,14 @@ export class Agents implements AgentOperations, ConversationChildren {
     if ("refused" in attached) return this.refuse(op, attached.refused, attached.why)
     // What it asked that its Apex heard is closed by this message once it takes it (`asideByMessage`): the Fin is told
     // so with the message, so a question this doesn't settle is asked again rather than dropped.
-    const closes = this.pendingReports(edge).filter((report) => this.reachedApex(edge, report))
-    if (closes.length) {
-      text = `${text}\n\n${closesNote(closes)}`
-      this.closesSent.set(request, closes.map((report) => report.id))
-    }
+    const open = this.pendingReports(edge).filter(report => this.reachedApex(edge, report))
+    const closes = open.map(report => report.id)
+    if (open.length) text = `${text}\n\n${closesNote(open)}`
     this.toldBy(apex, edge, true)
-    const sent = await this.deliver(edge, request, text, attachments, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, deliver, false, { ...(passedOnGrants ? { passedOn: passedOnGrants } : { refs: attached }), ...(input.reply === "none" && { notification: true }), ...(input.expects === "answer" && input.reply !== "none" && { expects: "answer" as const }) })
+    const sent = await this.deliver(edge, request, text, attachments, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, deliver, false, { closes, ...(passedOnGrants ? { passedOn: passedOnGrants } : { refs: attached }), ...(input.reply === "none" && { notification: true }), ...(input.expects === "answer" && input.reply !== "none" && { expects: "answer" as const }) })
     if ("refused" in sent) return this.refuse(op, sent.refused, sent.why)
     this.heardFrom(apex, edge)
-    const answer: AgentsSent = { child: edge.child, name: edge.name, request, delivery: sent.delivery, hears: sent.hears, ...(closes.length && { closes: closes.map((report) => report.id) }), ...(sent.deduped && { deduped: true as const }) }
+    const answer: AgentsSent = { child: edge.child, name: edge.name, request, ...sent, ...(closes.length && !sent.deduped && { closes }) }
     this.sent.set(op, answer)
     if (sent.delivery === "steer") this.steered.set(request, { text, attachments })
     if (input.forward) this.routes.forwarded += 1
@@ -4594,7 +4626,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         }
       }
     }
-    const answer: AgentsSent = { child: target.thread, name, request, delivery: sent.delivery, hears: sent.hears, ...(sent.deduped && { deduped: true as const }) }
+    const answer: AgentsSent = { child: target.thread, name, request, ...sent }
     this.sent.set(op, answer)
     hostLog("agents", "send apex", { op, to: target.thread, request, kind, deliver: input.deliver ?? "queue", delivery: sent.delivery, hop: chain.hop, ms: Math.round(performance.now() - began) })
     return answer
@@ -4999,15 +5031,25 @@ export class Agents implements AgentOperations, ConversationChildren {
     const began = performance.now()
     const apex = this.apexOf(caller)
     if ("refused" in apex) return apex
-    const edge = this.resolve(apex, input.to, false)
+    // A surviving supervisor may answer only the retained, public decision it inherited. It cannot
+    // approve a tool, address a helper by a possibly repeated name, or redirect its work.
+    const direct = this.resolve(apex, input.to, false)
+    const edge = direct ?? this.store()!.edges().of(input.to)
     if (!edge) return unknownFin(input.to)
     const op = `answer:${apex.session}:${input.clientKey}`
-    const kept = this.answers.get(op)
-    if (kept) return { ...kept, deduped: true }
+    if (!direct) {
+      const route = this.decisionRoute(edge)
+      if (apex.away || !input.ask || input.allow !== undefined || input.person || route === edge ||
+        route.parent !== apex.thread || !apex.conversation || this.frontOf(route.parent, route.parentSession) !== apex.conversation ||
+        (!this.leadQuestions(edge).some(report => report.id === input.ask) && this.store()!.answerOf(input.ask)?.op !== op))
+        return unknownFin(input.to)
+    }
+    const repeat = this.repeatOf(edge, op, input.ask)
+    if (repeat) return repeat
     if (edge.placed && !edge.placed.routed && (input.ask !== undefined || this.pendingReports(edge).length > 1)) return { refused: "unsupported", why: "Exact report-ask selection for a placed Fin needs a verified receiver capability; this host does not negotiate it. Answer that specific ID on the Fin's owning device." }
     // A Fin placed elsewhere is answered by its device, which holds its question and the claim on it.
     const touched = edge.placed ? await this.touchPlaced<AgentsAnswered>(apex, edge, "mako:agents-answer", { ...input, to: edge.child }, "answer") : undefined
-    if (!touched && input.person !== true) this.toldBy(apex, edge, true)
+    if (direct && !touched && input.person !== true) this.toldBy(apex, edge, true)
     const answered = touched ? touched.answer : await this.answerOnce({ kind: "apex", apex }, edge, op, input)
     // Its answer is what its Fin goes on with. One whose outcome isn't known counts as at work until its device says.
     if (touched && ("refused" in answered ? "lost" in answered && answered.lost === true : answered.answered !== "person")) {
@@ -5015,7 +5057,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       this.forget(edge.parent)
       if (kept) this.childMoved(kept, false)
     }
-    if (!touched && !("refused" in answered)) this.heardFrom(apex, edge)
+    if (direct && !touched && !("refused" in answered)) this.heardFrom(apex, edge)
     const ms = Math.round(performance.now() - began)
     if ("refused" in answered) {
       if (answered.refused === "access") this.answerCounts.refused += 1
@@ -5101,14 +5143,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     const edge = this.resolve({ session: placed.session, thread: placed.thread, conversation }, input.fin, true)
     if (!edge) return unknownFin(input.fin)
     const op = `respond:${input.request}`
-    const kept = this.answers.get(op)
-    if (kept) return { ...kept, deduped: true }
-    const repeat = this.repeatOf(edge, op)
+    const repeat = this.repeatOf(edge, op, input.ask)
     if (repeat) return repeat
     if (edge.placed && this.store()!.reportsOf(edge.child).some((report) => report.retainsQuestion && report.id === input.ask)) return { refused: "unsupported", why: "Exact report-ask selection for a placed Fin needs a verified receiver capability. Answer that specific ID on the Fin's owning device." }
     // History allows late replies. A staged answer is different: the reviewed question must still be live.
     if (input.staged && (edge.child !== input.fin || edge.parent !== placed.thread ||
-      !this.pendingReports(edge).some(report => report.id === input.ask && report.retainsQuestion && this.askOn(edge, report) === "person")))
+      !this.pendingReports(edge).some(report => report.id === input.ask && report.retainsQuestion &&
+        (this.askOn(edge, report) === "person" || this.decisionRoute(edge).parent !== edge.parent))))
       return { refused: "conflict", why: "This question has changed or closed. Check the current questions before answering." }
     const ask = this.openQuestion(edge, input.ask)?.ask
     if (input.staged && ask?.kind !== "report") return { refused: "conflict", why: "Answer this request separately." }
@@ -5199,6 +5240,30 @@ export class Agents implements AgentOperations, ConversationChildren {
     return { fin: first.edge.child, name: first.edge.name, line, ask: first.ask, more: asks.length - 1 }
   }
 
+  /** Follow only local, finished supervisors. The source edge and the question never change owners in storage. */
+  private decisionRoute(edge: ThreadParent): ThreadParent {
+    if (edge.placed || edge.remote || edge.run) return edge
+    let route = edge
+    for (let depth = 0; depth < 64; depth++) {
+      const supervisor = this.store()!.edges().of(route.parent)
+      if (!supervisor || supervisor.remote || supervisor.placed || supervisor.run) break
+      const result = this.latest.get(route.parent)
+      if (supervisor.closedAt === undefined) {
+        if (result?.status !== "done" && result?.status !== "failed") break
+        // A previous turn's result cannot pass a new turn's decisions up the tree.
+        const conversation = this.conversationOf(supervisor.child)
+        const running = conversation && this.deps.live.held(conversation)?.requests.find(request => request.status === "dispatching")
+        if (running && (running.dispatchedAt ?? running.createdAt ?? 0) > result.at) break
+      }
+      route = supervisor
+    }
+    return route
+  }
+
+  private leadQuestions(edge: ThreadParent): readonly Report[] {
+    return this.pendingReports(edge).filter(report => report.retainsQuestion && this.askOn(edge, report) === "lead")
+  }
+
   private reportReminders(thread: string, open: readonly ThreadParent[], reminders?: ReminderCadence): string[] {
     // Compare only the bounded rows of this prompt. A failed send, restart or new transcript loses these marks.
     const fresh = (line: string) => {
@@ -5208,10 +5273,20 @@ export class Agents implements AgentOperations, ConversationChildren {
       return !reminders.heard?.has(mark)
     }
     const pending = open.flatMap(edge => this.pendingReports(edge).map(report => ({ edge, report })))
+    const visit = (parent: string, depth: number) => {
+      if (depth > 64) return
+      for (const edge of this.store()!.edges().children(parent)) {
+        if (this.decisionRoute(edge).parent !== thread) continue
+        for (const report of this.leadQuestions(edge)) pending.push({ edge, report })
+        visit(edge.child, depth + 1)
+      }
+    }
+    for (const child of this.store()!.edges().children(thread)) visit(child.child, 1)
     if (pending.length > 8) pending.reverse().sort((a, b) => b.report.at - a.report.at)
     const questions = pending.slice(0, 8).map(({ edge, report }) => {
       const who = this.askOn(edge, report) === "lead" ? "you" : "person"
-      const line = `fin:${edge.name} · ask ${report.id} · ${who}: ${report.question!.replace(/\s+/g, " ").slice(0, 240)}`
+      const target = edge.parent === thread ? `fin:${edge.name}` : `fin:${edge.name} · to ${edge.child}`
+      const line = `${target} · ask ${report.id} · ${who}: ${report.question!.replace(/\s+/g, " ").slice(0, 240)}`
       return fresh(line) ? line : `fin:${edge.name} · ${who}: ${noteLine(report.question!, 64)}`
     })
     const note = questions.length ? [
@@ -5268,7 +5343,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** An earlier question can still need the person while this Fin works or asks something else. */
   private otherPersonQuestions(edge: ThreadParent, current: OpenAsk | undefined) {
     return this.pendingReports(edge).flatMap((report) =>
-      report.retainsQuestion && report.id !== current?.ask?.id && this.askOn(edge, report) === "person"
+      report.retainsQuestion && report.id !== current?.ask?.id &&
+        (this.askOn(edge, report) === "person" || this.decisionRoute(edge) !== edge)
         ? [{ question: report.question!, ask: reportAsk(report), ...(report.status === "done" && { done: true as const }) }]
         : [])
   }
@@ -5401,8 +5477,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">): Promise<AgentsAnswered | AgentRefused> {
-    const repeat = this.repeatOf(edge, op)
-    if (repeat) return repeat
     const open = this.openQuestion(edge, input.ask)
     if (!input.ask && !open && this.pendingReports(edge).length > 1) return { refused: "conflict", why: `${edge.name} has several pending report questions. agents_read lists their exact IDs; pass ask to answer only one.` }
     if (!open?.ask)
@@ -5425,6 +5499,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const actor = by.kind === "apex" ? { kind: "agent" as const, session: SessionIdSchema.parse(by.apex.session) } : undefined
       // Echo the receipt's opaque reference. A client key or an arbitrary artifact label can contain instructions.
       const subject = source && reportSubject(source)
+      const sender = by.kind === "apex" && by.apex.thread !== edge.parent ? `Thread ${by.apex.thread}, answering the retained question` : YOUR_LEAD
       const text = answerText(open.question, picked?.label ?? words) + `\nQuestion reference: ${namedUuid(ask.id)}${subject ? ` · ${subject}` : ""}`
       // Kept before any await, so of two answers at once (its Apex's and the person's, or either twice) one takes the
       // question, and a host that stops before its delivery still holds it answered and sends it once on its start.
@@ -5432,7 +5507,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         ask: ask.id, child: ThreadIdSchema.parse(edge.child), op, by: by.kind === "apex" ? "lead" : "person", answer: (picked?.label ?? words).slice(0, 400),
         // The desk sends an option index. The Apex selects by the exact label on a named question.
         ...(picked && (by.kind === "person" ? by.selected === picked.label : input.ask === ask.id && words === picked.label) && { choice: picked.label }),
-        request: namedUuid(op), text: actor ? `${fromAgent(YOUR_LEAD)}\n${text}` : text, ...(actor && { actor }), at: this.now(),
+        request: namedUuid(op), text: actor ? `${fromAgent(sender)}\n${text}` : text, ...(actor && { actor }), at: this.now(),
       })
       if (!claim.claimed) return claim.answer.op === op ? this.keptAnswered(edge, claim.answer) : { refused: "conflict", why: `${edge.name} no longer waits on that: it was answered.` }
       const settled = this.sendAnswer(edge, claim.answer, true)
@@ -5463,11 +5538,13 @@ export class Agents implements AgentOperations, ConversationChildren {
    * A repeat of an answer to a report's question, by its operation: the one still on its way waits for it, and one the
    * store kept, delivered or not, is that answer. Undefined for an operation that answered nothing yet.
    */
-  private repeatOf(edge: ThreadParent, op: string): Promise<AgentsAnswered | AgentRefused> | AgentsAnswered | undefined {
-    const flight = this.inflight.get(op)
-    if (flight) return flight.then((answered) => ("refused" in answered ? answered : { ...answered, deduped: true }))
-    const kept = this.store()?.answerByOp(op)
-    return kept && kept.child === edge.child ? this.keptAnswered(edge, kept) : undefined
+  private repeatOf(edge: ThreadParent, op: string, ask?: string): Promise<AgentsAnswerResult> | AgentsAnswerResult | undefined {
+    const receipt = this.answers.get(op)
+    const kept = receipt ?? this.store()?.answerByOp(op)
+    if (!kept) return undefined
+    if (kept.child !== edge.child || (ask && kept.ask && ask !== kept.ask))
+      return { refused: "conflict", why: "This answer key already names another decision." }
+    return "answered" in kept ? { ...kept, deduped: true } : this.keptAnswered(edge, kept)
   }
 
   /** Forgets an answer in flight once it settles, however it settles: its caller hears a failure, nothing else does. */
@@ -5514,6 +5591,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       this.childMoved(edge, false)
       return sent
     }
+    // The claim prevents a second answer. An unknown outcome cannot satisfy a dependency.
+    if (sent.continuity === "uncertain") return { refused: "unavailable", why: sent.hears }
     const delivered = { at: this.now(), delivery: sent.delivery }
     try {
       store.markAnswerDelivered(kept.ask, delivered)
@@ -6682,7 +6761,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         if (start.cancelled) return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
         return this.refuse(op, "unavailable", `It didn't start: ${errorMessage({ error })}`)
       }
-      hostWarn("agents", "a Fin's start failed after its edge was written; it shows as failed", { op, error: errorMessage({ error }) })
+      hostWarn("agents", "a start reply failed after its Fin was recorded", { op, error: errorMessage({ error }) })
     } finally {
       this.starting.delete(op)
     }
@@ -6690,7 +6769,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!edge) return this.refuse(op, "unavailable", `Its Thread was made without its edge; it was not started as a ${FIN_WORD}.`)
     // Stopped while its edge was being written: it ends now, as a stop would have.
     if (start.cancelled) {
-      await this.end(edge, `${STARTED_IT} stopped it before it started`)
+      if (!edge.resumed && !edgeStopped(edge)) await this.end(edge, `${STARTED_IT} stopped it before it started`)
       return this.started(edge, apex, false)
     }
     this.conversations.set(edge.child, conversationId)
@@ -8325,6 +8404,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.reportKept(kept.report)
     this.keptHere.add(kept.report.id)
     this.latest.set(edge.child, kept.report)
+    for (const helper of store.edges().children(edge.child)) {
+      if (this.leadQuestions(helper).length) this.childMoved(helper, false)
+    }
     if (report.status === "done" || report.status === "failed") this.finishedDemand.set(true)
     if (heard || quietProgress(report)) store.markReportsDelivered([report.id], this.now())
     else this.noticeOf(edge, kept.report, undefined, "off-the-call")
@@ -8402,7 +8484,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       else hostLog("agents", "notice waits", { notice: notice.id, device: edge.remote.device, why: "this device isn't signed in to Mako" })
       return
     }
-    const conversation = this.frontOf(edge.parent, edge.parentSession)
+    const route = report.retainsQuestion && this.askOn(edge, report) === "lead" ? this.decisionRoute(edge) : edge
+    const conversation = this.frontOf(route.parent, route.parentSession)
     if (conversation && (read === "in-order" || this.deps.live.held(conversation))) return this.wakes.notice(conversation, this.rootOf(edge.parent), notice)
     // A report (`off-the-call`) whose Apex's conversation isn't in memory: it's read in off this call, on a reader, and
     // the notice follows. Read in here, a report read the Apex's whole journal on the loop. Kept unheard in the store
@@ -9020,12 +9103,35 @@ export class Agents implements AgentOperations, ConversationChildren {
     return report.for === "person" || reportRoute(edge.asked, report.status) !== "apex" ? "person" : "lead"
   }
 
+  /** The owner, active binding and dispatched turn fence work that can cross a replacement. Queuing a note changes none of them. */
+  private attemptOf(edge: ThreadParent): string {
+    const conversation = this.conversationOf(edge.child)
+    const held = conversation && this.deps.live.held(conversation)
+    let turn: string | undefined
+    if (held) {
+      for (let i = held.requests.length - 1; i >= 0; i--) {
+        const request = held.requests[i]!
+        if (request.status === "queued" || request.status === "held" || request.status === "canceled") continue
+        turn = request.id
+        break
+      }
+    }
+    return namedUuid(JSON.stringify([this.generation, edge.op, edge.createdAt, edge.child, edge.parent, edge.parentSession, edge.placed?.epoch, edge.resumed?.at,
+      conversation, conversation && this.deps.live.stopMark(conversation), held && held.control?.activeBindingId, turn]))
+  }
+
   private entryOf(edge: ThreadParent, read?: { reading: ChildThread; journal: ChildJournal }): NativeAgent {
     this.sync()
     const held = this.entries.get(edge.child)
     // A notice past its reset leaves what's held whatever's next to say so: the Inbox and a phone read it from here.
     if (held && (!held.child?.limitNotice || sameLimitNotice(held.child.limitNotice, this.noticeOn(edge)))) return held
-    const made = childEntry(edge, read?.reading ?? this.childReading(edge), read?.journal ?? this.journalOf(edge.child))
+    const journal = read?.journal ?? this.journalOf(edge.child)
+    // Only the roster projects this decision into Needs you. The report and its original authority stay intact.
+    const latest = journal.latest
+    const inbox = latest?.retainsQuestion && this.decisionRoute(edge) !== edge
+      ? { ...journal, latest: { ...latest, for: "person" as const } } : journal
+    const made = childEntry(edge, read?.reading ?? this.childReading(edge), inbox)
+    if (made.stoppable && made.child) made.child.stopId = this.attemptOf(edge)
     const notice = this.noticeOn(edge)
     // Only the owning host can answer retained reports. A placed Fin is opened on its own device.
     const questions = edge.placed || closedFinished(edge) ? [] : this.otherPersonQuestions(edge, openAsk(childStateOf(made)))
@@ -9498,7 +9604,8 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private watchDecision(edge: ThreadParent): void {
     const state = this.stateOf(edge)
-    const pending = this.pendingReports(edge).find((report) => report.retainsQuestion && decisionOn(edge.asked, report) === "lead")
+    // Inherited decisions already appear in the Inbox. A timer must not replace their original IDs.
+    const pending = this.decisionRoute(edge).parent === edge.parent ? this.leadQuestions(edge)[0] : undefined
     const report = pending?.id ?? (!this.latestOf(edge.child)?.retainsQuestion && state.kind === "ended" && state.decision?.on === "lead" ? state.decision.ask?.id : undefined)
     const held = this.undecided.get(edge.child)
     if (!report) {
@@ -9562,7 +9669,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const edge = store?.edges().of(child)
     if (this.stopped || !store || !edge || edge.closedAt !== undefined) return
     const state = this.stateOf(edge)
-    const retained = this.pendingReports(edge).find((report) => report.retainsQuestion && report.id === id && decisionOn(edge.asked, report) === "lead")
+    if (this.decisionRoute(edge).parent !== edge.parent) return
+    const retained = this.leadQuestions(edge).find(report => report.id === id)
     const from = retained ?? this.latest.get(child)
     if (!retained && from?.retainsQuestion) return
     if (!retained && (state.kind !== "ended" || state.decision?.on !== "lead" || state.decision.ask?.id !== id || from?.id !== id)) return
@@ -9915,7 +10023,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private async sendToSibling(sender: Apex, own: ThreadParent, sibling: ThreadParent, input: AgentsSendInput, began: number): Promise<AgentsSendResult> {
     const op = `send:${sender.session}:${input.clientKey}`
     const kept = this.sent.get(op)
-    if (kept) return { ...kept, deduped: true }
+    if (kept) return kept.child === sibling.child ? { ...kept, deduped: true } : { refused: "conflict", why: "This send key already addressed another Fin." }
     const name = `fin:${sibling.name}`
     if (input.forward) return this.refuse(op, "conflict", `forward passes the person's message on, which only your lead has: write what ${name} needs as text.`)
     if (input.deliver === "interrupt") return this.refuse(op, "conflict", `Another ${FIN_WORD}'s turn is its own to end: queue (the default), or steer when what it's doing now is wrong.`)
@@ -9935,7 +10043,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const text = `${fromAgent(`fin:${own.name}, another ${FIN_WORD} of your ${SHIVER_WORD}`)}\n${words}\n\n[mako · answer only what it asks, in one message to fin:${own.name} if it needs one; report your own work to your lead as always.]`
     const sent = await this.deliver(sibling, request, text, [], { kind: "agent", session: SessionIdSchema.parse(sender.session) }, input.deliver ?? "queue", false, input.reply === "none" ? { notification: true } : {})
     if ("refused" in sent) return this.refuse(op, sent.refused, sent.why)
-    const answer: AgentsSent = { child: sibling.child, name: sibling.name, request, delivery: sent.delivery, hears: sent.hears, ...(sent.deduped && { deduped: true as const }) }
+    const answer: AgentsSent = { child: sibling.child, name: sibling.name, request, ...sent }
     this.sent.set(op, answer)
     hostLog("agents", "send sibling", { op, from: own.child, to: sibling.child, request, delivery: sent.delivery, ms: Math.round(performance.now() - began) })
     return answer
@@ -10885,7 +10993,11 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** Spawns held for a parent, as roster entries that say why. */
   private queuedOf(thread: string): NativeAgent[] {
-    return this.heldFor(thread).map(({ placeholder, queued }) => childEntry(placeholder, { source: "live", queued }, {}))
+    return this.heldFor(thread).map(({ placeholder, queued }) => {
+      const entry = childEntry(placeholder, { source: "live", queued }, {})
+      if (entry.child) entry.child.stopId = this.attemptOf(placeholder)
+      return entry
+    })
   }
 
   /**
@@ -11023,12 +11135,19 @@ export class Agents implements AgentOperations, ConversationChildren {
   private async deliver(stopped: ThreadParent, request: string, text: string, attachments: PromptAttachment[], actor: Actor | undefined, want: FinDeliver, automatic = false, attaching: Attaching = {}): Promise<Delivered | AgentRefused> {
     if (stopped.placed)
       return { refused: "unavailable", why: `${stopped.name} runs on ${placeName(stopped.placed.target)}: its lead reaches it with agents_send and agents_answer, and the person writes to it in its own Thread there.` }
+    const conversation = this.conversationOf(stopped.child)
+    const warm = conversation && this.deps.live.session(conversation)?.connection === "connected"
     const crossing: Crossing = { stopped: false }
     const crossings = this.crossings.get(stopped.child) ?? new Set()
     this.crossings.set(stopped.child, crossings.add(crossing))
     try {
       const sent = await this.sendInto(stopped, request, text, attachments, actor, want, crossing, automatic, attaching)
-      return crossing.worktree && !("refused" in sent) ? { ...sent, hears: `${sent.hears} ${crossing.worktree}` } : sent
+      if ("refused" in sent) return sent
+      const transfer = conversation ? this.deps.live.held(conversation)?.control?.transfers.find(item => item.input.id === request) : undefined
+      const fresh = transfer?.state.kind === "accepted" && transfer.state.manifest.includesBase
+      const continuity = sent.continuity ?? (fresh ? "fresh" : sent.deduped ? undefined : sent.delivery === "queued" && !warm ? "pending" : warm ? "reuse" : "reopen")
+      const hears = fresh ? `A fresh session received the transcript and message for ${stopped.name}.` : sent.hears
+      return { ...sent, ...(continuity && { continuity }), hears: hears + (crossing.worktree ? ` ${crossing.worktree}` : "") }
     } finally {
       crossings.delete(crossing)
       if (!crossings.size) this.crossings.delete(stopped.child)
@@ -11037,10 +11156,9 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   private async sendInto(stopped: ThreadParent, request: string, text: string, attachments: PromptAttachment[], actor: Actor | undefined, want: FinDeliver, crossing: Crossing, automatic: boolean, attaching: Attaching): Promise<Delivered | AgentRefused> {
     const before = this.conversationOf(stopped.child)
-    const repeat = before ? sentAs(this.deps.live.held(before)?.requests ?? [], request) : undefined
-    if (repeat) return repeat.status === "queued" || repeat.status === "held"
-      ? { ...this.queuedDelivery(before!, stopped.name, this.ready(before!)), deduped: true }
-      : { delivery: "turn", hears: `${stopped.name} already has it.`, deduped: true }
+    const repeat = before && this.deliveryReceipt(before, stopped.name, request)
+    if (repeat) return repeat
+    const binding = before && this.deps.live.held(before)?.control?.activeBindingId
     if (before && this.deps.archived?.(before))
       return { refused: "conflict", why: `${stopped.name} was archived, which ends its work for good: start a new ${FIN_WORD} with agents_start, or the person can restore it, after which a message resumes it.` }
     // What Mako sends by itself never undoes a stop, nor stops a run to get in: it goes only to a Fin Mako drives now.
@@ -11079,17 +11197,19 @@ export class Agents implements AgentOperations, ConversationChildren {
       ? "idle" : stands
     if (!conversation || ready === "gone") return { refused: "unavailable", why: `${edge.name}'s conversation isn't on this device.` }
     const name = edge.name
-    const held = sentAs(this.deps.live.held(conversation)?.requests ?? [], request)
-    if (held)
-      return held.status === "queued" || held.status === "held"
-        ? { ...this.queuedDelivery(conversation, name, this.ready(conversation)), deduped: true }
-        : { delivery: "turn", hears: `${name} already has it.`, deduped: true }
+    const held = this.deliveryReceipt(conversation, name, request)
+    if (held) return held
+    const current = this.store()?.edges().of(edge.child)
+    if (!current || current.op !== edge.op || current.parent !== edge.parent ||
+      (!taken && before && (conversation !== before || (binding && binding !== this.deps.live.held(conversation)?.control?.activeBindingId))))
+      return { refused: "conflict", why: "This Fin moved while preparing the message. Check its current state before sending." }
     // Preparing the Fin may have yielded while the parent changed hands. Only its original owner can enqueue this note.
     if (attaching.directFrom) {
       const owner = this.store()?.execution(attaching.directFrom.session)
       if (owner?.state !== "here" || owner.generation !== attaching.directFrom.generation)
         return { refused: "conflict", why: "The Thread moved. Check the Fin before writing again." }
     }
+    if (attaching.closes?.length) this.closesSent.set(request, attaching.closes)
     const queue = (why?: string): Delivered => {
       this.deps.live.submit(conversation, request, message, attachments, undefined, undefined, undefined, actor, marks)
       // A Stop's pause is the person's or the Apex's to lift, never Mako's own message's.
@@ -11119,6 +11239,27 @@ export class Agents implements AgentOperations, ConversationChildren {
     return "why" in steered ? { ...queued, hears: `${name} hears it when its current turn ends, as its next message: ${steered.why}` } : steered
   }
 
+  /** A transfer may have been recorded before a turn exists. Never submit it a second time. */
+  private deliveryReceipt(conversation: string, name: string, request: string): Delivered | AgentRefused | undefined {
+    const snapshot = this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation)
+    const turn = sentAs(snapshot?.requests ?? [], request)
+    const transfer = snapshot?.control?.transfers.find(item => item.input.id === request)
+    // Steering cancels the queue row when it takes ownership. Its own receipt is authoritative.
+    const steer = snapshot?.control?.actions?.find(item => item.input.kind === "steer-queued" && item.input.queuedRequestId === request)
+    if (steer?.state.kind === "accepted" || steer?.state.kind === "completed")
+      return { delivery: "steer", continuity: "reuse", hears: `${name} already took it in a running turn.`, deduped: true }
+    if (steer && steer.state.kind !== "not-accepted" && steer.state.kind !== "failed")
+      return { ...unconfirmedDelivery(name), delivery: "steer", deduped: true }
+    if (!turn && !transfer) return undefined
+    if (turn?.status === "uncertain" || transfer?.state.kind === "uncertain")
+      return { ...unconfirmedDelivery(name), deduped: true }
+    if (turn?.status === "failed" || transfer?.state.kind === "failed" || turn?.status === "canceled")
+      return { refused: "unavailable", why: `The previous message to ${name} failed or was canceled. Check its report before starting a new request.` }
+    if (!turn || turn.status === "queued" || turn.status === "held")
+      return { ...this.queuedDelivery(conversation, name, this.ready(conversation)), delivery: "queued", continuity: "pending", deduped: true }
+    return { delivery: "turn", hears: `${name} already has it.`, deduped: true }
+  }
+
   /**
    * A message to a Fin with no session open here reopens it: a wake of its native session, or a transfer that resumes
    * it or hands a new one the conversation (`LiveConversations.submit`). It's taken only once that session opens and
@@ -11135,12 +11276,14 @@ export class Agents implements AgentOperations, ConversationChildren {
       const session = this.deps.live.session(conversation)
       return requestOf()?.status === "queued" && (session?.status === "starting" || session?.connection === "starting" || session?.connection === "hibernated")
     }
-    if (!opening()) return delivered
+    if (!opening() && !transferOf() && requestOf()?.status !== "uncertain") return delivered
     const deadline = Date.now() + SWITCH_WAIT_MS
     while (opening() && Date.now() < deadline && !this.stopped) await new Promise((resolve) => setTimeout(resolve, 25))
     const transfer = transferOf()
     const asked = requestOf()
-    const failed = transfer && (transfer.state.kind === "failed" || transfer.state.kind === "uncertain") ? transfer.state.error
+    if (transfer?.state.kind === "uncertain" || asked?.status === "uncertain")
+      return unconfirmedDelivery(name)
+    const failed = transfer?.state.kind === "failed" ? transfer.state.error
       : !transfer && asked?.status === "failed" ? asked.error ?? this.deps.live.session(conversation)?.error ?? "its session didn't open."
         : undefined
     if (failed !== undefined) {
@@ -11310,7 +11453,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       action.then((taken) => taken.state, (error) => ({ kind: "refused" as const, reason: errorMessage({ error }) })),
       new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now()) + STEER_ANSWER_MS)),
     ])
-    const unconfirmed = (reason: string): Delivered => ({ delivery: "steer", hears: `${harness} didn't confirm ${name} took it (${reason}); Mako won't send it again, so look for it in ${name}'s next report before sending it once more.` })
+    const unconfirmed = (reason: string): Delivered => ({ delivery: "steer", continuity: "uncertain", hears: `${harness} didn't confirm ${name} took it (${reason}); Mako won't send it again, so look for it in ${name}'s next report before sending it once more.` })
     if (!answered)
       return { delivery: "steer", hears: `${harness} holds it until what ${name} is running now returns, then ${name} hears it${steering.answersOnEnd ? "; if its turn ends first, it goes as its next message" : ""}.` }
     if (answered.kind === "refused") {
@@ -12049,6 +12192,10 @@ function takenAs(request: LiveRequest, requests: readonly LiveRequest[], actions
     return steer?.input.kind === "steer-queued" ? { at: steer.createdAt, into: steer.input.requestId } : undefined
   }
   return handedOver(request) ? { at: request.dispatchedAt ?? request.createdAt ?? 0, into: request.id } : undefined
+}
+
+function unconfirmedDelivery(name: string): Delivered {
+  return { delivery: "queued", continuity: "uncertain", hears: `Delivery to ${name} is unconfirmed. Check its report. Mako will not send it again.` }
 }
 
 /** The message a request ID went as: the one it was folded into when it went (`LiveRequest.joined`), else its own. */

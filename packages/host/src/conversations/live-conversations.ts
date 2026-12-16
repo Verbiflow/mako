@@ -2691,11 +2691,11 @@ export class LiveConversations {
    */
   async stopNativeAgent(id: string, nativeId: string): Promise<boolean> {
     const resident = this.records.require(id)
-    const child = resident.snapshot.nativeAgents?.agents.find((candidate) => candidate.nativeId === nativeId && candidate.child)?.child
-    if (child) return (await this.dependencies.agents?.()?.stopChild(id, child.thread)) ?? false
+    const child = resident.snapshot.nativeAgents?.agents.find((candidate) => candidate.child?.stopId === nativeId && candidate.stoppable)?.child
+    if (child) return (await this.dependencies.agents?.()?.stopChild(id, child.thread, nativeId)) ?? false
     const binding = conversationControl(resident).activeBindingId
     const agent = resident.snapshot.nativeAgents?.agents.find((candidate) =>
-      candidate.nativeId === nativeId && candidate.bindingId === binding && candidate.stoppable && isActiveNativeAgent(candidate))
+      !candidate.child && candidate.nativeId === nativeId && candidate.bindingId === binding && candidate.stoppable && isActiveNativeAgent(candidate))
     const stop = resident.driver?.stopNativeAgent
     if (!agent || !stop) return false
     hostLog("live", "stop one task", { conversation: id, provider: agent.provider, work: agent.work ?? "agent" })
