@@ -1,18 +1,18 @@
 {
   "harness": "devin",
   "native": {
-    "version": "3000.17.20"
+    "version": "3000.17.16"
   },
   "about": "Run `wc -l notes.md` in the shell, then edit notes.md so the release ships on Monday. A shell command with output, a file edit with its diff, then the answer.",
   "stores": [
     {
       "reader": "devin",
-      "path": ".local/share/devin/cli/sessions.db#dazzling-violet",
+      "path": ".local/share/devin/cli/sessions.db#tested-butterkase",
       "known": []
     },
     {
       "reader": "devin-ide",
-      "path": "Library/Application Support/Devin/User/acp-messages/9a183d4a-a5fc-4451-a9f6-2965e7c95aed.db",
+      "path": "Library/Application Support/Devin/User/acp-messages/1677bd73-1ec9-4739-a4cf-0bbfcd658998.db",
       "known": [
         {
           "side": "-",

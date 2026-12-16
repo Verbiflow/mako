@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.178.0"
+    "version": "0.177.4"
   },
   "about": "What do the notes in notes.md say? Reasoning, text, a file read, then the answer.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/16/rollout-2026-12-16T02-21-37-01a27ca7-bd92-7073-a468-d8a25bf4f2c4.jsonl",
+      "path": ".codex/sessions/2026/12/12/rollout-2026-12-12T22-12-26-01a26c50-87c4-7d92-9e97-b0832efdedb4.jsonl",
       "known": []
     }
   ]

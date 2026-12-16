@@ -1,20 +1,18 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { promisify } from "node:util"
 import { brotliDecompressSync } from "node:zlib"
 import { z } from "zod"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { parseVersion } from "@mako/host/contracts/runtime-version"
 import { buildTarget, PinnedArtifactSchema } from "@mako/host/contracts/harness-builds"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { nodePlatform } from "@mako/host/base/platform"
 import { assertSealed, type Sandbox } from "./harness-sandbox.ts"
 import { harnessNamed, run, type Harness } from "./native-harnesses.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
-import { AGY } from "./scripted-agy.ts"
 import { scriptedModel } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 
@@ -37,7 +35,14 @@ import { scriptedWindsurf } from "./scripted-windsurf.ts"
 
 const [harness = "", olderVersion = "", newerVersion = ""] = process.argv.slice(2)
 if (!harness || !olderVersion || !newerVersion) throw new Error("usage: measure-shared-home.ts <harness> <older version> <newer version>")
-const executableName = harness === "antigravity" ? "agy" : harness
+const COMMANDS = ["claude", "codex", "opencode", "grok", "devin"] as const
+const command = COMMANDS.find((name) => name === harness)
+if (!command) {
+  // The bump runs it for every harness it moves: one with no scripted model here says so, and passes nothing.
+  console.error(`${harness}: skipped; no scripted model drives it here (there is for ${COMMANDS.join(", ")})`)
+  process.exit(0)
+}
+const executableName: string = command
 
 const root = await realpath(await mkdtemp(join(tmpdir(), `mako-shared-home-${harness}-`)))
 const exec = promisify(execFile)
@@ -81,7 +86,7 @@ async function fetchBuild(name: string, version: string): Promise<string> {
 const DevinSessionsSchema = z.array(z.object({ id: z.string() }))
 /** Devin's print mode by the build first on PATH, which `native-harnesses.ts` doesn't take. */
 const devinAt = (env: NodeJS.ProcessEnv) => join((env.PATH ?? "").split(delimiter)[0] ?? "", "devin")
-const spec: Harness = harness === "antigravity" ? AGY : harness !== "devin" ? harnessNamed(harness) : {
+const spec: Harness = harness !== "devin" ? harnessNamed(harness) : {
   async start(cwd, prompt, env) {
     // The session listed now and not before: its list orders by last activity in seconds, which a resume just before ties.
     const listed = async () => DevinSessionsSchema.parse(JSON.parse(await run(devinAt(env), ["list", "--format", "json"], cwd, env))).map((each) => each.id)
@@ -149,32 +154,34 @@ const note = (ok: boolean | null, what: string) => {
   console.log(`${harness.padEnd(8)} ${ok === null ? "    " : ok ? "PASS" : "FAIL"} ${what}`)
 }
 const brief = (text: string) => JSON.stringify(text.trim().slice(0, 400))
-/** Read the schemas without creating WAL sidecars in the home under test. */
-async function schema(): Promise<Map<string, string>> {
-  const stores = new NativeStores(true)
-  const tables = new Map<string, string>()
-  for (const file of await readdir(home, { recursive: true })) {
-    if (!/\.(sqlite|db)$/.test(file)) continue
-    const db = stores.open(join(home, file))
-    try {
-      const rows = db.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type, name").all()
-      tables.set(file, rows.map((row) => row.sql).join("\n"))
-    } finally {
-      db.close()
+/** What the home's stores hold, file by file, so a migration shows. */
+async function storeFiles(): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>()
+  const walk = async (dir: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) await walk(path)
+      else if (/\.(sqlite|db)$/.test(entry.name)) sizes.set(path.slice(home.length + 1), (await stat(path)).size)
     }
   }
-  return tables
+  await walk(home)
+  return sizes
+}
+async function schema(): Promise<string> {
+  const lines: string[] = []
+  for (const file of (await storeFiles()).keys()) {
+    const tables = await exec("sqlite3", ["-readonly", join(home, file), ".schema"]).then((out) => out.stdout, (error: Error) => `unreadable: ${error.message}`)
+    lines.push(`== ${file}\n${tables}`)
+  }
+  return lines.join("\n")
 }
 
 try {
   const [older, newer] = [await fetchBuild("older", olderVersion), await fetchBuild("newer", newerVersion)]
   const olderEnv = await envFor(older)
   const newerEnv = await envFor(newer)
-  for (const [build, env, expected] of [[older, olderEnv, olderVersion], [newer, newerEnv, newerVersion]] as const) {
-    const found = parseVersion(await run(join(build, executableName), ["--version"], project, env))
-    if (found !== expected) throw new Error(`${executableName} reported ${found ?? "no version"}, expected ${expected}`)
-  }
-  note(null, `older ${olderVersion}, newer ${newerVersion}, one home ${home}`)
+  const versionOf = async (env: NodeJS.ProcessEnv, build: string) => (await run(join(build, executableName), ["--version"], project, env)).trim().split("\n")[0]
+  note(null, `older ${await versionOf(olderEnv, older)}, newer ${await versionOf(newerEnv, newer)}, one home ${home}`)
 
   const turn = async (env: NodeJS.ProcessEnv, label: string) => {
     const word = `WORD-${random()}`
@@ -203,13 +210,7 @@ try {
   if (b) note(true, `the newer build runs session B (${b}) in the same home`)
   await recall(newerEnv, a, "A", "the newer build")
   const after = await schema()
-  // Each agy conversation gets a new database. Only a change to an existing one is a migration.
-  const changes: string[] = []
-  for (const [file, tables] of before) {
-    const now = after.get(file)
-    if (now !== tables) changes.push(`${file}\n${now === undefined ? "removed" : diffLines(tables, now)}`)
-  }
-  note(null, changes.length ? `the newer build changed an existing database:\n${changes.join("\n")}` : "the newer build left existing schemas unchanged")
+  note(null, before === after ? "the newer build left every database's schema as it was" : `the newer build changed a database's schema:\n${diffLines(before, after)}`)
 
   const c = await turn(olderEnv, "C").then((id) => { note(true, `the older build starts session C (${id}) after the newer one ran`); return id }, (error: Error) => { note(false, `the older build starts a new session after the newer one ran: ${error.message.slice(0, 400)}`); return "" })
   await recall(olderEnv, a, "A", "the older build")

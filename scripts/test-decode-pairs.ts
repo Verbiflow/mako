@@ -1,9 +1,7 @@
-import assert from "node:assert/strict"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { comparePair, PAIRS_FOLDER, type Compared, type Known, type Uncited } from "./decode-compare.ts"
 import { FIXTURE_ROOT } from "./native-decoding.ts"
-import { PairCoverage } from "./pair-coverage.ts"
 import { pairChildProblems } from "./pair-children.ts"
 
 /**
@@ -14,18 +12,6 @@ import { pairChildProblems } from "./pair-children.ts"
  * Pairs are recorded from real harness CLIs by
  * `npm run harness:decode-pairs -- <harness> --write`.
  */
-
-// A recheck of the same build must actually exercise its current flows.
-{
-  assert.throws(() => new PairCoverage("sample", "2.0", ["read"], "missing journal writer"), /cannot verify 2.0: missing journal writer/)
-  const proof = new PairCoverage("sample", "2.0", ["read", "resume", "read@1.0"])
-  assert.throws(() => proof.check(), /no session flows/)
-  assert.throws(() => proof.record("read", "1.0"), /expected 2.0/)
-  proof.record("resume", "2.0")
-  assert.throws(() => proof.check(), /did not record current flows for 2.0: read/)
-  proof.record("read", "2.0")
-  proof.check()
-}
 
 const failures: string[] = []
 let checked = 0

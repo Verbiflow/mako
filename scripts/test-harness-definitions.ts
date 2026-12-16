@@ -368,7 +368,6 @@ for (const { provider } of harnesses) {
     assert.ok(compareVersions(floor.version, tested) <= 0, `${provider}'s floor for ${feature} is a version Mako tested`)
     if (oldest !== undefined) assert.ok(compareVersions(floor.version, oldest) > 0, `${provider}'s floor for ${feature} is above its oldest, or it would never apply`)
   }
-  const mismatches: string[] = []
   const exceptions = RECORD_EXCEPTIONS.get(provider)
   const record = (name: "tools" | "concepts" | "native tools" | "decode pairs" | "concepts fixture", found: string | undefined) => {
     const excused = name === "concepts" || name === "concepts fixture" ? exceptions?.get(name) : undefined
@@ -376,7 +375,7 @@ for (const { provider } of harnesses) {
       assert.notEqual(found, tested, `${provider}'s ${name} now name tested ${tested}; drop its exception`)
       return
     }
-    if (found !== tested) mismatches.push(`${name} name ${found ?? "no version"}`)
+    assert.equal(found, tested, `${provider}'s ${name} name ${found ?? "no version"}, but its declared tested version is ${tested}. Rerecord them against ${tested}, or move tested.`)
   }
   const vocabulary = VOCABULARIES.find((entry) => entry.harness === provider)
   assert.ok(vocabulary, `${provider} has a vocabulary`)
@@ -391,7 +390,6 @@ for (const { provider } of harnesses) {
   record("decode pairs", pairs.length ? pairs.join(" and ") : undefined)
   const concepts = join(import.meta.dirname, "fixtures", "native-vocabulary", `${provider}-concepts.json`)
   record("concepts fixture", existsSync(concepts) ? VersionField.parse(JSON.parse(readFileSync(concepts, "utf8"))).version : undefined)
-  assert.deepEqual(mismatches, [], `${provider} tested ${tested}: ${mismatches.join(", ")}. Review the recordings before updating packages/sessions/src/harnesses/${provider}.ts and the checked evidence in versions.ts.`)
   // A harness whose builds Mako keeps pins each target's archive of exactly `tested` (scripts/lib/harness-builds.mjs).
   if (versions.kept) {
     const pinned = keptBuilds.filter((build) => build.harness === provider)
