@@ -18,7 +18,7 @@ import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { finLocation } from "@mako/host/conversations/fin-location"
-import type { FinWindow } from "@mako/host/conversations/peer-fin-index"
+import { PeerFinIndex, SavedFinRoutes, type FinWindow } from "@mako/host/conversations/peer-fin-index"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
@@ -568,4 +568,67 @@ test("verified work and waits survive a week without making old or settled Fins 
   d.router.finRoster({ ...d.key, device: randomUUID() }, roster, { revision: 2, read: 4 })
   assert.equal(d.updates.length, before + 2)
   assert.ok(d.updates.every((row) => row.activity === old))
+})
+
+test("a suspended overflow identity needs fresh proof and cannot survive changed work or placement", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 })
+  const at = new Date().toISOString()
+  const agents = finsAsChildren(Array.from({ length: 103 }, (_, i) => ({
+    thread: randomUUID(), name: "Reader " + i, harness: "claude", startedAt: at, state: { kind: "idle" as const },
+  }))).map(agent => ({ ...agent, child: { ...agent.child!, session: randomUUID(), conversation: randomUUID() } }))
+  const row: ListedSession = {
+    thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), harness: "codex", state: "idle",
+    createdAt: at, activityAt: at, listedAt: at, generation: 1, runsOn: { kind: "device", deviceId: randomUUID() }, fins: listedFins(agents),
+  }
+  const next = { ...row, listedAt: new Date(Date.now() + 1).toISOString() }
+  const roster = agents.map(({ child }) => finLocation(row, agents, child.thread)!)
+  const paused: string[] = []
+  const retired: string[] = []
+  const batches: number[] = []
+  const make = () => new PeerFinIndex(() => {}, keys => batches.push(keys.length), {
+    update() {}, suspend: key => paused.push(key.thread), remove: key => retired.push(key.thread),
+  })
+  const index = make()
+  index.record("account", row, roster, true)
+  const last = agents.at(-1)!.child.thread
+  assert.ok(index.get("account", row, last))
+  index.reconcile("account", () => next, () => false)
+  index.reconcile("account", () => next, () => false)
+  assert.equal(paused.length, 3)
+  assert.deepEqual(batches, [3])
+  assert.equal(index.get("account", row, last), undefined)
+  const restore = () => {
+    const again = make()
+    again.restore(SavedFinRoutes.parse(index.stored()))
+    again.reconcile("account", () => next, () => false)
+    assert.equal(again.get("account", next, last), undefined)
+    assert.equal([...again.suspended()].length, 3)
+    return again
+  }
+  const confirmed = restore()
+  confirmed.record("account", next, roster, true)
+  assert.ok(confirmed.get("account", next, last))
+  assert.deepEqual(retired, [])
+  const changed = structuredClone(roster)
+  changed.at(-1)!.agent.observedAt = Date.now() + 1
+  changed.at(-2)!.agent.child!.session = randomUUID()
+  const replaced = restore()
+  replaced.record("account", next, changed, true)
+  assert.deepEqual(new Set(retired), new Set([last, agents.at(-2)!.child.thread]))
+  retired.length = 0
+  const gone = restore()
+  gone.record("account", next, roster.slice(0, -1), true)
+  assert.equal(gone.get("account", next, last), undefined)
+  assert.deepEqual(retired, [last])
+  retired.length = 0
+  const revoked = restore()
+  revoked.reconcile(undefined, () => undefined, () => false)
+  assert.equal(retired.length, agents.length)
+  retired.length = 0
+  t.mock.timers.tick(SYNC_WINDOW_MS)
+  const expired = restore()
+  t.mock.timers.tick(1)
+  expired.reconcile("account", () => next, () => true)
+  assert.equal(retired.length, agents.length)
+  assert.equal(expired.stored(), undefined)
 })
