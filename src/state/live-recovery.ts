@@ -20,7 +20,7 @@ import { reloadSelection } from "@/lib/reload-selection"
 import { toast } from "sonner"
 import { settleMessage } from "@/state/message-outbox"
 import { createHook, createStore } from "@/state/store"
-import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
+import { isHostReconnectingError, peerReadRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails } from "@/state/live-history"
 import { isHistoryExpired, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
@@ -574,6 +574,20 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
         restoredLive(id)
         return false
       }
+      const refusal = peerReadRefusal(description)
+      const current = acpStore.get().conversations[id]
+      if (refusal && current?.kind === "live" && current.elsewhere) {
+        // Another window's approval or a subsequent placement can overtake this refusal.
+        if (!read.moved) receiveLive(id, { from: "answer" }, () => {
+          restoredLive(id)
+          releaseTranscript(id, {
+            ...current, readRefusal: refusal, copy: undefined, quietSince: undefined, quietWhy: undefined,
+            permission: null, control: undefined, requests: undefined, queued: [], nativeAgents: undefined,
+            session: { ...current.session, connection: "disconnected" }, revision: undefined, epoch: undefined,
+          })
+        })
+        return false
+      }
       const previous = failures.get().byId.get(id)
       // A single read can time out while the event stream keeps going. Keep the transcript and let the next
       // batch, a wake or the reader ask again. A failure in another pane never takes over this one.
@@ -662,6 +676,11 @@ function refreshListed(id: string): void {
 export function unloadLive(id: string): boolean {
   const current = acpStore.get().conversations[id]
   if (current?.kind !== "live" || !current.hydrated || fetching.has(id)) return false
+  releaseTranscript(id, current)
+  return true
+}
+
+function releaseTranscript(id: string, current: LiveAcpConversation): void {
   pending.delete(id)
   mergedSince.delete(id)
   stuck.delete(id)
@@ -677,7 +696,6 @@ export function unloadLive(id: string): boolean {
     behind: undefined,
     releasedTurns: undefined,
   })
-  return true
 }
 
 // A whole roster, including the last Fin leaving, supersedes the account row. An explicit empty list

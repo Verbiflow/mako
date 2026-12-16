@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
-import { Payload } from "@mako/protocol"
+import { Payload, PROTOCOL_VERSION, problem } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { WaitingMessage } from "@mako/protocol/waiting"
@@ -27,6 +27,7 @@ import { PeerArtifacts } from "@mako/host/conversations/peer-artifacts"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
+import { AdmissionRefusedError } from "@mako/host/contracts/host-connection"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { ownedSessions, withThreadNames } from "@mako/host/conversations/session-report"
@@ -102,7 +103,7 @@ async function pair(t: TestContext, count = 1, options: {
   const catalog = new Map([["listed-parent", false]])
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
-    enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
+    unreachable: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
@@ -131,6 +132,9 @@ async function pair(t: TestContext, count = 1, options: {
         assert.deepEqual(operation.target, { kind: "runtime", runtimeId: "d-" + mac })
         state.requestBytes += Buffer.byteLength(operation.input.text)
         operations.push({ op: operation.op, passive: !!operation.passive })
+        if (state.unreachable && operation.op === "host.live-read")
+          return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
+            problem: problem("unavailable", "Reconnecting", operation.correlationId, "not-applied", { status: 503 }) }
         const response = await client.call(operation, signal)
         if (!response.ok) state.failures++
         state.bytes += Buffer.byteLength(JSON.stringify(response))
@@ -267,6 +271,7 @@ async function pair(t: TestContext, count = 1, options: {
         await state.before(id)
         return encodeRuntimeValue(file)
       }
+      if (channel === "mako:thread-watched") return encodeRuntimeValue(undefined)
       if (channel === "mako:live-state") {
         await state.before(id)
         return encodeRuntimeValue(value?.session)
@@ -340,6 +345,11 @@ async function pair(t: TestContext, count = 1, options: {
       decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
       .filter(item => item.session.id === row.conversation).at(-1)?.fins?.length,
     routes: () => readFile(join(root, windows, "conversations.json"), "utf8"),
+    restart: async () => {
+      await router.dispose()
+      router = await launch(windows)
+      await t.waitFor(() => assert.ok(router.has(row.conversation)))
+    },
     offline: async (ready?: string) => {
       owner.close()
       state.quiet = true
@@ -543,6 +553,132 @@ test("a foreground selection and joined callers bypass backfill, and the head is
     resume.resolve()
     foreground.resolve()
   }
+})
+
+function returnedReaders(events: RuntimeEvent[]) {
+  return events.flatMap(event => {
+    if (event.type !== "live-listed") return []
+    const result = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload)
+    return result.ownerBack ? result.summaries.map(s => s.session.id) : []
+  })
+}
+
+test("a cold reader keeps only authorized pages on a broken link and rejoins several Threads without sending", async t => {
+  const d = await pair(t, 0, { queue: true })
+  const many = Array.from({ length: 10 }, () => ({
+    ...d.row, conversation: randomUUID(), session: randomUUID(), thread: randomUUID(),
+  }))
+  d.state.rows.push(...many)
+  d.change({ type: "sessions-listed", sessions: d.state.rows })
+  await d.filled(12)
+  const { conversation: id, session } = d.row
+  const message = { id: randomUUID(), session, conversation: id, from: randomUUID(), at: d.row.listedAt, text: "Queued" }
+  d.state.waiting.push(message)
+  d.state.unreachable = true
+  await d.restart()
+  const read = (key: string) => readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(key, part))
+  const selected = [id, d.sibling.conversation, many[9]!.conversation]
+  const saved = await Promise.all(selected.map(read))
+  assert.deepEqual(saved.map(s => s.session.id), selected)
+  for (const view of saved) {
+    assert.ok(view.copy?.recovering)
+    assert.ok(JSON.stringify(view.base).includes(view.session.id))
+  }
+  assert.equal(saved[0]?.requests[0]?.id, message.id)
+  const before = d.operations.length
+  const part = await d.bridge.liveRead(id, { kind: "detail", token: saved[0]!.history!.token, at: { kind: "base", id: "answer" } })
+  assert.ok(part.data.includes("first"))
+  assert.equal((await d.bridge.liveRead(id, { kind: "part", record: part.record, offset: 0 })).data, part.data)
+  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /refresh/i)
+  assert.equal(d.operations.length, before, "no owner calls for local details and no live send")
+  assert.deepEqual(d.state.waiting, [message])
+  d.state.revision++
+  d.state.text = "returned"
+  d.state.unreachable = false
+  const cursor = d.events.length
+  d.notice("linked")
+  const returned = () => returnedReaders(d.events.slice(cursor))
+  await t.waitFor(() => assert.deepEqual(new Set(returned()), new Set(selected)))
+  for (const key of selected) {
+    const fresh = await read(key)
+    assert.equal(fresh.copy, undefined)
+    assert.ok(JSON.stringify(fresh.blocks).includes("returned" + key))
+  }
+  assert.equal(returned().length, selected.length)
+  assert.ok(d.operations.every(op => op.op === "host.live-read"))
+  assert.deepEqual(d.state.waiting, [message])
+})
+
+test("an explicit owner refusal closes one saved view until fresh authority returns", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  d.state.unreachable = true
+  const copy = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  d.state.unreachable = false
+  const key = threadArchiveKey({ kind: "live", id })
+  d.hidden.add(key)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /no longer shared/)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "detail", token: copy.history!.token, at: { kind: "base", id: "answer" } }))
+  d.state.unreachable = true
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }))
+  assert.ok((await d.bridge.liveRead(d.sibling.conversation, { kind: "snapshot" })).data.includes("recovering"))
+  d.hidden.clear()
+  d.state.unreachable = false
+  d.state.text = "approved"
+  d.state.revision++
+  assert.ok((await d.bridge.liveRead(id, { kind: "snapshot" })).data.includes("approved"))
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("approved"))))
+  await d.offline()
+  assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("approved"))
+})
+
+test("a conflicting owner cannot fall back to an older head or its queue on restart", async t => {
+  const d = await pair(t, 0, { queue: true })
+  await d.filled()
+  const id = d.row.conversation
+  d.state.before = async key => {
+    if (key === id) throw new AdmissionRefusedError("The devices disagree about where this conversation runs.")
+  }
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /devices disagree/)
+  await d.offline()
+  await assert.rejects(d.bridge.liveSnapshot(id), /devices disagree/)
+  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /devices disagree/)
+  assert.ok((await d.bridge.liveSnapshot(d.sibling.conversation))?.base)
+  assert.deepEqual(d.state.waiting, [])
+})
+
+test("a cold viewer with idle listings revalidates only open refusals on the next link", async t => {
+  const d = await pair(t, 0, { queue: true })
+  await d.filled()
+  const id = d.row.conversation
+  const sibling = d.sibling.conversation
+  for (const key of [id, sibling]) d.hidden.add(threadArchiveKey({ kind: "live", id: key }))
+  await d.restart()
+  const cursor = d.events.length
+  d.notice("linked")
+  const read = (key: string) => d.bridge.liveRead(key, { kind: "snapshot" })
+  for (const key of [id, sibling]) await assert.rejects(read(key), /no longer shared/)
+  assert.deepEqual(returnedReaders(d.events.slice(cursor)), [], "a cold link cannot start a foreground read by itself")
+  assert.equal(d.saved().length, 0)
+  const start = d.operations.length
+  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /refresh/i)
+  assert.deepEqual(d.state.waiting, [])
+  assert.equal(d.operations.length, start)
+  await d.bridge.threadWatched(sibling, false)
+  d.hidden.delete(threadArchiveKey({ kind: "live", id }))
+  d.state.text = "permitted"
+  d.state.revision++
+  d.notice("linked")
+  await t.waitFor(() => assert.deepEqual(returnedReaders(d.events.slice(cursor)), [id]))
+  assert.ok((await read(id)).data.includes("permitted"))
+  await assert.rejects(read(sibling), /no longer shared/)
+  await t.waitFor(() => assert.equal(d.saved().length, 1))
+  await d.offline()
+  assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("permitted"))
+  await assert.rejects(d.bridge.liveSnapshot(sibling), /no longer shared/)
+  await assert.rejects(d.bridge.livePrompt(sibling, randomUUID(), "Draft", []), /no longer shared/)
+  assert.deepEqual(d.state.waiting, [])
 })
 
 test("a verified owner read replaces a selected copy while the account still says quiet", async t => {

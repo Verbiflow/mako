@@ -13,7 +13,7 @@ export const WAITING_PLACEHOLDER = "Queue a message for when it reconnects"
 
 /** A returning owner must confirm the Session before another send. A roster alone has no account queue. */
 export function draftOnlyCopy(live: LiveAcpConversation): boolean {
-  return Boolean(live.copy && (refreshingCopy(live) || !live.sessionId || (live.parent && !live.accountListed)))
+  return Boolean(live.readRefusal || (live.copy && (refreshingCopy(live) || !live.sessionId || (live.parent && !live.accountListed))))
 }
 
 /**
@@ -24,7 +24,7 @@ export function draftOnlyCopy(live: LiveAcpConversation): boolean {
 export function useReadingCopy(): string | null {
   return useAcp((state) => {
     const active = activeAcp(state)
-    return active?.kind === "live" && active.copy ? (active.elsewhere ?? "Its computer") : null
+    return active?.kind === "live" && (active.copy || active.readRefusal) ? (active.elsewhere ?? "Its computer") : null
   })
 }
 
@@ -37,8 +37,29 @@ export function useReadingCopy(): string | null {
  */
 export function useCopyNotice(): ComposerNotice | null {
   const copy = useCopyLine()
+  const blocked = useAcp(state => {
+    const live = activeAcp(state)
+    if (live?.kind === "live" && live.readRefusal)
+      return { id: live.key, device: live.elsewhere ?? "Its computer", reason: live.readRefusal }
+  }, shallowEqual)
   // Wake, where another of the account's devices is awake on its network (`useWake`): the line's one action.
   const wake = useWake(copy && !copy.refresh ? { name: copy.device, quiet: true } : undefined)
+  if (blocked) {
+    const { id, device, reason } = blocked
+    const sharing = reason === "sharing"
+    return {
+      id: "device-copy",
+      tone: "info",
+      icon: <RefreshCwIcon className="text-muted-foreground" />,
+      title: sharing ? `${device} isn’t sharing this Thread` : "The devices disagree about where this Thread runs",
+      description: sharing ? `Open it on ${device}.` : "Check its location, then refresh.",
+      detail: <p>{sharing
+        ? `Open this Thread on ${device}. For an older Session, check Settings › Devices & sync › Local Sessions there. Refresh here once it’s shared.`
+        : "Open the Thread on its current device, then refresh here. Your draft stays here."}</p>,
+      actions: [{ label: "Refresh", onClick: () => refreshOnOpen(id) }],
+      data: { "data-read-refusal": reason },
+    }
+  }
   if (!copy) return null
   const { device, line } = copy
   const history = copy.missing ? "History is unavailable here." : `You're reading a copy from ${copyAge(copy.at)}.`

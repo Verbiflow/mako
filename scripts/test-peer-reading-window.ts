@@ -38,6 +38,29 @@ function snapshot(row: PeerReadingRow, length = 1): LiveSnapshot {
   }
 }
 
+test("a refusal follows the exact placement through scope changes until a fresh owner head", async t => {
+  const row = listed()
+  const cache = new PeerReadingWindow({ folder: folder(t), authorized: () => true, read: async () => undefined })
+  t.after(() => cache.close())
+  cache.account(row.account)
+  cache.update(row)
+  const stale = cache.beginRead()
+  cache.refused(row, "sharing")
+  const view = new LiveHistoryReader().capture(snapshot(row))
+  cache.observe(row, view, stale)
+  await turn()
+  assert.equal(cache.refusal(row), "sharing")
+  assert.equal(cache.refusal({ ...row, generation: 2 }), undefined)
+  cache.update({ ...row, rosterOnly: true })
+  cache.update(row)
+  assert.equal(cache.refusal(row), "sharing")
+  cache.observe(row, view, cache.beginRead())
+  await t.waitFor(() => assert.equal(cache.refusal(row), undefined))
+  cache.refused(row, "placement")
+  cache.retain([])
+  assert.equal(cache.refusal(row), undefined)
+})
+
 test("a passive reader keeps only the display page, and the disk cursor survives backfill and restart", async (t) => {
   const row = listed()
   const source = snapshot(row, 81)

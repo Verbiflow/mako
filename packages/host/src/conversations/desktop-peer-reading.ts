@@ -3,6 +3,7 @@ import { LISTED_FINS, LISTED_PER_OWNER, type ListedSession } from "@mako/protoco
 import type { CloudAccount } from "../usage/index.js"
 import { hostWarn } from "../base/host-log.js"
 import { gatewayHostCalls, sendWithRepeats } from "../contracts/gateway-host-calls.js"
+import { AdmissionRefusedError, PEER_REFUSALS, type PeerRefusal } from "../contracts/host-connection.js"
 import { LiveHistoryChunkSchema, LiveHistoryReadSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk } from "../contracts/live-history.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { CopyConversation } from "../contracts/copy-history.js"
@@ -21,6 +22,7 @@ interface DesktopOptions {
   released(id: string): void
 }
 
+type Viewers = Map<string, "offline" | "recovering">
 type Grant = { current: string; devices: readonly { id: string; kind?: string }[] }
 type Head = { row: PeerReadingRow; read: number }
 type Pending = Head & { frames: Map<number, LiveHistoryChunk>; bytes: number }
@@ -31,7 +33,7 @@ export class DesktopPeerReading {
   readonly #options: DesktopOptions
   readonly #window: PeerReadingWindow
   readonly #rows = new Map<string, PeerReadingRow>()
-  readonly #readers = new Map<string, Set<string>>()
+  readonly #readers = new Map<string, Viewers>()
   readonly #pending = new Map<string, Pending>()
   #devices = new Set<string>()
   #members?: Set<string>
@@ -50,6 +52,7 @@ export class DesktopPeerReading {
       enrollment: () => this.#enrollment,
       authorized: key => this.authorized(key),
       roster: options.roster,
+      refused: key => this.#closeViews(key.conversation),
       read: async (key, input, signal) => {
         const { deviceId, session } = await options.connected()
         signal.throwIfAborted()
@@ -265,23 +268,63 @@ export class DesktopPeerReading {
     this.#window.remove(key)
   }
 
-  async capture(row: PeerReadingRow, conversation: CopyConversation, client: string) {
+  recovering(id: string, client: string): boolean {
+    return this.#readers.get(id)?.get(client) === "recovering"
+  }
+
+  *interrupted(device?: string) {
+    for (const [id, readers] of this.#readers) {
+      const row = this.#rows.get(id)
+      if (row?.online && (!device || row.device === device) && this.authorized(row) &&
+          [...readers.values()].includes("recovering")) yield id
+    }
+  }
+
+  checkRefusal(id: string): void {
+    const row = this.current(id)
+    const reason = row && this.#window.refusal(row)
+    if (reason) throw new AdmissionRefusedError(PEER_REFUSALS[reason])
+  }
+
+  refused(row: PeerReadingRow, client: string, reason: PeerRefusal): void {
+    if (this.current(row.conversation) !== row || !this.authorized(row)) return
+    this.#window.refused(row, reason)
+    this.#closeViews(row.conversation, client)
+  }
+
+  #closeViews(id: string, client?: string): void {
+    const readers: Viewers = this.#readers.get(id) ?? new Map()
+    this.#release(id)
+    // Only remember who needs a fresh read. The refused pages and all their handles are gone.
+    if (client) readers.set(client, "recovering")
+    for (const viewer of readers.keys()) readers.set(viewer, "recovering")
+    if (readers.size) this.#readers.set(id, readers)
+  }
+
+  async capture(row: PeerReadingRow, conversation: CopyConversation, client: string, recovering = false) {
     const copy = await this.#window.capture(row, conversation)
-    if (copy && this.authorized(row)) {
-      const readers = this.#readers.get(row.conversation) ?? new Set<string>()
-      readers.add(client)
+    if (copy && this.current(row.conversation) === row && this.authorized(row)) {
+      const readers: Viewers = this.#readers.get(row.conversation) ?? new Map()
+      readers.set(client, recovering ? "recovering" : "offline")
+      if (recovering && copy.snapshot.copy) copy.snapshot.copy.recovering = true
       this.#readers.set(row.conversation, readers)
       return copy
     }
     return null
   }
 
-  #release(id: string): void {
-    for (const [record, head] of this.#pending) if (head.row.conversation === id) this.#pending.delete(record)
+  #release(id: string, live = false): void {
+    if (!live) for (const [record, head] of this.#pending) if (head.row.conversation === id) this.#pending.delete(record)
     this.#readers.delete(id)
     this.#options.released(id)
     const row = this.#rows.get(id)
     if (row) this.#window.release(row)
+  }
+
+  /** A returning owner may still be streaming a multipart answer. Release only the old copy. */
+  resumed(id: string, client: string): void {
+    const readers = this.#readers.get(id)
+    if (readers?.get(client) === "recovering" && readers.delete(client) && !readers.size) this.#release(id, true)
   }
 
   release(id: string, client?: string): void {

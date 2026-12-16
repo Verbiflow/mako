@@ -357,9 +357,11 @@ const CompanionBody = memo(function CompanionBody({
   const kept = useSession((state) => Boolean(off && state.git?.cwd === focus.cwd && state.elsewhere === focus.elsewhere))
   const why = useAcp(state => {
     const active = activeAcp(state)
+    if (active?.kind === "live" && active.readRefusal) return "refused"
     if (active?.kind === "live") return refreshingCopy(active) ? "refresh" : active.quietWhy
   })
   if (!off) return <Render />
+  if (why === "refused") return <div data-access-closed><Blank title="Refresh the Thread once access returns" /></div>
   // The roster comes from the conversation, independently of its folder. Folding and opening a Fin
   // still work while the owner is off. The panel checks the roster's own owner before offering actions.
   if (agents) return <><QuietPanelLine device={off} why={why} /><div className="min-h-0 flex-1"><Render /></div></>

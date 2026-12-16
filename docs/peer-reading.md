@@ -140,6 +140,22 @@ once. While the owner is back but its transcript has yet to arrive, Refresh retr
 and the composer keeps a draft. A confirmed outage still offers the usual account queue where
 the Session supports it.
 
+A lost connection or read timeout can interrupt an open even though the owner is awake. The
+viewer checks the exact account, device, placement, generation and sharing grant again. Only
+an authorized local page may fill in while it reconnects. Its history handles stay local, it
+cannot send or edit a queued message, and other Threads on the same device remain live. A new
+link asks windows holding interrupted Sessions to refresh. It does not start a foreground read
+for every row.
+
+A sharing refusal or conflicting placement closes the affected history and its handles. The
+viewer keeps the draft. The reading database remembers only the hashed placement and the reason
+for refusal, so restarting offline cannot turn the same stale listing into a queue. A verified
+new head clears that refusal. Withdrawal, device removal and sign-out also remove it.
+Open the Thread on its current device to check access. Older eligible
+Sessions can be reviewed in Settings › Devices & sync › Local Sessions there. Once sharing is
+confirmed, Refresh asks for a fresh page. The normal seven-day window applies to that page.
+A saved copy cannot grant access.
+
 Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-desktop-peer-reading.ts` after building the
 workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
 calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.
