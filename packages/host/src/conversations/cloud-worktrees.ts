@@ -1,8 +1,3 @@
-import { realPath } from "../base/real-folders.js"
-import { plainPath, worktreePathKey } from "../contracts/worktree-paths.js"
-import type { ThreadWorktree } from "../contracts/thread-worktrees.js"
-import type { ThreadId } from "../contracts/thread-identity.js"
-
 /**
  * The one owner of the worktree here of a Thread that moved to the cloud. Two things write it: the follow, laying the
  * machine's checkout at each cloud turn's end (`CloudFollow`), and the way back, making it ready, keeping it, laying the
@@ -20,36 +15,6 @@ export class CloudWorktrees {
   readonly #tails = new Map<string, Promise<void>>()
   /** By cloud Thread, how many of the way back's writes were asked here. */
   readonly #returnWrites = new Map<string, number>()
-
-  readonly #registered: () => readonly ThreadWorktree[] | undefined
-
-  constructor(registered: () => readonly ThreadWorktree[] | undefined) {
-    this.#registered = registered
-  }
-
-  /** A managed project must still have exactly its registered members. Without a
-   * registration only an ordinary checkout can pass Git's identity check. */
-  roots(thread: ThreadId, paths: readonly string[]) {
-    const rows = this.#registered()
-    if (!rows) throw new Error("Reopen Mako to check the Thread’s worktrees.")
-    const key = (path: string) => worktreePathKey(plainPath(path))
-    const byPath = new Map(rows.map(row => [key(row.path), row]))
-    const count = rows.filter(row => row.thread === thread).length
-    const roots = new Map<string, string>()
-    const seen = new Set<string>()
-    for (const path of paths) {
-      const physical = key(realPath(path))
-      const row = byPath.get(key(path)) ?? byPath.get(physical)
-      // The registry stores resolved paths. A link at the old name can now
-      // point to a different, otherwise valid worktree of the same repository.
-      if (seen.has(physical) || (row ? row.thread !== thread || key(row.path) !== physical : count > 0))
-        throw new Error("Restore the Thread’s original project before bringing it back.")
-      seen.add(physical)
-      roots.set(path, row?.repoRoot ?? path)
-    }
-    if (count && count !== roots.size) throw new Error("Restore all the Thread’s worktrees before bringing it back.")
-    return roots
-  }
 
   /** Runs `work` once every write of `cloudThread` asked before it has settled; none asked after starts until it does. */
   write<Value>(cloudThread: string, work: () => Promise<Value>): Promise<Value> {

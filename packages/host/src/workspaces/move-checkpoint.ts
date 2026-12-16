@@ -9,8 +9,6 @@ import { mapLimit } from "@mako/protocol/map-limit"
 import { MOVE_CHECKPOINT_MAX_BYTES, MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
 import { checkName, nameKey } from "../base/portable-names.js"
 import { sameFolder } from "../base/real-folders.js"
-import { planReturnMerge, type MergeInput, type ReturnMerge } from "./move-merge.js"
-import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { copyGitIndex } from "./index-copy.js"
 
 /**
@@ -276,7 +274,7 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
 
 /** A kept copy may only have tree IDs locally. A previously applied checkout has its commits here. */
 type CheckoutState = Pick<MoveCheckpoint, "head" | "branch" | "index" | "work">
-export type BeforeReplacement = { checkpoint: CheckoutState; created?: CreatedCheckout; repoRoot?: string; origin?: string; trees?: CheckpointTrees; like?: MoveCheckpoint }
+export type BeforeReplacement = { checkpoint: CheckoutState; created?: CreatedCheckout; repoRoot?: string; trees?: CheckpointTrees; like?: MoveCheckpoint }
 
 /** Local evidence only. A Git directory name can be reused after a worktree is removed. */
 export const CreatedCheckoutSchema = z.lazy(() => z.object({ gitDir: z.string(), head: z.string(), identity: z.string().optional() }))
@@ -317,15 +315,10 @@ async function verifyCreatedCheckout(created: CreatedCheckout, index: string): P
 }
 
 /** Read Git afresh. An independent clone can have the exact contents of the worktree that left. */
-export async function verifyReturningWorktree(git: Git, checkout: string, repoRoot: string, origin?: string, created?: CreatedCheckout): Promise<void> {
+export async function verifyReturningWorktree(git: Git, checkout: string, repoRoot: string): Promise<void> {
   const changed = new MoveCheckpointError("mismatch", "Restore the original worktree before returning the Thread.")
   const work = await locate(git, checkout)
   if (!work || !sameFolder(work.root, checkout)) throw changed
-  if (created) await verifyCreatedCheckout(created, join(work.gitDir, "index"))
-  if (origin) {
-    const remote = await git.output(checkout, ["config", "--local", "--get", "remote.origin.url"]).catch(() => "")
-    if (githubRepositoryUrl(remote)?.toLowerCase() !== origin.toLowerCase()) throw changed
-  }
   // A registered ordinary checkout has no separate worktree directory or backlink.
   if (checkout === repoRoot) {
     if (!sameFolder(work.gitDir, work.commonDir)) throw changed
@@ -338,9 +331,7 @@ export async function verifyReturningWorktree(git: Git, checkout: string, repoRo
       !link || !sameFolder(resolve(work.gitDir, link.trimEnd()), join(checkout, ".git"))) throw changed
 }
 
-type Replacement = { before?: BeforeReplacement; merge?: MergeInput }
-type ApplyOptions = Replacement & { replace?: boolean; peer?: boolean }
-export type ProjectCheckpoint = { path: string; file: string; checkpoint: MoveCheckpoint; before: BeforeReplacement; merge?: MergeInput }
+type ApplyOptions = { before?: BeforeReplacement; replace?: boolean; peer?: boolean }
 
 async function checkpointTrees(git: Git, checkout: string, checkpoint: CheckoutState): Promise<CheckpointTrees> {
   const [index, work] = (await run(git, { cwd: checkout, args: ["rev-parse", checkpoint.index + "^{tree}", checkpoint.work + "^{tree}"] })).split("\n")
@@ -381,7 +372,7 @@ export async function checkMoveBundle(git: Git, checkout: string, file: string, 
  */
 export async function prepareMoveCheckpoint(git: Git, checkout: string, file: string, checkpoint: MoveCheckpoint, options: ApplyOptions = {}): Promise<PreparedCheckpoint> {
   const before = options.before
-  if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot, before.origin)
+  if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot)
   await checkMoveBundle(git, checkout, file, checkpoint, !options.peer && options.replace)
   const refs = (await run(git, { cwd: checkout, args: ["bundle", "unbundle", file] })).split("\n")
   // A HEAD already on the remote can be excluded by the sender. The two synthetic commits must be present.
@@ -395,14 +386,13 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
   if (options.peer) for (const tree of [checkpoint.index, checkpoint.work]) await portableTree(git, checkout, tree)
   const trees = before && (before.trees ?? await checkpointTrees(git, checkout, before.checkpoint))
   const like = before?.like ?? (before?.trees ? undefined : before?.checkpoint)
-  let merge: ReturnMerge | undefined
   let expected: string | undefined
   const inspect = async (apply: boolean) => {
     const scratch = await mkdtemp(join(tmpdir(), "mako-replace-"))
     try {
       const store = await privateStore(git, checkout, scratch)
       if (before?.created) await verifyCreatedCheckout(before.created, store.index)
-      if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot, before.origin)
+      if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot)
       const env = { ...store.env, GIT_INDEX_FILE: join(scratch, "work") }
       const read = (...args: string[]) => run(git, { cwd: checkout, args, env })
       const head = await run(git, { cwd: checkout, args: ["rev-parse", "--verify", "--quiet", "HEAD"], codes: [0, 1] })
@@ -432,19 +422,14 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
       const changed = saved && trees && (saved.head !== head || (saved.branch ? "refs/heads/" + saved.branch : "") !== branch || trees.index !== index || trees.work !== work)
       if (changed || expected && expected !== identity)
         throw new MoveCheckpointError("mismatch", "The checkout changed while preparing the move. Save your local changes and try again.")
-      if (before?.origin && ref && branch !== ref && tip && tip !== checkpoint.head)
-        throw new MoveCheckpointError("mismatch", "The incoming branch already exists here. Rename it before trying again.")
       expected = identity
-      if (options.merge && !merge) merge = await planReturnMerge(git, checkout, store, { ...options.merge, theirs: checkpoint })
-      const target = merge ? { ...checkpoint, work: merge.tree } : checkpoint
-      await protectLocalFiles(read, work, target)
+      await protectLocalFiles(read, work, checkpoint)
       if (!apply) return
 
       // Use a private detached HEAD for the one worktree update. Git itself rechecks tracked
       // edits and untracked obstructions, even ignored ones. Neither intermediate tree (HEAD
       // or the staging area) ever lands on disk. Share the repository's checkout settings.
       const prior = await commitIn(git, store, work, head || checkpoint.head, "work")
-      const next = merge ? await commitIn(git, store, merge.tree, checkpoint.head, "work") : checkpoint.work
       const common = await read("rev-parse", "--path-format=absolute", "--git-common-dir")
       await writeFile(join(store.carry, "commondir"), common + "\n")
       await writeFile(join(store.carry, "HEAD"), prior + "\n")
@@ -464,10 +449,10 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
           const currentBranch = await run(git, { cwd: checkout, args: ["symbolic-ref", "--quiet", "HEAD"], codes: [0, 1] })
           const staged = await git.run({ cwd: checkout, args: ["diff-index", "--cached", "--quiet", index, "--"], env: store.env, codes: [0, 1], timeoutMs: TIMEOUT_MS })
           if (head !== currentHead || branch !== currentBranch || staged.code !== 0) throw new MoveCheckpointError("mismatch", "The branch or staging area changed during checkout. Save your local changes and try again.")
-          if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot, before.origin)
+          if (before?.repoRoot) await verifyReturningWorktree(git, checkout, before.repoRoot)
           await run(git, {
             cwd: checkout, env: { ...env, GIT_DIR: store.carry, GIT_WORK_TREE: checkout },
-            args: ["-c", "core.hooksPath=" + join(scratch, "hooks"), "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", next],
+            args: ["-c", "core.hooksPath=" + join(scratch, "hooks"), "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", checkpoint.work],
           })
           if (ref) {
             await write("update-ref", ref, checkpoint.head, tip || "")
@@ -479,28 +464,17 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
         await rm(prepared, { force: true })
       }
       if (checkpoint.branch) await trackPushed(git, checkout, checkpoint.branch)
-      await verifyMoveCheckpoint(git, checkout, target, before?.created)
+      await verifyMoveCheckpoint(git, checkout, checkpoint, before?.created)
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
   }
   const check = () => inspect(false)
   await check()
-  return Object.assign(() => inspect(true), { check, merge })
+  return Object.assign(() => inspect(true), { check })
 }
 
-type PreparedCheckpoint = { (): Promise<void>; check(): Promise<void>; merge?: ReturnMerge }
-
-/** Prepare a downloaded project before any member changes. Each write checks its own files again. */
-export async function prepareProjectCheckpoints(git: Git, members: readonly ProjectCheckpoint[]): Promise<Map<string, PreparedCheckpoint>> {
-  const pending = new Map<string, PreparedCheckpoint>()
-  for (const { path, file, checkpoint, before, merge } of members) {
-    if (pending.has(path)) throw new MoveCheckpointError("mismatch", "A checkout was named twice. Choose separate repository folders.")
-    pending.set(path, await prepareMoveCheckpoint(git, path, file, checkpoint, { replace: true, before, merge }))
-  }
-  if (pending.size > 1) for (const apply of pending.values()) await apply.check()
-  return pending
-}
+type PreparedCheckpoint = { (): Promise<void>; check(): Promise<void> }
 
 /**
  * After staging the visible files, every remaining path belongs to the device. List directory
