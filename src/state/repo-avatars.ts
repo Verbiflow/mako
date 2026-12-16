@@ -3,6 +3,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { chooseProjectIcon, projectIdentity, withProjectIcon, type GeneratedIconId, type ProjectIcon, type ProjectIconChoices } from "@/lib/project-icons"
 import { readProjectSettings } from "@/state/project-settings"
 import { createHook, createStore } from "@/state/store"
+import { preferenceScope } from "./preference"
 import { windowRoutesStore } from "@/state/window-routes"
 
 /**
@@ -72,9 +73,10 @@ export function applyProjectIcons(chosen: ProjectIconChoices | undefined): void 
 
 /** The person chose `id` for the project named `name` (null: back to its own picture or its generated icon). */
 export function chooseProjectIconFor(name: string, id: GeneratedIconId | null): void {
+  const scope = preferenceScope.get()
   const chosen = withProjectIcon(repoAvatarsStore.get().chosen, projectIdentity(name), id)
   repoAvatarsStore.set((state) => ({ ...state, chosen }))
-  if (hasBridge()) void getMako().setPreference("rail.projectIcons", chosen).catch(() => {
+  if (hasBridge() && scope === preferenceScope.get()) void getMako().setPreference("rail.projectIcons", chosen, scope.localScope).catch(() => {
     // A fixture desk refuses the write; the window keeps the icon it shows until the host says otherwise.
   })
 }

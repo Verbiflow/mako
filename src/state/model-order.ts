@@ -17,7 +17,7 @@ import { chooseComposerModel, currentSettingsTarget, harnessDefaults } from "@/s
 import { currentHarnessOrder, knownHarnessOrder, saveHarnessOrder, useHarnessOrder } from "@/state/harness-order"
 import { prefsStore, setPref } from "@/state/prefs"
 import { profileUnread, providerProfileKey, providerStore, providers, useProviders } from "@/state/providers"
-import { createPreference } from "./preference"
+import { createPreference, preferenceScope } from "./preference"
 
 export type { ModelEntry } from "@mako/host/contracts/model-order"
 
@@ -116,9 +116,10 @@ export function readyModel(entry: ModelEntry, cwd: string): { model: string | un
  */
 export function saveModelOrder(list: readonly ModelEntry[]): Promise<void> {
   const { harnessOrder, models } = savedModelOrder(list, knownHarnessOrder())
-  return saved.save(models ?? undefined, () => Promise.all([
-    saveHarnessOrder(harnessOrder ?? []),
-    getMako().setPreference("models.order", models),
+  const scope = preferenceScope.get()
+  return saved.save(models ?? undefined, scope, (owner) => Promise.all([
+    saveHarnessOrder(harnessOrder ?? [], scope),
+    getMako().setPreference("models.order", models, owner),
   ]))
 }
 

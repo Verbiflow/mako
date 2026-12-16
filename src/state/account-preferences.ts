@@ -1,6 +1,7 @@
 import type { PreferenceSnapshot } from "@mako/host/contracts/preferences"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { FOLLOWED, followedDefault, restoreLocalPaths, prefsStore, setPref } from "@/state/prefs"
+import { preferenceScope } from "./preference"
 import { applyProjectOrder } from "@/state/project-order"
 import { applyProjectIcons } from "@/state/repo-avatars"
 import { applyModelOrder } from "@/state/model-order"
@@ -24,13 +25,15 @@ export function undoAppearance(): void {
 
 let following = false
 let latest = 0
-let scope: string | undefined
 const last = new Map<string, string>()
 
 /** Every host answer is a full snapshot. Missing keys revert to defaults without sending them back as edits. */
 export function applyPreferences(values: PreferenceSnapshot): void {
   latest++
-  scope = values.localScope
+  const scope = values.localScope
+  const previous = preferenceScope.get()
+  const switched = !previous.generation || scope !== previous.localScope
+  if (switched) preferenceScope.set({ localScope: scope, generation: previous.generation + 1 })
   applyProjectIcons(values["rail.projectIcons"])
   applyHarnessOrder(values.harnessOrder)
   applyModelOrder(values["models.order"])
@@ -38,7 +41,7 @@ export function applyPreferences(values: PreferenceSnapshot): void {
   applyCloudSpend(values["cloud.dailySpendCents"])
   const before = prefsStore.get()
   prefsStore.batch(() => {
-    restoreLocalPaths(scope)
+    if (switched) restoreLocalPaths(scope)
     const local = prefsStore.get().localProjectOrder
     applyProjectOrder(local.length ? local : values["rail.projectSlots"] !== undefined ? undefined : values["rail.projectOrder"])
     for (const [name, key] of FOLLOWED) {
@@ -67,7 +70,7 @@ export async function loadPreferences(): Promise<void> {
       if (next === last.get(name)) continue
       last.set(name, next)
       // The host announces changes synchronously. A delayed reply can belong to an earlier enrollment.
-      void getMako().setPreference(name, value, scope).catch(() => {})
+      void getMako().setPreference(name, value, preferenceScope.get().localScope).catch(() => {})
     }
   })
 }

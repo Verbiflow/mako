@@ -162,6 +162,13 @@ the cloud packaged with the app. The original stays in place. A file with no
 owner, revision or account values remains local. Signed-out
 settings go in `preferences/local/preferences.json` under the user root.
 
+Desktop editors take their owner from the host’s preference snapshot. When the
+owner changes, the window drops unfinished drafts and retires retry actions,
+even if the same person signs back in. A refresh for the same owner keeps
+those edits. The host checks the captured owner before applying a save,
+including both halves of a model reorder and the Fin settings that follow
+the account. The device’s own Fin limit stays local.
+
 Each device enrollment owns its requests, token retries and stream. A sign-out
 retires that queue immediately. A new enrollment of the same account resumes
 its pending edits from disk. A failed sync retries when the link opens, and a
