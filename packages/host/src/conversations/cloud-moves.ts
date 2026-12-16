@@ -1791,7 +1791,7 @@ export class CloudMoves {
    * and its machine up with the folder cloned (`mako:move-ready`). A machine that can't start (the cloud is full) or
    * can't clone keeps the Thread here, never released, rather than in transit until it can.
    */
-  async #ahead(plan: Plan, runStage?: (apply: () => Promise<void>) => Promise<void>): Promise<void> {
+  async #ahead(plan: Plan, stageFin?: (apply: () => Promise<void>) => Promise<void>): Promise<void> {
     const account = this.#account()
     const destination = await this.#destination(plan)
     // A device says first whether it takes a Thread from another at all: one from before says nothing, and is updated;
@@ -1862,17 +1862,17 @@ export class CloudMoves {
         await destination.call("mako:move-stage", [{ move: plan.move, folder: plan.folder, checkpoint, sessions: plan.sessions.map(({ harness, nativeId }) => ({ harness, nativeId })) }], { refuseUnstarted: true })
         plan.timings.staged = Date.now() - plan.began
       } catch (error) {
-        if (runStage || plan.group || error instanceof CloudRecoveryError) throw error
+        if (stageFin || plan.group || error instanceof CloudRecoveryError) throw error
         hostWarn("moves", "a move couldn't be staged ahead; its hand-over does it whole", { move: plan.move, error: errorMessage({ error }) })
       }
     }
     // Staging reads the immutable checkpoint already sent. The local refresh can overlap that round trip.
     await Promise.all([
-      runStage ? runStage(stage) : stage(),
+      stageFin ? stageFin(stage) : stage(),
       !plan.groupDevice && this.#refreshAhead(plan).catch((error: Error) => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", { move: plan.move, error: error.message })),
     ])
     plan.timings.ahead = Date.now() - plan.began
-    if (!runStage) await this.#write(plan)
+    if (!stageFin) await this.#write(plan)
   }
 
   /**
