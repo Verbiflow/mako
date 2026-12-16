@@ -1,15 +1,21 @@
 import { createHmac, randomUUID } from "node:crypto"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "../base/host-client.js"
-import type { ThreadRef } from "@mako/sessions"
+import type { ReaderPlace, ThreadRef } from "@mako/sessions"
 import type { MethodTable } from "../base/methods.js"
 import type { CloudAccount } from "../contracts/cloud-account.js"
 import type { LiveSummary } from "../contracts/live-conversations.js"
 import type { SessionReview } from "../contracts/sync-status.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
-import { realNativePath, type ThreadStore } from "../threads/index.js"
+import type { ThreadStore } from "../threads/index.js"
+import { reviewLaunch } from "./live-journal.js"
+import { reviewReaders, standaloneRecord, type RecordProof } from "./native-review.js"
+
+type Candidate = ReturnType<ThreadStore["reviewCandidates"]>[number]
 
 interface ReviewSources {
+  place: ReaderPlace
+  journalRoot: string
   account(): CloudAccount | undefined
   owner(): string | undefined
   enrollment(): string | undefined
@@ -44,45 +50,81 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
       const key = JSON.stringify([ref.harness, ref.nativeId])
       records.set(key, records.has(key) ? null : ref)
     }
-    const row = (candidate: ReturnType<ThreadStore["reviewCandidates"]>[number]) => {
+    const row = (candidate: Candidate) => {
       const summary = live.get(candidate.conversation)
+      if (!candidate.path || (candidate.source && sources.moving(candidate.source))) return
       if (!summary || summary.elsewhere || summary.copy || summary.via || summary.accountListed || summary.hasSignInHold ||
         summary.hasSessionQuestions || summary.hasCompactionRecovery || summary.folderHold || summary.waitingOn ||
         archivedByKeys(liveArchiveKeys(summary), hidden, undefined) || sources.moving(candidate.thread) ||
         (candidate.parent && sources.moving(candidate.parent.thread))) return
       const ref = records.get(JSON.stringify([candidate.harness, candidate.native]))
       if (!ref || ref.sessionId !== candidate.session || ref.threadId !== candidate.thread ||
-        ref.archived || ref.copyOnly || ref.nativeArchived || ref.locked || ref.active || ref.parentNativeId ||
+        !standaloneRecord(ref) ||
         ref.parent?.thread !== candidate.parent?.thread || ref.parent?.session !== candidate.parent?.session ||
         summary.parent?.thread !== candidate.parent?.thread || summary.parent?.session !== candidate.parent?.session ||
         (summary.threadId && summary.threadId !== candidate.thread) || (summary.sessionId && summary.sessionId !== candidate.session) ||
-        ref.nativeAgent || ref.childOf || ref.heldBy || ref.clientCopy || ref.lineage?.length ||
-        (ref.identity && ref.identity !== candidate.native) ||
-        (candidate.path && candidate.path !== ref.path && candidate.path !== realNativePath(ref.path)) ||
-        (summary.threadPath && (candidate.origin === "new" || summary.threadPath !== ref.path)) || summary.nativePaths?.some(path => path !== ref.path)) return
+        (summary.threadPath && summary.threadPath !== ref.path) || summary.nativePaths?.length !== 1 ||
+        summary.nativePaths[0] !== ref.path || summary.nativeIds?.length !== 1) return
       const { session, createdAt } = summary
+      const binding = summary.nativeIds[0]
       if (session.status === "running" || session.status === "starting" || session.harness !== candidate.harness ||
-        session.nativeId !== candidate.native || summary.nativeIds?.some(id =>
-          id.provider !== candidate.harness || id.nativeId !== candidate.native)) return
+        session.nativeId !== candidate.native || binding?.provider !== candidate.harness || binding.nativeId !== candidate.native) return
+      return { ref, summary, locator: candidate.path, session, createdAt }
+    }
+    const checked = (candidate: Candidate, proof?: RecordProof) => {
+      const current = row(candidate)
+      if (!current || !proof) return
+      const { ref, summary, session, createdAt } = current
+      const launch = reviewLaunch(sources.journalRoot, summary, candidate.session, candidate.origin === "new", ref.path)
+      if (!launch || !proof.current(ref, current.locator)) return
       const fields = { session: candidate.session, title: candidate.title || session.title || "Untitled Session",
         folder: session.cwd, harness: session.harness, createdAt }
-      const choice = createHmac("sha256", lifetime).update(JSON.stringify([scope, candidate, fields, session.title,
+      const choice = candidate.session + "." + createHmac("sha256", lifetime).update(JSON.stringify([scope, candidate, fields, session.title, launch, proof.evidence,
         summary.epoch, summary.revision, summary.threadPath, summary.nativePaths, summary.nativeIds,
         ref.path, ref.updatedAt, ref.revision, ref.bytes, ref.title, ref.cwd])).digest("hex")
       return { ...fields, choice }
     }
-    return { store, destination, owner, row }
+    return { store, destination, owner, row, scope, checked }
   }
 
-  methods.handle("mako:review-sessions", (): SessionReview | null => {
-    const current = review()
+  // Provider reads can yield. Rebuild every local check afterward and verify file stamps inside the write lock.
+  // The Session prefix narrows the reads only. The MAC still covers every field and the exact account.
+  const prepare = async (choices?: string[]) => {
+    const initial = review()
+    if (!initial) return
+    const selected = choices && new Set(choices.map(choice => choice.split(".", 1)[0]))
+    if (selected && (!selected.size || selected.size !== choices?.length)) return
+    const readers = reviewReaders(sources.place)
+    const proofs = new Map<string, RecordProof>()
+    try {
+      for (const candidate of initial.store.reviewCandidates(initial.owner)) {
+        if (selected && !selected.has(candidate.session)) continue
+        const row = initial.row(candidate)
+        if (!row) continue
+        const proof = await readers.check(row.ref, row.locator)
+        if (proof) proofs.set(candidate.session, proof)
+      }
+    } finally {
+      readers.close()
+    }
+    return { store: initial.store, scope: initial.scope, proofs }
+  }
+  const recheck = (prepared: Awaited<ReturnType<typeof prepare>>) => {
+    const current = prepared && review()
+    if (!current || prepared.scope !== current.scope || prepared.store !== current.store) return
+    return { ...current, checked: (candidate: Candidate) => current.checked(candidate, prepared.proofs.get(candidate.session)) }
+  }
+  methods.handle("mako:review-sessions", async (): Promise<SessionReview | null> => {
+    const current = recheck(await prepare())
     if (!current) return null
-    const sessions = current.store.reviewCandidates(current.owner).flatMap(candidate => current.row(candidate) ?? [])
+    const sessions = current.store.reviewCandidates(current.owner).flatMap(candidate =>
+      current.checked(candidate) ?? [])
     return { ...current.destination, sessions: sessions.sort((a, b) => b.createdAt - a.createdAt) }
   })
-  methods.handle("mako:confirm-sessions", (choices: string[]) => {
-    const current = review()
-    if (!current || !current.store.confirmSessions(current.owner, choices, candidate => current.row(candidate)?.choice)) return false
+  methods.handle("mako:confirm-sessions", async (choices: string[]) => {
+    const current = recheck(await prepare(choices))
+    if (!current || !current.store.confirmSessions(current.owner, choices, candidate =>
+      current.checked(candidate)?.choice)) return false
     sources.changed()
     return true
   })

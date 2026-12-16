@@ -30,7 +30,8 @@ import {
   PromptAttachmentSchema,
   RequestRetrySchema,
 } from "../contracts/conversation-control.js"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
+import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
@@ -712,6 +713,45 @@ export function bindingMetadata({ session, control }: Pick<LiveSnapshot, "sessio
   if (!binding || binding.provider !== session.harness || binding.nativeId !== session.nativeId)
     return { path: undefined, pin: null }
   return { path: binding.path, pin: binding.account === "" ? null : binding.account }
+}
+
+/** A path recorded after a first send is normal. A resume, imported base or transfer is not a fresh launch. */
+export function reviewLaunch(root: string, summary: LiveSummary, session: string, tab: boolean, path: string) {
+  const { id, harness, nativeId } = summary.session
+  if (!UuidSchema.safeParse(id).success) return
+  try {
+    const file = join(realpathSync(root), id + ".sqlite")
+    if (realpathSync(file) !== file) return
+    const { database } = openReadOnly(file)
+    try {
+      database.exec("BEGIN")
+      const text = metadataRow(database)
+      if (!text) return
+      const saved = MetadataSchema.parse(JSON.parse(text))
+      const { control, baseSource } = saved
+      const binding = control?.bindings[0]
+      const progress = database.prepare("SELECT revision FROM progress WHERE id=1").get()
+      if (!control || control.ancestry || control.merges.length || control.transfers.length || control.questions?.length ||
+        saved.permissions.length || saved.baseSupplied !== undefined || saved.createdAt !== summary.createdAt ||
+        saved.session.id !== id || saved.session.harness !== harness || saved.session.nativeId !== nativeId ||
+        saved.session.status === "running" || saved.session.status === "starting" ||
+        saved.threadPath !== summary.threadPath || Math.max(saved.revision, Number(progress?.revision ?? 0)) !== summary.revision ||
+        ((tab || control.session !== undefined) && control.session !== session) ||
+        control.bindings.length !== 1 || control.activeBindingId !== id || binding?.id !== id || binding.resumed ||
+        binding.lost || binding.seeded || !binding.includesBase || binding.nativeId !== nativeId ||
+        binding.provider !== harness || binding.path !== path) return
+      if (baseSource && (baseSource.path !== path || baseSource.nativeId !== nativeId || baseSource.harness !== harness)) return
+      const base = database.prepare(`SELECT json_extract(value,'$.ref.harness') AS harness,
+        json_extract(value,'$.ref.nativeId') AS native, json_extract(value,'$.ref.path') AS path
+        FROM base WHERE id=1 AND json_type(value)<>'null'`).get()
+      if (base && (!baseSource || base.path !== path || base.native !== nativeId || base.harness !== harness)) return
+      return createHash("sha256").update(text).update(JSON.stringify(base ?? null)).digest("hex")
+    } finally {
+      database.close()
+    }
+  } catch {
+    return
+  }
 }
 
 /** What a journal's metadata row says about the conversation, without its content. */
