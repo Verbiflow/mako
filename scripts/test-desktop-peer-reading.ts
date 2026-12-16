@@ -17,6 +17,8 @@ import { LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/li
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
+import { readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
+import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { ownedSessions, withThreadNames } from "@mako/host/conversations/session-report"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
@@ -71,6 +73,7 @@ async function pair(t: TestContext, count = 1, mixed = false) {
     seq: 1, rows: [row, sibling], quiet: false, enrolled: true, allowed: true, text: "first",
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed, cold: false, coldReads: 0,
   }
+  const hidden = new Set<string>()
   const calls: string[] = []
   const ids: string[] = []
   const events: RuntimeEvent[] = []
@@ -124,7 +127,7 @@ async function pair(t: TestContext, count = 1, mixed = false) {
   const home = await launch(mac)
   const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
     runtimeId: "d-" + mac, build: "test", watch: (ids) => { for (const id of ids) watched.add(id) },
-    invoke: async (channel, args) => {
+    invoke: async (channel, args, caller = "web", history) => withHostClient(caller, async () => {
       const id = String(args[0])
       calls.push(channel)
       ids.push(id)
@@ -138,7 +141,14 @@ async function pair(t: TestContext, count = 1, mixed = false) {
       if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
       if (channel === "mako:live-read") {
         if (state.mixed) return encodeRuntimeValue({ old: true })
-        const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null, async () => {
+        const access = (): PeerHistoryAccess | undefined => value && state.enrolled ? {
+          enrollment: mac, hidden, summary: () => value,
+          store: { journalPlacement: () => ({ thread: ThreadIdSchema.parse(value.threadId), session: SessionIdSchema.parse(value.sessionId) }),
+            execution: () => undefined },
+          published: { conversations: new Set([id]), threads: new Set([value.threadId!]), sessions: new Set([value.sessionId!]),
+            natives: new Map(), review: false },
+        } : undefined
+        const cold = async () => {
           if (!state.cold || !value || id !== parent) return
           const folder = join(root, mac)
           if (!state.coldReads++) {
@@ -148,12 +158,15 @@ async function pair(t: TestContext, count = 1, mixed = false) {
           const journal = ColdJournal.open(folder, id)
           assert.ok(journal)
           return { journal, snapshot: { ...value, blocks: [] }, still: () => true }
+        }
+        return readPeerHistory(access, id, async () => {
+          const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null, cold)
+          await state.before(id)
+          return encodeRuntimeValue(chunk)
         })
-        await state.before(id)
-        return encodeRuntimeValue(chunk)
       }
       return unexpected()
-    },
+    }, history),
   })
   let owner = await serve()
   let router = await launch(windows)
@@ -181,7 +194,7 @@ async function pair(t: TestContext, count = 1, mixed = false) {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 50_000 })
-  return { state, row, sibling, mac, agents, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     offline: async () => {
       owner.close()
       state.quiet = true
@@ -551,4 +564,24 @@ test("a joined multipart foreground edit replaces the saved page without another
   assert.ok(snapshot.copy)
   assert.ok(JSON.stringify(snapshot.base).includes(d.state.text))
   assert.equal(d.operations.length - start, 2)
+})
+
+test("a hidden owner journal cannot finish a foreground read or serve the next part", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  const sent = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.text = "private"
+  d.state.revision++
+  d.state.before = async () => { sent.resolve(); await release.promise }
+  const read = d.bridge.liveRead(id, { kind: "snapshot" })
+  await sent.promise
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  release.resolve()
+  await assert.rejects(read, /no longer shared/)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "part", record: randomUUID(), offset: 0 }), /no longer shared/)
+  assert.ok(d.saved().every(body => !body.includes("private")))
+  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
+  assert.ok(d.saved().every(body => !body.includes(id)))
 })

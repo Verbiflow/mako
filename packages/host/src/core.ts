@@ -4260,6 +4260,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   void late.runArtifacts.restore().catch((error: Error) => hostWarn("artifacts", "the turns left to copy weren't read back", { error: errorMessage({ error }) }))
   declareConversationMethods(methods, {
     toolRefusals,
+    ...deviceInventory && {
+      peerHistory: () => {
+        const store = threads.store
+        const current = enrollment()
+        if (!store || !current || !publicationOwner()) return
+        return { store, enrollment: current, published: publication(), hidden: threads.archives.hidden(), summary: id => live.listedOne(id) }
+      },
+    },
     heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
     ...(deviceTrust && {
