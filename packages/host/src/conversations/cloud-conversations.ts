@@ -532,7 +532,8 @@ export class CloudConversations {
   readonly #finIndex: PeerFinIndex
   readonly #rosters = new WeakMap<Entry, RosterStamp & { generation: number }>()
   readonly #opening = new WeakMap<Entry, Map<string, symbol>>()
-  #independent = new Set<string>()
+  readonly #listedConversations = new Set<string>()
+  readonly #finOwners = new Map<string, string | null>()
   readonly #peers = new Map<string, Peer>()
   /** The next look at whether a device found off is back, while a window has one of its conversations open. */
   #waking: ReturnType<typeof setTimeout> | undefined
@@ -763,9 +764,17 @@ export class CloudConversations {
     }
   }
 
+  // A row for another Session on this same device can coexist with the Session the parent selected.
+  // An independently listed Session or conversation always keeps its own route.
+  #independent(child: { thread: string; session?: string; conversation?: string }, runtime?: string): boolean {
+    const owner = this.#finOwners.get(child.thread)
+    return (owner !== undefined && owner !== runtime) || !child.session || !child.conversation ||
+      this.#list.sessions().has(child.session) || this.#listedConversations.has(child.conversation)
+  }
+
   /** A copy may only use the exact route confirmed by the parent in this account and generation. */
   finAuthorized(key: ReadingKey): boolean {
-    if (!key.parent || this.#closed || key.account !== this.#accountId || this.#independent.has(key.thread)) return false
+    if (!key.parent || this.#closed || key.account !== this.#accountId || this.#independent(key, `d-${key.device}`)) return false
     const row = this.#finParent(key.parent.conversation)
     const saved = row && this.#finIndex.get(key.account, row, key.thread)
     return !!saved && sameReading(saved, key)
@@ -778,7 +787,7 @@ export class CloudConversations {
     const row = this.#finParent(entry.finOf.conversationId)
     const key = row && this.#finIndex.get(this.#accountId, row, thread)
     if (key && key.conversation === id && key.session === entry.summary?.sessionId &&
-        key.nativeId === entry.nativeId && key.harness === entry.harness && !this.#independent.has(thread)) return key
+        key.nativeId === entry.nativeId && key.harness === entry.harness && !this.#independent(key, entry.runtime)) return key
     return undefined
   }
 
@@ -809,11 +818,11 @@ export class CloudConversations {
     }
     this.#rosters.set(entry, { generation: key.generation, ...stamp })
     this.#finIndex.record(key.account, row, locations.filter(({ agent }) =>
-      agent.child && !this.#independent.has(agent.child.thread)), !this.#list.quietSince(key.device))
+      agent.child && !this.#independent(agent.child, entry.runtime)), !this.#list.quietSince(key.device))
   }
 
   #reconcileFins(): void {
-    this.#finIndex.reconcile(this.#accountId, (key) => key.parent && !this.#independent.has(key.thread)
+    this.#finIndex.reconcile(this.#accountId, (key) => key.parent && !this.#independent(key, `d-${key.device}`)
       ? this.#finParent(key.parent.conversation) : undefined, (device) => !this.#list.quietSince(device))
   }
 
@@ -851,8 +860,8 @@ export class CloudConversations {
     const offline = () => {
       if (!runtime || !peer || !current()) return null
       const latest = this.#finParent(id)
-      const key = latest && !this.#independent.has(thread) ? this.#finIndex.get(account, latest, thread) : undefined
-      if (!key?.parent) {
+      const key = latest && this.#finIndex.get(account, latest, thread)
+      if (!key?.parent || this.#independent(key, runtime)) {
         // The parent is the only known conversation. The existing device recovery check can relist it.
         if (!peer.off) this.#deviceOff(parent, peer, path)
         peer.off?.readers.add(parent)
@@ -881,7 +890,7 @@ export class CloudConversations {
         return null
       }
       const latest = this.#finParent(id)
-      if (latest && !this.#independent.has(thread)) this.#finIndex.record(account, latest, [location], true, thread)
+      if (latest && !this.#independent(location.agent.child, runtime)) this.#finIndex.record(account, latest, [location], true, thread)
       const entry = this.#registerFin(parent, source, thread, location)
       if (!entry) {
         this.#finIndex.forget(id, thread)
@@ -919,7 +928,7 @@ export class CloudConversations {
       // The Fin may already have its own account row. Never demote it to a route through the parent.
       return held.accountListed && held.parent?.thread === source.threadId && held.parent?.session === source.sessionId ? known : null
     }
-    if (this.#independent.has(thread) || this.#options.threads?.()?.journalPlacement(conversationId)) return null
+    if (this.#independent(child, parent.runtime) || this.#options.threads?.()?.journalPlacement(conversationId)) return null
     const summary: LiveSummary = {
       session: { id: conversationId, harness: agent.provider, title: agent.title, cwd: "", status: "ready",
         connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
@@ -2952,7 +2961,14 @@ export class CloudConversations {
       // Said on this listing alone: a later one (a rename) carries no fact, so a window reloaded since never hears it again.
       listed.push(fact ? { ...summary, attention: { kind: fact.kind, key: fact.key } } : summary)
     }
-    this.#independent = new Set(everyRow.map((row) => row.thread))
+    this.#listedConversations.clear()
+    this.#finOwners.clear()
+    for (const row of everyRow) {
+      this.#listedConversations.add(row.conversation)
+      const owner = row.runsOn.kind === "device" && !row.capture && !row.move ? `d-${row.runsOn.deviceId}` : null
+      const previous = this.#finOwners.get(row.thread)
+      this.#finOwners.set(row.thread, previous === undefined || previous === owner ? owner : null)
+    }
     this.#reading?.listed(everyRow, only, device => !!this.#list.quietSince(device))
     this.#reconcileFins()
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.

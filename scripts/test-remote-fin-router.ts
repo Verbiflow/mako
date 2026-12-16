@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
+import { withHostClient } from "@mako/host/base/host-client"
 import { Payload } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
@@ -52,7 +53,7 @@ async function desk(t: TestContext, independent = false) {
   const operations: { op: string; passive: boolean }[] = []
   const updates: Parameters<FinWindow["update"]>[0][] = []
   const removed: string[] = []
-  const state = { missing: false, afterLookup: async () => {}, beforeRead: async () => {}, beforeLookup: async () => {} }
+  const state = { wrongSession: false, missing: false, afterLookup: async () => {}, beforeRead: async () => {}, beforeLookup: async () => {} }
   const events: RuntimeEvent[] = []
   const listeners = new Set<(event: HostEvent) => void>()
   const notify = (event: HostEvent) => { for (const listener of [...listeners]) listener(event) }
@@ -74,7 +75,7 @@ async function desk(t: TestContext, independent = false) {
         return encodeRuntimeValue(finLocation(row, agents, String(args[1])))
       }
       const agent = agents.find((agent) => agent.child.conversation === id)
-      const value = id === parent ? snapshot : agent && { ...page(childRow(agent.child)), parent: { thread: row.thread, session: row.session } }
+      const value = id === parent ? snapshot : agent && { ...page(childRow(agent.child)), revision: state.wrongSession ? 1 : 2, ...(state.wrongSession && { sessionId: randomUUID() }), parent: { thread: row.thread, session: row.session } }
       if (channel === "mako:live-read") return encodeRuntimeValue(await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null))
       if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
       if (channel === "mako:live-snapshot") return encodeRuntimeValue(value)
@@ -419,4 +420,73 @@ test("a reconnect during a selection replaces the retained copy", async (t) => {
   await t.waitFor(() => assert.equal(acpStore.get().conversations[d.first.conversation]?.blocks[0]?.id, "answer"))
   assert.equal(d.copies.length, 1)
   assert.equal(acpStore.get().conversations[d.first.conversation]?.copy, undefined)
+})
+
+test("an older host's inconsistent Session cannot enter the selected transcript", async (t) => {
+  const d = await desk(t)
+  const { listLive, acpStore } = await renderer(t, d)
+  const { readLiveSnapshot } = await import("../src/state/live-history")
+  const selected = await d.bridge.remoteFin(d.parent, d.first.thread)
+  assert.ok(selected)
+  listLive([selected])
+  d.state.wrongSession = true
+  await assert.rejects(readLiveSnapshot(d.first.conversation), /Session changed/)
+  assert.equal(acpStore.get().conversations[d.first.conversation]?.hydrated, false)
+  d.state.wrongSession = false
+  assert.equal((await readLiveSnapshot(d.first.conversation))?.sessionId, selected.sessionId)
+})
+
+test("an incoming live-fin asks the local owner and never bounces through remote-fin", async (t) => {
+  const d = await desk(t)
+  d.off()
+  d.change({ type: "device-quiet", deviceId: d.mac, since: d.row.activityAt })
+  d.router.finRoster(d.key, d.locations, { revision: 1 })
+  const result = await withHostClient("gateway:desktop:" + d.mac,
+    () => d.router.route("mako:live-fin", [d.parent, d.first.thread]))
+  assert.equal(result.handled, false)
+  assert.deepEqual(d.operations, [])
+  assert.deepEqual(d.copies, [])
+})
+
+test("missing copies recover when the owner returns and later flaps", async (t) => {
+  const d = await desk(t)
+  d.router.finRoster(d.key, d.locations, { revision: 1 })
+  d.state.missing = true
+  for (let i = 0; i < 2; i++) {
+    d.off()
+    const selected = await d.bridge.remoteFin(d.parent, d.first.thread)
+    assert.equal(selected?.session.id, d.first.conversation)
+    await assert.rejects(d.bridge.liveSnapshot(d.first.conversation), /is off.*no copy/)
+    const start = d.events.length
+    await d.back()
+    await t.waitFor(() => assert.ok(d.events.slice(start).some((event) => event.type === "live-listed" &&
+      decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).ownerBack)))
+    assert.equal((await d.bridge.liveSnapshot(d.first.conversation))?.blocks[0]?.id, "answer")
+  }
+  assert.equal(d.copies.length, 2)
+  assert.ok(d.operations.every(({ passive }) => passive))
+})
+
+test("a different Session on the same device does not mask the owner's current Fin", async (t) => {
+  const d = await desk(t)
+  const older = { ...d.own, conversation: randomUUID(), session: randomUUID(), nativeId: "older" }
+  d.change({ type: "sessions-listed", sessions: [older] })
+  const selected = await d.bridge.remoteFin(d.parent, d.first.thread)
+  assert.equal(selected?.sessionId, d.first.session)
+  const key = d.router.finKey(d.first.conversation)!
+  assert.ok(d.router.finAuthorized(key))
+  d.change({ type: "sessions-listed", sessions: [{ ...older, runsOn: { kind: "device", deviceId: randomUUID() } }] })
+  assert.equal(d.router.finAuthorized(key), false)
+  assert.equal(await d.bridge.remoteFin(d.parent, d.first.thread), null)
+})
+
+test("changing the parent's binding invalidates a saved route without a generation change", async (t) => {
+  const d = await desk(t)
+  d.router.finRoster(d.key, d.locations, { revision: 1 })
+  const key = d.updates[0]!
+  assert.ok(d.router.finAuthorized(key))
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, nativeId: "different-parent" }] })
+  assert.equal(d.router.finAuthorized(key), false)
+  d.router.finRoster(d.key, d.locations, { revision: 2 })
+  assert.equal(d.router.finAuthorized(key), false)
 })

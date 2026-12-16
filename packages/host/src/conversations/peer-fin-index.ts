@@ -13,7 +13,7 @@ const owner = identity.extend({
 export type ReadingKey = z.infer<typeof owner> & { parent?: z.infer<typeof identity> }
 type Location = z.infer<typeof FinLocationSchema>
 const saved = owner.extend({
-  parent: identity, seen: z.number(), started: z.int().nonnegative(), activity: z.int().nonnegative().optional(),
+  parent: identity, parentHarness: id, parentNativeId: id.optional(), seen: z.number(), started: z.int().nonnegative(), activity: z.int().nonnegative().optional(),
   // The account's first hundred cannot confirm another child's continued membership after a change.
   overflowAt: z.string().max(64).optional(),
 })
@@ -40,6 +40,7 @@ export function readingOwner(account: string, row: ListedSession): ReadingKey | 
 
 function permits(route: Route, account: string, row: ListedSession): boolean {
   if (route.account !== account || row.runsOn.kind !== "device" || route.device !== row.runsOn.deviceId ||
+      route.parentHarness !== row.harness || route.parentNativeId !== row.nativeId ||
       route.generation !== row.generation || row.move || row.capture || row.thread !== route.parent.thread ||
       row.session !== route.parent.session || row.conversation !== route.parent.conversation ||
       route.seen < Date.now() - SYNC_WINDOW_MS || route.seen > Date.now()) return false
@@ -107,7 +108,7 @@ export class PeerFinIndex {
       if (started === undefined) continue
       const activity = Math.max(started, agent.observedAt ?? 0, agent.since ?? 0, agent.settledAt ?? 0)
       const route = saved.safeParse({
-        account, device: scope.device, generation: scope.generation, parent: { ...parent, conversation: row.conversation },
+        account, parentHarness: scope.harness, parentNativeId: scope.nativeId, device: scope.device, generation: scope.generation, parent: { ...parent, conversation: row.conversation },
         thread: child.thread, session: child.session, conversation: child.conversation, harness: agent.provider,
         nativeId: child.nativeId, started, activity, seen,
         ...(!fin && { overflowAt: row.listedAt }),
