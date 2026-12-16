@@ -148,6 +148,8 @@ export interface ApexesDeps {
   archived?(conversation: string): boolean
   /** The person's data: each Apex's files are in `apexes/<thread>`, the layered rules in `rule-layers.json`. */
   userRoot: string
+  /** Resolved at each read or save because a host can change accounts. */
+  rulesRoot?(): string
   emit(event: HostEvent): void
   /** The title a conversation's harness gave its session, as its row shows it; none where the catalog has none. */
   sessionTitle?(conversation: string): string | undefined
@@ -209,6 +211,8 @@ const RuleLayersFileSchema = z.lazy(() => z.looseObject({
     sharedAt: z.number().optional().catch(undefined),
   })).catch({}),
   memories: z.array(z.unknown()).catch([]),
+  detached: z.array(z.object({ folder: z.string(), project: z.string().nullable(), layers: z.unknown().optional(), memories: z.array(z.unknown()) })).optional(),
+  trusted: z.array(z.string()).optional(),
 }))
 type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 /** `rule-layers.json` as the account follow reads and changes it (`tools/rules-account.ts`). */
@@ -1184,7 +1188,7 @@ export class Apexes {
    * is never written over (`unreadable`), so nothing the person wrote is lost to this build.
    */
   private layers(): RuleLayersFile & { unreadable?: true } {
-    const path = join(this.deps.userRoot, "rule-layers.json")
+    const path = join(this.deps.rulesRoot?.() ?? this.deps.userRoot, "rule-layers.json")
     if (!existsSync(path)) return { version: 1, folders: {}, memories: [] }
     try {
       const parsed = RuleLayersFileSchema.safeParse(JSON.parse(readFileSync(path, "utf8")))
@@ -1198,8 +1202,7 @@ export class Apexes {
 
   private saveLayers(file: RuleLayersFile & { unreadable?: true }): void {
     if (file.unreadable) throw new Error("Mako can't read your saved rules file (rule-layers.json), so it won't write over it. A newer Mako may have written it: update Mako.")
-    mkdirSync(this.deps.userRoot, { recursive: true })
-    publishFileSync(join(this.deps.userRoot, "rule-layers.json"), `${JSON.stringify(file, null, 2)}\n`)
+    publishFileSync(join(this.deps.rulesRoot?.() ?? this.deps.userRoot, "rule-layers.json"), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
   }
 
   private memories(file: RuleLayersFile, folder: string | undefined): Memory[] {
@@ -1428,7 +1431,9 @@ export class Apexes {
     const folder = input.scope === "you" ? undefined : input.folder
     const original = namedUuid(`memory:${input.scope}:${folder ?? ""}:${topic.toLowerCase()}`)
     const reusable = input.merges ? undefined : before
-    const id = reusable?.id ?? (memories.some((memory) => memory.id === original) ? randomUUID() : original)
+    // The same topic at a reused path must never overwrite the other project's account lesson.
+    const reusedPath = folder && file.detached?.some((entry) => entry.folder === folder)
+    const id = reusable?.id ?? (reusedPath || memories.some((memory) => memory.id === original) ? randomUUID() : original)
     // The older one it replaces, in the same scope and folder, by its topic.
     const replaces = input.replaces?.trim().toLowerCase()
     const older = replaces ? currentLesson(memories, { scope: input.scope, folder, topic: replaces }) : undefined

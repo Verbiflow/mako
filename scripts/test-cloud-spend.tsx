@@ -4,7 +4,7 @@ import { CLOUD_SPEND_DEFAULT_CENTS, CLOUD_SPEND_MAX_CENTS, type FinChoicesReadin
 import { FinLimit } from "@/components/settings/fins-section"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { applyCloudSpend, setCloudSpend, spendCents, spendDollars, spendToSave } from "@/state/cloud-spend"
-import { finDefaultsStore } from "@/state/fin-defaults"
+import { finDefaultsStore, loadFinDefaults } from "@/state/fin-defaults"
 
 /**
  * Settings › Models' "Cloud spend a day": the person's ceiling on the cloud's daily spend, which the account holds its
@@ -69,5 +69,55 @@ refuse = true
 await assert.rejects(setCloudSpend(9_000))
 finDefaultsStore.set({ reading: reading({ atOnce: 8, dailySpendCents: 3_550 }) })
 assert.match(field(limits()), /value="35\.50"/, "a save that failed shows what's kept")
+
+function holdSpend(cents: number) {
+  const answer = Promise.withResolvers<void>()
+  Object.assign(window.mako!, { setPreference: () => answer.promise })
+  const saving = setCloudSpend(cents)
+  return {
+    accept() {
+      answer.resolve()
+      return saving
+    },
+    refuse() {
+      answer.reject(new Error("refused"))
+      return assert.rejects(saving, /refused/)
+    },
+  }
+}
+
+// A host snapshot supersedes a pending save even if it matches the optimistic amount.
+for (const incoming of [1_200, 5_000]) {
+  applyCloudSpend(4_000)
+  const held = holdSpend(5_000)
+  applyCloudSpend(incoming)
+  await held.refuse()
+  assert.equal(/value="([^"]+)"/.exec(field(limits()))?.[1], spendDollars(incoming))
+}
+
+// A late success cannot become the rollback value. Nor can a refused edit below a second pending edit.
+const late = holdSpend(2_500)
+applyCloudSpend(1_200)
+await late.accept()
+const earlier = holdSpend(1_000)
+const later = holdSpend(3_000)
+await earlier.refuse()
+assert.match(field(limits()), /value="30"/, "the newer edit stays visible")
+await later.refuse()
+assert.match(field(limits()), /value="12"/, "both edits failed, so the latest host amount stands")
+
+// The limits shown beside the field also come from the latest read across a reconnect.
+const original = Promise.withResolvers<FinChoicesReading>()
+Object.assign(window.mako!, { finDefaults: () => original.promise })
+const oldRead = loadFinDefaults()
+const current = Promise.withResolvers<FinChoicesReading>()
+Object.assign(window.mako!, { finDefaults: () => current.promise })
+const newRead = loadFinDefaults()
+original.resolve(reading({ unavailable: "no-cloud" }))
+await oldRead
+assert.ok(field(limits()), "an earlier read cannot remove the field")
+current.resolve(reading({ atOnce: 4, dailySpendCents: 1_200 }))
+await newRead
+assert.match(text(limits()), /4 at once · \$12\.00 a day/)
 
 console.log("Cloud spend a day: $20 by default, dollars as typed, kept on Return or leaving, a bad number never kept, the preference sent in cents")

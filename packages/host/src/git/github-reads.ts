@@ -5,7 +5,7 @@ import { GITHUB_REPOSITORY_LOOKUP_FAILED, GITHUB_SIGN_IN_LOCKED, githubRateLimit
 /** A cheap repository list; checks belong to individual PRs whose heads a caller is actually using. */
 const LIST_FIELDS = "number,title,url,headRefName,headRefOid,state,isDraft,author,updatedAt,isCrossRepository"
 // Explicit API calls expose rate-limit headers that `gh pr list/view` hide.
-const PULL_SELECTION = `number title body state isDraft url headRefName headRefOid baseRefName additions deletions changedFiles mergeable reviewDecision createdAt updatedAt isCrossRepository author { login }
+const PULL_SELECTION = `id number title body state isDraft url headRefName headRefOid baseRefName additions deletions changedFiles mergeable reviewDecision createdAt updatedAt isCrossRepository author { login }
  latestReviews(first:100) { pageInfo { hasNextPage } nodes { author { login } state submittedAt } }
  commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:100) { pageInfo { hasNextPage } nodes {
   __typename ... on StatusContext { context state targetUrl }

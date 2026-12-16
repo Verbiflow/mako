@@ -39,6 +39,15 @@ export function misleadingPathText(path: string): boolean {
  */
 export function linkableLocalFolder(path: string, windows: boolean): boolean {
   if (!path || path.length > LINKED_FOLDER_MAX_LENGTH || misleadingPathText(path)) return false
-  if (windows) return /^[A-Za-z]:[\\/]/.test(path) && !path.slice(2).includes(":") && !windowsRemoteOrDevicePath(path)
-  return path.startsWith("/") && !path.startsWith("//")
+  return localProjectPath(path, windows) && (!windows || !path.slice(2).includes(":"))
+}
+
+/**
+ * A project must name its own root before the host resolves it. Windows would otherwise
+ * give a synced /Users/… path the current drive, which can point into an unrelated checkout.
+ */
+export function localProjectPath(path: string, windows: boolean): boolean {
+  return windows
+    ? /^[A-Za-z]:[\\/]/.test(path) && !windowsRemoteOrDevicePath(path)
+    : path.startsWith("/") && !path.startsWith("//")
 }

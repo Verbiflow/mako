@@ -4,6 +4,7 @@
 // stopped turn left. The person's case of 2026-11-03: "Send now" on a message queued behind a Cursor cloud
 // Thread's turn, which Cursor's SDK held 88 s, until that turn ended, while the composer said it was steering.
 import assert from "node:assert/strict"
+import { withHostClient } from "@mako/host/base/host-client"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -149,9 +150,10 @@ try {
       const queuedId = randomUUID()
       if (kind === "steer-queued") w.owner.submit(w.id, queuedId, words)
       const input: LiveActionInput = kind === "steer"
-        ? { kind, id: randomUUID(), requestId: w.first, text: words, attachments: [] }
+        ? { kind, id: randomUUID(), requestId: w.first, text: words, attachments: [{ name: "note.txt", mimeType: "text/plain", data: "bm90ZQ==" }] }
         : { kind, id: randomUUID(), requestId: w.first, queuedRequestId: queuedId, text: words, attachments: [] }
-      const receipt = await held("the steer's receipt", w.owner.act(w.id, input))
+      const receipt = await held("the steer's receipt", withHostClient("gateway:desktop:fixture", () => w.owner.act(w.id, input)))
+      assert.ok(!JSON.stringify([receipt, w.owner.snapshot(w.id)]).includes("bm90ZQ=="))
       assert.equal(receipt.state.kind, "accepted", "the steer's receipt says it's taken at once")
       assert.deepEqual(w.steers, [], "the harness's own steer, which would wait for the command, isn't used")
       await until("the message reaching the agent", () => w.prompts.length === 2)

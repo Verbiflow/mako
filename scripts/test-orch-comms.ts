@@ -65,7 +65,9 @@ function finishedLines(): void {
   const text = digest([notice("Opened the PR. Its CI is green.", {
     artifacts: [{ kind: "pull-request", ref: "https://example.com/acme/pull/7", label: "PR #7" }, { kind: "file", ref: "docs/report.md" }],
   })], "0 working, 1 ended.")
-  assert.match(text, /1 finished:\n {2}• "docs" \(Codex\) done: Opened the PR\. Its CI is green\.\n {4}pull-request: https:\/\/example\.com\/acme\/pull\/7 \(PR #7\)\n {4}file: docs\/report\.md\n/, "every artifact by its ref, its label beside it")
+  assert.equal(readFinReports(text).reports[0]?.line, "Opened the PR. Its CI is green.")
+  assert.equal(text.split("Opened the PR.").length, 2)
+  assert.match(text, /1 finished:\n {2}• "docs" \(Codex\) done\n {4}pull-request: https:\/\/example\.com\/acme\/pull\/7 \(PR #7\)\n {4}file: docs\/report\.md\n/, "every artifact by its ref, its label beside it")
 }
 
 async function shiver(): Promise<void> {
@@ -649,6 +651,11 @@ async function manyReports(): Promise<void> {
 
   const long: Notice = { ...many[0]!, id: "notice:long", fin: { name: "x".repeat(500), harness: "codex" }, label: `"${"x".repeat(500)}" (Codex)` }
   const kept = readFinReports(digest([long, many[1]!], "2 ended."))
+  assert.ok(kept.text.includes("Fin 0 finished."), "the refused card's summary stays in prose")
+  const huge = many.slice(0, FIN_REPORTS_MAX).map((item, i) => ({ ...item, report: { ...item.report, summary: `Case ${i} ${"展".repeat(4000)}` } }))
+  const fallback = readFinReports(digest(huge, "64 ended."))
+  assert.equal(fallback.reports.length, 0)
+  assert.ok(huge.every((_, i) => fallback.text.includes(`Case ${i} `)), "an oversized block leaves every result in prose")
   assert.deepEqual(kept.reports.map((card) => card.name), ["fin-1"], "a card its schema refuses is left to the words, the rest kept")
 
   // The Apex's queue, as the producer sees it: each digest an entry, the newest unsent one open to join.

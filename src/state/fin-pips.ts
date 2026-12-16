@@ -23,7 +23,7 @@ function pipOf(agent: NativeAgent): string {
 
 /** As the roster lists them; from its counts alone while this window holds only the host's rollup. */
 export function pipsOf(children: readonly NativeAgent[], counts: Rollup): Pips {
-  if (!children.length) return "n".repeat(counts.needs) + "w".repeat(counts.working) + "q".repeat(counts.queued) + "i".repeat(counts.idle) + "f".repeat(counts.failed) + "d".repeat(counts.done)
+  if (children.length < counts.total) return "n".repeat(counts.needs) + "w".repeat(counts.working) + "q".repeat(counts.queued) + "i".repeat(counts.idle) + "f".repeat(counts.failed) + "d".repeat(counts.done)
   let held = byChildren.get(children)
   if (held === undefined) {
     held = children.map(pipOf).join("")

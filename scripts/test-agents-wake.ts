@@ -276,7 +276,7 @@ async function finishOnly(): Promise<void> {
   try {
     const apex = await w.apex("claude")
     const answer = started(await w.agents.start(apex.caller, { brief: { objective: "Merge the fix" }, harness: "codex", wake: "finish", clientKey: "m", cwd: w.root }))
-    assert.match(answer.next, /its questions go to the person/)
+    assert.equal(answer.next, "End your turn after starting your Fins. Results wake you. Questions go to the person. Never poll.")
     await w.settle()
     assert.equal(wakesOf(w, apex.conversation).length, 0, "the question didn't wake the Apex")
     const listed = await w.agents.list(apex.caller, {})

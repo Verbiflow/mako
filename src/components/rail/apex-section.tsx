@@ -25,7 +25,7 @@ export interface ApexSlotRow {
   created: number
   /** An Apex the person made; a Thread filed in a folder before it is only its row, never a tile. */
   made: boolean
-  /** Its catalog row, for a pinned Apex's tile; a conversation's row has none and isn't pinned. */
+  /** Its catalog row, for a pinned Apex's tile; a live row without one takes a full line. */
   tileRef: ThreadRef | undefined
 }
 
@@ -36,12 +36,12 @@ const SORT_WORDS = { manual: "Manual", updated: "Updated", created: "Created" } 
  * top, then the person's folders, then the Apexes in none, each list in the sort chosen in the header's `⋯`. A pinned
  * Apex leaves its list for the grid and goes back to it, in its folder, once unpinned.
  */
-export function ApexSection<Row extends ApexSlotRow>({ rows, fold, row }: {
+export function ApexSection<Row extends ApexSlotRow>({ rows, fold, row, pinned }: {
+  pinned: readonly string[]
   rows: readonly Row[]
   fold: { byLead: ReadonlyMap<string, FoldedThread> }
   row: (row: Row) => ReactNode
 }) {
-  const pinned = usePrefs((prefs) => prefs.pinnedThreads)
   const places = usePrefs((prefs) => prefs.railApexes)
   const { tiles, arranged } = useMemo(() => {
     const { tiles, listed } = apexTiles(rows, pinned)
@@ -55,7 +55,9 @@ export function ApexSection<Row extends ApexSlotRow>({ rows, fold, row }: {
     <div data-apex-places>
       {tiles.length ? (
         <div data-apex-tiles className="grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] pb-1">
-          {tiles.map((each) => <ApexTile key={each.key} threadRef={each.tileRef!} folded={fold.byLead.get(each.key)} />)}
+          {tiles.map((each) => each.tileRef
+            ? <ApexTile key={each.key} threadRef={each.tileRef} folded={fold.byLead.get(each.key)} />
+            : <div key={each.key} className="col-span-full">{row(each)}</div>)}
         </div>
       ) : null}
       {arranged.folders.map(({ folder, rows: inside }, index) => (

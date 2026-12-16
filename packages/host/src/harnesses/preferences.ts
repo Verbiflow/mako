@@ -1,34 +1,20 @@
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { existsSync, readFileSync, statSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { z } from "zod"
 import { laterEdit, PreferencesSchema, type PreferenceEntry, type Preferences } from "@mako/protocol/preferences"
 import { publishFileSync } from "../base/published-files.js"
-import { isPreferenceName, PREFERENCE_NAMES, readPreference, type PreferenceName, type PreferenceValue, type PreferenceValues } from "../contracts/preferences.js"
+import { isPreferenceName, PREFERENCE_NAMES, readPreference, type AccountPreferences, type PreferencesAccount, type PreferenceName, type PreferenceValue, type PreferenceSnapshot, type PreferenceValues } from "../contracts/preferences.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { MethodTable } from "../base/methods.js"
 
-/** One account's preferences at a revision, which each change raises: an older one is never taken over a newer. */
-export interface AccountPreferences {
-  /** The account's ID: another account's revisions are its own. */
-  account: string
-  preferences: Preferences
-  revision: number
-}
-
-/** The account's end of them (`GET`/`PATCH /v1/preferences`); undefined from a cloud that doesn't keep them yet. */
-export interface PreferencesAccount {
-  read(): Promise<AccountPreferences | undefined>
-  /** Sends edits; answers every preference the account keeps after them. */
-  write(preferences: Preferences): Promise<AccountPreferences | undefined>
-}
-
 export interface PreferenceDeps {
-  /** `<user root>/preferences.json`: every host of this user (the app, its profiles) reads the same. */
+  /** The original local file, shared across profiles that can sign in separately. */
   file: string
   /** The signed-in account's end, or undefined while signed out, or on a host that acts for no person. */
-  account(): Promise<PreferencesAccount | undefined>
+  account?: PreferencesAccount
   /** What's in effect changed: every window, and every part of this host that mirrors one, hears it. */
-  announce(values: PreferenceValues): void
+  announce(values: PreferenceSnapshot): void
   /** The clock edits are stamped by; a test's own. */
   now?(): number
   log?(message: string, fields?: Record<string, string | number | boolean>): void
@@ -39,13 +25,14 @@ const StoredSchema = z.lazy(() => z.object({
   /** As the account last said them, at its revision. */
   held: PreferencesSchema.catch({}).default({}),
   revision: z.number().int().nonnegative().optional(),
-  account: z.string().optional(),
+  account: z.string().min(1).optional(),
+  origin: z.string().optional(),
   /** Edits made here (or offered from what this device kept before) that the account hasn't taken yet. */
   unsent: PreferencesSchema.catch({}).default({}),
   /** Preferences this device has offered from what it kept before the account kept them: each offered once. */
   offered: z.array(z.string()).catch([]).default([]),
 }))
-type Stored = { held: Preferences; revision?: number; account?: string; unsent: Preferences; offered: string[] }
+type Stored = { held: Preferences; revision?: number; unsent: Preferences; offered: string[] }
 
 /** What a device kept of some preferences before the account kept them, by name: undefined where it kept nothing. */
 export type PreferenceOffers = { [Name in PreferenceName]?: PreferenceValue<Name> | undefined }
@@ -57,30 +44,97 @@ const sameEntry = (left: PreferenceEntry | undefined, right: PreferenceEntry | u
  * owns them: an edit made here is in effect here at once, kept as unsent, and sent; the account's answers and its
  * `preferences-changed` events replace what's held. For each preference the later edit is in effect, by when it was
  * made and then its ID (`laterEdit`), which is how the account settles them too, so this host and the account always
- * agree once they've heard each other. A host that isn't signed in keeps its edits alone, and sends them when it is.
+ * agree once they've heard each other. Edits made while signed out stay local.
  *
- * What a device kept before the account kept them (a Mac's Fin settings, its harness order, a window's theme) is
+ * What a device kept before the account kept them (a Mac's Fin settings and harness order) is
  * offered once, stamped with when it was last edited there (the file's modification time where that's all there is):
  * the account keeps it where it holds nothing newer, so a first sync never replaces a later choice made elsewhere.
  */
 export class PreferenceStore {
   readonly #deps: PreferenceDeps
+  #account: PreferencesAccount | undefined
+  #path: string | undefined
+  #owner: string | undefined
+  #links = 0
+  #retry = false
   #stored: Stored = { held: {}, unsent: {}, offered: [] }
   #readAt = -1
   #syncing: Promise<void> = Promise.resolve()
+  #queued = false
   #last: string | undefined
 
   constructor(deps: PreferenceDeps) {
     this.#deps = deps
+    this.#account = deps.account
+  }
+
+  /** Switch before announcing a new sign-in. A stalled request from the old enrollment cannot delay the new one. */
+  bind(account: PreferencesAccount | undefined): void {
+    if (account === this.#account) return
+    this.#account = account
+    this.#owner = undefined
+    this.#path = undefined
+    this.#readAt = -1
+    this.#retry = false
+    this.#stored = { held: {}, unsent: {}, offered: [] }
+    this.#syncing = Promise.resolve()
+    this.#queued = false
+    this.#last = undefined
+    this.#announce()
+  }
+
+  /** A background task that reads before an await must still be acting for that enrollment when it writes. */
+  bound(): (() => PreferenceStore) | undefined {
+    const account = this.#account
+    if (!account) return undefined
+    return () => {
+      if (account !== this.#account) throw new Error("The account changed.")
+      return this
+    }
+  }
+
+  get #file(): string {
+    this.#path ??= join(dirname(this.#deps.file), "preferences", this.owner, "preferences.json")
+    return this.#path
+  }
+
+  /** The old file has no origin. Only the packaged cloud can claim it, with an account and a revision. */
+  #load(file: string, legacy = false): void {
+    const owner = this.#account
+    try {
+      const saved = StoredSchema.parse(JSON.parse(readFileSync(file, "utf8")))
+      if (saved.account !== owner?.account || saved.origin !== (legacy ? undefined : owner?.origin)) return
+      if (owner && legacy && saved.revision === undefined) return
+      if (!owner && (saved.revision !== undefined || Object.keys(saved.held).length)) return
+      this.#stored = { held: saved.held, unsent: saved.unsent, offered: saved.offered, revision: saved.revision }
+    } catch {
+      this.#deps.log?.("the preferences kept here couldn't be read")
+    }
+  }
+
+  /** Compatibility files are shared across profiles. An older program's edits belong to the owner of the mirror. */
+  get owner(): string {
+    const account = this.#account
+    this.#owner ??= account ? createHash("sha256").update(JSON.stringify([account.origin, account.account])).digest("hex") : "local"
+    return this.#owner
+  }
+
+  /** Repair a failed request on reconnect, without duplicating a successful startup read. */
+  linked(): void {
+    this.#links++
+    if (this.#retry) void this.sync()
   }
 
   /** Every preference in effect: for each, the later of the account's and an edit made here it hasn't taken yet. */
   values(): PreferenceValues {
+    const stored = this.#read()
     const values: PreferenceValues = {}
     for (const name of PREFERENCE_NAMES) {
-      const value = this.value(name)
+      const value = readPreference(name, this.#entry(name, stored)?.value)
       if (value !== undefined) Object.assign(values, { [name]: value })
     }
+    // A clear still retires path placements. Its null is absent from the effective snapshot.
+    if (this.#entry("rail.projectSlots", stored)) delete values["rail.projectOrder"]
     return values
   }
 
@@ -89,8 +143,8 @@ export class PreferenceStore {
    * what's in effect (`held`, the account's) and what this Mac changed that the account hasn't taken yet (`unsent`).
    */
   file(): string {
-    if (!existsSync(this.#deps.file)) this.#write(this.#read())
-    return this.#deps.file
+    if (!existsSync(this.#file)) this.#write(this.#read())
+    return this.#file
   }
 
   /** `name` as it's in effect, or undefined for Mako's default. */
@@ -103,24 +157,22 @@ export class PreferenceStore {
     return this.#entry(name)?.at
   }
 
-  /** Whether `name` has an edit at all, here or in the account: one cleared back to the default counts. */
-  has(name: PreferenceName): boolean {
-    return this.#entry(name) !== undefined
-  }
-
   /** The person changed `name` here (null: back to the default): in effect at once, and the account's once it takes it. */
-  async set<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null): Promise<PreferenceValues> {
+  async set<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null, scope?: string): Promise<PreferenceValues> {
+    if (scope !== undefined && scope !== this.owner) throw new Error("The account changed.")
+    const account = this.#account
     this.change(name, value)
-    await this.sync()
-    return this.values()
+    await this.#syncing
+    return account === this.#account ? this.values() : {}
   }
 
   /** Wait for the write that change already queued. A pending local value is no receipt from the account. */
   async setAndConfirm<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name>): Promise<boolean> {
     this.change(name, value)
+    const account = this.#account
     const edit = this.#read().unsent[name]
     await this.#syncing
-    return edit !== undefined && sameEntry(edit, this.#read().held[name])
+    return account === this.#account && edit !== undefined && sameEntry(edit, this.#read().held[name])
   }
 
   /**
@@ -186,50 +238,70 @@ export class PreferenceStore {
    * held when it's the next revision, and one that skips a revision has the whole set read again.
    */
   heard({ account, preferences, revision }: AccountPreferences, whole: boolean): void {
+    if (this.#account?.account !== account) return
     const stored = this.#read()
-    const same = stored.account === account
-    if (same && stored.revision !== undefined && revision <= stored.revision && !(whole && revision === stored.revision)) return
-    if (!whole && (!same || stored.revision === undefined || revision !== stored.revision + 1)) {
+    if (stored.revision !== undefined && revision <= stored.revision && !(whole && revision === stored.revision)) return
+    if (!whole && (stored.revision === undefined || revision !== stored.revision + 1)) {
       void this.sync()
       return
     }
     const held = whole ? { ...preferences } : { ...stored.held, ...preferences }
     // An edit here the account now holds, or one it holds a later edit than, is sent.
     const unsent = Object.fromEntries(Object.entries(stored.unsent).filter(([key, entry]) => !sameEntry(held[key], entry) && laterEdit(entry, held[key])))
-    this.#write({ ...stored, held, account, revision, unsent })
+    this.#write({ ...stored, held, revision, unsent })
     this.#announce()
   }
 
   /**
    * Sends the account what it hasn't taken and reads its preferences back: at start, on signing in, and when its stream
-   * may have missed an event. One at a time; a failure leaves what's unsent for the next.
+   * may have missed an event. A replay can bring many changes past the same gap before the first answer.
+   * They share the next read. Once it starts, a later change can queue another because the answer may miss it.
    */
   sync(): Promise<void> {
-    const run = this.#syncing.then(() => this.#sync()).catch((error: Error) => {
+    const account = this.#account
+    if (!account || this.#queued) return this.#syncing
+    this.#queued = true
+    this.#syncing = this.#syncing.then(() => {
+      if (account !== this.#account) return
+      this.#queued = false
+      return this.#sync(account)
+    }).catch((error: Error) => {
+      if (account !== this.#account) return
       this.#deps.log?.("the account's preferences couldn't be read or written; kept here until the next sync", { error: this.#read().unsent["mcp.list"] ? "MCP list pending" : error.message })
     })
-    this.#syncing = run
-    return run
+    return this.#syncing
   }
 
   /** Background sync can keep working offline. A move needs a positive answer before warming the destination. */
   syncForMove(): Promise<void> {
-    const run = this.#syncing.then(() => this.#sync(true))
+    const account = this.#account
+    const run = this.#syncing.then(() => this.#sync(account, true))
     this.#syncing = run.catch(() => undefined)
     return run
   }
 
-  async #sync(required = false): Promise<void> {
-    const account = await this.#deps.account()
-    const { unsent, account: before } = this.#read()
-    const answer = Object.keys(unsent).length ? await account?.write(unsent) : await account?.read()
-    if (!answer) {
-      if (required) throw new Error("The account didn’t answer the move’s preferences check.")
+  async #sync(account: PreferencesAccount | undefined, required = false): Promise<void> {
+    if (account !== this.#account) throw new Error("The account changed during the move’s preferences check.")
+    const links = this.#links
+    this.#retry = false
+    const { unsent } = this.#read()
+    let answer: AccountPreferences | undefined
+    try {
+      answer = Object.keys(unsent).length ? await account?.write(unsent) : await account?.read()
+    } catch (error) {
+      if (account === this.#account) {
+        this.#retry = true
+        // The link may have reopened while the failed request was still in flight.
+        if (links !== this.#links) void this.sync()
+      }
+      throw error
+    }
+    if (account !== this.#account || (answer && answer.account !== account?.account)) {
+      if (required) throw new Error("The account changed during the move’s preferences check.")
       return
     }
-    const current = this.#read().account
-    if (current !== before && current !== answer.account) {
-      if (required) throw new Error("The account changed during the move’s preferences check.")
+    if (!answer) {
+      if (required) throw new Error("The account didn’t answer the move’s preferences check.")
       return
     }
     this.heard(answer, true)
@@ -243,8 +315,7 @@ export class PreferenceStore {
     return laterEdit(entry, this.#entry(name)) ? entry : undefined
   }
 
-  #entry(name: PreferenceName): PreferenceEntry | undefined {
-    const { held, unsent } = this.#read()
+  #entry(name: PreferenceName, { held, unsent } = this.#read()): PreferenceEntry | undefined {
     const mine = unsent[name]
     return mine && laterEdit(mine, held[name]) ? mine : held[name]
   }
@@ -253,8 +324,12 @@ export class PreferenceStore {
     return this.#deps.now?.() ?? Date.now()
   }
 
+  snapshot(): PreferenceSnapshot {
+    return { ...this.values(), localScope: this.owner }
+  }
+
   #announce(): void {
-    const values = this.values()
+    const values = this.snapshot()
     const said = JSON.stringify(values)
     if (said === this.#last) return
     this.#last = said
@@ -262,20 +337,22 @@ export class PreferenceStore {
   }
 
   #read(): Stored {
-    let modified: number
+    let modified: number | undefined
     try {
-      modified = statSync(this.#deps.file).mtimeMs
+      modified = statSync(this.#file, { throwIfNoEntry: false })?.mtimeMs
     } catch {
       return this.#stored
     }
-    if (modified === this.#readAt) return this.#stored
-    try {
-      const parsed = StoredSchema.parse(JSON.parse(readFileSync(this.#deps.file, "utf8")))
-      this.#stored = { held: parsed.held, unsent: parsed.unsent, offered: parsed.offered }
-      if (parsed.revision !== undefined && parsed.account !== undefined) Object.assign(this.#stored, { account: parsed.account, revision: parsed.revision })
-    } catch (error) {
-      this.#deps.log?.("the preferences kept here couldn't be read; the account's are read again", { error: error instanceof Error ? error.message : String(error) })
+    if (modified === undefined) {
+      if (this.#readAt === -1) {
+        this.#readAt = 0
+        // Keep the original intact. Another profile may need it to recover its offline edits.
+        if ((!this.#account || this.#account.legacy) && existsSync(this.#deps.file)) this.#load(this.#deps.file, true)
+      }
+      return this.#stored
     }
+    if (modified === this.#readAt) return this.#stored
+    this.#load(this.#file)
     this.#readAt = modified
     // Another host of this user changed them: this one's windows hear what's in effect now.
     this.#announce()
@@ -283,27 +360,29 @@ export class PreferenceStore {
   }
 
   #write(next: Stored): void {
+    const owner = this.#account
+    publishFileSync(this.#file, `${JSON.stringify({ version: 1, account: owner?.account, origin: owner?.origin, ...next })}\n`)
     this.#stored = next
-    publishFileSync(this.#deps.file, `${JSON.stringify({ version: 1, ...next })}\n`)
-    this.#readAt = statSync(this.#deps.file).mtimeMs
+    this.#readAt = statSync(this.#file).mtimeMs
   }
 }
 
 /** The preferences for every window: read, and changed (null: back to the default). */
 export function declarePreferenceMethods(methods: MethodTable, store: PreferenceStore): void {
-  methods.handle("mako:preferences", () => store.values())
-  methods.handle("mako:preference-set", (name: string, value: JsonValue | null) => {
+  methods.handle("mako:preferences", () => store.snapshot())
+  methods.handle("mako:preference-set", (name: string, value: JsonValue | null, scope?: string) => {
     if (!isPreferenceName(name)) throw new Error(`No preference ${name}`)
     const parsed = value === null ? null : readPreference(name, value)
     if (parsed === undefined) throw new Error(`That isn't a value ${name} takes`)
-    return store.set(name, parsed)
+    return store.set(name, parsed, scope)
   })
   // Settings' Open settings file: where these are kept, made when nothing is yet.
   methods.handle("mako:preferences-file", (): string => store.file())
-  // What a window kept before the account kept it, offered once with when it was edited there (0: unknown).
+  // Older clients of the shared host offer their theme at startup to read the full snapshot.
+  // A window's unowned settings can only be adopted locally.
   methods.handle("mako:preference-offer", (name: string, value: JsonValue, at: number) => {
     if (!isPreferenceName(name)) throw new Error(`No preference ${name}`)
-    store.offer(name, readPreference(name, value), at)
+    if (store.owner === "local") store.offer(name, readPreference(name, value), at)
     return store.values()
   })
 }

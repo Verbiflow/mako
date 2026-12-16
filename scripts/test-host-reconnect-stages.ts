@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { join } from "node:path"
 import { mock } from "node:test"
+import pkg from "../package.json" with { type: "json" }
 
 // The window's words for a lost host link, by stage, on a mocked clock: quiet, then Try now, then Restart Mako.
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 })
@@ -190,7 +192,36 @@ console.log("host reconnect stages: quiet at first, Try now past 10 s, Restart M
 
 // Windows login settings are synthetic. Never write the machine's registry to test sign-in.
 {
-  const { desktopLaunch, installedDesktop, needsLoginItem, restartArgs, menuRecovery } = await import("../electron/desktop-launch.ts")
+  const { desktopLaunch, installedDesktop, needsLoginItem, restartArgs, menuRecovery, windowsTaskbar } = await import("../electron/desktop-launch.ts")
+  const exe = "C:\\Program Files\\Mako\\Mako.exe"
+  const taskbar = windowsTaskbar("app.asar", exe, true, {})
+  assert.equal(taskbar.processAppId, pkg.build.appId)
+  assert.equal(taskbar.icon, join("app.asar", pkg.build.win.icon))
+  assert.deepEqual(taskbar.details, {
+    appId: pkg.build.appId, appIconPath: exe, appIconIndex: 0,
+    relaunchCommand: `"${exe}"`, relaunchDisplayName: pkg.build.productName,
+  }, "pinning a window starts Mako without a login switch or link")
+  const root = "C:\\Local Apps\\Mako"
+  const electron = root + "\\node_modules\\electron\\dist\\electron.exe"
+  const checkout = (env: NodeJS.ProcessEnv) => windowsTaskbar(root, electron, false, env)
+  const local = checkout({ MAKO_PROD: "1" })
+  assert.equal(local.icon, join(root, pkg.build.win.icon))
+  assert.notEqual(local.processAppId, pkg.build.appId, "Electron.lnk must not claim the installed app")
+  assert.notEqual(local.details.appId, local.processAppId, "Explorer must not resolve the group to Electron.lnk")
+  assert.notEqual(local.details.appId, pkg.build.appId, "an old Electron.lnk can still have the installed ID")
+  assert.equal(local.details.appIconPath, local.icon)
+  assert.equal(local.details.appIconIndex, 0)
+  assert.equal(local.details.relaunchDisplayName, "Mako")
+  assert.equal(local.details.relaunchCommand, `"${electron}" "${root}" --mako-prod`)
+  const isolated = ["MAKO_PROFILE", "MAKO_CLIENT_ID", "MAKO_DATA_ROOT"].map(key => ({ MAKO_PROD: "1", [key]: "test" }))
+  for (const env of [{}, ...isolated]) {
+    const dev = checkout(env)
+    assert.notEqual(dev.details.appId, dev.processAppId)
+    assert.notEqual(dev.details.appId, local.details.appId)
+    assert.equal(dev.details.appIconPath, dev.icon)
+    assert.equal(dev.details.relaunchCommand, undefined, "a dev or test desk must not pin a default profile launch")
+    assert.equal(dev.details.relaunchDisplayName, undefined)
+  }
   assert.ok(installedDesktop(true, false, {}))
   assert.ok(!installedDesktop(false, false, {}))
   assert.ok(!installedDesktop(true, true, {}))

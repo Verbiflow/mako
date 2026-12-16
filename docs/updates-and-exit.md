@@ -77,6 +77,76 @@ agent views app never starts a host.
 `npm run test:window-boot` includes an eight-window crash benchmark with a simulated clock. The desktop channel
 test exercises interrupted and orderly closes over a socket. Neither test changes system login settings.
 
+### Choosing an update on Windows
+
+A **Development checkout** can serve compiled files through Electron with `MAKO_PROD=1`. It has no
+installer feed. For the default profile on Windows, open Settings > Maintenance > Updates. Use **View commits**
+to choose a revision you trust, then **Review and build**. Compare the full commit ID in the Windows dialog
+with the one you reviewed. Cancel if it differs. This runs unsigned source. Git, Node.js 24 with npm,
+network access and room for a separate checkout and its dependencies are required.
+
+The desktop reads main from the public HTTPS URL, with redirects off. It shows the current revision and a
+sample of the paths that will stay in your checkout. After approval it clones into a new private folder under
+`%LOCALAPPDATA%`. It compares the commit before checkout and refuses a moved branch. It installs the locked
+dependencies with install scripts off, builds, checks the Electron entry point in Node mode and records a
+digest of the executable and key output files. The build environment excludes the launcher's credentials,
+Git configuration and npm settings. A failed build never switches the app.
+
+**Open build** shows the new checkout. **Switch when idle** asks again, then requests a normal restart.
+Save terminal work first. **Cancel restart** withdraws a waiting restart. The host waits for work and draft
+acknowledgements. The desktop checks the revision, clean tree and digest again before relaunching the new
+Electron executable with the default profile and current launch environment. If that check fails, the original
+checkout reopens. This checks startup files, not the health of a running replacement. If it fails to start,
+reopen the old launcher yourself. No pin or login item changes. A `launch.json` beside the new checkout records
+both executable paths, arguments, the profile name and the revision. It contains no environment values. The
+desktop never reads launch instructions back from a file. Keep the build folder for as long as you use it.
+
+The optional `defaultCheckout` host hint requires a compiled checkout using the default profile and data root.
+Older clients ignore the hint. The new `mako:checkout-update` call stays inside one desktop build and only
+accepts state, build or switch. The host, gateway and remote update actions cannot request the build. The
+existing restart protocol handles the handoff, so no cross-build protocol changes.
+
+#### Manual rebuild and rollback
+
+On a development server or a custom profile, or if the automatic steps are unavailable, expand
+**Manual rebuild and rollback**. **Open checkout** shows the current source. **Copy rebuild steps** keeps the
+instructions available through quit. Run one command at a time in PowerShell and stop at any failure.
+
+1. Save the current launcher's command, environment and folder. Check `git status` in the old checkout.
+   Back up local work, including staged and untracked files. Leave this checkout and its build intact.
+2. In a new empty folder outside the old checkout, run
+   `git clone --branch main --single-branch https://github.com/Verbiflow/mako.git mako-next`.
+   In `mako-next`, match `git rev-parse HEAD` to the revision you trust in
+   [the project's history](https://github.com/Verbiflow/mako/commits/main/). If it differs, stop.
+   Review any local edits you want to carry over and reconcile them in the new folder only.
+3. With Node.js 24, run `npm.cmd ci --ignore-scripts` in the new folder, then `npm.cmd run build`.
+   Run `node -p "require('electron')"` there and verify the Electron path before quitting the old app.
+   A failed build leaves the old app running.
+4. Save terminal work. In Settings use **Quit when idle**. This asks the lifecycle to wait for work and
+   save drafts before ending the host and its windows. **Cancel quit** withdraws a waiting request.
+   Closing a window alone can leave the Windows host running. If quit fails, resolve it before continuing.
+5. After exit, use the original launch environment from `mako-next`. A compiled default-profile checkout
+   can start with `.\node_modules\.bin\electron.cmd . --mako-prod`. A named profile, custom data root
+   or dev server needs its original launcher pointed at the new folder. In particular, `npm run desktop`
+   normally uses the separate `dev` profile. Keep any custom service configuration in your launcher.
+6. Confirm the expected Threads and checkout path before updating shortcuts. If the new build fails,
+   quit it completely if running, then use the original launcher in the old folder. This rolls back the
+   application files only. It does not undo changes the newer build made to profile data.
+
+#### Installers
+
+An **Unsigned installation** needs a newer installer from the same trusted source. For the project's
+[Windows x64 builds](https://github.com/Verbiflow/mako/actions/workflows/windows-release.yml?query=branch%3Amain),
+sign in to GitHub and select a successful main run for the desired commit. Download and extract its
+`Mako-Windows-x64-…` artifact. Check `Get-FileHash .\Mako-Setup-x64.exe -Algorithm SHA256` against
+`SHA256SUMS-windows.txt` before running the installer. A matching checksum checks the download. The artifact
+is still unsigned and expires. A successful build does not publish a release.
+
+Only a signed **Release installation** uses the public desktop updater. A Mac release alone supplies no Windows
+installer or `latest.yml`. A locally signed Mac has its own checkout builder.
+
+### Local builds
+
 Settings > Updates and the command palette share the same state actions.
 Local builds use an explicitly selected trusted checkout and a private copy with
 internal workspace links. Physical copies and cleanup must use

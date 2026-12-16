@@ -54,6 +54,7 @@ interface AcpConversationBase {
   threadPath?: string
   /** Where its folder is when it isn't on this Mac, in words (`a cloud machine`): its files and Git are read there. */
   elsewhere?: string
+  accountListed?: LiveSnapshot["accountListed"]
   /** `LiveSummary.elsewhereKind`: the kind of device `elsewhere` names, for its mark. */
   elsewhereKind?: string
   /** `LiveSummary.placedOn`: a cloud conversation's machine runs on this machine of the person's, by its name. */
@@ -81,7 +82,7 @@ interface AcpConversationBase {
   /** `LiveSummary.promptedAt`: when the person last sent it a message, kept current by the requests and steers its batches carry. */
   promptedAt?: number
   /** Read from the copy its device keeps in the account, that device being off: when the device wrote it. */
-  copy?: { at: number }
+  copy?: { at: number; partial?: true }
   /** The Thread-store Thread and Session, from the host; a `+` tab's start knows them before it does. */
   threadId?: string
   sessionId?: string
@@ -130,6 +131,8 @@ interface AcpConversationBase {
 export interface StartingAcpConversation extends AcpConversationBase {
   unconfirmedStart?: LiveStartOptions
   settingsTarget: ComposerTarget
+  /** A follow-up while a device is starting uses the same choice, even when it was the device default. */
+  deviceTuning?: LiveStartOptions["tuning"]
   kind: "starting"
   /** A new Thread starting in its own worktree, and whether the host has checked it out yet. */
   worktree?: "making" | "made"
@@ -441,6 +444,11 @@ export function acpForThread(
   for (const id of ordered) {
     const conversation = state.conversations[id]
     if (!conversation) continue
+    // A followed peer can report the same native path or harness ID as an unrelated local Session.
+    if (conversation.elsewhere && identity && (
+      (identity.sessionId && conversation.sessionId && identity.sessionId !== conversation.sessionId) ||
+      (identity.threadId && conversation.threadId && identity.threadId !== conversation.threadId)
+    )) continue
     const available =
       conversation.kind === "starting" ||
       conversation.session.status !== "closed" ||
@@ -471,11 +479,11 @@ export function acpForThread(
 }
 
 const NO_CHILDREN: readonly NativeAgent[] = []
-// The three indexes below are of what the conversations say of their Threads' Fins (`sayings`): each is kept by the
+// The indexes below are of what the conversations say of their Threads' Fins (`sayings`): each is kept by the
 // conversations object it was built from, and follows a change that says nothing new (`replaceAcpConversation`).
 const finByThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, FinSource> }>()
-const byThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, readonly NativeAgent[]> }>()
-const listedByThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, Rollup> }>()
+interface ThreadRoster { children: readonly NativeAgent[]; key: string; counts?: Rollup }
+const byThread = new WeakMap<Conversations, { order: AcpState["threadSessions"]; index: Map<string, ThreadRoster>; owners: Map<string, string>; counts: Map<string, Rollup> }>()
 
 const NOTHING_SAID: readonly unknown[] = []
 
@@ -486,7 +494,7 @@ const NOTHING_SAID: readonly unknown[] = []
 function sayings(conversation: AcpConversation | undefined): readonly unknown[] {
   if (conversation?.kind !== "live" || !conversation.threadId) return NOTHING_SAID
   const own = [conversation.threadId, conversation.sessionId, conversation.order, rosterChildren(conversation.nativeAgents), conversation.fins, conversation.children, conversation.elsewhere !== undefined]
-  return conversation.elsewhere === undefined ? own : [...own, conversation.key, conversation.waitingFor, conversation.waitingOn, conversation.quietSince, conversation.session.status]
+  return conversation.elsewhere === undefined ? own : [...own, conversation.key, conversation.accountListed, conversation.waitingFor, conversation.waitingOn, conversation.quietSince, conversation.session.status]
 }
 
 function saysTheSame(before: AcpConversation | undefined, after: AcpConversation | undefined): boolean {
@@ -497,7 +505,7 @@ function saysTheSame(before: AcpConversation | undefined, after: AcpConversation
 
 derived.push(
   { carry: () => {}, drop: (conversations) => { threadIndexes.delete(conversations); listedNames.delete(conversations) } },
-  { carry: () => {}, drop: (conversations) => { finByThread.delete(conversations); byThread.delete(conversations); listedByThread.delete(conversations) } }
+  { carry: () => {}, drop: (conversations) => { finByThread.delete(conversations); byThread.delete(conversations) } }
 )
 
 /**
@@ -570,7 +578,11 @@ export function finSources(state: AcpState): Map<string, FinSource> {
     const index = newestSaid<FinSource>(state, (conversation) => {
       // A row with an open ask surfaces above the Fin's other rows: what waits on the person by the protocol's one word
       // (`asks`: an approval, a question, or needs-you, the owner's fallback for any other wait on them).
-      if (conversation.elsewhere !== undefined) return [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: { kind: "device", listed: conversation }, fullness: 1, asks: conversation.waitingFor !== undefined && waitsOnThePerson(conversation.waitingFor) }]
+      if (conversation.elsewhere !== undefined) {
+        // Only an independent account row can supply the Session missing from a compact roster.
+        if (!conversation.accountListed) return []
+        return [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: { kind: "device", listed: conversation }, fullness: 1, asks: conversation.waitingFor !== undefined && waitsOnThePerson(conversation.waitingFor) }]
+      }
       const children = rosterChildren(conversation.nativeAgents)
       return (children.length ? children : conversation.fins ? finsAsChildren(conversation.fins) : [])
         .filter((agent) => agent.child?.thread && !agent.child.conversation)
@@ -582,14 +594,9 @@ export function finSources(state: AcpState): Map<string, FinSource> {
   return held.index
 }
 
-/** Each Thread's Fins counted, as its host listed them (`LiveSummary.children`), by its newest Session (`newestSaid`). */
+/** Only counts that add information to the winning Session's rows. A full roster always counts itself. */
 export function listedCounts(state: AcpState): Map<string, Rollup> {
-  let held = listedByThread.get(state.conversations)
-  if (!held || held.order !== state.threadSessions) {
-    held = { order: state.threadSessions, index: newestSaid(state, (conversation) => (conversation.children ? [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: conversation.children, fullness: 0 }] : [])) }
-    listedByThread.set(state.conversations, held)
-  }
-  return held.index
+  return rosters(state).counts
 }
 
 /**
@@ -600,19 +607,64 @@ export function listedCounts(state: AcpState): Map<string, Rollup> {
  */
 export function threadChildren(state: AcpState, thread: string | undefined): readonly NativeAgent[] {
   if (!thread) return NO_CHILDREN
+  return rosters(state).index.get(thread)?.children ?? NO_CHILDREN
+}
+
+/** Which Session owns the roster, including when only the account list has reached the window. */
+export function rosterConversation(state: AcpState, thread: string): AcpConversation | undefined {
+  const key = rosters(state).index.get(thread)?.key
+  return key ? state.conversations[key] : undefined
+}
+
+/** A copy or a disconnected owner can still show work. Only a live owner can act on it. */
+export function agentAccess(live: AcpConversation | undefined): "local" | "remote" | "read-only" {
+  if (live?.kind !== "live" || live.session.status === "closed" || live.copy || live.quietSince !== undefined || live.session.connection === "disconnected") return "read-only"
+  if (live.elsewhere === undefined) return "local"
+  return live.hydrated ? "remote" : "read-only"
+}
+
+/** Only the Session supplying the roster can act on its Fins. A compact listing has no authority. */
+export function finActionOwner(state: AcpState, thread?: string, conversation?: string): string | undefined {
+  const owner = thread ? rosterConversation(state, thread) : conversation ? state.conversations[conversation] : undefined
+  if (agentAccess(owner) === "read-only" || !rosterChildren(owner?.nativeAgents).length) return undefined
+  return owner?.key
+}
+
+/** Check again when an action fires. A row may still be leaving after its owner changed. */
+export function actionableFins(state: AcpState, key: string): readonly NativeAgent[] | undefined {
+  const owner = state.conversations[key]
+  if (!owner || finActionOwner(state, owner.threadId, key) !== key) return undefined
+  return owner.threadId ? threadChildren(state, owner.threadId) : rosterChildren(owner.nativeAgents)
+}
+
+/** The conversation that supplied this Fin's roster, when that conversation runs on another host. */
+export function remoteFinParent(state: AcpState, thread: string): string | undefined {
+  return rosters(state).owners.get(thread)
+}
+
+function rosters(state: AcpState) {
   let held = byThread.get(state.conversations)
   if (!held || held.order !== state.threadSessions) {
-    const index = newestSaid(state, (conversation) => {
-      const children = rosterChildren(conversation.nativeAgents)
-      if (children.length) return [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: children, fullness: 1 }]
-      return conversation.fins ? [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value: finsAsChildren(conversation.fins), fullness: 0 }] : []
+    const index = newestSaid<ThreadRoster>(state, (conversation) => {
+      const live = rosterChildren(conversation.nativeAgents)
+      if (!live.length && !conversation.fins && !conversation.children) return []
+      const children = live.length ? live : finsAsChildren(conversation.fins)
+      const value = { children, key: conversation.key, counts: live.length ? undefined : conversation.children }
+      return [{ thread: conversation.threadId!, session: conversation.sessionId, order: conversation.order, value, fullness: live.length ? 2 : children.length ? 1 : 0 }]
     })
     const sources = finSources(state)
-    for (const [apex, children] of index) index.set(apex, fromSources(children, sources))
-    held = { order: state.threadSessions, index }
+    const owners = new Map<string, string>()
+    const counts = new Map<string, Rollup>()
+    for (const [thread, roster] of index) {
+      if (roster.counts && roster.counts.total > roster.children.length) counts.set(thread, roster.counts)
+      roster.children = fromSources(roster.children, sources)
+      if (state.conversations[roster.key]?.elsewhere === undefined) continue
+      for (const agent of roster.children) if (agent.child) owners.set(agent.child.thread, roster.key)
+    }
+    held = { order: state.threadSessions, index, owners, counts }
     byThread.set(state.conversations, held)
   }
-  return held.index.get(thread) ?? NO_CHILDREN
+  return held
 }
 
 /** A roster with each Fin on another device as its winning source says it (`finSources`): the same array while every source is its Apex's. */
@@ -622,7 +674,7 @@ function fromSources(children: readonly NativeAgent[], sources: Map<string, FinS
     const thread = agent.child?.thread
     if (!thread || agent.child?.conversation) return
     const source = sources.get(thread)
-    if (source?.kind !== "device") return
+    if (source?.kind !== "device" || (agent.child?.session && agent.child.session !== source.listed.sessionId)) return
     over ??= [...children]
     over[index] = placedEntry(agent, source.listed)
   })
@@ -801,7 +853,6 @@ export function replaceAcpConversation(
 function carrySayings(before: Conversations, after: Conversations): void {
   carried(finByThread, before, after)
   carried(byThread, before, after)
-  carried(listedByThread, before, after)
 }
 
 export function updateAcpConversation(

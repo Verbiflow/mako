@@ -631,3 +631,4 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:computer-driver-update", () => control.updateDriver())
   declareElementPickMethods(methods, control.elementPicks)
 }
+export { PromptUploads } from "./prompt-uploads.js"

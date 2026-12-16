@@ -1,8 +1,8 @@
 import type { Git } from "@mako/git"
 import { createHash } from "node:crypto"
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join, relative as systemRelative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, relative as systemRelative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { contentRef, diffLines, splitLines, type Attribution, type CheckoutShares, type ChangeClass, type Partition, type PartitionFile, type PartitionOptions, type Share } from "../attribution/index.js"
 import type { MoveOutcome, MoveShare, MoveShares } from "../contracts/workspace-moves.js"
@@ -533,10 +533,11 @@ async function writeAll(folder: string, writes: readonly Write[], bytes: Readonl
   })
 }
 
-async function pruneEmpty(root: string, folder: string): Promise<void> {
-  for (let at = folder; at !== root && relative(root, at) && !relative(root, at).startsWith(".."); at = dirname(at)) {
-    if ((await readdir(at).catch(() => ["?"])).length) return
-    await rmdir(at).catch(() => undefined)
+export async function pruneEmpty(root: string, folder: string): Promise<void> {
+  for (let at = folder; at !== root; at = dirname(at)) {
+    const child = systemRelative(root, at)
+    if (!child || child.startsWith("..") || isAbsolute(child)) return
+    if (!await rmdir(at).then(() => true, () => false)) return
   }
 }
 

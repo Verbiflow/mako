@@ -9,6 +9,8 @@ import { shellCommand } from "@mako/host/base/shell-command"
  */
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
+import { once } from "node:events"
+import { createInterface } from "node:readline"
 import { realpathSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -18,6 +20,7 @@ import { conptyCommand } from "@mako/host/base/conpty-command"
 import { commandNames, environmentVariable, resolveExecutable } from "@mako/host/base/executable"
 import { hostSpawn } from "@mako/host/base/host-command"
 import { processTreeAlive, signalProcessTree } from "@mako/host/base/process-tree"
+import { windowsHelper } from "@mako/host/base/windows-helper"
 import { BatchLaunchError, cmdArgument, npmShimScript, windowsLaunch } from "@mako/host/base/windows-launch"
 
 const windows = process.platform === "win32"
@@ -69,6 +72,25 @@ try {
   console.log("ok   command names, npm shims and cmd.exe quoting")
 
   if (windows) {
+    // Only a successful registration prints ready. No interface or route needs to change for this check.
+    const helper = windowsHelper()
+    assert.ok(helper, "the Windows helper was built")
+    const monitor = hostSpawn(helper, ["watch-network"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true })
+    const lines = createInterface({ input: monitor.stdout })
+    const ready = Promise.withResolvers<void>()
+    lines.on("line", (line) => { if (line === "ready") ready.resolve() })
+    const closed = once(monitor, "close", { signal: AbortSignal.timeout(10_000) })
+    try {
+      await Promise.race([ready.promise, closed.then(() => assert.fail("network listener exited before registration"))])
+      assert.equal(await Promise.race([closed, delay(250, "listening")]), "listening", "the listener stays alive with stdin open")
+      monitor.stdin.end()
+      assert.deepEqual(await closed, [0, null], "the listener unregisters and exits successfully on EOF")
+      console.log("ok   the network listener stays until its host closes stdin")
+    } finally {
+      lines.close()
+      if (monitor.exitCode === null && monitor.signalCode === null) monitor.kill()
+    }
+
     const bin = join(scratch, "program files")
     await mkdir(join(bin, "node_modules", "echo"), { recursive: true })
     // A script that prints the words it was given, as JSON: what each launch below must hand it unchanged.

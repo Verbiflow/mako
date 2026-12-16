@@ -3,6 +3,7 @@ import type { SessionSettings } from "@mako/sessions/settings"
 import { Git } from "@mako/git"
 import { ProviderFailureError, providerTextEvidence } from "@mako/host/contracts/provider-failure"
 import assert from "node:assert/strict"
+import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { workingThreads } from "@mako/host/conversations/cloud-handoffs"
 import { ThreadIdSchema, SessionIdSchema } from "@mako/host/contracts/thread-identity"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
@@ -149,6 +150,55 @@ function fixture(options: { autoContinueDelayMs?: number } = {}) {
       await owner.stop()
       rmSync(root, { recursive: true, force: true })
     },
+  }
+}
+
+async function activityThroughIdle() {
+  const start = Date.parse("2026-10-31T19:30:00-07:00")
+  let now = start
+  const clock = mock.method(Date, "now", () => now)
+  const f = fixture()
+  try {
+    const starting = f.owner.start("test-provider", f.root, { conversationId: f.id })
+    f.started.resolve(f.state)
+    await starting
+    await f.owner.opened(f.id)
+    const thread = ThreadIdSchema.parse(randomUUID())
+    const session = SessionIdSchema.parse(randomUUID())
+    const rows = () => ownedSessions({
+      summaries: () => f.owner.summaries(), native: () => [], activity: () => undefined,
+      work: () => [], waitingOn: () => undefined, hidden: () => new Set(),
+      lastMoved: id => f.owner.lastMoved(id), placement: () => ({ thread, session }),
+      executions: () => new Map(), titles: () => new Map(), now: Date.now,
+    })
+    now += SYNC_WINDOW_MS + 1
+    assert.equal(rows().length, 0)
+    const prompt = now
+    f.owner.submit(f.id, randomUUID(), "synthetic message")
+    await tick()
+    assert.deepEqual(f.sent, ["synthetic message"])
+    assert.equal(rows()[0]?.promptedAt, new Date(prompt).toISOString())
+    f.owner.observe({ type: "live-session", session: { ...f.state, status: "running" } })
+    now += SYNC_WINDOW_MS + 1
+    assert.equal(rows()[0]?.state, "working")
+    f.owner.observe({ type: "live-update", id: f.id, update: { kind: "text", text: "synthetic output" } })
+    f.owner.snapshot(f.id)
+    assert.equal(f.owner.lastMoved(f.id), now)
+    f.prompts[0]!.resolve()
+    f.owner.observe({ type: "live-session", session: f.state })
+    await tick()
+    const end = now
+    const idle = rows()[0]
+    assert.deepEqual([idle?.state, idle?.promptedAt, idle?.activityAt], ["idle", new Date(prompt).toISOString(), new Date(end).toISOString()])
+    now += SYNC_WINDOW_MS
+    assert.equal(rows().length, 1)
+    now++
+    assert.equal(rows().length, 0)
+    assert.equal(f.owner.snapshot(f.id)?.requests[0]?.status, "completed")
+    assert.equal(f.owner.lastMoved(f.id), end)
+  } finally {
+    clock.mock.restore()
+    await f.cleanup()
   }
 }
 
@@ -953,7 +1003,7 @@ async function bulkLoadsAreNamed() {
       work: () => [],
       waitingOn: (id: string) => owner.waitingOn(id),
       hidden: () => new Set(archives.snapshot().keys),
-      lastMoved: (id: string, revision: number) => owner.lastMoved(id, revision),
+      lastMoved: (id: string) => owner.lastMoved(id),
       // SAFETY: test IDs in the Thread store's shapes, which brand plain UUIDs.
       placement: (id: string) => ({ thread: id, session: id }) as never,
       executions: () => new Map(),
@@ -3321,6 +3371,7 @@ async function approvalOfAGoneProcess() {
   }
 }
 
+await activityThroughIdle()
 await workChecksLeaveBatchingAlone()
 await refusedStartup()
 await settledVerdicts()

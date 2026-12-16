@@ -82,7 +82,24 @@ Measured on staging (2026-12-01; a test account with the cloud, a device joined 
 
 Conversation journals stay on the Mac for now; opening a cold Thread reads them as before.
 
-**Whole history to the account.** On the cloud plan every captured session goes to the device's originals, not just the 7-day window's. The window goes first. The rest follows at 2 MiB/s and 20 sessions a minute, one push at a time. It waits on battery, in Low Power Mode, while other work keeps the cores busy, and for as long as the account's Retry-After asks. It resumes after a restart. Settings › Maintenance shows its progress while it runs.
+**Which Sessions follow an account.** A fresh local launch records the service origin and signed-in account alongside the journal, Session and Thread. The owner survives a restart, working offline and signing back in on a new enrollment. A fork requires a proven parent. A native ID must come from a journal binding with consistent ownership. Discovery, opening an older transcript, matching a folder or seeing a previous upload cannot establish ownership.
+
+Work from before ownership was recorded, work started signed out, conflicting identities and unverified imports stay on disk pending review. The host sends only attributable changes while evidence is incomplete. It withholds replacement lists that could remove earlier entries from other devices. This does not assign old work to anyone or remove existing backups. There is no automatic import.
+
+On a connected desktop, Settings › Devices & sync › Local Sessions opens a local review. Nothing starts selected.
+Only an inactive standalone launch with one journal, one undisputed native record and no owner is eligible.
+Grouped, related, moved, archived, imported, incomplete and conflicting work stays local. The review looks at the
+existing catalog and Thread store only when opened and confirmed. Closing it before confirmation changes nothing.
+
+The person confirms the selected Sessions for the named account, including future updates. This permanently
+attributes them on this computer. The normal account and sync checks still govern metadata, reading copies,
+captures and original records. Confirmation makes no network request and removes no remote data. Earlier
+listings remain protected while ownership is unresolved. Approval is specific to the window, host lifetime,
+enrollment, account scope and local revisions. The host checks every choice again inside one transaction.
+A catalog alias must still resolve to the recorded path when confirmed.
+A lost answer is never replayed. Reopen Review to see which Sessions remain eligible.
+
+**Whole history to the account.** On the cloud plan every eligible captured Session goes to the device's originals, including those outside the 7-day window. The window goes first. The rest follows at 2 MiB/s and 20 sessions a minute, one push at a time. It waits on battery, in Low Power Mode, while other work keeps the cores busy, and for as long as the account's Retry-After asks. It resumes after a restart. Settings › Maintenance shows its progress while it runs.
 
 **Cursor SDK, on every plan.** Each agent keeps only its newest saved conversation (`cursor-sdk-collect.ts`). The space that frees stays in the agent's file for its next steps; once the agent has been idle a day, the file is compacted. An ended Thread's agent goes once Mako's records hold it, read back identically, and comes back with the next message (`restoreKept`).
 
@@ -104,7 +121,46 @@ Its local copies can go once the account holds them all:
 - **Records:** every session's newest capture was pushed whole (`remote_pushed` ≥ the session's newest capture), and the account, asked just before, holds each unit at the store's version and every chunk of its content (`verifyHeld`).
 - **Worktree:** clean and pushed or landed. Otherwise a Git bundle of its unpushed commits and changes (the moves checkpoint) is in the account, verified by its SHA-256.
 
-Sync normally pushes only Threads worked in within 7 days (`SYNC_WINDOW_MS`).
+A device lists a Thread through exactly 168 elapsed hours after its latest
+eligible Session activity (`SYNC_WINDOW_MS`). The next millisecond is outside
+the window, even across daylight saving changes. The owner compares its wall
+clock to `activityAt`. A timestamp ahead of that clock counts as recent until
+the clock catches up and the week passes. A native Session uses the catalog's
+`updatedAt`, which may come from a file timestamp when the harness has no
+better record. A journal takes precedence over its native capture. An archive
+takes effect even while the catalog refreshes. A journal or native edit
+checks all eligible Sessions in the Thread together, including older siblings of a Thread that had aged out.
+A Session working, waiting or moving stays eligible on its own. A deliberate
+Apex stays listed. Busy Sessions go first, then the most recent Threads.
+The limit of 2,000 Sessions per owner can split a Thread. Paired devices
+share this list without a cloud plan.
+
+While connected, one timer covers the next expiry and a five-minute
+reconciliation. Nearby expiries share a one-second reporting budget.
+Foreground work, sleep, a busy owner or a lost connection can delay delivery.
+A new link and the hourly reconciliation declare the current inventory again.
+During ownership review the device only withdraws previously announced rows
+it can still attribute to this enrollment. After a restart that partial
+inventory cannot identify every previous announcement. Leaving the list
+does not delete a journal, queued message or native history.
+
+For a Mako conversation, the owner uses the latest of creation, the person's
+last message or steer, and work recorded in its journal. Live output can move
+that time without moving the person's last message. A checkpoint, file stamp,
+history import, restore or revision change alone leaves the time alone. For
+older journals the owner looks back from the log tail for a host work event.
+Output without a recorded time cannot be dated retrospectively.
+
+The cloud plan also keeps reading copies for the sync window. A local Fin
+working now or active this week qualifies even if its parent is older or
+lacks a readable path. The owner checks the whole roster before selecting
+up to 100 entries to show. Details supporting a queued state stay with the
+owner. It uses the Fin's own start, journal activity,
+observed work and recorded result, leaving the parent's own time unchanged.
+A pending decision for the person keeps the parent listed. That decision alone
+does not qualify a copy. A Fin whose parent runs elsewhere has its own row.
+The device still checks catalog paths, archives and account ownership.
+Older originals catch up separately while plugged in and out of Low Power Mode.
 A Thread about to go cold is pushed first, whatever its age.
 
 **Resuming a cold Thread:**

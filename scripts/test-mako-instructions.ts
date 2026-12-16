@@ -13,8 +13,14 @@ import { makoNote } from "@mako/host/conversations/mako-note"
 import { registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { registerThreadTools } from "@mako/host/conversations/thread-move-tool"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
-import { launchReach } from "@mako/host/harnesses/acp"
-import { acpLayer } from "@mako/host/harnesses/acp-layer"
+import { acpInstructionText, launchReach } from "@mako/host/harnesses/acp"
+import { ToolDelivery } from "@mako/host/harnesses/tool-delivery"
+import { callGateAnswer, conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { CallNotes } from "@mako/host/harnesses/call-notes"
+import { AGY_SPAWNS } from "@mako/host/harnesses/antigravity/routing"
+import { GROK_CALL_HOOKS } from "@mako/host/harnesses/grok/call-hooks"
+import { mcpServerFailedEvent } from "@mako/sessions/events"
+import { acpDelivery, acpLayer } from "@mako/host/harnesses/acp-layer"
 import { claudeLayer } from "@mako/host/harnesses/claude/layer"
 import { codexLayer } from "@mako/host/harnesses/codex/layer"
 import { DEVIN_LAYER } from "@mako/host/harnesses/devin/layer"
@@ -118,6 +124,76 @@ assert.doesNotMatch(ownAgents, /\b(off|disabled|forbid\w*|not allowed)\b/i, "not
 // A launch with no hook to answer its calls (one not routing them, or Windows without its curl) hears them as rules.
 assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, { callsUnchecked: true })).map((block) => block.id), ["server", "unchecked", "own-agents"])
 assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, {})).map((block) => block.id), ["server", "own-agents"])
+const computerOnly = layerOf({ conversationTools: { token: tools.token, computerUrl: tools.computerUrl } })
+const unchecked = launchReach(antigravityAcp.layer, { callsUnchecked: true })
+assert.equal(acpInstructionText(computerOnly, unchecked), undefined, "a computer grant alone carries no Thread instructions")
+assert.equal(acpInstructionText({ ...computerOnly, instructions: [{ id: "project-files", text: "project rule" }] }, unchecked), "project rule")
+assert.equal(acpInstructionText(layer, unchecked), [primer, ...carriedBlocks(unchecked).map((block) => block.text)].join("\n\n"))
+// The transport, note and call answers agree even after partial delivery, on the same binding after a resume.
+{
+  let delivery = new ToolDelivery(tools)
+  const fallback = makoNote({
+    cloudMachine: false, launchedWith: () => undefined, controlLine: () => "browser route", ownSlot: () => false,
+    skills: async () => ({ id: "skills", text: "skill read" }),
+    delivery: () => delivery, layer: () => DEVIN_LAYER, notices: () => [],
+    projectFiles: async () => ({ id: "project-files", text: "project rule" }),
+  })
+  const note = async () => (await fallback("binding", "thread", { role: "thread" })).standing
+  const grant = { conversationTools: tools, nativeRouting: () => ({ role: "thread" as const }) }
+  const adapter = acpLayer("fixture", antigravityAcp.layer, antigravityAcp.nativeRouting)
+  const offered = adapter.apply(layer, "binding").servers
+  acpDelivery(delivery, offered, offered.filter(server => server.name !== MAKO_THREAD_SERVER))
+  const computer = await note()
+  assert.equal(computer.control, "browser route")
+  assert.equal(computer.routes, undefined)
+  assert.equal(computer.server, undefined)
+  assert.equal(computer.skills, undefined)
+  assert.equal(computer["project-files"], "project rule")
+  assert.match(computer.delivery!, /unavailable/)
+  assert.deepEqual(layerOf(grant, delivery).servers.map(server => server.name), ["mako-computer"])
+  assert.equal(acpInstructionText(layerOf(grant, delivery), unchecked), undefined)
+  assert.deepEqual(layerOf(grant, delivery).replaces, layerOf(grant).replaces, "native agents stay off")
+  const thread = delivery.calls({ folder: "/project", computer: true })
+  const command = "git worktree add ../copy"
+  const call = { tool_name: "shell", tool_input: { command } }
+  const blocked = callGateAnswer("before", call, thread, "thread")
+  assert.equal(blocked.decision, "block")
+  assert.doesNotMatch(String(blocked.reason), /worktree_move|MAKO_NATIVE/)
+  assert.equal(GROK_CALL_HOOKS.answer({ hookEventName: "pre_tool_use", toolName: "run_terminal_command", toolInput: { command } }, thread).decision, "deny")
+  assert.deepEqual(callGateAnswer("before", { tool_name: "mcp__mako__agents_list" }, thread, "thread"), {}, "no automatic allowance")
+  assert.deepEqual(callGateAnswer("post", { tool_name: "shell", tool_input: { command: "gh pr create" } }, thread, "thread"), {})
+  const browser = callGateAnswer("post", { tool_name: "mcp__playwright__navigate" }, thread, "thread")
+  assert.match(JSON.stringify(browser), /mako-computer/)
+  assert.doesNotMatch(JSON.stringify(browser), /show/)
+  let holds = 0
+  const context = { thread, conversation: "thread", binding: "binding", notes: new CallNotes(), pending: new PendingNotes(), spawns: AGY_SPAWNS,
+    holds: { beforeWrite: async () => { holds++ } } }
+  const spawn = await conversationGateAnswer("hook", { hookEventName: "PreToolUse", toolCall: { name: "invoke_subagent" } }, context)
+  assert.equal(spawn?.decision, "deny")
+  assert.doesNotMatch(String(spawn?.reason), /agents_start/)
+  await conversationGateAnswer("pre", { tool_name: "write" }, context)
+  assert.equal(holds, 1)
+  delivery = new ToolDelivery(tools)
+  const old = delivery.follow({ conversationId: "binding", emit: () => {}, nativeCalls: () => ({ computer: true }) })
+  const failed = { kind: "event" as const, ...mcpServerFailedEvent("mako-computer") }
+  old.emit({ type: "live-update", id: "binding", update: failed })
+  assert.equal(old.nativeCalls?.().computer, false)
+  const partial = await note()
+  assert.equal(partial.control, undefined)
+  assert.equal(partial.skills, "skill read")
+  assert.equal(partial.server, MAKO_SERVER_INSTRUCTIONS)
+  assert.doesNotMatch(partial.routes!, /mako-computer/)
+  assert.doesNotMatch(acpInstructionText(layerOf(grant, delivery), unchecked)!, /mako-computer/)
+  delivery = new ToolDelivery(tools)
+  old.emit({ type: "live-updates", id: "binding", updates: [failed] })
+  const active = delivery.follow({ conversationId: "binding", emit: () => {}, finStop: () => "call agents_report" })
+  active.emit({ type: "live-update", id: "binding", update: { kind: "event", ...mcpServerFailedEvent("other") } })
+  assert.equal((await note()).delivery, undefined, "a late failure cannot poison the next launch")
+  assert.equal((await note()).control, "browser route")
+  active.emit({ type: "live-updates", id: "binding", updates: [{ kind: "event", ...mcpServerFailedEvent("mako") }] })
+  assert.match(active.finStop?.() ?? "", /unavailable/)
+  assert.equal((await note()).routes, undefined)
+}
 // Grok shows only the start: its note carries every line past the cut, whole, and nothing it already read.
 assert.equal(GROK_LAYER.serverInstructions?.kind === "cut" && GROK_LAYER.serverInstructions.at, GROK_INSTRUCTIONS_CUT)
 const grokNote = (await standing(GROK_LAYER))["server"]
@@ -180,6 +256,9 @@ try {
   const leanKeys = lean.flatMap((tool) => KeyedSchema.parse(tool.inputSchema).properties?.clientKey ? [tool.name] : [])
   assert.ok(leanKeys.includes("agents_send") && leanKeys.includes("agents_start"), "the lean listing says what clientKey is")
   assert.ok(lean.some((tool) => tool.name === "memory_save" && RuledSchema.parse(tool.inputSchema).properties?.rule), "and what memory_save's rule is")
+  assert.match(lean.find((tool) => tool.name === "wait")?.description ?? "", /requires a description/i)
+  assert.match(lean.find((tool) => tool.name === "mcp")?.description ?? "", /secret names only/i)
+  assert.match(JSON.stringify(lean.find((tool) => tool.name === "settings")?.inputSchema), /hot-days/)
   const unkept = lean.map((tool) => ({ ...tool.inputSchema, properties: Object.fromEntries(Object.entries(tool.inputSchema.properties ?? {}).filter(([name]) => !KEPT_FIELD_WORDS.has(name))) }))
   assert.equal(JSON.stringify(unkept).includes("\"description\":\""), false, "and describes no other field")
   const agyServers = acpLayer("antigravity", antigravityAcp.layer, antigravityAcp.nativeRouting).apply(layerOf({ conversationTools: tools }), "c").servers

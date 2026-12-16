@@ -238,6 +238,8 @@ export const CompactionRecoverySchema = z.lazy(() => z.union([ActionCompactionRe
 export type CompactionRecovery = z.infer<typeof CompactionRecoverySchema>
 
 export const ContextTransferSchema = z.lazy(() => z.object({
+  /** The original prompt's identity survives its conversion to a queued request on reconnect. */
+  requestDigest: z.string().optional(),
   inputDigest: z.string().optional(),
   /** Internal same-harness transcript replacement; never a caller-supplied resume/fork verdict. */
   compaction: z.object({ recoveryId: z.string().uuid(), bindingId: z.string().uuid() }).optional(),

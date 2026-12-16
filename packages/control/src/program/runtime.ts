@@ -406,6 +406,7 @@ export class ControlProgramRuntime {
       const output: Array<
         ControlProgramOutput | Promise<ControlProgramOutput>
       > = []
+      let unsaved = false
       let inlineText = 0
       let inlineImages = 0
       let inlineImageBytes = 0
@@ -461,6 +462,10 @@ export class ControlProgramRuntime {
           void Promise.all(output).then(blocks => reject(new ControlProgramError(blocks, error, effects)), reject)
         } else
           Promise.all([Promise.all(output), returned]).then(([blocks, value]) => {
+            if (unsaved) {
+              reject(new ControlProgramError(blocks, new Error("A control output artifact could not be saved."), effects))
+              return
+            }
             execution.report?.({ effects, ...value, ...files.size && { files: [...files] } })
             resolve(blocks)
           }, reject)
@@ -469,7 +474,11 @@ export class ControlProgramRuntime {
         pending.then((value): ControlProgramOutput => ({
           type: "text",
           text: JSON.stringify(value),
-        }))
+        }), (): ControlProgramOutput => {
+          // Keep the original fault and earlier effects even if storage failed before the cell finished.
+          unsaved = true
+          return { type: "text", text: "Output artifact unavailable." }
+        })
       /** Returns the file a value past the inline budget was written to. */
       const appendText = (label: string, value: JsonValue) => {
         // An agent reads logged REPL strings as text, as console.log prints
@@ -595,7 +604,7 @@ export class ControlProgramRuntime {
           if (value.value !== null) {
             const spilled = appendText("result", value.value)
             returned = spilled
-              ? spilled.then(({ path, bytes, sha256 }) => ({ valueArtifact: { path, bytes, sha256 } }))
+              ? spilled.then(({ path, bytes, sha256 }) => ({ valueArtifact: { path, bytes, sha256 } }), () => ({}))
               : { value: value.value }
           }
           finish()

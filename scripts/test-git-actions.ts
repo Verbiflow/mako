@@ -9,6 +9,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { parse as parseYaml } from "yaml"
 import { z } from "zod"
+import { HostStopping } from "@mako/host/base/host-stopping"
+import { forgetGitHubReads } from "@mako/host/git/github"
 import { gitActionPrompt, gitCommands, gitRepositoryName, PULL_REQUEST_WRITING, pullBaseFor, type GitCommandFacts } from "@mako/host/contracts/git-actions"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { pullRequestTools, registerPullRequestTools, type ReachableRepository, type RepositoryPlace } from "@mako/host/git/pull-request-tools"
@@ -52,7 +54,24 @@ save()
 const [a, b] = args
 if (a === "--version") out("gh version 2.0.0")
 else if (a === "api" && b === "user") out({ login: "you" })
-else if (a === "api" && b === "graphql") out({ data: { repository: { pullRequest: { reviewThreads: { nodes: db.threads } } } } })
+else if (a === "api" && b === "graphql") {
+  const query = args.find(arg => arg.startsWith("query="))
+  if (query.includes("enqueuePullRequest")) {
+    if (!query.includes("expectedHeadOid: $head")) fail("missing head guard")
+    out({ data: { enqueuePullRequest: { mergeQueueEntry: { position: 2 } } } })
+  } else if (query.includes("pullRequests(")) out({ data: { repository: { pullRequests: { nodes: db.pulls } } } })
+  else if (query.includes("reviewThreads(")) out({ data: { repository: { pullRequest: { reviewThreads: { nodes: db.threads } } } } })
+  else {
+    const pull = db.pulls.find(entry => args.includes("number=" + entry.number))
+    const fields = query.split("pullRequest(number:")[1].split("{")[1].trim().split(/\\s+/)
+    const contexts = { pageInfo: { hasNextPage: false }, nodes: pull.statusCheckRollup }
+    out({ data: { repository: { pullRequest: {
+      ...pull, latestReviews: null, commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+      id: fields.includes("id") ? "PR_fixture" : undefined,
+      headRefOid: fields.includes("headRefOid") ? pull.headRefOid : undefined,
+    } } } })
+  }
+}
 else if (a === "api" && b === "repos/{owner}/{repo}") out({ full_name: "o/r", html_url: "https://github.com/o/r", default_branch: "main", allow_squash_merge: db.methods.squashMergeAllowed, allow_merge_commit: db.methods.mergeCommitAllowed, allow_rebase_merge: db.methods.rebaseMergeAllowed })
 else if (a === "pr" && b === "view" && /^\\d+$/.test(args[2])) {
   const pull = db.pulls.find((entry) => entry.number === Number(args[2]) && entry.repo === repo())
@@ -88,6 +107,9 @@ else if (a === "pr" && b === "view" && /^\\d+$/.test(args[2])) {
   save()
 } else if (a === "run" && b === "list") out(db.runs.filter((run) => run.branch === flag("--branch")))
 else if (a === "run" && b === "rerun") { db.reruns.push(args[2] + " " + args[3]); save() }
+else if (a === "run" && b === "view" && args[2] === "--job" && args[3] === "51" && !db.jobLogs["51"]) fail("job 51 is still in progress; logs will be available when it is complete")
+else if (a === "run" && b === "view" && args[2] === "52") fail("run 52 is still in progress; logs will be available when it is complete")
+else if (a === "run" && b === "view" && args[2] === "53") fail("HTTP 404")
 else if (a === "run" && b === "view" && args[2] === "--job") out(args[4] === "--log-failed" ? db.jobLogs[args[3]]?.failed ?? "" : db.jobLogs[args[3]]?.all ?? "")
 else if (a === "run" && b === "view") out(db.logs[args[2]] ?? "")
 else fail("unknown command: " + args.join(" "))
@@ -321,6 +343,25 @@ try {
   setGithub((db) => Object.assign(db.pulls[0]!, { reviewDecision: "APPROVED", statusCheckRollup: [{ name: "test", conclusion: "SUCCESS" }] }))
   setGithub((db) => { db.methods = { squashMergeAllowed: false, mergeCommitAllowed: true, rebaseMergeAllowed: false } })
   await assert.rejects(mergePullRequest(project, "squash"), /doesn't allow squash merges\. It allows: merge\./)
+  // Run through the host's GraphQL projection. Another push and cache eviction while taking our turn
+  // must never substitute a new head for the one whose checks we read.
+  const host = new HostStopping()
+  try {
+    setGithub(db => Object.assign(db.pulls[0]!, { headRefOid: pushed }))
+    const result = await host.run(() => mergePullRequest(project, undefined, undefined, false, {
+      async begin(pull) {
+        assert.equal(pull.checks[0]?.state, "passed")
+        setGithub(db => Object.assign(db.pulls[0]!, { headRefOid: "b".repeat(40) }))
+        forgetGitHubReads()
+        return { queue: true }
+      },
+      async end(_pull, _repository, merged) { assert.equal(merged, false) },
+    }))
+    assert.deepEqual(result.queued, { position: 2 })
+    const writes = github().calls.filter(call => call.includes("id=PR_fixture"))
+    assert.equal(writes.length, 1)
+    assert.ok(writes[0]!.includes(`head=${pushed}`))
+  } finally { await host.stop() }
   const merged = await mergePullRequest(project)
   assert.deepEqual([merged.method, merged.pull.state, github().merged], ["merge", "merged", ["--merge"]])
   await assert.rejects(mergePullRequest(project), /no open pull request/)
@@ -381,8 +422,10 @@ try {
   assert.deepEqual(job, { job: 5512, log: "e2e\tRun\texpected 1 row, got 0" }, "a named job's failed steps, without timestamps")
   assert.deepEqual(parseYaml(text(await agent.callTool({ name: "pull_request_status", arguments: { job: 77 } }))), { job: 77, log: "lint\tRun\t0 warnings" }, "a job with no failed step gives its whole log")
   assert.deepEqual(parseYaml(text(await agent.callTool({ name: "pull_request_status", arguments: { run: 11 } }))), { run: 11, log: "test\tRun\tThe operation was canceled." }, "a named run's failed log")
+  const beforeJob = github().calls.length
   const withJob = parseYaml(text(await agent.callTool({ name: "pull_request_status", arguments: { number: 100, job: 5512 } })))
   assert.deepEqual([withJob.pullRequest.number, withJob.log.job], [100, 5512], "a number and a job read both")
+  assert.equal(github().calls.length - beforeJob, 5, "one setup, one closed pull, one job")
   const missing = await agent.callTool({ name: "pull_request_status", arguments: { number: 999 } })
   assert.equal(missing.isError, true)
   assert.match(text(missing), /has no pull request #999/)
@@ -508,6 +551,32 @@ try {
   assert.equal(both.repositories[1].opening.blocked, "mako/multi has no commits that main doesn't. Commit the work first.")
   assert.equal(await project2.open("c", { title: "Add the endpoint", body: "## Why\nweb needs it." }), "api: Opened #102 into main: https://github.com/o/r/pull/102.", "the only repository with work is the one opened, and the reply names it")
   assert.deepEqual([pullOf("api").length, pullOf("web").length], [1, 0])
+  const beforeChoice = github().calls.length
+  await assert.rejects(project2.status("c", { job: 51 }), /job 51.*pull_request_status.*repository.*api, web/)
+  assert.equal(github().calls.length, beforeChoice, "never probe multiple repositories to guess which log")
+  const pendingRun = parseYaml(await project2.status("c", { repository: "api", run: 52 }))
+  assert.deepEqual([pendingRun.repository, pendingRun.run, pendingRun.state], ["api", 52, "running"])
+  assert.match(pendingRun.next, /wait.*checks.*pull_request_status/)
+  assert.equal(github().calls.length - beforeChoice, 4, "one setup and one log, with no probe for its pull")
+  const jobTarget = { repository: "api", job: 51 }
+  const runningJob = parseYaml(await project2.status("c", jobTarget))
+  assert.equal(runningJob.state, "running")
+  assert.equal(github().calls.length - beforeChoice, 8, "a running job never falls through to the full log")
+  await assert.rejects(project2.status("c", { repository: "api", run: 53 }), /HTTP 404/)
+  setGithub(db => { db.pulls[2]!.statusCheckRollup = [{ name: "build", status: "IN_PROGRESS", conclusion: "", detailsUrl: "https://github.com/o/r/actions/runs/52/job/51" }] })
+  const beforePending = github().calls.length
+  const pendingJob = parseYaml(await project2.status("c", { ...jobTarget, number: 102 }))
+  assert.deepEqual([pendingJob.repository, pendingJob.pullRequest.number, pendingJob.log.job, pendingJob.log.state], ["api", 102, 51, "running"])
+  assert.match(pendingJob.next, /wait.*o\/r#102.*"until":"checks"/)
+  assert.equal(github().calls.length - beforePending, 5, "one setup, the open pull and its reviews, no log for a running job")
+  const sibling = parseYaml(await project2.status("c", { repository: "api", number: 102, job: 5512 }))
+  assert.match(sibling.log.log, /expected 1 row/, "a different job can already have a log")
+  assert.equal(github().calls.length - beforePending, 11, "one more status with one log")
+  setGithub(db => {
+    db.pulls[2]!.statusCheckRollup = []
+    db.jobLogs["51"] = { failed: "build failed" }
+  })
+  assert.deepEqual(parseYaml(await project2.status("c", jobTarget)), { ...jobTarget, log: "build failed" })
   // From the project folder, a title or body for the one open pull request applies with nothing to push.
   assert.equal(await project2.open("c", { title: "Add the endpoint, validated", body: "## Why\nweb needs it, checked." }), "api: #102 was already open; nothing new to push and updated its title and body: https://github.com/o/r/pull/102.")
   assert.deepEqual([pullOf("api")[0]!.title, pullOf("api")[0]!.body], ["Add the endpoint, validated", "## Why\nweb needs it, checked."])

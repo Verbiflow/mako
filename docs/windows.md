@@ -75,6 +75,28 @@ output through exit and checks that only the originating Thread can stop a runni
 data exercises the Codex file store. The fixture supplies a device list and bypasses the account link
 and trust exchange. It cannot establish real sign-in, cross-device consent or handoff performance.
 
+## The taskbar
+
+The Windows desktop build makes `dist-electron/Mako.ico` from the current
+`public/icons/app-icon.png`. The installed app shares `dev.mako.app` with its
+Start shortcut and uses the fin embedded in `Mako.exe`.
+
+In a checkout, Electron creates `Electron.lnk` for notifications using the
+process's app ID. Explorer can use the shortcut's icon for the whole group.
+Checkout windows therefore use a separate group ID and point at the built
+icon. The default profile running the built desk (`MAKO_PROD=1`) supplies a
+relaunch command with the checkout path and `--mako-prod` so a pin can reopen
+the same desk without a dev server. Vite and isolated profiles omit that
+command. Neither the installed app nor the checkout replays a sign-in
+switch or link when launched from a pin.
+
+On a Windows test machine with taskbar buttons combined, check a built checkout
+with the notification shortcut present. Verify the group says Mako and shows
+the fin with one and two windows and with a badge added and cleared. Reopen
+from a pin and check the default profile. Repeat the icon check with
+`npm run desktop` and the installed app. Check the installed app's existing
+pin after an upgrade and the first window brought forward after sign-in.
+
 ## Starting at sign-in
 
 The installed desktop registers `Mako.exe --at-login` on an ordinary launch if the executable has no login

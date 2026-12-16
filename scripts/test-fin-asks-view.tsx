@@ -1,5 +1,7 @@
 /** @jsxRuntime automatic */
 import assert from "node:assert/strict"
+import { apexSnapshot } from "@/dev/mock-apex-thread"
+import { applyLiveSnapshot } from "@/state/live-recovery"
 import { renderToStaticMarkup } from "react-dom/server"
 import { askWords, childGroup, childLine, finLine, openAsk, rollup, rollupLabel } from "@mako/host/contracts/children"
 import type { ChildState } from "@mako/host/contracts/agents"
@@ -52,6 +54,8 @@ const sheet = fin("f-sheet", "Sheet motion", approval)
 const swipe = fin("f-swipe", "Thread list swipe", decided)
 const pull = fin("f-pull", "Pull to refresh", led)
 const children = [quiet, sheet, swipe, pull]
+const owner = apexSnapshot()
+applyLiveSnapshot({ ...owner, session: { ...owner.session, id: APEX }, threadId: "apex", nativeAgents: { agents: children, limited: false } })
 
 // 1. The rail: each asking Fin's row says on what, under its name; a folded Apex hangs none.
 assert.equal(finRowLine(quiet), QUESTION)

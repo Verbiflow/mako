@@ -173,6 +173,17 @@ try {
     assert.ok(failed?.kind === "failed" && /Mako cloud/.test(failed.why), JSON.stringify(failed))
     assert.equal(existsSync(join(worktree, "app.ts")), false, "nothing half made")
     assert.equal(world.store.retiredWorktrees().length, 1)
+    // The failed read may have raced a writer. A readable HEAD alone mustn't spend the retirement record on retry.
+    service.followColdCheckpoints(async (hash, file) => {
+      await writeFile(join(worktree, "notes.md"), "during read")
+      await account.read(hash, file)
+    })
+    assert.equal((await service.restoreRetired(worktree))?.kind, "failed")
+    assert.equal((await service.restoreRetired(worktree))?.kind, "failed")
+    assert.equal(await readFile(join(worktree, "notes.md"), "utf8"), "during read")
+    assert.deepEqual(world.store.retiredWorktrees(), [record])
+    await git.output(project, ["worktree", "remove", "--force", worktree])
+    service.followColdCheckpoints((hash, file) => account.read(hash, file))
     account.reads = true
 
     // The next message makes it again, as it was.

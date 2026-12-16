@@ -30,7 +30,7 @@ import type { SideQuestionCommand } from "@mako/host/contracts/live-side-questio
 import { submitTransfer } from "@/state/live-transfers"
 import { performLiveAction } from "@/state/live-actions"
 import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
-import { hydrateLive, readContinuation, readLive, readLives } from "@/state/live-recovery"
+import { hydrateLive, readContinuation, readLive, readLives, refreshOnOpen } from "@/state/live-recovery"
 import { letGoLive } from "@/state/live-door"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type {
@@ -231,7 +231,7 @@ export const acp = {
       })
     acpStore.set({ activeKey: key })
     if (conversation.kind === "live" && refresh)
-      void hydrateLive(key)
+      refreshOnOpen(key)
     threadsStore.set({ composerHarness: conversation.control?.bindings.find((binding) => binding.id === conversation.replyBindingId)?.provider ?? conversation.harness })
     // Opening the conversation acknowledges its failure, the way opening a
     // thread acknowledges an unread answer; the rail row and its folder's
@@ -492,9 +492,11 @@ export const acp = {
     /** Run it on a cloud machine, in a clone of `cwd`'s GitHub repository; only a new Thread asks. */
     cloud = false,
     /** Run it on another of the account's devices, by its ID, in its checkout of `cwd`'s remote; only a new Thread asks. */
-    device?: string
+    destination?: { device: string; listedProject?: AcpStartOptions["listedProject"] }
   ): Promise<boolean> {
     if (!hasBridge()) return false
+    const { device, listedProject } = destination ?? {}
+    if (destination && (!device || threadPath || placement || cloud || (listedProject && listedProject.device !== device))) return false
     const existing = threadPath
       ? acpForThread(acpStore.get(), { path: threadPath })
       : null
@@ -502,6 +504,8 @@ export const acp = {
       acp.activate(existing.key)
       return acp.send(prompt, attachments)
     }
+    const loadout = device ? await (await import("@/components/composer/start-elsewhere-code")).deviceStartLoadout(device, harness) : undefined
+    if (device && (!loadout || (!listedProject && runPlaceStore.get().device !== device))) return false
     // Named from the first prompt, the way every other thread is; the
     // provider's own title replaces it once the session file reports one.
     // The start says the title is only that, so the harness still writes its own.
@@ -512,6 +516,8 @@ export const acp = {
       title,
       threadPath,
       placement,
+      deviceTuning: loadout?.tuning,
+      ...listedProject && { settingsTarget: { kind: "new" as const, harness, cwd } },
       blocks: displayPrompt ? [{ type: "user", text: displayPrompt }] : [],
       hiddenUserPrompt: displayPrompt === prompt ? null : prompt,
       worktree,
@@ -521,12 +527,8 @@ export const acp = {
     if (worktree) options.worktree = true
     if (worktree && worktreeStart) options.worktreeStart = worktreeStart
     if (cloud) options.cloud = runPlaceStore.get().bring ? { bring: true } : {}
-    if (device) {
-      // The device's model and account, chosen in the chip from its own list: nothing of this Mac's goes there.
-      const { deviceStartLoadout } = await import("@/components/composer/start-elsewhere-code")
-      const loadout = deviceStartLoadout(device, harness)
-      Object.assign(options, { device, tuning: loadout.tuning }, loadout.account && { account: loadout.account })
-    }
+    if (loadout) Object.assign(options, loadout)
+    if (listedProject) options.listedProject = listedProject
     const sent = await launch(starting, options, prompt, attachments)
     if (sent && worktree) void refreshWorktrees().catch(() => {})
     return sent
@@ -569,7 +571,7 @@ export const acp = {
     // On another device: in its checkout of the project's remote, in a worktree of it when that's the choice here,
     // started there from its newest (a branch chosen here may not be there).
     const device = runPlaceStore.get().device
-    if (device) return acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false, device)
+    if (device) return acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false, { device })
     const chosen = own ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, chosen)
     if (sent && chosen) chooseWorktreeStart(cwd, null)
@@ -830,7 +832,7 @@ export const acp = {
     if (current.kind === "starting") {
       const requestId = crypto.randomUUID()
       attachments = durableAttachments(attachments)
-      const tuning = await settingsForSend(current.settingsTarget)
+      const tuning = current.deviceTuning ?? await settingsForSend(current.settingsTarget)
       const deliver = (promoted: LiveAcpConversation) => {
         updateAcpConversation(promoted.key, (conversation) => ({ ...conversation,
           pendingPrompts: conversation.pendingPrompts?.filter((prompt) => prompt.id !== requestId),

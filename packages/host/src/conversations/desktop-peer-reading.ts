@@ -1,0 +1,377 @@
+import type { ClientSession } from "@mako/protocol"
+import { LISTED_FINS, LISTED_PER_OWNER, type ListedSession } from "@mako/protocol/thread-listing"
+import type { CloudAccount } from "../usage/index.js"
+import { hostWarn } from "../base/host-log.js"
+import { gatewayHostCalls, sendWithRepeats } from "../contracts/gateway-host-calls.js"
+import { LiveHistoryChunkSchema, LiveHistoryReadSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk } from "../contracts/live-history.js"
+import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
+import type { CopyConversation } from "../contracts/copy-history.js"
+import { busyRow, newerSession, threadActivity } from "./session-report.js"
+import { syncTier } from "./sync-window.js"
+import { readingOwner, sameReading } from "./peer-fin-index.js"
+import { readingId, ReportedOutput } from "./peer-reading-store.js"
+import { PeerReadingWindow, type PeerReadingOptions, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-window.js"
+
+interface DesktopOptions {
+  folder: string
+  account(): CloudAccount | undefined
+  connected(): Promise<{ deviceId: string; session: ClientSession }>
+  authorized(key: PeerReadingKey): boolean
+  roster: NonNullable<PeerReadingOptions["roster"]>
+  released(id: string): void
+}
+
+type Grant = { current: string; devices: readonly { id: string; kind?: string }[] }
+type Head = { row: PeerReadingRow; read: number }
+type Pending = Head & { frames: Map<number, LiveHistoryChunk>; bytes: number }
+
+/** The account's full device list grants a desktop access to its other desktops. A machine or an
+ * agent's grant to run work is never evidence that a person can read a copy on this profile. */
+export class DesktopPeerReading {
+  readonly #options: DesktopOptions
+  readonly #window: PeerReadingWindow
+  readonly #rows = new Map<string, PeerReadingRow>()
+  readonly #readers = new Map<string, Set<string>>()
+  readonly #pending = new Map<string, Pending>()
+  #devices = new Set<string>()
+  #members?: Set<string>
+  #restoring = true
+  #retained = false
+  #account?: string
+  #enrollment?: string
+  #local?: string
+  #gap?: string
+  #repair = false
+
+  constructor(options: DesktopOptions) {
+    this.#options = options
+    this.#window = new PeerReadingWindow({
+      folder: options.folder,
+      enrollment: () => this.#enrollment,
+      authorized: key => this.authorized(key),
+      roster: options.roster,
+      read: async (key, input, signal) => {
+        const { deviceId, session } = await options.connected()
+        signal.throwIfAborted()
+        if (deviceId !== this.#local || !this.authorized(key)) return
+        // Address the owner directly, bypassing route(), captures, retries, follows and copy fallback.
+        const runtime = "d-" + key.device
+        // live-read already returns a page. It needs no second request to page a whole result.
+        const send = gatewayHostCalls(session, { runtimeId: runtime, passive: true,
+          actor: { kind: "client", client: "desktop", deviceId } }).call("mako:live-read", [key.conversation, input])
+        const value = await sendWithRepeats("mako:live-read", (attempt, deadline) =>
+          send(attempt, deadline ? AbortSignal.any([deadline, signal]) : signal), { runtime, passive: true })
+        return decodeRuntimeValue(value)
+      },
+    })
+  }
+
+  static open(options: DesktopOptions) {
+    try { return new DesktopPeerReading(options) }
+    catch { hostWarn("peer-reading", "Could not open the local reading cache.") }
+  }
+
+  sameProfile(account: string, device: string): boolean {
+    return this.#account === account && this.#local === device && !!this.#enrollment &&
+      this.#options.account()?.sessionEnrollment?.() === this.#enrollment
+  }
+
+  account(account?: string, device?: string): void {
+    if (account && device && this.sameProfile(account, device)) return
+    this.#gap = undefined
+    this.#repair = false
+    for (const id of this.#rows.keys()) this.#release(id)
+    this.#rows.clear()
+    this.#pending.clear()
+    this.#devices.clear()
+    this.#members = undefined
+    this.#restoring = true
+    this.#retained = false
+    if (!account || this.#account) this.#window.account(undefined)
+    this.#account = account
+    this.#local = device
+    this.#enrollment = this.#options.account()?.sessionEnrollment?.()
+  }
+
+  devices(grant: Grant): string[] {
+    if (!this.#account || grant.current !== this.#local || !this.sameProfile(this.#account, grant.current)) return []
+    // Wait for authority before starting expiry. A cold restore can still discover busy rows.
+    this.#window.account(this.#account)
+    this.#members = new Set(grant.devices.map(device => device.id))
+    const next = new Set(grant.devices.filter(d => d.kind === "desktop" && d.id !== grant.current).map(d => d.id))
+    const removed = [...this.#devices].filter(device => !next.has(device))
+    this.#devices = next
+    return removed
+  }
+
+  get known(): boolean {
+    return !!this.#members
+  }
+
+  member(device: string): boolean | undefined {
+    return this.#members?.has(device)
+  }
+
+  /** A cold restore cannot infer a withdrawal from an incomplete list. Stage the exact placements
+   * before admitting jobs so the scheduler's cap never shortens the set retained on disk. */
+  restored(rows: readonly ListedSession[], complete: boolean, suspended: Iterable<PeerReadingKey>): void {
+    if (this.#retained || !this.#members || !this.#account || !this.#local || !this.sameProfile(this.#account, this.#local)) return
+    if (complete) {
+      const counts = new Map<string, number>()
+      for (const row of rows) if (row.runsOn.kind === "device" && row.runsOn.deviceId !== this.#local) {
+        const device = row.runsOn.deviceId
+        counts.set(device, (counts.get(device) ?? 0) + 1)
+      }
+      if (![...counts.values()].some(count => count >= LISTED_PER_OWNER)) {
+        this.#window.retain(this.#rows.values(), suspended)
+        this.#retained = true
+      }
+    }
+    if (!this.#restoring) return
+    this.#restoring = false
+    if (!this.#repair) for (const row of this.#rows.values()) this.#window.update(row)
+  }
+
+  revoke(device: string): void {
+    this.#members?.delete(device)
+    this.#devices.delete(device)
+    for (const [id, row] of this.#rows) if (row.device === device) {
+      this.#release(id)
+      this.#rows.delete(id)
+    }
+    this.#window.revoke(device)
+  }
+
+  #granted(key: PeerReadingKey): boolean {
+    const account = this.#options.account()
+    const current = account?.currentDevice?.()
+    const state = account?.sessionAccount?.().state
+    if (state && (state.status !== "signed-in" || state.device.kind !== "desktop" || state.kept === "fixture")) return false
+    return !!current && current.account === key.account && current.account === this.#account && current.device === this.#local &&
+      this.#devices.has(key.device) && !!this.#enrollment && account?.sessionEnrollment?.() === this.#enrollment &&
+      this.#options.authorized(key)
+  }
+
+  authorized(key: PeerReadingKey): boolean {
+    const row = this.#rows.get(key.conversation)
+    return !this.#repair && !!row && sameReading(row, key) && this.#granted(row)
+  }
+
+  current(id: string): PeerReadingRow | undefined {
+    return this.#rows.get(id)
+  }
+
+  /** Withdraw old placements before admitting replacements, even for the same conversation ID. */
+  listed(rows: readonly ListedSession[], only: ReadonlySet<string> | undefined, quiet: (device: string) => boolean): void {
+    const owners = new Set<string>()
+    const activity = threadActivity(rows)
+    const now = Date.now()
+    // The owner can put the same compact roster on every Session. Consult it once per expired
+    // Thread, using an already running Session where possible. A new Fin cannot renew its parent.
+    const discovery = new Map<string, ListedSession>()
+    for (const row of rows) {
+      if (!row.fins?.length || syncTier(Date.parse(activity.get(row.thread) ?? row.activityAt), false, now)) continue
+      const owner = this.#account && readingOwner(this.#account, row)
+      if (!owner || !this.#granted(owner)) continue
+      const previous = discovery.get(row.thread)
+      if (!previous || (busyRow(previous) !== busyRow(row) ? busyRow(row) : newerSession(row, previous)))
+        discovery.set(row.thread, row)
+    }
+    for (const row of rows) {
+      const at = Date.parse(activity.get(row.thread) ?? row.activityAt)
+      const busy = busyRow(row) || undefined
+      const rosterOnly = !busy && discovery.get(row.thread) === row ? true : undefined
+      const old = this.#rows.get(row.conversation)
+      if (only && !only.has(row.conversation) && old?.activity === at && old.busy === busy && old.rosterOnly === rosterOnly) continue
+      const owner = this.#account && readingOwner(this.#account, row)
+      if (!owner || !this.#granted(owner)) continue
+      // A capped roster cannot speak for the Fins it omitted after a new listing.
+      const revision = JSON.stringify([row.activityAt, row.changedAt, row.state, row.fins,
+        row.fins?.length === LISTED_FINS ? row.listedAt : undefined])
+      owners.add(row.conversation)
+      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision,
+        ...busy && { busy }, ...rosterOnly && { rosterOnly } })
+    }
+    for (const row of this.#rows.values()) {
+      if (!row.parent && (!only || only.has(row.conversation)) && !owners.has(row.conversation)) this.remove(row)
+    }
+  }
+
+  update(input: PeerReadingRow): void {
+    if (!this.#granted(input)) return
+    const old = this.#rows.get(input.conversation)
+    if (old && sameReading(old, input)) {
+      if (old.revision === input.revision && old.activity === input.activity && old.online === input.online &&
+          old.busy === input.busy && old.rosterOnly === input.rosterOnly) return
+      if (input.rosterOnly && !old.rosterOnly) this.#release(input.conversation)
+      this.#publish({ ...input, live: old.live })
+    } else {
+      if (old) this.remove(old)
+      this.#publish(input)
+    }
+  }
+
+  #publish(row: PeerReadingRow): void {
+    this.#rows.set(row.conversation, row)
+    if (!this.#repair && !this.#restoring) this.#window.update(this.#effective(row))
+  }
+
+  #effective(row: PeerReadingRow) {
+    return this.#gap ? { ...row, revision: row.revision + this.#gap } : row
+  }
+
+  live(id: string, epoch: string | undefined, revision: number): void {
+    const row = this.#rows.get(id)
+    if (!row || !epoch || row.live?.epoch === epoch && row.live.revision >= revision) return
+    this.#publish({ ...row, live: { epoch, revision } })
+  }
+
+  gap(id?: string): void {
+    if (id) {
+      const held = this.#rows.get(id)
+      if (held) this.#publish({ ...held, revision: crypto.randomUUID() })
+    } else {
+      this.#repair = true
+      this.#pending.clear()
+      for (const row of this.#rows.values()) this.#window.update({ ...row, online: false })
+    }
+  }
+
+  reconnect(device?: string): void {
+    if (!device && this.#repair) {
+      this.#repair = false
+      this.#gap = crypto.randomUUID()
+      for (const row of this.#rows.values()) this.#publish({ ...row })
+    }
+    this.#window.reconnect(device)
+  }
+
+  #withdraw(key: PeerReadingKey): void {
+    const row = this.#rows.get(key.conversation)
+    if (row && sameReading(row, key)) {
+      this.#release(key.conversation)
+      this.#rows.delete(key.conversation)
+    }
+  }
+
+  /** An uncertain Fin has no active route, even while its disk copy awaits confirmation. */
+  suspend(key: PeerReadingKey): void {
+    this.#withdraw(key)
+    this.#window.suspend(key)
+  }
+
+  remove(key: PeerReadingKey): void {
+    this.#withdraw(key)
+    this.#window.remove(key)
+  }
+
+  async capture(row: PeerReadingRow, conversation: CopyConversation, client: string) {
+    const copy = await this.#window.capture(row, conversation)
+    if (copy && this.authorized(row)) {
+      const readers = this.#readers.get(row.conversation) ?? new Set<string>()
+      readers.add(client)
+      this.#readers.set(row.conversation, readers)
+      return copy
+    }
+    return null
+  }
+
+  #release(id: string): void {
+    for (const [record, head] of this.#pending) if (head.row.conversation === id) this.#pending.delete(record)
+    this.#readers.delete(id)
+    this.#options.released(id)
+    const row = this.#rows.get(id)
+    if (row) this.#window.release(row)
+  }
+
+  release(id: string, client?: string): void {
+    const readers = this.#readers.get(id)
+    if (client && (!readers?.delete(client) || readers.size)) return
+    this.#release(id)
+  }
+
+  disconnected(client: string): void {
+    for (const id of this.#readers.keys()) this.release(id, client)
+  }
+
+  close(): void {
+    this.#window.close()
+    this.#pending.clear()
+    this.#rows.clear()
+    this.#readers.clear()
+  }
+
+  /** Recheck the actual producer before giving a response to either the window or the cache.
+   * The owner only names it in the reply. Use the same admission clock as pending history. */
+  beginOutput(row: PeerReadingRow) {
+    const read = this.#window.beginRead()
+    return (value: EncodedValue) => {
+      if (this.current(row.conversation) !== row) return false
+      if (!value) return true
+      const { reportedBy } = ReportedOutput.parse(decodeRuntimeValue(value))
+      if (!reportedBy) return true
+      const child = this.current(reportedBy.conversation)
+      return !!child && child.thread === reportedBy.thread && child.session === reportedBy.session &&
+        !!this.#window.producer(row, readingId(child), read)
+    }
+  }
+
+  output(row: PeerReadingRow, path: string, value?: string, preview = false) {
+    if (!this.#enrollment || this.#rows.get(row.conversation) !== row || !this.authorized(row)) return
+    return this.#window.output(this.#effective(row), this.#enrollment, path, id => this.#rows.get(id), value, preview)
+  }
+
+  /** Called inside the shared request, once per actual newest read, before any network work. */
+  foreground(id: string, channel: string, args: readonly unknown[]) {
+    const row = this.#rows.get(id)
+    if (!row?.online || !this.authorized(row)) return
+    const input = channel === "mako:live-read" ? LiveHistoryReadSchema.parse(args[1]) : undefined
+    if (channel !== "mako:live-snapshot" && input?.kind !== "snapshot" && input?.kind !== "part") return
+    const head = input?.kind === "part" ? this.#pending.get(input.record) : { row, read: this.#window.beginRead() }
+    if (!head || head.row !== row) return
+    return (value: EncodedValue) => {
+      if (!value || value.length > 2 * 1024 * 1024 || this.#rows.get(id) !== row || !this.authorized(row)) return
+      try {
+        if (!input) return this.#observe(head, value)
+        const chunk = LiveHistoryChunkSchema.parse(decodeRuntimeValue(value))
+        if (input.kind === "part" && (chunk.record !== input.record || chunk.offset !== input.offset)) return
+        this.#part(head, chunk)
+      } catch { /* Older builds can still answer a foreground read without a cacheable page. */ }
+    }
+  }
+
+  #part(head: Head, frame: LiveHistoryChunk): void {
+    if (!frame.data || frame.data.length > SNAPSHOT_CHUNK_CHARS) return
+    const { record, offset, next, total, data } = frame
+    const end = offset + data.length
+    if (next === null ? total !== end : next !== end) return
+    if (!offset && next === null) return this.#observe(head, data)
+    if (!offset) {
+      this.#pending.set(record, { ...head, frames: new Map(), bytes: 0 })
+      if (this.#pending.size > 2) this.#pending.delete(this.#pending.keys().next().value!)
+    }
+    const held = this.#pending.get(record)
+    if (!held || held.read !== head.read || held.frames.has(offset)) return
+    held.bytes += Buffer.byteLength(data)
+    if (held.bytes > 2 * 1024 * 1024 || held.frames.size >= 8) {
+      this.#pending.delete(record)
+      return
+    }
+    held.frames.set(offset, frame)
+    let text = ""
+    for (;;) {
+      const part = held.frames.get(text.length)
+      if (!part) return
+      text += part.data
+      if (part.next === null) break
+    }
+    this.#pending.delete(record)
+    this.#observe(head, text)
+  }
+
+  #observe(head: Head, text: string): void {
+    const { row, read } = head
+    if (Buffer.byteLength(text) > 2 * 1024 * 1024) return
+    this.#window.observe(this.#effective(row), decodeRuntimeValue(text), read)
+  }
+}
