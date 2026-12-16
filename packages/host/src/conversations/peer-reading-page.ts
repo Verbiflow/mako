@@ -1,0 +1,136 @@
+import { z } from "zod"
+import { EntrySchema, type Entry } from "@mako/sessions/entries"
+import { PAGE_ITEMS } from "../contracts/history-pages.js"
+import { LiveHistoryChunkSchema, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
+import { CHILDREN_BINDING } from "../contracts/native-agents.js"
+import { FinLocationSchema } from "./fin-location.js"
+
+/** The authorized owner, including the placement generation that proved a local Fin belongs to this parent. */
+export interface PeerReadingKey {
+  account: string
+  device: string
+  generation: number
+  thread: string
+  session: string
+  conversation: string
+  harness: string
+  nativeId?: string
+  parent?: { thread: string; session: string; conversation: string }
+}
+
+export interface PeerReadingRow extends PeerReadingKey {
+  /** The owner's last activity in milliseconds. Neither listing nor reading renews this. */
+  activity: number
+  revision: string
+  online: boolean
+  live?: { epoch: string; revision: number }
+}
+
+export type PeerLocation = z.infer<typeof FinLocationSchema>
+
+const Index = z.int().nonnegative()
+const Page = z.lazy(() => z.object({
+  blocks: z.array(EntrySchema).max(PAGE_ITEMS),
+  base: z.object({ start: Index, entries: z.array(EntrySchema).max(PAGE_ITEMS) }).nullish(),
+  history: z.object({ token: z.uuid(), before: LiveHistoryCursorSchema.nullable(), blockStart: Index, blockEnd: Index }),
+}))
+const Identity = z.lazy(() => z.object({
+  session: z.object({ id: z.string(), harness: z.string() }),
+  sessionId: z.string(),
+  threadId: z.string(),
+  epoch: z.string().max(512).optional(),
+  revision: Index,
+}))
+const Roster = z.lazy(() => z.object({
+  nativeAgents: z.object({ agents: z.array(FinLocationSchema.unwrap().shape.agent).max(512), limited: z.literal(false) }),
+}))
+
+// No roster evidence is different from a roster that positively reports no Fins.
+// One ambiguous same-host edge makes the whole reconciliation inconclusive.
+function locations(value: unknown, row: PeerReadingRow): PeerLocation[] | undefined {
+  const owner = Roster.safeParse(value).data
+  if (!owner) return
+  const threads = new Set([row.thread])
+  const sessions = new Set([row.session])
+  const conversations = new Set([row.conversation])
+  const result: PeerLocation[] = []
+  for (const agent of owner.nativeAgents.agents) {
+    if (agent.bindingId !== CHILDREN_BINDING) continue
+    const child = agent.child
+    if (child?.place) continue
+    if (!child?.conversation || !child.session || threads.has(child.thread) || sessions.has(child.session) || conversations.has(child.conversation)) return
+    threads.add(child.thread)
+    sessions.add(child.session)
+    conversations.add(child.conversation)
+    result.push({ parent: { thread: row.thread, session: row.session }, agent })
+  }
+  return result
+}
+
+/** Keep the readable transcript only. In particular tool payloads, attachments, raw records and control state stay out. */
+function readingEntry(entry: Entry): Entry {
+  const { id, at } = entry
+  switch (entry.type) {
+    case "user": return { type: "user", id, at, text: entry.text }
+    case "text": return { type: "text", id, at, text: entry.text, phase: entry.phase }
+    case "thinking": return { type: "thinking", id, at, text: entry.text }
+    case "plan": return { type: "plan", id, at, entries: entry.entries }
+    case "proposed-plan": return { type: "proposed-plan", id: entry.id, at, text: entry.text, status: entry.status }
+    case "event": return { type: "event", id, at, label: entry.label, tone: entry.tone }
+    case "provider-turn": return { type: "provider-turn", id, at, reason: entry.reason }
+    case "unread": return { type: "unread", id, at, reason: entry.reason, kind: entry.kind, rawOmitted: true }
+    case "tool": return { type: "tool", id: entry.id, at, name: entry.name, status: entry.status, contentOmitted: true }
+    case "attachment": return { type: "event", id, at, label: "Attachment on the other device" }
+  }
+}
+
+export type Earlier = Extract<LiveHistoryRead, { kind: "earlier" }>
+
+export interface PeerPage {
+  entries: Entry[]
+  next?: Earlier
+  identity?: z.infer<typeof Identity>
+  roster?: PeerLocation[]
+}
+
+/** Read one passive display page, with no speculative extra parts or read of an original. */
+export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined, read: (input: LiveHistoryRead) => Promise<unknown>): Promise<PeerPage | undefined> {
+  let request: LiveHistoryRead = earlier ?? { kind: "snapshot", wide: true }
+  let text = ""
+  let bytes = 0
+  for (let part = 0; part < 8; part++) {
+    const frame = LiveHistoryChunkSchema.parse(await read(request))
+    if (frame.offset !== text.length || (request.kind === "part" && request.record !== frame.record) ||
+        !frame.data.length || frame.data.length > SNAPSHOT_CHUNK_CHARS) return
+    bytes += Buffer.byteLength(frame.data)
+    if (bytes > 2 * 1024 * 1024) return
+    text += frame.data
+    if (frame.next === null) {
+      if (frame.total !== text.length) return
+      const value: unknown = JSON.parse(text)
+      return peerSnapshot(row, value, earlier)
+    }
+    if (frame.next !== text.length || (frame.total !== undefined && frame.total <= text.length)) return
+    request = { kind: "part", record: frame.record, offset: frame.next }
+  }
+}
+
+export function peerSnapshot(row: PeerReadingRow, value: unknown, earlier?: Earlier): PeerPage | undefined {
+  const { history, base, blocks } = Page.parse(value)
+  const { token, before, blockStart, blockEnd } = history
+  const start = base?.start ?? 0
+  const count = base?.entries.length ?? 0
+  if (blockStart + blocks.length !== blockEnd || blocks.length + count > PAGE_ITEMS ||
+      (before && (before.blocks !== blockStart || before.base !== start || !blocks.length && !count))) return
+  const entries = [...base?.entries ?? [], ...blocks].map(readingEntry)
+  const next: Earlier | undefined = before ? { kind: "earlier", token, before } : undefined
+  if (earlier) {
+    if (token !== earlier.token || blockEnd !== earlier.before.blocks || start + count !== earlier.before.base) return
+    return { entries, next }
+  }
+  const identity = Identity.parse(value)
+  if (identity.session.id !== row.conversation || identity.session.harness !== row.harness ||
+      identity.threadId !== row.thread || identity.sessionId !== row.session ||
+      (row.live && (identity.epoch !== row.live.epoch || identity.revision < row.live.revision))) return
+  return { entries, next, identity, roster: locations(value, row) }
+}
