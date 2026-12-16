@@ -2293,7 +2293,7 @@ test("a hidden or differently attributed Fin cannot supply its parent's eligibil
   const old = NOW - SYNC_WINDOW_MS - 100
   const state: ChildState = { kind: "idle" }
   const agents = Array.from({ length: 130 }, (_, index): NativeAgent => ({
-    nativeId: `mako-child:${index}`, work: "agent", background: true, state: entryState(state),
+    nativeId: `mako-child:${index}`, title: `fin-${index}`, work: "agent", background: true, state: entryState(state),
     bindingId: CHILDREN_BINDING, provider: "claude", observedAt: old, startedAt: old,
     child: { thread: ThreadIdSchema.parse(uuid(201 + index)), name: `fin-${index}`, origin: "started", state, conversation: `fin-${index}` },
   }))
@@ -2431,7 +2431,7 @@ test("local queue evidence cannot invalidate the parent on the strict listing wi
   const old = NOW - SYNC_WINDOW_MS - 1
   const state: ChildState = { kind: "queued", reason: "place-full", ahead: 2, evidence: "local detail" }
   const agent: NativeAgent = {
-    nativeId: "queued", work: "agent", background: true, state: entryState(state), bindingId: CHILDREN_BINDING,
+    nativeId: "queued", title: "queued", work: "agent", background: true, state: entryState(state), bindingId: CHILDREN_BINDING,
     provider: "fixture", observedAt: old, startedAt: old,
     child: { thread: ThreadIdSchema.parse(uuid(201)), name: "queued", origin: "started", state },
   }
