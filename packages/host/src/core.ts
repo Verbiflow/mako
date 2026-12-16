@@ -1149,6 +1149,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         background: heldWork(id),
         // Read off its listing line, which keeps it until its requests or actions change: no batch scans them again.
         promptedAt: held ? live.listedOne(id)?.promptedAt : undefined,
+        allowedFins: deviceInventory ? publication().threads : undefined,
         asking: (conversation) => finAsking(late.conversations?.agents?.personAsk(conversation)),
         asked: (conversation) => live.askWaiting(conversation),
         fins: (conversation) => listedFins(late.conversations?.agents?.roster(conversation)),
@@ -1298,7 +1299,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     owner: publicationOwner,
     enrollment,
     store: () => deviceInventory && catalog.ready() ? threads.store : null,
-    native: () => catalog.list(),
+    native: () => catalog.reviewRows(),
     summaries: () => late.conversations?.live.summaries() ?? [],
     hidden: () => threads.archives.hidden(),
     moving: thread => Boolean(movesUnderWay.of(thread)),
@@ -3547,6 +3548,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   )
   trace("journals ready")
   const lifecycle = declareThreadMethods(methods, {
+    ...deviceInventory && { publicationOwner },
     threads,
     live,
     native,

@@ -705,6 +705,10 @@ test("an Apex's row waits on its Fin's ask that's the person's, saying what it s
   const fin = ThreadIdSchema.parse("00000000-0000-4000-8000-00000000f1f1")
   const asks = finAsking({ fin, name: "push-wording", line: "Which tone? Plain or friendly?", ask: { kind: "report", id: "report:1", options: [{ label: "Plain" }, { label: "x".repeat(120) }, ...Array.from({ length: 6 }, (_, index) => ({ label: `more ${index}` }))], recommended: 7 }, more: 2 })
   assert.deepEqual(asks?.asking, { fin, name: "push-wording", ask: "report:1", options: ["Plain", `${"x".repeat(79)}…`, "more 0", "more 1", "more 2", "more 3"], more: 2 }, "six options at most, each clipped, and a recommendation past them dropped")
+  const withheld = conversationShown({ session: { id: "apex", status: "ready" }, working: undefined,
+    waitingOn: () => undefined, asking: () => asks, allowedFins: new Set() })
+  assert.equal(withheld.asking, undefined)
+  assert.equal(withheld.waitingOn, undefined, "a private Fin's question stays off its parent's account row")
   const working = conversationShown({ session: { id: "apex", status: "running" }, working: "running", waitingOn: () => undefined, background: 2, asking: () => asks })
   assert.deepEqual({ state: working.state, waitingOn: working.waitingOn, waitingFor: working.waitingFor, under: working.asking?.under, background: working.background }, { state: "waiting", waitingOn: "push-wording: Which tone? Plain or friendly?", waitingFor: "question", under: "working", background: undefined })
   assert.equal(conversationShown({ session: { id: "apex", status: "ready" }, working: undefined, waitingOn: () => undefined, asking: () => asks }).asking?.under, "idle", "an Apex at rest under it rests")
@@ -2092,9 +2096,36 @@ test("an account switch keeps signed-out work local and protects prior inventori
   }
 })
 
+test("a reserved Session cannot inherit an account from a replay, another login, a resume or an unowned Thread", () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-reservation-"))
+  const store = new ThreadStore(join(root, "threads.sqlite"), { oneConversation: true })
+  const actor = store.person()
+  const fresh = () => ({ conversationId: randomUUID(), harness: "codex", createdAt: NOW, bindings: [] })
+  try {
+    const source = store.registerJournal(fresh(), actor, "a")
+    const legacy = store.registerJournal(fresh(), actor)
+    for (const [thread, creator, sender] of [
+      [source.thread, undefined, "a"], [source.thread, "b", "b"], [source.thread, "a", "b"], [legacy.thread, "a", "a"],
+    ] as const) {
+      const operationId = randomUUID()
+      const tab = store.createSession({ operationId, thread, creator, actor })
+      assert.deepEqual(store.createSession({ operationId, thread, actor, creator: sender }), tab)
+      store.registerJournal({ ...fresh(), session: tab.session }, actor, sender)
+      assert.equal(store.publication(sender).sessions.has(tab.session), false)
+    }
+    const resume = store.createSession({ operationId: randomUUID(), thread: source.thread, creator: "a", actor })
+    store.registerJournal({ ...fresh(), session: resume.session, bindings: [{ provider: "codex", nativeId: randomUUID() }] }, actor, "a")
+    assert.deepEqual(store.publication("a").sessions, new Set([source.session]))
+    assert.equal(store.publication("b").sessions.size, 0)
+  } finally {
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("review confirms exactly the selected local launches for one enrollment, once", () => {
   const root = mkdtempSync(join(tmpdir(), "mako-review-"))
-  const open = () => new ThreadStore(join(root, "threads.sqlite"))
+  const open = () => new ThreadStore(join(root, "threads.sqlite"), { oneConversation: true })
   let store = open()
   const state: Extract<CloudAccountState, { status: "signed-in" }> = {
     status: "signed-in", connection: "connected", kept: "memory",
@@ -2104,13 +2135,13 @@ test("review confirms exactly the selected local launches for one enrollment, on
   const owner = () => JSON.stringify(["https://example.com", state.account.id])
   const native: ThreadRef[] = []
   const live: LiveSummary[] = []
-  const launch = (title: string, creator?: string, folder = root) => {
-    const facts = { conversationId: randomUUID(), harness: "codex", createdAt: NOW, bindings: [] }
+  const launch = (title: string, creator?: string, folder = root, session?: ReturnType<ThreadStore["createSession"]>["session"]) => {
+    const facts = { conversationId: randomUUID(), harness: "codex", createdAt: NOW, bindings: [], session }
     const placed = store.registerJournal(facts, store.person(), creator)
     const nativeId = randomUUID()
     const path = join(folder, nativeId)
     store.registerJournal({ ...facts, bindings: [{ provider: facts.harness, nativeId, path }] }, store.person())
-    const ref = { nativeId, path, harness: facts.harness, sessionId: placed.session, threadId: placed.thread, revision: "1" }
+    const ref: ThreadRef = { nativeId, path, harness: facts.harness, sessionId: placed.session, threadId: placed.thread, revision: "1" }
     assert.deepEqual(store.place(ref, store.person()), placed)
     const row = summary(facts.conversationId, NOW, { nativeId, title })
     native.push(ref)
@@ -2238,6 +2269,40 @@ test("review confirms exactly the selected local launches for one enrollment, on
     assert.deepEqual(store.publication(owner()).sessions, new Set([race.session]))
     assert.deepEqual(read()!.sessions, [])
     assert.equal(confirm([two]), false)
+
+    // A legacy tab can itself have started Fins. A change to that family invalidates an open review.
+    const tab = store.createSession({ operationId: randomUUID(), thread: race.thread, actor: store.person() })
+    const parent = launch("Parent", undefined, root, tab.session)
+    const beforeFin = read()!.sessions[0]!
+    const child = launch("Fin")
+    const edge = store.keepEdge({ child: child.thread, parent: parent.thread, parentSession: parent.session, name: "work",
+      role: "worker", origin: "started", asked: { brief: { objective: "Test" } }, op: "start:work", startedBy: store.person(), createdAt: NOW })
+    child.ref.parent = child.row.parent = { thread: parent.thread, session: parent.session }
+    assert.equal(confirm([beforeFin.choice]), false)
+    assert.deepEqual(read()!.sessions.map(item => item.title), ["Parent"])
+    assert.ok(confirm([read()!.sessions[0]!.choice]))
+    assert.equal(store.publication(b).sessions.has(child.session), false)
+    state.account.id = "a"
+    assert.deepEqual(read()!.sessions, [], "the exact parent must belong to this account")
+    state.account.id = "b"
+    const childChoice = read()!.sessions[0]!.choice
+    child.row.session.status = "running"
+    assert.equal(confirm([childChoice]), false)
+    child.row.session.status = "ready"
+    child.ref.parent = { thread: race.thread, session: race.session }
+    assert.equal(confirm([childChoice]), false, "another proven parent is still the wrong parent")
+    child.ref.parent = child.row.parent
+    assert.ok(confirm([childChoice]))
+    assert.ok(store.publication(b).sessions.has(child.session))
+    const lateTab = store.createSession({ operationId: randomUUID(), thread: race.thread, actor: store.person(), creator: b })
+    launch("Account changed on first send", a, root, lateTab.session)
+    assert.deepEqual(read()!.sessions, [], "a failed account check cannot turn a reservation into a legacy launch")
+    const foreign = launch("Other account", a)
+    const conflict = launch("Mixed family")
+    store.keepEdge({ ...edge, op: "other", child: foreign.thread, parent: conflict.thread, parentSession: conflict.session })
+    const linked = launch("Linked")
+    store.keepEdge({ ...edge, op: "link", name: "link", child: linked.thread, origin: "linked" })
+    assert.deepEqual(read()!.sessions, [], "linked work and conflicting families stay local")
   } finally {
     store.close()
     rmSync(root, { recursive: true, force: true })

@@ -249,8 +249,7 @@ export class LiveLaunches {
     this.access.bindingOwners.set(id, id)
     const parent = options.parent?.parent
     const owner = !registeredThread && creator && creator === dependencies.publicationOwner?.() &&
-      (!parent || dependencies.threads?.publication(creator).threads.has(parent)) &&
-      (!session || dependencies.threads?.publication(creator).sessions.has(session)) ? creator : undefined
+      (!parent || dependencies.threads?.publication(creator).threads.has(parent)) ? creator : undefined
     this.access.register(snapshot, this.access.actor(actor), owner, registeredThread)
     if (options.parent && !options.resume) this.access.markParent(id, options.parent)
     if (options.apex && !options.resume && !options.parent) this.access.markApex(id, options.apex)

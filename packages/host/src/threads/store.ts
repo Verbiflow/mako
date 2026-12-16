@@ -136,7 +136,7 @@ const PLACE_BATCH = 500
 export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "neither">(Object.entries({
   thread_parents: "edges", native_claims: "edges", sources: "edges",
   memberships: "both", threads: "both", sessions: "both",
-  journals: "threads", journal_accounts: "neither", journal_natives: "neither",
+  journals: "threads", journal_accounts: "neither", session_reservations: "neither", journal_natives: "neither",
   agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
@@ -310,9 +310,12 @@ export interface SessionPublication {
 
 const ReviewCandidateSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, session: SessionIdSchema, conversation: z.string(),
-  harness: z.string(), native: z.string(), revision: z.number(), title: z.string().nullable(), path: z.string().nullable(),
+  origin: z.enum(["started", "new"]), harness: z.string(), native: z.string(), revision: z.number(), title: z.string().nullable(), path: z.string().nullable(),
 }))
-type ReviewCandidate = z.infer<typeof ReviewCandidateSchema>
+type ReviewCandidate = z.infer<typeof ReviewCandidateSchema> & {
+  parent?: { thread: ThreadId; session: SessionId }
+  relations: string[]
+}
 
 export interface ThreadRecord {
   id: ThreadId
@@ -1323,10 +1326,24 @@ export class ThreadStore {
     })
   }
 
+  /** An empty desktop tab has no journal to publish. Its reservation only proves its first fresh send. */
+  private reservedFor(session: SessionId, owner: string): boolean {
+    const execution = this.execution(session)
+    return execution?.state === "here" && execution.generation === 1 && Boolean(this.sql(`SELECT 1
+      FROM session_reservations r JOIN memberships m ON m.session_id=r.session AND m.thread_id=r.thread
+      JOIN sessions s ON s.id=r.session
+      WHERE r.session=? AND r.owner=? AND s.origin='new' AND s.merged_into IS NULL
+        AND NOT EXISTS (SELECT 1 FROM journals WHERE session_id=r.session)
+        AND NOT EXISTS (SELECT 1 FROM locators WHERE session_id=r.session)
+        AND NOT EXISTS (SELECT 1 FROM native_claims WHERE session_id=r.session)
+        AND NOT EXISTS (SELECT 1 FROM sources WHERE session_id=r.session)`).get(session, owner))
+  }
+
   registerJournal(facts: JournalFacts, actor: Actor, creator?: string): ThreadPlacement {
     return this.write(() => {
       // Only a new launch can attest to its creator. Discovery, reopening and migration cannot.
       const fresh = creator && !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path) &&
+        (!facts.session || this.reservedFor(facts.session, creator)) &&
         !this.sql("SELECT 1 FROM journals WHERE conversation_id = ?").get(facts.conversationId) ? creator : undefined
       const placed = this.placeSession(this.registerOne(facts, actor))
       if (fresh) this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, fresh)
@@ -1334,8 +1351,8 @@ export class ThreadStore {
     })
   }
 
-  /** On request only. An isolated local launch must have one journal and one undisputed native identity. */
-  reviewCandidates(): ReviewCandidate[] {
+  /** On request only. Review one local launch at a time, even when it started Fins. */
+  reviewCandidates(owner: string): ReviewCandidate[] {
     if (!this.writable) return []
     const rows = this.sql(`WITH bindings AS (
         SELECT session_id, harness, native_id FROM locators
@@ -1345,17 +1362,18 @@ export class ThreadStore {
         SELECT *, count(*) OVER (PARTITION BY session_id) AS identities,
           count(*) OVER (PARTITION BY harness, native_id) AS claims FROM bindings
       )
-      SELECT j.conversation_id AS conversation, s.id AS session, t.id AS thread, t.revision, t.title, n.harness, n.native, l.path
+      SELECT j.conversation_id AS conversation, s.id AS session, t.id AS thread, s.origin, t.revision, t.title, n.harness, n.native, l.path
       FROM journals j JOIN sessions s ON j.session_id=s.id JOIN memberships m ON m.session_id=s.id
       JOIN threads t ON t.id=m.thread_id JOIN journal_natives n ON n.conversation=j.conversation_id
       JOIN unique_bindings b ON b.session_id=s.id AND b.harness=n.harness AND b.native_id=n.native
       LEFT JOIN locators l ON l.session_id=s.id
-      WHERE b.identities=1 AND b.claims=1 AND s.origin='started' AND s.parent_session IS NULL
+      WHERE b.identities=1 AND b.claims=1 AND s.parent_session IS NULL
+        AND (s.origin='started' OR (s.origin='new' AND t.id IN (SELECT thread_id FROM thread_places WHERE why='new')))
         AND s.merged_into IS NULL AND t.merged_into IS NULL AND t.owner_id=?
         AND s.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
         AND s.id NOT IN (SELECT parent_session FROM sessions WHERE parent_session IS NOT NULL)
         AND t.id NOT IN (SELECT merged_into FROM threads WHERE merged_into IS NOT NULL)
-        AND t.id NOT IN (SELECT child_thread FROM thread_parents UNION SELECT parent_thread FROM thread_parents)
+        AND s.id NOT IN (SELECT session FROM session_reservations)
         AND t.id NOT IN (SELECT thread_id FROM memberships GROUP BY thread_id HAVING count(*)>1)
         AND s.id NOT IN (SELECT session_id FROM journals GROUP BY session_id HAVING count(*)>1)
         AND s.id NOT IN (SELECT session_id FROM locators GROUP BY session_id HAVING count(*)>1)
@@ -1363,10 +1381,44 @@ export class ThreadStore {
         AND (n.harness,n.native) NOT IN (SELECT harness,native FROM journal_natives GROUP BY harness,native HAVING count(*)>1)
         AND n.conversation NOT IN (SELECT conversation FROM journal_accounts)
         AND s.id NOT IN (SELECT session FROM journal_accounts) AND t.id NOT IN (SELECT thread FROM journal_accounts)`).all(this.localPrincipal)
-    return rows.map(row => ReviewCandidateSchema.parse(row)).filter(row => {
+    // An edge is never consent. Only a local start can be reviewed, after the exact parent belongs to this account.
+    const edges = this.edges()
+    const allowed = this.publication(owner)
+    const blocked = new Set(this.sql("SELECT thread FROM journal_accounts WHERE owner<>? UNION SELECT thread FROM session_reservations WHERE owner<>?")
+      .all(owner, owner).map(row => String(row.thread)))
+    const relations = new Map<string, string[]>()
+    for (const row of this.sql("SELECT child_thread, parent_thread FROM thread_parents ORDER BY child_thread").all()) {
+      const child = String(row.child_thread)
+      const parent = String(row.parent_thread)
+      const edge = edges.of(child)
+      if (!edge || edge.parent !== parent || edge.origin !== "started" || edge.remote || edge.placed || edge.run) {
+        blocked.add(child)
+        blocked.add(parent)
+        continue
+      }
+      for (const thread of [child, parent]) {
+        const keys = relations.get(thread) ?? []
+        keys.push(JSON.stringify([edge.child, edge.parent, edge.parentSession, edge.op]))
+        relations.set(thread, keys)
+      }
+    }
+    // A conflicting descendant also disqualifies its unowned ancestors.
+    for (const thread of blocked) {
+      const edge = edges.of(thread)
+      if (edge) blocked.add(edge.parent)
+    }
+    const candidates: ReviewCandidate[] = []
+    for (const row of rows.map(row => ReviewCandidateSchema.parse(row))) {
+      if (blocked.has(row.thread)) continue
       const execution = this.executionState(row.session)
-      return execution.state === "here" && execution.generation === 1
-    })
+      if (execution.state !== "here" || execution.generation !== 1) continue
+      const edge = edges.of(row.thread)
+      if (edge && (!allowed.sessions.has(edge.parentSession) || this.sessionPlacement(edge.parentSession)?.thread !== edge.parent ||
+        this.executionState(edge.parentSession).state !== "here")) continue
+      candidates.push({ ...row, relations: relations.get(row.thread) ?? [],
+        ...edge && { parent: { thread: edge.parent, session: edge.parentSession } } })
+    }
+    return candidates
   }
 
   /** Recheck under the write lock. A stale choice invalidates the entire selection. */
@@ -1374,7 +1426,7 @@ export class ThreadStore {
     const selected = new Set(choices)
     if (!selected.size || selected.size !== choices.length || !owner || !this.writable) return false
     return this.write(() => {
-      const rows = this.reviewCandidates().filter(row => {
+      const rows = this.reviewCandidates(owner).filter(row => {
         const choice = choiceOf(row)
         return choice && selected.delete(choice)
       })
@@ -3801,7 +3853,7 @@ export class ThreadStore {
       if (!facts.session || this.sessionPlacement(facts.session) || this.journalPlacement(facts.conversationId))
         throw new Error("This conversation already exists. Open it again.")
       const actor = this.person()
-      const tab = this.createSession({ operationId: facts.conversationId, thread: placed.thread, session: facts.session, actor })
+      const tab = this.createSession({ operationId: facts.conversationId, thread: placed.thread, session: facts.session, actor, creator })
       const registered = this.registerJournal(facts, actor, creator)
       if (registered.session !== facts.session || registered.thread !== tab.thread) throw new Error("Reopen the Thread before starting another conversation.")
       commit()
@@ -3814,7 +3866,7 @@ export class ThreadStore {
    * anything is sent so its draft and chips have an identity; its first
    * journal registers into it by ID.
    */
-  createSession(input: { operationId: string; thread: ThreadId; actor: Actor; session?: SessionId }): ThreadPlacement {
+  createSession(input: { operationId: string; thread: ThreadId; actor: Actor; session?: SessionId; creator?: string }): ThreadPlacement {
     const content: OperationContent = input.session ? { thread: input.thread, session: input.session } : { thread: input.thread }
     return this.write(() => this.receipt(input.operationId, "create-session", content, input.actor, () => {
       const thread = this.thread(input.thread)
@@ -3825,17 +3877,22 @@ export class ThreadStore {
       // A Thread that runs elsewhere stays whole: the machine running it is told of its new Session in that same Thread,
       // and a Thread minted beside it here would be one it never heard of.
       const apex = isApex(this.prepared, thread.id)
-      if (this.oneConversation && sameOwner(away, this.self) && !apex) {
-        // A second conversation is a Thread of its own, beside this one.
-        const session = this.mintBeside(thread.id, "new", "new", null, input.actor, away, input.session)
-        return this.placeSession(session)
+      // Check before adding an empty member, which withholds the group until its first journal arrives.
+      const local = sameOwner(away, this.self)
+      const creator = local && input.creator && this.publication(input.creator).threads.has(thread.id) ? input.creator : undefined
+      const beside = this.oneConversation && local && !apex
+      const session = beside
+        ? this.mintBeside(thread.id, "new", "new", null, input.actor, away, input.session)
+        : this.mintSession("new", null, input.actor, away, input.session)
+      if (!beside) {
+        this.addMember(thread.id, session, input.actor)
+        // An Apex started afresh: its new conversation leads every Fin, and its earlier ones are history.
+        if (this.oneConversation && apex) handTree(this.prepared, thread.id, session)
+        this.sql("UPDATE threads SET revision = revision + 1 WHERE id = ?").run(thread.id)
       }
-      const session = this.mintSession("new", null, input.actor, away, input.session)
-      this.addMember(thread.id, session, input.actor)
-      // An Apex started afresh: its new conversation leads every Fin, and its earlier ones are history.
-      if (this.oneConversation && apex) handTree(this.prepared, thread.id, session)
-      this.sql("UPDATE threads SET revision = revision + 1 WHERE id = ?").run(thread.id)
-      return { thread: thread.id, session: SessionIdSchema.parse(session) }
+      const placed = this.placeSession(session)
+      if (creator) this.sql("INSERT INTO session_reservations VALUES (?, ?, ?)").run(session, placed.thread, creator)
+      return placed
     }, PlacementSchema))
   }
 
@@ -5053,6 +5110,8 @@ export class ThreadStore {
   private migrate(self: ExecutionOwner | undefined): void {
     this.db.exec(`CREATE TABLE IF NOT EXISTS journal_accounts (
       conversation TEXT PRIMARY KEY, session TEXT NOT NULL, thread TEXT NOT NULL, owner TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS session_reservations (
+        session TEXT PRIMARY KEY, thread TEXT NOT NULL, owner TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS journal_natives (
         conversation TEXT NOT NULL, harness TEXT NOT NULL, native TEXT NOT NULL,
         PRIMARY KEY (conversation, harness, native))`)
