@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto"
 import { constants, existsSync } from "node:fs"
-import { access, lstat, mkdir, opendir, readlink, rename, rm } from "node:fs/promises"
+import { access, lstat, mkdir, opendir, readdir, readFile, readlink, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { commonDirOf, fileStamp, PARALLEL_CHECKOUT, personalGitConfigFiles, type Git } from "@mako/git"
+import { sameFolder } from "../base/real-folders.js"
 import { endChildInput } from "@mako/sessions/child-input"
 import { hostCommand } from "../base/host-command.js"
 import type { ReturnProjectMissing } from "../contracts/cloud-threads.js"
@@ -29,29 +30,53 @@ export async function workingCheckout(git: Git, folder: string): Promise<boolean
 /**
  * Makes `folder` a worktree of `repoRoot` again, keeping whatever files it holds: told where its repository is now when
  * the repository moved (`git worktree repair`), or added to it afresh when the repository doesn't know it (a fresh
- * clone, or a worktree Git pruned) or the folder is gone. On `branch` when the repository has it and no other
- * checkout holds it; detached at the repository's HEAD otherwise. What it holds is laid over it after, so the files it
- * starts with don't matter: an existing folder's are kept as changes, and its index reads as its HEAD.
+ * clone, or a worktree Git pruned). A missing folder requires the verified original branch. Only an existing
+ * folder explicitly reconnected to a new clone can fall back to detached HEAD, keeping its files as changes.
  */
 export async function reattachWorktree(git: Git, repoRoot: string, folder: string, branch: string | undefined): Promise<void> {
   if (existsSync(join(folder, ".git"))) {
     await git.output(repoRoot, ["worktree", "repair", folder]).catch(() => "")
     if (await workingCheckout(git, folder)) return
   }
-  // An entry for a worktree whose folder is gone, or that names another folder, holds its branch: it goes first.
-  await git.output(repoRoot, ["worktree", "prune"]).catch(() => "")
+  // A removed folder can still own an index. Reconnect that exact Git directory
+  // without pruning this or any other worktree's registration.
+  if (!existsSync(folder)) {
+    if (!branch) throw new Error("Restore the original worktree branch first.")
+    const common = await git.output(repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    const entries = join(common, "worktrees")
+    const matches: string[] = []
+    for (const entry of await readdir(entries, { withFileTypes: true }).catch(error => {
+      if (error.code === "ENOENT") return []
+      throw error
+    })) {
+      if (!entry.isDirectory()) continue
+      const dir = join(entries, entry.name)
+      const link = (await readFile(join(dir, "gitdir"), "utf8")).trimEnd()
+      if (sameFolder(resolve(dir, link), join(folder, ".git"))) matches.push(dir)
+    }
+    const [dir] = matches
+    if (dir) {
+      if (matches.length !== 1 || !sameFolder(resolve(dir, (await readFile(join(dir, "commondir"), "utf8")).trimEnd()), common) ||
+          (await readFile(join(dir, "HEAD"), "utf8")).trimEnd() !== "ref: refs/heads/" + branch || !existsSync(join(dir, "index")))
+        throw new Error("Restore the original worktree registration before bringing the Thread back.")
+    }
+    await mkdir(dirname(folder), { recursive: true, mode: 0o700 })
+    await mkdir(folder, { mode: 0o700 })
+    if (dir) {
+      await writeFile(join(folder, ".git"), "gitdir: " + dir + "\n", { flag: "wx" })
+    } else {
+      await git.output(repoRoot, ["worktree", "add", "--quiet", "--no-checkout", folder, branch])
+      await git.output(folder, ["read-tree", "HEAD"])
+    }
+    await git.output(folder, ["checkout-index", "--all"])
+    return
+  }
   const onBranch = branch !== undefined
     && (await git.succeeds(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]))
     && !(await git.output(repoRoot, ["worktree", "list", "--porcelain"])).split("\n").includes(`branch refs/heads/${branch}`)
   // Added without its files, which would hold the repository's turn while they're written (`Git.run`); filled after.
   const add = (path: string) =>
     git.output(repoRoot, ["worktree", "add", "--quiet", "--no-checkout", ...onBranch && branch ? [path, branch] : ["--detach", path, "HEAD"]])
-  if (!existsSync(folder)) {
-    await mkdir(dirname(folder), { recursive: true, mode: 0o700 })
-    await add(folder)
-    await fillWorktree(git, folder)
-    return
-  }
   // The folder stays where the Thread's sessions know it: a worktree is added beside it unchecked out, its `.git` moved
   // in, and the repository told where it is now.
   const beside = `${folder}.mako-reattach-${randomBytes(4).toString("hex")}`

@@ -189,6 +189,19 @@ kept as one, and the worktree the plan made first goes. The device it came from 
 the other device and records it so (`ThreadStore.movedOn`), so its windows, rail and `thread_move` treat it as that
 device's (`test-cloud-takes.ts`, `test-cloud-conversations.ts`).
 
+A return and a follow check each registered worktree against its repository, Git directory and backlink.
+A missing worktree can reconnect to its original branch and index. A replacement clone at that path cannot
+stand in for it. When taking a project from the cloud, repository slots stay relative to the carried project
+folder, including shared subdirectories. Older carries that named only the first repository use the common parent.
+
+Before changing files, the host imports every bundle and checks each local snapshot. It plans any three-way
+merge from the saved copies and checks the member again before writing it. A take leaves an existing branch
+at another commit alone. A return records the exact result it expects before each write. After a restart
+it accepts only a verified result. Before rollback, the host records that the project may be partly updated.
+If a late edit or an interruption prevents verified rollback, the warning and original copies stay with the
+return plan. Restarting reconciles ownership without repeating the checkout or rollback. A failed take removes
+only disposable worktrees that still match what it created or applied.
+
 ## 2. A move to a device
 
 The owner's host runs it, the same `CloudMoves` with its destination named (`MoveDestination`, `@mako/protocol/moves`).

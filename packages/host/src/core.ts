@@ -2412,7 +2412,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   void cloudMoves?.settle().catch((error: Error) => hostWarn("moves", "moves a stopped host left couldn't be settled", { error: error.message }))
   // The one owner of each cloud Thread's worktree here: the way back and the follow both write it through this.
-  const cloudWorktrees = new CloudWorktrees()
+  const cloudWorktrees = new CloudWorktrees(() => threads.store?.worktrees())
   // And brings them back (`mako:thread-return`): a machine sends them (`mako:move-depart`).
   const cloudReturns = cloudConversations && new CloudReturns({
     folder: join(environment.dataRoot, "cloud", "returns"),
