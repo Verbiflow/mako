@@ -30,7 +30,7 @@ import { planNote } from "@mako/host/contracts/apexes"
 const ExpectedCall = z.object({ tool: z.string(), args: z.record(z.string(), z.json()).optional() })
 export type ExpectedCall = z.infer<typeof ExpectedCall>
 
-const PriorTurn = z.object({
+export const PriorTurn = z.object({
   role: z.enum(["user", "assistant"]),
   text: z.string(),
   toolCalls: z.array(z.object({ tool: z.string(), input: z.json(), result: z.json() })).optional(),

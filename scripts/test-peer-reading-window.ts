@@ -38,6 +38,82 @@ function snapshot(row: PeerReadingRow, length = 1): LiveSnapshot {
   }
 }
 
+test("a refusal follows the exact placement through scope changes until a fresh owner head", async t => {
+  const row = listed()
+  const cache = new PeerReadingWindow({ folder: folder(t), authorized: () => true, read: async () => undefined })
+  t.after(() => cache.close())
+  cache.account(row.account)
+  cache.update(row)
+  const stale = cache.beginRead()
+  cache.refused(row, "sharing")
+  const view = new LiveHistoryReader().capture(snapshot(row))
+  cache.observe(row, view, stale)
+  await turn()
+  assert.equal(cache.refusal(row), "sharing")
+  assert.equal(cache.refusal({ ...row, generation: 2 }), undefined)
+  cache.update({ ...row, rosterOnly: true })
+  cache.update(row)
+  assert.equal(cache.refusal(row), "sharing")
+  cache.observe(row, view, cache.beginRead())
+  await t.waitFor(() => assert.equal(cache.refusal(row), undefined))
+  cache.refused(row, "placement")
+  cache.retain([])
+  assert.equal(cache.refusal(row), undefined)
+})
+
+test("a late passive refusal cannot retire a newer foreground head awaiting validation", async t => {
+  const advance = clock(t)
+  const row = listed()
+  const blocked = Promise.withResolvers<void>()
+  const changes: unknown[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    accessChanged: (_, reason) => changes.push(reason),
+    read: async () => {
+      await blocked.promise
+      throw new Error("This conversation is no longer shared by this device.")
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.observe(row, new LiveHistoryReader().capture(snapshot(row)), cache.beginRead())
+  blocked.resolve()
+  await turn()
+  await advance()
+  assert.ok(await capture(cache, row))
+  assert.equal(cache.refusal(row), undefined)
+  assert.deepEqual(changes, [])
+})
+
+test("refusals deduplicate across restart and leave with the exact placement or authority", t => {
+  const path = folder(t)
+  const rows = Array.from({ length: 16 }, listed)
+  const first = new PeerReadingStore(path)
+  for (const row of rows) {
+    assert.equal(first.refuse(row, "sharing"), true)
+    assert.equal(first.refuse(row, "sharing"), false)
+  }
+  first.close()
+  const again = new PeerReadingStore(path)
+  t.after(() => again.close())
+  const disk = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
+  t.after(() => disk.close())
+  const count = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
+  assert.equal(count(), rows.length)
+  const [one, two] = rows
+  assert.equal(again.refuse(one!, "placement"), true)
+  assert.equal(count(), rows.length)
+  again.retain([readingId(one!), readingId(two!)])
+  assert.equal(count(), 2)
+  again.remove(readingId(one!))
+  assert.equal(count(), 1)
+  again.revoke(two!.device)
+  assert.equal(count(), 0)
+  again.refuse(one!, "sharing")
+  again.account(undefined)
+  assert.equal(count(), 0)
+})
+
 test("a passive reader keeps only the display page, and the disk cursor survives backfill and restart", async (t) => {
   const row = listed()
   const source = snapshot(row, 81)
@@ -1395,4 +1471,104 @@ test("neither a prior listing's delayed roster nor a partial reply can confirm s
   cache.observe(next, owner.capture(answer), cache.beginRead())
   await advance()
   assert.equal(proofs, 1)
+})
+
+test("a streamed owner restart outranks its previous revision, including a delayed reply after viewer restart", async t => {
+  const advance = clock(t)
+  const path = folder(t)
+  const reader = new LiveHistoryReader()
+  const row = { ...listed(), live: { epoch: "g7.samehost.one", revision: 45 } }
+  const previous = reader.capture({ ...snapshot(row), ...row.live })
+  const newer = reader.capture({ ...snapshot(row, 2), epoch: "g8.samehost.two" })
+  assert.ok(peerSnapshot(row, newer))
+  assert.equal(peerSnapshot(row, { ...newer, epoch: "g9.unrelated.two" }), undefined)
+  assert.equal(peerSnapshot(row, { ...newer, epoch: undefined, revision: 99 }), undefined)
+  const options = { authorized: () => true, read: async () => undefined }
+  const first = open(t, path, options)
+  first.update(row)
+  first.observe(row, newer, first.beginRead())
+  await advance()
+  first.close()
+  const cache = open(t, path, options)
+  const restored = { ...row, live: undefined }
+  cache.update(restored)
+  cache.observe(restored, previous, cache.beginRead())
+  await advance()
+  assert.equal((await capture(cache, restored))?.snapshot.base?.entries.length, 2)
+})
+
+test("text streaming faster than a passive round trip still advances the saved page without publishing an old roster", async t => {
+  const advance = clock(t)
+  const row = { ...listed(), live: { epoch: "first", revision: 1 } }
+  const reader = new LiveHistoryReader()
+  let calls = 0
+  let rosters = 0
+  let pending = Promise.withResolvers<void>()
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: () => { rosters++ },
+    read: async (key, input) => {
+      const revision = ++calls
+      const answer = await reader.read(key.conversation, input, async () => ({
+        ...snapshot(row, revision), revision, nativeAgents: { limited: false, agents: [] },
+      }))
+      await pending.promise
+      return answer
+    },
+  })
+  cache.update(row)
+  await advance()
+  for (const revision of [2, 3]) {
+    cache.update({ ...row, live: { epoch: "first", revision } })
+    pending.resolve()
+    await turn()
+    assert.equal((await capture(cache, row))?.snapshot.base?.entries.length, revision - 1)
+    assert.equal(rosters, 0)
+    pending = Promise.withResolvers<void>()
+    await advance(9999)
+    assert.equal(calls, revision - 1)
+    await advance()
+  }
+  pending.resolve()
+  await turn()
+  assert.equal((await capture(cache, row))?.snapshot.base?.entries.length, 3)
+  assert.equal(rosters, 1)
+  await advance(30_000)
+  assert.equal(calls, 3)
+})
+
+test("an opening window defers only its own queued head and a failed foreground read releases it", async t => {
+  const advance = clock(t)
+  const selected = listed()
+  const sibling = listed()
+  const owner = new LiveHistoryReader()
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => {
+      calls.push(key.conversation)
+      return owner.read(key.conversation, input, async () => snapshot({ ...selected, ...key }))
+    },
+  })
+  cache.update(selected)
+  cache.update(sibling)
+  const read = cache.beginRead()
+  const release = cache.deferHead(selected)!
+  await advance()
+  assert.deepEqual(calls, [sibling.conversation])
+  release()
+  cache.observe(selected, owner.capture(snapshot(selected)), read)
+  await advance(1000)
+  assert.ok(await capture(cache, selected))
+  assert.deepEqual(calls, [sibling.conversation])
+
+  cache.update({ ...selected, revision: "two" })
+  const first = cache.deferHead(selected)!
+  const second = cache.deferHead(selected)!
+  first()
+  await advance(1000)
+  assert.deepEqual(calls, [sibling.conversation])
+  second()
+  await advance()
+  assert.deepEqual(calls, [sibling.conversation, selected.conversation])
 })

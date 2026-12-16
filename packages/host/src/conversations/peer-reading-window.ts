@@ -1,13 +1,17 @@
 import type { Json } from "@mako/protocol"
 import { hostWarn } from "../base/host-log.js"
 import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
-import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
-import { isHistoryExpired, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
+import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { isHistoryExpired, olderLiveVersion, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
 import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 import { PeerReadingStore, readingId, readingRevision } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
+
+export interface PeerCapture extends CopyCapture {
+  journal: { epoch: string | null; revision: number }
+}
 
 // The owner includes the last millisecond of the week (syncTier).
 function expiresAt(activity: number): number {
@@ -38,6 +42,7 @@ export interface PeerReadingOptions {
   read(key: PeerReadingKey, input: LiveHistoryRead, signal: AbortSignal): Promise<LiveHistoryChunk | Json | undefined>
   /** Consult the current account, trust, opt-outs, placement and (for Fins) parent proof on every read. */
   authorized(key: PeerReadingKey): boolean
+  accessChanged?(key: PeerReadingKey, refusal: PeerRefusal | null): void
   /** Only a complete, current owner answer can replace the index's same-device Fin routes. */
   roster?(key: PeerReadingKey, locations: readonly PeerLocation[], stamp: Stamp): void
 }
@@ -48,6 +53,7 @@ interface Job {
   running?: AbortController
   opened?: boolean
   headRead?: number
+  pendingHeads?: number
   since: number
   started?: number
   earlier?: { input: Earlier; stamp: string }
@@ -126,7 +132,7 @@ export class PeerReadingWindow {
     const now = Date.now()
     const existing = this.#jobs.get(id)
     const live = existing?.row.live
-    if (live && row.live?.epoch === live.epoch && row.live.revision < live.revision) return
+    if (live && row.live && olderLiveVersion(row.live, live)) return
     if (due(row) <= now && !this.#held.has(id)) {
       if (existing) this.#forget(existing)
       this.#prune = 0
@@ -140,7 +146,7 @@ export class PeerReadingWindow {
     // An old reader or a delayed foreground answer must not cross a change of scope.
     if (changedScope) {
       this.#forget(existing)
-      this.#store.remove(id)
+      this.#store.retire(id)
       this.#prune = 0
     }
     const job: Job = existing && !changedScope ? existing :
@@ -152,7 +158,13 @@ export class PeerReadingWindow {
       if (row.rosterOnly) this.#prune = 0
     }
     this.#expiry = Math.min(this.#expiry, due(row))
+    // Only live progress within the same listing may overtake a passive head.
+    // Abort even if a relist could change back before the answer arrives.
+    if (job.running && (job.earlier || !row.live || live && live.epoch !== row.live.epoch ||
+        job.row.revision !== row.revision || job.row.activity !== row.activity || job.row.busy !== row.busy))
+      job.running.abort()
     job.reopened = false
+    job.pendingHeads = undefined
     job.row = row
     job.earlier = undefined
     this.#jobs.set(id, job)
@@ -171,10 +183,32 @@ export class PeerReadingWindow {
     return ++this.#issued
   }
 
+  /** A foreground request can supply this queued head. Other Sessions can use the slot meanwhile. */
+  deferHead(key: PeerReadingKey): (() => void) | undefined {
+    const job = this.#jobs.get(readingId(key))
+    if (!job || !this.#heads.has(job)) return
+    const { row } = job
+    job.pendingHeads = (job.pendingHeads ?? 0) + 1
+    return () => {
+      if (job.row !== row || !job.pendingHeads) return
+      job.pendingHeads--
+      if (!job.pendingHeads && this.#heads.has(job)) this.#schedule()
+    }
+  }
+
   /** A decoded newest page already obtained by a foreground read. Keep at most two pending references. */
   observe(row: PeerReadingRow, snapshot: PeerSnapshot, read?: number): void {
-    const job = this.#jobs.get(readingId(row))
-    if (!job || !job.row.online || job.row.rosterOnly !== row.rosterOnly || job.row.busy !== row.busy || readingRevision(row) !== readingRevision(job.row)) return
+    const id = readingId(row)
+    const job = this.#jobs.get(id)
+    if (!job) {
+      // An expired or over-budget Session can still be read live. A new foreground head
+      // proves access independently of whether we can keep the body.
+      if (read && row.online && !this.#closed && this.#account === row.account && this.#options.authorized(row) &&
+          this.#store.refusal(row) && peerSnapshot(row, snapshot)?.identity && this.#store.confirmed(id))
+        this.#options.accessChanged?.(row, null)
+      return
+    }
+    if (!job.row.online || job.row.rosterOnly !== row.rosterOnly || job.row.busy !== row.busy || readingRevision(row) !== readingRevision(job.row)) return
     if (read !== undefined && (!Number.isSafeInteger(read) || read <= job.since || read > this.#issued)) return
     if (read !== undefined && job.latest?.read !== undefined && read <= job.latest.read) return
     const pending = this.#foreground.get(job)
@@ -207,6 +241,29 @@ export class PeerReadingWindow {
         this.#heads.add(job)
       }
     }
+    this.#schedule()
+  }
+
+  refusal(key: PeerReadingKey) {
+    return this.#store.refusal(key)
+  }
+
+  /** The owner refused this identity. Retire its bytes and pre-refusal reads, but let a new
+   * grant for the same listing repopulate it on a later read or reconnect. */
+  refused(key: PeerReadingKey, reason: PeerRefusal): void {
+    if (this.#closed || key.account !== this.#account || !this.#options.authorized(key)) return
+    if (this.#store.refuse(key, reason)) this.#options.accessChanged?.(key, reason)
+    const job = this.#jobs.get(readingId(key))
+    if (!job) return
+    job.running?.abort()
+    job.since = this.#issued
+    job.earlier = undefined
+    job.failed = true
+    this.#foreground.delete(job)
+    this.#older.delete(job)
+    this.#heads.delete(job)
+    this.#held.delete(job.id)
+    this.#prune = 0
     this.#schedule()
   }
 
@@ -261,7 +318,7 @@ export class PeerReadingWindow {
   }
 
   /** Only contiguous saved pages are advertised. Never consult a transport, including on a miss. */
-  async capture(key: PeerReadingKey, conversation: CopyConversation): Promise<CopyCapture | null> {
+  async capture(key: PeerReadingKey, conversation: CopyConversation): Promise<PeerCapture | null> {
     const id = readingId(key)
     const job = this.#jobs.get(id)
     if (!job || job.row.rosterOnly || !this.#allowed(job) || conversation.conversationId !== key.conversation || conversation.harness !== key.harness) return null
@@ -277,7 +334,7 @@ export class PeerReadingWindow {
     if (head.blocks > 0 || head.base > 0) snapshot.copy = { at: head.at, partial: true }
     snapshot.epoch = `peer-${head.stamp}-${head.total}`
     this.#held.add(id)
-    return { source, snapshot }
+    return { source, snapshot, journal: { epoch: head.epoch, revision: head.version } }
   }
 
   release(key: PeerReadingKey): void {
@@ -374,7 +431,7 @@ export class PeerReadingWindow {
     for (const queue of queues) {
       for (const job of queue) {
         const { device } = job.row
-        if (job.running || this.#busy.has(device) || this.#paused.has(device)) continue
+        if (job.pendingHeads || job.running || this.#busy.has(device) || this.#paused.has(device)) continue
         if (!job.earlier && job.started !== undefined && job.started + REFRESH_MS > now) {
           this.#schedule(job.started + REFRESH_MS)
           continue
@@ -409,16 +466,31 @@ export class PeerReadingWindow {
       job.opened = false
       job.headRead = this.beginRead()
     }
-    const current = () => !controller.signal.aborted && job.row === row && this.#allowed(job)
+    const admitted = () => !controller.signal.aborted && this.#allowed(job)
+    const current = () => job.row === row && admitted()
     try {
       const page = await peerPage(row, earlier?.input, async (input) => {
-        if (!current()) throw new Error("Peer no longer available")
+        if (!admitted()) throw new Error("Peer no longer available")
         const frame = LiveHistoryChunkSchema.parse(await this.#options.read(row, input, controller.signal))
         const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs)) : 0
         this.#next = Math.max(this.#next, Date.now()) + Math.ceil((Buffer.byteLength(frame.data) + extra) * 1000 / BYTES_PER_SECOND)
         return frame
       }, this.#store.requestOutputs(row, this.#options.enrollment?.()))
-      if (!current()) return
+      if (!admitted()) return
+      if (job.row !== row) {
+        // A stream faster than the round trip would otherwise prevent every save.
+        // Keep only verified display text under the original revision. Never confirm
+        // access, publish a roster or advance an older cursor from an overtaken page.
+        const live = job.row.live
+        if (!row.rosterOnly && live && page?.identity?.epoch === live.epoch &&
+            page.identity.revision <= live.revision && (!job.latest || olderLiveVersion(job.latest, page.identity)) &&
+            !this.#store.refusal(row)) {
+          const held = this.#store.head(job.id)
+          if (!held || held.epoch && olderLiveVersion({ epoch: held.epoch, revision: held.version }, page.identity))
+            this.#store.save(job.id, row, page, Date.now())
+        }
+        return
+      }
       if (this.#foreground.has(job)) {
         this.#consume(job, page)
         if (!current()) return
@@ -428,7 +500,13 @@ export class PeerReadingWindow {
     } catch (error) {
       if (current()) {
         job.failed = true
-        if (error instanceof RuntimeDisconnectedError) this.#paused.add(row.device)
+        const refusal = error instanceof Error && peerReadRefusal(error.message)
+        if (refusal) {
+          // A newer foreground answer may already be waiting for its scheduler turn.
+          // Validate it before accepting a late refusal from this older read.
+          if (this.#foreground.has(job)) this.#consume(job)
+          if (current()) this.refused(row, refusal)
+        } else if (error instanceof RuntimeDisconnectedError) this.#paused.add(row.device)
         // A backlog can outlive the owner's view. Reacquire once, without restarting an operation.
         else if (earlier && !job.reopened && error instanceof Error && isHistoryExpired(error)) {
           job.reopened = true
@@ -454,7 +532,7 @@ export class PeerReadingWindow {
     catch { return } // A mixed-version answer may not be a display page.
     if (!page?.identity) return
     const pending = background?.identity
-    if (pending && page.identity.epoch === pending.epoch && page.identity.revision < pending.revision) return
+    if (pending && olderLiveVersion(page.identity, pending)) return
     this.#accept(job, page, observed.read, true)
   }
 
@@ -463,12 +541,13 @@ export class PeerReadingWindow {
     if (page.identity) {
       const { epoch, revision } = page.identity
       const held = job.latest ? undefined : this.#store.head(id)
-      const prior = job.latest ?? (held && { epoch: held.epoch, revision: held.version })
-      if (prior && ((prior.epoch && !epoch) || (prior.epoch === epoch && prior.revision > revision))) return
+      const prior = job.latest ?? (held && { epoch: held.epoch ?? undefined, revision: held.version })
+      if (prior && ((prior.epoch && !epoch) || olderLiveVersion(page.identity, prior))) return
       // The owner's roster can change without advancing the transcript revision. An unordered
       // equal answer cannot replace a withdrawal, even when it arrives last.
       if (job.latest && job.latest.epoch === epoch && job.latest.revision === revision &&
           (read === undefined || job.latest.read === undefined || read <= job.latest.read)) return
+      if (this.#store.confirmed(id)) this.#options.accessChanged?.(row, null)
       job.latest = { epoch, revision, read }
       if (foreground) {
         job.recheck = false

@@ -1088,7 +1088,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`): on a launch with
       // no hook to answer its calls (`callsUnchecked`), the refused routes as rules too; and the project's instruction
       // files it doesn't read itself (`instruction-reach.ts`).
-      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? acpInstructionText(layerOf(options, delivery), launchReach(source.layer, spec)) : undefined
+      delivery.reach = launchReach(source.layer, spec)
+      const blocks = source.systemPrompt?.offered(initialized.agentCapabilities) ? acpInstructionText(layerOf(options, delivery), delivery.reach) : undefined
       const systemPrompt = blocks === undefined ? undefined : source.systemPrompt!.meta(blocks)
       dependencies.instructionsHeld?.(id, systemPrompt !== undefined)
       const resume = forking ? await forking : options.resume

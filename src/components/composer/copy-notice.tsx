@@ -1,18 +1,19 @@
-import { MoonIcon } from "lucide-react"
+import { MoonIcon, RefreshCwIcon } from "lucide-react"
 import type { ComposerNotice } from "@/extend/notices"
 import { copyAge } from "@/lib/format"
 import { quietLine } from "@/lib/quiet-device"
 import { useWake, wakingWords } from "@/lib/wake-state"
-import type { LiveAcpConversation } from "@/state/acp-state"
+import { refreshOnOpen } from "@/state/live-recovery"
+import { refreshingCopy, type LiveAcpConversation } from "@/state/acp-state"
 import { activeAcp, useAcp } from "@/state/acp"
 import { shallowEqual } from "@/state/store"
 
 /** The composer's placeholder while what it sends waits in the account (another device's copy on screen, named above it). */
 export const WAITING_PLACEHOLDER = "Queue a message for when it reconnects"
 
-/** A Fin known only through its parent's roster has no independent account queue. */
+/** A returning owner must confirm the Session before another send. A roster alone has no account queue. */
 export function draftOnlyCopy(live: LiveAcpConversation): boolean {
-  return Boolean(live.copy && (!live.sessionId || (live.parent && !live.accountListed)))
+  return Boolean(live.readRefusal || (live.copy && (refreshingCopy(live) || !live.sessionId || (live.parent && !live.accountListed))))
 }
 
 /**
@@ -23,7 +24,7 @@ export function draftOnlyCopy(live: LiveAcpConversation): boolean {
 export function useReadingCopy(): string | null {
   return useAcp((state) => {
     const active = activeAcp(state)
-    return active?.kind === "live" && active.copy ? (active.elsewhere ?? "Its computer") : null
+    return active?.kind === "live" && (active.copy || active.readRefusal) ? (active.elsewhere ?? "Its computer") : null
   })
 }
 
@@ -36,11 +37,45 @@ export function useReadingCopy(): string | null {
  */
 export function useCopyNotice(): ComposerNotice | null {
   const copy = useCopyLine()
+  const blocked = useAcp(state => {
+    const live = activeAcp(state)
+    if (live?.kind === "live" && live.readRefusal)
+      return { id: live.key, device: live.elsewhere ?? "Its computer", reason: live.readRefusal }
+  }, shallowEqual)
   // Wake, where another of the account's devices is awake on its network (`useWake`): the line's one action.
-  const wake = useWake(copy && { name: copy.device, quiet: true })
+  const wake = useWake(copy && !copy.refresh ? { name: copy.device, quiet: true } : undefined)
+  if (blocked) {
+    const { id, device, reason } = blocked
+    const sharing = reason === "sharing"
+    return {
+      id: "device-copy",
+      tone: "info",
+      icon: <RefreshCwIcon className="text-muted-foreground" />,
+      title: sharing ? `${device} isn’t sharing this Thread` : "The devices disagree about where this Thread runs",
+      description: sharing ? `Open it on ${device}.` : "Check its location, then refresh.",
+      detail: <p>{sharing
+        ? `Open this Thread on ${device}. For an older Session, check Settings › Devices & sync › Local Sessions there. Refresh here once it’s shared.`
+        : "Open the Thread on its current device, then refresh here. Your draft stays here."}</p>,
+      actions: [{ label: "Refresh", onClick: () => refreshOnOpen(id) }],
+      data: { "data-read-refusal": reason },
+    }
+  }
   if (!copy) return null
   const { device, line } = copy
   const history = copy.missing ? "History is unavailable here." : `You're reading a copy from ${copyAge(copy.at)}.`
+  if (copy.refresh) {
+    const id = copy.refresh
+    return {
+      id: "device-copy",
+      tone: "info",
+      icon: <RefreshCwIcon className="text-muted-foreground" />,
+      title: line.title,
+      description: line.fix,
+      detail: <p>{history} {line.fix}</p>,
+      actions: [{ label: "Refresh", onClick: () => refreshOnOpen(id) }],
+      data: { "data-copy-notice": true },
+    }
+  }
   const sending = copy.draft ?? "Text messages wait in your account until the Session can take them."
   const fix = wake.kind === "waking" ? wakingWords(wake) : wake.kind === "failed" ? `${wake.why} ${wake.fix}` : line.fix
   return {
@@ -68,16 +103,19 @@ export function useCopyLine() {
     if (active?.kind !== "live" || !active.copy) return undefined
     return {
       at: active.copy.at, partial: active.copy.partial, missing: !active.copy.partial && !active.base && !active.blocks.length,
+      refresh: refreshingCopy(active) ? active.key : undefined,
       draftOnly: draftOnlyCopy(active), where: active.elsewhere, seenAt: active.quietSince, activityAt: active.movedAt, why: active.quietWhy,
     }
   }, shallowEqual)
   if (!copy) return undefined
   const device = copy.where ?? "Its computer"
-  const line = quietLine({ name: device, ...(!copy.missing && { copyAt: copy.at }), ...(copy.why && { why: copy.why }), ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
+  const line = copy.refresh
+    ? { title: `Waiting for this Thread on ${device}`, fix: "Your draft stays here.", description: undefined }
+    : quietLine({ name: device, ...(!copy.missing && { copyAt: copy.at }), ...(copy.why && { why: copy.why }), ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
   const earlier = copy.partial ? `Earlier messages are on ${device}.` : undefined
-  const draft = copy.draftOnly ? `Keep a draft here and send it when ${device} reconnects.` : undefined
+  const draft = copy.refresh ? line.fix : copy.draftOnly ? `Keep a draft here and send it when ${device} reconnects.` : undefined
   const hint = draft ?? (copy.missing ? "History is unavailable here. You can still queue text." : undefined)
   const when = line.description
   if (earlier || hint) line.description = [earlier, hint, line.description].filter(Boolean).join(" · ")
-  return { device, at: copy.at, line, missing: copy.missing, draftOnly: copy.draftOnly, earlier, draft, hint, when }
+  return { device, at: copy.at, refresh: copy.refresh, line, missing: copy.missing, draftOnly: copy.draftOnly, earlier, draft, hint, when }
 }

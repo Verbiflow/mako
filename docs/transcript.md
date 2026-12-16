@@ -509,10 +509,10 @@ A client and a device on the same network or tailnet talk directly
 `CloudAccount.session()` that another Mac's desk uses) and the web client's
 `Gateway` both wrap the gateway session in `directRoutedSession`. It asks the
 device for its routes through the gateway (`mako:direct-routes`, passive),
-probes them, and moves that runtime's calls and live streams onto the first
-that answers. When the route closes or goes silent, it moves them back.
-Repeats stay on the gateway, and the device runs one operation once by ID
-whichever way it came (`CarriedOperations`, shared with the direct listener).
+and moves new calls and live followers when a direct route proves faster.
+If it closes or goes silent, the client falls back immediately. Repeats use
+the original connection while available and the gateway after that. The device
+runs an operation once by ID (`CarriedOperations`, shared with the direct listener).
 The device's side is `DirectRoutesHost` (`transport/direct-network.ts`,
 `direct-server.ts`):
 - a TLS listener on each private IPv4 address of a real interface, with its

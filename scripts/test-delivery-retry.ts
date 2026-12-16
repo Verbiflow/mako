@@ -248,12 +248,12 @@ try {
       const apex = await world.apex(harness, "full")
       world.say(apex.conversation, "Start a Fin.")
       await until("the Apex's turn", () => requestOf(world, apex.conversation, "Start a Fin.")?.status === "completed")
+      assert.equal(world.live.hibernateIfIdle(apex.conversation, "test"), true, `${harness}: the Apex is asleep before its Fin starts`)
+      await until("the Apex to sleep", () => world.live.session(apex.conversation)?.connection === "hibernated")
       const started = await world.agents.start(apex.caller, { brief: { objective: "Label the snippets" }, harness, name: "labels", clientKey: "labels", cwd: world.root })
       assert.ok(!("refused" in started) && started.conversation, JSON.stringify(started))
       const fin = started.conversation!
       await until("the Fin to work", () => world.live.session(fin)?.status === "running")
-      assert.equal(world.live.hibernateIfIdle(apex.conversation, "test"), true, `${harness}: the Apex sleeps while its Fin works`)
-      await until("the Apex to sleep", () => world.live.session(apex.conversation)?.connection === "hibernated")
       faults.start.set(apex.conversation, "[unavailable] Server at capacity")
       world.release(fin)
       // A lone report goes to an idle Apex at once: the digest's own wake meets the outage and waits, the Apex unfailed.

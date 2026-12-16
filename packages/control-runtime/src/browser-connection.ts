@@ -66,6 +66,12 @@ const mousePointSchema = z.lazy(() => z.object({
   buttons: z.number().default(0),
 }))
 
+/** The last authorization check and the point where a command leaves this connection. */
+export interface DispatchGuard {
+  check(): void | Promise<void>
+  sent?(): void
+}
+
 export class BrowserConnection {
   readonly generation = randomUUID()
   private sequence = 0
@@ -266,8 +272,19 @@ export class BrowserConnection {
     method: string,
     params: JsonObject,
     signal: AbortSignal,
-    sessionId?: string
+    sessionId?: string,
+    guard?: DispatchGuard
   ): Promise<JsonObject> {
+    // A viewer may hold the pointer. Check the actual destination after that wait.
+    const dispatch = () => this.dispatch(method, params, signal, sessionId, guard?.sent)
+    const ready = () => {
+      try {
+        const checking = guard?.check()
+        return checking ? checking.then(dispatch) : dispatch()
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    }
     const gate = method === "Input.dispatchMouseEvent" && sessionId !== undefined ? this.inputGates.get(sessionId) : undefined
     const point = gate ? mousePointSchema.safeParse(params) : undefined
     if (gate && point?.success) {
@@ -277,16 +294,17 @@ export class BrowserConnection {
       } catch {
         wait = undefined
       }
-      if (wait) return wait.catch(() => {}).then(() => this.dispatch(method, params, signal, sessionId))
+      if (wait) return wait.catch(() => {}).then(ready)
     }
-    return this.dispatch(method, params, signal, sessionId)
+    return ready()
   }
 
   private dispatch(
     method: string,
     params: JsonObject,
     signal: AbortSignal,
-    sessionId?: string
+    sessionId?: string,
+    sent?: () => void
   ): Promise<JsonObject> {
     if (signal.aborted || this.socket.readyState !== this.socket.OPEN)
       return Promise.reject(
@@ -347,6 +365,7 @@ export class BrowserConnection {
             )
         }
       )
+      sent?.()
       // Cursor events describe dispatched input, not UI completion. A modal
       // may delay the CDP reply until the agent answers it.
       const point =

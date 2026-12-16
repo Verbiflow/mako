@@ -154,6 +154,8 @@ export interface Resident {
   /** When this ready provider became eligible to leave the bounded warm pool. */
   idleSince?: number
   idleTimer?: ReturnType<typeof setTimeout>
+  /** The person started writing. Pressure gives them the same idle window as the timer. */
+  composing?: boolean
   /** Intentional transport teardown; prompts accepted during it wake afterwards. */
   hibernating?: Promise<void>
   /**
@@ -226,6 +228,8 @@ export interface Resident {
    * or rewinds its history and when a send fails, so the next prompt carries them all again.
    */
   controlSaid?: ControlSaid
+  /** Only the answer to this dispatch may advance the receipt. */
+  pendingNote?: { attemptId: string; generation: number; said: ControlSaid }
 }
 
 
@@ -313,6 +317,8 @@ export interface ConversationChildren {
   startRetries?(conversation: string): readonly string[]
   /** Whether a move of its Apex takes this Fin's record with it (`Agents.carried`): then it holds no release. */
   carried?(child: string): boolean
+  /** When the last window's current look lapses. */
+  watchedUntil?(conversation: string): number | undefined
   /** The conversation's Fins as roster entries, the same array until one of them changes. */
   roster(conversation: string): readonly import("../contracts/native-agents.js").NativeAgent[]
   /** The conversation's armed wait as its waiting line reads (`turnWaitLine`), the same object until it changes. */
@@ -320,7 +326,7 @@ export interface ConversationChildren {
   /** Whether the conversation hears its Thread's Fins move: its Thread's newest Session's. Its Fins hold no other. */
   showsFins?(conversation: string): boolean
   /** Stops one of them, by its Thread: false when it isn't the conversation's or has nothing running. */
-  stopChild(conversation: string, child: string): Promise<boolean>
+  stopChild(conversation: string, child: string, stopId: string): Promise<boolean>
   /** One of the conversation's requests settled. */
   settled(conversation: string, request: string): void
   /** The live engine stamped activity in the conversation (`Resident.activityAt`): output, a step. Called for every stamp, so it must cost next to nothing. */
@@ -359,6 +365,11 @@ export function launchAccount(resident: Resident, harness: string): () => string
   }
 }
 export interface Dependencies {
+  /** A live stream on another device. Reading the saved history alone never holds a process. */
+  watchedElsewhere?(id: string): boolean
+  terminalActiveUntil?(id: string): number | undefined
+  /** Other work sharing this provider's checkout or machine. */
+  workspaceBusy?(id: string, cwd: string): boolean
   /** The person's variables' values this host holds: hidden in every update a conversation takes (`LiveEvents.take`). */
   heldRedaction?(): HeldRedaction | null
   /** The models a harness offers as its catalog last read them; undefined while it hasn't been read. */

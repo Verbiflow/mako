@@ -9,6 +9,7 @@ import { SYNC_WINDOW_MS } from "./sync-window.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { EntrySchema } from "@mako/sessions/entries"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
+import type { PeerRefusal } from "../contracts/host-connection.js"
 import type { Earlier, PeerPage, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
 // No owner URL, tool payload or path is retained. Only exact verified output bytes.
@@ -93,6 +94,9 @@ export class PeerReadingStore {
       PRAGMA secure_delete=ON;
       PRAGMA journal_mode=DELETE;
       PRAGMA foreign_keys=ON;
+      CREATE TABLE IF NOT EXISTS refusals (
+        id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, reason TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS copies (
         id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, activity INTEGER NOT NULL,
         stamp TEXT NOT NULL, at INTEGER NOT NULL, total INTEGER NOT NULL, bytes INTEGER NOT NULL, pages INTEGER NOT NULL,
@@ -221,15 +225,43 @@ export class PeerReadingStore {
   // Retire first. Even if the process exits before reclamation, these pages cannot be read again.
   account(account?: string): void {
     this.#resetOffers()
+    this.#db.prepare("DELETE FROM refusals WHERE account<>?").run(account ? digest(account) : "")
     this.#db.prepare("UPDATE copies SET retired=1 WHERE account<>?").run(account ? digest(account) : "")
   }
 
   revoke(device: string): void {
     this.#resetOffers()
+    this.#db.prepare("DELETE FROM refusals WHERE device=?").run(digest(device))
     this.#db.prepare("UPDATE copies SET retired=1 WHERE device=?").run(digest(device))
   }
 
+  /** A stale listing can outlive a refusal and still offer a queue even without a single page. */
+  refuse(key: PeerReadingKey, reason: PeerRefusal): boolean {
+    if (this.refusal(key) === reason) return false
+    const id = readingId(key)
+    this.#write(() => {
+      this.retire(id)
+      this.#db.prepare("INSERT OR REPLACE INTO refusals VALUES (?,?,?,?)").run(id, digest(key.account), digest(key.device), reason)
+    })
+    return true
+  }
+
+  refusal(key: PeerReadingKey): PeerRefusal | undefined {
+    const row = this.#db.prepare("SELECT reason FROM refusals WHERE id=?").get(readingId(key))
+    if (row) return row.reason === "sharing" ? "sharing" : "placement"
+  }
+
+  confirmed(id: string): boolean {
+    return this.#db.prepare("DELETE FROM refusals WHERE id=?").run(id).changes !== 0
+  }
+
   remove(id: string): void {
+    this.confirmed(id)
+    this.retire(id)
+  }
+
+  /** A narrower reading scope drops the body without lifting an owner's refusal. */
+  retire(id: string): void {
     this.#resetOffers()
     this.#db.prepare("UPDATE copies SET retired=1 WHERE id=?").run(id)
   }
@@ -241,11 +273,13 @@ export class PeerReadingStore {
       this.#db.exec(`
         CREATE TEMP TABLE missing (id TEXT PRIMARY KEY) WITHOUT ROWID;
         INSERT INTO missing SELECT id FROM copies WHERE retired=0;
+        INSERT OR IGNORE INTO missing SELECT id FROM refusals;
       `)
       const keep = this.#db.prepare("DELETE FROM missing WHERE id=?")
       for (const id of ids) keep.run(id)
       this.#db.exec(`
         UPDATE copies SET retired=1 WHERE id IN (SELECT id FROM missing);
+        DELETE FROM refusals WHERE id IN (SELECT id FROM missing);
         DROP TABLE missing;
       `)
     })

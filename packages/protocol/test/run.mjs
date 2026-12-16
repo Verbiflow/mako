@@ -119,7 +119,7 @@ describe("versions", () => {
   })
   test("envelopes stay at version 1 on every link version, so a runtime from before link version 2 reads every operation", () => {
     assert.equal(PROTOCOL_VERSION, 1)
-    assert.equal(SUPPORTED_VERSIONS.max, 41)
+    assert.equal(SUPPORTED_VERSIONS.max, 42)
     const operation = { v: 1, id: crypto.randomUUID(), op: "thread.send", target: { kind: "thread", threadId: "th-1" }, input: Payload.of({}), correlationId: crypto.randomUUID(), actor: { kind: "client", client: "desktop", deviceId: "d-1" }, attempt: 1 }
     assert.equal(decodeOperation(encodeOperation(operation)).v, 1)
   })
@@ -1320,6 +1320,7 @@ describe("direct route selection", () => {
     const { session, opened } = await start(t, () => near)
     peer.send(PONG)
     await turn()
+    session.wake()
     t.mock.timers.tick(3_000)
     assert.deepEqual(opened, [lan])
     assert.equal(session.routeOf(laptop.runtimeId).kind, "lan")
@@ -1387,6 +1388,132 @@ describe("direct route selection", () => {
     assert.deepEqual(gateway, [first.id], "a disconnect never replays the new operation")
   })
 
+  async function measured(t, gatewayMs) {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] })
+    const tick = async (ms) => {
+      t.mock.timers.tick(ms)
+      await turn()
+    }
+    const [relay, owner] = socketPair()
+    const [local, peer] = socketPair()
+    const calls = []
+    const direct = []
+    const auth = Promise.withResolvers()
+    const gateway = clientSessionOverSockets(() => auth.promise)
+    owner.addEventListener("message", ({ data }) => {
+      if (data === PING) return owner.send(PONG)
+      const { operation } = decodeClientFrame(data)
+      calls.push(operation.op)
+      const reply = answer(operation, "gateway")
+      setTimeout(() => owner.send(encodeGatewayClientFrame({ type: "reply", reply })), gatewayMs)
+    })
+    peer.addEventListener("message", ({ data }) => direct.push(data))
+    const session = directRoutedSession(gateway, {
+      async learn(runtimeId) {
+        const lookup = call(laptop, {}, { op: "host.direct-routes", passive: true })
+        if ((await gateway.call(lookup)).ok) return { runtimeId, routes: [lan] }
+      },
+      usable: () => true,
+      open: () => local,
+    })
+    t.after(() => session.close())
+    const first = session.call(call(laptop, {}))
+    await tick(700)
+    auth.resolve(relay)
+    await turn()
+    assert.deepEqual(calls, ["host.direct-routes", "files.read"], "the first call does not wait for discovery")
+    await tick(gatewayMs)
+    assert.equal((await first).ok, true)
+    assert.equal(gateway.discoveryRtt(laptop.runtimeId), gatewayMs, "exclude credential refresh")
+    const pong = async (ms) => {
+      await turn()
+      await tick(ms)
+      peer.send(PONG)
+      await turn()
+    }
+    return { session, tick, pong, local, peer, calls, direct }
+  }
+
+  test("a fast gateway keeps serving without idle retries when the second direct ping loses the margin", async (t) => {
+    const { session, pong, tick, calls, direct, peer } = await measured(t, 100)
+    await pong(10)
+    assert.equal(session.routeOf(laptop.runtimeId).via, "gateway")
+    await pong(81)
+    await tick(600_000)
+    assert.deepEqual(session.routeOf(laptop.runtimeId), { via: "gateway", why: "preferred", failures: 0 })
+    assert.equal(peer.readyState, 3)
+    assert.deepEqual(calls, ["host.direct-routes", "files.read"])
+    assert.deepEqual(direct, [PING, PING])
+  })
+
+  test("a changed network needs two slow wake pongs and a fresh gateway reply, with no replay", async (t) => {
+    const { session, tick, calls, direct, peer, pong } = await measured(t, 40)
+    await pong(3)
+    await pong(4)
+    const old = call(laptop, {})
+    const pending = session.call(old)
+    await turn()
+    session.wake()
+    session.wake()
+    await pong(100)
+    await pong(4)
+    assert.equal(calls.length, 2, "a transient spike needs no discovery")
+    session.wake()
+    await pong(90)
+    await pong(95)
+    assert.equal(session.routeOf(laptop.runtimeId).kind, "lan")
+    await tick(40)
+    assert.equal(session.routeOf(laptop.runtimeId).why, "preferred")
+    const fresh = session.call(call(laptop, {}))
+    await turn()
+    await tick(40)
+    assert.equal((await fresh).ok, true)
+    assert.deepEqual(calls, ["host.direct-routes", "files.read", "host.direct-routes", "files.read"])
+    assert.deepEqual(direct, [PING, PING, encodeClientFrame({ type: "call", operation: old }), PING, PING, PING, PING])
+    peer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(old, "done") }))
+    assert.deepEqual(await pending, answer(old, "done"))
+    await turn()
+    assert.equal(peer.readyState, 3)
+  })
+
+  test("a late quality lookup cannot undo a disconnect or cancel the retry", async (t) => {
+    const { session, tick, calls, peer, pong } = await measured(t, 40)
+    await pong(3)
+    await pong(4)
+    const pending = session.call(call(laptop, {}))
+    await turn()
+    session.wake()
+    await pong(90)
+    await pong(95)
+    assert.equal(calls.length, 3)
+    peer.close()
+    assert.equal((await pending).problem.outcome, "unknown")
+    await tick(40)
+    assert.equal(session.routeOf(laptop.runtimeId).why, "unreachable")
+    await tick(1_960)
+    assert.deepEqual(calls, ["host.direct-routes", "files.read", "host.direct-routes", "host.direct-routes"])
+  })
+
+  test("silence changes route before a delayed close and the lost operation stays unknown", async (t) => {
+    const { session, tick, calls, local, peer, pong } = await measured(t, 40)
+    await pong(3)
+    await pong(4)
+    const operation = call(laptop, {})
+    const pending = session.call(operation)
+    await turn()
+    t.mock.method(local, "close", () => {})
+    session.wake()
+    await turn()
+    await tick(3_000)
+    assert.equal(session.routeOf(laptop.runtimeId).why, "unreachable")
+    assert.equal((await pending).problem.outcome, "unknown")
+    peer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(operation, "late") }))
+    peer.close()
+    await turn()
+    assert.equal(session.routeOf(laptop.runtimeId).failures, 1)
+    assert.deepEqual(calls, ["host.direct-routes", "files.read"])
+  })
+
   async function tailFirst(t, connecting = true) {
     const [local, lanPeer] = socketPair()
     const [remote, tailPeer] = socketPair()
@@ -1401,7 +1528,7 @@ describe("direct route selection", () => {
     tailPeer.send(PONG)
     await turn()
     assert.equal(result.session.routeOf(laptop.runtimeId).kind, "tailnet")
-    async function finishLan(ms) {
+    async function finishLan(ms, confirmation = ms) {
       t.mock.timers.tick(484)
       if (connecting) {
         local.readyState = 1
@@ -1411,11 +1538,24 @@ describe("direct route selection", () => {
       t.mock.timers.tick(ms)
       lanPeer.send(PONG)
       await turn()
+      if (lanPeer.readyState === 1) {
+        assert.equal(result.session.routeOf(laptop.runtimeId).kind, "tailnet", "one quick pong is not enough")
+        t.mock.timers.tick(confirmation)
+        lanPeer.send(PONG)
+        await turn()
+      }
     }
     return { ...result, lanPeer, tailPeer, finishLan }
   }
 
-  test("a faster LAN takes new calls without replaying work or moving a live stream", async (t) => {
+  test("one quick LAN ping or a marginal win leaves the tailnet in place", async (t) => {
+    const { session, lanPeer, finishLan } = await tailFirst(t)
+    await finishLan(4, 10)
+    assert.equal(session.routeOf(laptop.runtimeId).kind, "tailnet")
+    assert.equal(lanPeer.readyState, 3)
+  })
+
+  test("a faster LAN moves followers but pending calls and repeats finish on the tailnet", async (t) => {
     const { session, tailPeer, lanPeer, finishLan } = await tailFirst(t)
     const frames = []
     for (const peer of [tailPeer, lanPeer]) {
@@ -1424,12 +1564,18 @@ describe("direct route selection", () => {
         frames.push([peer === lanPeer ? "lan" : "tail", frame.type, frame.operation?.id])
       })
     }
-    const stream = session.subscribe({ stream: sessionStream(laptop.runtimeId, "one"), after: 0 })
+    const id = sessionStream(laptop.runtimeId, "one")
+    const stream = session.subscribe({ stream: id, after: 0 })
     const old = call(laptop, {})
     const pending = session.call(old)
     await turn()
+    // An event queued before the handover must not advance the follower's cursor afterwards.
+    tailPeer.send(encodeGatewayClientFrame({ type: "event", event: { v: 1, stream: id, seq: 1, at: new Date().toISOString(), event: Payload.of({}) } }))
     await finishLan(4)
     assert.equal(session.routeOf(laptop.runtimeId).kind, "lan")
+    await assert.rejects(stream.next(), { name: "LinkClosedError" })
+    const moved = session.subscribe({ stream: id, after: 0 })
+    stream.close()
     const fresh = call(laptop, {})
     const next = session.call(fresh)
     await turn()
@@ -1437,10 +1583,14 @@ describe("direct route selection", () => {
     await turn()
     assert.deepEqual(frames, [
       ["tail", "subscribe", undefined], ["tail", "call", old.id], ["lan", "ping", undefined],
+      ["lan", "ping", undefined], ["tail", "unsubscribe", undefined], ["lan", "subscribe", undefined],
       ["lan", "call", fresh.id], ["tail", "call", old.id],
     ])
-    stream.close()
-    stream.close()
+    const event = { v: 1, stream: id, seq: 2, at: new Date().toISOString(), event: Payload.of({}) }
+    tailPeer.send(encodeGatewayClientFrame({ type: "event", event }))
+    lanPeer.send(encodeGatewayClientFrame({ type: "event", event: { ...event, seq: 3 } }))
+    assert.equal((await moved.next()).seq, 3)
+    moved.close()
     assert.equal(tailPeer.readyState, 1)
     tailPeer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(old, "old") }))
     lanPeer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(fresh, "new") }))
@@ -1448,9 +1598,10 @@ describe("direct route selection", () => {
     assert.equal(tailPeer.readyState, 3)
   })
 
-  test("a delayed first pong gets one warm sample, and a dropped LAN leaves a busy tailnet intact", async (t) => {
+  test("a delayed first pong gets warm samples, and a dropped LAN leaves a busy tailnet intact", async (t) => {
     const { session, tailPeer, lanPeer, finishLan, gateway, first } = await tailFirst(t, false)
-    const stream = session.subscribe({ stream: sessionStream(laptop.runtimeId, "one"), after: 0 })
+    const old = call(laptop, {})
+    const pending = session.call(old)
     await finishLan(4)
     assert.equal(session.routeOf(laptop.runtimeId).kind, "lan")
     const lost = session.call(call(laptop, {}))
@@ -1460,7 +1611,8 @@ describe("direct route selection", () => {
     assert.equal(session.routeOf(laptop.runtimeId).kind, "tailnet")
     assert.equal(tailPeer.readyState, 1)
     assert.deepEqual(gateway, [first.id])
-    stream.close()
+    tailPeer.send(encodeGatewayClientFrame({ type: "reply", reply: answer(old, "finished") }))
+    assert.deepEqual(await pending, answer(old, "finished"))
   })
 
   test("a silent handshake has only its original deadline and the tailnet stays up", async (t) => {

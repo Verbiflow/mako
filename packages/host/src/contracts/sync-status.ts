@@ -157,3 +157,11 @@ export function describeSending(status: SyncStatus): string {
 function plural(n: number, noun: string): string {
   return `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`
 }
+
+/** Only copies already acknowledged for this desktop count. */
+export interface ReadingStatus {
+  on: boolean
+  version: string | null
+  count: number
+  full: boolean
+}

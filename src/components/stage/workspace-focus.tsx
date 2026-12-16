@@ -23,10 +23,10 @@ export function WorkspaceFocusProvider({ children }: { children: ReactNode }) {
     return active?.kind === "starting" && !!active.deviceTuning
   })
   const liveElsewhere = useAcp((state) => Boolean(activeAcp(state)?.elsewhere))
-  // Read from its copy: the computer that has its folder is off.
+  // A saved page or a refused read cannot open the remote workspace.
   const liveOff = useAcp((state) => {
     const active = activeAcp(state)
-    return active?.kind === "live" && active.copy ? (active.elsewhere ?? "Its computer") : undefined
+    return active?.kind === "live" && (active.copy || active.readRefusal) ? (active.elsewhere ?? "Its computer") : undefined
   })
   const focus = workspaceFocusOf({
     sessionCwd,

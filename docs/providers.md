@@ -2756,9 +2756,30 @@ carries a short note (`transcriptNote`) pointing at the conversation's
 transcript, then the person's message; the operation decides, and there is
 no setting. A switch back resumes the harness's own session with the turns
 since; a fork into the same harness is that harness's own fork, and a
-harness without one declares `fork: { kind: "transcript" }`. The transcript
-is written once, by `@mako/sessions/transcript-builder`, for a switch, a
-fork, an `@thread` reference and a copy alike: an index of every turn (each message
+harness without one declares `fork: { kind: "transcript" }`.
+
+For a switch, transcript fork or merge back, `prepareLiveContext` writes a
+chronological excerpt of at most 24 KiB. It gives the first and latest
+requests, the latest steer and answer, decisions, plans and recent tool
+outcomes priority. Selection uses the captured history, including the
+replacement base after a rewind. A return to a binding counts earlier
+entries for numbering alone. Drafts and waiting rows stay separate.
+When a crash leaves a submitted prompt without a receipt, the excerpt
+labels its delivery unknown. The destination receives its new message once,
+with its own attachments. The target's catalog determines which model
+options carry over, and its modes are checked before the switch commits.
+
+The excerpt marks gaps, clipped fields and incomplete captures. It omits
+thinking, raw records, tool inputs, attached context and attachment bytes.
+It masks held values and screens selected text for credentials before
+clipping. It never opens other histories or child files. To check a source,
+use `thread_history` with the source Session and turn where access permits.
+An incomplete capture may have different numbering, so search by the quoted
+words first. `scripts/test-handoff-transcript.ts` covers selection and limits.
+
+Explicit exports and `@thread` references keep the full transcript. Both
+formats use the same digest and writer in `@mako/sessions/transcript-builder`.
+The full file has an index of every turn (each message
 sent into a turn while the agent worked listed under it, by ref and line,
 the latest 24), then the turns newest first, a payload past `PAYLOAD_LIMITS` moved whole to
 `payloads/` with its size and first lines in its place. Nothing is cut. The

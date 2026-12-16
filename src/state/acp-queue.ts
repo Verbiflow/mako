@@ -23,9 +23,10 @@ import {
 import { projectAcp } from "@/state/live-projection"
 import { toast } from "sonner"
 import { hostConnectionStore } from "@/state/host-connection"
+import { interruptSendingDraft } from "./send-recovery"
 import { modeSettled, refusedNarrowing } from "@/state/live-mode"
 import { DeliveryWaitError, WAITING_FOR_MAKO, quietTimer, waitsFor, withinPatience } from "@/state/delivery-policy"
-import { beginDelivery, commandId, deliveryState, durableAttachments, pendingMessages, refusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
+import { beginDelivery, commandId, deliveryState, durableAttachments, hasMessageReceipt, messageRequestId, pendingMessages, refusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
 
 /** A conversation ID alone cannot authorize an unsent message after another sign-in or a change of owner. */
 export function remoteDestination(id: string): string | undefined {
@@ -167,7 +168,7 @@ function holdsBack(id: string, requestId: string): string | undefined {
  */
 export function sendTo(
   id: string, text: string, attachments: PromptAttachment[] = [],
-  requestId: string = crypto.randomUUID(), bindingId?: string
+  requestId: string = messageRequestId(attachments), bindingId?: string
 ): Promise<boolean> {
   if (cloudHold(id)) return Promise.resolve(false)
   const existing = deliveries.get(requestId)
@@ -276,7 +277,7 @@ type Steered = "steered" | "held" | { refused: string | undefined } | { unknown:
  * the harness heard it, the words go as the next message under the same ID. The host takes one ID once, as a steer or
  * as a message, never both (`LiveConversations.submit`, `LiveActions.submit`).
  */
-export function steerTo(id: string, text: string, attachments: PromptAttachment[] = [], requestId: string = crypto.randomUUID()): Promise<boolean> {
+export function steerTo(id: string, text: string, attachments: PromptAttachment[] = [], requestId: string = messageRequestId(attachments)): Promise<boolean> {
   if (cloudHold(id)) return Promise.resolve(false)
   const existing = deliveries.get(requestId)
   if (existing) return existing
@@ -442,9 +443,7 @@ export async function resumeMessage(command: Extract<OutboxCommand, { kind: "ste
     return
   }
   const action = current.control?.actions?.find(each => each.input.id === requestId)
-  if (current.requests?.some(request => request.id === requestId) ||
-      current.control?.transfers.some(transfer => transfer.input.id === requestId) ||
-      action && action.state.kind !== "not-accepted" && action.state.kind !== "dispatching") {
+  if (hasMessageReceipt(current, requestId)) {
     settleMessage(requestId)
     removePendingPrompt(id, requestId)
     return
@@ -515,6 +514,8 @@ export function discardWaiting(conversation: string, requestId: string): boolean
   if ((deliveries.has(requestId) || dispatched.has(requestId)) && !(attempt && deliveryState(requestId) === "ready")) return false
   settleMessage(requestId)
   if (attempt) {
+    // A cancelled upload can return the same boolean as acceptance. Preserve any recovery copy.
+    interruptSendingDraft(requestId)
     // Removing the row is authoritative even if the local host has already gone away.
     void getMako().cancelPromptFiles(attempt).catch(() => undefined)
     updateLive(conversation, live => ({ ...live, sending: false }))

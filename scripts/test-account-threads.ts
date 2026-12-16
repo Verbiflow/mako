@@ -1,5 +1,5 @@
 import { journalActivity } from "@mako/host/conversations/last-moved"
-import type { ThreadRef } from "@mako/sessions"
+import { homePlace, type ThreadRef } from "@mako/sessions"
 import type { CloudAccountState } from "@mako/host/contracts/cloud-account"
 import type { SessionReview } from "@mako/host/contracts/sync-status"
 import { withHostClient } from "@mako/host/base/host-client"
@@ -705,6 +705,10 @@ test("an Apex's row waits on its Fin's ask that's the person's, saying what it s
   const fin = ThreadIdSchema.parse("00000000-0000-4000-8000-00000000f1f1")
   const asks = finAsking({ fin, name: "push-wording", line: "Which tone? Plain or friendly?", ask: { kind: "report", id: "report:1", options: [{ label: "Plain" }, { label: "x".repeat(120) }, ...Array.from({ length: 6 }, (_, index) => ({ label: `more ${index}` }))], recommended: 7 }, more: 2 })
   assert.deepEqual(asks?.asking, { fin, name: "push-wording", ask: "report:1", options: ["Plain", `${"x".repeat(79)}…`, "more 0", "more 1", "more 2", "more 3"], more: 2 }, "six options at most, each clipped, and a recommendation past them dropped")
+  const withheld = conversationShown({ session: { id: "apex", status: "ready" }, working: undefined,
+    waitingOn: () => undefined, asking: () => asks, allowedFins: new Set() })
+  assert.equal(withheld.asking, undefined)
+  assert.equal(withheld.waitingOn, undefined, "a private Fin's question stays off its parent's account row")
   const working = conversationShown({ session: { id: "apex", status: "running" }, working: "running", waitingOn: () => undefined, background: 2, asking: () => asks })
   assert.deepEqual({ state: working.state, waitingOn: working.waitingOn, waitingFor: working.waitingFor, under: working.asking?.under, background: working.background }, { state: "waiting", waitingOn: "push-wording: Which tone? Plain or friendly?", waitingFor: "question", under: "working", background: undefined })
   assert.equal(conversationShown({ session: { id: "apex", status: "ready" }, working: undefined, waitingOn: () => undefined, asking: () => asks }).asking?.under, "idle", "an Apex at rest under it rests")
@@ -2092,9 +2096,84 @@ test("an account switch keeps signed-out work local and protects prior inventori
   }
 })
 
-test("review confirms exactly the selected local launches for one enrollment, once", () => {
+for (const mode of ["group", "apex", "beside"]) {
+  test(`empty tabs leave proven ${mode} Sessions available across restart and reverse first sends`, () => {
+    const root = mkdtempSync(join(tmpdir(), "mako-tabs-"))
+    const open = () => new ThreadStore(join(root, "threads.sqlite"), { oneConversation: mode !== "group" })
+    let store = open()
+    const actor = store.person()
+    const fresh = () => ({ conversationId: randomUUID(), harness: "codex", createdAt: NOW, bindings: [] })
+    try {
+      const source = store.registerJournal(fresh(), actor, "a")
+      if (mode === "apex") store.keepApex({ thread: source.thread, name: "Work", createdAt: NOW, changedAt: NOW,
+        from: "thread", by: "person", owner: { kind: "person", id: store.localPrincipal } })
+      const tab = () => store.createSession({ operationId: randomUUID(), thread: source.thread, actor, creator: "a" })
+      const first = tab()
+      const second = tab()
+      assert.equal(first.thread === source.thread, mode !== "beside")
+      store.close()
+      store = open()
+      const send = (session: typeof source.session) => store.registerJournal({ ...fresh(), session }, actor, "a")
+      send(second.session)
+      assert.deepEqual(store.publication("a").sessions, new Set([source.session, second.session]))
+      const abandoned = tab()
+      send(first.session)
+      const last = tab()
+      send(last.session)
+      const proven = new Set([source.session, first.session, second.session, last.session])
+      store.close()
+      store = open()
+      assert.deepEqual(store.publication("a").sessions, proven)
+      assert.equal(store.publication("a").conversations.size, proven.size)
+      const records = new DatabaseSync(store.path, { readOnly: true })
+      try {
+        assert.deepEqual(records.prepare("SELECT session FROM session_reservations").all().map(row => row.session), [abandoned.session])
+      } finally {
+        records.close()
+      }
+      assert.equal(store.publication("b").sessions.size, 0)
+      store.registerJournal({ ...fresh(), session: abandoned.session }, actor, "b")
+      assert.equal(store.publication("b").sessions.size, 0)
+      assert.deepEqual(store.publication("a").sessions, mode === "beside" ? proven : new Set(), "a mismatched journal withholds its group")
+    } finally {
+      store.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+}
+
+test("a reserved Session cannot inherit an account from a replay, another login, a resume or an unowned Thread", () => {
+  const root = mkdtempSync(join(tmpdir(), "mako-reservation-"))
+  const store = new ThreadStore(join(root, "threads.sqlite"), { oneConversation: true })
+  const actor = store.person()
+  const fresh = () => ({ conversationId: randomUUID(), harness: "codex", createdAt: NOW, bindings: [] })
+  try {
+    const source = store.registerJournal(fresh(), actor, "a")
+    const legacy = store.registerJournal(fresh(), actor)
+    for (const [thread, creator, sender] of [
+      [source.thread, undefined, "a"], [source.thread, "b", "b"], [source.thread, "a", "b"], [legacy.thread, "a", "a"],
+    ] as const) {
+      const operationId = randomUUID()
+      const tab = store.createSession({ operationId, thread, creator, actor })
+      assert.deepEqual(store.createSession({ operationId, thread, actor, creator: sender }), tab)
+      store.registerJournal({ ...fresh(), session: tab.session }, actor, sender)
+      assert.equal(store.publication(sender).sessions.has(tab.session), false)
+    }
+    const resume = store.createSession({ operationId: randomUUID(), thread: source.thread, creator: "a", actor })
+    store.registerJournal({ ...fresh(), session: resume.session, bindings: [{ provider: "codex", nativeId: randomUUID() }] }, actor, "a")
+    assert.deepEqual(store.publication("a").sessions, new Set([source.session]))
+    assert.equal(store.publication("b").sessions.size, 0)
+  } finally {
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("review confirms exactly the selected local launches for one enrollment, once", async t => {
   const root = mkdtempSync(join(tmpdir(), "mako-review-"))
-  const open = () => new ThreadStore(join(root, "threads.sqlite"))
+  const directory = join(root, ".codex", "sessions")
+  mkdirSync(directory, { recursive: true })
+  const open = () => new ThreadStore(join(root, "threads.sqlite"), { oneConversation: true })
   let store = open()
   const state: Extract<CloudAccountState, { status: "signed-in" }> = {
     status: "signed-in", connection: "connected", kept: "memory",
@@ -2104,15 +2183,29 @@ test("review confirms exactly the selected local launches for one enrollment, on
   const owner = () => JSON.stringify(["https://example.com", state.account.id])
   const native: ThreadRef[] = []
   const live: LiveSummary[] = []
-  const launch = (title: string, creator?: string, folder = root) => {
-    const facts = { conversationId: randomUUID(), harness: "codex", createdAt: NOW, bindings: [] }
+  const rollout = (id: string) => JSON.stringify({ type: "session_meta", payload: { id, cwd: directory } }) + "\n"
+  const launch = (title: string, creator?: string, folder = directory, session?: ReturnType<ThreadStore["createSession"]>["session"],
+    record?: { harness: string; path: string; nativeId: string }) => {
+    const facts = { conversationId: randomUUID(), harness: record?.harness ?? "codex", createdAt: NOW, bindings: [], session }
     const placed = store.registerJournal(facts, store.person(), creator)
-    const nativeId = randomUUID()
-    const path = join(folder, nativeId)
+    const nativeId = record?.nativeId ?? randomUUID()
+    const path = record?.path ?? join(folder, nativeId + ".jsonl")
+    if (!record) writeFileSync(path, rollout(nativeId))
     store.registerJournal({ ...facts, bindings: [{ provider: facts.harness, nativeId, path }] }, store.person())
-    const ref = { nativeId, path, harness: facts.harness, sessionId: placed.session, threadId: placed.thread, revision: "1" }
+    const ref: ThreadRef = { nativeId, path, harness: facts.harness, sessionId: placed.session, threadId: placed.thread, bytes: record ? undefined : statSync(path).size }
     assert.deepEqual(store.place(ref, store.person()), placed)
-    const row = summary(facts.conversationId, NOW, { nativeId, title })
+    const row = summary(facts.conversationId, NOW, { harness: facts.harness, nativeId, title })
+    const snapshot = auditSnapshot(0, facts.harness)
+    snapshot.createdAt = NOW
+    snapshot.session = row.session
+    snapshot.threadPath = row.threadPath = path
+    snapshot.control = { session, activeBindingId: facts.conversationId, transfers: [], merges: [], bindings: [{
+      id: facts.conversationId, provider: facts.harness, nativeId, path, includesBase: true, coveredBlocks: 0,
+    }] }
+    row.nativePaths = [path]
+    row.nativeIds = [{ provider: facts.harness, nativeId }]
+    const journal = new LiveJournal(root, facts.conversationId)
+    try { journal.commit(snapshot) } finally { journal.close() }
     native.push(ref)
     live.push(row)
     return { ...placed, facts, ref, row }
@@ -2121,20 +2214,20 @@ test("review confirms exactly the selected local launches for one enrollment, on
   let moved = false
   let changed = 0
   const desk = () => {
-    let read!: () => SessionReview | null
-    let confirm!: (choices: string[]) => boolean
+    let read!: () => Promise<SessionReview | null>
+    let confirm!: (choices: string[]) => Promise<boolean>
     declareSessionReview({ handle(channel, listener) {
       if (channel === "mako:review-sessions") {
-        // SAFETY: this registered channel takes no arguments and returns the local review synchronously.
+        // SAFETY: this registered channel takes no arguments and returns the local review.
         read = listener as typeof read
       }
-      if (channel === "mako:confirm-sessions") confirm = choices => {
+      if (channel === "mako:confirm-sessions") confirm = async choices => {
         // SAFETY: the generated schema for this channel validates the exact argument tuple of its listener.
         const args = hostCallSchema(channel).parse([choices]) as HostArguments<typeof channel>
-        return listener(...args) === true
+        return await listener(...args) === true
       }
     } }, {
-      store: () => store, owner, enrollment: () => enrollment, account: () => ({ cloud: "example.com", state }),
+      journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => enrollment, account: () => ({ cloud: "example.com", state }),
       summaries: () => live, hidden: () => new Set(), native: () => native, moving: () => moved, changed: () => { changed++ },
     })
     return { read, confirm }
@@ -2143,8 +2236,8 @@ test("review confirms exactly the selected local launches for one enrollment, on
     const a = owner()
     const first = launch("First")
     // The catalog can use a directory alias while the store keeps the physical path.
-    const alias = join(root, "alias")
-    const records = join(root, "records")
+    const alias = join(directory, "alias")
+    const records = join(directory, "records")
     mkdirSync(records)
     symlinkSync(records, alias, "junction")
     const second = launch("Second", undefined, alias)
@@ -2154,53 +2247,57 @@ test("review confirms exactly the selected local launches for one enrollment, on
     const disputed = launch("Duplicate native ID")
     native.push({ ...disputed.ref, path: join(root, "other") })
     const { read, confirm } = desk()
-    const candidates = read()!.sessions
+    const candidates = (await read())!.sessions
     assert.deepEqual(candidates.map(row => row.title).sort(), ["First", "Second"])
     assert.deepEqual([...store.publication(a).sessions], [owned.session], "closing without confirming is a read")
     const one = candidates.find(row => row.session === first.session)!.choice
     const two = candidates.find(row => row.session === second.session)!.choice
     assert.equal(hostCallReplay("mako:confirm-sessions"), "never")
-    assert.equal(withHostClient("gateway:web:test", read), null)
-    assert.equal(withHostClient("app", () => confirm([one]), false, undefined, { sessionProof: "fixture" }), false)
-    assert.equal(confirm([]), false)
-    assert.equal(confirm([one, one]), false)
-    assert.equal(confirm([one, ""]), false)
-    assert.equal(confirm([one, owned.session]), false)
+    assert.equal(await withHostClient("gateway:web:test", read), null)
+    assert.equal(await withHostClient("app", () => confirm([one]), false, undefined, { sessionProof: "fixture" }), false)
+    assert.equal(await confirm([]), false)
+    assert.equal(await confirm([one, one]), false)
+    assert.equal(await confirm([one, ""]), false)
+    assert.equal(await confirm([one, owned.session]), false)
     unlinkSync(alias)
-    const replacement = join(root, "moved")
+    const replacement = join(directory, "moved")
     mkdirSync(replacement)
     symlinkSync(replacement, alias, "junction")
-    assert.equal(confirm([two]), false, "a redirected alias no longer matches the stored record")
+    assert.equal(await confirm([two]), false, "a redirected alias no longer matches the stored record")
     unlinkSync(alias)
     symlinkSync(records, alias, "junction")
     state.account.id = "b"
-    assert.equal(confirm([one]), false)
+    assert.equal(await confirm([one]), false)
     state.account.id = "a"
     enrollment = undefined
-    assert.equal(confirm([one]), false)
+    assert.equal(await confirm([one]), false)
     enrollment = "second"
-    assert.equal(confirm([one]), false)
+    assert.equal(await confirm([one]), false)
     enrollment = "first"
     state.connection = "offline"
-    assert.equal(read(), null)
-    assert.equal(confirm([one]), false)
+    assert.equal(await read(), null)
+    assert.equal(await confirm([one]), false)
     state.connection = "connected"
     state.account.entitlements.push("cloud")
-    assert.equal(confirm([one]), false)
+    assert.equal(await confirm([one]), false)
     state.account.entitlements.pop()
     moved = true
-    assert.equal(confirm([one]), false)
+    assert.equal(await confirm([one]), false)
     moved = false
+    const inFlight = confirm([one])
+    state.account.id = "b"
+    assert.equal(await inFlight, false, "an account change while reading the record invalidates the choice")
+    state.account.id = "a"
     const original = first.ref.path
     first.ref.path = join(root, "replacement")
-    assert.deepEqual(read()!.sessions.map(row => row.title), ["Second"], "a stale locator cannot transfer a native identity")
+    assert.deepEqual((await read())!.sessions.map(row => row.title), ["Second"], "a stale locator cannot transfer a native identity")
     first.ref.path = original
     first.ref.revision = "2"
-    assert.equal(confirm([one, two]), false, "never apply the other half")
-    first.ref.revision = "1"
+    assert.equal(await confirm([one, two]), false, "never apply the other half")
+    delete first.ref.revision
     first.row.revision++
-    assert.equal(confirm([one, two]), false)
-    assert.equal(desk().confirm([two]), false, "a restart invalidates an outstanding review")
+    assert.equal(await confirm([one, two]), false)
+    assert.equal(await desk().confirm([two]), false, "a restart invalidates an outstanding review")
     assert.equal(changed, 0)
     assert.deepEqual([...store.publication(a).sessions], [owned.session])
     const competing = new ThreadStore(store.path)
@@ -2209,19 +2306,19 @@ test("review confirms exactly the selected local launches for one enrollment, on
     } finally {
       competing.close()
     }
-    assert.deepEqual(read()!.sessions.map(row => row.title), ["Second"])
-    assert.equal(confirm([two]), true)
-    assert.equal(confirm([two]), false, "a lost answer cannot reassign the Session")
+    assert.deepEqual((await read())!.sessions.map(row => row.title), ["Second"])
+    assert.equal(await confirm([two]), true)
+    assert.equal(await confirm([two]), false, "a lost answer cannot reassign the Session")
     assert.equal(changed, 1)
     const race = launch("In two windows")
-    const before = read()!.sessions[0]!
+    const before = (await read())!.sessions[0]!
     state.account.id = "b"
     const b = owner()
     const other = desk()
-    const otherChoice = other.read()!.sessions.find(row => row.session === race.session)!.choice
-    assert.equal(other.confirm([otherChoice]), true)
+    const otherChoice = (await other.read())!.sessions.find(row => row.session === race.session)!.choice
+    assert.equal(await other.confirm([otherChoice]), true)
     state.account.id = "a"
-    assert.equal(confirm([before.choice]), false)
+    assert.equal(await confirm([before.choice]), false)
     assert.equal(changed, 2)
     store.close()
     store = open()
@@ -2236,8 +2333,120 @@ test("review confirms exactly the selected local launches for one enrollment, on
     assert.ok(store.publication(a).review, "unresolved work still protects previous inventory")
     state.account.id = "b"
     assert.deepEqual(store.publication(owner()).sessions, new Set([race.session]))
-    assert.deepEqual(read()!.sessions, [])
-    assert.equal(confirm([two]), false)
+    assert.deepEqual((await read())!.sessions, [])
+    assert.equal(await confirm([two]), false)
+
+    // A legacy tab can itself have started Fins. A change to that family invalidates an open review.
+    const tab = store.createSession({ operationId: randomUUID(), thread: race.thread, actor: store.person() })
+    const parent = launch("Parent", undefined, directory, tab.session)
+    assert.ok(parent.row.threadPath, "a new tab records its native path after the first send")
+    const beforeFin = (await read())!.sessions[0]!
+    const saved = new DatabaseSync(join(root, parent.facts.conversationId + ".sqlite"))
+    try {
+      saved.exec("UPDATE metadata SET value=json_set(value,'$.control.bindings[0].resumed',json('true'))")
+      assert.equal(await confirm([beforeFin.choice]), false)
+      assert.deepEqual((await read())!.sessions, [], "a native resume in an allocated tab stays local")
+      saved.exec("UPDATE metadata SET value=json_remove(value,'$.control.bindings[0].resumed')")
+    } finally {
+      saved.close()
+    }
+    const child = launch("Fin")
+    const edge = store.keepEdge({ child: child.thread, parent: parent.thread, parentSession: parent.session, name: "work",
+      role: "worker", origin: "started", asked: { brief: { objective: "Test" } }, op: "start:work", startedBy: store.person(), createdAt: NOW })
+    child.ref.parent = child.row.parent = { thread: parent.thread, session: parent.session }
+    assert.equal(await confirm([beforeFin.choice]), false)
+    assert.deepEqual((await read())!.sessions.map(item => item.title), ["Parent"])
+    assert.ok(await confirm([(await read())!.sessions[0]!.choice]))
+    assert.equal(store.publication(b).sessions.has(child.session), false)
+    state.account.id = "a"
+    assert.deepEqual((await read())!.sessions, [], "the exact parent must belong to this account")
+    state.account.id = "b"
+    const childChoice = (await read())!.sessions[0]!.choice
+    child.row.session.status = "running"
+    assert.equal(await confirm([childChoice]), false)
+    child.row.session.status = "ready"
+    child.ref.parent = { thread: race.thread, session: race.session }
+    assert.equal(await confirm([childChoice]), false, "another proven parent is still the wrong parent")
+    child.ref.parent = child.row.parent
+    assert.ok(await confirm([childChoice]))
+    assert.ok(store.publication(b).sessions.has(child.session))
+    const lateTab = store.createSession({ operationId: randomUUID(), thread: race.thread, actor: store.person(), creator: b })
+    launch("Account changed on first send", a, directory, lateTab.session)
+    assert.deepEqual((await read())!.sessions, [], "a failed account check cannot turn a reservation into a legacy launch")
+    const foreign = launch("Other account", a)
+    const blocked = store.createSession({ operationId: randomUUID(), thread: foreign.thread, actor: store.person() })
+    launch("Another account's tab", undefined, directory, blocked.session)
+    const conflict = launch("Mixed family")
+    store.keepEdge({ ...edge, op: "other", child: foreign.thread, parent: conflict.thread, parentSession: conflict.session })
+    const linked = launch("Linked")
+    store.keepEdge({ ...edge, op: "link", name: "link", child: linked.thread, origin: "linked" })
+    assert.deepEqual((await read())!.sessions, [], "linked work and conflicting families stay local")
+
+    const offered = async (session: string) => (await read())!.sessions.find(row => row.session === session)?.choice
+    await t.test("the reader reopens the literal file even when the catalog and a same-prefix file stay unchanged", async () => {
+      const prefix = join(directory, "literal")
+      const folder = prefix + "#part"
+      mkdirSync(folder)
+      const file = launch("With hash", undefined, folder)
+      const first = await offered(file.session)
+      assert.ok(first, "a literal hash needs no prefix file")
+      writeFileSync(prefix, "unrelated")
+      const previous = statSync(file.ref.path)
+      writeFileSync(file.ref.path, rollout(randomUUID()))
+      utimesSync(file.ref.path, previous.atime, previous.mtime)
+      assert.equal(await confirm([first]), false)
+      assert.equal(await offered(file.session), undefined, "the current native ID disagrees with the unchanged catalog")
+      writeFileSync(file.ref.path, rollout(file.ref.nativeId))
+      const restored = await offered(file.session)
+      assert.ok(restored)
+      writeFileSync(file.ref.path, rollout(file.ref.nativeId) + " ")
+      assert.equal(await confirm([restored]), false)
+      writeFileSync(file.ref.path, rollout(file.ref.nativeId))
+      const last = await offered(file.session)
+      assert.ok(last)
+      unlinkSync(file.ref.path)
+      assert.equal(await confirm([last]), false)
+      assert.equal(await offered(file.session), undefined)
+      assert.ok(!store.publication(b).sessions.has(file.session))
+    })
+
+    await t.test("a shared database must still contain this logical record at the reviewed revision", async () => {
+      const folder = join(root, ".local", "share", "opencode")
+      mkdirSync(folder, { recursive: true })
+      const path = join(folder, "opencode.db")
+      const db = new DatabaseSync(path)
+      try {
+        db.exec(`PRAGMA journal_mode=WAL;
+          PRAGMA wal_autocheckpoint=0;
+          CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT, name TEXT);
+          CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER,
+            time_updated INTEGER, time_archived INTEGER, project_id TEXT, model TEXT, parent_id TEXT);
+          CREATE TABLE session_message (session_id TEXT, time_updated INTEGER, id TEXT, time_created INTEGER, data TEXT);
+          INSERT INTO session(id,title,time_created,time_updated) VALUES ('ses_local','Original',1,2),('ses_other','Other',1,2);`)
+        const entry = launch("In database", undefined, directory, undefined,
+          { harness: "opencode", path: path + "#ses_local", nativeId: "ses_local" })
+        const original = await offered(entry.session)
+        assert.ok(original)
+        const before = statSync(path)
+        db.exec("UPDATE session SET title='Changed' WHERE id='ses_local'")
+        assert.equal(statSync(path).mtimeMs, before.mtimeMs, "the WAL alone changed")
+        assert.equal(await confirm([original]), false)
+        const changed = await offered(entry.session)
+        assert.ok(changed)
+        db.exec("UPDATE session SET time_archived=3 WHERE id='ses_local'")
+        assert.equal(await confirm([changed]), false)
+        assert.equal(await offered(entry.session), undefined)
+        db.exec("UPDATE session SET time_archived=NULL WHERE id='ses_local'")
+        const current = await offered(entry.session)
+        assert.ok(current)
+        db.exec("DELETE FROM session WHERE id='ses_local'")
+        assert.equal(await confirm([current]), false)
+        assert.equal(await offered(entry.session), undefined, "the other row cannot prove the deleted one")
+        assert.ok(!store.publication(b).sessions.has(entry.session))
+      } finally {
+        db.close()
+      }
+    })
   } finally {
     store.close()
     rmSync(root, { recursive: true, force: true })

@@ -1,3 +1,4 @@
+import { ExternalAddressSchema } from "@mako/protocol/automations-cloud"
 import { BriefSchema, type Brief } from "@mako/host/contracts/agents"
 import { wallAt } from "@mako/host/contracts/automation-cron"
 import {
@@ -329,6 +330,12 @@ function sectionFields(key: FormSectionKey, definition: JsonValue | undefined, w
       const to = AutomationToSchema.safeParse(partOf(definition, "to"))
       const owner = to.success && to.data !== "new" ? (to.data.startsWith("apex:") ? (words.nameOf?.(to.data.slice(5)) ?? toWords(to.data)) : toWords(to.data)) : undefined
       if (owner) fields.push([FORM_LABELS.to, owner])
+      const address = ExternalAddressSchema.safeParse(partOf(definition, "address")).data
+      if (address) {
+        const scope = { slack: "channel", github: "repository", linear: "team" }[address.service]
+        fields.push(["External address", `${address.service} · ${address.installation} · ${scope} ${address.scope}`], ["Allowed senders", address.actors.join(", ")])
+        if (address.delegates?.length) fields.push(["Can take over", address.delegates.map(id => words.nameOf?.(id) ?? id).join(", ")])
+      }
       const value = partOf(definition, "thread")
       const thread = AutomationThreadSchema.safeParse(value ?? "new")
       const standing = thread.success && thread.data === "standing"

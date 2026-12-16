@@ -4,7 +4,7 @@ import { sha256Hex } from "./sha256.js"
 import { PROPOSAL_FIELDS } from "./config-proposals.js"
 import { BriefSchema, PlaceSchema, ReportStatusSchema, type Brief } from "./agents.js"
 import { knownTimezone, parseCron } from "./automation-cron.js"
-import { AwayOrderSchema, WhenAwayWordSchema, automationClientKey, automationGraceMs, awayOrder, DEFAULT_AWAY_ORDER, PLACEMENT_REASONS, PLACEMENT_STEPS, scheduleOccurrence, type AwayStep } from "@mako/protocol/automations-cloud"
+import { ExternalAddressSchema, ExternalRequestSchema, externalTrigger, AwayOrderSchema, WhenAwayWordSchema, automationClientKey, automationGraceMs, awayOrder, DEFAULT_AWAY_ORDER, PLACEMENT_REASONS, PLACEMENT_STEPS, scheduleOccurrence, type AwayStep } from "@mako/protocol/automations-cloud"
 import type { JsonValue } from "./json.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { ROUTE_LEVELS } from "./routing.js"
@@ -294,11 +294,16 @@ export const AutomationDefinitionSchema = z.object({
   start: AutomationStartSchema.default({ access: "edits", place: "here", whenAway: "queue" as const }),
   thread: AutomationThreadSchema.default("new"),
   to: AutomationToSchema.default("new"),
+  address: ExternalAddressSchema.optional(),
   triggers: z.array(AutomationTriggerSchema).max(8).default([{ kind: "manual" }]),
   gate: AutomationGateSchema.optional(),
   limits: AutomationLimitsSchema.default({ overlap: "skip", timeoutMin: 60 }),
   result: AutomationResultSchema.default("report"),
-})
+}).refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
+  to === `apex:${address.apex}` && thread === "new" && start.place === "here" && awayOrderOf(start).every(step => step === "wait") &&
+  ["ask", "plan", "chat", "deny"].includes(start.access) && !gate && limits.overlap === "skip" &&
+  triggers.length > 0 && triggers.every(trigger => externalTrigger(address, trigger))
+), "An external address takes comments or messages for its named Apex in a new local Fin. Use restricted access, no gate, no fallback and skip overlap.")
 export type AutomationDefinition = z.infer<typeof AutomationDefinitionSchema>
 
 /**
@@ -466,6 +471,8 @@ export type AutomationRunUsage = z.infer<typeof AutomationRunUsageSchema>
 
 /** One run, from its trigger to its Thread's result. */
 export const AutomationRunSchema = z.lazy(() => z.object({
+  /** Last account revision observed here, separate from the local turn and its private result. */
+  external: z.object({ request: ExternalRequestSchema, seq: z.number().int().positive(), stopSent: z.boolean().optional() }).optional(),
   /** Names the run within its automation: a schedule's slot (`2026-11-19T06:17Z`), `commit-<sha>`, `now-<key>`. */
   occurrence: z.string().min(1).max(200),
   automation: AutomationIdSchema,
@@ -658,7 +665,7 @@ export function beforeFingerprint(before: JsonValue | undefined): string | undef
 
 
 /** The parts of a definition a proposal's diff names, in the order a card shows them. */
-export const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "result"] as const
+export const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "result"] as const
 export type AutomationDiffField = (typeof AUTOMATION_DIFF_FIELDS)[number]
 
 /** One part that changes, before and after; absent on a side that doesn't have it. */

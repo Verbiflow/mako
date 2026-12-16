@@ -1,3 +1,6 @@
+import type { LiveAcpConversation } from "./acp-state"
+import { ProjectDraftSchema } from "./project-draft"
+import { RecoverySchema } from "./send-recovery"
 import { z } from "zod"
 import { clientStorageScope } from "@/lib/client-storage-scope"
 import { SessionSettingsSchema } from "@mako/sessions/settings"
@@ -18,7 +21,8 @@ const CommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("prompt"), conversationId: z.string(), requestId: z.string(), destination: z.string().optional(),
     text: z.string(), attachments: z.array(PromptAttachmentSchema), bindingId: z.string().optional(),
     tuning: SessionSettingsSchema.optional() }),
-  z.object({ kind: z.literal("start"), args: StartArgsSchema, draftKey: z.string() }),
+  z.object({ kind: z.literal("start"), args: StartArgsSchema, draftKey: z.string(),
+    projectDraft: ProjectDraftSchema.optional(), recovery: RecoverySchema.optional() }),
   QueuedSchema,
   // A message into the running turn, under the composer's request ID (`steerTo`): the steer's action takes that ID.
   z.object({ kind: z.literal("steer"), conversationId: z.string(), requestId: z.string(), destination: z.string().optional(),
@@ -26,6 +30,26 @@ const CommandSchema = z.discriminatedUnion("kind", [
 ])
 const EntrySchema = z.object({ version: z.literal(1), createdAt: z.number(), command: CommandSchema, delivery: z.enum(["ready", "checking"]).optional(), refused: z.literal(true).optional() })
 export type OutboxCommand = z.infer<typeof CommandSchema>
+
+// The composer makes one fresh file list per submit, even for text alone. Carry its recovery ID
+// through routing to the one call that mints a request, without putting local metadata on a file.
+type MessageFiles = readonly z.infer<typeof PromptAttachmentSchema>[]
+const composerRequests = new WeakMap<MessageFiles, string>()
+export function identifyMessage(files: MessageFiles, id: string): void {
+  composerRequests.set(files, id)
+}
+
+export function messageRequestId(files: MessageFiles): string {
+  return composerRequests.get(files) ?? crypto.randomUUID()
+}
+
+/** The same receipt settles both the transport and any notes in its recovery copy. */
+export function hasMessageReceipt(live: LiveAcpConversation, id: string): boolean {
+  const action = live.control?.actions?.find(entry => entry.input.id === id)
+  return Boolean(live.requests?.some(request => request.id === id) ||
+    live.control?.transfers.some(entry => entry.input.id === id) ||
+    (action && action.state.kind !== "not-accepted" && action.state.kind !== "dispatching"))
+}
 
 export function durableAttachments(attachments: z.infer<typeof PromptAttachmentSchema>[]) {
   return attachments.map((attachment) => attachment.path ? { ...attachment, data: undefined } : attachment)
@@ -99,6 +123,11 @@ export function refusedDelivery(id: string, kind: OutboxCommand["kind"], held = 
   const entry = stored(id)
   if (entry?.command.kind === kind) globalThis.localStorage.setItem(prefix() + id,
     JSON.stringify({ ...entry, delivery: held ? "checking" : "ready", refused: held || undefined }))
+}
+
+export function startRecovery(id: string) {
+  const command = stored(id)?.command
+  return command?.kind === "start" ? command.recovery : undefined
 }
 
 export function settleMessage(id: string, receiptOnly = false): void {

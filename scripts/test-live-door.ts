@@ -336,44 +336,97 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
 // A listed project's first message is either an editable draft there or a pending receipt, never both.
 {
   const { beginStart, launch } = await import("../src/state/acp-start")
-  const { draftText, projectDraftKey, rememberDraft } = await import("../src/state/drafts")
-  const { listedDraftKey } = await import("../src/state/synced-project")
-  const { pendingMessages } = await import("../src/state/message-outbox")
+  const { draftText, draftsStore, rememberDraft } = await import("../src/state/drafts")
+  const { newDraftKey } = await import("../src/state/project-draft")
+  const { cloudAccountStore } = await import("../src/state/cloud-account")
+  const { identifyMessage, pendingMessages, refusedDelivery } = await import("../src/state/message-outbox")
+  const { preserveSendingDraft, settleSendingDraft, interruptSendingDraft, sendRecoveryStore } = await import("../src/state/send-recovery")
   const source = { account: "account", device: "source", generation: 1, session: "s", conversation: "c", thread: "t" }
   const cwd = "/fixture"
-  const draft = listedDraftKey(source, cwd)
+  const projectDraft = { key: newDraftKey(), folder: cwd, account: source.account, cloud: false, device: source.device,
+    owner: { source, name: "Source", offline: false, folder: cwd } }
+  // SAFETY: only the signed-in account ID from the desktop is used for receipt recovery.
+  const account = { state: { status: "signed-in", account: { id: source.account }, device: { id: "here" }, connection: "connected" } } as never
+  cloudAccountStore.set({ account })
   const text = "Keep the edited first message"
+  const other = newDraftKey()
+  rememberDraft(other, text)
   let starts = 0
-  const send = async (failure: Error) => {
+  const send = async (failure: Error, requestId?: string) => {
     Object.assign(legacy, { liveStart: async () => { starts++; throw failure } })
-    const starting = beginStart({ cwd, harness: "fixture", blocks: [{ type: "user", text }], hiddenUserPrompt: null })
+    const starting = beginStart({ cwd, harness: "fixture", projectDraft, blocks: [{ type: "user", text }], hiddenUserPrompt: null })
     answer = id => snapshot(id, "g1.project.a", 1)
-    return launch(starting, { device: source.device, listedProject: source, tuning: {} }, text)
+    const files: import("../src/lib/types").PromptAttachment[] = []
+    if (requestId) identifyMessage(files, requestId)
+    return launch(starting, { device: source.device, listedProject: source, tuning: {} }, text, files)
   }
-  rememberDraft(projectDraftKey(cwd), "Local work")
-  rememberDraft(draft, text)
   for (const failure of [new AdmissionRefusedError("Unsupported start on older device"), new OwnerUnavailableError(false)]) {
     assert.equal(await send(failure), false)
-    assert.equal(draftText(draft), text)
-    assert.equal(draftText(listedDraftKey({ ...source, account: "other" }, cwd)), "")
-    assert.equal(draftText(listedDraftKey({ ...source, device: "other" }, cwd)), "")
-    assert.equal(draftText(projectDraftKey(cwd)), "Local work")
-    assert.equal(pendingMessages().length, 0, "no automatic retry after a refusal")
+    assert.equal(draftText(projectDraft.key), "", "the active composer restores an immediate refusal")
+    assert.equal(pendingMessages().length, 0)
   }
-  assert.equal(await send(new OwnerUnavailableError(true)), true)
-  assert.equal(draftText(draft), "")
+  for (const refused of [true, false]) {
+    const before = starts
+    const copy = preserveSendingDraft({ key: projectDraft.key, project: projectDraft, text, attachments: [],
+      plans: [{ type: "proposed-plan", id: "plan", text: "Plan", status: "proposed" }] })
+    assert.ok(copy)
+    assert.equal(await send(new OwnerUnavailableError(true), copy), true)
+    settleSendingDraft(copy)
+    const command = pendingMessages()[0]
+    assert.ok(command?.kind === "start")
+    const request = command.args[2].initialRequest
+    assert.ok(request)
+    assert.equal(request.id, copy)
+    removeAcpConversation(command.args[2].conversationId)
+    await restorePendingStart(command)
+    assert.equal(draftText(projectDraft.key), "", "an unknown result is not a sendable draft")
+    assert.equal(starts, before + 1)
+    if (refused) refusedDelivery(request.id, "start", true)
+    else answer = id => ({ ...snapshot(id, "g1.project.a", 2), requests: [{ ...request, createdAt: 1, status: "completed" }] })
+    cloudAccountStore.set({ account: undefined })
+    await restorePendingStart(command)
+    assert.equal(pendingMessages().length, 1, "another account cannot take the receipt")
+    cloudAccountStore.set({ account })
+    await settle()
+    assert.equal(starts, before + 1, "receipt checks cannot resend a start")
+    assert.equal(pendingMessages().length, 0, "the matching account can load after boot without another reconnect")
+    assert.equal(draftText(other), text, "a separate draft with identical text survives")
+    const restored = draftsStore.get().drafts.find(draft => draft.key === projectDraft.key)
+    if (refused) {
+      assert.equal(restored?.text, text)
+      assert.deepEqual(restored?.project, projectDraft)
+      assert.equal(restored?.plans?.[0]?.id, "plan")
+      const { clearCapturedDraft } = await import("../src/state/drafts")
+      clearCapturedDraft(projectDraft.key, text, restored?.plans)
+    } else assert.equal(restored, undefined)
+  }
+  // A delayed refusal must restore the right revision, even with two sends from the same composer.
+  const older = preserveSendingDraft({ key: projectDraft.key, project: projectDraft, text: "Older", attachments: [] })
+  const note = preserveSendingDraft({ key: projectDraft.key, project: projectDraft, text: "With comment", attachments: [{
+    id: "chip", index: 1, kind: "text", mimeType: "text/plain", name: "Review",
+    feedback: { kind: "diff", id: "note", editId: "revision", owner: { folder: cwd } },
+    detail: { kind: "comment", path: "a.ts", side: "new", startLine: 1, endLine: 1, source: "diff", code: "a", comment: "Review" },
+  }] })
+  assert.ok(older && note)
+  const before = starts
+  assert.equal(await send(new OwnerUnavailableError(true), note), true)
+  interruptSendingDraft(note)
   const command = pendingMessages()[0]
   assert.ok(command?.kind === "start")
-  const request = command.args[2].initialRequest
-  assert.equal(request?.text, text)
-  assert.ok(request)
+  assert.equal(command.recovery?.id, note)
   removeAcpConversation(command.args[2].conversationId)
   await restorePendingStart(command)
-  assert.equal(starts, 3, "an absent receipt does not resend after restart")
-  answer = id => ({ ...snapshot(id, "g1.project.a", 2), requests: [{ ...request, createdAt: 1, status: "completed" }] })
+  assert.ok(sendRecoveryStore.get().interrupted.some(item => item.id === note))
+  rememberDraft(projectDraft.key, "Newer")
+  refusedDelivery(note, "start", true)
   await restorePendingStart(command)
-  assert.equal(starts, 3)
-  assert.equal(pendingMessages().length, 0)
+  assert.equal(starts, before + 1)
+  assert.equal(draftText(projectDraft.key), "Newer")
+  assert.deepEqual(draftsStore.get().rejected.filter(d => d.key === projectDraft.key)
+    .map(d => [d.text, d.attachments[0]?.feedback?.editId]), [["With comment", "revision"]])
+  assert.ok(!sendRecoveryStore.get().interrupted.some(item => item.id === note))
+  assert.ok(sendRecoveryStore.get().pending.has(older))
+  settleSendingDraft(older)
   answer = undefined
 }
 assert.deepEqual(door.strays, [], "nothing went around the door")

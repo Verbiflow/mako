@@ -55,6 +55,9 @@ export async function browserFixture(portNumber = 0) {
     editable: boolean
     focusTakes: boolean
     activeEditable: boolean
+    input: { composing: boolean; focus: number; revision: number; geometry: string; frame: boolean; generation: string }
+    wrongField?: boolean
+    covered?: boolean
     hidden: boolean
     scroll: { x: number; y: number }
     downloadOnClick: boolean
@@ -82,6 +85,7 @@ export async function browserFixture(portNumber = 0) {
     editable: true,
     focusTakes: true,
     activeEditable: true,
+    input: { composing: false, focus: 1, revision: 0, geometry: "800,600", frame: false, generation: "original" },
     hidden: false,
     scroll: { x: 0, y: 0 },
     /** Whether the next click starts a download. */
@@ -108,6 +112,7 @@ export async function browserFixture(portNumber = 0) {
   let recordingFrame: string | undefined
   let holdCookies = false
   let delayedCookies: (() => void) | undefined
+  let holdProof: ((resume: () => void) => void) | undefined
   let holdAxRead = false
   let lostSession = "Session with given id not found"
   let delayedAxRead: (() => void) | undefined
@@ -223,7 +228,13 @@ export async function browserFixture(portNumber = 0) {
           break
         case "Runtime.evaluate": {
           const expression = z.string().parse(command.params.expression)
-          if (expression === "document.visibilityState")
+          if (expression.includes("Symbol.for('mako.input')")) {
+            const waiting = holdProof
+            holdProof = undefined
+            const answer = () => reply({ result: { value: page.input } })
+            if (waiting) waiting(answer)
+            else answer()
+          } else if (expression === "document.visibilityState")
             reply({ result: { value: page.hidden ? "hidden" : "visible" } })
           else if (expression.includes("width: window.innerWidth"))
             reply({ result: { value: { density: page.density, width: 800 + page.scrollbar, height: 600 } } })
@@ -270,7 +281,9 @@ export async function browserFixture(portNumber = 0) {
           break
         case "Runtime.callFunctionOn": {
           const source = z.string().parse(command.params.functionDeclaration)
-          if (source.includes("typeof this.value")) {
+          if (source.startsWith("function(){return this.isConnected &&"))
+            reply({ result: { value: source.includes("elementFromPoint") ? !page.covered : !page.wrongField } })
+          else if (source.includes("typeof this.value")) {
             const backendId = Number(
               String(command.params.objectId).replace("object-", "")
             )
@@ -286,15 +299,7 @@ export async function browserFixture(portNumber = 0) {
             })
           } else if (source.includes("this.options")) {
             if (source.includes('"missing"'))
-              reply({
-                exceptionDetails: {
-                  text: "Uncaught",
-                  exception: {
-                    description:
-                      "Error: No option matches; options are: Red=r, Blue=b",
-                  },
-                },
-              })
+              reply({ result: { value: { refused: "No option matches. Observe the available options again." } } })
             else reply({ result: { value: { value: "b", label: "Blue" } } })
           } else if (source.includes("elementFromPoint")) {
             if (page.hidden)
@@ -607,6 +612,8 @@ export async function browserFixture(portNumber = 0) {
     completeRecordingStop: () => { delayedStop?.(); delayedStop = undefined },
     holdNextCookieWrite: () => { holdCookies = true },
     completeCookieWrite: () => { delayedCookies?.(); delayedCookies = undefined },
+    /** Resolve with the release function once an input check is in flight. */
+    holdNextProof: () => new Promise<() => void>(resolve => { holdProof = resolve }),
     holdNextAxRead: () => { holdAxRead = true },
     completeAxRead: () => { delayedAxRead?.(); delayedAxRead = undefined },
     completeDelayed: () => {

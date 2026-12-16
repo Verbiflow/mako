@@ -60,9 +60,20 @@ const { cloudAccountStore } = await import("../src/state/cloud-account")
 const { cloudMovesStore } = await import("../src/state/cloud-moves")
 const { continueTurn, discardWaiting, restorePendingMessages, resumeMessage, sendTo, sendWaitingNow, steerTo } = await import("../src/state/acp-queue")
 const { cloudHold, releaseCloud } = await import("../src/state/cloud-recovery")
-const { beginDelivery, deliveryState, pendingMessages, saveMessage, settleMessage } = await import("../src/state/message-outbox")
+const { beginDelivery, deliveryState, identifyMessage, pendingMessages, saveMessage, settleMessage } = await import("../src/state/message-outbox")
 const { hostConnectionStore } = await import("../src/state/host-connection")
 const { promptDelivery } = await import("../src/state/prompt-delivery")
+const { feedbackInFlight, finishFeedback, followFeedbackReceipts } = await import("../src/state/feedback-delivery")
+const { preserveSendingDraft, sendRecoveryStore, takeInterruptedSend } = await import("../src/state/send-recovery")
+const feedback = { kind: "diff" as const, owner: { conversation: auditId(800) }, id: "note" }
+function sendingNote(text: string) {
+  const id = preserveSendingDraft({ key: conversation, conversation, text, attachments: [{
+    id: "chip", index: 1, name: "a.ts:1", mimeType: "text/plain", kind: "text", feedback,
+    detail: { kind: "comment", path: "a.ts", side: "new", startLine: 1, endLine: 1, source: "diff", code: "a", comment: text },
+  }] })
+  assert.ok(id)
+  return id
+}
 installMockBridge()
 mock.method(toast, "error", () => "fixture")
 mock.method(toast, "info", () => "fixture")
@@ -275,9 +286,17 @@ if (!reloaded) {
     // 4. The host took it but its answer was lost to the bridge's deadline: it waits, and asking again sends nothing twice.
     reset()
     host.answerLost = true
-    const lost = crypto.randomUUID()
+    const stopChecking = followFeedbackReceipts()
+    await bridge.diffCommentWrite(feedback.owner, { op: "add", id: feedback.id, body: "lost answer",
+      anchor: { workspace: "/fixture", path: "a.ts", line: 1, side: "additions" } })
+    const lost = sendingNote("lost answer")
+    const lostFiles: PromptAttachment[] = []
+    identifyMessage(lostFiles, lost)
     mock.method(bridge, "liveSnapshot", async () => { throw new RuntimeDisconnectedError(true) })
-    assert.equal(await sendTo(conversation, "lost answer", [], lost), true)
+    assert.equal(await sendTo(conversation, "lost answer", lostFiles), true)
+    await finishFeedback(lost)
+    assert.ok(feedbackInFlight(feedback))
+    assert.equal(feedbackInFlight({ ...feedback, editId: "later" }), false)
     assert.equal(waiting(lost), "Waiting for Mako, which hasn't answered yet")
     host.answerLost = false
     const receipt = host.took
@@ -287,11 +306,16 @@ if (!reloaded) {
     await restorePendingMessages()
     assert.equal(host.asked, 1, "even a snapshot that omitted a delivered message cannot authorize a resend")
     assert.deepEqual(outbox(), [lost])
+    assert.ok(feedbackInFlight(feedback), "a missing receipt keeps the sent revision reserved")
+    assert.equal((await bridge.diffComments(feedback.owner)).length, 1)
     host.took = receipt
     await sendWaitingNow(conversation)
     await sendWaitingNow(conversation)
     assert.deepEqual(host.took.map((each) => each.id), [lost], "taken once")
     assert.deepEqual(outbox(), [])
+    await until(() => !feedbackInFlight(feedback))
+    assert.deepEqual(await bridge.diffComments(feedback.owner), [], "the matching receipt retires that note")
+    stopChecking()
     // The same message sent twice at once is one try.
     const twice = crypto.randomUUID()
     const asked = host.asked
@@ -420,7 +444,7 @@ if (!reloaded) {
     await sendWaitingNow(conversation, large)
     assert.equal(transfer.mock.callCount(), 2)
     transfer.mock.restore()
-    const cancelled = crypto.randomUUID()
+    const cancelled = sendingNote("cancelled")
     const began = Promise.withResolvers<string>()
     const finished = Promise.withResolvers<string>()
     const blocked = mock.method(bridge, "preparePromptFiles", async (_id: string, _files: PromptAttachment[], attempt: string) => {
@@ -435,6 +459,9 @@ if (!reloaded) {
     assert.equal(stop.mock.callCount(), 1)
     assert.equal(await finished.promise, attempt)
     await pendingFile
+    await finishFeedback(cancelled)
+    assert.equal(sendRecoveryStore.get().interrupted.find(item => item.id === cancelled)?.text, "cancelled")
+    takeInterruptedSend(cancelled)
     stop.mock.restore()
     blocked.mock.restore()
     assert.deepEqual(host.took.map(row => row.id), [large])
@@ -444,7 +471,7 @@ if (!reloaded) {
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
     reset()
     hostConnectionStore.set({ kind: "disconnected", message: "Reconnecting", since: Date.now(), stage: "quiet" })
-    const survivor = crypto.randomUUID()
+    const survivor = sendingNote("survives a restart")
     await sendTo(conversation, "survives a restart", [], survivor)
     for (const took of [false, true]) {
       const result = spawnSync(process.execPath, [createRequire(import.meta.url).resolve("tsx/cli"), "--tsconfig", "tsconfig.app.json", fileURLToPath(import.meta.url), "--reload", directory, survivor, String(took)], { encoding: "utf8" })
@@ -472,6 +499,9 @@ if (!reloaded) {
       assert.equal(host.asked, 0)
       process.exit(0)
     }
+    assert.equal(sendRecoveryStore.get().interrupted[0]?.attachments[0]?.error, undefined)
+    assert.ok(feedbackInFlight(feedback))
+    followFeedbackReceipts()
     if (took) {
       host.took = [{ how: "prompt", id, text: "survives a restart" }]
       applyLiveSnapshot(snapshot())
@@ -479,6 +509,8 @@ if (!reloaded) {
     const asked = host.asked
     await restorePendingMessages()
     await until(() => outbox().length === 0)
+    applyLiveSnapshot(snapshot())
+    await until(() => !feedbackInFlight(feedback))
     assert.equal(host.took.filter((each) => each.id === id).length, 1, "the host holds it once")
     assert.equal(host.asked - asked, took ? 0 : 1, took ? "one the host took isn't asked again" : "one it never heard is sent")
   } finally {

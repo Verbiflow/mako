@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from "node:fs/promises"
 import { basename, dirname, join, normalize } from "node:path"
 import type { CloudAccount } from "../usage/index.js"
 import { mapLimit } from "@mako/protocol/map-limit"
@@ -28,6 +28,7 @@ type Member = { path: string; remote: string }
 export interface PlacedCheckoutsDeps {
   desktop?(): Pick<CloudAccount, "desktopGitRead" | "deviceId" | "accountId"> | undefined
   git: Git
+  knownCheckout?(folder: string): boolean
   /** Where this device clones a project it has no checkout of. */
   projects: string
   /** Folders this device already works in (its Threads' project folders), each maybe a checkout of the remote asked for. */
@@ -105,6 +106,28 @@ async function hasMembers(folder: string, members: readonly Member[]): Promise<b
     if (!await stat(join(folder, path, ".git")).then(entry => entry.isDirectory(), () => false)) return false
   }
   return true
+}
+
+/** Git walks physical parents, including above a symlink target. Siblings can share that walk
+ * within one lookup. Never carry the absence of a marker over to the next request. */
+function checkoutProbe() {
+  const parents = new Map<string, Promise<boolean>>()
+  const probe = async (dir: string): Promise<boolean> => {
+    try {
+      await lstat(join(dir, ".git"))
+      return true
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) return true
+    }
+    const parent = dirname(dir)
+    if (parent === dir) return false
+    const known = parents.get(parent)
+    if (known) return known
+    const reading = probe(parent)
+    if (parents.size < 1_024) parents.set(parent, reading)
+    return reading
+  }
+  return (folder: string) => realpath(folder).then(probe, () => true)
 }
 
 /**
@@ -243,12 +266,15 @@ export class PlacedCheckouts {
   /** Look up all missing origins in one pass. Prefer our own clones in candidate order, even when
    * a later probe finishes first. Linked worktrees share their main checkout's origin and HEAD. */
   private async sources(candidates: string[], keys: string[]) {
+    const mayHaveCheckout = checkoutProbe()
     const wanted = new Set(keys)
     const found = new Map<string, string>()
     const seen = new Set<string>()
     for (let i = 0; i < candidates.length && found.size < wanted.size; i += LOOKUP_LIMIT) {
       const batch = candidates.slice(i, i + LOOKUP_LIMIT)
-      const roots = await mapLimit(batch, LOOKUP_LIMIT, folder => this.mainCheckout(folder))
+      const roots = await mapLimit(batch, LOOKUP_LIMIT, async folder => {
+        if (this.deps.knownCheckout?.(folder) || await mayHaveCheckout(folder)) return this.mainCheckout(folder)
+      })
       const matches = await mapLimit(roots, LOOKUP_LIMIT, async root => {
         if (!root || seen.has(root)) return
         seen.add(root)

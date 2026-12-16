@@ -158,6 +158,7 @@ export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrder
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
+export { ReadingPublisher, declareReadingSettings } from "./retained-history.js"
 export { declareSessionReview } from "./session-review.js"
 export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"
@@ -283,6 +284,7 @@ export interface ConversationsDeps {
   /** Remote routing owns continued conversations, even after the local journal closes. */
   elsewhere?(conversation: string): boolean
   git: Git
+  knownCheckout?(folder: string): boolean
   publicationOwner?: () => string | undefined
   checkWebStart?: LiveDependencies["checkWebStart"]
   threads: Threads
@@ -304,6 +306,9 @@ export interface ConversationsDeps {
   dispatchHost?: LiveDependencies["dispatchHost"]
   /** Since when a conversation of this Mac's waits to hear its account before it runs a turn (`Dependencies.ownerCheck`). */
   ownerCheck?: LiveDependencies["ownerCheck"]
+  watchedElsewhere?: LiveDependencies["watchedElsewhere"]
+  terminalActiveUntil?: LiveDependencies["terminalActiveUntil"]
+  workspaceBusy?: LiveDependencies["workspaceBusy"]
   emit(event: HostEvent): void
   /** What each agent can call: Mako's tools and Local Control. */
   tools: NonNullable<LiveDependencies["tools"]>
@@ -526,6 +531,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...(deps.writeHolds && { writeHolds: deps.writeHolds }),
     opened: deps.opened,
     ownerCheck: deps.ownerCheck,
+    watchedElsewhere: deps.watchedElsewhere,
+    terminalActiveUntil: deps.terminalActiveUntil,
+    workspaceBusy: deps.workspaceBusy,
     dispatchHost: deps.dispatchHost,
     memory: memory ?? undefined,
     ...(deps.start && { start: deps.start }),
@@ -677,6 +685,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
   const checkouts = new PlacedCheckouts({
+    knownCheckout: deps.knownCheckout,
     desktop: deps.machineNotices ? undefined : deps.account,
     git: deps.git,
     projects: join(environment.userRoot, "projects"),

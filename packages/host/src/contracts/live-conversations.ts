@@ -639,8 +639,9 @@ export interface LiveSummary {
   /**
    * When the newest page of this offline copy was saved. A partial copy starts after the owner's
    * earliest entry, even when the window has read every page available here.
+   * A recovering reader has a permitted local page but no confirmed outage or delivery route.
    */
-  copy?: { at: number; partial?: true }
+  copy?: { at: number; partial?: true; recovering?: true }
   createdAt: number
   /** The soonest a held request here sends itself (`LiveRequest.wake`). */
   wakeAt?: number

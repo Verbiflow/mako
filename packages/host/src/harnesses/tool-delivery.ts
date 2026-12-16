@@ -1,6 +1,9 @@
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import { mcpFailure } from "@mako/sessions/events"
-import type { ProviderStartOptions } from "./live-driver.js"
+import { noteLineMark } from "../base/control-launch.js"
+import type { LayerCapabilities } from "../contracts/mako-layer.js"
+import { carriedBlocks } from "../contracts/primer.js"
+import { launchBlocks, type ProviderStartOptions } from "./live-driver.js"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
 import type { CallRoute, CallThread } from "../contracts/native-calls.js"
 
@@ -11,6 +14,9 @@ type Registration = "offered" | "unconfirmed" | "unavailable"
 export class ToolDelivery {
   thread: Registration
   computer: Registration
+  private opening?: ReadonlyMap<string, string>
+  /** ACP can learn at launch that a declared callback isn't available. */
+  reach?: LayerCapabilities
   private readonly threadGranted: boolean
   private readonly computerGranted: boolean
 
@@ -45,7 +51,14 @@ export class ToolDelivery {
   }
 
   /** Read only live failure markers from this launch. A late event on an old launch changes only its own state. */
-  follow(options: ProviderStartOptions): ProviderStartOptions {
+  follow(options: ProviderStartOptions, layer?: LayerCapabilities): ProviderStartOptions {
+    this.reach = layer
+    if (layer?.instructions.kind === "native" && layer.instructions.via !== "developer-context" && !options.resume && !options.fork) {
+      const blocks = launchBlocks(options, this)
+      if (blocks.some(block => block.id === "routes")) blocks.push(...carriedBlocks(layer, this.computer === "offered"))
+      if (options.projectInstructions?.block) blocks.push(options.projectInstructions.block)
+      this.opening = new Map(blocks.map(block => [block.id, noteLineMark(block.text)]))
+    }
     const { emit, nativeCalls, finStop } = options
     return {
       ...options,
@@ -60,6 +73,13 @@ export class ToolDelivery {
         return reason && this.thread !== "offered" ? threadLimit(this.thread) : reason
       }),
     }
+  }
+
+  /** Only a fresh session can rely on its opening slot once. A load or a fork may retain older text. */
+  takeOpening(): ReadonlyMap<string, string> | undefined {
+    const opening = this.opening
+    this.opening = undefined
+    return opening
   }
 
   /** The standing note also corrects instructions in a resumed transcript or a file written before registration. */

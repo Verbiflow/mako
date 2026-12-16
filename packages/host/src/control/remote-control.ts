@@ -432,7 +432,7 @@ export class RemoteControlHost {
         if (shared) return shared.run(check)
         if (transfer?.scratch) return transfer.scratch.run(runs, check)
         if (opening && runs.scratch) return this.#scratch(binding, runs, check, caller.tier, account, grant)
-        return HOST_ACTIONS.has(action) ? this.#hostAction(binding, action, runs, signal, check, grant, account, caller.tier) : this.#session(binding, runs, signal)
+        return HOST_ACTIONS.has(action) ? this.#hostAction(binding, action, runs, signal, check, grant, account, caller.tier) : this.#session(binding, runs, signal, check)
       }
       const value = ticket || action === "device-receipt"
         ? await this.#operation(via, caller, action, runs, ticket, opening, execute, check, shared, transfer?.scratch)
@@ -468,8 +468,11 @@ export class RemoteControlHost {
     return opening ? execute() : operations.run(identity, action, claim, digest, plan?.write ?? execute)
   }
 
-  async #session(binding: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue> {
+  async #session(binding: string, command: JsonObject, signal: AbortSignal, check: CheckAccess): Promise<JsonValue> {
+    signal.throwIfAborted()
     if (!this.#sessions.running(binding)) await this.#sessions.start(binding)
+    // The switch or grant can change while the receiving worker starts.
+    await check()
     return withArtifacts(await this.#sessions.call(binding, command, signal))
   }
 
@@ -571,7 +574,7 @@ export class RemoteControlHost {
       case "net-write": return this.#tunnels.write(binding, command)
       case "net-close": return this.#tunnels.shut(binding, command)
       // A sign-in copied to the caller's vault: only what the person's browser or CLI gives, never written down here.
-      case "secret-cookies": return exportSite(command, (each) => this.#session(binding, each, signal))
+      case "secret-cookies": return exportSite(command, (each) => this.#session(binding, each, signal, check))
       case "secret-credential": return exportCredential(command)
     }
     const store = this.#parts.store
@@ -1335,7 +1338,11 @@ export class RemoteControl {
     admission.throwIfAborted()
     if (plain.action === "mcp-call" && (auth?.hybrid ?? auth?.auth)?.cert.issuer.kind !== (cloudTool ? "platform" : "device")) throw new Error("A shared MCP tool needs a certified caller.")
     if (cloudTool && delivery.request !== this.#deps.activeRequest?.(conversationId)) throw new Error("The cloud turn changed. Nothing ran.")
-    if (protect || String(plain.action).startsWith("xfer-")) {
+    // Device lookup and signing can outlive a turn, including one the person stopped.
+    const input = plain.action === "dispatch" || plain.action === "native" || plain.action === "page"
+    if (input && delivery.request && delivery.request !== this.#deps.activeRequest?.(conversationId))
+      throw new Error("The calling turn ended. No input was sent to the device.")
+    if (input || protect || String(plain.action).startsWith("xfer-")) {
       this.#checkCaller(conversationId, caller, delivery)
     }
     const args: readonly JsonValue[] = [auth ? { ...signed, ...auth } : signed, command]

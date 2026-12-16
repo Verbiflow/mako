@@ -56,6 +56,7 @@ export class LiveForks {
       throw new Error("The fork has no completed findings yet")
     const captured = source.snapshot
     const manifest = await prepareLiveContext({
+      handoff: true,
       snapshot: captured,
       root: join(this.access.dependencies.root, "context"),
       fromBlock: 0,

@@ -2796,7 +2796,22 @@ const inputs = {
           }),
           body: z.string(),
         }),
-        z.object({ op: z.literal("edit"), id: z.string(), body: z.string() }),
+        z.object({
+          op: z.literal("edit"),
+          id: z.string(),
+          body: z.string(),
+          editId: z.string().optional(),
+        }),
+        z.object({
+          op: z.literal("delivered"),
+          notes: z.array(
+            z.object({
+              id: z.string(),
+              editId: z.string().optional(),
+              body: z.string(),
+            })
+          ),
+        }),
         z.object({ op: z.literal("remove"), ids: z.array(z.string()) }),
         z.object({
           op: z.literal("resolve"),
@@ -5086,6 +5101,14 @@ const inputs = {
   "mako:read-file": () => z.tuple([z.string()]),
   "mako:read-live-file": () =>
     z.tuple([z.string(), z.string(), z.literal("preview").optional()]),
+  "mako:reading-settings": () =>
+    z.tuple([
+      z.string(),
+      z.string(),
+      z
+        .object({ on: z.boolean(), previous: z.union([z.null(), z.string()]) })
+        .optional(),
+    ]),
   "mako:recipe-approve": () => z.tuple([z.string(), z.string()]),
   "mako:reconnect-host": () => z.tuple([]),
   "mako:relaunch": () => z.tuple([]),
@@ -6501,6 +6524,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:pull-requests", "git"],
   ["mako:read-file", "workspaces"],
   ["mako:read-live-file", "conversations"],
+  ["mako:reading-settings", "conversations"],
   ["mako:recipe-approve", "workspaces"],
   ["mako:relaunch", "application"],
   ["mako:remembered", "conversations"],

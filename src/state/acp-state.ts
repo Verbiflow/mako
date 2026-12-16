@@ -1,3 +1,4 @@
+import type { ProjectDraft } from "./project-draft"
 import type { PendingPrompt } from "@/state/prompt-delivery"
 import type { ComposerTarget } from "@/state/composer-settings"
 import type { LiveSnapshot, LiveStartOptions, LiveSummary, ThreadRef } from "@/lib/types"
@@ -82,7 +83,7 @@ interface AcpConversationBase {
   /** `LiveSummary.promptedAt`: when the person last sent it a message, kept current by the requests and steers its batches carry. */
   promptedAt?: number
   /** Read from the copy its device keeps in the account, that device being off: when the device wrote it. */
-  copy?: { at: number; partial?: true }
+  copy?: LiveSummary["copy"]
   /** The Thread-store Thread and Session, from the host; a `+` tab's start knows them before it does. */
   threadId?: string
   sessionId?: string
@@ -129,6 +130,8 @@ interface AcpConversationBase {
 }
 
 export interface StartingAcpConversation extends AcpConversationBase {
+  /** A full project composer already keeps this draft through submission. */
+  projectDraft?: ProjectDraft
   unconfirmedStart?: LiveStartOptions
   settingsTarget: ComposerTarget
   /** A follow-up while a device is starting uses the same choice, even when it was the device default. */
@@ -161,6 +164,8 @@ export function stopLabel(live?: LiveAcpConversation | null): string | undefined
 }
 
 export interface LiveAcpConversation extends AcpConversationBase {
+  /** An explicit owner refusal closes the transcript until a fresh authorized read. */
+  readRefusal?: import("@mako/host/contracts/host-connection").PeerRefusal
   kind: "live"
   session: LiveSessionState
   permission: LivePermissionRequest | null
@@ -329,6 +334,11 @@ export function railDerived<Value>(derive: (state: AcpState, last: Value | undef
     }
     return entry.value
   }
+}
+
+/** A relist can clear the outage before the live transcript arrives. Until it does, keep the draft here. */
+export function refreshingCopy(live: LiveAcpConversation): boolean {
+  return !!live.copy && (!!live.copy.recovering || (live.hydrated === false && live.quietSince === undefined))
 }
 
 export function activeAcp(state: AcpState): AcpConversation | null {

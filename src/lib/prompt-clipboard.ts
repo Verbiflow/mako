@@ -9,7 +9,7 @@ const MAX_CLIPBOARD_LENGTH = 4 * 1024 * 1024
 const ClipboardDraftSchema = z.object({
   version: z.literal(1),
   text: z.string().max(MAX_CLIPBOARD_LENGTH),
-  attachments: z.array(SavedAttachmentSchema.extend({
+  attachments: z.array(SavedAttachmentSchema.omit({ feedback: true }).extend({
     index: z.number().int().positive(),
     stagedPath: z.string().min(1).optional(),
     size: z.number().nonnegative().optional(),

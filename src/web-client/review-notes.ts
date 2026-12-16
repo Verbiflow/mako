@@ -5,6 +5,7 @@ import { writeDraft } from "@/lib/context/draft"
 import { attachmentReference } from "@/lib/attachment-references"
 import type { Attachment } from "@/lib/attachments"
 import { commentLabel } from "@/lib/line-comments"
+import { deliveryState } from "@/state/message-outbox"
 import { createHook, createStore } from "@/state/store"
 
 /*
@@ -136,8 +137,11 @@ export async function sendWithReviewNotes(conversation: string, request: string,
     went = await send(withReviewNotes(words, notes))
     return went
   } finally {
-    if (went) settleReviewNotes(conversation, request)
-    else returnReviewNotes(conversation, request)
+    // An offline send or a lost reply also answers true. Its outbox entry still owns these notes.
+    if (notes.length && !deliveryState(request)) {
+      if (went) settleReviewNotes(conversation, request)
+      else returnReviewNotes(conversation, request)
+    }
   }
 }
 

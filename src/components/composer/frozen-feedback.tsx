@@ -5,7 +5,7 @@ import { PictureEditor } from "./image-markup"
 import { Action, IconAction } from "@/components/ui/kit"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
-import { cutPin, PIN_LIMIT, pinInputs, targetAt, type FrozenPin, type PinTarget } from "@/lib/frozen-pins"
+import { cutPin, PIN_LIMIT, pinDetails, pinInputs, targetAt, type FrozenPin, type PinTarget } from "@/lib/frozen-pins"
 import { elementPicks, type FrozenReview } from "@/state/element-picks"
 
 function Crop({ image, label }: { image: Blob; label: string }) {
@@ -138,6 +138,12 @@ function Editor({ review }: { review: FrozenReview }) {
   const activePin = pins.find((pin) => pin.id === active)
   const blocked = busy || preview === "gone" || (preview === "changed" && !confirmed)
   const inputs = useMemo(() => preview ? pinInputs(frame, pins) : [], [frame, pins, preview])
+  const detailSummary = (target: PinTarget) => {
+    const fields = pinDetails(frame, target)
+    const source = fields?.source
+    return [fields?.role, fields?.component, fields?.selector,
+      source && [source.file, source.line, source.column].filter(Boolean).join(":")].filter(Boolean).join(" · ")
+  }
   const select = (id: string) => {
     setActive(id)
     setProblem("")
@@ -181,6 +187,20 @@ function Editor({ review }: { review: FrozenReview }) {
                     <Crop image={image} label={`Crop for pin ${index + 1}`} />
                   </div>
                   <p className="text-ui whitespace-pre-wrap wrap-anywhere">{detail.comment}</p>
+                  {pinDetails(frame, pins[index]!.target) && (
+                    <label className="mt-2 flex items-start gap-2 text-label">
+                      <input type="checkbox" disabled={busy} checked={Boolean(pins[index]!.includeDetails)} onChange={event => {
+                        const includeDetails = event.target.checked
+                        setConfirmed(false)
+                        setPins(items => items.map((pin, i) => i === index ? { ...pin, includeDetails } : pin))
+                      }} />
+                      <span>Include element details
+                        <span className="block font-mono text-muted-foreground wrap-anywhere">
+                          {detailSummary(pins[index]!.target)}
+                        </span>
+                      </span>
+                    </label>
+                  )}
                 </li>
               ))}
             </ol>
@@ -192,7 +212,7 @@ function Editor({ review }: { review: FrozenReview }) {
           </div>
           {preview ? (
             <div className="space-y-3 overflow-auto px-4 text-ui leading-relaxed text-muted-foreground">
-              <p>Only these numbered crops, locations and notes will be attached. The full frame stays out of the message.</p>
+              <p>Only the crops, locations, notes and details you select will be attached. The full frame stays out of the message.</p>
               <p>Check each crop for private information.</p>
               {review.hasDraft && <p>Your draft already has content. Add the pins and send from the composer.</p>}
               {preview === "changed" && (
@@ -280,7 +300,7 @@ export function FrozenFeedback({ review, place }: { review?: FrozenReview; place
           {review && <span className="shrink-0 text-label text-faint">{review.frame.width} × {review.frame.height}</span>}
           <IconAction label="Cancel review" onClick={() => elementPicks.cancel()}><XIcon /></IconAction>
         </header>
-        {review ? <Editor review={review} /> : <div role="status" className="m-auto flex items-center gap-2 text-ui"><Spinner className="size-4" />Freezing the view…</div>}
+        {review ? <Editor key={review.frame.id} review={review} /> : <div role="status" className="m-auto flex items-center gap-2 text-ui"><Spinner className="size-4" />Freezing the view…</div>}
     </PictureEditor>
   )
 }

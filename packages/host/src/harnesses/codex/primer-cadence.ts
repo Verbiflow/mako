@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import { open } from "node:fs/promises"
 import { z } from "zod"
 
@@ -161,7 +162,7 @@ export async function rolloutHoldsPrimer(path: string, entries: PrimerEntries): 
  * very next turn receives it, even after repeated refusals.
  */
 export class CodexPrimer {
-  private readonly entries: PrimerEntries
+  private entries: PrimerEntries
   private heard: boolean
   private delivery = 0
 
@@ -170,8 +171,12 @@ export class CodexPrimer {
     this.heard = heard
   }
 
-  forTurn(): PrimerEntries | undefined {
-    if (this.heard) return undefined
+  forTurn(current?: PrimerEntries): PrimerEntries | undefined {
+    if (current && !isDeepStrictEqual(current, this.entries)) {
+      this.entries = current
+      this.forgot()
+    }
+    if (this.heard || !Object.keys(this.entries).length) return undefined
     this.heard = true
     this.delivery += 1
     if (this.delivery === 1) return this.entries

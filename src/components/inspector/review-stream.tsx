@@ -11,7 +11,7 @@ import { TurnUndoDialog } from "@/components/inspector/turn-undo-slot"
 import { WriterRow } from "@/components/inspector/turn-writers"
 import { FoldedTests } from "@/components/inspector/folded-tests"
 import { PickedDiffLines } from "@/components/inspector/diff-line-pick"
-import { useCommentOwner, useCommentTarget, useDraftView } from "@/components/inspector/comment-target"
+import { useReviewComments, useCommentTarget, useDraftView } from "@/components/inspector/comment-target"
 import { isPickEnd, pickEnd, workspacePath } from "@/lib/line-comments"
 import { LineCounts, StatusLetter, UnsureCount } from "@/components/inspector/change-marks"
 import { FileIcon } from "@/components/ui/file-icon"
@@ -573,9 +573,8 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
   const diffStyle = usePrefs((prefs) => prefs.diffStyle)
   const wrapDiff = usePrefs((prefs) => prefs.wrapDiff)
   const marks = useViewed((state) => state.marks)
-  const allComments = useReview((state) => state.comments)
   const drafts = useReview((state) => state.drafts)
-  const owner = useCommentOwner(workspace)
+  const { owner, comments: allComments } = useReviewComments(workspace)
   const base = scopeBase(scope, only)
   const head = useSession((state) => scope.kind === "uncommitted" || scope.kind === "since" ? state.git?.head : undefined)
   const view = useDraftView(owner, workspace, head, scopeKey(scope), only)
@@ -715,7 +714,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
       seen.add(`${side}:${lineNumber}`)
       annotations.push({ lineNumber, side })
     }
-    for (const comment of allComments) if (comment.workspace === workspace && comment.path === file.path) annotate(comment.line, comment.side)
+    for (const comment of allComments) if (comment.path === file.path) annotate(comment.line, comment.side)
     for (const { anchor } of activeDrafts) if (anchor.path === file.path) annotate(anchor.line, anchor.side)
     if (picked?.id === file.path) {
       const end = pickEnd(picked.range)
@@ -739,7 +738,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
       annotations,
       version,
     }
-  }), [activeDrafts, allComments, entries, files, isOpen, picked, revision, viewedFor, workspace])
+  }), [activeDrafts, allComments, entries, files, isOpen, picked, revision, viewedFor])
 
   const onScroll = useCallback((top: number) => {
     scrollTop.current = top
@@ -1017,7 +1016,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
               const entry = entries.get(item.id)
               const found = entry?.loaded
               const note = entry?.revision === revision && entry.showWriters ? entry.writers?.get(noteKey(side, line)) : undefined
-              const comments = allComments.filter((comment) => comment.workspace === workspace && comment.path === item.id)
+              const comments = allComments.filter((comment) => comment.path === item.id)
               const picks = picked?.id === item.id && isPickEnd(picked.range, { lineNumber: line, side })
               const noted = picks || comments.some((comment) => comment.line === line && comment.side === side) || activeDrafts.some(({ anchor }) => anchor.path === item.id && anchor.line === line && anchor.side === side)
               const writer = note ? <WriterRow note={note} harness={harness} /> : null

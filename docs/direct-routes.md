@@ -203,15 +203,24 @@ session. The person never sees which way a call went.
    addresses. A failed probe frees its place immediately. The client probes
    at most two addresses at once per runtime, each for up to 2.5 seconds
    (`DIRECT_PROBE_MS`), including opening the authenticated socket.
-   Only probes race. The first authenticated socket to answer a ping takes
-   new calls immediately. Followers of that runtime's gateway streams
-   subscribe again on the direct socket.
+   Only passive probes race. The route lookup measures the trip through the
+   gateway to the device, from sending the request to receiving the reply.
+   This includes serving the lookup but excludes sign-in and socket setup.
+   A gateway ping alone would miss the trip from the gateway to the device.
 
-   If the tailnet answers first, a LAN socket already opening can finish
-   within its original deadline. If its first ping was still outstanding,
-   the client measures one more ping to separate setup time from latency.
-   A faster LAN takes new calls and subscriptions. Existing calls and streams
-   finish on the tailnet socket. It closes when the last one ends.
+   A direct socket must beat that trip by at least 8 ms and 20% on two
+   consecutive pings. The absolute margin filters small jitter on nearby
+   links. The percentage matters on longer paths. A losing first ping
+   needs no confirmation. If a transport has no lookup timing, the first
+   authenticated pong still qualifies. A healthy gateway that wins needs
+   no retry timer.
+
+   If the tailnet wins first, a LAN socket already opening can still win
+   within its original deadline. The client discounts a first ping left
+   outstanding during setup and compares two warm pings with the tailnet.
+   On a change, live followers subscribe again from their last applied
+   cursor. Queued frames from the previous subscription cannot advance it.
+   A busy socket stays open until its outstanding calls finish.
 
    Removal or shutdown cancels discovery and all probes. A probe that
    expires or loses while waiting for a shared credential refresh or module
@@ -228,10 +237,14 @@ session. The person never sees which way a call went.
 3. **Coming back.**
    - Routes are tried again after 2 s, 10 s, 30 s, 1 min, then every 5 min
      (`DIRECT_RETRY_MS`).
-   - A wake (`session.wake()`, which a client calls on network change and on
-     resume) retries at once.
+   - On network change or resume, a wake (`session.wake()`) retries
+     discovery from the gateway. On an active direct link, the usual wake
+     ping checks for a slowdown. Two slow pongs prompt a fresh passive
+     lookup. Only a gateway that beats both by the margin takes over.
+     Silence still triggers failover at the original liveness deadline,
+     even if the socket close event arrives late.
    - A route that held for 30 s resets the backoff.
-   - A route that comes back takes the runtime's streams again.
+   - A returning route competes under the same conditions as on first contact.
 
 When the gateway confirms a device call never reached its owner, a desktop
 can read the account's copy for 15 seconds. If the viewer stays connected
@@ -274,8 +287,9 @@ loopback (`npm run bench:sync-latency -- --direct`).
 
 ## Tests and proof
 
-- `packages/protocol/test/run.mjs` uses paired sockets and a fake clock to
-  cover a silent or slow-opening LAN, stream continuity, cancellation,
+- `packages/protocol/test/run.mjs` (in `npm run test:protocol`) uses paired
+  sockets and a fake clock to cover a silent or slow-opening LAN, a faster
+  gateway, jitter, Wi-Fi changes, stream continuity, stale frames, cancellation,
   destination checks, the UTF-8 message limit and no replay on disconnect.
 - `scripts/test-direct-routes.ts` (in `test:cloud-conversations`) runs a real
   listener on loopback with tokens signed as the gateway signs them. It covers:

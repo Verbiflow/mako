@@ -1,10 +1,11 @@
+import type { RetainedTarget } from "@mako/protocol/retained-history"
 import type { Json } from "@mako/protocol"
 import { z } from "zod"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
 import { maskWritten } from "../base/written-mask.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
-import { PAGE_OUTPUT_BYTES, type PageOutput, type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
+import { olderLiveVersion, PAGE_OUTPUT_BYTES, type PageOutput, type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
 import { FinDisplay, type OverflowProof } from "./peer-fin-overview.js"
 import { type FinLocationSchema, LegacyFinPage } from "./fin-location.js"
@@ -27,6 +28,7 @@ export interface PeerReadingRow extends PeerReadingKey {
   activity: number
   revision: string
   online: boolean
+  retained?: RetainedTarget
   /** The owner still reports work or a wait. The original activity time stands. */
   busy?: true
   /** Only the parent's roster is needed to locate its recent Fins. */
@@ -176,7 +178,7 @@ export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?:
   const identity = Identity.parse(value)
   if (identity.session.id !== row.conversation || identity.session.harness !== row.harness ||
       identity.threadId !== row.thread || identity.sessionId !== row.session ||
-      (row.live && (identity.epoch !== row.live.epoch || identity.revision < row.live.revision))) return
+      (row.live && (!identity.epoch || olderLiveVersion(identity, row.live) !== false))) return
   const outputs = offers?.length ? pageOutputs(source, offers, !before && !blockStart && !start) : undefined
   return { entries, next, identity, roster: locations(value, row), outputs }
 }

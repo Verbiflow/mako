@@ -94,9 +94,24 @@ export class AutomationRoutes {
     return this.#deps.now?.() ?? Date.now()
   }
 
+  /** Bind the run before dispatch to the same operation and brief IDs a local Agents.start reserves. */
+  externalTurn(owner: string, key: string): { conversation: string; request: string } | undefined {
+    const session = this.#deps.sessionOf(owner)
+    if (!session || !this.#deps.apexes()?.list().some(each => each.thread === owner)) return
+    const operation = `start:${session}:${key}`
+    return { conversation: namedUuid(operation), request: namedUuid(`${operation}\nbrief`) }
+  }
+
   async route(launch: RunToRoute): Promise<RunRouted> {
     const { definition, run } = launch
     const to = definition.to
+    if (run.external) {
+      const owner = run.external.request.owner
+      const apex = this.#deps.apexes()?.list().find(each => each.thread === owner)
+      const turn = this.externalTurn(owner, run.clientKey)
+      if (!apex || !turn || turn.conversation !== launch.conversationId || turn.request !== launch.requestId || definition.thread !== "new") return { kind: "own" }
+      return this.#give(launch, apex, { via: "named" })
+    }
     if (to === "new") return { kind: "own" }
     const records = this.#deps.records()
     const kept = records?.get(run.clientKey)
@@ -162,12 +177,16 @@ export class AutomationRoutes {
       ...(start.reasoning && { reasoning: start.reasoning }),
       ...(start.rule !== undefined && { rule: start.rule }),
       access: start.access,
-      ...(start.place !== "here" && { place: start.place }),
+      ...((launch.run.external || start.place !== "here") && { place: start.place }),
       ...(start.workspace && { workspace: { ...(launch.branch && { branch: launch.branch }), ...(start.workspace.base && { base: start.workspace.base }) } }),
       cwd: launch.project,
       clientKey: launch.run.clientKey,
-    }).catch((error: Error) => ({ refused: "failed" as const, why: error.message }))
+    }).catch((error: Error) => {
+      if (launch.run.external) throw error
+      return { refused: "failed" as const, why: error.message }
+    })
     if ("refused" in started) return { refused: started.why.slice(0, 200) }
+    if (launch.run.external && started.conversation !== launch.conversationId) throw new Error("The external Fin has no confirmed local turn.")
     if (!started.conversation) return { refused: started.why ?? "it was queued with no conversation yet" }
     return { conversation: started.conversation }
   }

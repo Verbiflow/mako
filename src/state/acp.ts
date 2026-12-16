@@ -3,7 +3,7 @@ import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
 import type { WorktreeStart } from "@mako/host/contracts/thread-worktrees"
 import type { TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "@mako/host/contracts/turn-review"
-import { durableAttachments, saveMessage, settleMessage } from "@/state/message-outbox"
+import { durableAttachments, messageRequestId, saveMessage, settleMessage } from "@/state/message-outbox"
 import { stagePrompt } from "@/state/acp-pending"
 import { autoContinuePending } from "@/state/prompt-delivery"
 import { projectAcp } from "@/state/live-projection"
@@ -77,7 +77,9 @@ import {
 import { prefsStore, setPref } from "@/state/prefs"
 import { chosenAccessModes } from "@/state/access-choices"
 import { sendingCloudDraft } from "@/state/prewarm"
-import { runPlaceStore } from "@/state/run-place"
+import { availableProject } from "./synced-project"
+import { cloudAccountStore } from "./cloud-account"
+import { accountId, projectDestination, projectVisible, runPlaceStore } from "@/state/run-place"
 import { chooseWorktreeStart, refreshWorktrees, worktreeStartChoices } from "@/state/worktrees"
 import {
   markThreadReviewed,
@@ -504,8 +506,14 @@ export const acp = {
       acp.activate(existing.key)
       return acp.send(prompt, attachments)
     }
+    const place = runPlaceStore.get()
     const loadout = device ? await (await import("@/components/composer/start-elsewhere-code")).deviceStartLoadout(device, harness) : undefined
-    if (device && (!loadout || (!listedProject && runPlaceStore.get().device !== device))) return false
+    if (device && (!loadout || runPlaceStore.get() !== place || place.device !== device)) return false
+    if (!placement && !threadPath && !projectVisible(place.project, accountId(cloudAccountStore.get()))) return false
+    if (listedProject) {
+      const selected = place.project?.devices.find(choice => choice.source === listedProject)
+      if (!selected || selected.folder !== cwd || !availableProject(selected, acpStore.get(), cloudAccountStore.get().account?.state)) return false
+    }
     // Named from the first prompt, the way every other thread is; the
     // provider's own title replaces it once the session file reports one.
     // The start says the title is only that, so the harness still writes its own.
@@ -517,6 +525,7 @@ export const acp = {
       threadPath,
       placement,
       deviceTuning: loadout?.tuning,
+      ...(!placement && !threadPath && place.project && (listedProject || place.project.local === cwd) && { projectDraft: projectDestination(place) }),
       ...listedProject && { settingsTarget: { kind: "new" as const, harness, cwd } },
       blocks: displayPrompt ? [{ type: "user", text: displayPrompt }] : [],
       hiddenUserPrompt: displayPrompt === prompt ? null : prompt,
@@ -560,7 +569,10 @@ export const acp = {
    * choice for new Threads, started where the person chose if they did.
    */
   async startThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[] = []): Promise<boolean> {
-    if (runPlaceStore.get().cloud) {
+    const { project, device, cloud } = runPlaceStore.get()
+    const choice = project?.devices.find(owner => owner.source.device === device)
+    if (project && (project.workspace !== cwd || (!project.local && (!choice || cloud)))) return false
+    if (cloud) {
       sendingCloudDraft(cwd)
       const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, false, undefined, true)
       // Bringing the folder's changes is asked per start: the next one starts from what's pushed until asked again.
@@ -570,8 +582,8 @@ export const acp = {
     const own = prefsStore.get().newThreadsInWorktree
     // On another device: in its checkout of the project's remote, in a worktree of it when that's the choice here,
     // started there from its newest (a branch chosen here may not be there).
-    const device = runPlaceStore.get().device
-    if (device) return acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false, { device })
+    if (device) return acp.startFresh(harness, choice?.folder ?? cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false,
+      { device, ...(choice && { listedProject: choice.source }) })
     const chosen = own ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, chosen)
     if (sent && chosen) chooseWorktreeStart(cwd, null)
@@ -581,6 +593,8 @@ export const acp = {
   /** A new conversation that starts with a goal or a review in place of a first message; `placement` puts it in a `+` tab's Thread. */
   async startWith(harness: string, cwd: string, first: StartFirst, placement?: StartPlacement): Promise<boolean> {
     if (!hasBridge()) return false
+    const { project, device } = runPlaceStore.get()
+    if (!placement && project && (device || !project.local || project.workspace !== cwd)) return false
     const worktree = !placement && prefsStore.get().newThreadsInWorktree
     const chosen = worktree ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const title = "goal" in first ? titleFromPrompt(first.goal.objective, []) : `Review ${reviewTargetLabel(first.review)}`
@@ -803,7 +817,7 @@ export const acp = {
   ): Promise<boolean> {
     const current = activeLiveAcp(acpStore.get())
     if (!current || !hasBridge()) return false
-    const id = crypto.randomUUID()
+    const id = messageRequestId(attachments)
     try {
       const state = threadsStore.get()
       const modes = providerAccessModes(state, harness)
@@ -830,7 +844,7 @@ export const acp = {
     const current = activeAcp(acpStore.get())
     if (!current) return Promise.resolve(false)
     if (current.kind === "starting") {
-      const requestId = crypto.randomUUID()
+      const requestId = messageRequestId(attachments)
       attachments = durableAttachments(attachments)
       const tuning = current.deviceTuning ?? await settingsForSend(current.settingsTarget)
       const deliver = (promoted: LiveAcpConversation) => {

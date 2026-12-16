@@ -349,6 +349,41 @@ try {
       return { ...made, id }
     }
 
+    // A desktop + reserves a Session before its first send. A restart can separate those two operations.
+    for (const oneConversation of [true, false]) {
+      const path = join(root, `desktop-${oneConversation}.sqlite`)
+      let threads = new ThreadStore(path, { oneConversation })
+      const account = "first"
+      const initial = randomUUID()
+      const firstProvider = `desktop-source-${oneConversation}`
+      const firstLaunch = fixture(firstProvider, { threads, publicationOwner: () => account })
+      try {
+        await firstLaunch.owner.start(firstProvider, root, { conversationId: initial })
+        assert.ok(threads.publication(account).conversations.has(initial))
+      } finally {
+        await firstLaunch.owner.stop()
+        owners.pop()
+      }
+      const source = threads.journalPlacement(initial)!
+      const tab = threads.createSession({ operationId: randomUUID(), thread: source.thread, actor: threads.person(), creator: account })
+      assert.equal(threads.publication(account).sessions.has(tab.session), false)
+      threads.close()
+      threads = new ThreadStore(path, { oneConversation })
+      const provider = `local-${oneConversation}`
+      const desktop = fixture(provider, { threads, publicationOwner: () => account })
+      try {
+        const conversationId = randomUUID()
+        await desktop.owner.start(provider, root, { conversationId, session: tab.session })
+        assert.deepEqual(threads.journalPlacement(conversationId), tab)
+        assert.deepEqual(threads.publication(account).sessions, new Set([source.session, tab.session]))
+        assert.equal(threads.publication("other").sessions.size, 0)
+      } finally {
+        await desktop.owner.stop()
+        owners.pop()
+        threads.close()
+      }
+    }
+
     // A web + can lose its owner while the launch is being checked. Refuse before creating a place or a journal.
     {
       const threads = new ThreadStore(join(root, "web-start.sqlite"), { oneConversation: true })

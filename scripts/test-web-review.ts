@@ -5,6 +5,7 @@ import type { GitDiff } from "@mako/host/contracts/git-workspace-search"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import type { TurnChanges } from "@mako/host/contracts/turn-changes"
 import type { TurnFileHunks, TurnFileWriters } from "@mako/host/contracts/turn-review"
+import { beginDelivery, saveMessage, settleMessage } from "../src/state/message-outbox"
 import { readMessage } from "@mako/sessions/context-wire"
 import { textHunks } from "@mako/host/conversations/turn-hunks"
 import { changedRequests, commentDetails, hunksDiff, hunksWriters, sessionPath, fileView, hunksFromParsed, largeByRecord, largeByView, rangeLabel, readsAsEdit, reviewFiles, wordRanges, type FileView } from "../src/web-client/review-model"
@@ -328,4 +329,35 @@ test("a page killed while a message carried comments never sends them twice: aft
   settleReviewNotes("c-reload", "asked")
   returnReviewNotes("c-reload", "asked")
   assert.equal(reviewNotes("c-reload").length, 1)
+})
+
+test("a queued send keeps its notes reserved until a receipt or a confirmed refusal", async () => {
+  const entries = new Map<string, string>()
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => entries.set(key, value),
+    removeItem: (key: string) => entries.delete(key),
+  } })
+  try {
+    const detail = commentDetails({ path: "src/retry.ts", base: "HEAD", view: fileView(text(" +", ["one", "two"])),
+      from: { hunk: 0, row: 1 }, to: { hunk: 0, row: 1 }, comment: "Check this" })
+    const conversation = "pending"
+    const request = "queued"
+    addReviewNotes(conversation, detail)
+    const [originalNote] = reviewNotes(conversation)
+    assert.ok(originalNote)
+    await sendWithReviewNotes(conversation, request, "", async message => {
+      saveMessage({ kind: "prompt", conversationId: conversation, requestId: request, text: message, attachments: [] })
+      await beginDelivery(request)
+      return true
+    })
+    assert.deepEqual(reviewNotes(conversation), [])
+    settleMessage(request)
+    resumeReviewNotes(conversation, () => false, () => false)
+    assert.deepEqual(reviewNotes(conversation), [originalNote])
+  } finally {
+    if (original) Object.defineProperty(globalThis, "localStorage", original)
+    else Reflect.deleteProperty(globalThis, "localStorage")
+  }
 })
