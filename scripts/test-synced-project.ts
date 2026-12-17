@@ -1,6 +1,6 @@
-import { dirtyCheckout, init, linkedProject, localGit, LocalGit, source } from "./lib/synced-project.js"
+import { dirtyCheckout, init, localGit, LocalGit, source } from "./lib/synced-project.js"
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
@@ -198,17 +198,6 @@ try {
   const checked = new PlacedCheckouts({ git, projects, desktop: () => desktop, known: () => [] })
   const check = (expected?: ProjectPreview) => projectHere(git, checked, request, expected, async () => placed ? "here" : "elsewhere", read)
   const expected = { ...preview, github: true }
-  const long = new class extends Git {
-    override async run(options: RunOptions) {
-      if (options.args[0] !== "clone") return super.run(options)
-      mkdirSync(options.args.at(-1)!)
-      throw new Error("fatal: unable to create file private: Filename too long")
-    }
-  }()
-  const failed = new PlacedCheckouts({ git: long, projects, desktop: () => desktop, known: () => [] })
-  await assert.rejects(projectHere(git, failed, request, expected, device, read), /^Error: A file path is too long/)
-  assert.deepEqual(readdirSync(projects), [])
-  assert.deepEqual(approved, [], "a path error must not request new access")
   assert.deepEqual(await check(), { preview: expected })
   await assert.rejects(check(preview), /project changed/)
   await assert.rejects(check({ ...expected, device: "other" }), /project changed/)
@@ -238,13 +227,6 @@ try {
   assert.deepEqual(approved, [])
   assert.deepEqual(git.blocked, [])
   desktop.deviceId = device
-  // clone can exit successfully with nothing checked out if the default branch is missing.
-  const head = localGit(web, "symbolic-ref", "HEAD").trim()
-  localGit(web, "symbolic-ref", "HEAD", "refs/heads/missing")
-  await assert.rejects(check(expected), /Git couldn’t open/)
-  assert.deepEqual(readdirSync(projects), [], "do not publish a partial project")
-  localGit(web, "symbolic-ref", "HEAD", head)
-  approved.length = 0
   const copies = await Promise.all([check(expected), check(expected)])
   assert.deepEqual(copies, Array(2).fill({ folder: join(projects, "source") }))
   assert.deepEqual(readdirSync(projects), ["source"])
@@ -254,32 +236,21 @@ try {
   await assert.rejects(check(expected), /project changed/)
   assert.deepEqual(approved, expected.repositories.map(row => row.remote))
 
-  // A split is borrowing a Thread worktree. The project it came from is itself linked,
-  // on a different branch from both its Threads and GitHub's default.
-  const { main, linked, keep, worktrees } = linkedProject(scratch)
-  const { path: cwd } = worktrees[0]!
+  // A split's cwd belongs to the place owner, while its own Session must remain published here.
+  const cwd = join(scratch, "tree")
   const store = {
     journalPlacement: () => source,
     execution: () => ({ state: "here", generation: source.generation }),
     placeOf: () => "owner",
-    worktrees: () => worktrees,
+    worktrees: () => [{ thread: "owner", path: cwd, repoRoot: request.folder }],
   }
   const published = { threads: new Set([source.thread]), sessions: new Set([source.session]), conversations: new Set([source.conversation]), natives: new Map() }
   const accessOnOwner = { store, published, enrollment: "source", hidden: new Set(), summary: () => ({ session: { id: source.conversation, cwd } }) }
   // SAFETY: this fixture supplies the store, placement and publication fields used by readPeerHistory and readProjectSource.
-  const peer = (folder = linked) => readProjectSource(git, () => accessOnOwner as never, store as never, { source, folder })
+  const peer = () => readProjectSource(git, () => accessOnOwner as never, store as never, request)
   await assert.rejects(peer(), /project changed/)
   await withHostClient("gateway:desktop:destination", async () => {
-    for (const folder of [main, ...worktrees.map(row => row.path)]) await assert.rejects(peer(folder), /project changed/)
-    const listed = await peer()
-    assert.deepEqual(listed, [{ path: "", remote: "https://github.com/example/engine" }])
-    const pointer = join(linked, ".git")
-    const original = readFileSync(pointer)
-    writeFileSync(pointer, readFileSync(join(cwd, ".git")))
-    await assert.rejects(peer())
-    writeFileSync(pointer, original)
-    assert.equal(localGit(linked, "rev-list", "--count", "@{upstream}..HEAD").trim(), "1")
-    keep()
+    assert.deepEqual(await peer(), await read())
     store.placeOf = () => "unrelated"
     await assert.rejects(peer(), /project changed/)
     published.sessions.clear()

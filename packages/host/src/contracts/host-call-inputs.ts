@@ -3460,18 +3460,6 @@ const inputs = {
           passive: z
             .union([z.literal("project"), z.literal("peer")])
             .optional(),
-          via: z
-            .array(
-              z.object({
-                thread: z.string(),
-                session: z.string(),
-                conversation: z.string(),
-                harness: z.string(),
-                generation: z.number(),
-                nativeId: z.string().optional(),
-              })
-            )
-            .optional(),
           opening: z.literal(true).optional(),
           outputs: z.union([z.literal(true), z.array(z.string())]).optional(),
           from: z.object({ blocks: z.number(), base: z.number() }).optional(),
@@ -3486,18 +3474,6 @@ const inputs = {
           before: z.object({ blocks: z.number(), base: z.number() }),
           passive: z
             .union([z.literal("project"), z.literal("peer")])
-            .optional(),
-          via: z
-            .array(
-              z.object({
-                thread: z.string(),
-                session: z.string(),
-                conversation: z.string(),
-                harness: z.string(),
-                generation: z.number(),
-                nativeId: z.string().optional(),
-              })
-            )
             .optional(),
         }),
         z.object({
@@ -3526,18 +3502,6 @@ const inputs = {
           kind: z.literal("part"),
           record: z.string(),
           offset: z.number(),
-          via: z
-            .array(
-              z.object({
-                thread: z.string(),
-                session: z.string(),
-                conversation: z.string(),
-                harness: z.string(),
-                generation: z.number(),
-                nativeId: z.string().optional(),
-              })
-            )
-            .optional(),
         }),
       ]),
     ]),

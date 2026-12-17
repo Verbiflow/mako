@@ -217,10 +217,7 @@ export class DesktopPeerReading {
       const owner = this.#account && readingOwner(this.#account, row)
       if (!owner || !this.#granted(owner)) continue
       // A capped roster cannot speak for the Fins it omitted after a new listing.
-      // Older cached parent pages predate path proofs. Refresh those heads once
-      // after upgrade, without reloading every saved child.
       const revision = JSON.stringify([row.activityAt, row.changedAt, row.state, row.fins,
-        ...row.fins?.length ? ["fin-path-v1"] : [],
         row.fins?.length === LISTED_FINS ? row.listedAt : undefined,
         ...row.displayRevision === undefined ? [] : [row.displayRevision]])
       owners.add(row.conversation)
@@ -336,11 +333,6 @@ export class DesktopPeerReading {
       if (row?.online && (!device || row.device === device) && this.authorized(row) &&
           [...readers.values()].includes("recovering")) yield id
     }
-  }
-
-  denied(id: string): boolean {
-    const row = this.current(id)
-    return !row || !!this.#window.refusal(row)
   }
 
   checkRefusal(id: string): void {

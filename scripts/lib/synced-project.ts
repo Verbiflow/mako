@@ -43,19 +43,3 @@ export function dirtyCheckout(local: string) {
     assert.equal(readFileSync(join(local, "new"), "utf8"), "untracked")
   }
 }
-
-export function linkedProject(scratch: string) {
-  const main = init(scratch, "main", "engine")
-  const linked = join(scratch, "Engine Project")
-  localGit(main, "worktree", "add", "-qb", "design", linked)
-  localGit(linked, "update-ref", "refs/remotes/origin/design", "HEAD")
-  localGit(linked, "branch", "--set-upstream-to", "origin/design")
-  localGit(linked, "-c", "user.name=Example", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "local")
-  const keep = dirtyCheckout(linked)
-  const worktrees = ["owner", "second"].map(thread => {
-    const path = join(scratch, thread)
-    localGit(linked, "worktree", "add", "-qb", thread, path)
-    return { thread, path, repoRoot: linked, project: linked }
-  })
-  return { main, linked, keep, worktrees }
-}

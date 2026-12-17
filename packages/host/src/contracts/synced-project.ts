@@ -1,8 +1,5 @@
 import type { ListedProjectSource } from "./live-conversations.js"
 
-export const PROJECT_PATH_TOO_LONG = "A file path is too long for this device. Choose an existing checkout under a shorter path or start on the original device."
-export const PROJECT_SPACE_NEEDED = "There isn’t enough space on this device for the full checkout. Free up space or choose an existing project on another device."
-
 /** The identity shown when the person chose a listed project. A folder alone never selects a device. */
 export interface ProjectRequest {
   source: ListedProjectSource

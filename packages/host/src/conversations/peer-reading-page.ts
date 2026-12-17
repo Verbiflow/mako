@@ -1,5 +1,3 @@
-import { AdmissionRefusedError, PEER_REFUSALS } from "../contracts/host-connection.js"
-import type { FinPath } from "../contracts/live-history.js"
 import { journalId } from "../contracts/placed-view.js"
 import type { RetainedTarget } from "@mako/protocol/retained-history"
 import type { Json } from "@mako/protocol"
@@ -23,8 +21,6 @@ export interface PeerReadingKey {
   conversation: string
   harness: string
   nativeId?: string
-  finPath?: FinPath
-  branch?: boolean
   parent?: { thread: string; session: string; conversation: string }
 }
 
@@ -150,13 +146,12 @@ function pageOutputs(entries: Entry[], offers: PageOutput[], complete: boolean) 
 
 /** Read one passive display page, with no speculative extra parts or read of an original. */
 export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined, read: (input: LiveHistoryRead) => Promise<LiveHistoryChunk>, requestOutputs?: true | string[]): Promise<PeerPage | undefined> {
-  const outputs = !earlier && (row.finPath?.length ?? 0) <= 2 && !row.rosterOnly && !row.busy && (row.overflowAt === undefined || !!row.proof) && requestOutputs
+  const outputs = !earlier && !row.rosterOnly && !row.busy && (row.overflowAt === undefined || !!row.proof) && requestOutputs
   let request: LiveHistoryRead = earlier ? { ...earlier, passive: "peer" } : { kind: "snapshot", passive: "peer", wide: true, ...outputs && { outputs } }
   let text = ""
   let bytes = 0
   for (let part = 0; part < PEER_PAGE_FRAMES; part++) {
-    const frame = await read(row.finPath ? { ...request, via: row.finPath } : request)
-    if (row.finPath && !frame.verifiedPath) throw new AdmissionRefusedError(PEER_REFUSALS.placement)
+    const frame = await read(request)
     if (frame.offset !== text.length || (request.kind === "part" && request.record !== frame.record) ||
         !frame.data.length || frame.data.length > SNAPSHOT_CHUNK_CHARS) return
     bytes += Buffer.byteLength(frame.data)

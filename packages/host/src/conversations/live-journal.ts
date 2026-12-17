@@ -540,38 +540,6 @@ export function* journalRowSteps(db: DatabaseSync, withLog: boolean): Steps<Jour
   return { metadata, revision, blocks, appends, base, requests, order, harnessTurns, log, logBegun }
 }
 
-function assembledBlocks(rows: JournalRows) {
-  const { blocks } = rows
-  const tails = new Map<number, AppendValue[]>()
-  for (const { block, value } of rows.appends) {
-    const parts = tails.get(block) ?? []
-    parts.push(value)
-    tails.set(block, parts)
-  }
-  for (const [index, parts] of tails) {
-    let block = blocks[index]
-    for (const part of parts) {
-      if (part.kind === "text" && (block?.type === "text" || block?.type === "thinking"))
-        block = { ...block, text: block.text + part.text }
-      else if (part.kind === "tool" && block?.type === "tool") block = growTool(block, part.growth)
-      else throw new Error("Journal append has no matching block")
-    }
-    if (block) blocks[index] = block
-  }
-  return blocks
-}
-
-/** Only a complete, local source can reproduce the original answer. Never
- * reconcile a journal or follow an external base on behalf of a review. */
-export function* forkReviewSource(db: DatabaseSync): Steps<LiveSnapshot | undefined> {
-  const rows = yield* journalRowSteps(db, false)
-  if (!rows || rows.base) return
-  const saved = MetadataSchema.parse(JSON.parse(rows.metadata))
-  if (saved.baseSource || saved.baseCoveredBlocks || saved.baseLiveStart !== undefined || saved.control?.ancestry ||
-    rows.requests.some(request => request.status === "queued" || request.status === "dispatching")) return
-  return { ...saved, revision: Math.max(saved.revision, rows.revision), blocks: assembledBlocks(rows), requests: rows.requests, base: null }
-}
-
 function* requestRowSteps(db: DatabaseSync): Steps<Pick<JournalRows, "requests" | "order">> {
   const requests: LiveRequest[] = []
   const requestRows = db.prepare("SELECT rowid AS at, value FROM requests WHERE rowid > ? ORDER BY rowid LIMIT ?")
@@ -756,21 +724,13 @@ export function bindingMetadata({ session, control }: Pick<LiveSnapshot, "sessio
 /** Every additional binding must be an accepted handoff in this journal. A return to
  * a previous binding is valid, as is a reconnect on the first binding. */
 function reviewedBindings(control: NonNullable<LiveSnapshot["control"]>, summary: LiveSummary,
-  records: readonly { harness: string; nativeId: string; path: string }[], tab: boolean, split: boolean, fork: boolean) {
+  records: readonly { harness: string; nativeId: string; path: string }[], tab: boolean, split: boolean) {
   const { bindings, transfers, questions, merges } = control
   const original = bindings[0]
-  if (!original || !original.includesBase || bindings.length !== records.length ||
-    (!split && !fork && questions?.length) || (tab && (merges.length || (!split && transfers.length))) ||
+  if (!original || original.id !== summary.session.id || !original.includesBase || bindings.length !== records.length ||
+    (!split && questions?.length) || (tab && (merges.length || (!split && transfers.length))) ||
     new Set(bindings.map(binding => binding.id)).size !== bindings.length ||
     new Set(bindings.map(binding => binding.path)).size !== bindings.length) return
-  // Forks begin with no bindings. The first transfer allocates a fresh ID
-  // and must carry the inherited history into that exact binding.
-  if (fork) {
-    const first = transfers[0]
-    if (!first || first.state.kind !== "accepted" || first.state.carried !== "transcript" ||
-      first.state.bindingId !== original.id || first.input.bindingId || !first.state.manifest.includesBase ||
-      control.ancestry?.provider !== original.provider || questions?.some(question => !question.retired)) return
-  } else if (original.id !== summary.session.id) return
   for (const [index, binding] of bindings.entries()) {
     const listed = summary.nativeIds?.[index]
     if (!binding.nativeId || !binding.path || binding.resumed || binding.seeded || binding.lost || binding.accountFrom !== undefined ||
@@ -817,7 +777,7 @@ function reviewedBindings(control: NonNullable<LiveSnapshot["control"]>, summary
 
 /** Reopen the journal at confirmation. A snapshot that misses pending WAL entries cannot prove a launch. */
 export function reviewLaunch(root: string, summary: LiveSummary, session: string, tab: boolean,
-  records: readonly { harness: string; nativeId: string; path: string }[], split: boolean, reviewRevision: number, forkParent?: string) {
+  records: readonly { harness: string; nativeId: string; path: string }[], split: boolean, reviewRevision: number) {
   const { id, harness, nativeId } = summary.session
   if (!UuidSchema.safeParse(id).success) return
   try {
@@ -832,19 +792,18 @@ export function reviewLaunch(root: string, summary: LiveSummary, session: string
       const { control, baseSource } = saved
       const progress = database.prepare("SELECT revision FROM progress WHERE id=1").get()
       if (reviewRevision > summary.revision || (reviewRevision !== summary.revision && progress?.revision !== summary.revision) ||
-        !control || (forkParent ? control.ancestry?.parentId !== forkParent : control.ancestry) || control.asks?.length ||
+        !control || control.ancestry || control.asks?.length ||
         saved.permissions.length || saved.baseSupplied !== undefined || saved.createdAt !== summary.createdAt ||
         saved.session.id !== id || saved.session.harness !== harness || saved.session.nativeId !== nativeId ||
         saved.session.status === "running" || saved.session.status === "starting" ||
         saved.threadPath !== summary.threadPath || Math.max(saved.revision, Number(progress?.revision ?? 0)) !== summary.revision ||
         ((tab || control.session !== undefined) && control.session !== session)) return
-      const original = reviewedBindings(control, summary, records, tab, split, Boolean(forkParent))
+      const original = reviewedBindings(control, summary, records, tab, split)
       if (!original || (baseSource && (baseSource.path !== original.path || baseSource.nativeId !== original.nativeId ||
         baseSource.harness !== original.provider))) return
       const base = database.prepare(`SELECT json_extract(value,'$.ref.harness') AS harness,
         json_extract(value,'$.ref.nativeId') AS native, json_extract(value,'$.ref.path') AS path
         FROM base WHERE id=1 AND json_type(value)<>'null'`).get()
-      if (forkParent && !base) return
       if (base && (!baseSource || base.path !== original.path || base.native !== original.nativeId || base.harness !== original.provider)) return
       return createHash("sha256").update(text).update(JSON.stringify(base ?? null)).digest("hex")
     } finally {
@@ -1612,7 +1571,23 @@ export class LiveJournal implements Sleeper {
   private *readRows(rows: JournalRows): Steps<LiveSnapshot> {
     const stored = MetadataSchema.parse(JSON.parse(rows.metadata))
     const metadata = { ...stored, revision: Math.max(stored.revision, rows.revision) }
-    const blocks = assembledBlocks(rows)
+    const { blocks } = rows
+    const tails = new Map<number, AppendValue[]>()
+    for (const { block, value } of rows.appends) {
+      const parts = tails.get(block) ?? []
+      parts.push(value)
+      tails.set(block, parts)
+    }
+    for (const [index, parts] of tails) {
+      let block = blocks[index]
+      for (const part of parts) {
+        if (part.kind === "text" && (block?.type === "text" || block?.type === "thinking"))
+          block = { ...block, text: block.text + part.text }
+        else if (part.kind === "tool" && block?.type === "tool") block = growTool(block, part.growth)
+        else throw new Error("Journal append has no matching block")
+      }
+      if (block) blocks[index] = block
+    }
     const read = storedBaseOf(rows.base)
     // Until the next commit writes both, the base row and `baseLiveStart` stay in messages.
     this.messageBase = Boolean(read?.entryIndex)

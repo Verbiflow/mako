@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { AppSamplingDemand } from "@mako/host/contracts/thread-app"
 import { ViewRefetch } from "../src/lib/view-refetch"
-import { refreshAccountUsage, watchAccountUsage } from "../src/state/usage"
 import { DeskRefetch, DESK_SCOPE, type DeskHintBridge } from "../src/state/desk-refetch"
 
 const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve() }
@@ -92,48 +91,6 @@ emit(hint(500, ["state"], priorEpoch))
 assert.equal(owner.readings().hints, count, "old-host frames cannot replace the new incarnation")
 lease.release(); await flush()
 assert.equal(sends.at(-1)?.visible, false, "last app reader releases sampler demand")
-
-// A Settings reader must stop applying answers as soon as its enrollment is gone.
-const usageReads = { spend: 0, time: 0 }
-const shown: string[] = []
-const delayed = Promise.withResolvers<null>()
-const watchUsage = () => watchAccountUsage("usage", (answer) => shown.push(answer ? "spend" : "failed"), () => shown.push("time"), reads, {
-  accountUsagePlaces: async () => {
-    if (++usageReads.spend === 2) throw new Error("offline")
-    return { places: [] }
-  },
-  cloudMachineTime: async () => ++usageReads.time === 3 ? delayed.promise : null,
-})
-const stop = watchUsage()
-await flush()
-assert.deepEqual(usageReads, { spend: 1, time: 1 })
-refreshAccountUsage(reads)
-refreshAccountUsage(reads)
-time += 2000
-await run()
-assert.deepEqual(usageReads, { spend: 2, time: 2 }, "manual reads coalesce and include account spend and machine time")
-assert.ok(shown.includes("failed"), "an unavailable reading is distinct from zero usage")
-reads.setVisible(false)
-time += 60_000
-await run()
-assert.equal(usageReads.spend, 2, "no reads while hidden")
-reads.setVisible(true)
-await run()
-assert.equal(shown.at(-1), "spend", "returning shows spend without waiting for machine time")
-stop()
-const next = watchUsage()
-await flush()
-const beforeLate = shown.length
-delayed.resolve(null)
-await flush()
-assert.equal(shown.length, beforeLate, "a previous enrollment's machine time cannot reach its successor")
-reads.setConnected(DESK_SCOPE, false)
-await run()
-assert.equal(usageReads.spend, 4)
-reads.setConnected(DESK_SCOPE, true)
-await run()
-assert.deepEqual(usageReads, { spend: 5, time: 5 }, "one fresh reading on reconnect")
-next()
 owner.close(); reads.dispose()
 assert.equal(listeners.size, 0)
 

@@ -136,22 +136,7 @@ and all Fins keep their own permissions. A placed Fin without a local Session ca
 or receive it from its parent. Peer history omits unshared Fins and retired questions. Review an eligible
 older local Fin separately after its exact parent Session belongs to this account. A change to a direct
 relationship invalidates the selection.
-
-A fork that an older build split from a local start needs two independent decisions. Review can
-offer the original first if it has just one fork and both placements, local creators and native
-identities are unambiguous. An archived original remains excluded. The fork becomes a candidate
-only on a later review with the exact original already linked to this account. A continuation
-marked as a move inside the journal can qualify. A change of execution device cannot.
-
-The host checks the original again and matches the fork's initial host log to its saved ancestry.
-It reconstructs a completed answer from the original journal and compares every inherited entry
-through that answer with the fork's retained history. The first local prompt must establish where
-new work begins if the saved history continues. A native-only source, incomplete or rewritten
-prefix, missing log, non-transcript first transfer or unretired question leaves the fork unlinked.
-Only review reads that history, in slices before the write transaction. Both journals and their
-write logs must still match at confirmation. No other tab or Fin receives a receipt.
-
-Grouped Sessions, other forks, linked or remote Fins, moved, archived, imported, incomplete and conflicting work stay
+Grouped Sessions, forks, linked or remote Fins, moved, archived, imported, incomplete and conflicting work stay
 local. Review checks the existing catalog beyond the rail limit, the Thread store and the journal metadata.
 It asks the harness reader for the current record when review opens and again for the selected records
 on confirmation. A database entry needs its own identity and revision. Review also checks the physical files

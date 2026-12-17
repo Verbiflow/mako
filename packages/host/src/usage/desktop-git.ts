@@ -2,7 +2,6 @@ import type { DesktopGitRead, DesktopGitGrant, DesktopGitScope } from "@mako/pro
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import { checkoutFailure, projectClone } from "../base/project-clone.js"
 import { resolveExecutable } from "../base/executable.js"
 import { Git } from "@mako/git"
 import { hostSpawn, closeHostChild } from "../base/host-command.js"
@@ -38,7 +37,6 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
   const { account, device, folder } = input
   let made = false
   let cloned = false
-  let failure: string | undefined
   try {
     if (!await access.current()) return false
     const githubId = await access.identity()
@@ -64,14 +62,12 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
     // A long clone may outlive a sign-out or a change to the linked GitHub account.
     cloned = await access.current() && await access.identity() === githubId && await access.current()
     return cloned
-  } catch (error) {
-    // Only known local failures may leave this boundary. A raw cause could include the authorization header.
-    if (error instanceof Error) failure = checkoutFailure(error.message)
+  } catch {
+    // A refusal, an older peer or Git's stderr cannot carry a credential into diagnostics.
+    return false
   } finally {
     if (made && !cloned) await rm(folder, { recursive: true, force: true })
   }
-  if (failure) throw new Error(failure)
-  return false
 }
 
 async function clone(binary: string, folder: string, repository: string, token: string): Promise<void> {
@@ -84,7 +80,7 @@ async function clone(binary: string, folder: string, repository: string, token: 
     await git.run({
       args: [
         "-c", "credential.helper=", "-c", "http.followRedirects=false", `--config-env=http.${url}.extraHeader=MAKO_GIT_HEADER`,
-        ...projectClone, "--template=", "--", url, folder,
+        "clone", "--quiet", "--template=", "--", url, folder,
       ],
       cwd: home, timeoutMs: 15 * 60_000,
       env: {

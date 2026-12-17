@@ -12,7 +12,6 @@ const FinAgent = z.lazy(() => NativeAgentSchema.pick({ bindingId: true, title: t
   // Keep the owner's work times even for a Fin outside the compact list. Older locations only have startedAt.
   observedAt: z.number().optional(), settledAt: z.number().optional(), since: z.number().optional(),
   busy: z.boolean().optional(),
-  verified: z.object({ generation: z.int().nonnegative(), branch: z.boolean() }).nullish(),
   provider: z.string().min(1).max(128),
   child: z.object({
     state: ChildStateSchema.optional(),

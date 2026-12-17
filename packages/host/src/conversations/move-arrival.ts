@@ -32,7 +32,7 @@ import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { CloudRepositorySchema } from "../contracts/cloud-threads.js"
 import { verifyReturningWorktree, type BeforeReplacement, applyMoveCheckpoint, checkMoveBundle, prepareMoveCheckpoint, captureMoveCheckpoint, type OpenedCarry, openCarry, placeOutside, checkProjectFiles, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
-import { checkoutFailure } from "../base/project-clone.js"
+import { checkoutSpaceFailure } from "./placed-checkouts.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -715,8 +715,8 @@ export async function applyArrivalCheckout(
       }
       await writeFileAtomically(mark, JSON.stringify(ArrivedMarkSchema.parse({ move: input.move, sha256: checkpoint.sha256, project, at: Date.now(), ...tree && { tree: true } })))
     } catch (error) {
-      const failure = error instanceof Error && checkoutFailure(error.message)
-      if (failure) throw new Error(failure, { cause: error })
+      const space = error instanceof Error && checkoutSpaceFailure(error.message)
+      if (space) throw new Error(space, { cause: error })
       throw error
     } finally {
       await rm(scratch, { recursive: true, force: true })

@@ -214,14 +214,8 @@ device’s Thread adds no spend to the viewer.
 
 The account holds snapshots by place. The desk’s Across your account and
 the browser’s Spend read the same rows. Adding a local summary to those rows
-would count that device twice. The desk reads account snapshots when Usage
-opens, when it returns to view, on reconnect and each minute while visible.
-Read usage again refreshes local spend, account snapshots and machine time.
-It does not ask other devices to publish. The time beside a device is when
-it made its digest. The cloud row shows the latest report across machines.
-A failed read keeps the previous figures for that enrollment until a retry.
-Signing out or changing enrollments clears account figures and machine titles.
-The browser also refreshes while visible. The account has no individual call IDs, model
+would count that device twice. The desk reads them on opening. The browser
+also refreshes while visible. The account has no individual call IDs, model
 breakdown, paths or file changes in these digests. Live context and the
 Thread’s own turn totals follow the Session. A plan reading describes the
 provider login, including activity outside Mako, and is never added to spend.

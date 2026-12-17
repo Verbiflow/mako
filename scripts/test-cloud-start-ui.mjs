@@ -502,13 +502,10 @@ async function checkWindow() {
     await page.insertText(value)
     await until(`document.querySelector('.composer-input').value === ${JSON.stringify(value)}`)
   }
-  const enter = async () => {
+  const submit = async (tuning) => {
     await evaluate("document.querySelector('.composer-input').focus()")
     page.sendInputEvent({ type: "keyDown", keyCode: "Enter" })
     page.sendInputEvent({ type: "keyUp", keyCode: "Enter" })
-  }
-  const submit = async (tuning) => {
-    await enter()
     await until("window.__mockDeviceStarts.length === 1", "a single start on the chosen device")
     assert.deepEqual(await evaluate("window.__mockDeviceStarts"), [
       { device: box, harness: "claude", cwd: "/home/example/store", worktree: false, cloud: false, tuning },
@@ -521,46 +518,18 @@ async function checkWindow() {
 
   await open("&app=synced-project", false)
   await newStore()
-  await evaluate(`(() => {
-    const { liveStart, projectHere } = window.mako
-    window.starts = []
-    window.previews = []
-    window.mako.projectHere = (request, approved) => {
-      window.previews.push(request)
-      if (window.previews.length === 1) throw new Error("AdmissionRefusedError: This conversation is no longer shared by this device.")
-      return projectHere(request, approved)
-    }
-    window.mako.liveStart = (harness, cwd, input) => {
-      window.starts.push({ cwd, away: Boolean(input.device || input.cloud || input.listedProject) })
-      return liveStart(harness, cwd, input)
-    }
-  })()`)
   await enterDraft("Keep this on the device")
   await openPicker()
   const checkout = label => evaluate(`[...document.querySelectorAll('[data-place-picker] button')].find(button => button.innerText === '${label}').click(), true`)
   await checkout("Start here…")
-  await until(`document.querySelector('[data-place-picker]')?.innerText.includes("shared on build-box")`)
-  assert.doesNotMatch(await text("[data-place-picker]"), /GitHub|AdmissionRefused|Open here/)
-  assert.equal(await evaluate("window.previews.length"), 1)
-  await capture("project-sharing")
-  await checkout("Start here…")
   await until(`document.querySelector('[data-place-picker]')?.innerText.includes('Open here')`)
-  assert.match(await text("[data-place-picker]"), /clone the default branch/)
-  await capture("project-review")
   await checkout("Open here")
   await until(`document.querySelector('[data-run-place="local"]') && document.querySelector('.composer-input').value === ""`, "a separate local composer")
   assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0)
-  const previews = await evaluate("window.previews")
-  assert.deepEqual(previews, Array(3).fill(previews[0]), "no quiet fallback to a different source")
   assert.equal(await evaluate("import('/src/state/session.ts').then(({ store }) => store.get().meta.cwd)"), "/Users/someone/store")
   assert.ok(await evaluate(`Boolean(document.querySelector('[data-tip="Keep this on the device"]'))`), "the remote draft stays in Drafts")
   assert.doesNotMatch(await text(welcome), /Claude Opus 5/, "the new local project draft uses its own composer")
   await capture("project-start-here")
-  assert.deepEqual(await evaluate("window.starts"), [], "approval opens a composer without starting the Thread")
-  await enterDraft("Work here")
-  await enter()
-  await until("window.starts.length === 1", "a local start in the verified checkout")
-  assert.deepEqual(await evaluate("window.starts"), [{ cwd: "/Users/someone/store", away: false }])
   await open("&app=synced-project", false)
   await until(`Boolean(document.querySelector('[data-tip="Keep this on the device"]'))`, "the original draft after reload")
   await click('[data-tip="Keep this on the device"]')

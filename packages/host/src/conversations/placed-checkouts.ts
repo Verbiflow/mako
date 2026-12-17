@@ -3,13 +3,11 @@ import { basename, dirname, join, normalize } from "node:path"
 import type { CloudAccount } from "../usage/index.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import type { Git } from "@mako/git"
-import type { ThreadWorktree } from "../contracts/thread-worktrees.js"
 import type { ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { checkName, nameKey } from "../base/portable-names.js"
 import { absolutePath, insideOf, kept, separatorOf, within } from "../base/path-style.js"
 import { errorMessage } from "../base/error-message.js"
-import { checkoutFailure, projectClone } from "../base/project-clone.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 
 /** How long a clone for a placed Fin may take before it's given up. */
@@ -35,7 +33,6 @@ export interface PlacedCheckoutsDeps {
   projects: string
   /** Folders this device already works in (its Threads' project folders), each maybe a checkout of the remote asked for. */
   known(): readonly string[]
-  worktrees?(): readonly Pick<ThreadWorktree, "repoRoot" | "project">[]
 }
 
 /** `text` without the slashes it ends with, read by hand: a pattern for it slows down on a long run of them. */
@@ -62,6 +59,13 @@ export function remoteKey(remote: string): string {
     // Not a URL: a path, compared as written.
   }
   return `file:${text}`
+}
+
+/** A full filesystem can interrupt both cloning and importing a returning checkout. */
+export function checkoutSpaceFailure(message: string): string | undefined {
+  if (/ENOSPC|EDQUOT|no space left|disk quota exceeded|not enough space on the disk/i.test(message))
+    return "There isn’t enough space on this device for the full checkout. Free up space or choose an existing project on another device."
+  return undefined
 }
 
 /** Compare in the sender's path style. Join only the relative components on this device. */
@@ -225,7 +229,7 @@ export class PlacedCheckouts {
   }
 
   private async findProjectNow(name: string, members: readonly Member[], access: DesktopGitAccess | undefined, peer: boolean): Promise<Found> {
-    const candidates = await this.candidates(true)
+    const candidates = await this.candidates()
     const slots = members.map(member => ({ path: member.path, key: remoteKey(member.remote) }))
     for (const folder of candidates) {
       // Reject incomplete projects before running Git. Most known folders lack even the first slot.
@@ -248,19 +252,11 @@ export class PlacedCheckouts {
     })
   }
 
-  private async candidates(project = false): Promise<string[]> {
+  private async candidates(): Promise<string[]> {
     const clones = await readdir(this.deps.projects, { withFileTypes: true }).then(
       (entries) => entries.filter((entry) => entry.isDirectory() && !entry.name.includes(".cloning-")).map((entry) => join(this.deps.projects, entry.name)),
       () => [])
-    // A multi-repository Thread has one row per repository. Its project holds the slots,
-    // even when the only open Session is in a separate worktree.
-    const folders = new Set(clones)
-    for (const row of this.deps.worktrees?.() ?? []) {
-      folders.add(row.repoRoot)
-      if (project) folders.add(row.project)
-    }
-    for (const folder of this.deps.known()) folders.add(folder)
-    return [...folders]
+    return [...new Set([...clones, ...this.deps.known()])]
   }
 
   private async held(key: string): Promise<string | undefined> {
@@ -301,7 +297,7 @@ export class PlacedCheckouts {
 
   /** Empty object stores made for a peer move are not populated projects. */
   private async populated(root: string) {
-    return !!await this.deps.git.output(root, ["rev-parse", "--verify", "HEAD^{commit}"]).catch(() => "")
+    return !!await this.deps.git.output(root, ["rev-parse", "--verify", "HEAD"]).catch(() => "")
   }
 
   /** A linked worktree belongs to its main checkout. */
@@ -335,14 +331,14 @@ export class PlacedCheckouts {
           const local = held && await this.matches(held, key) ? held : undefined
           await check()
           if (local) {
-            await this.deps.git.run({ cwd: privateDir, args: [...projectClone, "--no-hardlinks", "--", local, path], timeoutMs: CLONE_MS })
+            await this.deps.git.run({ cwd: privateDir, args: ["clone", "--quiet", "--no-hardlinks", "--", local, path], timeoutMs: CLONE_MS })
             await this.deps.git.output(path, ["remote", "set-url", "origin", remote])
             return
           }
           try {
-            await this.deps.git.run({ cwd: privateDir, args: [...projectClone, "--", remote, path], timeoutMs: CLONE_MS, env: { GIT_TERMINAL_PROMPT: "0" } })
+            await this.deps.git.run({ cwd: privateDir, args: ["clone", "--quiet", "--", remote, path], timeoutMs: CLONE_MS, env: { GIT_TERMINAL_PROMPT: "0" } })
           } catch (error) {
-            if (checkoutFailure(errorMessage({ error }))) throw error
+            if (checkoutSpaceFailure(errorMessage({ error }))) throw error
             await rm(path, { recursive: true, force: true })
             if (await access?.read?.({ operation: "clone", remote, folder: path })) return
             if (!peer) throw error
@@ -353,13 +349,6 @@ export class PlacedCheckouts {
             await this.deps.git.output(path, ["remote", "add", "origin", remote])
           }
         })
-        // Git can report a successful clone with no checkout when the default branch is missing.
-        // Only a move has a checkpoint that can populate an empty object store.
-        if (access && !peer) {
-          const root = await realpath(making)
-          for (const member of members)
-            if (!await this.matches(join(root, member.path), remoteKey(member.remote))) throw new Error("Incomplete project checkout.")
-        }
         let folder = join(this.deps.projects, base)
         for (let n = 2; await stat(folder).then(() => true, () => false); n += 1) folder = join(this.deps.projects, `${base}-${n}`)
         await check()
@@ -372,8 +361,8 @@ export class PlacedCheckouts {
     } catch (error) {
       const message = errorMessage({ error })
       hostWarn("agents", "a project couldn't be cloned", { project: base, error: message })
-      const failure = checkoutFailure(message)
-      if (failure) return { refused: failure }
+      const space = checkoutSpaceFailure(message)
+      if (space) return { refused: space }
       return { refused: "git clone failed (" + message + "). Clone it on this device, or give this device access to " + (members.length > 1 ? "the remotes." : "the remote.") }
     }
   }

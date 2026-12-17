@@ -6,7 +6,7 @@ import type { SessionPublication } from "../threads/index.js"
 import { publishedWork } from "./fin-window.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
-import { HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
+import { HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
 import { nativeHistoryRevision } from "./native-history.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
@@ -203,10 +203,10 @@ export class LiveHistoryReader {
     return historyCapture(token, view.snapshot, this.versions, from, blocksOf(view))
   }
 
-  async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication, grant?: FinGrant): Promise<LiveHistoryChunk> {
+  async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication): Promise<LiveHistoryChunk> {
     try {
       const { frame, value } = await this.records.read(id, input, hostClient().startsWith(GATEWAY_CLIENT),
-        request => this.readValue(id, request, snapshot, coldOpen, published), grant)
+        request => this.readValue(id, request, snapshot, coldOpen, published))
       if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length && frame.data.length <= 128 * 1024 &&
           value && "session" in value && "blocks" in value) {
         // Optional copies can never turn a successful history read into an error.

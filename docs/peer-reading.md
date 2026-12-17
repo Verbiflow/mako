@@ -65,9 +65,8 @@ The scheduler starts at most four pages per second, with two reads in
 flight and at most one per device. Received payload bytes delay subsequent pages at 512 KiB/s.
 A page can burst up to eight frames and 2 MiB of accepted JSON. A continuously changing conversation
 gets a newest read at most every ten seconds. After 32 newest reads an older page gets a turn.
-A disconnected device waits for a link event. An expired older cursor or interrupted multipart
-record can reacquire the newest page once if the owner reports expiry. Restart resumes
-a partial copy only when the epoch, revision and newest page still match.
+A disconnected device waits for a link event. An expired older cursor can reacquire the newest
+page once. Restart resumes a partial copy only when the epoch, revision and newest page still match.
 
 A background snapshot or earlier request carries the optional `passive: "peer"` hint. The
 owner frames one bounded page after applying publication rules. It sends the entries and
@@ -117,33 +116,14 @@ their masked names and basic standing beside their routes. It checks the origina
 membership, listing time, exact owner, grant and seven-day route lifetime before adding them
 to the local Overview. A lookup of one Fin cannot extend this proof. If an older owner omits
 a name or standing, the verified member still counts but gets no invented row. Without a full
-proof the compact listing stands alone.
+proof the compact listing stands alone. A route proves only that direct Fin. A Fin’s own
+children need an independently listed parent before the viewer can fetch them.
 If open Fins keep the Thread on its device, the notice
 uses the verified roster to count them and omits the number when details are incomplete.
 Only the live owner can supply actions. Without a
 readable page, a listed Session can still show its account queue. A Fin known only from the
 parent can keep a draft. Both have a null history base until the owner supplies a page.
 Neither waiting messages nor a missing history page can authorize a new route.
-
-A nested Fin opens through its immediate parent. The owner marks a branch on its published
-page only when the selected journal has a local edge and a published child. A passive
-request through that branch names the path from the listed Session to the exact destination.
-Before and after each part the owner checks publication, execution generation, harness,
-native identity and each parent Thread and Session. The viewer requires an acknowledgement
-on every part. The path and acknowledgement are optional additions to the existing read.
-Older peers still exchange direct pages and cannot prove nested ones. This needs no link
-version change. A desktop upgrading from before these proofs refreshes the saved heads
-of parents with listed Fins once.
-
-A path includes at most eight Sessions, counting the listed root. Discovery uses the
-existing background schedule and 2,048-route budget. An expired branch can supply a
-roster without storing its transcript. Each descendant keeps its own activity clock.
-Opening a nested copy reads only local display pages. It gives no access to sends, live
-subscriptions, files or controls. Offline restore requires the same account, verified
-device, exact root listing and every intervening grant. The disk key includes the whole
-path. An independent listing, withdrawal, move, conflict or refusal retires dependent
-routes and their open copies. A refusal during a nested read can concern any hop, so
-the viewer retires that direct branch.
 
 A new listing time alone cannot confirm a Fin beyond the first hundred. The desktop immediately
 closes its views, cancels pending reads and withholds its history and outputs, even across restart.

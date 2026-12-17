@@ -270,28 +270,6 @@ test("a giant entry can prove a complete roster but cannot replace a readable pa
   assert.equal(await peerPage(row, undefined, read), undefined)
 })
 
-test("a nested page requires owner proof on each part and a cursor cannot shed its ancestors", async () => {
-  const row = listed()
-  const path = [listed(), listed(), row].map(({ conversation, session, thread, generation, harness }) =>
-    ({ conversation, session, thread, generation, harness }))
-  const source = snapshot(row)
-  source.blocks = [{ type: "text", text: "x".repeat(600_000) }]
-  const owner = new LiveHistoryReader()
-  const read = (input: LiveHistoryRead) => owner.read(row.conversation, input, async () => source)
-  const first = await read({ kind: "snapshot", wide: true, passive: "peer", via: path })
-  assert.ok(first.next)
-  const part = { kind: "part" as const, offset: first.next, record: first.record }
-  await assert.rejects(read(part), /expired/)
-  await assert.rejects(read({ ...part, via: path.slice(1) }), /expired/)
-  assert.equal((await read({ ...part, via: path })).next, null)
-  const nested = { ...row, finPath: path }
-  await assert.rejects(peerPage(nested, undefined, read), /disagree/)
-  await assert.rejects(peerPage(nested, undefined, async input => {
-    const frame = await read(input)
-    return input.kind === "part" ? frame : { ...frame, verifiedPath: true }
-  }), /disagree/)
-})
-
 test("a passive earlier page obeys both limits, releases its last part and cannot cross conversations", async () => {
   const row = listed()
   const source = snapshot(row)
@@ -385,32 +363,6 @@ function open(t: TestContext, folder: string, options: Omit<PeerReadingOptions, 
 function capture(cache: PeerReadingWindow, row: PeerReadingRow): Promise<CopyCapture | null> {
   return cache.capture(row, { conversationId: row.conversation, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0 })
 }
-
-test("an expired multipart head reopens once through the normal scheduler", async t => {
-  const advance = clock(t)
-  const row = listed()
-  const owner = new LiveHistoryReader()
-  const source = snapshot(row)
-  source.blocks = [{ type: "text", text: "x".repeat(600_000) }]
-  const records = new HistoryRecords()
-  let heads = 0
-  const cache = open(t, folder(t), {
-    authorized: () => true,
-    read: async (_, input) => {
-      if (input.kind === "snapshot") heads++
-      if (input.kind === "part") records.released(row.conversation)
-      return (await records.read(row.conversation, input, true, async () => owner.capture(source))).frame
-    },
-  })
-  cache.update(row)
-  await advance()
-  assert.equal(heads, 1)
-  await advance(10_000)
-  assert.equal(heads, 2)
-  await advance(60_000)
-  assert.equal(heads, 2)
-  assert.equal(await capture(cache, row), null)
-})
 
 test("passive heads follow current activity across unordered listings and late updates", async t => {
   const advance = clock(t)

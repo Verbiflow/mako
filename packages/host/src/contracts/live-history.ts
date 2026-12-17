@@ -16,14 +16,6 @@ export const LiveHistoryAddressSchema = z.lazy(() => z.discriminatedUnion("kind"
 ]))
 export type LiveHistoryAddress = z.infer<typeof LiveHistoryAddressSchema>
 
-// A path starts at a listed Session and ends at the journal being read. Bound both
-// the work of rechecking every part and the size of one saved route.
-export const FIN_PATH_LIMIT = 8
-export const FinPath = z.lazy(() => z.array(z.object({
-  thread: z.uuid(), session: z.uuid(), conversation: z.string().min(1).max(512),
-  harness: z.string().min(1).max(128), nativeId: z.string().min(1).max(512).optional(), generation: z.int().nonnegative(),
-})).min(2).max(FIN_PATH_LIMIT))
-export type FinPath = z.infer<typeof FinPath>
 // A passive reader only accepts one bounded page. Older owners ignore this hint, so the
 // reader always enforces its own limit too.
 const PassivePage = z.enum(["peer", "project"])
@@ -32,19 +24,19 @@ export const PEER_PAGE_BYTES = 2 * 1024 * 1024
 export const PROJECT_PAGE_FRAMES = 4
 
 export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("snapshot"), wide: z.literal(true).optional(), passive: PassivePage.optional(), via: FinPath.optional(),
+  z.object({ kind: z.literal("snapshot"), wide: z.literal(true).optional(), passive: PassivePage.optional(),
     // A selection in this window may use the desktop's watched view. Removed before forwarding.
     opening: z.literal(true).optional(),
     // The reader may acknowledge two recently saved shows from this owner. Neither digest grants a read.
     outputs: z.union([z.literal(true), z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(2)]).optional(),
     from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
     ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional() }),
-  z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), via: FinPath.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema }),
+  z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema }),
   z.object({ kind: z.literal("range"), token: z.string().uuid(), from: LiveHistoryCursorSchema, to: LiveHistoryCursorSchema }),
   z.object({ kind: z.literal("detail"), token: z.string().uuid(), at: LiveHistoryAddressSchema }),
   /** The bytes an entry of the view was read from (`EntryOriginal`): its record's, and the stream lines it names. */
   z.object({ kind: z.literal("original"), token: z.string().uuid(), at: LiveHistoryAddressSchema }),
-  z.object({ kind: z.literal("part"), via: FinPath.optional(), record: z.string().uuid(), offset: z.number().int().nonnegative() }),
+  z.object({ kind: z.literal("part"), record: z.string().uuid(), offset: z.number().int().nonnegative() }),
 ]))
 export type LiveHistoryRead = z.infer<typeof LiveHistoryReadSchema>
 export type LiveHistorySnapshot = LiveSnapshot | { kind: "unchanged"; token: string; revision: number; epoch: string } | null
@@ -97,7 +89,6 @@ export const LiveHistoryChunkSchema = z.lazy(() => z.object({
   next: z.number().int().nonnegative().nullable(),
   /** This host serves parts ahead of the one last read (`HISTORY_PARTS_IN_FLIGHT`); one from before it rebuilt the answer for each. */
   ahead: z.literal(true).optional(),
-  verifiedPath: z.literal(true).optional(),
   outputs: PageOutputs.optional().catch(undefined),
 }))
 export type LiveHistoryChunk = z.infer<typeof LiveHistoryChunkSchema>

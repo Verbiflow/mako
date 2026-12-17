@@ -334,12 +334,6 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(runPlaceStore.get().device, source.device)
   const selected = runPlaceStore.get().project!.devices[0]!
   assert.equal(availableProject(selected, acpStore.get(), cloudAccountStore.get().account?.state), true)
-  // SAFETY: the rail only reads the live Session status and its hydration here.
-  const confirmed = { ...second, kind: "live", hydrated: true, session: { status: "ready" } } as never
-  acpStore.set({ conversations: { remote: first, second: confirmed } })
-  assert.equal(listedProject(foreign)?.devices[0]?.source.conversation, "second", "a live owner answer beats a listing alone")
-  assert.equal(runPlaceStore.get().project!.devices[0]!.source.conversation, "remote", "an existing choice stays bound")
-  acpStore.set({ conversations: { remote: first, second } })
   const remoteKey = composerDraftKey(chat)
   rememberDraft(remoteKey, "An earlier message")
   cloudAccountStore.set({ account })

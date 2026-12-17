@@ -1,64 +1,57 @@
-import { useEffect, useId, useState } from "react"
+import { useEffect, useState } from "react"
 import { latestLimits, placeTotals, usageWindowSince, type AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { Eyebrow } from "@/components/ui/kit"
 import { HarnessIcon } from "@/components/ui/provider-icon"
-import { watchAccountUsage } from "@/state/usage"
-import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
+import { loadAccountUsage } from "@/state/usage"
+import { useCloudMachines } from "@/state/cloud-machines"
+import { readMachineTime } from "@/state/cloud-machine-controls"
 import type { CloudMachineTimeView } from "@mako/host/contracts/cloud-machines"
 import { formatTokens, formatUsd } from "@/lib/format"
 import { formatSpan } from "@/lib/format-span"
 import { usePrefs } from "@/state/prefs"
 import { accountLimitWords, ACCOUNT_SINCE } from "@/lib/account-usage-words"
 
-/** Changing the enrollment discards the old totals, plan labels and machine Thread titles in the same render. */
+/**
+ * What every place of the person's account spent in the chosen window, and its plans as each place last read them,
+ * from the account: the same rows the phone shows. This machine's own row is what it last told the account, so it may
+ * trail the figures above by a few minutes. Then its cloud machines' time over the week, by Thread, and how many run
+ * now against the most the plan runs at once, when it sets one.
+ */
 export function AccountSpend() {
-  const account = useCloudAccount((state) => state.account)
-  useEffect(() => cloudAccount.load(), [])
-  if (account?.state.status !== "signed-in") return null
-  const signed = account.state
-  const scope = JSON.stringify([account.cloud, signed.account.id, signed.device.id, signed.device.createdAt])
-  return <AccountReading key={scope} joined={Date.parse(signed.device.createdAt)} connected={signed.connection === "connected"} />
-}
-
-function AccountReading({ joined, connected }: { joined: number; connected: boolean }) {
-  const id = useId()
   const windowId = usePrefs((prefs) => prefs.usageWindow)
-  const [read, setRead] = useState<{ answer?: AccountUsageAnswer | null; failed: boolean; at: number }>()
-  const [machines, setMachines] = useState<CloudMachineTimeView | null>(null)
-  useEffect(() => watchAccountUsage(id, (answer) => {
-    const at = Date.now()
-    setRead((previous) => ({ answer: answer === undefined ? previous?.answer : answer, failed: answer === undefined, at }))
-  }, setMachines), [id, connected])
+  const [read, setRead] = useState<{ answer: AccountUsageAnswer | null; at: number } | undefined>(undefined)
+  const machines = useCloudMachines((state) => state.time)
+  useEffect(() => {
+    void readMachineTime()
+  }, [])
+  useEffect(() => {
+    let current = true
+    loadAccountUsage().then((answer) => current && setRead({ answer, at: Date.now() }), () => current && setRead({ answer: null, at: Date.now() }))
+    return () => {
+      current = false
+    }
+  }, [])
   const answer = read?.answer
   const now = read?.at ?? 0
-  const since = usageWindowSince(windowId, now)
-  const places = answer ? placeTotals(answer, since, now + 1) : []
+  const places = answer ? placeTotals(answer, usageWindowSince(windowId, now), now + 1) : []
   const limits = answer ? latestLimits(answer) : []
   const machineTime = machines && (machines.ms > 0 || machines.running > 0) ? machines : undefined
+  if (!places.length && !limits.length && !machineTime) return null
   return (
     <section aria-labelledby="usage-account" className="flex flex-col gap-2" data-usage-account>
       <Eyebrow id="usage-account" className="px-0">
         Across your account
       </Eyebrow>
       <p className="text-ui leading-relaxed text-faint">
-        {read?.failed ? (answer ? "Showing the last account reading. Refreshing automatically." : "Couldn’t read account usage. Retrying automatically.")
-          : !read ? "Reading account usage…"
-          : !answer ? "Account usage is unavailable."
-          : places.length ? `Usage reported ${ACCOUNT_SINCE[windowId]}. Updates can take a few minutes.`
-          : `No spending reported ${ACCOUNT_SINCE[windowId]}.`}
-        {answer && joined > since && joined <= now ? ` This computer only shares usage since it joined on ${new Date(joined).toLocaleDateString()}.` : null}
+        Every computer and cloud machine of your account, as each last told it, {ACCOUNT_SINCE[windowId]}. Your phone shows the same.
       </p>
       {places.length ? (
         <ul className="flex flex-col bg-shell/55 px-1.5 py-1" data-usage-places>
           {places.map((place) => (
             <li key={place.id} className="flex items-center gap-2 px-1.5 py-1" data-usage-place={place.kind}>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-ui">{place.name}</span>
-                <span className="block truncate text-label text-faint">{place.sources.map((source) => source.source).join(", ")}</span>
-              </span>
-              <span className="shrink-0 text-label text-faint tabular-nums" data-usage-reported>
-                {place.kind === "machine" ? "Latest " : "Updated "}{new Date(place.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-              </span>
+              <span className="min-w-0 truncate text-ui">{place.name}</span>
+              <span className="shrink-0 text-label text-faint tabular-nums">{place.sources.map((source) => source.source).join(", ")}</span>
+              <span className="flex-1" />
               <span className="shrink-0 text-label text-faint tabular-nums">{formatTokens(place.tokens)} tokens</span>
               <span className="w-24 shrink-0 text-right text-ui tabular-nums">{`${place.estimated > 0 ? "≈ " : ""}${formatUsd(place.cost)}`}</span>
             </li>
