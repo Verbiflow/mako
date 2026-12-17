@@ -19,8 +19,7 @@ import { useRailRanks } from "@/state/rail-ranks"
 import { useThreads } from "@/state/thread-store"
 import { threads } from "@/state/threads"
 import { threadsStore } from "@/state/thread-store"
-import { composerDraftKey } from "./run-place"
-import { draftText, rememberDraft } from "@/state/drafts"
+import { draftText, projectDraftKey, rememberDraft } from "@/state/drafts"
 
 /**
  * Open project: the palette that starts work in a folder (a recent project, a checkout found on this Mac, a path
@@ -351,7 +350,7 @@ export function onScreenDraftKey(): string | undefined {
   return activeAcp(acpStore.get())?.draftKey
     ?? viewing.opening?.ref.path ?? viewing.viewing?.ref.path
     ?? sessionDraftKey(openSessionDraft(threadGroupsStore.get()))
-    ?? (cwd ? composerDraftKey(cwd) : undefined)
+    ?? (cwd ? projectDraftKey(cwd) : undefined)
 }
 
 /**
@@ -365,7 +364,7 @@ export async function moveDraft(open: () => Promise<boolean>): Promise<boolean> 
   const opened = await open()
   const cwd = store.get().meta?.cwd
   if (!opened || !fromKey || !text.trim() || !cwd) return opened
-  const toKey = composerDraftKey(cwd)
+  const toKey = projectDraftKey(cwd)
   if (toKey === fromKey) return opened
   const waiting = draftText(toKey)
   rememberDraft(toKey, waiting.trim() ? `${waiting}\n\n${text}` : text)

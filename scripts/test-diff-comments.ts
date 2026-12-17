@@ -57,19 +57,6 @@ try {
   await store.write(owner, { op: "add", id: "w1", anchor, body: "again" })
   assert.equal(events.length, told, "nothing written, nothing said")
 
-  // A late receipt removes just the versions delivered, including after a restart and an edit back to the same body.
-  const batch = { conversation: "batch" }
-  const notes = ["a", "b", "c"].map(id => ({ id, body: "Original" }))
-  for (const note of notes) await store.write(batch, { op: "add", ...note, anchor })
-  await store.write(batch, { op: "edit", id: "b", body: "Revised" })
-  await store.write(batch, { op: "edit", id: "b", body: "Original" })
-  const reopened = new DiffComments({ root })
-  const keptBatch = await reopened.write(batch, { op: "delivered", notes })
-  assert.deepEqual(keptBatch.map(note => note.id), ["b"])
-  assert.ok(keptBatch[0]?.editId)
-  await reopened.write(batch, { op: "reply", id: "b", reply: { id: "reply", body: "Keep this discussion" } })
-  assert.equal((await reopened.write(batch, { op: "delivered", notes: keptBatch })).length, 1)
-
   // The file is one per conversation, read again by a store that held nothing.
   const fresh = new DiffComments({ root })
   assert.equal((await fresh.list(owner))[0]!.id, "w1")

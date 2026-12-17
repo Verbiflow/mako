@@ -3,7 +3,7 @@ import type { DiffCommentOwner } from "@mako/host/contracts/diff-comments"
 import { activeLiveAcp, useAcp } from "@/state/acp-state"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { draftView } from "@/state/review-drafts"
-import { loadComments, useReview } from "@/state/review"
+import { loadComments } from "@/state/review"
 import { store, useSession } from "@/state/session"
 
 /**
@@ -38,7 +38,7 @@ export function useCommentTarget(): CommentRoute {
  * Session a review names; else the conversation on screen, when it works in that checkout; else the folder's own,
  * which stays on this device. The folder's notes show beside a conversation's on its own checkout.
  */
-export function useReviewComments(workspace: string) {
+export function useCommentOwner(workspace: string): DiffCommentOwner {
   const target = useContext(CommentTargetContext)
   const live = useAcp((state) => {
     const session = activeLiveAcp(state)?.session
@@ -54,12 +54,7 @@ export function useReviewComments(workspace: string) {
   useEffect(() => {
     if (folder) void loadComments({ folder })
   }, [folder])
-  const owner = useMemo<DiffCommentOwner>(() => conversation ? { conversation } : { folder: folder ?? workspace }, [conversation, folder, workspace])
-  const held = useReview(state => state.comments)
-  const comments = useMemo(() => held.filter(note => note.workspace === workspace &&
-    ("folder" in note.owner ? note.owner.folder === folder : note.owner.conversation === conversation)),
-    [held, workspace, folder, conversation])
-  return { owner, comments }
+  return useMemo(() => (conversation ? { conversation } : { folder: folder ?? workspace }), [conversation, folder, workspace])
 }
 
 /** One folder inside the other: a Session in a project folder of several repositories edits each of them. */

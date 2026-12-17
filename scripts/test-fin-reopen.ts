@@ -67,8 +67,7 @@ async function lostSession(restart: "closed" | "crashed"): Promise<void> {
   const said = await f.send("What did you label first?")
   assert.ok(!("refused" in said), `the message was refused: ${"refused" in said ? said.why : ""}`)
   assert.equal(said.delivery, "turn", said.hears)
-  assert.equal(said.continuity, "fresh")
-  assert.match(said.hears, /fresh session received the transcript and message for labels/)
+  assert.match(said.hears, /opened labels's session again/)
   await until("the message to reach its harness", () => f.prompts().length === before + 1)
   const prompt = f.prompts().at(-1)!
   assert.equal(prompt.harness, "claude", "on its own harness")
@@ -117,7 +116,6 @@ async function movedThenRestarted(restart: "closed" | "crashed", via: "apex" | "
   if (via === "apex") {
     const said = await f.send("Which labels are left?")
     assert.ok(!("refused" in said), `the message was refused: ${"refused" in said ? said.why : ""}`)
-    assert.equal(said.continuity, "fresh", "the move had not established a native session")
   } else f.w.live.submit(f.conversation(), randomUUID(), "Which labels are left?", [])
   await until("the message to reach Claude", () => f.prompts().length === before + 1 || snapshot().requests.some((request) => request.status === "failed"))
   assert.deepEqual(snapshot().requests.filter((request) => request.status === "failed").map((request) => request.error), [], "the message failed")
@@ -247,22 +245,6 @@ async function movedThenHeld(): Promise<void> {
   assert.ok(seenAs.length >= 2 && seenAs.every((id) => id === own), `the conversation took each message as itself: ${JSON.stringify(seenAs)}`)
   console.log(`moved to Claude, a held message's time came on the next host: it and the next reached it`)
   assert.deepEqual(conversationsOf(f), [own], "the Fin's Session holds its one conversation, under its own ID")
-  await f.w.close()
-}
-
-/** A located native session can take the next message without reconstructing the conversation. */
-async function reopenKnown(): Promise<void> {
-  const f = await world("claude")
-  await f.w.restart()
-  const message = { to: f.child, clientKey: "reconnect", text: "Continue labeling" }
-  const sent = await f.w.agents.send(f.apex.caller, message)
-  assert.ok(!("refused" in sent), JSON.stringify(sent))
-  assert.equal(sent.continuity, "reopen")
-  await f.w.settle(40)
-  await f.w.restart()
-  const repeated = await f.w.agents.send(f.apex.caller, message)
-  assert.ok(!("refused" in repeated) && repeated.deduped && repeated.request === sent.request)
-  assert.equal(f.prompts().filter(turn => turn.text.includes(message.text)).length, 1)
   await f.w.close()
 }
 
@@ -435,7 +417,7 @@ async function lessRoom(): Promise<void> {
 }
 
 /** `CASE=<name>` runs that one alone. */
-const cases = { lessRoom, lostAfterExit: () => lostSession("closed"), lostAfterCrash: () => lostSession("crashed"), movedThenExit: () => movedThenRestarted("closed", "apex"), movedThenCrash: () => movedThenRestarted("crashed", "apex"), movedThenPerson: () => movedThenRestarted("closed", "person"), movedThenCrashPerson: () => movedThenRestarted("crashed", "person"), movedThenCut, movedStartFailed, movedThenHeld, reopenKnown, reopenFails, unresumableInMemory: () => unresumableRefused(true), unresumableUnlocated: () => unresumableRefused(false), sameHarnessModel, carriedAcross }
+const cases = { lessRoom, lostAfterExit: () => lostSession("closed"), lostAfterCrash: () => lostSession("crashed"), movedThenExit: () => movedThenRestarted("closed", "apex"), movedThenCrash: () => movedThenRestarted("crashed", "apex"), movedThenPerson: () => movedThenRestarted("closed", "person"), movedThenCrashPerson: () => movedThenRestarted("crashed", "person"), movedThenCut, movedStartFailed, movedThenHeld, reopenFails, unresumableInMemory: () => unresumableRefused(true), unresumableUnlocated: () => unresumableRefused(false), sameHarnessModel, carriedAcross }
 try {
   for (const [name, run] of Object.entries(cases)) if (!process.env.CASE || process.env.CASE === name) await run()
   console.log("fin reopen ok")

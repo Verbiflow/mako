@@ -24,7 +24,7 @@ import { holdForSignIn } from "../contracts/sign-in-hold.js"
 import { checkoutAccount, pendingInterruption, TurnSteps } from "./interrupted-turn.js"
 import { checkoutSince } from "../base/checkout-since.js"
 import { cutAccount } from "./cut-account.js"
-import { heardBy, noteTarget, standingLines } from "./control-cadence.js"
+import { heardBy, standingLines } from "./control-cadence.js"
 import type { LiveActions } from "./live-actions.js"
 import type { LiveCheckpoints } from "./live-checkpoints.js"
 import { contextConversation, contextPrompt } from "./live-context.js"
@@ -54,11 +54,10 @@ export function nextQueued(snapshot: Pick<LiveSnapshot, "session" | "requests">)
   return nextInLine(snapshot.requests, snapshot.session.status === "failed")
 }
 
-/** The note and roster travel in the same write as the submitted prompt. */
-function submittedControl(control: ConversationControl, changed: boolean, rosterCleared: boolean): ConversationControl {
+/** A conversation's control once an Apex's roster went again after its harness forgot it (`rosterForgotten`). */
+function withoutRosterForgotten(control: ConversationControl): ConversationControl {
   const rest = { ...control }
-  if (changed) delete rest.noteHeard
-  if (rosterCleared) delete rest.rosterForgotten
+  delete rest.rosterForgotten
   return rest
 }
 
@@ -569,7 +568,6 @@ export class LiveDispatch {
     // Whether this prompt carries an Apex's roster after its harness forgot it (`rosterForgotten`): the handoff clears
     // the flag in the write that records it sent, so a send that goes no further leaves it for the next.
     let rosterWent = false
-    let noteChanged = false
     const report = (evidence: PromptDeliveryEvidence): void => {
       const handoff = evidence.kind === "submitted"
       const target = resident.snapshot.requests.find((item) => item.id === request.id)
@@ -600,16 +598,13 @@ export class LiveDispatch {
       const origin = handoff ? captureDispatchOrigin(dependencies, resident.snapshot.session.id, delivery.ownerGeneration) : delivery.origin
       const beforeFold = resident.snapshot.requests
       const control = this.access.control(resident)
-      // An unanswered change may still have replaced the old instructions. Retire their receipt atomically with
-      // submission, even if the next message changes them back. A preflight refusal leaves the receipt untouched.
-      const changed = handoff && noteChanged
       const rosterCleared = handoff && rosterWent && control.rosterForgotten === true
       resident.snapshot = {
         ...resident.snapshot,
         requests: resident.snapshot.requests.map((item) =>
           item === target ? { ...item, nativePrompt: prompt, nativeDelivery: { ...delivery, evidence: next, ...origin && { origin } } } : item
         ),
-        ...(changed || rosterCleared) && { control: submittedControl(control, changed, rosterCleared) },
+        ...rosterCleared && { control: withoutRosterForgotten(control) },
       }
       // The handoff commits the fold with the send, in the one write: the carrier takes the words it sends and the
       // messages folded into it leave the queue, each pointing at it. One the person changed meanwhile stays as it is.
@@ -622,7 +617,7 @@ export class LiveDispatch {
       // nor was anything folded into it.
       const unsent = () => {
         if (folded && drawn) resident.updates = resident.updates.filter((update) => update !== drawn)
-        if (rosterCleared || changed) resident.snapshot = { ...resident.snapshot, control }
+        if (rosterCleared) resident.snapshot = { ...resident.snapshot, control: { ...this.access.control(resident), rosterForgotten: true } }
         const was = new Map(beforeFold.map((item) => [item.id, item]))
         resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((item) => (item.id === request.id ? target : folded && was.has(item.id) && item.joinedInto === request.id ? was.get(item.id)! : item)) }
       }
@@ -639,7 +634,6 @@ export class LiveDispatch {
         throw new HandoffRefused("unsaved")
       }
       if (handoff) {
-        if (changed) resident.controlSaid = undefined
         const agents = dependencies.agents?.()
         agents?.inputDelivered?.(resident.snapshot.session.id, request, "turn")
         // Each message folded into it reached it too, as its own sender's (rule 13): an Apex's words a Mako note
@@ -682,15 +676,16 @@ export class LiveDispatch {
         const checkout = toldSince !== undefined ? checkoutAccount(await stagedWait(resident.snapshot.session.id, "interruption account", () => checkoutSince(cwd, toldSince)).catch(() => [])) : undefined
         const leads = !asWritten && (dependencies.agents?.()?.leadsFins(resident.snapshot.session.id) ?? false)
         const instructions = asWritten || !dependencies.controlInstructions ? undefined : await dependencies.controlInstructions(active, resident.snapshot.session.id, { role: leads ? "lead" : "thread" })
-        if (instructions?.turnInstructions) dispatch.turnInstructions = instructions.turnInstructions
         const rules = asWritten ? {} : (dependencies.agents?.()?.ruleLines(resident.snapshot.session.id) ?? {})
         const person = !request.actor || request.actor.kind === "person"
         // What the transcript this prompt goes into holds of Mako's note (`heardBy`): this process's own record, else the
         // journal's for the same native session. One that holds none (new, compacted, rewound) hears every Fin described
         // again, not named as unchanged.
-        const currentControl = this.access.control(resident)
-        const at = noteTarget(resident, currentControl, ownerGeneration)
-        const heard = heardBy(resident.controlSaid, currentControl.noteHeard, at)
+        const binding = this.access.control(resident).bindings.find((item) => item.id === active)
+        const nativeId = binding?.nativeId ?? resident.snapshot.session.nativeId
+        const heard = heardBy(resident.controlSaid, this.access.control(resident).noteHeard, {
+          bindingId: active, generation: resident.bindingGenerations.get(active) ?? 0, nativeId, cwd,
+        })
         const heardNote = heard !== undefined
         // A compaction or rewind since the note last went: the roster rides this prompt, whatever it is, once.
         const forgot = !asWritten && this.access.control(resident).rosterForgotten === true
@@ -698,16 +693,13 @@ export class LiveDispatch {
         // Service-only turns need no routing paragraph. Once heard, keep its key through service turns, without repeating it.
         const guidance = leads && (person || heard?.lines.has("front-door-guidance"))
           ? `For messages from the person:\n${FRONT_DOOR_GUIDANCE.join("\n")}` : undefined
-        const standing = !asWritten && (instructions || Object.keys(rules).length || guidance || heard)
-          ? standingLines(heard, at, { ...instructions?.standing, ...rules, "front-door-guidance": guidance }, forgot ? undefined : instructions?.opening)
+        const standing = instructions || Object.keys(rules).length || guidance
+          ? standingLines(heard, { bindingId: active, generation: resident.bindingGenerations.get(active) ?? 0, ...nativeId !== undefined && { nativeId } }, { ...instructions?.standing, ...rules, "front-door-guidance": guidance })
           : undefined
         const reminders = { heard: forgot ? undefined : heard?.reminders, next: new Set<string>() }
         if (standing) {
           standing.said.reminders = reminders.next
-          noteChanged = standing.lines.length > 0
-          // A rewind during preparation clears this candidate. Only an answer after the handoff can confirm it.
-          if (generation === resident.generation && resident.lastDispatch === attemptId)
-            resident.pendingNote = { attemptId, generation, said: standing.said }
+          resident.controlSaid = standing.said
           const carried = Object.entries(rules).filter(([, line]) => line !== undefined && standing.lines.includes(line)).map(([name]) => name)
           if (carried.length) {
             resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((item) => (item.id === request.id ? { ...item, ruleLines: carried } : item)) }
@@ -745,8 +737,8 @@ export class LiveDispatch {
       .catch(async (error) => {
         // The harness may not have heard the note: the next prompt carries what the transcript is known to lack (the
         // journal's `noteHeard`, written only once a model answered), the roster this one carried too.
-        if (resident.pendingNote?.attemptId === attemptId) resident.pendingNote = undefined
-        if (rosterWent && generation === resident.generation && resident.lastDispatch === attemptId) resident.snapshot = { ...resident.snapshot, control: { ...this.access.control(resident), rosterForgotten: true } }
+        resident.controlSaid = undefined
+        if (rosterWent && generation === resident.generation) resident.snapshot = { ...resident.snapshot, control: { ...this.access.control(resident), rosterForgotten: true } }
         report({ kind: "uncertain", reason: errorMessage({ error }) })
         const target = resident.snapshot.requests.find(
           (candidate) =>

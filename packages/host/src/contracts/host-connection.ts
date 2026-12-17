@@ -88,20 +88,6 @@ export class OwnerUnavailableError extends RuntimeDisconnectedError {
 /** A business rule rejected this particular input before admission. An unexpected handler error cannot say that. */
 export class AdmissionRefusedError extends Error {}
 
-/** Older owners and Electron return just the refusal sentence. Never infer a loss of sharing from a timeout. */
-export const PEER_REFUSALS = {
-  sharing: "This conversation is no longer shared by this device.",
-  placement: "The devices disagree about where this conversation runs.",
-}
-
-export type PeerRefusal = keyof typeof PEER_REFUSALS
-
-export function peerReadRefusal(message: string): PeerRefusal | undefined {
-  if (message.endsWith(PEER_REFUSALS.sharing)) return "sharing"
-  if (message.endsWith(PEER_REFUSALS.placement) ||
-      message.endsWith("This conversation moved. Open it again from its Thread.")) return "placement"
-}
-
 /** A cloud Thread needs explicit recovery. This is neither a sleeping device nor a transient disconnect. */
 export class CloudRecoveryError extends Error {
   readonly interruption = "held"

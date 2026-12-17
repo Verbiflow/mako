@@ -270,17 +270,8 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   }
   assert.match(renderToStaticMarkup(<DraftChip />), /Payment retry policy/)
   assert.match(render(sent), /Payment retry policy/, "a sent reference follows the Thread name")
-  const { tabsStore } = await import("../src/state/tabs")
-  const before = tabsStore.get()
-  tabsStore.set({ tabs: [{ id: "reused", cwd: "/fixture", title: "", working: false, streaming: false, unread: false }] })
-  draftsStore.set({ drafts: [
-    { key: "project:/fixture", text: inserted.text, updatedAt: 1 },
-    { key: "reused", text: "Unattributed", updatedAt: 2 },
-    { key: "listed:" + JSON.stringify(["other", "device", "/fixture"]), text: "Another account", updatedAt: 3 },
-  ] })
+  draftsStore.set({ drafts: [{ key: "project:/fixture", text: inserted.text, updatedAt: 1 }] })
   const draftList = renderToStaticMarkup(<DraftThreads />)
-  tabsStore.set(before)
-  assert.doesNotMatch(draftList, /Unattributed|Another account/, "a reused tab ID or folder cannot establish ownership")
   assert.match(draftList, /See @Payment retry policy/)
   assert.doesNotMatch(draftList, /@thread:/)
   await loadThreadTitles()

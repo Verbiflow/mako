@@ -407,13 +407,12 @@ export const AgentRow = memo(function AgentRow({ agent, conversation, transcript
         <RowActions className="items-start pt-2 pr-1.5">
         <button
           type="button"
-          key={agent.child?.stopId}
           aria-label={`Stop ${agent.title || kind}`}
           title="Stop this one; the rest keeps running"
           disabled={!!held || stopping}
           onClick={() => {
             setStopping(true)
-            void acp.stopAgent(conversation, agent).finally(() => setStopping(false))
+            void acp.stopAgent(conversation, agent.nativeId).finally(() => setStopping(false))
           }}
           className="pressable flex size-6 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-40"
         >

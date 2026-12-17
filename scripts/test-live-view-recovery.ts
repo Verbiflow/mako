@@ -41,48 +41,6 @@ const window = (id: string) => {
 }
 
 {
-  // Another viewer learns of a refusal before the current read comes back. No event can reuse that read.
-  const owner = { ...conversation(41, 1), elsewhere: "Studio", threadId: auditId(541), sessionId: auditId(542) }
-  const id = owner.session.id
-  const reader = new LiveHistoryReader()
-  const release = Promise.withResolvers<void>()
-  let reads = 0
-  mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
-    const reply = await reader.read(asked, input, async () => owner)
-    if (++reads === 2) await release.promise
-    return reply
-  })
-  listLive([owner])
-  acpStore.set({ activeKey: id })
-  assert.ok(await hydrateLive(id))
-  const old = hydrateLive(id)
-  await tick()
-  const refused = { ...owner, readRefusal: "sharing" as const }
-  listLive([{ ...refused, sessionId: auditId(543) }])
-  assert.ok(window(id).hydrated)
-  listLive([refused])
-  release.resolve()
-  assert.equal(await old, false)
-  listLive([refused])
-  refreshAfterGap(id)
-  applyLiveBatch({ id, revision: owner.revision + 1, epoch: owner.epoch, updates: [] })
-  await tick()
-  const held = acpStore.get().conversations[id]
-  assert.ok(held?.kind === "live" && held.readRefusal === "sharing" && !held.history && !held.projection)
-  assert.equal(reads, 2)
-  listLive([{ ...owner, readRefusal: null }])
-  await tick()
-  assert.equal(window(id).revision, owner.revision)
-  assert.equal(window(id).readRefusal, undefined)
-  assert.equal(reads, 3)
-  listLive([{ ...owner, readRefusal: null }])
-  await tick()
-  assert.equal(reads, 3)
-  acpStore.set({ activeKey: null })
-  console.log("PASS: a host refusal retires outstanding reads, and an approved head recovers the selected viewer once")
-}
-
-{
   // A listed conversation can be ahead of the owner's read even without a waiting batch. Cap this
   // fixture's stale replies so a regression cannot starve the event loop.
   const owner = conversation(7, 1)
@@ -509,49 +467,5 @@ const window = (id: string) => {
   assert.deepEqual(started.slice(4), ["a", "b", "c", "d", "retired five", "e", "retired six", "retired seven"],
     "the oldest batch gets the next turn and each retired batch finishes bookkeeping exactly once")
   console.log("PASS: each free slot serves the visible viewer while slow file and media checks overlap")
-}
-{
-  const { bindThreadWatched } = await import("../src/state/thread-watched")
-  const { THREAD_WATCHED_MS } = await import("@mako/host/contracts/children")
-  const owner = { ...conversation(11, 1), elsewhere: "Studio" }
-  const id = owner.session.id
-  listLive([owner])
-  applyLiveSnapshot({ ...owner, copy: { at: 1 } })
-  acpStore.set({ activeKey: id })
-  let focused = true
-  const events = new EventTarget()
-  Object.assign(globalThis.window, {
-    addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events),
-  })
-  const desk = Object.assign(new EventTarget(), { visibilityState: "visible", hasFocus: () => focused })
-  Object.defineProperty(globalThis, "document", { value: desk, configurable: true })
-  const watches: boolean[] = []
-  mock.method(getMako(), "threadWatched", async (_: string, watched: boolean) => { watches.push(watched) })
-  const reads: string[] = []
-  mock.method(getMako(), "liveRead", async (asked: string) => {
-    reads.push(asked)
-    const data = JSON.stringify(owner)
-    return { record: crypto.randomUUID(), offset: 0, total: data.length, data, next: null }
-  })
-  mock.timers.enable({ apis: ["setInterval"] })
-  const stop = bindThreadWatched()
-  try {
-    mock.timers.tick(THREAD_WATCHED_MS)
-    assert.deepEqual(reads, [], "renewing a lease never reads history")
-    focused = false
-    events.dispatchEvent(new Event("blur"))
-    focused = true
-    events.dispatchEvent(new Event("focus"))
-    desk.dispatchEvent(new Event("visibilitychange"))
-    await tick()
-    assert.deepEqual(watches, [true, true, false, true])
-    assert.deepEqual(reads, [id], "focus reacquires the released copy once")
-    assert.equal(acpStore.get().conversations[id]?.copy, undefined)
-  } finally {
-    stop()
-    mock.timers.reset()
-    Reflect.deleteProperty(globalThis, "document")
-  }
-  console.log("PASS: returning to a copy refreshes it once without polling on focus renewals")
 }
 process.exit(0)

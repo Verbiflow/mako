@@ -120,13 +120,6 @@ export class LiveMoves {
     }
   }
 
-  /** Idle cleanup needs a current owner. A cached answer during a store fault cannot rule out a move. */
-  idleOwner(resident: Resident): number | undefined {
-    if (!this.access.dependencies.threads) return 0
-    const execution = this.execution(resident.snapshot)
-    return execution?.state === "here" && !this.unreadable.has(resident.snapshot.session.id) ? execution.generation : undefined
-  }
-
   /** Whether the host may dispatch or spawn for this journal now. */
   executes(resident: Resident): boolean {
     const execution = this.execution(resident.snapshot)

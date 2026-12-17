@@ -71,7 +71,7 @@ assert.deepEqual(placed.placedBecause, { step: "devices", preferred: "Studio", r
 assert.equal(CloudRunSchema.parse({ ...run, status: "device", placedBecause: { step: "devices", preferred: "Studio", reason: "a-later-reason" } }).placedBecause.reason, undefined)
 
 // `missed` reaches only a reader of the runs feed's version 2: an older Mac reads skipped, saying why.
-assert.equal(AUTOMATIONS_RUNS_VERSION, 3)
+assert.equal(AUTOMATIONS_RUNS_VERSION, 2)
 const missed = CloudRunSchema.parse({ ...run, status: "missed", placedBecause: { step: "missed", preferred: "Studio", graceMs: 12 * HOUR } })
 assert.equal(runForReader(missed, 2), missed)
 const forOlder = runForReader(missed, undefined)
@@ -83,15 +83,4 @@ assert.ok(OLDER_STATUSES.includes(forOlder.status), "a status every older Mac re
 assert.equal(runForReader({ ...missed, why: "Studio was away." }, 1).why, "Studio was away.")
 assert.equal(runForReader(placed, 1), placed, "anything but missed goes as it is")
 
-// No installed reader can accidentally handle a request as an ordinary automation.
-const external = { account: crypto.randomUUID(), id: crypto.randomUUID(), service: "linear", installation: "org", scope: "team", actor: "person", destination: "issue", owner: crypto.randomUUID(), work: "accepted", reply: { state: "owed" } }
-const offered = CloudRunSchema.parse({ ...run, status: "offered", event: { comment: "work" }, external })
-assert.equal(runForReader(offered, 3), offered)
-for (const version of [undefined, 1, 2]) {
-  const legacy = runForReader(offered, version)
-  assert.equal(legacy.status, "skipped")
-  assert.equal(legacy.event, undefined)
-  assert.equal(legacy.external, undefined)
-}
-assert.equal(CloudRunSchema.safeParse({ ...offered, external: { ...external, actor: "" } }).success, false)
 console.log("automations placement: ok")

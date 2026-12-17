@@ -1,9 +1,8 @@
 import { toast } from "sonner"
 import { z } from "zod"
-import { afterDelivery, type DiffComment, type DiffCommentAnchor, type DiffCommentOwner, type DiffCommentWrite } from "@mako/host/contracts/diff-comments"
+import type { DiffComment, DiffCommentAnchor, DiffCommentOwner, DiffCommentWrite } from "@mako/host/contracts/diff-comments"
 import { getMako, hasBridge } from "@/lib/bridge"
-import type { Attachment } from "@/lib/attachments"
-import type { CommentDetail } from "@/lib/context-detail"
+import type { CommentDetail, ContextInput } from "@/lib/context-detail"
 import type { LineRange } from "@/lib/line-comments"
 import { commentInput, commentSide, workspacePath } from "@/lib/line-comments"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -198,6 +197,9 @@ const KeptSchema = z.object({
   body: z.string().min(1),
 })
 
+let counter = 0
+const nextId = () => `c${Date.now().toString(36)}${(counter += 1).toString(36)}`
+
 function openDraft(draft: ReviewDraft): ReviewDraft {
   const { drafts } = reviewStore.get()
   const existing = drafts.find((other) => sameDraft(other, draft))
@@ -231,24 +233,23 @@ export const review = {
     if (!drafts.includes(draft)) return
     const { owner, anchor, edit } = draft
     const text = draft.field.get().text.trim()
-    if (edit && !comments.some((c) => c.id === edit.id && ownerKey(c.owner) === ownerKey(owner) && c.body === edit.original && c.editId === edit.editId && noteToSend(c))) return
+    if (edit && !comments.some((c) => c.id === edit.id && ownerKey(c.owner) === ownerKey(owner) && c.body === edit.original && noteToSend(c))) return
     cancel(draft)
     if (edit) {
       if (!text) return review.remove({ id: edit.id, owner })
-      const editId = crypto.randomUUID()
-      shown(owner, (notes) => notes.map((comment) => (comment.id === edit.id ? { ...comment, body: text, editId } : comment)))
-      void write(owner, { op: "edit", id: edit.id, body: text, editId }, draft)
+      shown(owner, (notes) => notes.map((comment) => (comment.id === edit.id ? { ...comment, body: text } : comment)))
+      void write(owner, { op: "edit", id: edit.id, body: text }, draft)
       return
     }
     if (!text) return
-    const comment: DiffComment = { ...anchor, id: crypto.randomUUID(), body: text, by: { kind: "person" }, at: Date.now() }
+    const comment: DiffComment = { ...anchor, id: nextId(), body: text, by: { kind: "person" }, at: Date.now() }
     shown(owner, (notes) => [...notes, comment])
     void write(owner, { op: "add", id: comment.id, anchor, body: text }, draft)
   },
 
   edit(comment: ReviewComment, view: string, revision: string) {
     const { owner, id, workspace, path, line, side, code, base, body } = comment
-    return openDraft({ owner, anchor: { workspace, path, line, side, code, base }, view, revision, edit: { id, original: body, editId: comment.editId }, field: draftField(body) })
+    return openDraft({ owner, anchor: { workspace, path, line, side, code, base }, view, revision, edit: { id, original: body }, field: draftField(body) })
   },
 
   remove(comment: Pick<ReviewComment, "id" | "owner">) {
@@ -262,7 +263,9 @@ export const review = {
   },
 
   /** Removes the person's open notes on the workspace's diff: what the review bar counts. */
-  clear: removeAll,
+  clear(workspace: string) {
+    removeAll(reviewStore.get().comments.filter((comment) => noteToSend(comment) && comment.workspace === workspace))
+  },
 }
 
 /** The person's notes still to send: what the review bar counts and adds to the message. */
@@ -291,11 +294,8 @@ function removeAll(comments: readonly ReviewComment[]): void {
  * is sitting in their transcript a week later. Paths are made relative to
  * `cwd`, the workspace the agent runs in, when the repository lies inside it.
  */
-export function reviewContext(comments: readonly ReviewComment[], cwd: string | undefined) {
-  return inMessageOrder(comments).map(comment => {
-    const { owner, id, editId } = comment
-    return { ...commentInput(noteDetail(comment, cwd)), feedback: { kind: "diff" as const, owner, id, editId } }
-  })
+export function reviewContext(comments: readonly ReviewComment[], cwd: string | undefined): ContextInput[] {
+  return inMessageOrder(comments).map((comment) => commentInput(noteDetail(comment, cwd)))
 }
 
 /** By file, in the order the notes first name them, then by line, the old side first. */
@@ -323,45 +323,12 @@ function noteDetail(comment: ReviewComment, cwd: string | undefined): CommentDet
   return detail
 }
 
-/** The chip is a snapshot. The original stays editable until its message is accepted. */
+/**
+ * Put notes into the composer as chips and take them off the diff: once a
+ * note is in the message, the message is where it lives. With
+ * `conversation`, only that conversation's composer takes them; a note no
+ * composer took stays on the diff.
+ */
 export function addReviewToMessage(comments: readonly ReviewComment[], cwd: string | undefined, conversation?: string): void {
-  const open = comments.filter(comment => reviewStore.get().comments.some(current =>
-    current.id === comment.id && ownerKey(current.owner) === ownerKey(comment.owner) &&
-    current.editId === comment.editId && current.body === comment.body && noteToSend(current)))
-  for (const chip of reviewContext(open, cwd)) {
-    const { owner } = chip.feedback
-    const to = "conversation" in owner ? owner.conversation : conversation
-    if (conversation && conversation !== to) continue
-    addContext(chip, to)
-  }
-}
-
-/** Check inside the host's per-owner write too. A different desk can save an edit after our last read. */
-export async function acceptReviewNotes(items: readonly Attachment[]): Promise<void> {
-  const groups = new Map<string, Extract<DiffCommentWrite, { op: "delivered" }>["notes"]>()
-  for (const { feedback, detail } of items) {
-    if (feedback?.kind !== "diff" || detail?.kind !== "comment") continue
-    const { owner, id, editId } = feedback
-    const key = ownerKey(owner)
-    const notes = groups.get(key) ?? []
-    notes.push({ id, editId, body: detail.comment })
-    groups.set(key, notes)
-  }
-  await Promise.all([...groups].map(async ([key, notes]) => {
-    const owner = ownerOf(key)
-    if (hasBridge()) {
-      await write(owner, { op: "delivered", notes })
-    } else shown(owner, held => afterDelivery(held, notes))
-    // The person may still be typing when the original leaves the diff. Keep the field and its caret,
-    // now saving a new note instead of trying to edit one the host retired.
-    const { drafts, held } = reviewStore.get()
-    if (!drafts.length) return
-    const retired = notes.filter(note => !held[key]?.some(comment => comment.id === note.id))
-    reviewStore.set({ drafts: drafts.map(draft => {
-      const edit = draft.edit
-      return edit && ownerKey(draft.owner) === key && retired.some(note =>
-        note.id === edit.id && note.editId === edit.editId && note.body === edit.original)
-        ? { ...draft, edit: undefined } : draft
-    }) })
-  }))
+  removeAll(inMessageOrder(comments).filter((comment) => addContext(commentInput(noteDetail(comment, cwd)), conversation)))
 }

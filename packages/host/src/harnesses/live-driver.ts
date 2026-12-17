@@ -32,7 +32,7 @@ import type { CallThread } from "../contracts/native-calls.js"
 import type { ModelRouteAdapter } from "./model-routes.js"
 import type { AccountContinuation } from "../contracts/several-accounts.js"
 import type { ToolDelivery } from "./tool-delivery.js"
-import { conversationServer, MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
+import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
 import { LaunchEnvironmentCapabilitySchema, NativeIdentityCapabilitySchema, NativeExclusionCapabilitySchema, type LaunchEnvironmentCapability, type NativeIdentityCapability, type NativeExclusionCapability } from "../contracts/execution-context.js"
 import { NativePromptIdentityCapabilitySchema, type NativePromptIdentityCapability } from "../contracts/native-prompt-identity.js"
 
@@ -365,7 +365,7 @@ export function conversationServers(tools: ConversationTools): Array<{ name: str
   const servers = [{ name: MAKO_COMPUTER_SERVER, url: tools.computerUrl }]
   if (tools.makoUrl) servers.push({ name: MAKO_THREAD_SERVER, url: tools.makoUrl })
   // The servers on Mako's list that name secrets: every adapter hands them over as it hands Mako's own.
-  if (tools.servers) servers.push(...tools.servers.filter(server => !conversationServer(server.name)))
+  if (tools.servers) servers.push(...tools.servers)
   return servers
 }
 

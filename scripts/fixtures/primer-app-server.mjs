@@ -26,11 +26,10 @@ createInterface({ input: process.stdin }).on("line", line => {
   }
   else if (frame.method === "turn/start" || frame.method === "thread/compact/start") {
     const id = `turn-${++turn}`
-    const interrupted = frame.params.input?.[0]?.text === "interrupted project"
     if (frame.method === "turn/start") {
       const context = frame.params.additionalContext ?? {}
       for (const [key, entry] of Object.entries(context))
-        if (!interrupted && held[key]?.value !== entry.value)
+        if (held[key]?.value !== entry.value)
           record({ type: "response_item", payload: { type: "message", role: "developer", content: [{ type: "input_text", text: `<${key}>${entry.value}</${key}>` }] } })
       held = context
       record({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: frame.params.input.map(item => item.text).join("") }] } })
@@ -38,7 +37,7 @@ createInterface({ input: process.stdin }).on("line", line => {
     reply({ turn: { id, items: [], status: "inProgress", error: null } })
     notify("turn/started", { threadId: "fixture-thread", turn: { id, items: [], status: "inProgress" } })
     if (frame.method === "thread/compact/start") notify("item/completed", { threadId: "fixture-thread", turnId: id, item: { type: "contextCompaction", id: "compaction" } })
-    notify("turn/completed", { threadId: "fixture-thread", turn: { id, items: [], status: interrupted ? "interrupted" : "completed", error: null } })
+    notify("turn/completed", { threadId: "fixture-thread", turn: { id, items: [], status: "completed", error: null } })
   } else if (frame.method === "turn/interrupt") {
     reply({})
     notify("turn/completed", { threadId: "fixture-thread", turn: { id: `turn-${turn}`, items: [], status: "interrupted", error: null } })

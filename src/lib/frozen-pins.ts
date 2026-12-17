@@ -1,15 +1,13 @@
-import { z } from "zod"
-import type { FrozenBox, FrozenFrame, PickedElement } from "@mako/host/contracts/element-picks"
+import type { FrozenBox, FrozenFrame } from "@mako/host/contracts/element-picks"
 import type { ContextInput, ElementDetail } from "./context-detail"
 
-export type PinTarget = FrozenBox & { tag: string } & Partial<Pick<PickedElement, "role" | "component" | "source" | "selector">>
+export type PinTarget = FrozenBox & { tag: string }
 export interface FrozenPin {
   id: string
   frame: string
   target: PinTarget
   image: Blob
   note: string
-  includeDetails?: boolean
 }
 
 export const PIN_LIMIT = 10
@@ -64,44 +62,19 @@ export async function cutPin(frame: FrozenFrame, image: HTMLImageElement, target
   }
 }
 
-const PinEvidence = z.object({
-  role: z.string().regex(/^[a-z-]{1,40}$/).optional().catch(undefined),
-  component: z.string().regex(/^[A-Za-z_$][\w$.]{0,79}$/).optional().catch(undefined),
-  selector: z.string().regex(/^[\w.#:() >~-]{1,200}$/).optional().catch(undefined),
-  source: z.object({
-    file: z.string().regex(/^[\w.-][\w./-]{0,199}$/).refine(file => !file.split("/").includes("..")),
-    line: z.int().positive().optional(),
-    column: z.int().positive().optional(),
-  }).optional().catch(undefined),
-})
-
-/** Evidence belongs to one target in the original capture. Never match by coordinates or look at the live page. */
-export function pinDetails(frame: FrozenFrame, target: PinTarget) {
-  if (target.tag === "region" || !frame.targets.includes(target)) return
-  const { role, component, selector, source } = PinEvidence.parse(target)
-  const details = { ...(role && { role }), ...(component && { component }), ...(selector && { selector }), ...(source && { source }) }
-  return Object.keys(details).length ? details : undefined
-}
-
 /** The editor previews these very files. The frame, local IDs and page content never become fields. */
 export function pinInputs(frame: FrozenFrame, pins: readonly FrozenPin[]): Array<ContextInput & { image: File; detail: ElementDetail }> {
-  const ids = new Set<string>()
   return pins.map((pin, index) => {
-    if (!pin.id || ids.has(pin.id) || pin.frame !== frame.id || !pin.note.trim() || pin.note.length > 2000 || !pin.image.size || pin.image.type !== "image/png" || pinProblem(frame, pin.target, pins.slice(0, index)))
+    if (pin.frame !== frame.id || !pin.note.trim() || pin.note.length > 2000 || !pin.image.size || pin.image.type !== "image/png" || pinProblem(frame, pin.target, pins.slice(0, index)))
       throw new Error("This pin doesn’t belong to the frame.")
-    ids.add(pin.id)
     const { tag, x, y, width, height } = pin.target
-    if (!/^[a-z][a-z0-9-]{0,19}$/i.test(tag) || (tag !== "region" && !frame.targets.includes(pin.target)))
-      throw new Error("Choose an element in the frozen view.")
     const label = `Pin ${index + 1} · ${tag}`
     return {
       label,
-      feedback: { kind: "pin", id: pin.id, frame: frame.id },
       image: new File([pin.image], `pin-${index + 1}.png`, { type: "image/png" }),
       detail: {
         kind: "element", title: `Frozen view · ${frame.width} × ${frame.height}`, url: "", selector: null,
         tag, name: label, comment: pin.note.trim(), html: "", styles: "",
-        ...(pin.includeDetails && pinDetails(frame, pin.target)),
         box: { x: Math.round(frame.x + x), y: Math.round(frame.y + y), width, height },
       },
     }

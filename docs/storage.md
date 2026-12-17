@@ -84,30 +84,12 @@ Conversation journals stay on the Mac for now; opening a cold Thread reads them 
 
 **Which Sessions follow an account.** A fresh local launch records the service origin and signed-in account alongside the journal, Session and Thread. The owner survives a restart, working offline and signing back in on a new enrollment. A fork requires a proven parent. A native ID must come from a journal binding with consistent ownership. Discovery, opening an older transcript, matching a folder or seeing a previous upload cannot establish ownership.
 
-A desktop `+` tab reserves an empty Session before the first send. Mako records the account at reservation
-only when the source Thread already belongs to it and runs here. The reservation survives a restart. The first
-fresh launch must still use that account and the same empty local Session in its original Thread. A replay,
-a native resume or a later sign-in cannot grant that proof. Empty reservations publish nothing and leave
-proven siblings available to their account, even when another tab sends first. A successful first send
-replaces the reservation with journal ownership. A mismatched journal still withholds the whole group.
-
 Work from before ownership was recorded, work started signed out, conflicting identities and unverified imports stay on disk pending review. The host sends only attributable changes while evidence is incomplete. It withholds replacement lists that could remove earlier entries from other devices. This does not assign old work to anyone or remove existing backups. There is no automatic import.
 
 On a connected desktop, Settings › Devices & sync › Local Sessions opens a local review. Nothing starts selected.
-An inactive local launch needs one journal, one undisputed native record and no owner. A separate Thread
-started with `+` can qualify once its original Thread belongs to this account. Review checks the allocation
-receipt and the first binding. A native path recorded after launch is expected. A resume or transfer stays
-local. Adding the original does not add a tab created earlier. Reopen review to select it separately.
-A parent and its Fins are separate choices. Add the parent first, then reopen
-Review for its eligible local Fins. The exact parent Session must already belong to this account. A change to
-the relationship invalidates the selection. Private Fins stay off the account roster, including their questions.
-Grouped Sessions, forks, linked or remote Fins, moved, archived, imported, incomplete and conflicting work stay
-local. Review checks the existing catalog beyond the rail limit, the Thread store and the journal metadata.
-It asks the harness reader for the current record when review opens and again for the selected records
-on confirmation. A database entry needs its own identity and revision. Review also checks the physical files
-the reader follows, including write logs. A missing or ambiguous record stays local. If an observed file
-changes, even for another Session in a shared database, reopen review before confirming. Closing review
-before confirmation changes nothing.
+Only an inactive standalone launch with one journal, one undisputed native record and no owner is eligible.
+Grouped, related, moved, archived, imported, incomplete and conflicting work stays local. The review looks at the
+existing catalog and Thread store only when opened and confirmed. Closing it before confirmation changes nothing.
 
 The person confirms the selected Sessions for the named account, including future updates. This permanently
 attributes them on this computer. The normal account and sync checks still govern metadata, reading copies,

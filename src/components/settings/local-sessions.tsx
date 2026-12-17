@@ -39,7 +39,7 @@ function Review({ destination, close }: { destination: Destination; close(): voi
       if (!current) return
       if (!review || review.account !== account || review.device !== device || review.cloud !== cloud || review.email !== email) return unavailable()
       setRows(review.sessions)
-      setMessage(review.sessions.length ? "" : "No eligible Sessions. Each Session must be inactive and have one verified local record. For a Fin, add the Session that started it first.")
+      setMessage(review.sessions.length ? "" : "No eligible Sessions. Only standalone, inactive Sessions with one verified local record can be added.")
     }, unavailable)
     return () => { current = false }
   }, [account, device, cloud, email])
@@ -68,7 +68,7 @@ function Review({ destination, close }: { destination: Destination; close(): voi
             {confirming ? "Only add work you own. This choice is permanent for " : "Select only your own work for "}
             <strong className="font-medium text-foreground">{email}</strong> on {cloud}.
             {confirming ? " Session details and future updates can sync. With cloud access, reading copies, captures and original harness records can upload, including private content."
-              : " Unselected Sessions stay on this computer. Existing copies are kept. To add a Fin, first add the Session that started it, then reopen Review."}
+              : " Unselected Sessions stay on this computer. Existing copies are kept."}
           </p>
           <div className="max-h-60 overflow-y-auto">
             {rows.filter(row => !confirming || choices.includes(row.choice)).map(row => (

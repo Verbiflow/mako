@@ -54,8 +54,6 @@ export type DiffCommentAnchor = z.infer<typeof DiffCommentAnchorSchema>
 export const DiffCommentSchema = DiffCommentAnchorSchema.extend({
   id: IdSchema,
   body: BodySchema,
-  /** Changes even when the person edits back to the original words. */
-  editId: IdSchema.optional(),
   by: AuthorSchema,
   at: z.number(),
   resolved: z.object({ at: z.number(), by: AuthorSchema }).optional(),
@@ -70,8 +68,7 @@ export type DiffComment = z.infer<typeof DiffCommentSchema>
  */
 export type DiffCommentWrite =
   | { op: "add"; id: string; anchor: DiffCommentAnchor; body: string }
-  | { op: "edit"; id: string; body: string; editId?: string }
-  | { op: "delivered"; notes: { id: string; editId?: string; body: string }[] }
+  | { op: "edit"; id: string; body: string }
   | { op: "remove"; ids: string[] }
   | { op: "resolve"; id: string; reply?: { id: string; body: string } }
   | { op: "reopen"; id: string }
@@ -81,14 +78,4 @@ export type DiffCommentWrite =
 /** Open first, then by file and line, as a reviewer reads them. */
 export function diffCommentOrder(a: DiffComment, b: DiffComment): number {
   return Number(a.resolved !== undefined) - Number(b.resolved !== undefined) || a.path.localeCompare(b.path) || a.line - b.line || a.at - b.at
-}
-
-/** A receipt covers the open note the person sent. Never delete a reply added during delivery. */
-export function afterDelivery(comments: readonly DiffComment[], notes: Extract<DiffCommentWrite, { op: "delivered" }>["notes"]): DiffComment[] {
-  const sent = new Map(notes.map(note => [note.id, note]))
-  return comments.filter(comment => {
-    const note = sent.get(comment.id)
-    return !note || comment.by.kind !== "person" || comment.resolved || comment.replies?.length ||
-      comment.editId !== note.editId || comment.body !== note.body
-  })
 }

@@ -27,7 +27,7 @@ import { ChangeList } from "@/components/inspector/change-list"
 import { FoldedTests } from "@/components/inspector/folded-tests"
 import { ReviewStream } from "@/components/inspector/review-stream"
 import { requestedTurn, useReviewScope } from "@/state/review-scope"
-import { useReviewComments, useDraftView } from "@/components/inspector/comment-target"
+import { useCommentOwner, useDraftView } from "@/components/inspector/comment-target"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
 import { buildFileTree, type TreeRow } from "@/lib/file-tree"
@@ -289,11 +289,12 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
     [git?.root]
   )
 
+  const allComments = useReview((state) => state.comments)
   const drafts = useReview((state) => state.drafts)
-  const { owner, comments: allComments } = useReviewComments(workspace)
+  const owner = useCommentOwner(workspace)
   const view = useDraftView(owner, workspace, git?.head)
   const pick = useReview((state) => state.picks.get(view))
-  const commentsHere = allComments.some((comment) => comment.path === path)
+  const commentsHere = allComments.some((comment) => comment.workspace === workspace && comment.path === path)
   const needsDiff = pick?.id === path || commentsHere || drafts.some((draft) => draft.view === view && draft.anchor.path === path)
   const pickedDiff = useMemo(() => needsDiff && ready ? fileDiffOf(diff) : null, [needsDiff, ready, diff])
   const revision = pickedDiff && draftRevision(pickedDiff)
@@ -310,9 +311,9 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
     () =>
       allComments.filter(
         (comment) =>
-          comment.path === path
+          comment.workspace === workspace && comment.path === path
       ),
-    [allComments, path]
+    [allComments, path, workspace]
   )
 
   /**

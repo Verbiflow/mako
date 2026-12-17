@@ -1,7 +1,7 @@
 import { classifyStartFailure, failureEvidenceOf, HostFailureError } from "../contracts/provider-failure.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { resumable } from "../contracts/conversation-control.js"
+import { resumable, type ProviderBinding } from "../contracts/conversation-control.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
 import { folderHeld } from "../contracts/folder-hold.js"
 import { goalWorking } from "../contracts/live-goals.js"
@@ -37,10 +37,8 @@ type HibernationAccess = Pick<LiveAccess,
  */
 export class LiveHibernation {
   private readonly access: HibernationAccess
-  private readonly held: (resident: Resident) => boolean
 
-  constructor(access: HibernationAccess, held: (resident: Resident) => boolean) {
-    this.held = held
+  constructor(access: HibernationAccess) {
     this.access = access
   }
 
@@ -52,6 +50,14 @@ export class LiveHibernation {
       .map(
       (resident) => {
         const { session } = resident.snapshot
+        const binding = activeBinding(resident)
+        const resumable =
+          Boolean(binding?.nativeId && binding.path) &&
+          resident.snapshot.requests.some(
+            (request) =>
+              request.status === "completed" ||
+              request.status === "interrupted"
+          )
         const state: ProviderResidencyEntry["state"] =
           session.connection === "hibernated"
             ? "hibernated"
@@ -69,7 +75,7 @@ export class LiveHibernation {
                       request.status === "dispatching"
                   )
                 ? "active"
-                : this.idle(resident)
+                : resumable
                   ? "warm"
                   : "protected"
         const active = (resident.snapshot.nativeAgents?.agents ?? []).filter(isActiveNativeAgent)
@@ -118,9 +124,9 @@ export class LiveHibernation {
   }
 
   hibernateIfIdle(id: string, reason = "explicit"): boolean {
-    const resident = this.access.resident(id)
-    if (!resident || !this.idle(resident)) return false
-    void this.hibernate(resident, reason, true)
+    const resident = this.access.load(id)
+    if (!resident || !this.canHibernate(resident)) return false
+    void this.hibernate(resident, reason)
     return true
   }
 
@@ -135,7 +141,6 @@ export class LiveHibernation {
     const resident = this.access.load(id)
     if (!resident || resident.closing || resident.retireWhenIdle || resident.snapshot.session.status === "closed") return "unchanged"
     if (signInPause(resident.snapshot.requests)) return "unchanged"
-    if (!ahead) resident.composing = true
     if (resident.hibernating || (!resident.driver && this.reopens(resident))) {
       if (!resident.waking) hostLog("residency", "prewarm waking", { conversation: id, harness: resident.snapshot.session.harness })
       void this.wake(resident, ahead)
@@ -158,8 +163,8 @@ export class LiveHibernation {
     if (!resident) return
     resident.retireWhenIdle = archived
     if (archived) {
-      if (this.idle(resident))
-        void this.hibernate(resident, "thread-archived", true)
+      if (this.canHibernate(resident))
+        void this.hibernate(resident, "thread-archived")
     } else if (this.canHibernate(resident)) {
       this.scheduleHibernation(resident)
     }
@@ -186,29 +191,6 @@ export class LiveHibernation {
     if (resident.idleTimer) clearTimeout(resident.idleTimer)
     resident.idleTimer = undefined
     if (clearSince) resident.idleSince = undefined
-  }
-
-  /** Idle cleanup requires a connection we can reopen. Coordinated changes have their own admission. */
-  private idle(resident: Resident, owner?: number): boolean {
-    const binding = activeBinding(resident)
-    if (!binding || binding.lost || !resident.connections.has(binding.id) || resident.composing || !this.canHibernate(resident, owner !== undefined) ||
-      this.held(resident) || this.attentionUntil(resident)) return false
-    const current = this.idleOwner(resident)
-    return current !== undefined && (owner === undefined || current === owner)
-  }
-
-  private attentionUntil(resident: Resident): number {
-    const { dependencies } = this.access
-    const { id } = resident.snapshot.session
-    return Math.max(dependencies.agents?.()?.watchedUntil?.(id) ?? 0, dependencies.terminalActiveUntil?.(id) ?? 0)
-  }
-
-  private idleOwner(resident: Resident): number | undefined {
-    const { dependencies, moves } = this.access
-    const { id, cwd } = resident.snapshot.session
-    const owner = moves.idleOwner(resident)
-    if (owner === undefined || dependencies.workspaceBusy?.(id, cwd) || moves.ownerCheck(resident) !== undefined) return undefined
-    return owner
   }
 
   canHibernate(resident: Resident, preparing = false, recoverAccount = false): boolean {
@@ -265,33 +247,26 @@ export class LiveHibernation {
       void this.access.retireFromAccount(resident)
       return
     }
-    if (!this.canHibernate(resident) || this.held(resident)) {
+    if (!this.canHibernate(resident)) {
       this.clearHibernationTimer(resident)
       return
     }
     const now = dependencies.now?.() ?? Date.now()
     resident.idleSince ??= now
-    if (this.idleOwner(resident) === undefined) {
-      this.clearHibernationTimer(resident, false)
-      return
-    }
-    if (resident.retireWhenIdle && enforceWarmLimit && this.idle(resident)) {
-      void this.hibernate(resident, "thread-archived", true)
+    if (resident.retireWhenIdle) {
+      void this.hibernate(resident, "thread-archived")
       return
     }
     if (resident.idleTimer) clearTimeout(resident.idleTimer)
     const idleMs = this.idleMs(resident)
-    const idleAt = resident.idleSince + idleMs
+    const idleLeft = Math.max(0, idleMs - (now - resident.idleSince))
+    // A process its account stops working in is let go between turns from its time (`renewBy`), its window or not.
     const renewBy = this.renewBy(resident)
-    // After an unsuccessful retirement, an expired renewal must not start a loop of immediate checkpoint reads.
-    const renews = !resident.composing && renewBy !== undefined && renewBy < idleAt && (enforceWarmLimit || renewBy > now)
-    const deadline = Math.max(this.attentionUntil(resident), renews ? renewBy : idleAt)
+    const renews = renewBy !== undefined && renewBy - now < idleLeft
     resident.idleTimer = setTimeout(() => {
       resident.idleTimer = undefined
-      resident.composing = false
-      if (this.attentionUntil(resident)) this.scheduleHibernation(resident, false)
-      else if (this.idle(resident)) void this.hibernate(resident, renews ? "process-renewal" : "idle-timeout", true)
-    }, Math.max(0, deadline - now))
+      void this.hibernate(resident, renews ? "process-renewal" : "idle-timeout")
+    }, renews ? Math.max(0, renewBy - now) : idleLeft)
     resident.idleTimer.unref?.()
     dependencies.cameToRest?.()
     if (enforceWarmLimit) this.enforceWarmLimit()
@@ -310,34 +285,72 @@ export class LiveHibernation {
     return harnesses
   }
 
-  /** How many providers the pool can release now. */
+  /** How many providers are idle and warm now: those `canHibernate` would let go. */
   warmCount(): number {
     let count = 0
-    for (const resident of this.access.residents()) if (this.idle(resident)) count += 1
+    for (const resident of this.access.residents()) if (this.canHibernate(resident)) count += 1
     return count
   }
 
   /**
    * Hibernates the idle providers past the number kept warm, the longest idle first. Asked as a provider comes to
    * rest, and whenever the number may have dropped under them (memory pressure), so the excess doesn't wait for the
-   * next turn's end. Only idle candidates count against the limit.
+   * next turn's end. Only what `canHibernate` allows is counted or closed.
    */
   enforceWarmLimit(reason = "warm-pool-limit"): void {
     const warm = [...this.access.residents()]
-      .filter((candidate) => this.idle(candidate))
+      .filter((candidate) => this.canHibernate(candidate))
       .sort(
         (left, right) =>
           (left.idleSince ?? Number.POSITIVE_INFINITY) -
           (right.idleSince ?? Number.POSITIVE_INFINITY)
       )
     const excess = warm.slice(0, Math.max(0, warm.length - this.warmLimit()))
-    for (const candidate of excess) void this.hibernate(candidate, reason, true)
+    for (const candidate of excess) void this.hibernate(candidate, reason)
     this.access.dependencies.warmKept?.(warm.length - excess.length)
   }
 
-  hibernate(resident: Resident, reason: string, idle = false): Promise<void> {
+  private async refreshIdleCheckpoint(
+    resident: Resident,
+    binding: ProviderBinding,
+    generation: number
+  ): Promise<boolean> {
+    const { dependencies } = this.access
+    if (!binding.path || !dependencies.checkpoint)
+      return Boolean(binding.path)
+    const checkpoint = await dependencies.checkpoint(
+      binding.path,
+      binding.provider
+    )
+    if (
+      !checkpoint ||
+      resident.generation !== generation ||
+      activeBinding(resident)?.id !== binding.id
+    )
+      return false
+    const control = conversationControl(resident)
+    resident.snapshot = {
+      ...resident.snapshot,
+      control: {
+        ...control,
+        bindings: control.bindings.map((candidate) =>
+          candidate.id === binding.id
+            ? {
+                ...candidate,
+                checkpoint,
+                coveredBlocks: resident.snapshot.blocks.length,
+              }
+            : candidate
+        ),
+      },
+    }
+    this.access.flush(resident)
+    return true
+  }
+
+  hibernate(resident: Resident, reason: string): Promise<void> {
     if (resident.hibernating) return resident.hibernating
-    const operation = this.hibernateNow(resident, reason, idle)
+    const operation = this.hibernateNow(resident, reason)
       .catch((error) => {
         hostWarn("residency", "hibernate failed", {
           conversation: resident.snapshot.session.id,
@@ -358,8 +371,7 @@ export class LiveHibernation {
 
   private async hibernateNow(
     resident: Resident,
-    reason: string,
-    idle: boolean
+    reason: string
   ): Promise<void> {
     // Input that never reached the provider waits through these, for the provider that starts next (on the new account,
     // folder or values).
@@ -367,50 +379,28 @@ export class LiveHibernation {
     if (!this.canHibernate(resident, false, recoverAccount)) return
     const binding = activeBinding(resident)
     if (!binding?.nativeId || !binding.path) return
-    const { dependencies } = this.access
-    const { snapshot, driver, generation, idleSince } = resident
-    const id = snapshot.session.id
-    const owner = idle ? this.idleOwner(resident) : undefined
-    if (idle && owner === undefined) return
-    const connections = [...resident.connections].map(([key, connection]) =>
-      ({ key, connection, generation: resident.bindingGenerations.get(key) }))
-    const sameRuntime = (expected: number) =>
-      this.access.resident(id) === resident && resident.generation === expected && resident.driver === driver &&
-      connections.length === resident.connections.size && connections.every(entry =>
-        resident.connections.get(entry.key) === entry.connection && resident.bindingGenerations.get(entry.key) === entry.generation)
-    const ready = () => {
-      const current = activeBinding(resident)
-      return sameRuntime(generation) && current?.id === binding.id && current.provider === binding.provider &&
-        current.path === binding.path && current.nativeId === binding.nativeId && resident.snapshot.blocks === snapshot.blocks &&
-        !resident.updates.length && (idle ? this.idle(resident, owner) : this.canHibernate(resident, true, recoverAccount))
-    }
+    const generation = resident.generation
+    const idleSince = resident.idleSince
     this.clearHibernationTimer(resident)
-    const checkpoint = await dependencies.checkpoint?.(binding.path, binding.provider)
-    // Don't stamp a changed transcript with the old read. Flushing can itself notify a caller that brings new work.
-    if (!ready()) return
-    if (dependencies.checkpoint) {
-      if (!checkpoint) return
-      const control = conversationControl(resident)
-      resident.snapshot = {
-        ...resident.snapshot,
-        control: {
-          ...control,
-          bindings: control.bindings.map(candidate => candidate.id === binding.id
-            ? { ...candidate, checkpoint, coveredBlocks: snapshot.blocks.length }
-            : candidate),
-        },
-      }
-      this.access.flush(resident)
-      if (!ready()) return
-    }
+    const checkpointReady = await this.refreshIdleCheckpoint(
+      resident,
+      binding,
+      generation
+    )
+    if (
+      !checkpointReady ||
+      resident.generation !== generation ||
+      !this.canHibernate(resident, true, recoverAccount)
+    )
+      return
     const retiringGeneration = ++resident.generation
-    // Start closing in this turn. A deferred callback would leave a gap after the final check.
-    const closes = await Promise.allSettled(connections.map(async ({ key, connection }) => connection.driver.close(key)))
-    if (!sameRuntime(retiringGeneration)) return
+    const connections = [...resident.connections]
+    const connectionIds = connections.map(([bindingId]) => bindingId)
+    const closes = await Promise.allSettled(connections.map(([bindingId, connection]) => Promise.resolve().then(() => connection.driver.close(bindingId))))
     // A process whose close failed hibernates as a closed one does: its admission closes it again until it's gone, and
     // the wake that follows waits for that (`AdmittedLiveDriver.lingering`). Only one nothing closes again keeps the provider as it was.
     const kept = closes.find((result, index) => {
-      const { key: bindingId, connection } = connections[index]!
+      const [bindingId, connection] = connections[index]!
       return result.status === "rejected" && !connection.driver.lingering?.(bindingId)
     })
     if (kept?.status === "rejected") {
@@ -424,12 +414,13 @@ export class LiveHibernation {
         harness: resident.snapshot.session.harness,
         reason,
       })
+    if (resident.generation !== retiringGeneration) return
     await Promise.all(
-      connections.map(({ key: bindingId }) =>
+      connectionIds.map((bindingId) =>
         revokeTools(this.access.dependencies, bindingId, resident.snapshot.session.id, true)
       )
     )
-    if (!sameRuntime(retiringGeneration)) return
+    if (resident.generation !== retiringGeneration) return
     resident.connections.clear()
     resident.driver = null
     // Closed before its idle window ended, the process would still be running on what it started with until then.

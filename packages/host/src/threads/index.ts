@@ -180,7 +180,6 @@ function openSessionMemory(userRoot: string, ledger: SessionMemoryHost, readOnly
 }
 
 export interface ThreadMethodsDeps {
-  publicationOwner?: () => string | undefined
   threads: Threads
   live: LiveThreads & { announceGroup(thread: string): void }
   native: NativeQueue
@@ -193,7 +192,7 @@ export interface ThreadMethodsDeps {
 }
 
 /** Cross-harness threads: every agent's sessions on this machine, and what becomes of them. */
-export function declareThreadMethods(methods: MethodTable, { threads, live, native, nativeStops, homes, emit, archivedThread, publicationOwner }: ThreadMethodsDeps): ThreadLifecycle {
+export function declareThreadMethods(methods: MethodTable, { threads, live, native, nativeStops, homes, emit, archivedThread }: ThreadMethodsDeps): ThreadLifecycle {
   const { catalog, store, archives } = threads
   methods.handle("mako:threads", async (filter?: { cwd?: string; harness?: string }) => {
     // A caller that hears no events (a command line) is told what the harnesses' processes do now; a window's list
@@ -257,8 +256,7 @@ export function declareThreadMethods(methods: MethodTable, { threads, live, nati
   })
   declareThreadLifecycleMethods(methods, lifecycle, archives, emit)
   followNativeArchives(lifecycle, (subscriber) => catalog.subscribe(subscriber), emit)
-  declareThreadGroupMethods(methods, store, (thread) => live.announceGroup(thread), threads.storeProblem,
-    (message) => hostWarn("threads", "a Thread group change failed", { error: message }), publicationOwner)
+  declareThreadGroupMethods(methods, store, (thread) => live.announceGroup(thread), threads.storeProblem, (message) => hostWarn("threads", "a Thread group change failed", { error: message }))
   declareThreadTitleMethods(methods, { store, emit })
   declareThreadMarkMethods(methods, { store, emit })
   declareChatFolderMethods(methods)

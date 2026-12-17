@@ -13,7 +13,6 @@ export const section = {
   keywords: ["sign in", "sign out", "log in", "mako account", "browsers", "cloud", "github", "google", "devices", "machine", "linux", "server", "add a machine", "mako-host", "join", "docker", "remove device", "online", "quiet", "mac"],
   rows: [
     { title: "Devices", anchor: "devices", keywords: ["mac", "machine", "phone", "add a machine", "ssh"] },
-    { title: "Read while this computer sleeps", keywords: ["messages", "reading copies", "recent", "seven days", "offline"] },
     { title: "Sync", keywords: ["cloud", "upload", "last 7 days", "backup"] },
     { title: "Agents in the cloud", keywords: ["sign-ins", "cloud", "share sign-ins"] },
     { title: "Handing off", keywords: ["sleep", "lid", "hand off", "quit", "cloud"] },

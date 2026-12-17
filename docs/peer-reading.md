@@ -124,77 +124,10 @@ Withdrawal, revocation, a new owner or a conflicting placement still invalidates
 The account stream updates placements and the latest activity across sibling Sessions. A gap
 pauses access while a full read reconciles the list with newer changes. A new link resumes
 interrupted work. A foreground newest read goes directly to the owner even during backfill.
-Callers sharing that request and its parts share one issue number. While it runs, the scheduler
-skips that queued head and can serve another Session. A failed read releases its slot. A passive
-read already on the wire never holds up the window. A validated response can fill
+Callers sharing that request and its parts share one issue number. A validated response can fill
 the local copy while the foreground reader continues. Closing the last reader releases its
 history handles. A returning device refreshes the selected conversation, including a Fin whose
 parent has never been opened.
-
-When only activity or the journal revision changes, the owner groups updates for a minute from
-the last reported activity. Its existing report timer sends the final change even if
-the Session falls quiet. Settlement and withdrawal bypass that delay.
-A reconnect skips complete copies whose listings are unchanged. From link version 42 the
-owner includes the journal's persisted revision. Two edits can share the same millisecond,
-so a changed revision invalidates a saved page even after an owner restart. Activity time
-still sets the seven-day cutoff. Older links omit this field and a same-time edit may wait
-for another listing change or a foreground read.
-
-An owner desktop checks delivery against the account stream it already follows. When the
-account still shows an older revision for the same device, Thread, Session and generation,
-the owner rebuilds just the affected rows from current permissions and placement. It sends
-at most one frame per check, after 5 seconds and then after another 15 and 45 seconds if
-needed. A matching revision stops the checks. A gap or missing authority cannot authorize
-a repair. First publication, removal and older links still have the usual full report on
-a new owner link or the hourly resend.
-
-An online first open asks the owner for the newest page. A hydrated window keeps its text on
-screen while the owner checks the revision and view token. Live batches advance the view as
-they arrive. A missed range triggers a fresh read. The desktop compares restarts of the same
-owner data root by generation before comparing revisions, so a restart can replace an older
-copy even if the new revision number is lower.
-
-Disk updates run separately from the live view. If text arrives faster than a passive read
-can finish, the desktop may save the verified page it just received while the next read
-stays scheduled. That page cannot restore access, change the Fin roster or supply files.
-An offline open shows the last saved page and may trail the last text seen live. Devices
-that never overlap online cannot exchange new text through this local cache.
-
-A device can answer before the account clears its quiet notice. One passive Session check per
-unreachable owner can resume reads for that connection and that notice. A newer quiet event or
-a route change retires the answer. It gives no permission to send or repeat a message. Focus
-renewals alone cannot prove the owner is back. Desktops refuse focus and history lookups that
-come back to their sender when their listings disagree.
-
-Leaving the window releases its copy handles. Returning to a copy reads the selected Session
-once. While the owner is back but its transcript has yet to arrive, Refresh retries the read
-and the composer keeps a draft. A confirmed outage still offers the usual account queue where
-the Session supports it.
-
-A lost connection or read timeout can interrupt an open even though the owner is awake. The
-viewer checks the exact account, device, placement, generation and sharing grant again. Only
-an authorized local page may fill in while it reconnects. Its history handles stay local, it
-cannot send or edit a queued message, and other Threads on the same device remain live. A new
-link asks windows holding interrupted Sessions to refresh. It does not start a foreground read
-for every row.
-
-A sharing refusal or conflicting placement closes that Session's transcript, handles and
-workspace in every window. The viewer keeps its draft. A passive read or another window can
-learn this first, so the local host sends a `live-listed` access change for an opened Session.
-It carries no transcript and asks for no read. Old replies and stream gaps cannot bring the
-page back. A verified new head, even at the same revision, clears the refusal. A window still
-showing the refusal reads the selected Session once. Unopened rows stay quiet. After the
-seven-day cutoff a verified foreground head still clears the refusal without storing its body.
-
-The reading database keeps one reason per hashed placement inside its existing size limit.
-Repeated refusals replace the same record. Restarting offline cannot turn a stale listing into
-a queue. A withdrawal, device removal, sign-out or authoritative restore that omits the
-placement removes the record. An incomplete list cannot establish withdrawal.
-
-Open the Thread on its current device to check access. Older eligible
-Sessions can be reviewed in Settings › Devices & sync › Local Sessions there. Once sharing is
-confirmed, Refresh asks for a fresh page. The normal seven-day window applies to that page.
-A saved copy cannot grant access.
 
 Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-desktop-peer-reading.ts` after building the
 workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
@@ -247,36 +180,3 @@ wire size counts against the same background rate. A busy owner, missed delivery
 expired copy can still require an explicit online open. Larger retained binaries use the existing
 signed media route on demand. No signed URL is saved in the reading database. Older owners can
 answer ordinary file reads without an output identity. Those reads cannot seed an offline copy.
-
-## When the two desktops never overlap
-
-In Settings → Devices & sync, **Read while this computer sleeps** is off by default.
-Turn it on separately on each publishing desktop. It works without a compute plan.
-The account service can read the message text and encrypts it at rest. It saves up to
-four contiguous pages of 80 entries each, at most 96 KiB per settled, individually
-listed Session. Only masked user and assistant text travels. A placeholder preserves
-the position of a tool call, attachment or other entry. A Session available only
-through a parent, one in transit or an external terminal session still needs its owner.
-
-Check the saved count before putting the owner to sleep. Only acknowledged copies count.
-The desktop reconciles a lost reply against the service's receipts. A cutoff at exactly
-168 hours since the Session's activity still permits a read. One millisecond later it
-doesn't. Reading a copy never renews it. The account holds up to 128 Sessions and 8 MiB
-of encrypted bodies. A full account keeps its existing copies until they expire or the
-owner deletes them. Turning the setting off deletes this desktop's retained copies.
-
-Opening a quiet owner's Session can request a saved tail from a trusted desktop on
-the same account. Each answer belongs to one current listing and placement generation.
-When the owner publishes its journal revision, the saved text must match it. This
-lets a reader detect an edit even when the listing and activity times stay the same.
-A refusal closes saved views and blocks new reads until the owner confirms access.
-The window reads a single version, marks a truncated tail partial and keeps it only
-in the open view. A retained answer grants no action, file access or Fin route. The
-existing direct reading cache has its own lifecycle. Without an upload, a current
-grant or a compatible service, the window can still show that earlier local copy
-or the waiting queue. A sleeping computer cannot supply an unseen edit.
-
-The optional HTTP resource at `/v1/sessions/retained` uses the schemas in
-`@mako/protocol/retained-history`. Older desktops send no requests to it and a
-404 leaves the existing path intact. No existing link frame or daemon wire changed.
-Run `npx tsx scripts/test-retained-history.ts` for disjoint desktop schedules.

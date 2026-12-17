@@ -1,10 +1,8 @@
-import { SYNC_WINDOW_MS } from "@mako/host/contracts/sync-window"
-import type { CloudAccount, ThreadRef } from "@/lib/types"
 import type { ListedProjectSource } from "@mako/host/contracts/live-conversations"
-import { projectFolder, worktreePathKey } from "@mako/host/contracts/worktree-paths"
-import { acpStore, railAcpStore, type AcpConversation, type AcpState } from "./acp-state"
+import { worktreePathKey } from "@mako/host/contracts/worktree-paths"
+import { acpStore } from "./acp-state"
 import { cloudAccountStore } from "./cloud-account"
-import { threadsStore } from "./thread-store"
+import { createHook, createStore } from "./store"
 
 export interface ProjectDevice {
   name: string
@@ -19,186 +17,36 @@ export interface SyncedProject {
   local?: string
 }
 
-type Account = CloudAccount["state"]
+export const syncedProjectStore = createStore<{ project: SyncedProject | null }>({ project: null })
+export const useSyncedProject = createHook(syncedProjectStore)
 
-/** A rail path is an address on its owner. Only the owner's project, never an individual worktree, accepts a new Thread. */
-function owner(row: AcpConversation, account?: Account): ProjectDevice | undefined {
-  const { source, project } = row.rail ?? {}
-  if (!row.elsewhere || !source || !project || account?.status !== "signed-in" ||
-      source.account !== account.account.id || source.device === account.device.id ||
-      source.conversation !== row.key || source.thread !== row.threadId || source.session !== row.sessionId) return
-  // A refusal clears the quiet clock. A saved page can outlast it too, until its owner answers.
-  const offline = row.quietSince !== undefined || !!row.copy || (row.kind === "live" && !!row.readRefusal) || account.connection !== "connected"
-  return { source, folder: project.folder, name: row.elsewhere, offline }
+/** A refused message belongs to this account's original device, even when a local folder has the same path. */
+export function listedDraftKey(source: ListedProjectSource, folder: string): string {
+  return "listed:" + JSON.stringify([source.account, source.device, worktreePathKey(folder)])
 }
 
-export function availableProject(choice: ProjectDevice, state: AcpState, account?: Account): boolean {
-  const { source } = choice
-  const row = state.conversations[source.conversation]
-  const current = row && owner(row, account)
-  return !!current && !current.offline && current.folder === choice.folder && current.source.account === source.account &&
-    current.source.device === source.device && current.source.thread === source.thread && current.source.session === source.session &&
-    current.source.generation === source.generation
-}
-
-interface Group {
-  at: number
-  busy: boolean
-  listed: boolean
-  local?: string
-  devices: Map<string, ProjectDevice>
-}
-
-function group(): Group {
-  return { at: 0, busy: false, listed: false, devices: new Map() }
-}
-
-/** Both a cold click and the idle pass include every owner, even those with older Threads. */
-function include(target: Group, key: string, row: AcpConversation, account?: Account) {
-  if (row.elsewhere) {
-    target.listed = true
-    const place = owner(row, account)
-    if (!place || worktreePathKey(place.folder) !== key) return
-    const held = target.devices.get(place.source.device)
-    if (!held || held.offline && !place.offline) target.devices.set(place.source.device, place)
-  } else if (row.kind === "live" && row.session.nativeId && worktreePathKey(row.cwd) === key) {
-    target.local = row.cwd
-  } else return
-  // A fresh snapshot or prompt may already be ahead of the account's last listing.
-  target.at = Math.max(target.at, row.createdAt, row.movedAt ?? 0, row.activityAt ?? 0, row.promptedAt ?? 0)
-  if (row.kind === "live" && !row.quietSince &&
-      (row.session.status === "running" || row.session.status === "starting" || row.permission))
-    target.busy = true
-}
-
-function location(folder: string, target: Group): SyncedProject | undefined {
-  if (target.listed) return { folder, local: target.local, devices: [...target.devices.values()] }
-}
-
-function nativeRoot(thread: ThreadRef) {
-  const path = thread.workspace ?? thread.cwd
-  return projectFolder(thread.worktrees, path) ?? path
-}
-
-interface Entry {
-  key: string
-  until: number
-  project: SyncedProject | undefined
-}
-
-/** Yield during discovery too, so even one project with a long history can give way to a click. */
-function* recentProjects(rows: AcpState["conversations"], account: Account, threads: readonly ThreadRef[], now: number) {
-  const groups = new Map<string, Group>()
-  const get = (key: string) => {
-    let found = groups.get(key)
-    if (!found) groups.set(key, found = group())
-    return found
-  }
-  let count = 0
-  for (const id in rows) {
-    const row = rows[id]!
-    const key = worktreePathKey(row.elsewhere ? row.rail?.project?.folder ?? row.cwd : row.cwd)
-    include(get(key), key, row, account)
-    // A worktree spelling must still block fallback to an unrelated local folder on a cold or warm click.
-    if (row.elsewhere && worktreePathKey(row.cwd) !== key) get(worktreePathKey(row.cwd)).listed = true
-    if (++count % 256 === 0) yield
-  }
-  for (const thread of threads) {
-    const root = nativeRoot(thread)
-    if (root) {
-      const target = get(worktreePathKey(root))
-      target.local ??= root
-      target.at = Math.max(target.at, Date.parse(thread.updatedAt ?? thread.startedAt ?? "") || 0)
-    }
-    if (++count % 256 === 0) yield
-  }
-  const recent = [...groups].filter(([, item]) => item.busy || item.at >= now - SYNC_WINDOW_MS)
-  for (const [key, item] of recent.sort(([, a], [, b]) => Number(b.busy) - Number(a.busy) || b.at - a.at))
-    yield { key, until: item.busy ? Infinity : Math.min(item.at, now) + SYNC_WINDOW_MS, project: location(key, item) }
-}
-
-const warm = new Map<string, Entry>()
-
-/** Rail changes invalidate synchronously. One alarm retires the oldest entries even on a quiet rail. */
-export function prepareRecentProjects() {
-  let pending: number | undefined
-  let alarm: ReturnType<typeof setTimeout> | undefined
-  const ordered: Entry[] = []
-  let rows: AcpState["conversations"] | undefined
-  let threads: readonly ThreadRef[] | undefined
-  let account: Account | undefined
-  const expire = () => {
-    const now = Date.now()
-    while (ordered.length) {
-      const oldest = ordered.at(-1)!
-      if (oldest.until >= now) {
-        alarm = setTimeout(expire, oldest.until - now + 1)
-        return
-      }
-      warm.delete(oldest.key)
-      ordered.pop()
-    }
-  }
-  const clear = () => {
-    if (pending !== undefined) cancelIdleCallback(pending)
-    clearTimeout(alarm)
-    ordered.length = 0
-    warm.clear()
-  }
-  const change = () => {
-    const next = cloudAccountStore.get().account?.state
-    if (rows === railAcpStore.get().conversations && threads === threadsStore.get().threads && next === account) return
-    clear()
-    rows = railAcpStore.get().conversations
-    threads = threadsStore.get().threads
-    account = next
-    if (!globalThis.requestIdleCallback || account?.status !== "signed-in") return
-    const work = recentProjects(rows, account, threads, Date.now())
-    const prepare = (deadline: IdleDeadline) => {
-      pending = undefined
-      const start = performance.now()
-      do {
-        const entry = work.next()
-        if (entry.done) {
-          expire()
-          return
-        }
-        if (entry.value) {
-          warm.set(entry.value.key, entry.value)
-          if (Number.isFinite(entry.value.until)) ordered.push(entry.value)
-        }
-      } while (deadline.timeRemaining() > 1 && performance.now() - start < 4)
-      pending = requestIdleCallback(prepare)
-    }
-    pending = requestIdleCallback(prepare)
-  }
-  const stop = [railAcpStore.subscribe(change), threadsStore.subscribe(change), cloudAccountStore.subscribe(change)]
-  change()
-  return () => {
-    for (const unsubscribe of stop) unsubscribe()
-    clear()
-  }
-}
-
+/** Only on a project action. A display name or a worktree's own cwd is never a project mapping. */
 export function listedProject(folder: string): SyncedProject | undefined {
   const key = worktreePathKey(folder)
-  const cached = warm.get(key)
-  if (cached && cached.until >= Date.now()) return cached.project && { ...cached.project, folder }
-  const target = group()
   const account = cloudAccountStore.get().account?.state
-  for (const row of Object.values(acpStore.get().conversations)) {
-    const root = row.rail?.project?.folder
-    if (worktreePathKey(row.cwd) === key || (root && worktreePathKey(root) === key)) include(target, key, row, account)
-  }
-  const project = location(folder, target)
-  if (project && !project.local) {
-    for (const thread of threadsStore.get().threads) {
-      const root = nativeRoot(thread)
-      if (root && worktreePathKey(root) === key) {
-        project.local = root
-        break
-      }
+  const devices = new Map<string, ProjectDevice>()
+  let listed = false
+  let local: string | undefined
+  for (const session of Object.values(acpStore.get().conversations)) {
+    const root = session.rail?.project?.folder
+    if (worktreePathKey(session.cwd) !== key && (!root || worktreePathKey(root) !== key)) continue
+    if (!session.elsewhere) {
+      if (session.kind === "live" && session.session.nativeId && worktreePathKey(session.cwd) === key) local = session.cwd
+      continue
     }
+    listed = true
+    const source = session.rail?.source
+    if (!source || !root || worktreePathKey(root) !== key || account?.status !== "signed-in" ||
+        source.account !== account.account.id || source.device === account.device.id ||
+        source.conversation !== session.key || source.thread !== session.threadId || source.session !== session.sessionId) continue
+    const offline = !!session.quietSince || account.connection !== "connected"
+    if (!devices.has(source.device) || devices.get(source.device)?.offline && !offline)
+      devices.set(source.device, { name: session.elsewhere, folder: root, source, offline })
   }
-  return project
+  if (listed) return { folder, local, devices: [...devices.values()] }
 }

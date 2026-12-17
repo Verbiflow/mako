@@ -1,9 +1,8 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
-import { LINK_VERSION } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { ListedFinSchema, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
-import { ACTIVITY_REPORT_MS, FINS_COALESCE_MS, ownedSessions, REPORT_COST_TIMES, REPORT_FREE_MS, SessionPublisher, SWEEP_MS, type ConversationShown, type SessionLink } from "@mako/host/conversations/session-report"
+import { FINS_COALESCE_MS, ownedSessions, REPORT_COST_TIMES, REPORT_FREE_MS, SessionPublisher, SWEEP_MS, type ConversationShown, type SessionLink } from "@mako/host/conversations/session-report"
 import { SYNC_WINDOW_MS, syncTier } from "@mako/host/conversations/sync-window"
 import { Foreground } from "@mako/host/base/foreground"
 
@@ -19,20 +18,20 @@ const tick = (ms: number) => {
 }
 const publishers: SessionPublisher[] = []
 /** What a fixture's publisher is given besides its rows: a clock its reads move, and what a list shows. */
-type Extra = { behind?: (row: ReportedSession) => boolean | undefined; enrollment?: () => string | undefined; select?: () => ReportedSession[]; now?: () => number; reading?: () => void; shown?: () => ConversationShown | undefined }
+type Extra = { select?: () => ReportedSession[]; now?: () => number; reading?: () => void; shown?: () => ConversationShown | undefined }
 function fixture(size = 1, foreground?: Foreground, extra: Extra = {}) {
   let rows: ReportedSession[] | undefined = Array.from({ length: size }, (_, i) => row(i))
   let calls = 0, reads = 0, partial = 0
   let fault: "refuse" | "send" | "read" | undefined
   const sent: SessionsReport[] = []
-  const current: SessionLink = { link, served: { version: extra.behind ? LINK_VERSION : 28, live: () => true, ephemeral: () => true, sessions: (report) => {
+  const current: SessionLink = { link, served: { version: 28, live: () => true, ephemeral: () => true, sessions: (report) => {
     if (fault === "send") throw new Error("fixture send failed")
     if (fault === "refuse") return false
     sent.push(report); return true
   } } }
   let serving: SessionLink | undefined = current
   const publisher = new SessionPublisher({
-    foreground, behind: extra.behind, enrollment: extra.enrollment,
+    foreground,
     rows: () => { reads++; if (fault === "read") throw new Error("fixture rows failed"); return extra.select?.() ?? rows },
     rowsOf: (keys) => { partial++; extra.reading?.(); return rows && { rows: rows.filter((each) => keys.has(each.conversation)), threads: new Set<string>() } },
     reportNow: () => { calls++; publisher.report(serving) },
@@ -89,121 +88,6 @@ try {
   assert.deepEqual(streaming.stats(), { calls: 61, reads: 1, partial: 60 })
   assert.equal(streaming.sent.length, 2, "activity alone still goes at minute granularity while a batch reworks only its row")
   streaming.publisher.close()
-
-  // The final edit can be the last batch for hours. A new viewer link must not have to refresh every saved page.
-  const tail = fixture()
-  const started = Date.now()
-  const at = (offset: number) => new Date(started + offset).toISOString()
-  tail.setRows([{ ...row(0), activityAt: at(0) }, row(1)])
-  tail.publisher.linked(tail.current); tick(0)
-  for (const elapsed of [1_000, 2_000]) {
-    tick(1_000)
-    tail.setRows([{ ...row(0), activityAt: at(elapsed) }, row(1)])
-    tail.publisher.own(batch())
-  }
-  tick(ACTIVITY_REPORT_MS - 2_001)
-  assert.equal(tail.sent.length, 1, "the last activity alone still waits a minute")
-  tick(1)
-  assert.deepEqual(tail.sent[1]?.listed.map(each => each.activityAt), [at(2_000)], "the final edit goes without another batch")
-  assert.equal(tail.sent[1]?.owned, undefined)
-  const flushed = tail.stats()
-  assert.deepEqual(flushed, { calls: 4, reads: 1, partial: 2 }, "the deadline reuses the report without another catalog or journal read")
-  tick(ACTIVITY_REPORT_MS * 2)
-  assert.deepEqual(tail.stats(), flushed, "a quiet publisher does not keep waking")
-  tail.publisher.close()
-
-  for (const outcome of ["settle", "withdraw", "refuse"] as const) {
-    const busy = fixture()
-    const first = { ...row(0), state: "working" as const, activityAt: new Date().toISOString() }
-    busy.setRows([first])
-    busy.publisher.linked(busy.current); tick(0)
-    tick(1_000)
-    const latest = { ...first, activityAt: new Date().toISOString() }
-    busy.setRows([latest])
-    busy.publisher.own(batch()); tick(1_000)
-    assert.equal(busy.sent.length, 1)
-    if (outcome === "refuse") {
-      busy.setFault("refuse"); tick(ACTIVITY_REPORT_MS - 2_000)
-      assert.equal(busy.sent.length, 1)
-      busy.setFault(undefined); tick(1_000)
-      assert.ok(busy.sent[1]?.owned, "a refused final update retries on the existing recovery deadline")
-      assert.equal(busy.sent[1]?.listed[0]?.activityAt, latest.activityAt)
-    } else {
-      busy.setRows(outcome === "settle" ? [{ ...latest, state: "idle" }] : [])
-      busy.publisher.conversationMoved("c-0"); tick(0)
-      if (outcome === "settle") assert.equal(busy.sent[1]?.listed[0]?.state, "idle")
-      else assert.equal(busy.sent[1]?.gone[0]?.session, first.session)
-      const done = busy.stats()
-      tick(ACTIVITY_REPORT_MS)
-      assert.deepEqual(busy.stats(), done, "settlement or withdrawal cancels the held update")
-    }
-    busy.publisher.close()
-  }
-
-  // A reporting socket can accept a frame even when the account misses it. Only a known stale journal
-  // needs attention. No new inventory, no old frame and no unbounded work during a sustained outage.
-  for (const outcome of ["lost", "applied", "unknown", "revoked", "moved", "changed", "enrollment"] as const) {
-    let behind: boolean | undefined = true
-    let enrollment = "first"
-    const delivery = fixture(2_000, undefined, { behind: () => behind, enrollment: () => enrollment })
-    delivery.publisher.linked(delivery.current); tick(0)
-    const latest = { ...row(0), displayRevision: 2, state: "working" as const }
-    delivery.setRows([latest])
-    delivery.publisher.conversationMoved(latest.conversation); tick(0)
-    const sent = delivery.sent.length
-    const checked = delivery.stats()
-    if (outcome === "applied") behind = false
-    if (outcome === "unknown") behind = undefined
-    if (outcome === "revoked") delivery.setRows([])
-    if (outcome === "moved") delivery.setRows([{ ...latest, generation: 2 }])
-    if (outcome === "changed") delivery.setRows([{ ...latest, displayRevision: 3 }])
-    if (outcome === "enrollment") { enrollment = "other"; delivery.setRows([]) }
-    tick(4_999)
-    assert.equal(delivery.sent.length, sent)
-    tick(1)
-    if (outcome === "lost") {
-      assert.deepEqual(delivery.sent.at(-1)?.listed.map(row => row.displayRevision), [2])
-      assert.equal(delivery.sent.at(-1)?.owned, undefined)
-      assert.deepEqual(delivery.sent.at(-1)?.gone, [])
-      assert.equal(delivery.sent.length, sent + 1)
-      tick(14_999)
-      assert.equal(delivery.sent.length, sent + 1)
-      tick(1)
-      assert.equal(delivery.sent.length, sent + 2)
-      tick(45_000)
-      assert.equal(delivery.sent.length, sent + 3)
-      assert.equal(delivery.stats().partial, checked.partial + 3)
-    } else {
-      delivery.setRows([latest])
-      tick(60_000)
-      if (outcome === "enrollment") assert.deepEqual(delivery.sent.at(-1)?.owned, [])
-      else assert.equal(delivery.sent.length, sent, outcome)
-      if (outcome === "applied" || outcome === "unknown") assert.equal(delivery.stats().partial, checked.partial)
-    }
-    if (outcome !== "enrollment") assert.equal(delivery.stats().reads, 1, "no inventory scan for a missing echo")
-    const stopped = delivery.stats()
-    tick(120_000)
-    assert.deepEqual(delivery.stats(), stopped)
-    delivery.publisher.close()
-  }
-
-  const leaving = fixture(1, undefined, { enrollment: () => "owner", behind: () => true })
-  leaving.setRows([{ ...row(0), state: "moving", displayRevision: 2 }])
-  leaving.publisher.linked(leaving.current); tick(0); tick(90_000)
-  assert.equal(leaving.sent.length, 1, "a Session already leaving cannot be reasserted before its move details arrive")
-  leaving.publisher.close()
-
-  const burst = fixture(201, undefined, { enrollment: () => "owner", behind: () => true })
-  burst.setRows(Array.from({ length: 201 }, (_, i) => ({ ...row(i), displayRevision: 1 })))
-  burst.publisher.linked(burst.current); tick(0)
-  tick(5_000); tick(1_000)
-  assert.deepEqual(burst.sent.map(report => report.listed.length), [200, 1, 200, 1])
-  assert.equal(burst.stats().reads, 1)
-  burst.serve(undefined)
-  const cut = burst.stats()
-  tick(90_000)
-  assert.deepEqual(burst.stats(), cut, "a lost link cancels even a queued repair")
-  burst.publisher.close()
 
   const loading = fixture()
   loading.setRows(undefined); loading.publisher.linked(loading.current); tick(0); tick(1_000)

@@ -1,4 +1,4 @@
-import { type ExternalClaim, type ExternalDecision, CloudAutomationSchema, whenAwayWord, type AccountPull, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger, type PullClaim, type PullClaimAnswer, type ReportedPull } from "@mako/protocol/automations-cloud"
+import { CloudAutomationSchema, whenAwayWord, type AccountPull, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger, type PullClaim, type PullClaimAnswer, type ReportedPull } from "@mako/protocol/automations-cloud"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { z } from "zod"
 import {
@@ -50,14 +50,12 @@ export const ISSUES_EVERY_MS = 5 * 60_000
 /** The account's automations calls, through this Mac's device sign-in (`CloudAccount`). */
 export interface AutomationCloudApi {
   deviceId(): Promise<string | undefined>
-  accountId?(): string | undefined
-  decide?(input: ExternalDecision): Promise<CloudRun | undefined>
   register(automation: CloudAutomation): Promise<{ ok: true } | { conflict: string }>
   unregister(project: string, id: string): Promise<void>
   /** The registrations the account no longer fires, and why: a GitHub trigger whose access it found gone. */
   issues(): Promise<Array<{ project: string; id: string; issue: string }>>
   runs(after: number): Promise<{ runs: CloudRun[]; next: number }>
-  claim(input: { project: string; id: string; occurrence: string; cause: CloudRun["cause"]; external?: ExternalClaim }): Promise<CloudClaim>
+  claim(input: { project: string; id: string; occurrence: string; cause: CloudRun["cause"] }): Promise<CloudClaim>
   decline(input: { project: string; id: string; occurrence: string; why: string }): Promise<void>
   hook(input: { name: string; provider: "webhook" | "linear" | "sentry"; rotate?: boolean; secret?: string }): Promise<CloudHook>
   /** Fix failing checks' pull requests (`PULLS_PATH`): the account's set, this device's report, and a failed head's claim. */
@@ -156,7 +154,6 @@ export function registrationOf(definition: AutomationDefinition, local: Automati
   const order = awayOrderOf(start)
   return CloudAutomationSchema.parse({
     project: project.key,
-    address: definition.address,
     id: definition.id,
     name: definition.name,
     fingerprint: automationFingerprint(definition),
@@ -211,7 +208,6 @@ export function cloudRunRecord(project: string, run: CloudRun, self?: string): A
     ? (run.placeName ? `It ran on ${run.placeName}.` : "It runs on another of the account's devices.")
     : run.status === "queued" ? (run.why ?? (placed?.preferred ? `Waiting for ${placed.preferred} to come back.` : localWords("Waiting for its Mac to come back."))) : run.why
   return {
-    ...(run.external && { external: { seq: run.seq, request: run.external } }),
     occurrence: run.occurrence,
     automation: run.automation,
     project,
@@ -248,25 +244,13 @@ export class AutomationCloud {
       const registered = this.#registration(project, run.automation)
       if (!api || !registered) return { unreachable: !api ? localWords("this Mac isn't signed in to its cloud account") : "it isn't registered with the cloud account" }
       if (run.cause.kind !== "schedule" && run.cause.kind !== "event") return { claimed: true }
-      const request = run.external?.request
-      if (request && (!api.decide || request.account !== api.accountId?.())) return { unreachable: "The account for this request is unavailable." }
-      const answer = await api.claim({ project: registered.key, id: run.automation, occurrence: run.occurrence, cause: run.cause,
-        ...(run.external && { external: { request: run.external.request.id, seq: run.external.seq, fingerprint: run.approved ?? "" } }) })
-      if (request && (!answer.ok || answer.run.status !== "device" || answer.run.place !== this.#self || answer.run.clientKey !== run.clientKey ||
-          answer.run.project !== registered.key || answer.run.automation !== run.automation || answer.run.occurrence !== run.occurrence ||
-          answer.run.external?.id !== request.id || answer.run.external.account !== api.accountId?.() ||
-          answer.run.external.executor !== request.owner || answer.run.external.work !== "claimed" || answer.run.fingerprint !== run.approved))
-        return { unreachable: "The external request changed before it could be claimed." }
+      const answer = await api.claim({ project: registered.key, id: run.automation, occurrence: run.occurrence, cause: run.cause })
       return answer.ok ? { claimed: true } : { held: answer.run }
     },
     decline: async (project, run, why) => {
       const api = this.#deps.api()
       const registered = this.#registration(project, run.automation)
       if (!api || !registered) return
-      if (run.external) {
-        if (run.external.request.account === api.accountId?.()) await api.decide?.({ project: registered.key, id: run.automation, occurrence: run.occurrence, request: run.external.request.id, seq: run.external.seq, action: { kind: "stop" } })
-        return
-      }
       await api.decline({ project: registered.key, id: run.automation, occurrence: run.occurrence, why: why.slice(0, 2000) })
     },
     record: (project, run) => cloudRunRecord(project, run, this.#self),
@@ -383,16 +367,6 @@ export class AutomationCloud {
         const project = store.cloudRegistrations().find((each) => each.key === run.project && each.id === run.automation)?.project
         if (!project) continue
         try {
-          if (run.external) {
-            if (run.external.account !== api.accountId?.() || !this.#self || run.place !== this.#self) continue
-            if (run.status === "offered") await automations.offered(project, run)
-            else {
-              const local = store.run(project, run.automation, run.occurrence)
-              if (local && !local.cloud) await automations.externalUpdate(project, run)
-              else await automations.recordCloud(cloudRunRecord(project, run, this.#self))
-            }
-            continue
-          }
           // A failed head the account offered this device: Fix failing checks takes it, in the pull request's checkout.
           if (run.status === "offered" && run.place !== undefined && run.place === this.#self && this.#deps.pullOffered && run.occurrence.startsWith("checks-")) await this.#deps.pullOffered(run)
           else if (run.status === "offered" && run.place !== undefined && run.place === this.#self) await automations.offered(project, run)
@@ -410,27 +384,7 @@ export class AutomationCloud {
     } catch (error) {
       hostWarn("automations", "what the cloud account stopped firing couldn't be read", { error: error instanceof Error ? error.message : String(error) })
     }
-    await this.#receipts(api)
     await this.#proposals()
-  }
-
-  /** The local run is its own durable outbox. A matching later feed row acknowledges a receipt. */
-  async #receipts(api: AutomationCloudApi): Promise<void> {
-    if (!api.decide) return
-    const { store, automations } = this.#deps
-    for (const { project, id, key } of store.cloudRegistrations()) {
-      for (const run of store.runs(project, id)) {
-        if (!run.external || run.cloud || !run.thread) continue
-        const { request, seq } = run.external
-        if (request.account !== api.accountId?.() || !["claimed", "running", "stopping", "uncertain"].includes(request.work)) continue
-        const work = run.status === "completed" ? "finished" : run.status === "skipped" ? "cancelled"
-          : run.status === "failed" || run.status === "failed-to-start" ? "failed" : "running"
-        if (work === "running" && (request.turn || !run.to?.fin)) continue
-        const { conversation, request: turn } = run.thread
-        const row = await api.decide({ project: key, id, occurrence: run.occurrence, request: request.id, seq, action: { kind: "receipt", work, turn: { conversation, request: turn } } })
-        if (row) await automations.externalUpdate(project, row)
-      }
-    }
   }
 
   /**

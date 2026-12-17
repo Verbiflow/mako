@@ -5,11 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
-import { LINK_VERSION, Payload, PROTOCOL_VERSION, problem } from "@mako/protocol"
+import { Payload } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { WaitingMessage } from "@mako/protocol/waiting"
-import { LISTED_PER_OWNER, mayReplace, sameListed, SessionsReportSchema, type ListedSession } from "@mako/protocol/thread-listing"
+import { LISTED_PER_OWNER, type ListedSession } from "@mako/protocol/thread-listing"
 import { finsAsChildren } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -27,10 +27,9 @@ import { PeerArtifacts } from "@mako/host/conversations/peer-artifacts"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
-import { AdmissionRefusedError } from "@mako/host/contracts/host-connection"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
-import { ACTIVITY_REPORT_MS, ownedSessions, SessionPublisher, withThreadNames, type SessionLink } from "@mako/host/conversations/session-report"
+import { ownedSessions, withThreadNames } from "@mako/host/conversations/session-report"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { SessionIdSchema, ThreadIdSchema, type SessionId } from "@mako/host/contracts/thread-identity"
 import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
@@ -73,11 +72,11 @@ async function pair(t: TestContext, count = 1, options: {
   const older = randomUUID()
   const thread = ThreadIdSchema.parse(randomUUID())
   const sessions = new Map<string, SessionId>([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
-  const owned = (clock: number, working: boolean | "waiting" = false, activity = last, revision = 1) => ownedSessions({
+  const publish = (clock: number, working: boolean | "waiting" = false) => withThreadNames(ownedSessions({
     summaries: () => [parent, older].map(id => ({
       session: { id, ...options.native && id === parent && { nativeId: "listed-parent" }, status: id === parent && working ? "running" : "ready", harness: "codex", cwd: "",
         connection: "connected", modes: [], currentMode: null, configOptions: [] },
-      createdAt: created, revision: id === parent ? revision : 1,
+      createdAt: created, revision: 1,
     })),
     roster: id => id === parent ? agents : undefined,
     work: () => working === "waiting" ? [{
@@ -85,9 +84,8 @@ async function pair(t: TestContext, count = 1, options: {
     }] : [],
     native: () => [], activity: () => undefined, waitingOn: () => undefined, hidden: () => new Set(),
     placement: id => ({ thread, session: sessions.get(id)! }), titles: () => new Map(), executions: () => new Map(),
-    lastMoved: id => id === parent && !options.old ? activity : created, sessionOrder: p => p.session === sessions.get(parent) ? 1 : 0, now: () => clock,
-  })
-  const publish = (clock: number, working?: boolean | "waiting") => withThreadNames(owned(clock, working), harness => harness).map((report): ListedSession => ({
+    lastMoved: id => id === parent && !options.old ? last : created, sessionOrder: p => p.session === sessions.get(parent) ? 1 : 0, now: () => clock,
+  }), harness => harness).map((report): ListedSession => ({
     ...report, listedAt: at, runsOn: { kind: "device", deviceId: mac },
   }))
   const rows = publish(now, options.busy)
@@ -104,8 +102,8 @@ async function pair(t: TestContext, count = 1, options: {
   const catalog = new Map([["listed-parent", false]])
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
-    unreachable: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
-    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, epoch: "owner", revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
+    enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
+    before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
   const calls: string[] = []
@@ -115,7 +113,7 @@ async function pair(t: TestContext, count = 1, options: {
   const eventsFor = new Map<string, (notice: AccountListNotice) => void>()
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
-    epoch: state.epoch, revision: state.revision, requests: [], permissions: [], base: null,
+    epoch: "owner", revision: state.revision, requests: [], permissions: [], base: null,
     blocks: options.long && listed.conversation === parent
       ? Array.from({ length: 161 }, (_, index) => ({ type: "text", text: "part-" + index, id: "reply-" + index }))
       : [{ type: "text", text: state.text + listed.conversation, id: "answer" }],
@@ -133,9 +131,6 @@ async function pair(t: TestContext, count = 1, options: {
         assert.deepEqual(operation.target, { kind: "runtime", runtimeId: "d-" + mac })
         state.requestBytes += Buffer.byteLength(operation.input.text)
         operations.push({ op: operation.op, passive: !!operation.passive })
-        if (state.unreachable && operation.op === "host.live-read")
-          return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
-            problem: problem("unavailable", "Reconnecting", operation.correlationId, "not-applied", { status: 503 }) }
         const response = await client.call(operation, signal)
         if (!response.ok) state.failures++
         state.bytes += Buffer.byteLength(JSON.stringify(response))
@@ -272,11 +267,7 @@ async function pair(t: TestContext, count = 1, options: {
         await state.before(id)
         return encodeRuntimeValue(file)
       }
-      if (channel === "mako:thread-watched") return encodeRuntimeValue(undefined)
-      if (channel === "mako:live-state") {
-        await state.before(id)
-        return encodeRuntimeValue(value?.session)
-      }
+      if (channel === "mako:live-state") return encodeRuntimeValue(value?.session)
       if (channel === "mako:live-read") {
         if (state.mixed) return encodeRuntimeValue({ old: true })
         const access = (): PeerHistoryAccess | undefined => value && state.enrolled ? {
@@ -289,13 +280,11 @@ async function pair(t: TestContext, count = 1, options: {
         const cold = async () => {
           if (!state.cold || !value || id !== parent) return
           const folder = join(root, mac)
-          let journal = ColdJournal.open(folder, id)
-          if (!journal && !state.coldReads) {
+          if (!state.coldReads++) {
             const writer = new LiveJournal(folder, id)
             try { writer.commit(value) } finally { writer.close() }
-            journal = ColdJournal.open(folder, id)
           }
-          state.coldReads++
+          const journal = ColdJournal.open(folder, id)
           assert.ok(journal)
           return { journal, snapshot: { ...value, blocks: [] }, still: () => true }
         }
@@ -339,20 +328,15 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { home, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
-    batch: (epoch?: string) => {
-      const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, epoch, revision: state.revision, updates: [] } })
+  return { output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+    batch: () => {
+      const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, revision: state.revision, updates: [] } })
       owner.live(parent, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)), { n: 1 })
     },
     listedFins: () => events.flatMap(event => event.type === "live-listed" ?
       decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
       .filter(item => item.session.id === row.conversation).at(-1)?.fins?.length,
     routes: () => readFile(join(root, windows, "conversations.json"), "utf8"),
-    restart: async () => {
-      await router.dispose()
-      router = await launch(windows)
-      await t.waitFor(() => assert.ok(router.has(row.conversation)))
-    },
     offline: async (ready?: string) => {
       owner.close()
       state.quiet = true
@@ -360,141 +344,13 @@ async function pair(t: TestContext, count = 1, options: {
       router = await launch(windows)
       await t.waitFor(() => assert.ok(router.has(ready ?? (catalog.has("listed-parent") ? row.conversation : sibling.conversation))))
     },
-    online: async (listed = true) => {
+    online: async () => {
       owner = await serve()
-      if (!listed) return
       state.quiet = false
       change({ type: "device-quiet", deviceId: mac, since: null })
     },
   }
 }
-
-for (const scenario of ["after a bare reconnect", "at the same timestamp across owner restart", "after a lost listing on an open link"]) test(`an unopened desktop gets the last owner edit ${scenario}`, async t => {
-  const sameTime = scenario === "at the same timestamp across owner restart"
-  const drop = scenario === "after a lost listing on an open link"
-  const sizes: number[] = []
-  const d = await pair(t, 0)
-  await d.filled()
-  const id = d.row.conversation
-  const start = Date.parse(d.row.activityAt)
-  t.mock.timers.enable({ apis: ["Date"], now: start })
-  const folder = join(d.root, d.mac)
-  let journal = new LiveJournal(folder, id)
-  const initial = { ...d.page(d.row), activityAt: start }
-  journal.commit(initial)
-  const rows = () => d.owned(Date.now(), false, journal.lastMoved, journal.summary()!.revision)
-  const startPublisher = () => new SessionPublisher({
-    enrollment: () => d.mac,
-    behind: row => d.home.listingBehind(row),
-    rows, rowsOf: () => ({ rows: rows(), threads: new Set([d.row.thread]) }),
-  })
-  let publisher = startPublisher()
-  t.after(() => { publisher.close(); journal.close() })
-  const current: SessionLink = {
-    link: await createFakeGateway().connectRuntime(),
-    served: { version: LINK_VERSION, live: () => true, ephemeral: () => true, sessions: report => {
-      sizes.push(Buffer.byteLength(JSON.stringify(report)))
-      if (drop && sizes.length === 2) return true
-      const changed: ListedSession[] = []
-      for (const row of SessionsReportSchema.parse(report).listed) {
-        const next = { ...row, listedAt: new Date().toISOString(), runsOn: d.row.runsOn }
-        const previous = d.state.rows.find(each => each.session === row.session)
-        assert.ok(previous && mayReplace(previous, next))
-        if (!sameListed(previous, next)) changed.push(next)
-      }
-      if (changed.length) {
-        d.state.rows = d.state.rows.map(row => changed.find(each => each.session === row.session) ?? row)
-        const event = { type: "sessions-listed" as const, sessions: changed }
-        d.change(event)
-        d.eventsFor.get(d.mac)!({ seq: d.state.seq, event })
-      }
-      return true
-    } },
-  }
-  publisher.report(current)
-  assert.equal(d.state.seq, 1)
-  const reads = d.calls.length
-  t.mock.timers.setTime(start + 2_000)
-  d.state.text = "edited"
-  d.state.revision++
-  const edited = { ...d.page(d.row), activityAt: sameTime ? start : Date.now() }
-  journal.commit(edited, initial)
-  publisher.own({ type: "live-batch", batch: { id, revision: d.state.revision, updates: [] } })
-  publisher.report(current)
-  assert.equal(d.state.seq, 1, "an activity change alone waits")
-  d.state.cold = true
-  d.state.text = "only the journal has the edit"
-  await d.restart()
-  d.notice("linked")
-  assert.equal(d.calls.length, reads)
-  assert.ok(d.saved().some(body => body.includes("first" + id)))
-  t.mock.timers.setTime(start + ACTIVITY_REPORT_MS)
-  publisher.report(current)
-  if (drop) {
-    assert.equal(d.state.seq, 1, "the socket accepted a report that never reached the account")
-    assert.equal(sizes.length, 2)
-    t.mock.timers.setTime(start + ACTIVITY_REPORT_MS + 5_000)
-    publisher.report(current)
-    assert.equal(sizes.length, 3)
-    t.mock.timers.setTime(start + ACTIVITY_REPORT_MS + 65_000)
-    publisher.report(current)
-    assert.equal(sizes.length, 3, "the owner heard its own change and stopped")
-  }
-  assert.equal(d.state.seq, 2, "the account learns the final edit even without another batch")
-  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("edited" + id))))
-  assert.deepEqual(d.ids.slice(reads), [id])
-  assert.equal(d.state.coldReads, 1)
-  assert.ok(d.operations.every(op => op.passive))
-  assert.equal(d.watched.size, 0)
-  if (sameTime) {
-    // A second committed edit at the same clock value survives losing every in-memory hint.
-    d.state.revision++
-    d.state.text = "replacement"
-    journal.commit({ ...d.page(d.row), activityAt: start }, edited)
-    d.state.text = "only the journal has the replacement"
-    publisher.close()
-    journal.close()
-    journal = new LiveJournal(folder, id)
-    assert.equal(journal.lastMoved, start)
-    t.mock.timers.setTime(start + ACTIVITY_REPORT_MS * 2)
-    publisher = startPublisher()
-    current.link = await createFakeGateway().connectRuntime()
-    publisher.report(current)
-    assert.equal(d.state.seq, 3)
-    await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("replacement" + id))))
-    assert.deepEqual(d.ids.slice(reads), [id, id])
-    assert.equal(d.state.rows.find(row => row.conversation === id)?.activityAt, d.row.activityAt)
-    assert.equal(d.watched.size, 0)
-    assert.ok(d.operations.every(op => op.passive))
-  }
-  t.diagnostic(JSON.stringify({ sizes, reads: d.calls.length - reads }))
-  await d.offline()
-  assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes((sameTime ? "replacement" : "edited") + id))
-})
-
-test("only an older account echo from the same owner and placement can call for repair", async t => {
-  const d = await pair(t, 0)
-  await d.filled()
-  const report = { ...d.row, displayRevision: 2 }
-  const announce = (row: ListedSession) => d.eventsFor.get(d.mac)!({
-    seq: ++d.state.seq, event: { type: "sessions-listed", sessions: [row] },
-  })
-  assert.equal(d.home.listingBehind(report), true)
-  for (const other of [
-    report, { ...report, displayRevision: 3 }, { ...d.row, generation: 2 },
-    { ...d.row, state: "moving" as const }, { ...d.row, nativeId: "replacement" },
-    { ...d.row, runsOn: { kind: "device" as const, deviceId: d.windows } },
-    { ...d.row, conversation: randomUUID() },
-  ]) {
-    announce(other)
-    assert.equal(d.home.listingBehind(report), false)
-  }
-  d.eventsFor.get(d.mac)!({ seq: ++d.state.seq, event: { type: "sessions-unlisted", sessions: [report.session] } })
-  assert.equal(d.home.listingBehind(report), false)
-  announce(d.row)
-  d.state.enrolled = false
-  assert.equal(d.home.listingBehind(report), undefined)
-})
 
 test("free desktop opens unread parent, second Session and overflow Fin offline after restart", async (t) => {
   const d = await pair(t, 132)
@@ -643,28 +499,6 @@ test("route age hides offline overflow on the quiet desktop even without another
   assert.equal(rows(), 100)
 })
 
-test("a restarted owner can refresh a streamed Session before another batch, even with a lower revision", async t => {
-  const d = await pair(t, 0)
-  const id = d.row.conversation
-  const read = () => readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
-  await d.filled()
-  d.state.epoch = "g1.testhost.one"
-  d.state.revision = 7
-  await read()
-  await t.waitFor(() => assert.ok(d.watched.has(id)))
-  d.batch(d.state.epoch)
-  await t.waitFor(() => assert.ok(d.events.some(event => event.type === "live-batch")))
-  d.state.epoch = "g2.testhost.two"
-  d.state.revision = 1
-  d.state.text = "recovered"
-  assert.equal((await read())?.revision, 1)
-  await t.waitFor(() => assert.ok(d.saved().some(page => page.includes("recovered"))))
-  await d.offline()
-  const reopened = await d.bridge.liveSnapshot(id)
-  assert.ok(reopened?.copy)
-  assert.ok(JSON.stringify(reopened.base?.entries).includes("recovered"))
-})
-
 test("a desktop starts a passive head without a foreground open", async (t) => {
   const d = await pair(t)
   await t.waitFor(() => assert.equal(d.operations[0]?.passive, true))
@@ -705,334 +539,6 @@ test("a foreground selection and joined callers bypass backfill, and the head is
     resume.resolve()
     foreground.resolve()
   }
-})
-
-function accessNotices(events: RuntimeEvent[]) {
-  return events.flatMap(event => event.type === "live-listed"
-    ? decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries
-        .filter(summary => "readRefusal" in summary)
-    : [])
-}
-
-for (const source of ["passive", "another window"]) test(`a refusal from ${source} retires the visible copy without another read`, async t => {
-  const d = await pair(t, 0, { queue: true })
-  await d.filled()
-  const { conversation: id, session } = d.row
-  const sibling = d.sibling.conversation
-  const waiting = { id: randomUUID(), session, conversation: id, from: randomUUID(), at: d.row.listedAt, text: "Queued" }
-  d.state.waiting.push(waiting)
-  d.row.project = { folder: "/home/example/store" }
-  await d.restart()
-  const listed = d.router.summaries().find(item => item.session.id === id)?.rail?.source
-  assert.ok(listed)
-  const project = () => d.router.projectDevice({ source: listed, folder: "/home/example/store" })
-  assert.equal(await project(), d.windows)
-  d.state.unreachable = true
-  const read = (key: string, client: string) => withHostClient(client, () =>
-    readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(key, part)))
-  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
-  t.after(() => {
-    Reflect.deleteProperty(globalThis, "window")
-    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
-    unlistLive([id, sibling])
-  })
-  listLive(d.router.summaries())
-  for (const key of [id, sibling]) {
-    applyLiveSnapshot(await read(key, "reader-a"), undefined, undefined, true)
-    assert.ok(acpStore.get().conversations[key]?.base)
-  }
-  const start = d.events.length
-  const notices = () => accessNotices(d.events.slice(start))
-  d.state.unreachable = false
-  d.hidden.add(threadArchiveKey({ kind: "live", id }))
-  if (source === "passive") {
-    d.change({ type: "sessions-listed", sessions: [{ ...d.row, changedAt: new Date().toISOString() }] })
-    await t.waitFor(() => assert.equal(d.saved().length, 1))
-  } else await assert.rejects(read(id, "reader-b"), /no longer shared/)
-  const calls = d.operations.length
-  listLive(notices())
-  const held = acpStore.get().conversations[id]
-  assert.equal(held?.base, undefined, "window A must release the visible page")
-  assert.equal(held?.projection, undefined)
-  assert.equal(held?.kind === "live" && held.readRefusal, "sharing")
-  await assert.rejects(project(), /no longer shared/)
-  assert.ok(acpStore.get().conversations[sibling]?.base)
-  assert.equal(d.operations.length, calls)
-  assert.deepEqual(d.state.waiting, [waiting])
-  await assert.rejects(read(id, "reader-b"), /no longer shared/)
-  assert.equal(notices().length, 1, "repeat refusals do not trigger more notices")
-  d.hidden.clear()
-  await read(id, "reader-b")
-  await t.waitFor(() => assert.equal(notices().length, 2))
-  assert.equal(await project(), d.windows)
-  assert.equal(notices()[1]?.readRefusal, null, "a verified head restores access at the same revision")
-  await d.filled()
-  assert.deepEqual(d.state.waiting, [waiting])
-})
-
-
-test("a late refusal shared by two windows cannot close a newer successful view", async t => {
-  const d = await pair(t, 0)
-  await d.filled()
-  const id = d.row.conversation
-  const sent = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
-  d.state.before = async () => {
-    sent.resolve()
-    await release.promise
-    throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
-  }
-  const read = (client: string, wide?: true) => withHostClient(client, () => d.bridge.liveRead(id, { kind: "snapshot", wide }))
-  const cursor = d.events.length
-  const old = Promise.allSettled([read("a"), read("b")])
-  await sent.promise
-  d.state.before = async () => {}
-  d.state.text = "newer"
-  d.state.revision++
-  assert.ok((await read("b", true)).data.includes("newer"))
-  release.resolve()
-  const replies = await old
-  for (const reply of replies) {
-    assert.equal(reply.status, "rejected")
-    assert.doesNotMatch(String(reply.reason), /no longer shared/)
-  }
-  assert.equal(accessNotices(d.events.slice(cursor)).length, 0)
-  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("newer"))))
-})
-
-test("idle passive refusals stay silent and an unlisted placement leaves no refusal on disk", async t => {
-  const d = await pair(t, 0)
-  await d.filled()
-  await d.restart()
-  const id = d.row.conversation
-  const cursor = d.events.length
-  const disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
-  t.after(() => disk.close())
-  const count = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
-  d.hidden.add(threadArchiveKey({ kind: "live", id }))
-  const before = d.operations.length
-  d.change({ type: "sessions-listed", sessions: [{ ...d.row, changedAt: new Date().toISOString() }] })
-  await t.waitFor(() => assert.equal(count(), 1))
-  assert.deepEqual(d.operations.slice(before), [{ op: "host.live-read", passive: true }])
-  assert.equal(accessNotices(d.events.slice(cursor)).length, 0)
-  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
-  assert.equal(count(), 0)
-})
-
-test("a fresh foreground head can clear an old Session's refusal without renewing its history", async t => {
-  const d = await pair(t, 0)
-  await d.filled()
-  t.mock.timers.enable({ apis: ["Date"], now: d.now + SYNC_WINDOW_MS + 60_000 })
-  await d.restart()
-  await t.waitFor(() => assert.deepEqual(d.saved(), []))
-  const id = d.row.conversation
-  const start = d.events.length
-  const read = () => d.bridge.liveRead(id, { kind: "snapshot" })
-  d.hidden.add(threadArchiveKey({ kind: "live", id }))
-  await assert.rejects(read(), /no longer shared/)
-  d.hidden.clear()
-  assert.ok((await read()).data.includes("first"))
-  assert.deepEqual(accessNotices(d.events.slice(start)).map(s => s.readRefusal), ["sharing", null])
-  assert.deepEqual(d.saved(), [])
-})
-
-function returnedReaders(events: RuntimeEvent[]) {
-  return events.flatMap(event => {
-    if (event.type !== "live-listed") return []
-    const result = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload)
-    return result.ownerBack ? result.summaries.map(s => s.session.id) : []
-  })
-}
-
-test("a cold reader keeps only authorized pages on a broken link and rejoins several Threads without sending", async t => {
-  const d = await pair(t, 0, { queue: true })
-  const many = Array.from({ length: 10 }, () => ({
-    ...d.row, conversation: randomUUID(), session: randomUUID(), thread: randomUUID(),
-  }))
-  d.state.rows.push(...many)
-  d.change({ type: "sessions-listed", sessions: d.state.rows })
-  await d.filled(12)
-  const { conversation: id, session } = d.row
-  const message = { id: randomUUID(), session, conversation: id, from: randomUUID(), at: d.row.listedAt, text: "Queued" }
-  d.state.waiting.push(message)
-  d.state.unreachable = true
-  await d.restart()
-  const read = (key: string) => readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(key, part))
-  const selected = [id, d.sibling.conversation, many[9]!.conversation]
-  const saved = await Promise.all(selected.map(read))
-  assert.deepEqual(saved.map(s => s.session.id), selected)
-  for (const view of saved) {
-    assert.ok(view.copy?.recovering)
-    assert.ok(JSON.stringify(view.base).includes(view.session.id))
-  }
-  assert.equal(saved[0]?.requests[0]?.id, message.id)
-  const before = d.operations.length
-  const part = await d.bridge.liveRead(id, { kind: "detail", token: saved[0]!.history!.token, at: { kind: "base", id: "answer" } })
-  assert.ok(part.data.includes("first"))
-  assert.equal((await d.bridge.liveRead(id, { kind: "part", record: part.record, offset: 0 })).data, part.data)
-  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /refresh/i)
-  assert.equal(d.operations.length, before, "no owner calls for local details and no live send")
-  assert.deepEqual(d.state.waiting, [message])
-  d.state.revision++
-  d.state.text = "returned"
-  d.state.unreachable = false
-  const cursor = d.events.length
-  d.notice("linked")
-  const returned = () => returnedReaders(d.events.slice(cursor))
-  await t.waitFor(() => assert.deepEqual(new Set(returned()), new Set(selected)))
-  for (const key of selected) {
-    const fresh = await read(key)
-    assert.equal(fresh.copy, undefined)
-    assert.ok(JSON.stringify(fresh.blocks).includes("returned" + key))
-  }
-  assert.equal(returned().length, selected.length)
-  assert.ok(d.operations.every(op => op.op === "host.live-read"))
-  assert.deepEqual(d.state.waiting, [message])
-})
-
-test("an explicit owner refusal closes one saved view until fresh authority returns", async t => {
-  const d = await pair(t, 0)
-  await d.filled()
-  const id = d.row.conversation
-  d.state.unreachable = true
-  const copy = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
-  d.state.unreachable = false
-  const key = threadArchiveKey({ kind: "live", id })
-  d.hidden.add(key)
-  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /no longer shared/)
-  await assert.rejects(d.bridge.liveRead(id, { kind: "detail", token: copy.history!.token, at: { kind: "base", id: "answer" } }))
-  d.state.unreachable = true
-  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }))
-  assert.ok((await d.bridge.liveRead(d.sibling.conversation, { kind: "snapshot" })).data.includes("recovering"))
-  d.hidden.clear()
-  d.state.unreachable = false
-  d.state.text = "approved"
-  d.state.revision++
-  assert.ok((await d.bridge.liveRead(id, { kind: "snapshot" })).data.includes("approved"))
-  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("approved"))))
-  await d.offline()
-  assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("approved"))
-})
-
-test("a conflicting owner cannot fall back to an older head or its queue on restart", async t => {
-  const d = await pair(t, 0, { queue: true })
-  await d.filled()
-  const id = d.row.conversation
-  d.state.before = async key => {
-    if (key === id) throw new AdmissionRefusedError("The devices disagree about where this conversation runs.")
-  }
-  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /devices disagree/)
-  await d.offline()
-  await assert.rejects(d.bridge.liveSnapshot(id), /devices disagree/)
-  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /devices disagree/)
-  assert.ok((await d.bridge.liveSnapshot(d.sibling.conversation))?.base)
-  assert.deepEqual(d.state.waiting, [])
-})
-
-test("a cold viewer with idle listings revalidates only open refusals on the next link", async t => {
-  const d = await pair(t, 0, { queue: true })
-  await d.filled()
-  const id = d.row.conversation
-  const sibling = d.sibling.conversation
-  for (const key of [id, sibling]) d.hidden.add(threadArchiveKey({ kind: "live", id: key }))
-  await d.restart()
-  const cursor = d.events.length
-  d.notice("linked")
-  const read = (key: string) => d.bridge.liveRead(key, { kind: "snapshot" })
-  for (const key of [id, sibling]) await assert.rejects(read(key), /no longer shared/)
-  assert.deepEqual(returnedReaders(d.events.slice(cursor)), [], "a cold link cannot start a foreground read by itself")
-  assert.equal(d.saved().length, 0)
-  const start = d.operations.length
-  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /refresh/i)
-  assert.deepEqual(d.state.waiting, [])
-  assert.equal(d.operations.length, start)
-  await d.bridge.threadWatched(sibling, false)
-  d.hidden.delete(threadArchiveKey({ kind: "live", id }))
-  d.state.text = "permitted"
-  d.state.revision++
-  d.notice("linked")
-  await t.waitFor(() => assert.deepEqual(returnedReaders(d.events.slice(cursor)), [id]))
-  assert.ok((await read(id)).data.includes("permitted"))
-  await assert.rejects(read(sibling), /no longer shared/)
-  await t.waitFor(() => assert.equal(d.saved().length, 1))
-  await d.offline()
-  assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("permitted"))
-  await assert.rejects(d.bridge.liveSnapshot(sibling), /no longer shared/)
-  await assert.rejects(d.bridge.livePrompt(sibling, randomUUID(), "Draft", []), /no longer shared/)
-  assert.deepEqual(d.state.waiting, [])
-})
-
-test("a verified owner read replaces a selected copy while the account still says quiet", async t => {
-  const d = await pair(t, 3, { queue: true })
-  await d.filled()
-  await d.offline()
-  const id = d.row.conversation
-  const start = d.operations.length
-  const copy = await d.bridge.liveSnapshot(id)
-  assert.ok(copy?.copy)
-  assert.equal(d.operations.length, start, "opening a quiet desktop never waits for a round trip")
-  d.state.text = "returned"
-  d.state.revision++
-  await d.online(false)
-  const cursor = d.events.length
-  d.notice("linked")
-  await t.waitFor(() => assert.ok(d.events.slice(cursor).some(event => event.type === "live-listed" &&
-    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).ownerBack)))
-  assert.deepEqual(d.operations.slice(start), [{ op: "host.live-state", passive: true }])
-  const restored = d.events.slice(cursor).flatMap(event => event.type === "live-listed" ?
-    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
-  assert.deepEqual(restored.map(row => [row.session.id, row.quietSince, row.quietWhy]), [[id, undefined, undefined]])
-  const read = await d.bridge.liveRead(id, { kind: "snapshot", epoch: copy.epoch })
-  assert.ok(read.data.includes("returned"))
-  assert.ok(!read.data.includes('"copy":'))
-  await t.waitFor(() => assert.ok(d.watched.has(id)))
-  assert.deepEqual(d.state.waiting, [])
-  d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
-  const before = d.operations.length
-  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
-  assert.equal(d.operations.length, before, "a later sleep retires the proof")
-})
-
-test("a passive proof while still listed as quiet never turns a queue request into a live send", async t => {
-  const d = await pair(t, 0, { queue: true })
-  await d.filled()
-  await d.offline()
-  const id = d.row.conversation
-  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
-  await d.online(false)
-  d.notice("linked")
-  await t.waitFor(() => assert.ok(d.events.some(event => event.type === "live-listed" &&
-    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).ownerBack)))
-  const before = d.operations.length
-  const requestId = randomUUID()
-  const receipt = await d.bridge.livePrompt(id, requestId, "Review", [])
-  assert.equal(receipt.status, "queued")
-  assert.deepEqual(d.state.waiting.map(item => item.id), [requestId])
-  assert.equal(d.operations.length, before)
-})
-
-test("a later sleep announcement wins over an in-flight owner check", async t => {
-  const d = await pair(t)
-  await d.filled()
-  await d.offline()
-  const id = d.row.conversation
-  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
-  await d.online(false)
-  const checking = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
-  d.state.before = async () => { checking.resolve(); await release.promise }
-  d.notice("linked")
-  try {
-    await checking.promise
-    d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
-  } finally {
-    release.resolve()
-  }
-  await new Promise<void>(resolve => setImmediate(resolve))
-  assert.ok((await d.bridge.liveSnapshot(id))?.copy)
-  assert.ok(!d.events.some(event => event.type === "live-listed" &&
-    decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).ownerBack))
 })
 
 test("owner return refreshes an offline Fin even when the parent has never been opened", async t => {

@@ -9,7 +9,6 @@ import { automationBriefText, type AutomationDefinitionInput, type AutomationPro
 import { ForwardedOutcomeSchema, type ForwardedOutcome } from "@mako/host/contracts/config-proposals"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { projectKey } from "@mako/protocol/account-rules"
-import { AutomationRoutes } from "@mako/host/conversations/automation-routes"
 import { AutomationCloud, cloudRunRecord, registrationOf, wantsCloud, type AutomationCloudApi } from "@mako/host/workspaces/automation-cloud"
 import { AutomationStore } from "@mako/host/workspaces/automation-store"
 import { UserAutomations } from "@mako/host/workspaces/user-automations"
@@ -116,11 +115,11 @@ interface World {
 }
 
 let worlds = 0
-function makeWorld(open: string[], options: { relays?: boolean; repository?: boolean; name?: string; user?: UserAutomations; routes?: AutomationRoutes; stopped?: string[]; state?: string; account?: FakeAccount } = {}): World {
+function makeWorld(open: string[], options: { relays?: boolean; repository?: boolean; name?: string; user?: UserAutomations } = {}): World {
   worlds += 1
   const name = options.name
-  const store = new AutomationStore(join(scratch, options.state ?? `state-${worlds}`))
-  const account = options.account ?? new FakeAccount()
+  const store = new AutomationStore(join(scratch, `state-${worlds}`))
+  const account = new FakeAccount()
   const starts: AutomationLaunch[] = []
   const threads = new Map<string, AutomationThreadReading>()
   const told: World["told"] = []
@@ -135,19 +134,13 @@ function makeWorld(open: string[], options: { relays?: boolean; repository?: boo
     scheduler: { start: () => () => {} },
     emit: (event) => void events.push(event),
     openProjects: () => open,
-    externalTurn: (owner, key) => options.routes?.externalTurn(owner, key),
     startThread: async (launch) => {
       starts.push(launch)
-      if (options.routes) {
-        const routed = await options.routes.route(launch)
-        assert.ok(routed.kind === "apex")
-        return { conversation: routed.conversation, to: routed.to }
-      }
       threads.set(launch.conversationId, { state: "working" })
       return {}
     },
     threadOf: (conversation) => threads.get(conversation) ?? { state: "unknown" },
-    stopThread: async (id, request) => void options.stopped?.push(`${id}/${request}`),
+    stopThread: async () => {},
     runGate: async () => ({ exit: 0, stdout: "", stderr: "" }),
     head: async () => undefined,
     tell: async (conversation, _request, text) => void told.push({ conversation, text }),
@@ -342,85 +335,6 @@ await test("an account from before Fix failing checks refuses it: it waits on it
   w.account.knowsPullChecks = true
   await w.cloud.sync()
   assert.ok(w.account.registered.has(`${USER_AUTOMATIONS}\0fix-checks`))
-})
-
-await test("an external comment goes to its approved Fin once and only the exact turn status leaves this device", async () => {
-  const apex = crypto.randomUUID()
-  const account = crypto.randomUUID()
-  const address = { service: "github" as const, installation: "app", scope: "34", actors: ["42"], apex }
-  const definition: AutomationDefinitionInput = { ...onRelease, to: `apex:${apex}`, address, start: { access: "ask" }, triggers: [{ kind: "github", repo: "acme/app", event: "issue_comment" }] }
-  assert.equal(AutomationDefinitionSchema.safeParse({ ...definition, thread: "standing" }).success, false)
-  assert.equal(AutomationDefinitionSchema.safeParse({ ...definition, start: { access: "full" } }).success, false)
-  const folder = await project([definition])
-  const stopped: string[] = []
-  const sent: string[] = []
-  const receipts: string[] = []
-  const session = crypto.randomUUID()
-  const routes: AutomationRoutes = new AutomationRoutes({
-    apexes: () => ({
-      list: () => [{ thread: apex, name: "Support", handle: "support", description: "Help", createdAt: 1, from: "new", by: "person", folder }],
-      named: () => assert.fail("no fuzzy lookup"), deliver: () => assert.fail("no standing conversation"), tell: () => {},
-    }),
-    live: { held: () => undefined, editQueued: () => {} },
-    records: () => undefined, router: () => undefined, sessionOf: owner => owner === apex ? session : undefined,
-    startFin: async (caller, input) => {
-      assert.deepEqual(caller, { kind: "agent", session })
-      assert.equal(input.place, "here")
-      assert.equal(input.access, "ask")
-      sent.push(input.brief.objective)
-      return { name: "review", conversation: routes.externalTurn(apex, input.clientKey)!.conversation, state: "working", next: "", tree: { running: 1, started: 1, of: { running: 1, started: 1 } } }
-    },
-  })
-  const options = { routes, stopped, state: "external-test", account: new FakeAccount() }
-  const w = makeWorld([folder], options)
-  await turnOn(w, folder, definition.id)
-  await w.cloud.sync()
-  const registered = w.account.registered.get(`${KEY}\0${definition.id}`)!
-  assert.deepEqual(registered.address, address)
-  let current = crypto.randomUUID()
-  w.account.api.accountId = () => current
-  const external = { id: crypto.randomUUID(), account, service: address.service, installation: "app", scope: "34", actor: "42", destination: "3", owner: apex, work: "accepted" as const, reply: { state: "owed" as const } }
-  const offer = w.account.write({ automation: definition.id, project: KEY, occurrence: "github-comment-1", cause: { kind: "event", source: "github", event: "issue_comment", id: "1", summary: "comment" }, event: { body: "outside words" }, fingerprint: registered.fingerprint, status: "offered", place: MAC, external })
-  let row = offer
-  w.account.api.claim = async input => {
-    assert.deepEqual(input.external, { seq: row.seq, request: external.id, fingerprint: registered.fingerprint })
-    row = w.account.write({ ...row, status: "device", external: { ...external, work: "claimed", executor: apex } })
-    return { ok: true, run: row }
-  }
-  w.account.api.decide = async input => {
-    assert.equal(input.seq, row.seq)
-    assert.ok(input.action.kind === "receipt")
-    receipts.push(JSON.stringify(input))
-    row = w.account.write({ ...row, external: { ...row.external!, work: input.action.work, turn: input.action.turn } })
-    return row
-  }
-  await w.cloud.feed()
-  assert.equal(sent.length, 0, "a different account never takes it")
-  current = account
-  await w.automations.offered(folder, { ...offer, external: { ...external, actor: "different" } })
-  await w.automations.offered(folder, { ...offer, fingerprint: "stale" })
-  assert.equal(sent.length, 0)
-  row = w.account.write(offer)
-  await w.cloud.feed()
-  assert.equal(sent.length, 1)
-  assert.match(sent[0]!, /outside words/)
-  assert.equal(row.external?.work, "running")
-  const turn = row.external!.turn!
-  const restarted = makeWorld([folder], options)
-  await restarted.automations.start()
-  await restarted.automations.offered(folder, offer)
-  assert.equal(sent.length, 1, "an unknown start is never replayed")
-  row = w.account.write({ ...row, external: { ...row.external!, work: "stopping" } })
-  await restarted.cloud.feed()
-  await restarted.automations.externalUpdate(folder, row)
-  assert.deepEqual(stopped, [`${turn.conversation}/${turn.request}`])
-  restarted.threads.set(turn.conversation, { state: "ended", status: "done", summary: "private steering" })
-  await restarted.automations.tick(restarted.clock.now)
-  await restarted.cloud.feed()
-  assert.equal(row.external?.work, "finished")
-  assert.equal(row.external?.reply.state, "owed")
-  assert.equal(receipts.length, 2)
-  assert.doesNotMatch(receipts.join(""), /private steering|outside words/)
 })
 
 /* ------------------------------------------------------------------ the feed */

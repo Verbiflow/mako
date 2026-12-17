@@ -410,10 +410,6 @@ interface HistoryRecord {
 export class HistoryRecords {
   readonly #records = new Map<string, HistoryRecord>()
 
-  holds(id: string, key: string): boolean {
-    return this.#records.get(key)?.id === id
-  }
-
   /** Whether as many reads as may run at once are still being read. */
   busy(): boolean {
     return [...this.#records.values()].filter(record => !record.next.done).length >= MAX_ACTIVE_READS

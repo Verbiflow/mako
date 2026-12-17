@@ -1,4 +1,3 @@
-import { RETAINED_HISTORY_PATH, RetainedAnswerSchema, type RetainedRequest } from "@mako/protocol/retained-history"
 import { DESKTOP_GIT_READ, DesktopGitReadSchema } from "@mako/protocol/desktop-git"
 import { desktopGitRead, type DesktopGitInput, type DesktopGitSigner } from "./desktop-git.js"
 import { SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
@@ -7,7 +6,7 @@ import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRun
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
-import { type ExternalClaim, type ExternalDecision, AccountPullsSchema, AUTOMATIONS_PATH, AUTOMATIONS_RUNS_VERSION, CloudClaimSchema, CloudHookSchema, CloudRunSchema, PullClaimAnswerSchema, PULLS_PATH, type AccountPull, type PullClaimAnswer, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
+import { AccountPullsSchema, AUTOMATIONS_PATH, AUTOMATIONS_RUNS_VERSION, CloudClaimSchema, CloudHookSchema, CloudRunSchema, PullClaimAnswerSchema, PULLS_PATH, type AccountPull, type PullClaimAnswer, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { UsageDestination } from "./account-digest.js"
 import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadDesktopPath, ThreadDesktopSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadDesktop, type ThreadMachine } from "@mako/protocol/machine-time"
@@ -819,11 +818,6 @@ export class CloudAccounts {
     return SessionListingsSchema.parse(await (await this.#call("sessions.list", "GET", "/v1/sessions")).json())
   }
 
-  async retainedHistory(request: RetainedRequest) {
-    const response = await this.#call("sessions.retained", "POST", RETAINED_HISTORY_PATH, request, false, [404])
-    return response.status === 404 ? undefined : RetainedAnswerSchema.parse(await response.json())
-  }
-
   async historyHeads(check: HistoryHeads): Promise<HistoryReceipt | undefined> {
     const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH + "/heads", check, false, [404])
     return response.status === 404 ? undefined : HistoryReceiptSchema.parse(await response.json())
@@ -1161,8 +1155,8 @@ export class CloudAccounts {
 
   /** One automation registered with the account (`PUT /v1/automations`): 200, or 409 with why it wasn't. */
   async registerAutomation(automation: CloudAutomation): Promise<{ ok: true } | { conflict: string }> {
-    const response = await this.#call("automations.register", "PUT", automation.address ? `${AUTOMATIONS_PATH}/external` : AUTOMATIONS_PATH, automation, false, [404, 409])
-    return !response.ok ? { conflict: await problemOf(response, "The cloud account wouldn't register it.") } : { ok: true }
+    const response = await this.#call("automations.register", "PUT", AUTOMATIONS_PATH, automation, false, [409])
+    return response.status === 409 ? { conflict: await problemOf(response, "The cloud account wouldn't register it.") } : { ok: true }
   }
 
   /** What the account no longer fires of its registrations, and why (`GET /v1/automations`): a GitHub trigger whose access went. */
@@ -1187,14 +1181,8 @@ export class CloudAccounts {
   }
 
   /** Claims an occurrence before this Mac runs it: this Mac's (200), or the run that holds it (409). */
-  async claimAutomationRun(input: { project: string; id: string; occurrence: string; cause: CloudRun["cause"]; external?: ExternalClaim }): Promise<CloudClaim> {
+  async claimAutomationRun(input: { project: string; id: string; occurrence: string; cause: CloudRun["cause"] }): Promise<CloudClaim> {
     return CloudClaimSchema.parse(await (await this.#call("automations.claim", "POST", `${AUTOMATIONS_PATH}/claim`, input, false, [409])).json())
-  }
-
-  /** A conditional decision. A conflict never authorizes another attempt on a newer request. */
-  async externalDecision(input: ExternalDecision): Promise<CloudRun | undefined> {
-    const response = await this.#call("automations.external", "POST", `${AUTOMATIONS_PATH}/external/decision`, input, false, [409])
-    return response.ok ? CloudRunSchema.parse(await response.json()) : undefined
   }
 
   /** Declines an occurrence offered to this Mac, saying why. */
@@ -2772,7 +2760,7 @@ export class CloudAccounts {
    */
   async #call(route: CloudRoute, method: CloudRequest["method"], path: string, body?: JsonValue | FileBody, retried = false, answers: readonly number[] | "any" = [], correlationId?: string, original?: AccountEventScope): Promise<CloudResponse> {
     // Bind the first dispatch and its retry before token acquisition can yield to another sign-in.
-    const checkReply = route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route === "sessions.retained" || route.startsWith("messages.")
+    const checkReply = route.startsWith("variables.") || route.startsWith("github-account.") || route.startsWith("sign-ins.") || route === "rules.read" || route === "rules.write" || route === "sessions.list" || route.startsWith("messages.")
     const guarded = checkReply || finAdmission(route) || path === ACCOUNT_USAGE_PATH
     const scope = original ?? (guarded ? this.#enrollment : undefined)
     if (guarded && (!scope || this.#closed)) throw new Removed()

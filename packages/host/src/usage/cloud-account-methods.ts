@@ -1,4 +1,3 @@
-import type { RetainedRequest, RetainedAnswer } from "@mako/protocol/retained-history"
 import type { GitHubDisconnect } from "../contracts/github-sign-in.js"
 import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
 import type { HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
@@ -233,7 +232,6 @@ export interface CloudAccount {
   threadTaking?(threadId: string): Promise<ThreadTaking | undefined>
   /** The account's Sessions as every device lists them (`GET /v1/sessions`), and the account stream's number then. */
   sessionListings?(): Promise<SessionListings>
-  retainedHistory?(request: RetainedRequest): Promise<RetainedAnswer | undefined>
   historyHeads?(check: HistoryHeads): Promise<HistoryReceipt | undefined>
   publishHistory?(page: HistoryWrite): Promise<HistoryReceipt>
   historyPage?(query: HistoryQuery): Promise<HistoryResults | undefined>
@@ -845,7 +843,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     returnState: (threadId, move) => cloud.returnState(threadId, move),
     threadTaking: (threadId) => cloud.threadTaking(threadId),
     sessionListings: () => cloud.sessionListings(),
-    retainedHistory: request => cloud.retainedHistory(request),
     historyHeads: (check) => cloud.historyHeads(check),
     publishHistory: (page) => cloud.publishHistory(page),
     historyPage: (query) => cloud.historyPage(query),
@@ -925,8 +922,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     },
     automations: {
       deviceId: () => cloud.deviceId(),
-      accountId: () => cloud.accountId(),
-      decide: input => cloud.externalDecision(input),
       register: (automation) => cloud.registerAutomation(automation),
       unregister: (project, id) => cloud.unregisterAutomation(project, id),
       issues: () => cloud.automationIssues(),

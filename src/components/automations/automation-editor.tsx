@@ -86,7 +86,6 @@ interface Draft {
   thread: "new" | "standing"
   /** Where its runs go: `new`, `route` or `apex:<handle>` (`AutomationToSchema`). */
   to: string
-  address?: AutomationDefinitionInput["address"]
   gate: boolean
   gateCommand: string
   gateTimeout: string
@@ -131,7 +130,6 @@ function draftOf(project: string, seed: Partial<AutomationDefinitionInput>, id: 
     branch: start.workspace?.branch ?? "",
     thread: seed.thread ?? "new",
     to: seed.to ?? "new",
-    address: seed.address,
     gate: seed.gate !== undefined,
     gateCommand: seed.gate?.command ?? "",
     gateTimeout: String(seed.gate?.timeoutS ?? 60),
@@ -176,7 +174,6 @@ function definitionOf(draft: Draft) {
     },
     thread: draft.thread,
     ...(draft.to !== "new" && { to: draft.to }),
-    ...(draft.address && { address: draft.address }),
     triggers: draft.triggers,
     ...(draft.gate && { gate: { command: draft.gateCommand, timeoutS: numberOr(draft.gateTimeout) ?? 60 } }),
     limits: {

@@ -82,7 +82,7 @@ import type { LiveUpdate } from "@mako/sessions/live-content"
 import type { LiveDriverEvent } from "../contracts/live-conversations.js"
 import type { McpRegistrySnapshot } from "../contracts/mcp-skills-integrations.js"
 import { createLiveEngine } from "./live-engine.js"
-import { codexInstructions, codexLayer } from "./codex/layer.js"
+import { codexLayer } from "./codex/layer.js"
 import { codexCallsConfig, type CodexCallGate } from "./codex/routing.js"
 import { applyLayerEnvironment, layerOf } from "./mako-layer.js"
 import { approvalRoot, type HarnessContext } from "./host.js"
@@ -441,10 +441,8 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       start: async (live, threadId) => {
         // Codex hands an application entry to the model as developer context; never the person's words. It goes only
         // when the thread's transcript lacks it (`CodexPrimer`), not once per process.
-        const current = dispatch.turnInstructions && codexInstructions(dispatch.turnInstructions)
-        if (!live.primer && current) live.primer = new CodexPrimer(current, false)
         const primer = live.primer
-        const entries = primer?.forTurn(current)
+        const entries = primer?.forTurn()
         try {
           return await rpcRequest(live, "turn/start", {
             threadId,

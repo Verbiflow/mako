@@ -363,13 +363,6 @@ async function checkWindow() {
     })()`)
     await frames()
   }
-  const pickOpus = async () => {
-    await press('[data-device-harness="claude"]')
-    await until(`Boolean(document.querySelector('[data-device-model="opus"]'))`, "Claude Code's models on build-box")
-    await press('[data-device-model="opus"]')
-    await until(`document.querySelector('[data-device-model-picker]')?.getAttribute('aria-label') === 'Model on build-box: Opus 4.6'`, "Opus chosen there")
-    await until(`!document.querySelector('[role="menu"]')`, "the menu closed by the choice")
-  }
   const deviceLine = () => evaluate(`document.querySelector('[data-device-start]')?.dataset.deviceHarnessBlock ?? null`)
   await open("", false)
   await setHarness("claude")
@@ -386,7 +379,11 @@ async function checkWindow() {
   assert.match(rows.find(([harness]) => harness === "grok")[2], /Not signed in there$/, "a harness build-box can't sign in from elsewhere")
   await both("cloud-start-16-machine-harnesses", [...composer, '[role="menu"]'])
   // Opus there, on the work account there: what the start carries, nothing of this Mac's.
-  await pickOpus()
+  await press('[data-device-harness="claude"]')
+  await until(`Boolean(document.querySelector('[data-device-model="opus"]'))`, "Claude Code's models on build-box")
+  await press('[data-device-model="opus"]')
+  await until(`document.querySelector('[data-device-model-picker]')?.getAttribute('aria-label') === 'Model on build-box: Opus 4.6'`, "Opus chosen there")
+  await until(`!document.querySelector('[role="menu"]')`, "the menu closed by the choice")
   await press("[data-device-model-picker]")
   await press('[data-device-accounts="claude"]')
   await until(`Boolean(document.querySelector('[data-device-account="work"]'))`, "build-box's Claude Code accounts")
@@ -481,64 +478,6 @@ async function checkWindow() {
   await until(`document.querySelector('[data-place-option="${box}"]')?.getAttribute('aria-disabled') === 'true'`, "no remote to clone")
   assert.equal(await text(`[data-place-option="${box}"]`), "build-box This project has no remote build-box can clone")
   await both("cloud-start-15-no-remote", [...composer, "[data-place-picker]"])
-
-  // The host tab for a listed project is only a placeholder. The composer owns the model and destination.
-  await open("&app=synced-project", false)
-  const welcome = "[data-empty-transcript]"
-  await until(`document.querySelector('[data-empty-transcript]')?.innerText.includes('Claude Opus 5')`, "an ordinary local session retains its own model")
-  await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/unlisted/example', 'remote'))`)
-  await until(`document.querySelector('[data-project-chip]')?.textContent === "example"`, "a draft with no owner selected")
-  assert.doesNotMatch(await text(welcome), /Claude Opus 5/)
-  const newStore = async () => {
-    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', newThreadsInWorktree: false}))`)
-    await until(`Boolean(document.querySelector('[aria-label="New thread in store"]'))`, "the listed project")
-    await click('[aria-label="New thread in store"]')
-    await setHarness("claude")
-    await until(`document.querySelector('[data-device-model-picker]')?.ariaLabel === 'Model on build-box: Sonnet 4.6'`, "the device default")
-    assert.equal(await text(welcome), "What are we working on? store")
-  }
-  const enterDraft = async (value) => {
-    await evaluate("document.querySelector('.composer-input').focus()")
-    await page.insertText(value)
-    await until(`document.querySelector('.composer-input').value === ${JSON.stringify(value)}`)
-  }
-  const submit = async (tuning) => {
-    await evaluate("document.querySelector('.composer-input').focus()")
-    page.sendInputEvent({ type: "keyDown", keyCode: "Enter" })
-    page.sendInputEvent({ type: "keyUp", keyCode: "Enter" })
-    await until("window.__mockDeviceStarts.length === 1", "a single start on the chosen device")
-    assert.deepEqual(await evaluate("window.__mockDeviceStarts"), [
-      { device: box, harness: "claude", cwd: "/home/example/store", worktree: false, cloud: false, tuning },
-    ])
-  }
-  await newStore()
-  await enterDraft("Check the device default")
-  await capture("project-default")
-  await submit({})
-
-  await open("&app=synced-project", false)
-  await newStore()
-  await enterDraft("Keep this on the device")
-  await openPicker()
-  const checkout = label => evaluate(`[...document.querySelectorAll('[data-place-picker] button')].find(button => button.innerText === '${label}').click(), true`)
-  await checkout("Start here…")
-  await until(`document.querySelector('[data-place-picker]')?.innerText.includes('Open here')`)
-  await checkout("Open here")
-  await until(`document.querySelector('[data-run-place="local"]') && document.querySelector('.composer-input').value === ""`, "a separate local composer")
-  assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0)
-  assert.equal(await evaluate("import('/src/state/session.ts').then(({ store }) => store.get().meta.cwd)"), "/Users/someone/store")
-  assert.ok(await evaluate(`Boolean(document.querySelector('[data-tip="Keep this on the device"]'))`), "the remote draft stays in Drafts")
-  assert.doesNotMatch(await text(welcome), /Claude Opus 5/, "the new local project draft uses its own composer")
-  await capture("project-start-here")
-  await open("&app=synced-project", false)
-  await until(`Boolean(document.querySelector('[data-tip="Keep this on the device"]'))`, "the original draft after reload")
-  await click('[data-tip="Keep this on the device"]')
-  await until(`document.querySelector('.composer-input').value === 'Keep this on the device' && document.querySelector('[data-device-model-picker]')?.ariaLabel === 'Model on build-box: Sonnet 4.6'`, "the reopened draft on its device")
-  await press("[data-device-model-picker]")
-  await pickOpus()
-  assert.equal(await text(welcome), "What are we working on? store")
-  await capture("project-reopened")
-  await submit({ model: "opus" })
 
   clearTimeout(watchdog)
   console.log(`Cloud start UI passed. Screenshots: ${shots}`)

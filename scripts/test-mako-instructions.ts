@@ -124,10 +124,6 @@ assert.doesNotMatch(ownAgents, /\b(off|disabled|forbid\w*|not allowed)\b/i, "not
 // A launch with no hook to answer its calls (one not routing them, or Windows without its curl) hears them as rules.
 assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, { callsUnchecked: true })).map((block) => block.id), ["server", "unchecked", "own-agents"])
 assert.deepEqual(carriedBlocks(launchReach(antigravityAcp.layer, {})).map((block) => block.id), ["server", "own-agents"])
-const duplicate = layerOf({ conversationTools: { ...tools, servers: [
-  { name: "mako", url: "https://example.com/other" }, { name: "mako-computer", url: "https://example.com/other" },
-] } })
-assert.deepEqual(duplicate.servers.map(server => server.url), [tools.computerUrl, tools.makoUrl], "a duplicate can't shadow the binding's servers")
 const computerOnly = layerOf({ conversationTools: { token: tools.token, computerUrl: tools.computerUrl } })
 const unchecked = launchReach(antigravityAcp.layer, { callsUnchecked: true })
 assert.equal(acpInstructionText(computerOnly, unchecked), undefined, "a computer grant alone carries no Thread instructions")
@@ -210,13 +206,7 @@ assert.equal(serverTailBlock(CLAUDE_INSTRUCTIONS_CUT), undefined, "nothing is pa
 
 // Over HTTP, as the harnesses connect: the plain URL serves the instructions, Codex's serves none.
 const door = { invoke: async () => ({}), caller: () => ({ kind: "person" as const }), filled: () => ({}) }
-let active = true
-let calls = 0
-const servers = await startConversationMcp({ authorizeAgent() { if (!active) throw new Error("No active turn") } }, async () => ({ content: [] }), [
-  // Authorization must cover even a tool whose implementation does not need the conversation id.
-  server => { server.registerTool("probe", { description: "Count calls", inputSchema: {} }, async () => ({
-    content: [{ type: "text", text: String(++calls) }],
-  })) },
+const servers = await startConversationMcp({ authorizeAgent() {} }, async () => ({ content: [] }), [
   (server, _id, conversation) => registerAgentTools(server, door, conversation === undefined ? undefined : "fin"),
   (server) => registerThreadTools(server, door),
 ])
@@ -281,26 +271,7 @@ try {
   await inProcess.connect(here)
   await reader.connect(there)
   assert.equal(reader.getInstructions(), MAKO_INSTRUCTIONS, "Claude's in-process server keeps them")
-  const http = new Client({ name: "fixture", version: "1" })
-  await http.connect(new StreamableHTTPClientTransport(new URL(grant.makoUrl!), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
-  try {
-    const probe = { name: "probe", arguments: {} }
-    for (const client of [http, reader]) {
-      assert.ok((await client.listTools()).tools.some(tool => tool.name === probe.name))
-      assert.ok(!(await client.callTool(probe)).isError)
-    }
-    assert.equal(calls, 2)
-    active = false
-    for (const client of [http, reader]) await assert.rejects(client.callTool(probe), /No active turn/)
-    active = true
-    servers.revoke("binding", "conversation")
-    await assert.rejects(reader.callTool(probe), /no longer active/)
-    await assert.rejects(http.callTool(probe), { code: 401 })
-    assert.equal(calls, 2, "a stale client never enters the tool even during a new turn")
-  } finally {
-    await http.close()
-    await reader.close()
-  }
+  await reader.close()
 } finally {
   servers.close()
 }

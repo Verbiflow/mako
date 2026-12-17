@@ -334,7 +334,7 @@ export type AgentsListModelResult = AgentsListResult | {
 }
 
 export interface AgentsReadInput {
-  /** The Fin's name or Thread ID, or start:<clientKey> to recover this Session's launch receipt. */
+  /** The Fin's name or Thread ID. */
   child: string
   /** `outcome`: its latest result (done, failed, blocked or needs-input) and how it stands, without later progress or a transcript. */
   view?: "report" | "outcome" | "transcript" | "pulls" | "actions" | "saved"
@@ -467,8 +467,6 @@ export interface AgentsSendInput {
   clientKey: string
 }
 export interface AgentsSent {
-  /** How this local message reached its Fin. A fresh session carries the existing Thread's transcript. */
-  continuity?: "reuse" | "reopen" | "fresh" | "pending" | "uncertain"
   child: string
   name: string
   /** The request the message is in the Fin's conversation: a redirect names it. */
@@ -1036,7 +1034,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         proceed: "Only after an overlap refusal: why these don't collide.",
         context: `Threads it refers to, as [{ thread }]: a thread:<harness>:<id> ref, a Thread ID or a ${FIN_WORD}'s name.`,
         queue: "true: wait for room when its place is full. Absent: a full place refuses, naming where else.",
-        clientKey: `Your key for this start. After a lost reply use agents_read with child start:<clientKey> before deciding what to do.`,
+        clientKey: `Your key for this start: a repeat answers the same ${FIN_WORD}.`,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -1122,7 +1120,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_read",
       description: `For a source ${FIN_WORD}'s report and follow-ups, pass child and omit view. Use view actions only for actions delegated to you, with your exact Thread ID as child. Use outcome to skip later progress, transcript to read or search to find text across Sessions. For pulls pass the agents_list read object, then pulls.next as offset. Access is checked each page. Unconfirmed reads show parent records only. For saved use the original parent Session and exact child ID. No wake or answer.`,
-      fields: { child: "Its name or Thread ID, or start:<clientKey> for a launch receipt from this Session. With view actions, your own exact Thread ID only, to page delegated custody without accessing source transcripts. PR details require the exact ID in the list's read object.", view: "report (default): its last report and pending follow-ups; outcome: its latest result (done, failed, blocked or needs-input) and how it stands, without later progress; transcript; saved for the parent’s own cloud Fin records and a passive account check; pulls with the list's snapshot; or actions for your own delegated custody.", search: "Words to find in its whole history, every Session and harness it ran on, as thread_history searches its Thread; leave view out, and use offset to page on.", snapshot: "With view pulls: explicit summary's same-Session snapshot, lost at expiresAt or host restart. Unavailable snapshots refuse; relisting gives current facts, not the original array.", offset: "With pulls: the preceding page's pulls.next; with search, the hit to start at, as its More line says. Zero by default.", limit: "With pulls: integer from 1 to 20, 20 by default; each page also fits 16000 UTF-8 bytes of JSON. Records are never cut; an array with an oversized fact stays inline in the list.", maxChars: "Report, transcript and saved text use at most this many characters (default 8000).", report: "Exact stored report ID to inspect instead of latest narration. Reading never resolves its question.", afterAction: "Page pending action-only follow-ups after this exact report ID, including an already resolved cursor. Reads never resolve them.", afterAsk: "Page pending report questions after this exact report ID. Reading does not answer them." },
+      fields: { child: "Its name or Thread ID; with view actions, your own exact Thread ID only, to page delegated custody without accessing source transcripts. PR details require the exact ID in the list's read object.", view: "report (default): its last report and pending follow-ups; outcome: its latest result (done, failed, blocked or needs-input) and how it stands, without later progress; transcript; saved for the parent’s own cloud Fin records and a passive account check; pulls with the list's snapshot; or actions for your own delegated custody.", search: "Words to find in its whole history, every Session and harness it ran on, as thread_history searches its Thread; leave view out, and use offset to page on.", snapshot: "With view pulls: explicit summary's same-Session snapshot, lost at expiresAt or host restart. Unavailable snapshots refuse; relisting gives current facts, not the original array.", offset: "With pulls: the preceding page's pulls.next; with search, the hit to start at, as its More line says. Zero by default.", limit: "With pulls: integer from 1 to 20, 20 by default; each page also fits 16000 UTF-8 bytes of JSON. Records are never cut; an array with an oversized fact stays inline in the list.", maxChars: "Report, transcript and saved text use at most this many characters (default 8000).", report: "Exact stored report ID to inspect instead of latest narration. Reading never resolves its question.", afterAction: "Page pending action-only follow-ups after this exact report ID, including an already resolved cursor. Reads never resolve them.", afterAsk: "Page pending report questions after this exact report ID. Reading does not answer them." },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
   },

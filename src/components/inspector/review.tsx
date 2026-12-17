@@ -7,9 +7,10 @@ import {
   addReviewToMessage,
   noteToSend,
   review,
+  useReview,
   type ReviewComment,
 } from "@/state/review"
-import { useCommentTarget, useReviewComments } from "@/components/inspector/comment-target"
+import { useCommentTarget } from "@/components/inspector/comment-target"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { harnessLabel } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
@@ -53,8 +54,8 @@ export function Annotation({
       {drafts?.map((draft) => {
         // A note can be changed or removed in another window. Keep the person's unsaved words available to copy.
         const original = mine.find((comment) => edits(draft, comment))
-        const stale = draft.edit !== undefined && (!original || original.body !== draft.edit.original || original.editId !== draft.edit.editId || !noteToSend(original))
-        return <Editor key={draft.field.id} draft={draft} stale={stale} />
+        const stale = draft.edit !== undefined && (!original || original.body !== draft.edit.original || !noteToSend(original))
+        return <Editor key={`${ownerKey(draft.owner)}:${draft.edit?.id ?? "new"}`} draft={draft} stale={stale} />
       })}
       {selection ? <div className="py-0.5">{selection}</div> : null}
     </div>
@@ -225,11 +226,11 @@ function stopPress(button: HTMLButtonElement | null) {
  * one already there.
  */
 export function ReviewBar({ workspace }: { workspace: string }) {
-  const { comments: allComments } = useReviewComments(workspace)
   const target = useCommentTarget()
+  const allComments = useReview((state) => state.comments)
   const comments = useMemo(
-    () => allComments.filter(noteToSend),
-    [allComments]
+    () => allComments.filter((comment) => comment.workspace === workspace && noteToSend(comment)),
+    [allComments, workspace]
   )
   const count = comments.length
   const files = useMemo(
@@ -248,7 +249,7 @@ export function ReviewBar({ workspace }: { workspace: string }) {
       </span>
       <button
         type="button"
-        onClick={() => review.clear(comments)}
+        onClick={() => review.clear(workspace)}
         className="pressable px-1 text-label text-faint hover:text-foreground"
       >
         Discard

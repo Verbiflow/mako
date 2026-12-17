@@ -283,6 +283,7 @@ try {
       nodes: z.array(z.object({ ref: z.string() })),
     })
     .parse(await run("task-a", { action: "observe", target: a }))
+  fixture.axNodes[0] = { ...fixture.axNodes[0], backendDOMNodeId: 2 }
   const unchanged = await run("task-a", {
     action: "observe",
     target: a,
@@ -294,18 +295,18 @@ try {
     lineage: firstObservation.lineage,
     unchanged: true,
   })
-  fixture.axNodes[0] = { ...fixture.axNodes[0], backendDOMNodeId: 2 }
-  const replacement = z.object({ nodes: z.array(z.object({ ref: z.string() })) }).parse(
-    await run("task-a", { action: "observe", target: a, since: firstObservation.observation })
-  )
-  assert.notEqual(replacement.nodes[0]!.ref, firstObservation.nodes[0]!.ref, "an identical replacement never inherits a ref")
   await run("task-a", {
     action: "type",
     target: a,
-    ref: replacement.nodes[0]!.ref,
-    text: "new ref",
+    ref: firstObservation.nodes[0]!.ref,
+    text: "unchanged ref remains usable",
   })
-  assert.equal(fixture.calls.filter((call) => call.method === "DOM.resolveNode").at(-1)?.params.backendNodeId, 2)
+  assert.equal(
+    fixture.calls.filter((call) => call.method === "DOM.resolveNode").at(-1)
+      ?.params.backendNodeId,
+    2,
+    "an unchanged semantic observation refreshes the old ref's live backend node"
+  )
   await run("task-a", { action: "type", target: a, text: "after-observation" })
   const doomed = BrowserTargetSchema.parse(
     await run("task-doomed", { action: "open", browser: "fixture" })
@@ -657,12 +658,12 @@ try {
   // A ref names one DOM node of this document, so a later read shows the same
   // node under the same ref and the earlier ref still works. Expiring refs
   // after an action is the session's rule (test-control-repl).
-  assert.equal(reread.nodes[0]!.ref, replacement.nodes[0]!.ref)
+  assert.equal(reread.nodes[0]!.ref, observation.nodes[0].ref)
   assert.match(observation.nodes[0].ref, /^e\d+$/)
   await run("task-a", {
     action: "type",
     target: a,
-    ref: replacement.nodes[0]!.ref,
+    ref: observation.nodes[0].ref,
     text: "earlier read",
   })
   assert.equal(
@@ -1746,7 +1747,7 @@ try {
       ref: selectRef,
       value: "missing",
     }),
-    (error) => error instanceof BrowserFault && error.detail.outcome === "not-dispatched" && /No option matches/.test(error.message)
+    /options are: Red=r, Blue=b/
   )
   await assert.rejects(
     run("task-c", { action: "selectOption", target: c, ref: selectRef }),
@@ -1876,11 +1877,6 @@ try {
   )
   const reattached = BrowserTargetSchema.parse(await run("task-forgotten", { action: "select", browser: "fixture", tab: forgotten.tab }))
   assert.notEqual(reattached.lease, forgotten.lease, "a claim after a lost session attaches afresh instead of returning the dead binding")
-  await assert.rejects(
-    run("task-forgotten", { action: "press", target: reattached, key: "Enter" }),
-    (error) => error instanceof BrowserFault && error.detail.outcome === "not-dispatched",
-    "reconnecting to the same tab does not restore evidence"
-  )
   await run("task-forgotten", { action: "observe", target: reattached })
   fixture.forgetSession(reattached.tab, "The exact tab session is no longer owned by this client")
   const recovered = BrowserTargetSchema.parse(await run("task-forgotten", { action: "select", browser: "fixture", tab: reattached.tab }))

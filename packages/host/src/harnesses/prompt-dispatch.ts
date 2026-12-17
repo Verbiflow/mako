@@ -1,4 +1,3 @@
-import type { InstructionBlock } from "../contracts/mako-layer.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import type { UUID } from "node:crypto"
@@ -15,8 +14,6 @@ export interface PromptDispatch {
    * says while the prompt is prepared and sent, which the view draws after it.
    */
   shownAt?: number
-  /** Current blocks for a native per-turn instruction slot. Never journaled as message text. */
-  turnInstructions?: readonly InstructionBlock[]
   /** Records what became of the attempt. `submitted` is the handoff, and throws when it's refused (`handOff`). */
   report(evidence: Exclude<PromptDeliveryEvidence, { kind: "prepared" }>): void
 }

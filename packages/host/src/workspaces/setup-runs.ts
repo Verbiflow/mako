@@ -125,8 +125,6 @@ export class RecipeRefresh {
   readonly #root: string
   readonly #now: () => number
   readonly #running = new Map<string, Promise<SetupRun>>()
-  /** An idle provider waiting on this checkout can reconsider its deadline. */
-  settled?: () => void
 
   constructor(options: { root: string; now?: () => number }) {
     this.#root = options.root
@@ -148,10 +146,7 @@ export class RecipeRefresh {
         await this.#keep(checkout, done)
         return done
       })
-      .finally(() => {
-        this.#running.delete(checkout)
-        this.settled?.()
-      })
+      .finally(() => this.#running.delete(checkout))
     this.#running.set(checkout, run)
     return run
   }

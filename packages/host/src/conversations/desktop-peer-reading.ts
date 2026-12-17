@@ -1,12 +1,9 @@
-import { retainedTarget } from "@mako/protocol/retained-history"
-import { retainedCapture } from "./retained-pages.js"
 import type { ClientSession } from "@mako/protocol"
 import { LISTED_FINS, LISTED_PER_OWNER, type ListedSession } from "@mako/protocol/thread-listing"
 import type { CloudAccount } from "../usage/index.js"
 import { hostWarn } from "../base/host-log.js"
 import { gatewayHostCalls, sendWithRepeats } from "../contracts/gateway-host-calls.js"
-import { AdmissionRefusedError, PEER_REFUSALS, type PeerRefusal } from "../contracts/host-connection.js"
-import { olderLiveVersion, LiveHistoryChunkSchema, LiveHistoryReadSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk } from "../contracts/live-history.js"
+import { LiveHistoryChunkSchema, LiveHistoryReadSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk } from "../contracts/live-history.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { CopyConversation } from "../contracts/copy-history.js"
 import { busyRow, newerSession, threadActivity } from "./session-report.js"
@@ -22,10 +19,8 @@ interface DesktopOptions {
   authorized(key: PeerReadingKey): boolean
   roster: NonNullable<PeerReadingOptions["roster"]>
   released(id: string): void
-  accessChanged(id: string, refusal: PeerRefusal | null): void
 }
 
-type Viewers = Map<string, "offline" | "recovering">
 type Grant = { current: string; devices: readonly { id: string; kind?: string }[] }
 type Head = { row: PeerReadingRow; read: number }
 type Pending = Head & { frames: Map<number, LiveHistoryChunk>; bytes: number }
@@ -36,7 +31,7 @@ export class DesktopPeerReading {
   readonly #options: DesktopOptions
   readonly #window: PeerReadingWindow
   readonly #rows = new Map<string, PeerReadingRow>()
-  readonly #readers = new Map<string, Viewers>()
+  readonly #readers = new Map<string, Set<string>>()
   readonly #pending = new Map<string, Pending>()
   #devices = new Set<string>()
   #members?: Set<string>
@@ -55,10 +50,6 @@ export class DesktopPeerReading {
       enrollment: () => this.#enrollment,
       authorized: key => this.authorized(key),
       roster: options.roster,
-      accessChanged: (key, refusal) => {
-        if (refusal) this.#closeViews(key.conversation)
-        options.accessChanged(key.conversation, refusal)
-      },
       read: async (key, input, signal) => {
         const { deviceId, session } = await options.connected()
         signal.throwIfAborted()
@@ -196,10 +187,9 @@ export class DesktopPeerReading {
       if (!owner || !this.#granted(owner)) continue
       // A capped roster cannot speak for the Fins it omitted after a new listing.
       const revision = JSON.stringify([row.activityAt, row.changedAt, row.state, row.fins,
-        row.fins?.length === LISTED_FINS ? row.listedAt : undefined,
-        ...row.displayRevision === undefined ? [] : [row.displayRevision]])
+        row.fins?.length === LISTED_FINS ? row.listedAt : undefined])
       owners.add(row.conversation)
-      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision, retained: retainedTarget(row),
+      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision,
         ...busy && { busy }, ...rosterOnly && { rosterOnly } })
     }
     for (const row of this.#rows.values()) {
@@ -212,7 +202,7 @@ export class DesktopPeerReading {
     const old = this.#rows.get(input.conversation)
     if (old && sameReading(old, input)) {
       if (old.revision === input.revision && old.activity === input.activity && old.online === input.online &&
-          old.busy === input.busy && old.rosterOnly === input.rosterOnly && old.retained?.listedAt === input.retained?.listedAt) return
+          old.busy === input.busy && old.rosterOnly === input.rosterOnly) return
       if (input.rosterOnly && !old.rosterOnly) this.#release(input.conversation)
       this.#publish({ ...input, live: old.live })
     } else {
@@ -232,10 +222,8 @@ export class DesktopPeerReading {
 
   live(id: string, epoch: string | undefined, revision: number): void {
     const row = this.#rows.get(id)
-    if (!row || !epoch) return
-    const live = { epoch, revision }
-    if (row.live && olderLiveVersion(row.live, live) === false) return
-    this.#publish({ ...row, live })
+    if (!row || !epoch || row.live?.epoch === epoch && row.live.revision >= revision) return
+    this.#publish({ ...row, live: { epoch, revision } })
   }
 
   gap(id?: string): void {
@@ -277,77 +265,23 @@ export class DesktopPeerReading {
     this.#window.remove(key)
   }
 
-  recovering(id: string, client: string): boolean {
-    return this.#readers.get(id)?.get(client) === "recovering"
-  }
-
-  *interrupted(device?: string) {
-    for (const [id, readers] of this.#readers) {
-      const row = this.#rows.get(id)
-      if (row?.online && (!device || row.device === device) && this.authorized(row) &&
-          [...readers.values()].includes("recovering")) yield id
-    }
-  }
-
-  checkRefusal(id: string): void {
-    const row = this.current(id)
-    const reason = row && this.#window.refusal(row)
-    if (reason) throw new AdmissionRefusedError(PEER_REFUSALS[reason])
-  }
-
-  refused(row: PeerReadingRow, client: string, reason: PeerRefusal): void {
-    if (this.current(row.conversation) !== row || !this.authorized(row)) return
-    this.#window.refused(row, reason)
-    // A repeated refusal has no listing event but still fences an older foreground answer.
-    if (this.current(row.conversation) === row) this.#closeViews(row.conversation)
-    this.#remember(row.conversation, client, "recovering")
-  }
-
-  #closeViews(id: string): void {
-    const readers = this.#readers.get(id)
-    this.#release(id)
-    // Invalidate heads issued against the old row even when it had no background job.
-    const row = this.current(id)
-    if (row) this.#rows.set(id, { ...row })
-    // Only remember who needs a fresh read. The refused pages and all their handles are gone.
-    if (readers) {
-      for (const viewer of readers.keys()) readers.set(viewer, "recovering")
-      this.#readers.set(id, readers)
-    }
-  }
-
-  #remember(id: string, client: string, state: "offline" | "recovering"): void {
-    const readers: Viewers = this.#readers.get(id) ?? new Map()
-    readers.set(client, state)
-    this.#readers.set(id, readers)
-  }
-
-  async capture(row: PeerReadingRow, conversation: CopyConversation, client: string, recovering = false) {
-    // Only fresh owner evidence can clear a refusal. A saved page may predate it.
-    const current = () => this.current(row.conversation) === row && this.authorized(row) && !this.#window.refusal(row)
-    if (!current()) return null
-    const local = await this.#window.capture(row, conversation)
-    const copy = await retainedCapture(this.#options.account(), row, conversation, local, current)
-    if (copy && current()) {
-      this.#remember(row.conversation, client, recovering ? "recovering" : "offline")
-      if (recovering && copy.snapshot.copy) copy.snapshot.copy.recovering = true
+  async capture(row: PeerReadingRow, conversation: CopyConversation, client: string) {
+    const copy = await this.#window.capture(row, conversation)
+    if (copy && this.authorized(row)) {
+      const readers = this.#readers.get(row.conversation) ?? new Set<string>()
+      readers.add(client)
+      this.#readers.set(row.conversation, readers)
       return copy
     }
     return null
   }
 
-  #release(id: string, live = false): void {
-    if (!live) for (const [record, head] of this.#pending) if (head.row.conversation === id) this.#pending.delete(record)
+  #release(id: string): void {
+    for (const [record, head] of this.#pending) if (head.row.conversation === id) this.#pending.delete(record)
     this.#readers.delete(id)
     this.#options.released(id)
     const row = this.#rows.get(id)
     if (row) this.#window.release(row)
-  }
-
-  /** A returning owner may still be streaming a multipart answer. Release only the old copy. */
-  resumed(id: string, client: string): void {
-    const readers = this.#readers.get(id)
-    if (readers?.get(client) === "recovering" && readers.delete(client) && !readers.size) this.#release(id, true)
   }
 
   release(id: string, client?: string): void {
@@ -395,7 +329,7 @@ export class DesktopPeerReading {
     if (channel !== "mako:live-snapshot" && input?.kind !== "snapshot" && input?.kind !== "part") return
     const head = input?.kind === "part" ? this.#pending.get(input.record) : { row, read: this.#window.beginRead() }
     if (!head || head.row !== row) return
-    const observe = (value: EncodedValue) => {
+    return (value: EncodedValue) => {
       if (!value || value.length > 2 * 1024 * 1024 || this.#rows.get(id) !== row || !this.authorized(row)) return
       try {
         if (!input) return this.#observe(head, value)
@@ -404,7 +338,6 @@ export class DesktopPeerReading {
         this.#part(head, chunk)
       } catch { /* Older builds can still answer a foreground read without a cacheable page. */ }
     }
-    return { observe, resume: this.#window.deferHead(row) }
   }
 
   #part(head: Head, frame: LiveHistoryChunk): void {

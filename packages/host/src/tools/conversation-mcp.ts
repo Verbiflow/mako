@@ -57,7 +57,7 @@ export interface ToolGrant {
 /** `conversationId` for a scope's calls, throwing once its grant no longer holds. */
 function scopeAuthorizer(owner: AgentOwner, scope: Scope): () => string {
   return () => {
-    if (scope.lifetime.signal.aborted) throw new Error("This task grant is no longer active")
+    if (scope.revoked) throw new Error("This task grant is no longer active")
     owner.authorizeAgent(scope.conversationId, scope.bindingId)
     return scope.conversationId
   }
@@ -66,7 +66,7 @@ function scopeAuthorizer(owner: AgentOwner, scope: Scope): () => string {
 interface Scope {
   conversationId: string
   bindingId: string
-  lifetime: AbortController
+  revoked: boolean
   /** Calls under way, by path and JSON-RPC id: each server's client numbers its own requests. */
   controlRequests: Map<string, AbortController>
   /** The person's servers its harness wasn't handed (`fitTools`), which `mako` reaches. */
@@ -167,7 +167,7 @@ export async function startConversationMcp(
 ) {
   const scopes = new Map<string, Scope>()
   const retire = (token: string, scope: Scope, reason: "revoked" | "server-closed") => {
-    scope.lifetime.abort()
+    scope.revoked = true
     for (const pending of scope.controlRequests.values()) pending.abort()
     proxy?.close(token)
     void scope.overflow?.close()
@@ -178,7 +178,7 @@ export async function startConversationMcp(
   /** The `mako` server's tools for a grant's conversation, each schema listed compact (`compactToolLists`). */
   const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined, url?: string, overflow?: OverflowServers) => {
     compactToolLists(mako, { fieldWords: new URLSearchParams(url?.split("?", 2)[1]).get(FIELD_WORDS_PARAM) !== "0" })
-    guardToolCalls(mako, conversationId, () => conversation === undefined ? undefined : outputs?.(conversation))
+    retainToolResults(mako, () => conversation === undefined ? undefined : outputs?.(conversation))
     if (conversation !== undefined && calls) heardToolCalls(mako, (tool, code) => {
       const harness = calls.harnessOf(conversation)
       calls.heard({ door: "mcp", tool, conversation, ...(code !== undefined && { code }), ...(harness && { harness }) })
@@ -200,7 +200,7 @@ export async function startConversationMcp(
       }
       const token = request.headers.authorization?.replace(/^Bearer /, "")
       const scope = token ? scopes.get(token) : undefined
-      if (!token || !scope || scope.lifetime.signal.aborted) {
+      if (!token || !scope || scope.revoked) {
         response.writeHead(401).end()
         return
       }
@@ -235,7 +235,7 @@ export async function startConversationMcp(
         response.once("close", () => {
           if (!response.writableFinished) disconnected.abort()
         })
-        await proxy.handle(token, scope.conversationId, listed, request, response, body, message, AbortSignal.any([disconnected.signal, scope.lifetime.signal]))
+        await proxy.handle(token, scope.conversationId, listed, request, response, body, message, disconnected.signal)
         return
       }
       if (!route || (route === "mako" && !serveMako) || request.method !== "POST") {
@@ -319,7 +319,7 @@ export async function startConversationMcp(
       const scope: Scope = {
         bindingId,
         conversationId,
-        lifetime: new AbortController,
+        revoked: false,
         controlRequests: new Map(),
       }
       scopes.set(token, scope)
@@ -342,7 +342,7 @@ export async function startConversationMcp(
         const previous = scope.overflow
         scope.overflow = fit.kept.length ? new OverflowServers(fit.kept, launch, listings) : undefined
         void previous?.close()
-        if (scope.lifetime.signal.aborted) void scope.overflow?.close()
+        if (scope.revoked) void scope.overflow?.close()
         hostLog("agent-tools", "fit a harness's tool budget", { conversation: conversationId, bytes: fit.bytes, budget, handed: fit.handed.map((server) => server.name).join(","), kept: fit.kept.map(({ server }) => server.name).join(",") })
         return fit.handed
       }
@@ -413,18 +413,16 @@ export async function retainedAnswer(answer: JsonValue, folder: string | undefin
 }
 
 /**
- * Check the live grant even for a tool that never asks for its conversation id, including an SDK server retained
- * after revocation. Keep a long answer in `folder()` (`retainedContent`). Call before
+ * Has every tool `server` answers keep a text past `RETAINED` in `folder()` (`retainedContent`). Call before
  * registering any tool, as `compactToolLists`: the server installs its tools/call handler with its first tool.
  */
-function guardToolCalls(server: McpServer, authorize: () => string, folder: () => string | undefined): void {
+function retainToolResults(server: McpServer, folder: () => string | undefined): void {
   const inner = server.server
   const set = inner.setRequestHandler.bind(inner)
   inner.setRequestHandler = (schema, handler) =>
     set(schema, async (request, extra) => {
-      const call = ToolCall.safeParse(request)
-      if (call.success) authorize()
       const result = await handler(request, extra)
+      const call = ToolCall.safeParse(request)
       const answer = call.success ? CallContent.safeParse(result) : undefined
       const content = answer?.success && call.success ? await retainedContent(answer.data.content, folder(), call.data.params.name, { failed: answer.data.isError === true }) : undefined
       return content ? Object.assign(result, { content }) : result

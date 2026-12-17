@@ -7,8 +7,6 @@ import "../lib/scratch-git.mjs"
 //   npm run eval:orch-tools -- --dry-run [--out <dir>]
 //     every case's first request for Claude and Codex, routing on and off,
 //     built and checked at $0 (CI runs this on every change).
-//   npm run eval:orch-tools -- --set held-out --dry-run [--case <ids>] [--out <dir>]
-//     multi-turn behavior checks on local fixtures. See docs/eval-orch-tools.md.
 //   npm run eval:orch-tools -- --replay claude|codex --model <id> [--case <ids>] [--samples 2] [--routing on|off|both] [--out <dir>] [--baseline <results.jsonl>]
 //     the replay against the model's own API (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` from the environment).
 //   npm run eval:orch-tools:live -- <harness...> [--model <id>] [--case <ids>] [--set main|deliver|move|primer|plain] [--samples 2] [--routing on|off|both] [--primer on|off|both] [--mako http|sdk|both] [--turn-seconds 180] [--out <dir>]
@@ -65,18 +63,10 @@ const DEFAULT_MODEL = { claude: "claude-sonnet-5-5", codex: "gpt-6.1-sol" } sati
 /** `--set`: whole case files by name, beside or instead of `--case`. */
 const SETS = { main: CASES_FILE, deliver: DELIVER_CASES_FILE, move: MOVE_CASES_FILE, primer: PRIMER_CASES_FILE, plain: PLAIN_CASES_FILE }
 const SetName = z.enum(["main", "deliver", "move", "primer", "plain"])
-const selected = list("--set")
-const heldOut = selected.includes("held-out")
-if (heldOut) assert.equal(selected.length, 1, "run held-out cases separately")
-function selectCases() {
-  if (heldOut) return []
-  const sets = selected.map(name => SETS[SetName.parse(name)])
-  const only = new Set([...list("--case"), ...loadCases(sets).map(orchCase => orchCase.id)])
-  const chosen = loadCases().filter(orchCase => !only.size || only.has(orchCase.id))
-  assert.ok(chosen.length, `no case named ${[...only].join(", ")}`)
-  return chosen
-}
-const cases = selectCases()
+const sets = list("--set").map((name) => SetName.parse(name))
+const only = new Set([...list("--case"), ...loadCases(sets.map((name) => SETS[name])).map((orchCase) => orchCase.id)])
+const cases = loadCases().filter((orchCase) => !only.size || only.has(orchCase.id))
+assert.ok(cases.length, `no case named ${[...only].join(", ")}`)
 const routingFlag = z.enum(["on", "off", "both"]).parse(option("--routing") ?? "both")
 const routings = routingFlag === "both" ? ["on", "off"] as const : [routingFlag]
 const primerFlag = z.enum(["on", "off", "both"]).parse(option("--primer") ?? "on")
@@ -209,11 +199,7 @@ try {
   assert.ok(described.tools.some((tool) => tool.name === "agents_start"), "the mako server lists agents_start")
   assert.ok(described.tools.some((tool) => tool.name === "thread_move"), "the mako server lists thread_move")
   assert.match(described.instructions, /^thread_move: /m, "the mako server says what thread_move is for")
-  if (heldOut) {
-    const { runHeldOut } = await import("./held-out.ts")
-    await runHeldOut({ described, ids: list("--case"), out, dry: flag("--dry-run"), live: list("--live"),
-      replay: option("--replay"), model: option("--model"), samples: samplesWanted, routing: option("--routing") })
-  } else if (flag("--dry-run")) {
+  if (flag("--dry-run")) {
     let bodies = 0, bytes = 0
     for (const harness of REPLAY_HARNESSES) for (const orchCase of cases.filter((each) => runsOn(each, harness))) for (const routing of routings) {
       const body = firstRequest(harness, orchCase, routing, described, DEFAULT_MODEL[harness])

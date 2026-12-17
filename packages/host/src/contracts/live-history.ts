@@ -151,22 +151,3 @@ export async function readHistoryParts<T>(input: LiveHistoryRead, read: (part: L
   // above proves complete delivery, and JSON.parse rejects malformed content.
   return JSON.parse(pieces.join("")) as T
 }
-
-/** A host start as its epoch says it (`LiveConversations.epoch`): its generation on its data root, and that root's name. */
-function startOf(epoch: string): { generation: number; root: string } | undefined {
-  const said = /^g(\d+)\.([A-Za-z0-9_-]{8,16})\./.exec(epoch)
-  return said ? { generation: Number(said[1]), root: said[2]! } : undefined
-}
-
-/**
- * Whether `said` is older than `held`, as one order: an older start of the host, whatever its revision, or an older
- * revision of the same start; a newer start always wins. Undefined where the order can't be established: either epoch
- * says no generation (a build before they did), or they're of two data roots (another device's, or a record lost).
- * One that names no start at all is read as the same start.
- */
-export function olderLiveVersion(said: { epoch?: string; revision: number }, held: { epoch?: string; revision: number }): boolean | undefined {
-  if (said.epoch === undefined || held.epoch === undefined || said.epoch === held.epoch) return said.revision < held.revision
-  const [saidStart, heldStart] = [startOf(said.epoch), startOf(held.epoch)]
-  if (!saidStart || !heldStart || saidStart.root !== heldStart.root || saidStart.generation === heldStart.generation) return undefined
-  return saidStart.generation < heldStart.generation
-}

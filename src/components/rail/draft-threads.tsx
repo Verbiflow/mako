@@ -1,19 +1,26 @@
-import { useState } from "react"
-import { legacyProjectDraft } from "@/state/project-draft"
 import { PencilLineIcon } from "lucide-react"
 import { draftView } from "@/lib/draft-view"
 import { threadLabelMap } from "@/lib/thread-references"
 import { useReferenceLabelKey } from "@/state/reference-names"
 import { workspaceName } from "@/lib/format"
-import { useCloudAccount } from "@/state/cloud-account"
-import { accountId, composerDraftKey, projectTab, projectVisible, useRunPlace } from "@/state/run-place"
-import { useDrafts, type SessionDraft } from "@/state/drafts"
+import { projectDraftKey, useDrafts, type SessionDraft } from "@/state/drafts"
 import { activeAcp } from "@/state/acp"
 import { useRailAcp } from "@/state/acp-state"
 import { actions, useSession } from "@/state/session"
-import { useSendRecovery } from "@/state/send-recovery"
 import { useTabs } from "@/state/tabs"
 import { useThreads } from "@/state/threads"
+
+function sameDrafts(left: SessionDraft[], right: SessionDraft[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (draft, index) =>
+        draft.key === right[index]?.key &&
+        draft.text === right[index]?.text &&
+        draft.updatedAt === right[index]?.updatedAt
+    )
+  )
+}
 
 export function DraftThreads() {
   const tabs = useTabs((state) => state.tabs)
@@ -21,31 +28,21 @@ export function DraftThreads() {
   const viewingPath = useThreads((state) => state.opening?.ref.path ?? state.viewing?.ref.path)
   const liveKey = useRailAcp((state) => activeAcp(state)?.draftKey)
   const cwd = useSession((state) => state.meta?.cwd ?? "")
-  const blank = useRunPlace(place => composerDraftKey(cwd, place))
-  const activeDraftKey = liveKey ?? viewingPath ?? blank
-  const [expanded, expand] = useState(false)
+  const activeDraftKey = liveKey ?? viewingPath ?? projectDraftKey(cwd)
   const drafts = useDrafts(
     (state) =>
       state.drafts
-        .filter(draft => draft.key !== activeDraftKey)
+        .filter(
+          (draft) =>
+            draft.key !== activeTabId && draft.key !== activeDraftKey
+        )
         .sort((left, right) => right.updatedAt - left.updatedAt),
-    (left, right) => left.length === right.length && left.every((item, index) => item === right[index])
+    sameDrafts
   )
-  const account = useCloudAccount(accountId)
-  const rejected = useDrafts(state => state.rejected)
-  const interrupted = useSendRecovery(state => state.interrupted)
-  const visible = drafts.slice()
-  for (const copy of [...interrupted, ...rejected]) {
-    if (copy.project && copy.key !== activeDraftKey && !visible.some(item => item.key === copy.key))
-      visible.push({ ...copy, updatedAt: 0 })
-  }
-  const rows = visible.flatMap((draft) => {
-    const target = draft.project ?? legacyProjectDraft(draft.key)
-    if (!projectVisible(target, account) || (target && target.key !== draft.key)) return []
-    const project = target?.folder ?? (draft.key.startsWith("project:") ? draft.key.slice(8) : undefined)
-    const id = target && projectTab(target.key)
-    const tab = id && id !== activeTabId ? tabs.find(candidate => candidate.id === id) : undefined
-    return project ? [{ draft, tab, project, target }] : []
+  const rows = drafts.flatMap((draft) => {
+    const tab = tabs.find((candidate) => candidate.id === draft.key)
+    const project = draft.key.startsWith("project:") ? draft.key.slice(8) : tab?.cwd
+    return project ? [{ draft, tab, project }] : []
   })
   if (!rows.length) return null
   return (
@@ -54,17 +51,14 @@ export function DraftThreads() {
         <PencilLineIcon className="size-3 opacity-60" />
         Drafts
       </p>
-      {(expanded ? rows : rows.slice(0, 4)).map(({ draft, tab, project, target }) => (
+      {rows.slice(0, 4).map(({ draft, tab, project }) => (
         <DraftRow
           key={draft.key}
           draft={draft}
           project={project}
-          open={() => void (tab ? actions.switchTab(tab.id) : target ? actions.resumeProjectDraft(target) : actions.newConversationIn(project))}
+          open={() => void (tab ? actions.switchTab(tab.id) : actions.newConversationIn(project))}
         />
       ))}
-      {rows.length > 4 && <button type="button" className="px-2 text-label text-faint" onClick={() => expand(!expanded)}>
-        {expanded ? "Show less" : `Show ${rows.length - 4} more`}
-      </button>}
     </section>
   )
 }
@@ -81,7 +75,7 @@ function DraftRow({ draft, project, open }: { draft: SessionDraft; project: stri
     >
       <PencilLineIcon className="size-3 shrink-0 text-faint" />
       <span className="min-w-0 flex-1 truncate text-ui text-foreground/85">
-        {text.split("\n", 1)[0] || (draft.plans?.length ? "Plan" : "Attachments")}
+        {text.split("\n", 1)[0]}
       </span>
       <span className="max-w-20 shrink-0 truncate text-label text-faint/70">
         {workspaceName(project)}

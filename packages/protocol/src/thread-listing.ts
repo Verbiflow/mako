@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { ThreadIdSchema } from "./ids.js"
 import { ContinueRepositorySchema, ListedContinueSchema } from "./continue-rows.js"
-import { APEX_DESCRIPTION_VERSION, APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, DISPLAY_REVISION_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
+import { APEX_DESCRIPTION_VERSION, APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
 import { WaitingMessageSchema } from "./waiting.js"
 import { WaitingForSchema } from "./attention.js"
 
@@ -269,9 +269,6 @@ export const ReportedSessionSchema = z
     createdAt: z.iso.datetime(),
     /** When it last moved: a turn, a message, an answer. */
     activityAt: z.iso.datetime(),
-    /** The owner's journal revision, for invalidating saved pages even when the activity clock is unchanged.
-     * Compare for equality only within one placement. It never decides ownership, age or ordering. */
-    displayRevision: z.number().int().nonnegative().optional(),
     /** Its owner's generation: the report counts only at one at least the listed row's. */
     generation: GenerationSchema,
     /**
@@ -498,30 +495,24 @@ function finStateOf19(state: ListedFinState): ListedFinState {
 }
 
 /**
- * The rows a link of `version` takes, each with only the fields that version knows: from link version 42, every one
+ * The rows a link of `version` takes, each with only the fields that version knows: from link version 34, every one
  * whole; from 31, a listed Apex without the rest of its description; before 6 a gateway knows neither `capture` nor `nativeId`, so a Session Mako hasn't opened isn't listed there
  * and the rest go without their native IDs.
  */
 export function rowsForLink(rows: readonly ReportedSession[], version: number): ReportedSession[] {
-  if (version >= DISPLAY_REVISION_VERSION) return [...rows]
+  if (version >= APEX_DESCRIPTION_VERSION) return [...rows]
   if (version >= APEX_LISTED_VERSION) {
     // Before version 34 a gateway knows a listed Apex's line alone: it goes without the rest of its description.
     return rows.map((row) => {
-      const shorten = version < APEX_DESCRIPTION_VERSION && row.apex?.description !== undefined
-      if (!shorten && row.displayRevision === undefined) return row
-      const { displayRevision: _revision, ...older } = row
-      if (shorten && row.apex) {
-        const { description: _description, ...apex } = row.apex
-        older.apex = apex
-      }
-      return older
+      if (row.apex?.description === undefined) return row
+      const { description: _description, ...apex } = row.apex
+      return { ...row, apex }
     })
   }
   const kept: ReportedSession[] = []
   for (const row of rows) {
     if (row.capture && version < NATIVE_SESSIONS_VERSION) continue
     const older: ReportedSession = { ...row }
-    delete older.displayRevision
     // Before version 31 a gateway knows no listed Apex: the row goes without it.
     delete older.apex
     if (version >= THREAD_MARKS_VERSION) {
@@ -652,7 +643,6 @@ export function sameListed(left: ListedSession | undefined, right: ListedSession
     left.folder === right.folder &&
     left.createdAt === right.createdAt &&
     left.activityAt === right.activityAt &&
-    left.displayRevision === right.displayRevision &&
     left.generation === right.generation &&
     left.nativeId === right.nativeId &&
     left.capture?.path === right.capture?.path &&

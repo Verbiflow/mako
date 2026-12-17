@@ -368,26 +368,6 @@ A Fin can acknowledge a note or answer while a timer or another blocking questio
 That acknowledgement leaves dependent Fins queued. Once the last blocking question is answered and no timer
 remains, the turn can finish normally. An explicit result still counts.
 
-### Recovering a start or a decision
-
-If a start's reply is lost, call `agents_read` with `child: "start:<clientKey>"` from the Session
-that asked. This checks the queue and the recorded start without launching work. A missing receipt
-leaves the outcome unknown. A receipt names the Fin to read for the result. A second start under
-the same key shares the first launch, even if the Fin already reported before the reply came back.
-
-For local follow-ups, `agents_send` returns the request ID and, when known, how the conversation
-continued. `reuse` uses the running session, `reopen` resumes it and `fresh` starts a session with
-the Thread's transcript. A queued or uncertain delivery can still be pending. Check the Fin's report
-before sending more work. If the session cannot open, the refusal explains why. Stop on a Fin row
-applies only to the attempt shown when the press began.
-
-When a local supervisor finishes, the nearest surviving Thread sees its helpers' unanswered
-decisions at the next prompt. Use the helper's exact Thread ID as `to` and the report ID as
-`ask` with `agents_answer`. The same question appears under the original Fin in the Inbox.
-Reading it, changing the supervisor’s harness or moving that supervisor to another Apex preserves the question.
-Only one answer wins. Person-only questions and tool approvals stay with their original recipients.
-A separate action stays with its source and keeps its target and version until explicitly settled.
-
 ### What a prompt repeats about Fin reports
 
 A wake carries the first paragraph of an explicit finished result in its structured report card.
@@ -1403,30 +1383,12 @@ failed or couldn't say, ends the checking until the next message reads for
 itself. An admission still takes only a read that stood inside the 3 s hold,
 nothing is checked two minutes after the last ask, and with no provider warm
 the job holds no timer.
-
-Only idle providers count against the warm limit. A window's existing
-`thread-watched` lease, a gateway subscription on the served link or a direct
-reader protects the provider. A saved page and the replay tail left when the
-last reader disconnected do not. A viewer never starts a provider. A typing
-signal protects the current draft through the idle window, including under
-memory pressure.
-
-The host checks the live Fin roster, including unanswered questions, and the
-queue, including messages still being admitted. A pending approval, uncertain
-delivery, provider task, checkout refresh, active machine shell, recent
-remote shell input or output, ownership check or move also holds idle
-cleanup. A host that cannot reclaim the native session on its ledger keeps
-the provider connected. The last reader leaving, a Fin
-settling or other work ending lets the host reconsider the existing idle
-deadline. A coordinated move pauses its providers through its own checks.
-
-An idle checkpoint is valid only for the same resident, provider connections,
-native record and owner generation. The host checks them and the outstanding
-work again after the read and after publishing the checkpoint. It starts
-closing in that same turn of the event loop. Later input shares a single
-wake. The resident generation fences late events from the retired process.
-`test:warm-wakes` covers these races with a fixture driver.
-
+Running or queued work, permissions, child delivery, transfers, checkpoints,
+rewinds and automatic continuation prevent hibernation. A retired driver's late
+events are fenced by the resident generation and cannot close its replacement.
+Running or queued work, permissions, child delivery, transfers, checkpoints,
+rewinds and automatic continuation prevent hibernation. A retired driver's late
+events are fenced by the resident generation and cannot close its replacement.
 Writing in the composer wakes a session whose process has gone (`noteComposing`
 in `src/state/prewarm.ts`, `mako:live-prewarm`), so the start overlaps the
 typing: once a half minute for one that's awake, and again at the next key for

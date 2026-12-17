@@ -28,7 +28,6 @@
     "./machine-time": "./dist/machine-time.js",
     "./thread-listing": "./dist/thread-listing.js",
     "./session-history": "./dist/session-history.js",
-    "./retained-history": "./dist/retained-history.js",
     "./attention": "./dist/attention.js",
     "./account-sessions": "./dist/account-sessions.js",
     "./live-tail": "./dist/live-tail.js",

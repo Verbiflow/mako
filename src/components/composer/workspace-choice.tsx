@@ -11,9 +11,9 @@ import { cn } from "@/lib/utils"
 import { acpStore, useAcp } from "@/state/acp"
 import { titleFromPrompt } from "@/state/acp-start"
 import { checkoutLabel, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
-import { useDrafts } from "@/state/drafts"
+import { projectDraftKey, useDrafts } from "@/state/drafts"
 import { setPref, usePrefs } from "@/state/prefs"
-import { composerDraftKey, useRunPlace } from "@/state/run-place"
+import { useRunPlace } from "@/state/run-place"
 import { useSession } from "@/state/session"
 import { moveOffer, moveReadiness, moveToWorktree, useMoveHold } from "@/state/thread-workspace"
 import { useOnScreen } from "@/state/thread-sessions"
@@ -323,14 +323,12 @@ function ThreadWorkspace({ thread, cwd }: { thread: string; cwd: string | undefi
  * doesn't wait for one.
  */
 function NewThreadWorkspace() {
-  const device = useRunPlace(state => state.device)
-  const inRepository = useSession((state) => Boolean(state.git?.root) && !device)
+  const inRepository = useSession((state) => Boolean(state.git?.root))
   const cwd = useSession((state) => state.meta?.cwd ?? "")
   const ownBranch = usePrefs((prefs) => prefs.newThreadsInWorktree)
-  const key = useRunPlace(place => composerDraftKey(cwd, place))
   const slug = useDrafts((state) => {
     if (!inRepository || !ownBranch) return ""
-    const text = state.drafts.find((draft) => draft.key === key)?.text.trim()
+    const text = state.drafts.find((draft) => draft.key === projectDraftKey(cwd))?.text.trim()
     return text ? worktreeSlug(titleFromPrompt(text)) : ""
   })
   const taken = useWorktrees((state) => Boolean(slug) && state.worktrees.some((entry) => entry.branch === `${WORKTREE_BRANCH_PREFIX}${slug}`))
@@ -345,12 +343,6 @@ function NewThreadWorkspace() {
   const choice = useWorktreeStartChoices((choices) => (ownBranch ? choices.byFolder[cwd] : undefined))
   // A cloud Thread works in the machine's clone, never in this Mac's folder.
   const cloud = useRunPlace((state) => state.cloud)
-  if (device) return (
-    <label className="flex items-center gap-1.5 px-2 text-ui text-faint">
-      <input type="checkbox" checked={ownBranch} onChange={event => setPref("newThreadsInWorktree", event.target.checked)} />
-      New worktree
-    </label>
-  )
   if (!inRepository || cloud) return null
   const value: Workspace = ownBranch ? "own-branch" : "project-folder"
   const existing = choice && choice.start.kind !== "from" ? choice : undefined

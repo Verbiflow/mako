@@ -189,8 +189,6 @@ export const NativeAgentObservationSchema = z.object({
   child: z
     .object({
       thread: z.string().uuid(),
-      /** Stop names the attempt displayed, even when the same row starts another turn. */
-      stopId: z.string().uuid().optional(),
       name: z.string().min(1).max(512).optional(),
       origin: z.enum(["started", "discovered", "linked", "attached"]),
       session: z.string().uuid().optional(),

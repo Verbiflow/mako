@@ -75,7 +75,7 @@ import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js
 import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { makoRecords, streamsRoot } from "@mako/sessions/record-streams"
-import { keptOutputsIn, makoViews, type ThreadRef } from "@mako/sessions"
+import { makoViews, type ThreadRef } from "@mako/sessions"
 import { threadToken } from "@mako/sessions/thread-references"
 import { unreadCounts } from "@mako/sessions/unread-index"
 import { watchNetwork } from "./base/network-watch.js"
@@ -108,7 +108,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyProject, conversationShown, finAsking, ownedSessions, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, QuietSessions, historyProject, conversationShown, finAsking, ownedSessions, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, accountMcpServers, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, accountRulesRoot, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
@@ -534,7 +534,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const limits = spent(event)
     if (limits) emit(limits)
     if (event.type === "account-usage-spent") late.usageDigest?.spent()
-    if (event.type === "workspace-moves") late.conversations?.live.workspaceSettled()
     // A row's change can move only its own session's file: only conversations bound to it look again.
     if (event.type === "threads") late.conversations?.live.discoverNativePaths()
     else if (event.type === "thread-ref") late.conversations?.live.discoverNativePaths({ harness: event.ref.harness, nativeId: event.ref.nativeId })
@@ -1034,10 +1033,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // What each project on the list has checked out, as the rail shows it beside the project: read once a project is
   // listed, then followed (a branch switched anywhere arrives as a `checkout-heads` event, which reports again).
   const headsAsked = new Map<string, number>()
-  const checkoutRepositories = new CheckoutRepositories({
-    ask: (folder) => folderRepository(git, folder),
-    listed: () => late.sessions?.listed(),
-  })
+  const checkoutRepositories = new CheckoutRepositories({ ask: (folder) => folderRepository(git, folder) })
   const repositories = new ListedRepositories({ read: (folder) => checkoutRepositories.read(folder), changed: () => late.sessions?.changed(), againMs: HEAD_ASK_AGAIN_MS, jobs: shell.jobs, needed: watchedOrAtWork })
   const listedHead = (project: string) => {
     const known = workspaces.checkoutHeads.known(project)
@@ -1128,8 +1124,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     return rows && { rows, threads: affected?.threads ?? new Set<string>() }
   }
   const sessions = new SessionPublisher({
-    watchChanged: id => late.conversations?.live.idleChanged(id),
-    ...deviceInventory && { publication, enrollment, behind: row => late.cloudConversations?.listingBehind(row) },
+    ...deviceInventory && { publication, enrollment },
     appsFollowing: () => late.movers?.sampler?.remoteConversations(),
     appPosition: () => viewHints.position("apps"),
     ...shell.machinePassing && { threadPassing: shell.machinePassing },
@@ -1149,7 +1144,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         background: heldWork(id),
         // Read off its listing line, which keeps it until its requests or actions change: no batch scans them again.
         promptedAt: held ? live.listedOne(id)?.promptedAt : undefined,
-        allowedFins: deviceInventory ? publication().threads : undefined,
         asking: (conversation) => finAsking(late.conversations?.agents?.personAsk(conversation)),
         asked: (conversation) => live.askWaiting(conversation),
         fins: (conversation) => listedFins(late.conversations?.agents?.roster(conversation)),
@@ -1224,7 +1218,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // another device reads one with this Mac off, and as its harness wrote it, so it continues anywhere. A cloud machine
   // keeps its Thread's records instead; a fixture desk sends nothing.
   let uploads: SessionUploads | undefined
-  let lookForPages: (() => void) | undefined
   // The work its looks run as, on a change and on the slow reconcile alike.
   const UPLOADS_WORK = localWords("keep this Mac's Sessions in the account")
   // The reconcile: what changes without an event (the catalog's progress, the power, a link given late).
@@ -1272,11 +1265,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // reconcile for what changes without an event (the catalog's progress, the power, a link given late). A look that
     // left something undone, or failed, goes again on its own, 5 s after, doubling to the reconcile's minute.
     const looks = new SessionUploadLooks({
-      look: () => {
-        // A local hint needs no compute grant. Skip this pass entirely while a start holds the foreground.
-        if (!shell.foreground.busy && !shell.stopping.signal.aborted) checkoutRepositories.prepare()
-        return ticking.tick()
-      },
+      look: () => ticking.tick(),
       needsRetry: () => ticking.needsRetry(),
       run: (work) => shell.work.run(UPLOADS_WORK, work),
       warn: (error, repeats) => hostWarn("sync", "this device's Sessions couldn't be looked at", { error, ...(repeats && { repeats }) }),
@@ -1285,10 +1274,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
     // A retry armed as the host stops never runs.
     shell.stopping.signal.addEventListener("abort", () => looks.stop(), { once: true })
-    const look = () => {
-      lookForPages?.()
-      return looks.look()
-    }
+    const look = () => looks.look()
     late.uploadsLook = () => void look()
     // The reconcile runs while someone watches or agents work, when something can change unannounced; a host with
     // neither changes nothing to send, and one coming back looks at once. A sign-in looks then too (`emit`).
@@ -1299,13 +1285,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     })
   }
   declareSessionReview(methods, {
-    place: { home: homedir(), userRoot: environment.userRoot, kept: keptOutputsIn(environment.userRoot) },
-    journalRoot: join(environment.dataRoot, "conversations"),
     account: () => late.cloud?.sessionAccount?.(),
     owner: publicationOwner,
     enrollment,
     store: () => deviceInventory && catalog.ready() ? threads.store : null,
-    native: () => catalog.reviewRows(),
+    native: () => catalog.list(),
     summaries: () => late.conversations?.live.summaries() ?? [],
     hidden: () => threads.archives.hidden(),
     moving: thread => Boolean(movesUnderWay.of(thread)),
@@ -1781,7 +1765,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           // the check held runs here; the person can still run one here.
           if (outcome === "gave-up") late.awayNotes?.hold(keptSessions(checkpointsFile))
           late.conversations?.live.moves.ownerChecked()
-          late.conversations?.live.workspaceSettled()
           // Sessions a going-away named, which the account may have continued: whose they are is asked now, never given up on.
           // The account's link checked again is this Mac back.
           late.awayNotes?.back("link")
@@ -1896,12 +1879,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     void following.changed()
   }
   void cloudConversations?.start().catch((error: Error) => hostWarn("cloud-conversations", "couldn't follow the cloud conversations", { error: error.message }))
-  const workspaceSettled = () => late.conversations?.live.workspaceSettled()
-  workspaces.refresh.settled = workspaceSettled
-  const movePending = (id: string) => {
-    const answer = late.movers?.moves.answerFor(id)
-    return answer === "asking" || answer === "allowed" || answer === "moving"
-  }
   const residency = new ControlResidency({
     sessions: controlSessions,
     grants: () => late.agentServers,
@@ -1916,7 +1893,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     notice: (message) => hostWarn("control", "a control session's notice", { message }),
   })
   const opened = await openConversations({
-    knownCheckout: folder => checkoutRepositories.hasCheckout(folder),
     ...deviceInventory && { publicationOwner },
     // Rebuild the selected row after profile and attachment reads. A project can outlive the Session that named it.
     checkWebStart: async (source, cwd, beside) => {
@@ -2122,13 +2098,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     // Its row in the account's list says whether it works: said as its work moves, checkpoint and close included.
     workMoved: (id) => late.sessions?.conversationMoved(id),
-    movePending,
-    watchedElsewhere: id => sessions.watching(id),
-    terminalActiveUntil: id => shell.terminals.current()?.reads.activeUntil(id),
-    workspaceBusy: (id, cwd) => {
-      const thread = threads.store?.journalPlacement(id)?.thread
-      return Boolean((thread && movesUnderWay.of(thread)) || movePending(id) || workspaces.refresh.running(cwd) ||
-        shell.terminals.current()?.reads.foregroundBusy(id, workspaceSettled))
+    movePending: (id) => {
+      const answer = late.movers?.moves.answerFor(id)
+      return answer === "asking" || answer === "allowed" || answer === "moving"
     },
     archived: (id) => late.archivedHere?.(id) ?? false,
     // Each turn's changes, counted by the attribution journal once it opens.
@@ -2380,7 +2352,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       if (movesUnderWay.ended(move)) late.sessions?.showsChanged()
       // A continue joined, or not: what its Sessions held goes on where they run now.
       live.moves.ownerChecked()
-      live.workspaceSettled()
     },
     newCloudThread: () => `t-${randomBytes(8).toString("hex")}`,
     ready: { take: (thread, folder, repository) => readinessOnce?.take(thread, folder, repository) ?? Promise.resolve(undefined) },
@@ -3125,17 +3096,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     openProjects: () => [...new Set(workspaceClients.everyTab().map((tab) => tab.workspace))],
     legacyLaunches: join(environment.dataRoot, "automation-launches"),
     startThread: (launch) => startAutomationThread(launch),
-    externalTurn: (owner, key) => late.conversations?.automationRoutes?.externalTurn(owner, key),
-    threadOf: (conversation, request, exact) => automationThreadOf(conversation, request, exact),
-    stopThread: async (conversation, request) => {
-      if (!request) return live.cancel(conversation)
-      const target = live.held(conversation)?.requests.find(each => each.id === request)
-      if (target?.status === "queued" || target?.status === "held") {
-        live.editQueued(conversation, { requestId: request, expectedText: target.text, change: { kind: "remove" } })
-        return
-      }
-      await live.cancelCurrent(conversation, request)
-    },
+    threadOf: (conversation, request) => automationThreadOf(conversation, request),
+    stopThread: (conversation) => live.cancel(conversation),
     runGate: async (project, command, timeoutMs) => {
       // A shipped default's gate is a read this host answers itself, the same read `mako diagnostics` makes, so it
       // never depends on the command being on the login shell's PATH.
@@ -3227,10 +3189,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
   })
   /** How a run's Thread stands: here from its requests, in the cloud from its listing's attention. */
-  const automationThreadOf = (conversation: string, request: string, exact = false): AutomationThreadReading => {
+  const automationThreadOf = (conversation: string, request: string): AutomationThreadReading => {
     const held = live.held(conversation)
     if (!held) {
-      if (exact) return { state: "unknown" }
       const listed = cloudConversations?.summaries().find((summary) => summary.session.id === conversation)
       if (!listed) return { state: "unknown" }
       if (listed.session.status === "running" || listed.session.status === "starting") return { state: "working" }
@@ -3245,13 +3206,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const requests = held.requests
     const at = requests.findIndex((each) => each.id === request)
     // A goal's start sends no message of its own: its newest is the run's.
-    if (exact && at < 0) return { state: "unknown" }
     const own = at >= 0 ? requests[at] : requests.at(-1)
     if (!own) return { state: "working" }
     const later = requests.slice((at >= 0 ? at : requests.length - 1) + 1)
-    if (!exact && later.some((each) => each.status === "queued" || each.status === "dispatching" || each.status === "held")) return { state: "working" }
-    const last = exact ? own : later.at(-1) ?? own
-    if (exact && last.status === "uncertain") return { state: "unknown" }
+    if (later.some((each) => each.status === "queued" || each.status === "dispatching" || each.status === "held")) return { state: "working" }
+    const last = later.at(-1) ?? own
     const reply = live.turnReply(conversation, last.id)?.text.trim() ?? ""
     switch (last.status) {
       case "completed": {
@@ -3264,7 +3223,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       case "canceled":
       case "interrupted":
       case "uncertain":
-        return { state: "ended", status: "failed", ...(last.status === "canceled" && { cancelled: true }), summary: last.error ?? (reply || `Its turn ended ${last.status}.`) }
+        return { state: "ended", status: "failed", summary: last.error ?? (reply || `Its turn ended ${last.status}.`) }
       default:
         return { state: "working" }
     }
@@ -3305,7 +3264,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // Its `to` first: an Apex here that takes it, by its definition or the router's word, or a Thread of its own.
     const routed = bound ? undefined : await late.conversations?.automationRoutes?.route({ project: launch.project, definition, run: launch.run, conversationId: launch.conversationId, requestId: launch.requestId, text: launch.text, ...(launch.branch && { branch: launch.branch }) })
     if (routed?.kind === "apex") return { conversation: routed.conversation, to: routed.to }
-    if (launch.run.external) throw new AutomationNotStartedError("The approved Apex could not take this request here.")
     const to = routed?.to
     const plan = (conversationId: string) => planAutomationStart(automationStartPorts, {
       cwd: project,
@@ -3554,7 +3512,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   )
   trace("journals ready")
   const lifecycle = declareThreadMethods(methods, {
-    ...deviceInventory && { publicationOwner },
     threads,
     live,
     native,
@@ -4370,32 +4327,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareRunArtifactMethods(methods, late.runArtifacts)
   // What a host before this one left to copy goes up now, from the parts the account holds.
   void late.runArtifacts.restore().catch((error: Error) => hostWarn("artifacts", "the turns left to copy weren't read back", { error: errorMessage({ error }) }))
-  const peerHistory = () => {
-    const store = threads.store
-    const current = enrollment()
-    if (!store || !current || !publicationOwner()) return
-    return { store, enrollment: current, published: publication(), hidden: threads.archives.hidden(), summary: (id: string) => live.listedOne(id) }
-  }
-  const reading = new ReadingPublisher({
-    cloud: deviceInventory ? late.cloud : undefined, access: peerHistory, reported: () => sessions.listed(),
-    listed: () => cloudConversations?.listedRows() ?? [], stopping: shell.stopping.signal,
-    read: (id, input) => opened.history.read(id, input, () => live.windowSnapshot(id), () => live.coldView(id)),
-  })
-  const readingLooks = new SessionUploadLooks({
-    look: () => reading.look(), needsRetry: () => reading.pending(),
-    warn: () => hostWarn("peer-reading", "Could not check recent reading copies."),
-    retryMs: UPLOADS_RETRY_MS, mostMs: UPLOADS_RECONCILE_MS,
-  })
-  const scheduleReading = () => void readingLooks.look()
-  declareReadingSettings(methods, reading, scheduleReading)
-  if (deviceInventory) {
-    const stop = late.cloud?.onThreadListings?.(notice => {
-      if (notice === "linked" || notice !== "account-changed" && "event" in notice && notice.event.type === "sessions-listed")
-        scheduleReading()
-    })
-    shell.stopping.signal.addEventListener("abort", () => { stop?.(); readingLooks.stop() }, { once: true })
-    lookForPages = scheduleReading
-  }
   declareConversationMethods(methods, {
     toolRefusals,
     ...deviceInventory && cloudConversations && {
@@ -4408,7 +4339,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
           row.session === source.session && row.thread === source.thread && row.conversation === source.conversation && row.generation === source.generation && !row.move && row.state !== "moving") === true,
       },
     },
-    ...deviceInventory && { peerHistory },
+    ...deviceInventory && {
+      peerHistory: () => {
+        const store = threads.store
+        const current = enrollment()
+        if (!store || !current || !publicationOwner()) return
+        return { store, enrollment: current, published: publication(), hidden: threads.archives.hidden(), summary: id => live.listedOne(id) }
+      },
+    },
     heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
     ...(deviceTrust && {

@@ -1072,9 +1072,6 @@ git(api, "branch", "-D", "fix/shared")
 recipe = RecipeSchema.parse({ carry: [".env", ".env.*"], prepare: [INSTALL] })
 
 // Folders that can't have one say what to do instead.
-const missingFolder = await projectRepositories(gitRunner, join(root, "gone"))
-assert.ok("refusal" in missingFolder)
-assert.match(missingFolder.refusal, /exists on this device/)
 const plain = join(root, "plain")
 mkdirSync(plain)
 await assert.rejects(worktrees.prepare(randomUUID(), plain, "x"), /plain isn't in a Git repository.*Choose Project folder/)

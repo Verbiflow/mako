@@ -1,4 +1,4 @@
-import { ToolDelivery } from "../harnesses/index.js"
+import type { ToolDelivery } from "../harnesses/index.js"
 import { hostWarn } from "../base/host-log.js"
 import type { RoutedThread } from "../contracts/native-routing.js"
 import type { InstructionBlock, LayerCapabilities } from "../contracts/mako-layer.js"
@@ -62,35 +62,28 @@ export function makoNote(sources: MakoNoteSources) {
   return async (bindingId: string, conversationId: string, thread: Pick<RoutedThread, "role">): Promise<ControlInstructions> => {
     const notices = await promptNotices(sources, conversationId)
     const launched = sources.launchedWith(conversationId)
-    const delivery = sources.delivery && (sources.delivery(bindingId) ?? new ToolDelivery(undefined))
-    const carried = delivery?.reach ?? sources.layer?.(conversationId)
+    const carried = sources.layer?.(conversationId)
     const ownSlot = sources.ownSlot(conversationId, bindingId)
-    // A turn-level developer channel verifies its own transcript and controls its own cadence. A launch append or
-    // file can be older than the current rules, even when the provider accepted new configuration on resume.
-    const slot = ownSlot && carried?.instructions.kind === "native" ? carried.instructions : undefined
-    const perTurn = slot?.via === "developer-context"
-    const include = slot !== undefined || ownSlot === false
-    const [projectFiles, skills] = await Promise.all([include ? sources.projectFiles?.(conversationId, bindingId) : undefined, sources.skills?.(conversationId)])
+    const [projectFiles, skills] = await Promise.all([ownSlot === false ? sources.projectFiles?.(conversationId, bindingId) : undefined, sources.skills?.(conversationId)])
+    const delivery = sources.delivery?.(bindingId)
     const mako = !delivery || delivery.thread === "offered"
     const computer = !delivery || delivery.computer === "offered"
     const control = computer ? sources.controlLine(bindingId) : undefined
     const blocks = [
-      ...include && mako ? [
+      ...ownSlot === false && mako ? [
         ...primerBlocks({ role: thread.role, noRecipe: launched?.recipe?.kind === "none" && !launched.recipe.unapproved, computer }),
         ...carried ? carriedBlocks(carried, computer) : [],
       ] : [],
       ...projectFiles ? [projectFiles] : [],
+      ...mako && skills ? [skills] : [],
     ]
     return {
-      opening: slot && !perTurn ? delivery?.takeOpening() : undefined,
-      ...perTurn && { turnInstructions: blocks },
       standing: {
         machine: sources.cloudMachine ? CLOUD_MACHINE_INSTRUCTIONS : undefined,
         delivery: delivery?.note(),
         control: control ?? (!mako && computer ? "For browser and device work use the js tool on mako-computer." : undefined),
         environment: launched && threadEnvironmentInstructions(launched, sources.cloudMachine ? "cloud" : "local"),
-        ...!perTurn && Object.fromEntries(blocks.map((block) => [block.id, block.text])),
-        skills: mako ? skills?.text : undefined,
+        ...Object.fromEntries(blocks.map((block) => [block.id, block.text])),
       },
       notices,
     }

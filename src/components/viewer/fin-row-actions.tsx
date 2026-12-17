@@ -64,11 +64,10 @@ export function FinRowActions({ agent, conversation, always = false }: {
       {canStop ? (
         <button
           type="button"
-          key={agent.child?.stopId}
           data-fin-action="stop"
           title={`Stop ${agent.title}; a message resumes it`}
           onClick={() => {
-            if (conversation && current()) void acp.stopAgent(conversation, agent)
+            if (conversation && current()) void acp.stopAgent(conversation, agent.nativeId)
           }}
           className="pressable h-7 px-2 text-label text-muted-foreground hover:bg-fill-hover hover:text-foreground"
         >

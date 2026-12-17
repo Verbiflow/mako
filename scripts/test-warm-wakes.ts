@@ -1,15 +1,8 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mock } from "node:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createFakeGateway } from "@mako/protocol/fake-gateway"
-import { SessionPublisher } from "@mako/host/conversations/session-report"
-import { DirectWatchers } from "@mako/host/transport/direct-server"
-import { TerminalDaemonClient } from "@mako/host/terminals/client"
-import { TERMINAL_ACTIVE_MS, TerminalReads } from "@mako/host/terminals/reads"
-import { SESSION_MEMORY_SCHEMA, SessionMemory } from "@mako/host/threads/session-memory"
 import type { HostJobs, JobDemand } from "@mako/host/base/host-jobs"
 import { DIGEST_WAITS, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "@mako/host/contracts/children"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
@@ -395,7 +388,7 @@ async function wakeReusesLaunchValues(): Promise<void> {
     await until("it to hibernate", () => connection() === "hibernated")
   }
   const awake = async () => {
-    assert.equal(owner.expect(id), "waking")
+    assert.equal(owner.prewarm(id), "waking")
     await until("it to wake", () => connection() === "connected")
   }
   try {
@@ -709,8 +702,8 @@ async function prewarmBeginsTheAccountCheck(): Promise<void> {
     assert.equal(owner.expect(id), "kept-warm")
     assert.equal(ahead.length, sends + 2, "as does an agent's message on its way to one")
     assert.equal(owner.snapshot(id)?.requests.length, 1, "and neither sends anything")
-    assert.equal(owner.hibernateIfIdle(id), false, "typing guards the draft through the idle window")
-    await owner.moves.pauseConversations([id])
+    assert.equal(owner.hibernateIfIdle(id), true)
+    await until("it to hibernate", () => owner.snapshot(id)?.session.connection === "hibernated")
     const asleep = ahead.length
     assert.equal(owner.prewarm(id), "waking")
     await until("it to wake", () => owner.snapshot(id)?.session.connection === "connected")
@@ -873,7 +866,6 @@ async function sendWakesASleepingFin(): Promise<void> {
   const busy = await w.agents.send(f.apex.caller, { to: "labels", text: "Take your time", clientKey: randomUUID(), reply: "none" })
   assert.ok(!("refused" in busy), JSON.stringify(busy))
   await until("the Fin to be at work", () => w.prompts.some((prompt) => prompt.conversation === f.fin && prompt.text.includes("Take your time")))
-  assert.equal(w.live.hibernateIfIdle(f.apex.conversation), false, "a working Fin holds its Apex")
   f.calls.length = 0
   const behind = await w.agents.send(f.apex.caller, { to: "labels", text: "Then this", clientKey: randomUUID(), reply: "none" })
   assert.ok(!("refused" in behind), JSON.stringify(behind))
@@ -963,199 +955,7 @@ async function digestWakesASleepingApex(): Promise<void> {
   await w.close()
 }
 
-async function readersAndQuestions(): Promise<void> {
-  const { w, apex, fin } = await family()
-  const id = apex.conversation
-  try {
-    assert.equal(w.live.session(id)?.connection, "connected")
-    const warm = w.live.warmProviders()
-    assert.ok(warm >= 1)
-    w.agents.threadWatched("desk", id, true)
-    w.agents.threadWatched("phone", id, true)
-    assert.equal(w.live.warmProviders(), warm - 1)
-    w.agents.threadWatched("desk", id, false)
-    assert.equal(w.live.hibernateIfIdle(id), false)
-    w.agents.threadWatched("phone", id, false)
-    assert.equal(w.live.warmProviders(), warm)
-    const question = await w.agents.report(w.caller(fin), { status: "done", summary: "The review needs a decision.", question: "Use the change?", clientKey: "retained" })
-    assert.ok(!("refused" in question))
-    await w.settle()
-    assert.equal(w.live.session(id)?.status, "ready")
-    assert.equal(w.live.hibernateIfIdle(id), false, "the Fin ended but its question still needs an answer")
-    console.log("attention: the last viewer leaving restores eligibility, an ended Fin with an unanswered question protects its Apex")
-  } finally {
-    await w.close()
-  }
-}
-
-// Race each source of activity against the actual checkpoint and provider cleanup, with no network or paid launches.
-async function idleRaces(): Promise<void> {
-  const folder = mkdtempSync(join(root, "attention-"))
-  const id = randomUUID()
-  const closed: string[] = []
-  const starts: { id: string; resume?: string }[] = []
-  const link = await createFakeGateway().connectRuntime()
-  const direct = new DirectWatchers<string>("d-" + randomUUID(), () => {}, () => 1)
-  const publisher = new SessionPublisher({ rows: () => [], watchChanged: key => live.idleChanged(key) })
-  publisher.linked({ link, served: { version: 28, live: () => true, sessions: () => true, ephemeral: () => true } })
-  publisher.direct(direct)
-  let busy = false
-  let foreground = true
-  const terminal = new TerminalDaemonClient("unused", folder, () => {})
-  const session = { id: "shell", cwd: folder, conversation: id, title: "Shell", status: "running" as const, createdAt: 0, updatedAt: 0, sequence: 0, cols: 80, rows: 24 }
-  terminal.list = async () => foreground ? [{ ...session, foreground: "build" }] : []
-  terminal.attach = async () => ({ session, sequence: 0, data: "" })
-  let time = Date.now()
-  const shells = new TerminalReads(() => terminal, () => time)
-  let limit = 2
-  let reads = 0
-  let checkpoint: Promise<string | undefined> | undefined
-  let onFlush: (() => void) | undefined
-  let turns = 0
-  const driver = restingDriver(() => live, folder, closed, starts)
-  const prompt = driver.prompt
-  driver.prompt = (...args) => { turns++; return prompt(...args) }
-  const live = new LiveConversations({
-    appPath: folder, root: join(folder, "journals"), driver: () => driver, history: async () => null, emit: () => onFlush?.(),
-    watchedElsewhere: key => publisher.watching(key),
-    terminalActiveUntil: key => shells.activeUntil(key),
-    workspaceBusy: key => busy || shells.foregroundBusy(key, () => live.workspaceSettled()), warmLimit: () => limit,
-    checkpoint: async () => { reads++; return checkpoint ?? "current" },
-    resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
-  })
-  const race = async (during: () => void) => {
-    const reading = Promise.withResolvers<string>()
-    checkpoint = reading.promise
-    const before = reads
-    assert.equal(live.hibernateIfIdle(id), true)
-    assert.equal(reads, before + 1)
-    during()
-    reading.resolve("obsolete")
-    checkpoint = undefined
-    await new Promise<void>(resolve => setImmediate(resolve))
-    assert.equal(live.snapshot(id)?.session.connection, "connected")
-    assert.notEqual(live.snapshot(id)?.control?.bindings[0]?.checkpoint, "obsolete")
-    assert.deepEqual(closed, [])
-    assert.equal(live.warmProviders(), 0)
-  }
-  try {
-    await seeded(live, folder, id)
-    await race(() => publisher.watch(link, [id]))
-    publisher.watch(link, [])
-    onFlush = () => publisher.watch(link, [id])
-    checkpoint = Promise.resolve("on flush")
-    assert.equal(live.hibernateIfIdle(id), true)
-    await new Promise<void>(resolve => setImmediate(resolve))
-    onFlush = undefined
-    assert.equal(publisher.watching(id), true)
-    assert.deepEqual(closed, [], "the checkpoint notification itself brought a reader")
-    publisher.report(undefined)
-    assert.equal(live.warmProviders(), 1, "a lost link holds no stale reader")
-    checkpoint = Promise.resolve(undefined)
-    assert.equal(live.hibernateIfIdle(id), true)
-    await new Promise<void>(resolve => setImmediate(resolve))
-    assert.deepEqual(closed, [], "without a checkpoint nothing closes")
-    checkpoint = undefined
-    await race(() => { direct.watch(id, "peer", 0) })
-    direct.unwatch(id, "peer")
-    assert.equal(direct.watches(id), true, "the replay tail remains")
-    assert.equal(live.warmProviders(), 1, "a replay tail alone holds no provider")
-    publisher.direct(undefined)
-    await race(() => { busy = true })
-    busy = false
-    live.workspaceSettled()
-    await shells.read("shell", -1, 0)
-    assert.equal(shells.activeUntil("another"), undefined)
-    time += TERMINAL_ACTIVE_MS + 1
-    await race(() => shells.touched("shell"))
-    time += TERMINAL_ACTIVE_MS + 1
-    assert.equal(live.warmProviders(), 1)
-    mock.timers.enable({ apis: ["setInterval"] })
-    try {
-      await race(() => shells.watchForeground())
-      assert.equal(shells.work()?.title, "Running build in a shell")
-      assert.equal(shells.foregroundBusy("another", () => {}), false)
-      foreground = false
-      limit = 0
-      mock.timers.tick(10_000)
-      await new Promise<void>(resolve => setImmediate(resolve))
-      assert.deepEqual(closed, [id], "the existing foreground reading puts the idle provider back under the cap")
-      limit = 2
-      assert.equal(live.expect(id), "waking")
-      await until("a warm provider after the build", () => live.warmProviders() === 1)
-      assert.equal(turns, 1, "a resume without a message sends nothing")
-      closed.length = 0
-    } finally {
-      shells.dispose()
-      terminal.dispose()
-      mock.timers.reset()
-    }
-    const input = Promise.withResolvers<void>()
-    let pending: Promise<void> | undefined
-    await race(() => { pending = live.admitInOrder(id, input.promise, () => {}) })
-    input.resolve()
-    await pending
-    await until("admission to settle", () => live.warmProviders() === 1)
-    const observationId = randomUUID()
-    await race(() => live.observe({ type: "live-permission", request: { id: "ask", observationId, sessionId: id, title: "Continue?", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } }))
-    live.observe({ type: "live-permission-ended", id, requestId: "ask", observationId, source: "native-resolution" })
-    await race(() => { live.prewarm(id) })
-    limit = 0
-    live.memoryPressed()
-    assert.equal(live.hibernateIfIdle(id), false)
-    assert.equal(starts.length, 2)
-    assert.equal(turns, 1)
-    const release = performance.now()
-    live.submit(id, randomUUID(), "send the draft")
-    await until("the draft to finish and the idle provider to retire", () => live.session(id)?.connection === "hibernated")
-    const released = performance.now()
-    assert.deepEqual(closed, [id])
-    const quiet = reads
-    for (let i = 0; i < 100; i++) live.memoryPressed()
-    assert.equal(reads, quiet, "no checkpoint reads without a candidate")
-    limit = 2
-    const wake = performance.now()
-    live.prewarm(id)
-    live.prewarm(id)
-    live.submit(id, randomUUID(), "once")
-    await until("the next message", () => live.snapshot(id)?.requests.at(-1)?.status === "completed")
-    assert.deepEqual(starts.map(start => start.resume), [undefined, id, id])
-    assert.equal(turns, 3, "each message reached the same native session once")
-    console.log(`idle races: 8 mid-read holds, reentrant attach, missing checkpoint, terminal exit, draft release in ${(released - release).toFixed(2)} ms including submit, 100 empty pressure events with 0 checkpoint reads, 1 shared resume and turn in ${(performance.now() - wake).toFixed(2)} ms (fixture driver)`)
-  } finally {
-    publisher.close()
-    direct.close()
-    await live.stop()
-  }
-}
-
-async function readOnlyLedger(): Promise<void> {
-  const folder = mkdtempSync(join(root, "ledger-"))
-  const path = join(folder, "memory.sqlite")
-  const format = { writableBy: SESSION_MEMORY_SCHEMA + 1, readableBy: SESSION_MEMORY_SCHEMA }
-  const host = { pid: 500, startedAt: 5, label: "fixture" }
-  const newer = new SessionMemory(path, host, { format, writer: "1.0.0" })
-  newer.close()
-  const memory = new SessionMemory(path, host)
-  const id = randomUUID()
-  const driver = restingDriver(() => live, folder, [], [])
-  const live = new LiveConversations({
-    appPath: folder, root: join(folder, "journals"), driver: () => driver, history: async () => null, emit: () => {}, memory,
-  })
-  try {
-    assert.ok(memory.resumeRefusal())
-    await seeded(live, folder, id)
-    assert.equal(live.hibernateIfIdle(id), false, "the host cannot reclaim this native session on a read-only ledger")
-  } finally {
-    await live.stop()
-    memory.close()
-  }
-}
-
 try {
-  await idleRaces()
-  await readOnlyLedger()
-  await readersAndQuestions()
   ruleTable()
   await capacityReads()
   unallocatedSwapIsNotPressure()

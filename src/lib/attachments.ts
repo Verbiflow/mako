@@ -9,7 +9,6 @@ import {
   writeAttachmentDrafts,
 } from "./draft-persistence"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ownerKey } from "@/state/review-drafts"
 import { getMako } from "@/lib/bridge"
 import { stageAttachment } from "./attachment-staging"
 import { toast } from "sonner"
@@ -52,7 +51,7 @@ export interface CapturedWindowInfo {
   icon?: string
 }
 
-export type AttachmentInput = File | { file: File; context?: string; contextLabel?: string; origin?: AttachmentOrigin; detail?: ContextDetail; feedback?: ContextInput["feedback"]; window?: CapturedWindowInfo }
+export type AttachmentInput = File | { file: File; context?: string; contextLabel?: string; origin?: AttachmentOrigin; detail?: ContextDetail; window?: CapturedWindowInfo }
 
 export type AttachmentKind = "image" | "text" | "binary"
 
@@ -67,7 +66,6 @@ export interface Attachment {
   /** How a draft from before anchors placed it, `[name]`; read only to restore one. */
   reference?: string
   detail?: ContextDetail
-  feedback?: ContextInput["feedback"]
   /** Compact, named context instead of a media/file thumbnail. */
   contextLabel?: string
   origin?: AttachmentOrigin
@@ -205,7 +203,6 @@ export function useAttachments(key = "default") {
             contextLabel,
             origin,
             detail,
-            feedback: input instanceof File ? undefined : input.feedback,
             ...(captured && { window: captured }),
             mimeType,
             size: file.size,
@@ -236,7 +233,7 @@ export function useAttachments(key = "default") {
           let settled: (item: Attachment) => Attachment
           try {
             const resolved = await resolve(attachment, file)
-            settled = (item) => ({ ...resolved, detail: item.detail, feedback: item.feedback, index: item.index, reference: item.reference, preview: item.preview })
+            settled = (item) => ({ ...resolved, index: item.index, reference: item.reference, preview: item.preview })
           } catch (error) {
             toast.error(
               `Could not attach ${attachment.name}: ${error instanceof Error ? error.message : error}`
@@ -273,18 +270,8 @@ export function useAttachments(key = "default") {
    */
   const addRecord = useCallback(
     (input: ContextInput): string => {
-      const note = input.feedback
-      if (note?.kind === "diff") {
-        const existing = live.current.get(key)?.find(({ feedback }) => feedback?.kind === "diff" &&
-          feedback.id === note.id && ownerKey(feedback.owner) === ownerKey(note.owner))
-        if (existing) {
-          // Re-adding an edit refreshes the original chip in place, including its caret position.
-          updateItems(items => items.map(item => item === existing ? { ...item, detail: input.detail, feedback: note } : item))
-          return ""
-        }
-      }
       if (input.image)
-        return add([{ file: input.image, contextLabel: input.label, detail: input.detail, feedback: input.feedback }])
+        return add([{ file: input.image, contextLabel: input.label, detail: input.detail }])
       const index = Math.max(
         nextIndex.current.get(key) ?? 1,
         ...(live.current.get(key) ?? []).map((item) => item.index + 1),
@@ -299,7 +286,6 @@ export function useAttachments(key = "default") {
         mimeType: "text/plain",
         kind: "text",
         detail: input.detail,
-        feedback: input.feedback,
       }
       updateItems((current) => [...current, record])
       return attachmentReference(record)
@@ -411,7 +397,6 @@ export function useAttachments(key = "default") {
     items,
     add,
     addRecord,
-    replaceRecord: (record: Attachment) => updateItems(items => items.map(item => item.id === record.id ? { ...item, detail: record.detail, feedback: record.feedback } : item)),
     remove,
     restoreRemoved,
     clear,
@@ -420,7 +405,6 @@ export function useAttachments(key = "default") {
     paste,
     discard,
     settled,
-    current: () => live.current.get(key) ?? EMPTY_ATTACHMENTS,
   }
 }
 

@@ -692,12 +692,12 @@ try {
       Buffer.byteLength(JSON.stringify(executed.content)) < 400,
       "the chain returns its decision, not the tree"
     )
-    // A token cannot be redirected to another application by supplying a conflicting pid.
+    // An explicit pid wins over the snapshot's; state survives between runs.
     const explicit = await exec(
       client,
       "const clicked = await computer.click({element_token: state.token, pid: 99}); return clicked.forwarded.pid"
     )
-    assert.deepEqual(JSON.parse(firstText(explicit.content)), { code: "stale-reference", message: "The snapshot changed or belongs to a different window. Observe this window again. Nothing was sent.", outcome: "not-dispatched" })
+    assert.equal(JSON.parse(firstText(explicit.content)), 99)
 
     // emitImage carries the snapshot receipt beside the pixels.
     const emitted = await exec(
@@ -1107,7 +1107,7 @@ try {
 
   assert.match(
     unifiedClient.instructions ?? "",
-    /Mako browser and computer use — persistent JavaScript/
+    /persistent JavaScript over the control SDK/
   )
   const help = JSON.parse(
     firstText(

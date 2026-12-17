@@ -63,8 +63,6 @@ export type ProjectRepositories = { roots: string[] } | { refusal: string }
 export async function projectRepositories(git: Git, source: string): Promise<ProjectRepositories> {
   const found = await discoverRepositories(source)
   const name = basename(source)
-  if (!found.roots.length && found.limited)
-    return { refusal: `Mako couldn’t check all of ${name}. Check that the project folder exists on this device and is readable, or open the repository directly.` }
   if (!found.roots.length)
     return { refusal: `${name} isn't in a Git repository and holds none, so it can't have a worktree. Choose Project folder to work in the folder itself.` }
   if (found.limited)

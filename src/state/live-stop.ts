@@ -1,4 +1,3 @@
-import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { hostInterruption } from "@mako/host/contracts/host-connection"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -69,13 +68,12 @@ export function retryStop(key: string, stop: LiveStop): void {
 export function stopFins(key: string): void {
   const children = actionableFins(acpStore.get(), key)
   if (!children) return
-  for (const agent of children) if (agent.stoppable) void stopTask(key, agent)
+  for (const agent of children) if (agent.stoppable) void stopTask(key, agent.nativeId)
 }
 
 // The Agents panel and an Apex's Stop all can ask for the same provider task at once.
 const stoppingTasks = new Map<string, Promise<boolean>>()
-export function stopTask(key: string, entry: Pick<NativeAgent, "nativeId" | "child">): Promise<boolean> {
-  const nativeId = entry.child?.stopId ?? entry.nativeId
+export function stopTask(key: string, nativeId: string): Promise<boolean> {
   if (!hasBridge() || cloudHold(key)) return Promise.resolve(false)
   const current = acpStore.get().conversations[key]
   const target = JSON.stringify([key, current?.epoch, current?.sessionId, nativeId])

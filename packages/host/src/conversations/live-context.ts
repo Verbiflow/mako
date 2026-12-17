@@ -6,7 +6,6 @@ import type { TranscriptSource } from "@mako/sessions/transcript-builder"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import type { ContextManifest, ConversationControl } from "../contracts/conversation-control.js"
 import type { Entry } from "@mako/sessions/entries"
-import { contextAppendix, handoffTranscript } from "./handoff-transcript.js"
 
 /** Use the captured live history, never a native file that may trail the stream. */
 export function liveEntries(blocks: readonly Entry[]): Entry[] {
@@ -14,7 +13,7 @@ export function liveEntries(blocks: readonly Entry[]): Entry[] {
   for (const block of blocks) {
     if (block.type === "thinking") continue
     if (block.type === "user") {
-      const text = block.text + contextAppendix(block.contextFiles)
+      const text = block.contextFiles?.length ? `${block.text}\n\nContext supplied with this request:\n${block.contextFiles.join("\n")}` : block.text
       entries.push({ ...block, id: block.requestId ?? block.id, text })
     } else if (block.type === "tool") {
       entries.push({ ...block, output: [`Tool status: ${block.status}`, block.output].filter(Boolean).join("\n") })
@@ -64,8 +63,6 @@ interface ContextInput {
   fromBlock: number
   includesBase: boolean
   bundles: ContextBundles
-  /** A continuation carries only evidence in the journal. An explicit export also resolves native children and files. */
-  handoff?: true
 }
 
 /**
@@ -159,10 +156,8 @@ interface CarriedEntries {
 function carriedEntries(snapshot: LiveSnapshot, fromBlock: number, includesBase: boolean): CarriedEntries {
   const covered = snapshot.baseCoveredBlocks ?? 0
   const base = snapshot.base?.entries ?? []
-  // A rewind replaces covered blocks in the view but leaves them in the journal. An older checkpoint must skip them too.
-  const start = Math.max(fromBlock, covered)
-  if (includesBase) return { entries: [...base, ...snapshot.blocks.slice(start)], earlier: [] }
-  return { entries: snapshot.blocks.slice(start), earlier: [...base, ...snapshot.blocks.slice(covered, start)] }
+  if (includesBase) return { entries: [...base, ...snapshot.blocks.slice(Math.max(fromBlock, covered))], earlier: [] }
+  return { entries: snapshot.blocks.slice(fromBlock), earlier: [...base, ...snapshot.blocks.slice(covered, Math.max(fromBlock, covered))] }
 }
 
 /** The harnesses that wrote `entries`, in the order they first appear: the imported history's, then each prompt's. */
@@ -179,20 +174,21 @@ function harnessNames(from: readonly string[], label: (harness: string) => strin
 }
 
 /**
- * The conversation from `fromBlock` on. A switch or merge carries an excerpt.
- * An explicit export resolves the complete bundle, including child agents.
+ * The conversation from `fromBlock` on, written down as a transcript under
+ * `root` (`buildTranscript`), with its child agents beside it: what a
+ * request that hands it over names (`contextPrompt`).
  */
 export async function prepareLiveContext(
   input: ContextInput
 ): Promise<ContextManifest> {
   const { root, fromBlock, includesBase } = input
-  const snapshot = includesBase && !input.handoff ? await withCurrentBase(input.snapshot, input.bundles) : input.snapshot
+  const snapshot = includesBase ? await withCurrentBase(input.snapshot, input.bundles) : input.snapshot
   const { entries, earlier } = carriedEntries(snapshot, fromBlock, includesBase)
   const thread = { ref: capturedRef(snapshot), entries }
-  const carried = input.handoff ? null : await carriedChildren(snapshot, thread, input)
+  const carried = await carriedChildren(snapshot, thread, input)
   const from = writers(snapshot, entries, includesBase)
   const title = snapshot.session.title ?? thread.ref.title
-  const built = input.handoff ? handoffTranscript(snapshot, entries, earlier) : await buildTranscript({
+  const built = await buildTranscript({
     entries,
     harness: harnessNames(from, input.bundles.label),
     label: input.bundles.label,
@@ -238,6 +234,6 @@ export function contextConversation(id: string, manifest: ContextManifest, merge
 
 /** The request as the destination's first turn sends it: the transcript's note, then what the person asked. */
 export function contextPrompt(manifest: ContextManifest, text: string, label: (harness: string) => string = (harness) => harness, source?: TranscriptSource): string {
-  const note = transcriptNote(manifest.file, { turns: manifest.turns ?? 0, losses: manifest.losses, handoff: true }, harnessNames(manifest.from ?? [], label), source)
+  const note = transcriptNote(manifest.file, { turns: manifest.turns ?? 0, losses: manifest.losses }, harnessNames(manifest.from ?? [], label), source)
   return withTranscriptNote(note, text)
 }

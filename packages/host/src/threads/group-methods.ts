@@ -12,7 +12,7 @@ import { SessionIdSchema, ThreadIdSchema, type ThreadPlacement } from "../contra
  * tab's own, so a send repeated after a dropped connection gets the Session
  * the first attempt created.
  */
-export function declareThreadGroupMethods(methods: MethodTable, store: ThreadStore | null, announceGroup: (thread: string) => void, problem?: string, notify?: (message: string) => void, publicationOwner?: () => string | undefined) {
+export function declareThreadGroupMethods(methods: MethodTable, store: ThreadStore | null, announceGroup: (thread: string) => void, problem?: string, notify?: (message: string) => void) {
   // Every window asks for groups as it loads: without a store each says why,
   // and a store started over after damage is told once.
   let told = false
@@ -35,10 +35,7 @@ export function declareThreadGroupMethods(methods: MethodTable, store: ThreadSto
   // `session`: the ID a device gave a `+` tab in a Thread that moved to this cloud machine, so both name it alike.
   methods.handle("mako:thread-create-session", (operationId: string, thread: string, session?: string): ThreadPlacement => {
     if (!store) throw new Error("This Mako couldn't open its Thread store, so it can't add a session to a Thread.")
-    const placed = store.createSession({
-      operationId, creator: publicationOwner?.(), thread: ThreadIdSchema.parse(thread), actor: store.person(),
-      ...session && { session: SessionIdSchema.parse(session) },
-    })
+    const placed = store.createSession({ operationId, thread: ThreadIdSchema.parse(thread), actor: store.person(), ...session && { session: SessionIdSchema.parse(session) } })
     announceGroup(placed.thread)
     return placed
   })

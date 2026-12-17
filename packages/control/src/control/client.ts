@@ -19,7 +19,7 @@ import {
   type ControlReadScope,
   type NameMatch,
 } from "./scope.js"
-import { PRESENT, presented, PresentationSchema } from "./present.js"
+import { PRESENT, presented } from "./present.js"
 import { appsValue, browsersValue, tabsValue, windowsValue } from "./discovery.js"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
@@ -53,10 +53,10 @@ import type { JsonObject, JsonValue } from "../json.js"
 import { SAY_CHARS, StepSaySchema } from "../program/steps.js"
 import type { BatchReport, BatchStep } from "./batch.js"
 
-export type ControlCall = ((
+export type ControlCall = (
   action: string,
   args: JsonObject
-) => Promise<JsonValue>) & { readonly device?: string }
+) => Promise<JsonValue>
 export const ControlObservationSchema = z.object({
   target: ControlTargetSchema,
   observation: z.string(),
@@ -496,8 +496,6 @@ export const ExecutionReceiptSchema = z.lazy(() => z.object({
   route: z.string(),
   delivery: z.enum(["background", "foreground", "none"]),
   verification: z.literal("not-requested"),
-  actor: z.literal("agent").optional(),
-  device: z.string().optional(),
   settling: NativeSettlingSchema.optional(),
   focus_change: NativeFocusChangeSchema.optional(),
   guard: z.record(z.string(), z.json()),
@@ -513,7 +511,6 @@ export type ExecutionReceipt = z.infer<typeof ExecutionReceiptSchema>
 /** What was sent and how; the rest of the receipt prints only when unusual. */
 function receiptText(operation: z.input<typeof ControlOperationSchema>, receipt: ExecutionReceipt): string {
   const parts = [`dispatched ${operationLabel(operation)} · ${receipt.route} · ${receipt.delivery}`]
-  if (receipt.device && receipt.device !== "here") parts.push("on " + JSON.stringify(receipt.device))
   if (JSON.stringify(receipt.guard) !== '{"status":"settled"}') parts.push(`guard ${JSON.stringify(receipt.guard)}`)
   if (receipt.settling) parts.push(`settling ${receipt.settling.status} after ${receipt.settling.elapsed_ms} ms`)
   if (receipt.focus_change)
@@ -648,12 +645,9 @@ export class ControlHandle {
     )
   }
   async observe(options: ObserveOptions = {}) {
-    const view = new ControlObservation(
+    return new ControlObservation(
       await this.call("observe", { ...regexNames(options), target: this.target })
     )
-    if (JSON.stringify(view.target) !== JSON.stringify(this.target))
-      throw new ControlFault("stale-target", "The read belongs to a different target. Observe this handle again.", "not-dispatched")
-    return view
   }
   async record(options: RecordingOptions = {}) {
     controlInput(
@@ -702,8 +696,6 @@ export class ControlHandle {
         ),
       })
     )
-    receipt.actor = "agent"
-    receipt.device = this.call.device ?? "here"
     return presented(receipt, () => receiptText(operation, receipt))
   }
   setValue(ref: string, value: string, said: Said = {}) {
@@ -855,34 +847,8 @@ export class ControlHandle {
   }
 }
 
-type LocatorAction = Said & { effects?: boolean }
-type ElementEffect =
-  | { status: "unavailable" | "route-changed" | "document-changed" }
-  | { status: "changed" | "unchanged"; role: string; changes: string[] }
-
-/** Only compare the requested element. Do not echo text, values, URLs or
- * reusable refs. A difference is an observation, never proof of who caused it. */
-function elementEffect(before: ControlObservation, node: PageObservationNode, after: ControlObservation, selector: ElementSelector): ElementEffect {
-  if (before.page && after.page && before.page.url !== after.page.url) return { status: "route-changed" }
-  if (!before.data.lineage || !after.data.lineage || !after.coverage.complete || !after.coverage.textComplete)
-    return { status: "unavailable" }
-  if (before.data.lineage !== after.data.lineage)
-    return { status: before.target.kind === "page" ? "document-changed" : "unavailable" }
-  const current = after.get({ role: selector.role, name: selector.name })
-  if (!current.ref || node.name !== current.name || (before.target.kind === "page" && current.ref !== node.ref))
-    return { status: "unavailable" }
-  const changes: string[] = []
-  for (const key of ["checked", "selected", "pressed", "expanded", "disabled", "invalid"]) {
-    if (node[key] !== current[key]) changes.push((current[key] === true || current[key] === false) ? key + "=" + current[key] : key)
-  }
-  if (node.valueExact === false || current.valueExact === false) {
-    if (!changes.length) return { status: "unavailable" }
-  } else if (node.value !== current.value) changes.push("value")
-  return { status: changes.length ? "changed" : "unchanged", role: selector.role.slice(0, 64), changes }
-}
-
-/** Each action resolves the selector afresh and dispatches once. Optional
- * evidence adds a read after dispatch. Failures are never retried. */
+/** Keeps semantic intent, never an expiring reference. Each action reads once,
+ * resolves strictly and dispatches once; failures are never retried. */
 export class ControlLocator {
   constructor(
     private readonly handle: ControlHandle,
@@ -908,15 +874,12 @@ export class ControlLocator {
       ],
     })
   }
-  private matched(max: number) {
-    return this.handle.observe({
+  private async resolve() {
+    const view = await this.handle.observe({
       within: this.selector.within,
       match: { role: this.selector.role, name: this.selector.name },
-      max,
+      max: 6,
     })
-  }
-  private async locate() {
-    const view = await this.matched(6)
     if (!view.coverage.complete || !view.coverage.textComplete)
       throw new ControlFault(
         "incomplete-observation",
@@ -943,42 +906,21 @@ export class ControlLocator {
         "The matched element has no actionable reference; observe an interactive control instead. Nothing was dispatched.",
         "not-dispatched"
       )
-    return { view, node, ref: node.ref }
+    return node.ref
   }
-  private async resolve() {
-    return (await this.locate()).ref
+  async click(
+    options: { button?: "left" | "right" | "middle"; count?: number } & Said = {}
+  ) {
+    return this.handle.click(await this.resolve(), options)
   }
-  private async act(effects: boolean | undefined, send: (ref: string) => Promise<ExecutionReceipt>): Promise<ExecutionReceipt & { effect?: ElementEffect }> {
-    const before = await this.locate()
-    const receipt = await send(before.ref)
-    if (effects !== true) return receipt
-    let effect: ElementEffect = { status: "unavailable" }
-    // Keep the dispatched receipt on a failed read. A focus interruption or
-    // lost guard must remain visible until the caller explicitly reconciles it.
-    if (!receipt.recovery) {
-      try {
-        const after = await this.matched(2)
-        effect = elementEffect(before.view, before.node, after, this.selector)
-      } catch {
-        // A withheld read supplies no evidence, including no evidence of a no-op.
-      }
-    }
-    const summary = PresentationSchema.parse(receipt)
-    return presented({ ...receipt, effect }, () => summary + " · observed " + JSON.stringify(effect))
+  async setValue(value: string, said: Said = {}) {
+    return this.handle.setValue(await this.resolve(), value, said)
   }
-  click(options: { button?: "left" | "right" | "middle"; count?: number } & LocatorAction = {}) {
-    const { effects, ...click } = options
-    return this.act(effects, (ref) => this.handle.click(ref, click))
+  async pressKey(key: string, options: { modifiers?: string[] } & Said = {}) {
+    return this.handle.pressKey(key, { ...options, ref: await this.resolve() })
   }
-  setValue(value: string, options: LocatorAction = {}) {
-    return this.act(options.effects, (ref) => this.handle.setValue(ref, value, options))
-  }
-  pressKey(key: string, options: { modifiers?: string[] } & LocatorAction = {}) {
-    const { effects, ...press } = options
-    return this.act(effects, (ref) => this.handle.pressKey(key, { ...press, ref }))
-  }
-  selectOption(option: { value: string } | { label: string }, options: LocatorAction = {}) {
-    return this.act(options.effects, (ref) => this.handle.selectOption(ref, option, options))
+  async selectOption(option: { value: string } | { label: string }, said: Said = {}) {
+    return this.handle.selectOption(await this.resolve(), option, said)
   }
   async scroll(delta: { deltaX?: number; deltaY?: number } & Said = {}) {
     const ref = await this.resolve()
@@ -1018,8 +960,6 @@ export class ControlLocator {
   async dragTo(target: ControlLocator | string | Point, options: { steps?: number; modifiers?: string[] } & Said = {}) {
     const tab = this.tab("dragTo")
     if (!(target instanceof ControlLocator)) return tab.drag(await this.resolve(), target, options)
-    if (target.handle !== tab)
-      throw new ControlFault("stale-target", "Both drag locators must belong to the same tab handle. Nothing was dispatched.", "not-dispatched")
     const view = await tab.observe({ max: 1000 })
     const ref = (locator: ControlLocator) => {
       const node = view.get(locator.selector)
@@ -1464,10 +1404,7 @@ export interface ControlDevice {
  */
 export function controlClient(call: ControlCall, device?: { name: string; local: ControlCall }) {
   const local = device?.local ?? call
-  const remote = (name: string): ControlCall => {
-    const send: ControlCall = (action, args) => local("device", { device: name, command: { ...args, action } })
-    return Object.freeze(Object.assign(send, { device: name }))
-  }
+  const remote = (name: string): ControlCall => (action, args) => local("device", { device: name, command: { ...args, action } })
   const onlyDevice = (verb: string): ControlCall => {
     if (!device) throw new Error(`control.${verb} is for another device: use await control.devices() to find its name, then control.device(name).${verb}. Here, use the local CLI or file tools.`)
     return call
@@ -1531,10 +1468,7 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
     }) => {
       const args: JsonObject = { browser: options.browser, tab: options.tab }
       if (options.takeover !== undefined) args.takeover = options.takeover
-      const claimed = bindPage(await call("page", { name: "select", args }))
-      if (claimed.target.kind !== "page" || claimed.target.browser !== args.browser || claimed.target.tab !== args.tab)
-        throw new ControlFault("stale-target", "The claim returned a different tab. List the tabs again before acting.", "unknown")
-      return claimed
+      return bindPage(await call("page", { name: "select", args }))
     },
     apps: async (options: { all?: boolean } = {}) => appsValue(await call("targets", { kind: "apps", ...options })),
     windows: async (pid: number) => windowsValue(await call("targets", { kind: "windows", pid })),

@@ -293,8 +293,6 @@ export const NoteHeardSchema = z.lazy(() => z.object({
   bindingId: z.string(),
   nativeId: z.string(),
   cwd: z.string(),
-  /** Versioned fingerprint of the execution owner, account and context. Older receipts are a cache miss. */
-  scope: z.string().optional(),
   lines: z.record(z.string(), z.string()),
 }))
 export type NoteHeard = z.infer<typeof NoteHeardSchema>

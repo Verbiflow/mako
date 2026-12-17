@@ -52,7 +52,7 @@ import {
 } from "../contracts/live-conversations.js"
 import { QueuedPromptEditSchema, type QueuedPromptEdit } from "../contracts/live-queue.js"
 import { digestAsks, edgeStopped } from "../contracts/agents.js"
-import { childStateOf, finGroup, openAsk, DIGEST_WAITS, rollup, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
+import { childGroup, childStateOf, DIGEST_WAITS, rollup, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
 import { latestPendingQuestion, retireQuestionsForInput, type PendingAsk } from "../contracts/live-questions.js"
 import { isActiveNativeAgent, isBusyProviderWork, withChildren } from "../contracts/native-agents.js"
 import type { ProviderResidencySnapshot } from "../contracts/provider-residency.js"
@@ -314,10 +314,7 @@ export class LiveConversations {
         if (!resident.driver && resident.snapshot.session.connection === "hibernated" &&
             resident.snapshot.requests.some((request) => request.status === "queued"))
           void this.hibernation.wake(resident)
-        else {
-          this.dispatch.drain(resident)
-          this.idleChanged(resident.snapshot.session.id)
-        }
+        else this.dispatch.drain(resident)
       },
     })
     this.bundles = new ContextBundles(dependencies.children, dependencies.harnessLabel)
@@ -465,7 +462,7 @@ export class LiveConversations {
     })
     this.sources = new LiveSources(access)
     this.launches = new LiveLaunches(access)
-    this.hibernation = new LiveHibernation(access, (resident) => this.idleHeld(resident))
+    this.hibernation = new LiveHibernation(access)
     this.accounts = new LiveAccounts(access)
     this.relocations = new LiveRelocations(access)
     this.folderHolds = new LiveFolderHolds(access, { release: (resident) => this.release(resident), relocate: (id, cwd) => this.relocations.relocate(id, cwd) })
@@ -1056,36 +1053,6 @@ export class LiveConversations {
     return resident ? this.dispatch.refreshEnvironment(resident) : "next-message"
   }
 
-  /** A move, checkout refresh or shell finished. Revisit only providers whose deadline waited for it. */
-  workspaceSettled(): void {
-    for (const resident of this.records.values()) {
-      if (resident.idleSince !== undefined && !resident.idleTimer) this.idleChanged(resident.snapshot.session.id)
-    }
-  }
-
-  /** A viewer or Fin changed. Never load a journal or wake a process to reconsider an idle deadline. */
-  idleChanged(id: string): void {
-    const resident = this.records.get(id)
-    if (!resident?.driver || resident.hibernating || resident.snapshot.session.status !== "ready") return
-    this.hibernation.scheduleHibernation(resident)
-  }
-
-  /** Work that an automatic release must leave alone. A coordinated move or account change has its own admission. */
-  private idleHeld(resident: Resident): boolean {
-    const { snapshot } = resident
-    const { id } = snapshot.session
-    return Boolean(
-      this.records.stopping() || this.dependencies.memory?.resumeRefusal() || resident.storageFault ||
-      resident.starting || resident.cancelling || resident.modeChanging ||
-      resident.accountSwitching || resident.signInResume || this.arrivals.has(id) || this.transfers.pending(resident) ||
-      snapshot.control?.approvalResponses?.some(answer => !answer.nativeDecision && answer.origin.bindingId === snapshot.control?.activeBindingId &&
-        (answer.state.kind === "dispatching" || answer.state.kind === "uncertain")) ||
-      this.actions.blocks(resident) || latestPendingQuestion(conversationControl(resident), snapshot.requests) ||
-      snapshot.requests.some(request => request.status === "queued" || request.status === "uncertain" || holdOf(request)?.kind === "edit") ||
-      this.finsAtWork(id) || this.dependencies.watchedElsewhere?.(id)
-    )
-  }
-
   hibernateIfIdle(id: string, reason?: string): boolean {
     return this.hibernation.hibernateIfIdle(id, reason)
   }
@@ -1298,9 +1265,7 @@ export class LiveConversations {
     const settled = admitted.then(() => undefined, () => undefined)
     this.arrivals.set(id, settled)
     void settled.then(() => {
-      if (this.arrivals.get(id) !== settled) return
-      this.arrivals.delete(id)
-      this.idleChanged(id)
+      if (this.arrivals.get(id) === settled) this.arrivals.delete(id)
     })
     return admitted
   }
@@ -1404,7 +1369,6 @@ export class LiveConversations {
     if (resident.snapshot.requests.some((request) => goesNext(request, true)))
       resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((request) => (goesNext(request, true) ? released(request) : request)) }
     if (marks.goal?.step !== "continue") this.goals.decline(resident)
-    resident.composing = false
     this.hibernation.clearHibernationTimer(resident)
     const pause = signInPause(resident.snapshot.requests)
     if (pause) {
@@ -2090,7 +2054,7 @@ export class LiveConversations {
     return pin ?? undefined
   }
 
-  /** An explicit export keeps the full bundle, including child transcripts. */
+  /** The conversation's whole transcript as a file, the bundle a switch hands over (`prepareLiveContext`). */
   async transcriptBundle(id: string): Promise<{ file: string } | null> {
     const snapshot = await this.historySnapshot(id)
     if (!snapshot) return null
@@ -2702,10 +2666,7 @@ export class LiveConversations {
       await this.stopProvider(resident, why)
     } finally {
       resident.cancelling -= 1
-      if (!resident.cancelling && !this.records.isReleased(resident)) {
-        this.dispatch.drain(resident)
-        this.idleChanged(resident.snapshot.session.id)
-      }
+      if (!resident.cancelling && !this.records.isReleased(resident)) this.dispatch.drain(resident)
     }
     if (driver.backgroundStop.kind !== "ends-on-stop" || !running.size || this.records.isReleased(resident)) return
     const roster = resident.snapshot.nativeAgents
@@ -2730,11 +2691,11 @@ export class LiveConversations {
    */
   async stopNativeAgent(id: string, nativeId: string): Promise<boolean> {
     const resident = this.records.require(id)
-    const child = resident.snapshot.nativeAgents?.agents.find((candidate) => candidate.child?.stopId === nativeId && candidate.stoppable)?.child
-    if (child) return (await this.dependencies.agents?.()?.stopChild(id, child.thread, nativeId)) ?? false
+    const child = resident.snapshot.nativeAgents?.agents.find((candidate) => candidate.nativeId === nativeId && candidate.child)?.child
+    if (child) return (await this.dependencies.agents?.()?.stopChild(id, child.thread)) ?? false
     const binding = conversationControl(resident).activeBindingId
     const agent = resident.snapshot.nativeAgents?.agents.find((candidate) =>
-      !candidate.child && candidate.nativeId === nativeId && candidate.bindingId === binding && candidate.stoppable && isActiveNativeAgent(candidate))
+      candidate.nativeId === nativeId && candidate.bindingId === binding && candidate.stoppable && isActiveNativeAgent(candidate))
     const stop = resident.driver?.stopNativeAgent
     if (!agent || !stop) return false
     hostLog("live", "stop one task", { conversation: id, provider: agent.provider, work: agent.work ?? "agent" })
@@ -2755,10 +2716,7 @@ export class LiveConversations {
     if (!resident) return this.readForChildren(id)
     if (this.records.isReleased(resident) || !this.takeChildren(resident)) return
     if (progressOnly) this.schedule(resident)
-    else {
-      this.keep(resident)
-      this.idleChanged(id)
-    }
+    else this.keep(resident)
   }
 
   private readForChildren(id: string): void {
@@ -2775,8 +2733,8 @@ export class LiveConversations {
     const agents = this.dependencies.agents?.()
     if (agents?.showsFins && !agents.showsFins(id)) return false
     return (agents?.roster(id) ?? []).some((agent) => {
-      const group = finGroup(agent)
-      return group === "working" || group === "queued" || group === "needs" || Boolean(openAsk(childStateOf(agent)))
+      const group = childGroup(childStateOf(agent))
+      return group === "working" || group === "queued" || group === "needs"
     })
   }
 
@@ -3024,10 +2982,7 @@ export class LiveConversations {
       await stagedCall(id, "driver.setMode", () => driver.setMode(conversationControl(resident).activeBindingId, modeId))
     } finally {
       resident.modeChanging -= 1
-      if (!resident.modeChanging) {
-        this.dispatch.drain(resident)
-        this.idleChanged(id)
-      }
+      if (!resident.modeChanging) this.dispatch.drain(resident)
     }
   }
 
@@ -3273,9 +3228,6 @@ export class LiveConversations {
     emittedBatches.publish(batch)
     this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }) })
     this.relocations.changed(resident)
-    // A permission, question or edit can end between turns. Restore the idle deadline on that change alone.
-    if (session.status === "ready" && !resident.idleTimer && (recoveringStorage || previous.permissions !== snapshot.permissions ||
-      previous.control !== snapshot.control || previous.requests !== snapshot.requests)) this.idleChanged(session.id)
     if (previous.session.status !== "running" && snapshot.session.status === "running") this.dependencies.turnStarted?.(snapshot.session.id)
     // A turn that ended, as it ended, failed included: what its record holds is all it will.
     if (previous.session.status === "running" && settled(snapshot.session.status)) {

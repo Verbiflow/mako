@@ -35,15 +35,15 @@ const ENCODED = /^([^[\]]+)\[[^\]=]+=[^\]]*\]$/
  * nothing for a model it doesn't list. Unread, an encoded ID goes as the model it names, options left behind.
  */
 export function carriedTuning(models: readonly SessionModel[] | undefined, tuning: SessionSettings): SessionSettings | undefined {
-  if (!tuning.model) return undefined
+  if (!tuning.model) return tuning
   const base = ENCODED.exec(tuning.model)?.[1]
-  if (!models?.length) return { model: base ?? tuning.model }
+  if (!models?.length) return base ? { model: base } : tuning
   const model = modelByIdentity(models, tuning.model) ?? (base ? modelByIdentity(models, base) : undefined)
-  if (!model || model.unavailable) return undefined
+  if (!model) return undefined
   const named = modelByIdentity(models, tuning.model) ? tuning.model : model.id
   const options = Object.fromEntries(Object.entries(tuning.options ?? {}).filter(([id, value]) => {
     const option = model.options.find((candidate) => candidate.id === id)
-    return option !== undefined && !option.disabledReason && optionAccepts(option, value)
+    return option !== undefined && optionAccepts(option, value)
   }))
   return { model: named, ...(Object.keys(options).length && { options }) }
 }

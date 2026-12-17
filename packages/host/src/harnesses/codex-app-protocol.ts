@@ -235,8 +235,6 @@ function applyEffect(context: ProtocolContext, effect: CodexEffect): void {
       context.protocol.clearTurnServerRequests(effect.turnId)
       return
     case "turn-ended": {
-      // The app-server can cache the entry keys before the interrupted turn writes any developer messages.
-      if (effect.error || effect.stop !== "completed") context.primer?.forgot()
       const compaction = context.compaction?.turnId === effect.turnId ? context.compaction : undefined
       if (compaction) context.compaction = undefined
       void listBackground(context)

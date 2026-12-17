@@ -11,12 +11,6 @@ import type { HarnessProfile } from "./providers-acp.js"
 export const MAKO_COMPUTER_SERVER = "mako-computer"
 /** The per-conversation server for the Thread's worktree, app and recipe. */
 export const MAKO_THREAD_SERVER = "mako"
-
-/** These names belong only to a binding's grant, including on launches where one is missing. */
-export function conversationServer(name: string): boolean {
-  return name === MAKO_THREAD_SERVER || name === MAKO_COMPUTER_SERVER
-}
-
 /**
  * Mako's remote server for agents outside Mako (Claude Code, Cursor, Codex, ChatGPT and others), which start and
  * follow runs in Mako from there. Inside a Thread, `agents_start` on `mako` does that, so no launch is handed it.
@@ -153,7 +147,6 @@ export function projectedMcpServers(
       transports.includes(server.transport) &&
       !own.has(server.name) &&
       !servedThroughMako(server) &&
-      !conversationServer(server.name) &&
       !isMakoExternal(server)
     )
   })
@@ -174,6 +167,6 @@ export function reachableMcpServers(
     (server) =>
       (server.availability !== "unavailable" && ownServerEnabled(server, provider)) ||
       projected.has(server.name) ||
-      (servedThroughMako(server) && !conversationServer(server.name) && enabledSomewhere(server) && !server.missing?.length && !isMakoExternal(server))
+      (servedThroughMako(server) && enabledSomewhere(server) && !server.missing?.length && !isMakoExternal(server))
   )
 }

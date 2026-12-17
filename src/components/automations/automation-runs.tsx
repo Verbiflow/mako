@@ -49,17 +49,6 @@ function runMark(tone: RunTone): "working" | "failed" | "needs" | "idle" | "queu
   return tone === "working" ? "working" : tone === "negative" ? "failed" : tone === "attention" ? "needs" : tone === "faint" ? "queued" : "idle"
 }
 
-function RequestStatus({ request }: { request: NonNullable<AutomationRun["external"]>["request"] }) {
-  const { work, reply, actor, destination, scope, service } = request
-  const where = { slack: "Slack", github: "GitHub", linear: "Linear" }[service]
-  const delivery = reply.state === "confirmed" ? "Reply confirmed" : reply.state === "uncertain" ? "Delivery unconfirmed" : "Reply owed"
-  return (
-    <p data-external-work={work} className="break-words text-label text-muted-foreground">
-      {where} {scope}/{destination} · Requested by {actor} · <span className={cn(reply.state === "uncertain" && "text-caution")}>{delivery}</span>
-    </p>
-  )
-}
-
 const RunRow = memo(function RunRow({ run, harness, definition }: { run: AutomationRun; harness?: string; definition?: Pick<AutomationDefinition, "start"> }) {
   const [open, setOpen] = useState(false)
   const status = runStatus(run)
@@ -104,7 +93,6 @@ const RunRow = memo(function RunRow({ run, harness, definition }: { run: Automat
               {whenAgo(runAt(run))}
             </span>
           </div>
-          {run.external ? <RequestStatus request={run.external.request} /> : null}
           {placed ? <p data-run-placed className="text-label text-muted-foreground">{placed}</p> : null}
           {line ? <p data-run-line className={cn("text-label leading-relaxed", status.tone === "negative" ? "text-negative/90" : status.tone === "caution" ? "text-caution" : "text-muted-foreground", !open && "line-clamp-2")}>{line}</p> : null}
           {thread && run.report?.decision !== "silent" ? <LooseEndItems run={run} /> : null}

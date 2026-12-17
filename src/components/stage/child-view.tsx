@@ -47,7 +47,7 @@ export function ChildBreadcrumb() {
   const branch = head && head.kind !== "detached" ? head.name : undefined
   const working = owner && agent?.stoppable === true
   const stop = () => {
-    if (owner && agent && actionableFins(acpStore.get(), owner)?.includes(agent)) void acp.stopAgent(owner, agent)
+    if (owner && agent && actionableFins(acpStore.get(), owner)?.includes(agent)) void acp.stopAgent(owner, agent.nativeId)
   }
   return (
     <nav aria-label="Thread" data-child-breadcrumb className="flex h-9 shrink-0 items-center gap-2 px-3 text-label whitespace-nowrap text-faint">
@@ -69,7 +69,7 @@ export function ChildBreadcrumb() {
         {branch ? <span className="truncate font-mono text-label">· {branch}</span> : null}
       </span>
       {working ? (
-        <Action key={agent?.child?.stopId} size="xs" className="ml-auto shrink-0" onClick={stop}>
+        <Action size="xs" className="ml-auto shrink-0" onClick={stop}>
           <CircleStopIcon />
           Stop
         </Action>

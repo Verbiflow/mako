@@ -22,7 +22,6 @@ import { handOff, useHandOff } from "@/state/handoff"
 import { setPref, usePrefs } from "@/state/prefs"
 import { useThreads } from "@/state/thread-store"
 import { useDeskIdentity } from "@/components/identity/desk-identity"
-import { RecentReading } from "./recent-reading"
 import { LocalSessions } from "./local-sessions"
 import { SyncSection } from "@/components/settings/sync-section"
 import { TurnOnCard } from "@/components/settings/cloud-turn-on"
@@ -231,9 +230,6 @@ function SignedInView({ state, cloud }: { state: SignedIn; cloud: string | null 
       {cloud && state.device.kind === "desktop" && state.kept !== "fixture" ? (
         <LocalSessions key={JSON.stringify([cloud, account.id, account.email, state.device.id, state.device.createdAt, state.connection, account.entitlements])}
           account={account.id} device={state.device.id} email={account.email} cloud={cloud} connected={state.connection === "connected"} />
-      ) : null}
-      {cloud && state.device.kind === "desktop" && state.kept !== "fixture" && state.connection === "connected" ? (
-        <RecentReading key={JSON.stringify([cloud, account.id, state.device.id, state.device.createdAt])} account={account.id} device={state.device.id} />
       ) : null}
       {invited ? <CloudSignIns account={state.account.id} /> : null}
       {invited ? <HandOffSettings /> : null}

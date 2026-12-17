@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { Operation, Reply } from "./envelope.js"
 import type { Subscribe } from "./events.js"
-import { LinkClosedError, type Subscription } from "./gateway.js"
+import type { Subscription } from "./gateway.js"
 import { PING, PONG } from "./heartbeat.js"
 import { encodeClientFrame } from "./wire.js"
 import {
@@ -28,8 +28,9 @@ import {
  * - **Credentials.** A direct connection offers the same connection token the gateway takes, as the same subprotocol,
  *   and renews it in the socket the same way; the device checks it against the account's published keys. Nothing a
  *   direct listener answers is open without one.
- * - **Choosing.** At most two passive probes race. A live path keeps serving until a challenger wins twice by a
- *   margin. Followers reattach from their cursors. Calls already sent finish on the socket that took them.
+ * - **Choosing.** LAN gets a head start. At most two routes open and ping at once. The first to answer takes
+ *   calls immediately. A LAN socket still connecting can take new calls if its ping proves quicker. Existing
+ *   calls and streams finish on the original socket. No further probe runs while the route is healthy.
  * - **Falling back.** A direct connection that closes or goes silent ends: its subscriptions end, and their followers
  *   follow again at once, on the gateway; a call lost with it is answered unknown, as on any dropped connection, and its
  *   repeat goes through the gateway, where the device joins the run it already started (by operation ID). Routes are
@@ -106,7 +107,7 @@ export const DIRECT_STABLE_MS = 30_000
 /** Which way a device's runtime is reached now, and why not directly where it isn't. */
 export type DirectRouteState =
   | { via: "direct"; kind: DirectRouteKind; since: number }
-  | { via: "gateway"; why: "asking" | "none" | "unreachable" | "preferred" | "removed"; retryAt?: number; failures: number }
+  | { via: "gateway"; why: "asking" | "none" | "unreachable" | "removed"; retryAt?: number; failures: number }
 
 export type DirectRoutingOptions = {
   /** Asks the device, through the gateway, how else it's reached; undefined or a throw when it says nothing. */
@@ -145,16 +146,11 @@ type Direct = ClientSessionOverSockets & {
 
 type Probe = { route: DirectRoute; socket?: MessageSocket; sampleAgain?: boolean }
 
-/** Ignore small changes on nearby links and proportional jitter on slower ones. */
-function faster(candidate: number, current: number): boolean {
-  return candidate >= 0 && current - candidate >= Math.max(8, current * 0.2)
-}
-
 type Device = {
   runtimeId: string
   state: DirectRouteState
   session?: Direct
-  /** Only while the original socket still carries calls. */
+  /** Only while the original socket still carries calls or subscriptions. */
   draining?: Direct
   /** One lookup and its probes per runtime, cancelled together on removal or close. */
   pending?: AbortController
@@ -214,10 +210,10 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     if (routed.direct) release(device, routed.direct)
   }
 
-  /** Followers reattach with their last applied cursor. A draining socket keeps only calls. */
+  /** End streams only when their session is gone or the gateway first gives way to a direct route. */
   const moveStreams = (device: Device) => {
     for (const routed of device.routed.values()) {
-      if (routed.direct === device.session) continue
+      if (routed.direct === device.session || (routed.direct && routed.direct === device.draining)) continue
       unsubscribe(device, routed)
     }
   }
@@ -244,17 +240,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     if (!device.closed && !closed) schedule(device, wait, () => void reach(device))
   }
 
-  const select = (device: Device, next?: Direct) => {
-    const previous = device.session
-    device.session = next
-    if (previous?.users) device.draining = previous
-    else previous?.close()
-    if (!next) device.failures = 0
-    set(device, next?.state ?? { via: "gateway", why: "preferred", failures: 0 })
-    moveStreams(device)
-  }
-
-  const reach = async (device: Device, directMs?: number) => {
+  const reach = async (device: Device) => {
     if (device.pending || device.closed || closed) return
     const pending = new AbortController()
     device.pending = pending
@@ -262,12 +248,6 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     if (device.state.via === "gateway") set(device, { ...device.state, why: device.state.why === "none" ? "none" : "asking" })
     const said = await options.learn(device.runtimeId).catch(() => undefined)
     if (pending.signal.aborted) return
-    const gatewayMs = gateway.discoveryRtt?.(device.runtimeId)
-    if (directMs !== undefined) {
-      device.pending = undefined
-      if (said?.runtimeId === device.runtimeId && gatewayMs !== undefined && faster(gatewayMs, directMs)) select(device)
-      return
-    }
     const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => eligible(route) && options.usable(route))
     // Try one of each kind before a second interface on the same network.
     const preferred = DIRECT_ROUTE_KINDS.map((kind) => routes.find((route) => route.kind === kind))
@@ -276,57 +256,57 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       if (route && !order.some((other) => other.url === route.url)) order.push(route)
     }
     const active = new Set<Probe>()
-    let incumbent = gatewayMs
-    let answered = false
+    let tailPing: number | undefined
     const next = () => {
       if (pending.signal.aborted) return
       clearTimeout(device.timer)
       const route = order.shift()
       if (!route) {
-        if (active.size) return
-        device.pending = undefined
-        if (device.session) return
-        if (answered) select(device)
-        else down(device, routes.length ? "unreachable" : "none")
+        if (!active.size) down(device, routes.length ? "unreachable" : "none")
         return
       }
       const attempt: Probe = { route }
       active.add(attempt)
       if (active.size < 2 && order.length) schedule(device, HEAD_START_MS, next)
-      void probe(attempt, device.runtimeId, options, pending.signal, () => incumbent, (socket, ping) => {
+      void probe(attempt, device.runtimeId, options, pending.signal, (socket, ping) => {
         active.delete(attempt)
-        if (!socket) return next()
-        answered = true
-        if (incumbent !== undefined && !faster(ping, incumbent)) {
-          socket.close(1000, "done")
-          return next()
+        if (tailPing !== undefined) {
+          // Only the LAN handshake already on the wire can finish. Never start another address.
+          device.pending = undefined
+          if (socket && ping < tailPing) up(device, route, socket)
+          else socket?.close(1000, "done")
+          return
         }
+        if (!socket) return next()
         clearTimeout(device.timer)
-        order.length = 0
         const [other] = active
-        if (route.kind === "tailnet" && faster(0, ping) && other?.route.kind === "lan" && other.socket) {
-          // A ping outstanding through setup can include server startup. Keep the original deadline.
+        // Keep only an existing LAN socket that can still beat the tailnet's round trip.
+        // An opener waiting for credentials has no socket yet and is cancelled immediately.
+        if (route.kind === "tailnet" && ping > 0 && other?.route.kind === "lan" && other.socket) {
+          // An outstanding first ping can include server setup. Measure one warm ping within the original deadline.
           other.sampleAgain = other.socket.readyState === 1
-          incumbent = ping
+          tailPing = ping
         } else {
           device.pending = undefined
           active.clear()
           pending.abort()
         }
-        up(device, route, socket, ping)
+        up(device, route, socket)
+        moveStreams(device)
       })
     }
     next()
   }
 
-  const up = (device: Device, route: DirectRoute, first: MessageSocket, initialMs: number) => {
+  const up = (device: Device, route: DirectRoute, first: MessageSocket) => {
     const since = now()
+    const lifetime = new AbortController()
     let handed: MessageSocket | undefined = first
     const lost = () => {
       if (device.draining === session) {
         device.draining = undefined
         session.close()
-        return
+        return moveStreams(device)
       }
       if (device.session !== session) return
       if (!device.draining) return down(device, "unreachable", now() - since)
@@ -337,14 +317,15 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       set(device, device.session.state)
       moveStreams(device)
     }
-    const connected = clientSessionOverSockets(() => {
-      // A replacement socket must qualify in its own race.
-      if (!handed) throw new Error("The direct route is down")
+    const connected = clientSessionOverSockets(async (endpoint) => {
+      // The probed socket is the session's first; a later one is opened only while the route is still the one up.
+      const socket = handed ?? (device.session === session ? await options.open(route, endpoint, lifetime.signal) : undefined)
       handed = undefined
-      return first
+      if (!socket) throw new Error("The direct route is down")
+      if (socket !== first) socket.addEventListener("close", lost)
+      return socket
     }, {
       ...options.session,
-      onDrop: lost,
       // A credential refusal must go back through the gateway even if an older route is still busy.
       onClosing: () => {
         if (device.session === session || device.draining === session) down(device, "unreachable", now() - since)
@@ -355,17 +336,8 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       key: Symbol(),
       state: { via: "direct", kind: route.kind, since },
       users: 0,
-      wake() {
-        // Only confirm a slowdown on wake. A healthy wake costs its ordinary single ping.
-        connected.wake((firstMs) => {
-          if (device.session !== session || device.draining || device.pending || !faster(initialMs, firstMs)) return
-          connected.wake((secondMs) => {
-            if (device.session === session && !device.draining && faster(initialMs, secondMs))
-              void reach(device, Math.min(firstMs, secondMs))
-          })
-        })
-      },
       close() {
+        lifetime.abort()
         // The session only takes the probed socket on its first call or subscription.
         handed?.close(1000, "done")
         connected.close()
@@ -373,8 +345,11 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     }
     // Watched from the probe on, whether or not the session has used it yet.
     first.addEventListener("close", lost)
-    first.addEventListener("error", lost)
-    select(device, session)
+    const previous = device.session
+    device.session = session
+    if (previous?.users) device.draining = previous
+    else previous?.close()
+    set(device, session.state)
   }
 
   const stop = (device: Device) => {
@@ -426,12 +401,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       if (direct) direct.users += 1
       device.routed.set(request.stream, routed)
       return {
-        async next(timeoutMs) {
-          const frame = await routed.inner.next(timeoutMs)
-          // Closing an inbox still permits queued frames. Only the current subscription may deliver them.
-          if (closed || device.routed.get(request.stream) !== routed) throw new LinkClosedError()
-          return frame
-        },
+        next: (timeoutMs) => routed.inner.next(timeoutMs),
         close: () => unsubscribe(device, routed),
       }
     },
@@ -449,7 +419,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
         device.draining?.wake()
         if (device.session) device.session.wake()
         // A wake or a network change may have brought a route back, or taken it away: ask again now.
-        else if (!device.draining) {
+        else {
           device.failures = 0
           void reach(device)
         }
@@ -479,7 +449,6 @@ async function probe(
   runtimeId: string,
   options: DirectRoutingOptions,
   signal: AbortSignal,
-  incumbent: () => number | undefined,
   answer: (socket: MessageSocket | undefined, ping: number) => void
 ) {
   // A single probe can time out while its siblings still need the same credentials.
@@ -519,7 +488,6 @@ async function probe(
   if (settled) return discard()
   socket.addEventListener("close", fail)
   let sent: number | undefined
-  let first: number | undefined
   const ping = () => {
     if (settled) return
     try {
@@ -531,14 +499,8 @@ async function probe(
   }
   socket.addEventListener("message", (event) => {
     if (settled || event.data !== PONG || sent === undefined) return
-    const elapsed = now() - sent
-    const current = incumbent()
-    if (first !== undefined) return finish(socket, Math.max(first, elapsed))
-    if (attempt.sampleAgain) attempt.sampleAgain = false
-    else {
-      if (current === undefined || !faster(elapsed, current)) return finish(socket, elapsed)
-      first = elapsed
-    }
+    if (!attempt.sampleAgain) return finish(socket, now() - sent)
+    attempt.sampleAgain = false
     ping()
   })
   if (socket.readyState === 1) ping()

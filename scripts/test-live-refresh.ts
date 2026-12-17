@@ -320,7 +320,7 @@ try {
   applyLiveSnapshot({ ...successor, revision: 6 })
   assert.equal(live().stop, undefined, "background work cannot hold the next turn")
   const task = mock.method(getMako(), "liveStopAgent", async () => true)
-  await Promise.all([acp.stopAgent(owner, { nativeId: "same" }), acp.stopAgent(owner, { nativeId: "same" }), acp.stopAgent(owner, { nativeId: "different" })])
+  await Promise.all([acp.stopAgent(owner, "same"), acp.stopAgent(owner, "same"), acp.stopAgent(owner, "different")])
   assert.equal(task.mock.callCount(), 2)
   task.mock.restore()
   const { checkCloudStatus } = await import("../src/state/live-recovery")

@@ -6,7 +6,7 @@ import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdi
 import { errorMessage } from "../base/error-message.js"
 import { heavy } from "../base/heavy-packages.js"
 import { hostLog } from "../base/host-log.js"
-import { conversationServer, isMakoExternal } from "../contracts/mcp-reach.js"
+import { isMakoExternal } from "../contracts/mcp-reach.js"
 import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
 import { throughMako, type McpList } from "./mcp-list.js"
 import { deviceTools } from "./device-mcp.js"
@@ -78,7 +78,7 @@ export class McpProxy {
     const own = this.#deps.threadList?.(conversationId)
     // Mako's remote server for outside agents never reaches a Thread, under any name (`isMakoExternal`).
     const served = [...(own?.now().filter((server) => server.enabled).map((server) => ({ server, list: own })) ?? []), ...this.#deps.list.served(this.#deps.cwd(conversationId)).map((server) => ({ server, list: this.#deps.list }))]
-      .filter(({ server }) => !conversationServer(server.name) && !isMakoExternal({ name: server.name, url: server.transport === "stdio" ? undefined : server.url }))
+      .filter(({ server }) => !isMakoExternal({ name: server.name, url: server.transport === "stdio" ? undefined : server.url }))
     for (const { server, list } of served) if (server.transport === "stdio") void this.#start(grant, conversationId, server, list).catch(() => undefined)
     return [...new Set(served.map(({ server }) => server.name))]
   }
@@ -99,7 +99,7 @@ export class McpProxy {
    */
   async handle(grant: string, conversationId: string, name: string, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
     const found = await this.#find(conversationId, name)
-    if (!found || signal.aborted || conversationServer(name) || !this.#enrollments.has(grant) || (found.list === this.#deps.list && this.#enrollments.get(grant) !== found.list.enrollment)) {
+    if (!found || (found.list === this.#deps.list && this.#enrollments.get(grant) !== found.list.enrollment)) {
       response.writeHead(404).end()
       return
     }
@@ -145,10 +145,7 @@ export class McpProxy {
       headers.set("authorization", `Bearer ${sent.token}`)
     }
     const method = request.method === "DELETE" ? "DELETE" : "POST"
-    const send = () => {
-      signal.throwIfAborted()
-      return (this.#deps.fetch ?? fetch)(server.url, { method, headers, ...(method === "POST" && { body }), signal, redirect: "error" })
-    }
+    const send = () => (this.#deps.fetch ?? fetch)(server.url, { method, headers, ...(method === "POST" && { body }), signal, redirect: "error" })
     let upstream = await send()
     if (oauth && sent && upstream.status === 401) {
       await upstream.body?.cancel().catch(() => undefined)
@@ -204,7 +201,6 @@ export class McpProxy {
     const initializing = "method" in message && message.method === "initialize"
     // A client that starts over (a second `initialize`) gets a new process: a server answers `initialize` once.
     if (initializing && (await this.#running.get(grant)?.get(server.name)?.catch(() => undefined))?.initialized) this.#stop(grant, server.name)
-    signal.throwIfAborted()
     let running: Running
     try {
       running = await this.#start(grant, conversationId, server, list)
@@ -215,7 +211,6 @@ export class McpProxy {
       }
       throw error
     }
-    signal.throwIfAborted()
     if (!("method" in message) || !("id" in message)) {
       await running.transport.send(message)
       response.writeHead(202).end()
@@ -259,7 +254,6 @@ export class McpProxy {
       transport.onclose = () => {
         if (servers.get(server.name) === started) servers.delete(server.name)
       }
-      if (this.#running.get(grant) !== servers) throw new Error("This task grant is no longer active")
       await transport.start()
       hostLog("tools", "started a server on Mako's list", { server: server.name, conversation: conversationId })
       return running

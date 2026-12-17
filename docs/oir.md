@@ -38,7 +38,7 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
   Codex can remember an entry after a compaction, rollback or refused turn has left it out of the transcript.
   Mako sends it again under a fresh key on the next turn. On resume, the newest delivery of each entry counts.
 - **Note.** Cursor, Grok and Devin have no slot, so routes and policy reach them in Mako's note
-  (`conversations/mako-note.ts`). The same note carries environment and the compact skill list to every harness. It goes ahead of the
+  (`conversations/mako-note.ts`). The same note carries environment and role to every harness. It goes ahead of the
   person's message, whole once per transcript, then only the lines that changed. After a handoff, Mako checks
   which instructions the new binding took at launch and which project files it could read.
 - **Server.** The harness reads the server block from the `mako` server. The exceptions:
@@ -60,44 +60,6 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
   CLAUDE.md by its own `project_doc_fallback_filenames`, OpenCode takes files by path in its `instructions`, and the
   rest goes in the `project-files` block beside Mako's others, in the slot or the note: quoted up to 24 KiB, named past
   it. Nothing a harness reads itself is handed over again.
-
-## What a turn can confirm
-
-Before each ordinary prompt, Mako compares the current blocks, including the project text it supplies, with the
-last answered turn. A fresh append or instructions file counts once for the identical blocks it carried. On a
-load or native fork the harness may retain an older prompt, so a new launch configuration alone cannot settle
-that comparison. A portable child starts with its own opening. A changed line goes ahead of the message, a
-removed rule replaces the note, and an unchanged turn adds no standing text. The skill list names guides the
-harness doesn't load. `skill read` looks up the current guide when asked. Provider-owned files and skills remain
-under the provider's control.
-
-The journal keeps fingerprints of standing lines and a versioned scope for the Thread, owner generation, harness,
-folder, account and store. A receipt also needs the same binding and native session. An older record without the
-scope is a cache miss. Submission retires the previous receipt if the note changed. Only model output for the
-current handed-off attempt can confirm the new one. A refusal before submission leaves the old receipt alone.
-Rewind and compaction discard pending and confirmed notes. A stale process cannot confirm a newer launch.
-Codex compares the current developer entries separately and checks its rollout on resume.
-
-The following local checks cover the last input Mako can inspect. Routes, skill descriptions and instructions
-are advice throughout. The controls column describes what can block a native call when the provider uses that
-path. Neither a configured server nor an answer proves the model retained a rule or followed it.
-
-| Harness | Input checked locally | Native controls |
-| --- | --- | --- |
-| Claude Code | SDK preset append and user content blocks | SDK pre-tool decisions |
-| Codex | Local app-server `turn/start`, application entries and rollout | Pre-tool decisions and spawn switches shared by start, resume and fork |
-| Cursor | SDK prompt text and HTTP server options | Main loop excludes `task`, guard covers shell calls only |
-| Grok | ACP prompt blocks, including the server tail | Client hooks plus child and workflow switches |
-| Devin | ACP prompt blocks including server instructions, launch MCP config | Pre-tool decisions including `run_subagent` |
-| Antigravity | Local ACP new and load metadata, prompt blocks | Pre-tool decisions when available, otherwise guidance |
-| OpenCode | Instructions file and intercepted SDK prompts for both API shapes | Plugin decisions including `subagent` |
-
-`scripts/test-primer-delivery.ts` measures the extra note bytes with local serializers and stand-ins. Its fork
-cases exercise the delivery contract, independent of which native copy operations a given provider implements.
-`test-acp-turn-recovery.ts` captures the negotiated append. `test-control-cadence.ts` exercises the live journal.
-`test-mako-instructions.ts` and `test-mcp-proxy.ts` check actual calls against local servers. The host checks
-the active grant on calls even through a retained SDK object. Revocation also cancels pending proxy requests.
-The names `mako` and `mako-computer` are reserved for that grant when Mako projects servers into a launch.
 
 ## Rules for writing a layer
 

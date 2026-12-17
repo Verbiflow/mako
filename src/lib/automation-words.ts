@@ -500,11 +500,6 @@ export interface RunStatusWords {
 }
 
 export function runStatus(run: AutomationRun): RunStatusWords {
-  const work = run.external?.request.work
-  if (work === "stopping") return { label: "Stop requested", tone: "caution" }
-  if (work === "cancelled") return { label: "Cancelled", tone: "faint" }
-  if (work === "uncertain") return { label: "Work unconfirmed", tone: "caution" }
-  if (work === "accepted" && run.status === "queued") return { label: "Received", tone: "faint" }
   switch (run.status) {
     case "queued":
       // It waits: for this Mac, the run before it, or the account's preferred device. Amber, with why on its line.
@@ -534,7 +529,7 @@ export function runStatus(run: AutomationRun): RunStatusWords {
         case "failed":
           return { label: "Failed", tone: "negative" }
         default:
-          return { label: run.external ? "Work finished" : "Done", tone: "positive" }
+          return { label: "Done", tone: "positive" }
       }
   }
 }
@@ -604,10 +599,10 @@ export type RunEntry = { kind: "run"; run: AutomationRun } | { kind: "skips"; ru
 export function foldSkips(runs: readonly AutomationRun[]): RunEntry[] {
   const entries: RunEntry[] = []
   for (const run of runs) {
-    const skip = !run.external && (run.status === "skipped" || run.status === "gate-skipped")
+    const skip = run.status === "skipped" || run.status === "gate-skipped"
     const last = entries.at(-1)
     if (skip && last?.kind === "skips" && last.runs[0]?.status === run.status) last.runs.push(run)
-    else if (skip && last?.kind === "run" && !last.run.external && last.run.status === run.status) entries[entries.length - 1] = { kind: "skips", runs: [last.run, run] }
+    else if (skip && last?.kind === "run" && last.run.status === run.status) entries[entries.length - 1] = { kind: "skips", runs: [last.run, run] }
     else entries.push({ kind: "run", run })
   }
   return entries

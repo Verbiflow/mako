@@ -1,4 +1,3 @@
-import type { PinTarget } from "@/lib/frozen-pins"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
 import { mockModelTrace } from "./mock-model-trace"
 import type { ProposalKind } from "@mako/host/contracts/config-proposals"
@@ -651,8 +650,7 @@ export function installMockBridge() {
       const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
       snapshot.session.cwd = summary.session.cwd = "/home/example/worktrees/payments"
       snapshot.elsewhere = summary.elsewhere = "build-box"
-      const folder = new URLSearchParams(window.location.search).has("shared") ? "/Users/you/api" : "/home/example/store"
-      snapshot.rail = summary.rail = { source, project: { folder }, worktree: { branch: "payments" } }
+      snapshot.rail = summary.rail = { source, project: { folder: "/home/example/store" }, worktree: { branch: "payments" } }
     }
     liveSnapshots.set(snapshot.session.id, snapshot)
     acpSessions.set(snapshot.session.id, snapshot.session)
@@ -1942,9 +1940,7 @@ export function installMockBridge() {
       canvas.height = 600
       const ctx = canvas.getContext("2d")
       if (!ctx) throw new Error("No fixture canvas")
-      const targets: PinTarget[] = [
-        { x: 60, y: 68, width: 530, height: 62, tag: "h1", role: "heading", component: "Pricing", source: { file: "src/Pricing.tsx", line: 12 } },
-      ]
+      const targets = [{ x: 60, y: 68, width: 530, height: 62, tag: "h1" }]
       const box = (x: number, y: number, width: number, height: number, fill: string) => {
         ctx.fillStyle = fill
         ctx.beginPath()

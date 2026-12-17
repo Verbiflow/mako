@@ -16,7 +16,6 @@ import { PULL_REQUEST_CONTEXT } from "@/lib/pull-request-context"
 import { pullRequestAttachment } from "@/state/github"
 import { APP_SETUP_CONTEXT } from "@/lib/app-setup-context"
 import { appSetupAttachment } from "@/state/project-setup"
-import { PinNotes } from "./pin-notes"
 import { AttachmentStrip } from "./attachments"
 import { useComposerClipboard } from "./composer-clipboard"
 import {
@@ -24,8 +23,6 @@ import {
   settleSendingDraft,
   interruptSendingDraft,
 } from "@/state/send-recovery"
-import { identifyMessage } from "@/state/message-outbox"
-import { feedbackInFlight, finishFeedback, followFeedbackReceipts, recoverFeedback, revisePin, sameFeedbackDraft } from "@/state/feedback-delivery"
 import { PromptQueue } from "./prompt-queue"
 import { QueuedEditBar } from "./queued-edit-bar"
 import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedEditKey, queuedEditOf, saveQueuedEdit, useEditStanding, useQueuedEdit, type QueuedEdit } from "@/state/queued-edit"
@@ -109,7 +106,7 @@ import { draftHistory, draftStepKind, historyKey, type DraftSelection, type Draf
 import type { PromptAttachment } from "@/lib/types"
 import { promptAttachment } from "@/lib/attachment-staging"
 import { cn } from "@/lib/utils"
-import { refreshingCopy, stopLabel } from "@/state/acp-state"
+import { stopLabel } from "@/state/acp-state"
 import { cloudHold, useCloudHold } from "@/state/cloud-recovery"
 import { acp, acpStore, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import { RecipeApprovalCard } from "@/components/composer/recipe-approval-slot"
@@ -119,7 +116,6 @@ import { noteComposing } from "@/state/prewarm"
 import { openSessionDraft, sessionDraftKey, threadGroupsStore, useThreadGroups } from "@/state/thread-groups"
 import { asksBeforeSend, forgetAsking, receiveCarried, switchToNewest } from "@/state/stale-send"
 import { currentOnScreen, startInThread, useThreadIsApex } from "@/state/thread-sessions"
-import { composerDraftKey, projectDestination, runPlaceStore, useProjectVisible, useRunPlace } from "@/state/run-place"
 import { startNewThread } from "@/state/new-thread-start"
 import { useTabDrag } from "@/state/tab-drag"
 import { readGoalLine } from "@/state/goals"
@@ -132,8 +128,7 @@ import { readSideLine, sendSideLine } from "@/state/side-questions"
 import { isReviewLine, openReviewPicker, REVIEW_COMMAND } from "@/state/reviews"
 import {
   draftText,
-  draftsStore,
-  markProjectFiles,
+  projectDraftKey,
   rememberDraft,
   clearCapturedDraft,
   restoreEmptyDraft,
@@ -283,14 +278,6 @@ const StillComposerRouting = memo(ComposerRouting)
 const StillComposerPlace = memo(ComposerPlace)
 
 export function Composer() {
-  const visible = useProjectVisible()
-  const here = useOnScreen()
-  if (!visible && !here.thread && !here.cwd && !here.draft)
-    return <p className="p-4 text-ui">Sign back in to the original account to continue this draft, or open another project.</p>
-  return <ComposerEditor here={here} />
-}
-
-function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const hostConnected = useHostConnection((state) => state.kind === "connected")
   const workspaceCwd = useSession((state) => state.meta?.cwd ?? "")
   const viewingPath = useThreads(
@@ -305,8 +292,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const draftOnApex = useThreadIsApex(useThreadGroups((state) => openSessionDraft(state)?.thread))
   // The composer's own draft. A queued message being edited here has a draft of its own (`queued-edit.ts`), which the
   // field works on instead while this one waits, exactly as it was.
-  const blankKey = useRunPlace(place => composerDraftKey(workspaceCwd, place))
-  const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? blankKey
+  const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? projectDraftKey(workspaceCwd)
   const queuedEdit = useQueuedEdit(ownDraftKey)
   const editStand = useEditStanding(queuedEdit)
   const draftKey = queuedEdit ? queuedEditKey(queuedEdit) : ownDraftKey
@@ -331,9 +317,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     state.drafts.find((entry) => entry.key === draftKey)
   )
   const attachments = useAttachments(draftKey)
-  useEffect(followFeedbackReceipts, [])
-  const files = attachments.items.length > 0
-  useEffect(() => markProjectFiles(draftKey, files), [draftKey, files])
   const restoredMessages = useRef(new Set<string>())
   const { reattach, paste: pasteAttachments } = attachments
   const storedDraft = savedDraft?.text ?? ""
@@ -701,11 +684,8 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     }
     // A kept copy of a send goes after whatever is being typed, never over it.
     const restoreUnsent = (event: RestoreUnsentEvent) => {
-      const feedback = event.detail.attachments.some(item => item.feedback)
-      if (feedback && event.detail.key !== activeAttachmentDraft.current) return
-      const recovered = feedback ? recoverFeedback(event.detail, attachments.items) : event.detail
-      appendRecoveredDraft(activeAttachmentDraft.current, recovered)
-      reattach(recovered.attachments)
+      appendRecoveredDraft(activeAttachmentDraft.current, event.detail)
+      reattach(event.detail.attachments)
       setMention(null)
       textarea.current?.focus()
     }
@@ -721,7 +701,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       window.removeEventListener("mako:restore-saved-message", restoreSaved)
       window.removeEventListener("mako:restore-unsent", restoreUnsent)
     }
-  }, [reattach, pasteAttachments, attachments.items])
+  }, [reattach, pasteAttachments])
 
   // Something on screen asked for a chip (`addContext`): a comment on lines,
   // a picked element, a quote, a pull request. It goes where the person
@@ -731,7 +711,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     const add = (event: WindowEventMap["mako:add-context"]) => {
       // A chip about one conversation is that conversation's composer's alone.
       if (event.conversation !== undefined && event.conversation !== activeAcp(acpStore.get())?.key) return
-      if (event.defaultPrevented || (event.detail.feedback && feedbackInFlight(event.detail.feedback))) return
       const anchor = addRecord(event.detail)
       if (!anchor) return
       event.preventDefault()
@@ -816,11 +795,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       // A message to a live conversation waits in this device's outbox while the host is away (`sendTo`); a start needs the host.
       const awayLive = activeLiveAcp(acpStore.get())
       const destination = awayLive && remoteDestination(awayLive.key)
-      const feedback = attachments.items.some(item => item.feedback)
-      const approval = awayLive?.permission?.id
-      const route = feedback ? currentOnScreen() : undefined
-      const selectedHarness = threadsStore.get().composerHarness
-      const addressed = apexAddresseeStore.get().to[draftKey]
       const awayViewed = threadsStore.get().viewing?.ref
       if (awayLive && (!awayViewed || awayViewed.path === awayLive.threadPath) && cloudHold(awayLive.key)) return
       if (!deliver && awayLive && draftOnlyCopy(awayLive) && (!awayViewed || awayViewed.path === awayLive.threadPath)) return
@@ -834,8 +808,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         return
       }
       const submittedDraftKey = draftKey
-      const place = runPlaceStore.get()
-      const projectStart = place.project?.key === submittedDraftKey
       const text = draft.trim()
       if (!text && attachments.items.length === 0) return
       const opening = openingHoldsSend(threadsStore.get())
@@ -847,10 +819,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       if (!deliver && asksBeforeSend()) return
 
       const goalLine = deliver ? null : readGoalLine(text)
-      if (projectStart && (place.device || !place.project?.local) && (goalLine || isReviewLine(text))) {
-        toast.error("Start this Thread with a message before setting a goal or requesting a review on its device.")
-        return
-      }
       if (goalLine) {
         if (attachments.items.length > 0) {
           toast.error("A goal is words only. Remove the attachments to set it, or send them as a message.")
@@ -925,10 +893,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         return
       }
       const staged = settledItems
-      if (staged.some(item => item.feedback?.kind === "pin" && (item.detail?.kind !== "element" || !item.detail.comment?.trim()))) {
-        toast("Add a note to each pin or remove the empty pins.")
-        return
-      }
       // Skills: the provider that answers decides what each `/skill` needs,
       // and a body already carried into this conversation is pointed at, not
       // repeated. "This conversation" follows the routing below exactly: a
@@ -975,43 +939,18 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       if (!full.trim()) return
       const acpAttachments = written.files.map(promptAttachment)
       // Preparing references can outlive the selection. Keep the original draft if the destination changed.
-      if (projectStart && place !== runPlaceStore.get()) return
       if (!deliver && awayLive?.elsewhere) {
         const selected = activeLiveAcp(acpStore.get())
         if (selected?.key !== awayLive.key || destination !== remoteDestination(selected.key) ||
             selected.replyBindingId !== awayLive.replyBindingId || draftOnlyCopy(selected)) return
       }
-      if (feedback || staged.some(item => item.feedback) || attachments.current().some(item => item.feedback)) {
-        const here = currentOnScreen()
-        const selected = activeLiveAcp(acpStore.get())
-        const saved = draftsStore.get().drafts.find(entry => entry.key === submittedDraftKey)
-        if (addressee || addressed || apexAddresseeStore.get().to[submittedDraftKey] ||
-            (awayLive && addresseeStore.get().to[awayLive.key])) {
-          toast("Remove the recipient to send feedback in this Thread.")
-          return
-        }
-        if (!route || activeAttachmentDraft.current !== submittedDraftKey ||
-            here.thread !== route.thread || here.session !== route.session || here.cwd !== route.cwd ||
-            here.elsewhere !== route.elsewhere || (selected && destination !== remoteDestination(selected.key)) ||
-            selected?.key !== awayLive?.key || selected?.permission?.id !== approval ||
-            selected?.replyBindingId !== awayLive?.replyBindingId || selectedHarness !== threadsStore.get().composerHarness ||
-            (saved?.text ?? "") !== storedDraft || saved?.plans !== draftPlans ||
-            !sameFeedbackDraft(attachments.items, staged) || !sameFeedbackDraft(staged, attachments.current()) ||
-            staged.some(item => item.feedback && feedbackInFlight(item.feedback))) {
-          toast("Review the feedback in the original draft before sending.")
-          return
-        }
-      }
       const recoveryId = preserveSendingDraft({
-        conversation: feedback && waitsInOutbox ? awayLive?.key : undefined,
         key: submittedDraftKey,
-        project: projectStart ? projectDestination(place) : undefined,
         text: draft,
         plans: draftPlans,
         attachments: staged,
       })
       if (!recoveryId) return
-      if (feedback || projectStart) identifyMessage(acpAttachments, recoveryId)
       const restorableDraft: RestorableDraft = {
         text: draft,
         plans: draftPlans,
@@ -1087,7 +1026,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           threadsStore.get().opening?.ref.path ??
           threadsStore.get().viewing?.ref.path ??
           sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ??
-          composerDraftKey(sessionStore.get().meta?.cwd ?? "")
+          projectDraftKey(sessionStore.get().meta?.cwd ?? "")
         // A queued message being edited there has the field: a save it refused comes back into the edit's own draft.
         const editing = queuedEditOf(currentOwnKey)
         const currentDraftKey = editing ? queuedEditKey(editing) : currentOwnKey
@@ -1095,9 +1034,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         const restored = restoreEmptyDraft(
           submittedDraftKey,
           restorableDraft.text,
-          restorableDraft.plans,
-          projectStart ? projectDestination(place) : undefined,
-          restorableDraft.attachments.length > 0
+          restorableDraft.plans
         )
         if (restored) {
           attachments.reattach(restorableDraft.attachments)
@@ -1106,8 +1043,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             submittedDraftKey,
             restorableDraft.text,
             restorableDraft.attachments,
-            restorableDraft.plans,
-            projectStart ? projectDestination(place) : undefined
+            restorableDraft.plans
           )
         }
         if (currentDraftKey === submittedDraftKey && restored) {
@@ -1118,8 +1054,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           )
         }
       }
-      if (feedback && ok) await finishFeedback(recoveryId)
-      else settleSendingDraft(recoveryId)
+      settleSendingDraft(recoveryId)
       return
     },
     [attachments, draft, storedDraft, draftKey, draftPlans, cwd]
@@ -1461,11 +1396,9 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const apexStop = useApexStop({ conversationKey: liveKey, onStopApex: () => void stopCurrentTurn() })
   // Another device's conversation read from its copy while that device is off: a message waits for it, words alone.
   const copyOn = useReadingCopy()
-  const draftPlaceholder = useAcp(state => {
+  const draftOnlyHere = useAcp(state => {
     const live = activeLiveAcp(state)
-    if (!live || !draftOnlyCopy(live)) return null
-    if (live.readRefusal) return "Draft a message until access returns"
-    return refreshingCopy(live) ? "Draft a message while this Thread refreshes" : `Draft a message until ${live.elsewhere ?? "its computer"} reconnects`
+    return live && draftOnlyCopy(live)
   })
   const steeringKind = useThreads((state) => {
     const steering = descriptorFor(state, liveHarness)?.capabilities.steering
@@ -1553,15 +1486,13 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   // A session whose records a newer version of its harness wrote goes on from its transcript until the harness is updated (`RestorePlan`).
   const viewingOutdated = useRestorePlans((state) => viewingPath !== undefined && state.plans[viewingPath]?.kind === "update")
   const newHarness = useThreads((state) => state.composerHarness)
-  const { thread, session: shownSession } = here
+  const { thread, session: shownSession } = useOnScreen()
   const finsHere = addressableFins(useThreadChildren(thread)).length > 0
   const apexAddressee = useApexAddressee((state) => state.to[draftKey])
   // An element pick can outlive a render, a draft or a Thread. Bind to this mount and
   // recheck the stores as well, since navigation can precede the next layout effect.
   const draftOnly = useRef(false)
-  const deciding = useRef(false)
   useLayoutEffect(() => {
-    deciding.current = Boolean(planDecision)
     draftOnly.current = Boolean(hasContent || draftPlans?.length || queuedEdit || apexAddressee || addressee || planDecision)
   }, [hasContent, draftPlans, queuedEdit, apexAddressee, addressee, planDecision])
   const pendingPick = useRef<PickGuard | null>(null)
@@ -1572,7 +1503,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       conversation: liveKey,
       text: () => draftText(draftKey),
       draftOnly: () => draftOnly.current,
-      approval: () => activeLiveAcp(acpStore.get())?.permission?.id,
       current() {
         const here = currentOnScreen()
         const live = activeAcp(acpStore.get())
@@ -1581,13 +1511,13 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         return !composing.current && !openingHoldsSend(view) &&
           here.thread === thread && here.session === shownSession && live?.key === liveKey &&
           (live?.draftKey ?? view.opening?.ref.path ?? view.viewing?.ref.path ??
-            sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ?? composerDraftKey(sessionStore.get().meta?.cwd ?? "")) === ownDraftKey &&
+            sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ?? projectDraftKey(sessionStore.get().meta?.cwd ?? "")) === ownDraftKey &&
           (edit ? queuedEditKey(edit) : ownDraftKey) === draftKey && view.composerHarness === newHarness &&
           apexAddresseeStore.get().to[draftKey] === apexAddressee &&
           (liveKey ? addresseeStore.get().to[liveKey] : undefined) === addressee
       },
       send(guard) {
-        pendingPick.current = { ...guard, current: () => !deciding.current && guard.current() }
+        pendingPick.current = guard
         setPickNumber((number) => number + 1)
       },
     })
@@ -1639,7 +1569,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         : `Draft a reply — moves this conversation to ${harnessTitle(newHarness)} once it loads`
     : liveOwnsComposer && liveHarness
       ? copyOn
-        ? draftPlaceholder ?? WAITING_PLACEHOLDER
+        ? draftOnlyHere ? `Draft a message until ${copyOn} reconnects` : WAITING_PLACEHOLDER
         : liveStarting
         ? `Queue for ${harnessTitle(liveHarness)}`
         : liveRunning
@@ -1815,16 +1745,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             plans={draftPlans ?? []}
             onRemove={(plan) => removeDraftPlan(draftKey, plan)}
           />
-          <PinNotes key={draftKey} draftKey={draftKey} items={attachments.items} edit={(item, text) => {
-            if (activeAttachmentDraft.current !== draftKey) return
-            const inDraft = attachments.items.includes(item)
-            const revised = revisePin(item, text, inDraft)
-            if (inDraft) attachments.replaceRecord(revised)
-            else {
-              reattach([revised])
-              update([draft, attachmentReference(revised)].filter(Boolean).join(" "))
-            }
-          }} />
           <AttachmentStrip
             items={stripItems}
             onRemove={removeAttachmentTile}
@@ -1966,7 +1886,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
                 action={primaryAction}
                 resumeLabel={resume?.resume.label}
                 onResume={() => void resume?.run()}
-                ready={hasContent && !held && hostConnected && !recovery && !(liveOwnsComposer && draftPlaceholder) && editStand?.kind !== "missing"}
+                ready={hasContent && !held && hostConnected && !recovery && !(liveOwnsComposer && draftOnlyHere) && editStand?.kind !== "missing"}
                 waiting={sendWaitingWords(held, confirmingRoute)}
                 stopping={recovery ? "This Thread needs recovery" : liveOwnsComposer ? stopping : undefined}
                 steerTitle={steerTitle}

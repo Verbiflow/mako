@@ -300,10 +300,7 @@ async function twoHosts(harness: string): Promise<void> {
     await until(() => storeA.journalPlacement(other)?.session === placed.session, `${harness}: host B's journal joins the Session`)
 
     const move = moveId()
-    assert.equal(b.hibernateIfIdle(other), true, "host B starts an idle checkpoint")
     a.moves.begin({ move, thread: placed.thread, target: cloud, actor: storeA.person() })
-    await settle()
-    assert.equal(b.session(other)?.connection, "connected", "the move began during the checkpoint and now owns the pause")
     const waiting = randomUUID()
     b.submit(other, waiting, "sent to host B while leaving", [])
     await assert.rejects(a.moves.release({ operationId: randomUUID(), move, actor: storeA.person() }),
@@ -311,8 +308,7 @@ async function twoHosts(harness: string): Promise<void> {
     await settle()
     assert.equal(request(b, other, waiting)?.status, "queued", `${harness}: host B holds the prompt too`)
 
-    assert.equal(b.hibernateIfIdle(other), false, `${harness}: idle cleanup cannot take a leaving Session`)
-    await b.moves.pauseConversations([other])
+    assert.equal(b.hibernateIfIdle(other), true, `${harness}: a leaving Session hibernates with prompts waiting`)
     await until(() => b.snapshot(other)?.session.connection === "hibernated", `${harness}: host B lets go`)
     await a.moves.release({ operationId: randomUUID(), move, actor: storeA.person() })
     const startsB = fixturesB.get(harness)?.starts

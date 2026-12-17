@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { toast } from "sonner"
 import type { Attachment } from "./attachments"
-import { ContextDetailSchema, FeedbackSchema } from "./context-detail"
+import { ContextDetailSchema } from "./context-detail"
 
 export const SavedAttachmentSchema = z.object({
   id: z.string(),
@@ -18,7 +18,6 @@ export const SavedAttachmentSchema = z.object({
   contextPath: z.string().optional(),
   error: z.string().optional(),
   detail: ContextDetailSchema.optional(),
-  feedback: FeedbackSchema.optional(),
 })
 let warned = false
 const unsaved = new Map<string, string>()
@@ -71,7 +70,7 @@ export function readDraftStorage(key: string): string | null {
 }
 export function savedAttachment(item: Attachment) {
   const saved = SavedAttachmentSchema.parse(item)
-  if (item.pending || (!item.stagedPath && !(item.kind === "text" && item.detail)))
+  if (item.pending || !item.stagedPath)
     saved.error =
       "This file was not fully staged before closing. Attach it again."
   return saved

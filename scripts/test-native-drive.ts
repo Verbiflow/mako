@@ -109,14 +109,14 @@ assert.deepEqual(drives.drive("thread", { pid: 50, windowId: 3, tool: "click" },
 drives.close()
 assert.equal(drives.state("thread"), undefined)
 
-// --- The agent's side: only standalone control runs without a gate -----------------------------------------------
+// --- The agent's side: a gate that can't be reached lets the input go -----------------------------------------------
 assert.deepEqual(await new NativeDriveGate({}).before(click), { state: "active" })
 const failing = new NativeDriveGate({ MAKO_CONTROL_URL: "http://127.0.0.1:1/browser", MAKO_CONTROL_TOKEN: "t" }, async () => {
   throw new Error("refused")
 })
-await assert.rejects(failing.before(click), { code: "drive-unavailable", outcome: "not-dispatched" })
+assert.deepEqual(await failing.before(click), { state: "active" })
 const remote = new NativeDriveGate({ MAKO_CONTROL_URL: "http://example.com/browser", MAKO_CONTROL_TOKEN: "t" }, async () => assert.fail("only the loopback host is asked"))
-await assert.rejects(remote.before(click), { code: "drive-unavailable", outcome: "not-dispatched" })
+assert.deepEqual(await remote.before(click), { state: "active" })
 
 // --- A control session against the host's service and a driver: a paused Thread sends nothing -----------------------
 const driverSource = `

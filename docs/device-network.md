@@ -25,28 +25,8 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
-On the desktop, opening a listed Thread uses its conversation ID. A project's **+** opens a fresh composer tab.
-The destination under the message starts on this computer for a local project. For a project listed only on
-another device, the composer selects that device. Several possible owners leave the choice open until the
-person picks one. A disconnected owner keeps its place. Selecting a different device is explicit.
-Only the composer shows the selected model for a project draft, since a local tab can hold a draft
-for another device.
-
-The **Drafts** list can reopen several unsent messages in one project, even after their tabs close or
-the desk restarts. Each has its own key and remembers the account, project and chosen destination.
-Reopening checks the account. Sending checks the selected owner again. A draft saved by the previous
-device picker has no verified owner generation, so the person must choose the device again. A pending
-start stays with its receipt. Only a definite refusal returns its contents to the original draft.
-
-While the desk is idle it indexes the rail and local catalog already in memory. It prepares projects at
-work first, then those active in the last seven days, newest first. A newer prompt or snapshot counts
-even when the last listing is older. Once work stops, the entry expires just after seven days of inactivity. Expiry
-only clears that shortcut. All folders, files and drafts stay where they are. Changes to the listing,
-account or local catalog discard the index. A click can always read the current listing directly. This step
-never contacts another computer, runs Git, or copies files. A listed project and a local checkout with the
-same path are still separate places. A branch name cannot identify a repository or reproduce unsent edits.
-
-A new Thread on the original device starts in the project the account lists there, even if it has no Git
+On the desktop, opening a listed Thread uses its conversation ID. The project’s **+** opens a choice at the
+button. A new Thread on the original device starts in the project the account lists there, even if it has no Git
 remote. The desk waits for the owner to confirm its checkout before displaying the workspace. It checks the
 account, device, Thread, Session, generation and project again at send. An offline device leaves the local folder
 choice available. Only **Choose a local folder** opens the system picker.
@@ -59,22 +39,10 @@ lost, the desktop checks the original receipt, including after restart, before o
 
 **Start here** asks that device for the relative paths and GitHub origins of the published project’s repositories.
 The person reviews them before **Open here** can use a matching checkout or clone the pushed version. The desk
-checks the project again before placement and checks every local origin before opening a blank composer.
-The original draft stays in its own tab with its chosen destination. Local edits stay intact and work in
-progress stays on the original device. Use Move to bring an existing Thread and its worktree. The blank local
-tab drops the previous device’s workspace when the person was reading a remote Thread. Opening a row or
-listing projects never asks Git to prepare a checkout.
-
-On Free as well as paid plans, the desktop remembers up to 1,024 checkout locations from its own current
-Session list. Active work comes first, then the most recent week. It uses only HEAD and repository readings
-already in memory. A different list or device enrollment invalidates these hints. They expire without
-touching project files. A foreground request never waits for this preparation.
-
-When looking for a checkout, Mako tries its own clones first, then the folders its Threads use, in order.
-A positive hint can send a folder straight to Git. Otherwise Mako skips Git only when the folder and its
-physical parents have no `.git` marker. Sibling folders share parent checks during that lookup only.
-Git still verifies the common directory, origin and committed HEAD before reuse. A matching origin does
-not mean two checkouts have the same branch or edits.
+checks the project again before placement and checks every local origin before opening a blank composer. This
+keeps local edits and leaves work in progress on the original device. Use Move to bring an existing Thread and
+its worktree. The blank local tab drops the previous device’s workspace when the person was reading a remote
+Thread. Opening a row or listing projects never asks Git to prepare a checkout.
 
 Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.
 A desktop read is available only to the matching account on this device. The host checks the placement after
