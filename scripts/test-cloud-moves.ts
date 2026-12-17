@@ -12,7 +12,7 @@ import { finAdmissionFailure } from "./lib/fin-admission-failure.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -63,7 +63,8 @@ type Work = {
  * back), a claim this Mac never heard (found and gone on with), an answer it can't hear (unsettled, then settled by
  * the next host), and a Thread outside a worktree.
  */
-const root = mkdtempSync(join(tmpdir(), "mako-cloud-moves-"))
+// Project registration resolves symlinks, including those in the system temporary directory.
+const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-cloud-moves-")))
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
