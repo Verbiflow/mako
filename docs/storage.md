@@ -124,6 +124,14 @@ the reader follows, including write logs. A missing or ambiguous record stays lo
 changes, even for another Session in a shared database, reopen review before confirming. Closing review
 before confirmation changes nothing.
 
+A Fin reporting progress can advance its parent's journal revision while the parent is idle.
+For local review the live host remembers the revision before a continuous run of changes to the
+Fin roster alone. It can reuse that revision only for the same in-memory snapshots and unchanged
+provider work. The journal must still be current with the live summary. A parent edit, even a
+queued message or a streaming update before its next flush, invalidates the selection. No permission
+or exception is stored on disk. If confirmation fails, reopen Review and check the selection again.
+The host log records the stage that refused it without naming the account or Session.
+
 The person confirms the selected Sessions for the named account, including future updates. This permanently
 attributes them on this computer. The normal account and sync checks still govern metadata, reading copies,
 captures and original records. Confirmation makes no network request and removes no remote data. Earlier

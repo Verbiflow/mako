@@ -758,7 +758,7 @@ function reviewedBindings(control: NonNullable<LiveSnapshot["control"]>, summary
 
 /** Reopen the journal at confirmation. A snapshot that misses pending WAL entries cannot prove a launch. */
 export function reviewLaunch(root: string, summary: LiveSummary, session: string, tab: boolean,
-  records: readonly { harness: string; nativeId: string; path: string }[], split: boolean) {
+  records: readonly { harness: string; nativeId: string; path: string }[], split: boolean, reviewRevision: number) {
   const { id, harness, nativeId } = summary.session
   if (!UuidSchema.safeParse(id).success) return
   try {
@@ -772,7 +772,8 @@ export function reviewLaunch(root: string, summary: LiveSummary, session: string
       const saved = MetadataSchema.parse(JSON.parse(text))
       const { control, baseSource } = saved
       const progress = database.prepare("SELECT revision FROM progress WHERE id=1").get()
-      if (!control || control.ancestry || control.merges.length || control.asks?.length ||
+      if (reviewRevision > summary.revision || (reviewRevision !== summary.revision && progress?.revision !== summary.revision) ||
+        !control || control.ancestry || control.merges.length || control.asks?.length ||
         saved.permissions.length || saved.baseSupplied !== undefined || saved.createdAt !== summary.createdAt ||
         saved.session.id !== id || saved.session.harness !== harness || saved.session.nativeId !== nativeId ||
         saved.session.status === "running" || saved.session.status === "starting" ||
