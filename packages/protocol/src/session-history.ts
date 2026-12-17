@@ -16,7 +16,7 @@ export const QuietSessionSchema = z.lazy(() => z.strictObject({
 export type QuietSession = z.infer<typeof QuietSessionSchema>
 
 /** Desktops can browse their own account outside a repository. A Fin names its exact local parent. */
-const Parent = z.strictObject({ thread: z.uuid(), session: z.uuid() })
+const Parent = z.lazy(() => z.strictObject({ thread: z.uuid(), session: z.uuid() }))
 export const ArchiveSessionSchema = z.lazy(() => QuietSessionSchema.unwrap().extend({
   project: ProjectKeySchema.optional(), parent: Parent.optional(),
   kind: z.enum(["journal", "native"]).optional(),

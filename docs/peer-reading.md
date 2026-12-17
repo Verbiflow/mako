@@ -305,3 +305,34 @@ The optional HTTP resource at `/v1/sessions/retained` uses the schemas in
 `@mako/protocol/retained-history`. Older desktops send no requests to it and a
 404 leaves the existing path intact. No existing link frame or daemon wire changed.
 Run `npx tsx scripts/test-retained-history.ts` for disjoint desktop schedules.
+
+## Cloud history beyond the recent window
+
+A paired desktop can ask for an account page of up to 20 backed Sessions in descending
+activity order. Ties use the Session ID. Use the returned cursor even for an empty page,
+because a withdrawal can hide the last candidates. A second query can name a parent Thread
+and Session to page through its local Fins, including the next level of a nested tree.
+Recent Sessions can also have a copy. Match them by Session when combining the two lists.
+Neither the recent list nor the desktop cache grows with the account's history.
+
+A Cloud desktop reports eligible coordinates on its full inventory, including recent work
+so a copy can be found after the desktop sleeps. It sends no title, prompt or local path
+to this index. Without a corresponding reading copy, a Session is a gap. The owner checks
+up to 32 gaps again after successful sync or on a slow sweep. Discovery needs both a
+completed copy and an acknowledged inventory entry. An owner that went offline before
+either step must finish when it returns. Earlier versions can still publish quiet project
+rows. The optional desktop HTTP resource at `/v1/sessions/history/desktop` and a capability
+header on the heads response leave the runtime link and older readers unchanged.
+
+A journal row names the active harness record. A standalone native row names that record
+directly. Both read the display entries drawn from the backed record. Only those entries
+are available, so a journal can have additional local content. Originals support restoration
+and have a separate upload policy. The short-lived copies described above keep their own
+consent and expiry.
+
+The host checks the selected Session before and after each slice. It reads the first chunk
+and up to two tail chunks, then up to two earlier chunks per request. The continuation
+stays in the host with the same enrollment, placement, inventory revision and copy version.
+A change ends that read. There is no background download or execution permission.
+
+Run `npx tsx scripts/test-archive-history.ts` for the inventory and bounded read cases.

@@ -246,11 +246,12 @@ export class CopyReader {
    * One bounded read for a history search. Unlike a window it never fills the copy or pulls past versions.
    * The caller can use a fresh reader and credential each time. No decoded tail has to stay in memory.
    */
-  async scan(device: string, harness: string, nativeId: string, cursor?: CopyScan): Promise<{ entries: Entry[]; next?: CopyScan } | null> {
+  async scan(device: string, harness: string, nativeId: string, cursor?: CopyScan, through?: number): Promise<{ entries: Entry[]; next?: CopyScan } | null> {
     const remote = this.#options.remote(device)
     let scan = cursor
     if (!scan) {
       const head = await remote.head?.(harness, nativeId)
+      if (through !== undefined && head?.through !== through) return null
       const unit = head && copyUnit(head.units)
       if (!unit) return null
       const hashes = currentVersions(unit.versions).flatMap(versionChunks)

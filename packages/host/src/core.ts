@@ -1086,7 +1086,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     if (conversations && !affected) return undefined
     const only = affected?.only
     const allowed = deviceInventory ? publication() : undefined
+    const state = late.cloud?.sessionAccount?.()?.state
     const make = () => ownedSessions({
+      archive: !only && deviceInventory && state?.status === "signed-in" && state.account.entitlements.includes("cloud") ? {
+        native: () => catalog.reviewRows(),
+        parent: thread => {
+          const edge = store.edges().of(thread)
+          if (listedUnderApex(edge) && !edge.placed) return { thread: edge.parent, session: edge.parentSession }
+        },
+      } : undefined,
       publication: allowed,
       unlisted: deviceInventory ? rows => {
         if (affected) for (const thread of affected.threads) unlisted.delete(thread)
@@ -1131,8 +1139,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       roster: (id) => late.conversations?.agents?.roster(id),
       apex: (thread, id) => late.conversations?.apexes?.listed(thread, id),
       now: Date.now,
-    }, only || config.machineAgentFd !== undefined ? undefined : (quiet) => {
-      void quietSessions.update(quiet, allowed?.review).catch(() => hostWarn("history", "Older Session metadata will be checked again on the next full report."))
+    }, only || config.machineAgentFd !== undefined ? undefined : (quiet, archive) => {
+      void quietSessions.update(quiet, allowed?.review, archive).catch(() => hostWarn("history", "Older Session metadata will be checked again on the next full report."))
     })
     // The folders a whole making asks for are the ones read again (`listing`); a few rows' making leaves them as they are.
     const rows = only ? make() : repositories.listing(make)
@@ -1274,7 +1282,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       hold: (path) => catalog.hold(path),
       backfill: () => readBackfill(records),
       now: Date.now,
-      statusChanged: () => {
+      statusChanged: status => {
+        if (status.state === "synced" && status.lastSuccessAt && quietSessions.uploaded()) sessions.changed()
         void late.turnOn?.changed()
         viewHints.changed("sync", ["status"])
       },

@@ -1,11 +1,11 @@
 import { dirname, relative, sep } from "node:path"
 import { projectKey } from "@mako/protocol/account-rules"
-import { HISTORY_WRITE_ROWS, QuietSessionSchema, type QuietSession } from "@mako/protocol/session-history"
+import { HISTORY_WRITE_ROWS, ArchiveSessionSchema, type ArchiveSession } from "@mako/protocol/session-history"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { locateCheckout } from "../base/checkout-location.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { CheckoutRepositories } from "./listed-repositories.js"
-import { SWEEP_MS } from "./session-report.js"
+import { SWEEP_MS, type ArchiveSource } from "./session-report.js"
 
 /** Read the same repository key as the caller, including the folder inside a monorepo. */
 export async function historyProject(repositories: Pick<CheckoutRepositories, "read">, folder: string) {
@@ -19,11 +19,11 @@ export async function historyProject(repositories: Pick<CheckoutRepositories, "r
 }
 
 type Owner = Pick<CloudAccount, "accountId" | "sessionEnrollment" | "deviceId" | "historyHeads" | "publishHistory">
-type Inventory = Map<string, QuietSession>
+type Inventory = Map<string, ArchiveSession>
 
 interface Publication {
   inventory: Inventory
-  changed: QuietSession[]
+  changed: ArchiveSession[]
   withdrawn?: string[]
   missing: Set<string>
   offset: number
@@ -41,7 +41,9 @@ export class QuietSessions {
   #missing = new Set<string>()
   #nextCheck = 0
   readonly #projects = new Map<string, string | undefined>()
-  #pending?: { account: string; rows: ReportedSession[]; preserve: boolean; enrollment?: string }
+  #desktop = false
+  #probeDue = false
+  #pending?: { account: string; rows: ReportedSession[]; archive?: ArchiveSource[]; preserve: boolean; enrollment?: string }
   #writing?: Promise<void>
 
   constructor(account: () => Owner | undefined, project: (folder: string) => Promise<string | undefined>, now = Date.now) {
@@ -50,17 +52,24 @@ export class QuietSessions {
     this.#now = now
   }
 
-  update(rows: ReportedSession[], preserve = false): Promise<void> {
+  /** An upload can finish just after a missing-head check. Ask the next full report for one fresh page. */
+  uploaded(): boolean {
+    if (!this.#desktop || !this.#missing.size || this.#probeDue) return false
+    this.#probeDue = true
+    return true
+  }
+
+  update(rows: ReportedSession[], preserve = false, archive?: ArchiveSource[]): Promise<void> {
     const account = this.#account()?.accountId?.()
     if (!account) return Promise.resolve()
-    this.#pending = { account, rows, preserve, enrollment: this.#account()?.sessionEnrollment?.() }
+    this.#pending = { account, rows, archive, preserve, enrollment: this.#account()?.sessionEnrollment?.() }
     this.#writing ??= this.#drain().finally(() => { this.#writing = undefined })
     return this.#writing
   }
 
   async #drain() {
     while (this.#pending) {
-      const { account, rows, preserve, enrollment } = this.#pending
+      const { account, rows, archive, preserve, enrollment } = this.#pending
       this.#pending = undefined
       const cloud = this.#account()
       if (!cloud?.publishHistory || !cloud.historyHeads || cloud.accountId?.() !== account) continue
@@ -73,6 +82,8 @@ export class QuietSessions {
         this.#sent = undefined
         this.#interrupted = undefined
         this.#missing.clear()
+        this.#desktop = false
+        this.#probeDue = false
         this.#nextCheck = 0
       }
       const now = this.#now()
@@ -82,14 +93,16 @@ export class QuietSessions {
         this.#projects.clear()
         this.#nextCheck = now + SWEEP_MS
       }
-      const inventory = await this.#prepare(rows)
-      const retry = this.#interrupted
-      if (!retry && inventory === this.#sent && !(due && this.#missing.size)) continue
+      let inventory = await this.#prepare(this.#desktop && archive ? archive : rows)
+      let retry = this.#interrupted
+      const probeDue = this.#probeDue || due
+      if (!retry && inventory === this.#sent && !(probeDue && this.#missing.size) && !(due && archive && !this.#desktop)) continue
       if (changed()) continue
 
       // Check one rotating page on the regular slow sweep. A missing head never causes another upload.
       const probe = []
-      if (due && !retry) {
+      if (probeDue && !retry) {
+        this.#probeDue = false
         for (const id of this.#missing) {
           const row = inventory.get(id)
           if (row) probe.push({ session: id, harness: row.harness, nativeId: row.nativeId })
@@ -98,6 +111,15 @@ export class QuietSessions {
       }
       const checked = await cloud.historyHeads({ account, device, rows: probe })
       if (!checked || changed()) continue
+      // Old gateways accept only project-scoped quiet coordinates. Negotiate on the existing heads read.
+      const desktop = !!archive && checked.desktop === true
+      if (desktop !== this.#desktop) {
+        this.#desktop = desktop
+        this.#interrupted = undefined
+        retry = undefined
+        inventory = await this.#prepare(desktop && archive ? archive : rows)
+        if (changed()) continue
+      }
       const current = checked.revision === this.#revision
       // A first delta needs a complete baseline. A nonzero revision might be a previous
       // writer's partial replacement. Keep it intact until its ownership is resolved.
@@ -148,24 +170,25 @@ export class QuietSessions {
   }
 
   /** Whole foreground reports reuse unchanged coordinates. Resolve each folder once on a slow sweep. */
-  async #prepare(rows: ReportedSession[]) {
+  async #prepare(rows: ArchiveSource[]) {
     const prior = this.#interrupted?.inventory ?? this.#sent
     const inventory: Inventory = new Map()
     const projects = this.#projects
     let changed = false
-    for (const { session, thread, conversation, harness, nativeId, generation, activityAt, project } of rows) {
-      if (!nativeId || !project) continue
+    for (const { session, thread, conversation, harness, nativeId, generation, activityAt, project, kind, parent } of rows) {
+      if (!nativeId || (!project && !kind)) continue
       const old = prior?.get(session)
-      if (!projects.has(project.folder)) projects.set(project.folder, await this.#project(project.folder))
-      const key = projects.get(project.folder)
-      if (!key) continue
+      if (project && !projects.has(project.folder)) projects.set(project.folder, await this.#project(project.folder))
+      const key = project && projects.get(project.folder)
+      if (!key && !kind) continue
       const activity = Date.parse(activityAt)
       if (old && old.project === key && old.thread === thread && old.conversation === conversation &&
-        old.harness === harness && old.nativeId === nativeId && old.generation === generation && old.activity === activity) {
+        old.harness === harness && old.nativeId === nativeId && old.generation === generation && old.activity === activity &&
+        old.kind === kind && old.parent?.session === parent?.session && old.parent?.thread === parent?.thread) {
         inventory.set(session, old)
         continue
       }
-      const row = QuietSessionSchema.safeParse({ session, thread, conversation, harness, nativeId, generation, activity, project: key })
+      const row = ArchiveSessionSchema.safeParse({ session, thread, conversation, harness, nativeId, generation, activity, project: key, ...kind && { kind }, ...parent && { parent } })
       if (row.success) {
         inventory.set(session, row.data)
         changed = true
