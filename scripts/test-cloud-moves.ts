@@ -26,6 +26,7 @@ import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, type CloudMovesO
 import { DeviceCheckpointSchema, type DeviceCheckpoint } from "@mako/protocol/device-checkpoints"
 import { checkpointThreads, CloudCheckpoints, type CheckpointAccount } from "@mako/host/conversations/cloud-checkpoints"
 import { folderRepository } from "@mako/host/conversations/cloud-conversations"
+import { PROJECT_CHECKOUT_FILE, projectCheckoutText } from "@mako/host/contracts/thread-worktrees"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { applyArrivalCheckout, readyForMove } from "@mako/host/conversations/move-arrival"
 import { memberPath, projectMembers } from "@mako/host/conversations/placed-checkouts"
@@ -712,7 +713,94 @@ async function checkpointProject() {
   assert.equal(readFileSync(join(web.repoRoot, "a.txt"), "utf8"), "one\n")
 }
 
+/** A Fin's parent is itself a linked project. Neither marker alone proves which repositories it belongs to. */
+async function nestedCheckpointProject() {
+  if (process.platform === "win32") return
+  let service: ThreadWorktreeService
+  const s = setup("nested-checkpoints", { make: base => ({
+    ...base, checkout: id => service.threadCheckout(id),
+    session: id => {
+      const session = base.session(id)
+      return session && { ...session, cwd: service.threadCheckout(id)!.worktrees[0]!.path }
+    },
+    repositoryOf: path => folderRepository(git, path),
+    repositoryIsPublic: async () => true,
+  }) })
+  const source = join(s.folder, "source")
+  for (const name of ["api", "web"]) {
+    const path = join(source, name)
+    sh(root, "clone", "-q", join(s.folder, "remote.git"), path)
+    sh(path, "remote", "set-url", "origin", "https://github.com/example/" + name)
+  }
+  service = new ThreadWorktreeService(git, join(s.folder, "trees"), s.threads)
+  const create = async (id: string, from: string, branch: string) => {
+    await service.prepare(id, from, branch, { kind: "branch", branch, make: { from: "origin/main" } })
+    await service.attach(id)
+    await service.settled()
+    return service.threadCheckout(id)!
+  }
+  const parentId = randomUUID()
+  s.threads.registerJournal({ conversationId: parentId, createdAt: clock++, harness: "codex", bindings: [] }, s.threads.person())
+  const parent = await create(parentId, source, "parent")
+  const child = await create(s.conversation, parent.path, "child")
+  assert.equal(child.project, parent.path)
+  const api = join(child.path, "api"), web = join(child.path, "web")
+  writeFileSync(join(web, "a.txt"), "new")
+  const records: DeviceCheckpoint[] = []
+  const sent: string[] = []
+  const dropped: string[] = []
+  const account: CheckpointAccount = {
+    sendCloudCheckpointBundle: async bundle => { sent.push(bundle.sha256); return { sent: true } },
+    keepCloudCheckpoint: async record => { records.push(DeviceCheckpointSchema.parse(record)); return { kept: true } },
+    dropCloudCheckpoint: async thread => { dropped.push(thread) },
+  }
+  let excluded: string | undefined
+  const checkpoints = new CloudCheckpoints({
+    git, account: () => account, off: async () => undefined, file: join(s.folder, "saved.json"), scratch: join(s.folder, "scratch"),
+    optedOut: folder => folder === excluded,
+    threads: () => [{ thread: s.thread, conversation: s.conversation, sessions: [{ session: s.session, generation: 1 }],
+      running: [], project: child.path, activityAt: Date.now() }],
+    threadOf: () => s.thread, plan: id => s.moves.readyPlan(id),
+  })
+  const plan = await s.moves.readyPlan(s.conversation)
+  assert.equal(plan.folder, api)
+  for (excluded of [source, join(source, "web"), parent.path, join(parent.path, "api")]) await checkpoints.sweep()
+  assert.equal(sent.length, 0)
+  excluded = undefined
+  const marker = join(parent.path, PROJECT_CHECKOUT_FILE)
+  const saved = readFileSync(marker)
+  writeFileSync(marker, projectCheckoutText(child.path))
+  await checkpoints.sweep()
+  assert.equal(sent.length, 0)
+  writeFileSync(marker, saved)
+  const backlink = join(sh(join(parent.path, "web"), "rev-parse", "--absolute-git-dir"), "gitdir")
+  const original = readFileSync(backlink)
+  writeFileSync(backlink, join(web, ".git"))
+  await checkpoints.sweep()
+  assert.equal(sent.length, 0, "a valid child cannot stand in for its parent's backlink")
+  writeFileSync(backlink, original)
+  const rows = s.threads.worktrees()
+  const duplicate = rows.find(row => row.path === join(parent.path, "web"))!
+  const ambiguous = mock.method(s.threads, "worktrees", () => [...rows, duplicate])
+  try {
+    await checkpoints.sweep()
+    assert.equal(sent.length, 0)
+  } finally {
+    ambiguous.mock.restore()
+  }
+  await checkpoints.sweep()
+  assert.equal(records.length, 1, "the nested linked project has a checkpoint")
+  assert.equal(records[0]?.project, child.path)
+  assert.equal(records[0]?.checkpoint.branch, "child")
+  assert.equal(records[0]?.others?.[0]?.path, web)
+  excluded = join(source, "web")
+  checkpoints.started(s.conversation)
+  await checkpoints.sweep()
+  assert.deepEqual(dropped, [s.thread])
+}
+
 try {
+  await nestedCheckpointProject()
   await checkpointProject()
   for (const scenario of [...admissionFailures, "default", "missing-default", "named", "mixed", "missing-name", "wrong-name", "wrong-harness", "expired", "changed",
     "all", "four", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in", "stage-failed", "slow-stage"] as const) {

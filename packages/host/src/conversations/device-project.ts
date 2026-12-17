@@ -58,11 +58,15 @@ export async function checkProjectSource({ root, members }: Project, here: strin
 }
 
 export async function checkProjectLayout(project: Project, here: string): Promise<void> {
+  await checkProjectLinks(project, here, "optional")
+  await checkProjectSource(project, here)
+}
+
+export async function checkProjectLinks(project: Project, here: string, marker: "optional" | "required"): Promise<void> {
   if (!(await lstat(here)).isDirectory() || await lstat(join(here, ".git")).catch(absent) ||
       await realpath(project.root) === await realpath(here)) throw new Error("Restore the project's original worktrees before moving the Thread.")
-  await checkProjectSource(project, here)
   for (const row of project.members) await checkProjectFolder(here, row.path)
-  await checkMarker(project.root, here)
+  await checkMarker(project.root, here, marker)
 }
 
 /** Publish only after the claim. A retry can use an identical local marker but never replace a file. */

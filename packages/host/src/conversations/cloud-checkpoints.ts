@@ -26,7 +26,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { NetworkCost } from "../base/network-cost.js"
 import type { PowerReading } from "../base/power.js"
-import { checkProjectLayout } from "./device-project.js"
+import { checkProjectLinks, checkProjectSource } from "./device-project.js"
 import { discoverRepositories } from "../git/index.js"
 import { verifyReturningWorktree, captureMoveCheckpoint, captureThreadCheckpoint, readBlobs, type CapturedBefore, type CaptureScreen, type ScreenedBlob, type ThreadCheckpointInput } from "../workspaces/index.js"
 import { looksSecret } from "../contracts/cloud-global-instructions.js"
@@ -430,8 +430,10 @@ export class CloudCheckpoints {
     const projects = new Set([found.project])
     if (plan.worktrees) {
       projects.add(plan.project ?? plan.folder)
-      projects.add(plan.worktrees.root)
-      for (const member of plan.worktrees.members) projects.add(member.repoRoot)
+      for (const group of [plan.worktrees, ...plan.worktrees.parents ?? []]) {
+        projects.add(group.root)
+        for (const member of group.members) projects.add(member.repoRoot)
+      }
     } else if (plan.planned && plan.project) {
       if (plan.projectFrom) projects.add(plan.projectFrom)
       for (const member of plan.repositories ?? []) projects.add(member.root)
@@ -551,12 +553,17 @@ export class CloudCheckpoints {
       if (!plan.project || !plan.worktrees || members.length < 2 || members[0]?.path !== plan.folder ||
           members[0].url !== plan.repository.url) throw new Error("The project needs every checkout.")
       plan.checkPlace?.()
-      await checkProjectLayout(plan.worktrees, plan.project)
-      const found = await discoverRepositories(plan.project)
-      if (found.limited || found.roots.length !== members.length ||
-          members.some(member => !found.roots.includes(member.path))) throw new Error("The project worktrees changed during capture.")
-      for (const member of plan.worktrees.members) {
-        await verifyReturningWorktree(git, member.path, member.repoRoot, member.url)
+      const groups = [plan.worktrees, ...plan.worktrees.parents ?? []]
+      const source = groups.at(-1)!
+      await checkProjectSource(source, groups.at(-2)?.root ?? plan.project)
+      let here = plan.project
+      for (const group of groups) {
+        await checkProjectLinks({ root: source.root, members: group.members }, here, groups.length > 1 ? "required" : "optional")
+        const found = await discoverRepositories(here)
+        if (found.limited || found.roots.length !== members.length ||
+            group.members.some(member => !found.roots.includes(member.path))) throw new Error("The project worktrees changed during capture.")
+        for (const member of group.members) await verifyReturningWorktree(git, member.path, member.repoRoot, member.url)
+        here = group.root
       }
     }
     await verify()
