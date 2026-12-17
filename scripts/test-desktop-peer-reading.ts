@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -66,7 +66,7 @@ async function pair(t: TestContext, count = 1, options: {
   publishOutputs?: (media: TurnMedia, row: ListedSession, root: string, blocks: LiveSnapshot["blocks"]) => Promise<void>
   mixed?: boolean; old?: boolean; busy?: boolean | "waiting"; oldChildren?: boolean; native?: boolean; long?: boolean; queue?: boolean
 } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
+  const root = await mkdtemp(join(await realpath(tmpdir()), "desktop-reading-"))
   const mac = randomUUID()
   const windows = randomUUID()
   const now = Date.now()
