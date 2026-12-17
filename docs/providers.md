@@ -2814,10 +2814,7 @@ the window pairs them (`scripts/decode-compare.ts`). Pairs under
 same session wrote, and each known difference with its reason;
 `test:decoders` fails on any other. `npm run harness:decode-pairs -- grok
 --write` records them from the real CLI, sealed against
-`scripts/scripted-model.ts`, so no account is used. Before keeping a pair,
-the recorder replaces its temporary paths in both filenames and contents.
-This includes Claude Code's project folders, where every non-alphanumeric
-character in the path becomes a dash. What only the harness's
+`scripts/scripted-model.ts`, so no account is used. What only the harness's
 own model drives (a turn it starts after its background work settles) is
 recorded from a real session (`scripts/probe-provider-turn.mjs`, with
 `--scratch <dir>` in a scratch home holding the harness's sign-in without

@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.351"
+    "version": "2.1.348"
   },
   "about": "Read only lines 10 to 20 of log.md with your file read tool, once, and tell me the last line you were shown. Don't run commands. A read of lines 10 to 20 of a long file, so a harness's own cut can be told from one the model asked for.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/f889d824-d279-403d-af41-219787a4f974.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/18c00e7a-19e5-45ca-8016-b9bb20634335.jsonl",
       "known": []
     }
   ]

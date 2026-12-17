@@ -51,7 +51,7 @@ import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { AGY_KEY_DATA } from "@mako/sessions"
 import { acpClientCapabilities, midTurnMarker, TURN_CONTENT, type AcpAgentObserver, type AcpProviderTurnObserver, type ProviderAcpSource } from "@mako/host/harnesses/acp-source"
 import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
-import { describeLeaks, literally, machineIdentity, pathReplacements, rewriteDatabase, scrubJsonLines, scrubTree, treeLeaks, type Replacement, type Substitution } from "./fixture-privacy.ts"
+import { describeLeaks, literally, machineIdentity, rewriteDatabase, scrubJsonLines, scrubTree, treeLeaks, type Substitution } from "./fixture-privacy.ts"
 import { DEVIN_APP_USER, differences, liveDrawing, PairSchema, PAIRS_FOLDER, replayDrawings, storeDrawing, storeReader, drawing, type Difference, type Known, type Pair } from "./decode-compare.ts"
 import { RpcMessage, rpcPeer, sandboxed, stop, strayStores, type Sandbox } from "./harness-sandbox.ts"
 import { PairCoverage } from "./pair-coverage.ts"
@@ -1870,6 +1870,14 @@ async function acpSession(
 
 /* ------------------------------------------------------------------ kept */
 
+type Replacement = readonly [from: string, to: string]
+
+/** The sandbox's paths, plain, URL-encoded or dash-encoded, each with what stands for it under `PAIR_ROOT`. */
+function rootReplacements(sandbox: Sandbox): Replacement[] {
+  const roots = [sandbox.root, sandbox.root.replace(/^\/private/, "")]
+  return roots.flatMap((root): Replacement[] => [[root, PAIR_ROOT], [encodeURIComponent(root), encodeURIComponent(PAIR_ROOT)], [root.replaceAll("/", "-"), PAIR_ROOT.replaceAll("/", "-")]])
+}
+
 function rootedAt(replacements: readonly Replacement[]): (text: string) => string {
   return (text) => replacements.reduce((scrubbed, [from, to]) => scrubbed.replaceAll(from, to), text)
 }
@@ -1928,7 +1936,7 @@ async function keep(harness: string, recorder: Recorder, scenario: Scenario, san
   const before = await keptPair(harness, scenario, build ? pair.version : undefined)
   await rm(folder, { recursive: true, force: true })
   await mkdir(join(folder, "home"), { recursive: true })
-  const replacements = [...outside, ...pathReplacements(sandbox.root, PAIR_ROOT)]
+  const replacements = [...outside, ...rootReplacements(sandbox)]
   const scrub = rootedAt(replacements)
   const header = { capture: 1, harness, session: pair.recording.session, native: pair.recording.native }
   const prompts = pair.recording.prompts ?? []
@@ -2184,6 +2192,12 @@ function trimmed(recording: Recording): Recording {
   }
 }
 
+/** `from`, as written plainly, under `/private`, URL-encoded and dash-encoded, each standing for `to`. */
+function pathReplacements(from: string, to: string): Replacement[] {
+  const plain = [from, from.replace(/^\/private/, ""), from.startsWith("/var/") ? `/private${from}` : from]
+  return [...new Set(plain)].flatMap((path): Replacement[] => [[path, to], [encodeURIComponent(path), encodeURIComponent(to)], [path.replaceAll("/", "-"), to.replaceAll("/", "-")]])
+}
+
 /** One session's rows of a database every session shares (Devin's `sessions.db`), copied into a new database at `to`. */
 function sessionRows(from: string, to: string, session: string): void {
   if (!session) throw new Error(`${from} holds every session; name this one as ${from}#<id>`)
@@ -2309,7 +2323,7 @@ for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
         found.replay = differences(drawing(replayed.live), drawing(replayed.replay))
         report("the replay", found.replay)
       }
-      const news = unexplainedIn(found, await keptPair(harness, scenario, native ? pair.version : undefined), rootedAt(pathReplacements(sandbox.root, PAIR_ROOT)))
+      const news = unexplainedIn(found, await keptPair(harness, scenario, native ? pair.version : undefined), rootedAt(rootReplacements(sandbox)))
       unexplained += news.length
       for (const difference of news) console.log(`  not explained by the kept pair: ${difference.side} ${difference.line}`)
       if (write) console.log(`  kept ${relative(process.cwd(), await keep(harness, recorder, scenario, sandbox, pair, found, native))}`)

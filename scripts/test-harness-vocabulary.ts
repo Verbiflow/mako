@@ -27,7 +27,6 @@ console.log(`harness vocabulary: ${VOCABULARIES.length} harnesses, one spelling 
 const ClaudeInit: { version: string; tools: string[] } = JSON.parse(readFileSync(new URL("./fixtures/native-vocabulary/claude-init.json", import.meta.url), "utf8"))
 const unreported = ClaudeInit.tools.filter((tool) => !isDeclaredTool("claude", tool))
 assert.deepEqual(unreported, [], `Claude ${ClaudeInit.version} reports tools its vocabulary doesn't declare`)
-assert.equal(identifyTool({ harness: "claude", name: "DesignSync" }).label, "Design sync", "saved calls from Claude 2.1.348 retain their label")
 console.log(`harness vocabulary: Claude ${ClaudeInit.version}'s ${ClaudeInit.tools.length} reported tools are declared`)
 
 // Every recorded sample is a name its own harness declares, not one the shared fallback happened to know.

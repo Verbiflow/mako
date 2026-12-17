@@ -30,9 +30,6 @@ export const CLAUDE_HOOK_EVENTS = [
  * 2.1.337's `api-request-route` is bookkeeping too: which provider and kind of
  * credential a model request went through (`customEndpoint` and `key` under
  * Mako's scripted model), written beside each request.
- * In 2.1.351, `call-started` records a tool's id, name and input before
- * the conversation is flushed. All five starts in the scripted pairs match
- * later `tool_use` blocks. Only the matching `tool_result` gives the outcome.
  * `scripts/test-harness-records.ts` holds these
  * lists to the Claude Code the SDK bundles, naming what an upgrade adds.
  */
@@ -45,7 +42,7 @@ export const CLAUDE_RECORD_TYPES: readonly string[] = [
   "mode", "permission-mode", "isolation-latch", "dev-mods", "memory-mode", "atis-latch",
   "worktree-state", "cost-state", "queue-operation", "observer-ref", "tools-used",
   "resume-head-vouch", "session-owner", "data-flow-records", "data-flow-incomplete", "derived-from",
-  "api-request-resumed", "denial-counts", "api-request-route", "call-started",
+  "api-request-resumed", "denial-counts", "api-request-route",
 ]
 
 /**
@@ -197,9 +194,9 @@ const CLAUDE_REFUSALS = [
 export const CLAUDE_VOCABULARY = defineVocabulary({
   harness: "claude",
   checked: {
-    version: "2.1.351",
+    version: "2.1.348",
     on: "2026-12-16",
-    against: "Claude Code 2.1.351 model requests in all six Mako modes (scripts/fixtures/native-tools) and its print run (scripts/fixtures/native-vocabulary/claude-init.json). Since 2.1.348 only DesignSync disappeared. The remaining definitions are unchanged.",
+    against: "the model request of the SDK's Claude Code 2.1.348, which Mako runs, in every Mako mode (scripts/fixtures/native-tools; the same tools since 2.1.283, AskUserQuestion's, Bash's and DesignSync's descriptions reworded in 2.1.314, DesignSync's again and PushNotification's status optional in 2.1.319, none changed in 2.1.322, Agent's, AskUserQuestion's, ExitWorktree's, Monitor's, Skill's, ToolSearch's and Workflow's descriptions reworded in 2.1.326 with the same parameters, and AskUserQuestion's, Bash's and ListAgents' descriptions reworded in 2.1.327, ListAgents taking an optional page `cursor`, and CronCreate's, DesignSync's, ListAgents' and SendMessage's descriptions reworded in 2.1.334, ToolSearch's max_results optional, none changed in 2.1.335 or 2.1.336, AskUserQuestion's and Bash's reworded in 2.1.337, Bash's shortened in 2.1.341 with the same parameters, and Bash's, EnterPlanMode's, ExitPlanMode's, ExitWorktree's and Workflow's descriptions reworded in 2.1.346 with the same parameters. In 2.1.348 only the descriptions of Bash, Read and Workflow changed), its print-run tools (scripts/fixtures/native-vocabulary/claude-init.json), and ~/.claude/projects through audit:tools as of 2026-10-06",
   },
   mcp: [],
   refusals: CLAUDE_REFUSALS,
@@ -247,13 +244,13 @@ export const CLAUDE_VOCABULARY = defineVocabulary({
     PushNotification: { kind: "other", label: "Notify" },
     SendUserFile: { kind: "other", label: "Send file", unlisted: "An older Claude Code's; saved sessions still record it." },
     ReportFindings: { kind: "review" },
-    DesignSync: { kind: "other", label: "Design sync", unlisted: "Claude Code 2.1.348 offered it in every mode. Saved sessions still name it." },
+    DesignSync: { kind: "other", label: "Design sync" },
   },
   concepts: {
     checked: {
-      version: "2.1.351",
+      version: "2.1.348",
       on: "2026-12-16",
-      against: "SDK 0.3.351 types and the init recording. The hook events match 0.3.348. Init adds voice_call_talk_line_v1:next. Mako does not set the new managedSettingsOverride or request live replies to list_permission_rules. The self-report still finds all 38 names and both MCP paths.",
+      against: "SDK 0.3.348 types and the init recording, which adds ask_remote_control_permission_v1 and rewind_replaces_restart_v2. The hook list matches 0.3.346 (HOOK_EVENTS, unchanged from 0.3.283 to 0.3.327, adds PreSkillShellCommand in 0.3.334 and Interrupt in 0.3.335, which Mako sets no hook for, and none in 0.3.336, 0.3.337, 0.3.341 or 0.3.346; 0.3.346's terminal reason five_hour_line_reached, a turn stopped at the share of the 5-hour limit the person set for the session, which Mako's notice names, and its auto_mode_unchecked `nobody_to_ask`, a call outside auto mode refused for want of someone to approve it, which Mako's failed turn names without blaming auto mode; 0.3.346's settingsDelivery, which Mako sets to `argv` itself, since its inline settings hold no credential; 0.3.341's askWhenAutoModeCannotCheck, which sends a call auto mode couldn't check to canUseTool marked autoModeUnchecked instead of refusing it, is an option Mako doesn't set, so its calls stay refused as before; 0.3.336's permission answer may be classified `config`, an answer no person gave, which Mako never sends, as it answers only what the person or an Apex chose; mcpServersDelivery defaults to `initialize` from 0.3.334, which Mako sets itself; AgentDefinition's observer may name up to four agents in 0.3.326; Settings adds a plugin's `engines` and a sandbox auto-approval in 0.3.326 and a runner host's allowNestedModelAccessUnderForceLogin in 0.3.327, and AgentDefinition ignores an in-process MCP server in its mcpServers from 0.3.327, none of them where Mako reads or sets), code.claude.com docs (memory, hooks, skills, sub-agents, mcp, settings) as read on 2026-10-06, and the build the SDK bundles through harness:self-report",
     },
     instructions: {
       files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/AGENTS.md"],

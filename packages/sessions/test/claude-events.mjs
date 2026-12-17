@@ -119,20 +119,6 @@ try {
   assert.deepEqual(steered?.entries.flatMap((entry) => entry.type === "user" ? [[entry.id, entry.steeringFor]] : []),
     [["p1", undefined], ["p2", "p1"], ["p3", undefined], ["p4", undefined]])
 
-  // In 2.1.351 the start can reach disk before even the prompt. Only the
-  // assistant's tool_use and the user's tool_result establish the call and its outcome.
-  const started = join(home, "started.jsonl")
-  const start = (toolUseId) => record({
-    type: "call-started", toolUseId, name: "Bash", input: { command: "sleep 3" }, promptUuid: "p1", lastRowUuid: "p1",
-  })
-  await writeFile(started, [
-    start("call-1"), user("p1", "Run sleep 3"), calls("t1", "call-1"), result("r1", "call-1"),
-    start("unfinished"), record({ type: "call-unknown" }),
-  ].join("\n") + "\n")
-  const saved = await new ClaudeProvider(home).read(started)
-  assert.deepEqual(saved.entries.filter(entry => entry.type === "tool").map(entry => entry.id), ["call-1"])
-  assert.deepEqual(saved.unread?.map(entry => [entry.kind, entry.reason]), [["record call-unknown", "unknown"]])
-
   // A follower that reads the boundary in one batch and the summary in the next keeps one marker.
   const followed = join(home, "followed.jsonl")
   await writeFile(followed, `${[user("u1", "Start"), lines[5]].join("\n")}\n`)
