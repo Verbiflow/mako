@@ -57,7 +57,10 @@ export async function readLiveSnapshot(id: string, conditional: boolean | "check
   if (Object.hasOwn(bridge, "liveRead")) {
     const opening = preview && held?.kind === "live" && held.elsewhere && !held.copy && !held.readRefusal && held.quietSince === undefined
     try {
-      const page = selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch: held?.epoch,
+      // An unloaded transcript keeps the owner's epoch for ordering status events.
+      // Without a view to resume, open at the head so the desk can show a saved page.
+      const epoch = opening && !held.hydrated && !held.history && !from ? undefined : held?.epoch
+      const page = selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch,
         ...opening && { opening: true },
         ifCurrent: conditional === true && !from && held?.hydrated && held.history && held.revision !== undefined
           ? { token: held.history.token, revision: held.revision } : undefined,
