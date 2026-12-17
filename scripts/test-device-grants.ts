@@ -494,6 +494,22 @@ try {
     promptAnswer = "thread"
   }
 
+  const desktopCaller: RemoteCaller = { thread: "desktop-check", label: "Read the project", tier: "full" }
+  const readCommand = { action: "observe" }
+  const signedRead = async () => ({
+    ...desktopCaller,
+    ...await linux.trust.callerAuth(mac.id, { thread: desktopCaller.thread, action: "observe", digest: await remoteCallDigest(desktopCaller, readCommand) }),
+  })
+  const fromDesktop = (who: RemoteCaller, via = "desktop:linux") =>
+    mac.host.run(via, who, readCommand, AbortSignal.timeout(5_000))
+  const before = [mac.ran.length, prompts.length]
+  for (const mode of ["off", "observe", "enforce"] as const) {
+    await mac.access.setProtection(mode)
+    await assert.rejects(fromDesktop(desktopCaller), /auth-missing/)
+    await assert.rejects(fromDesktop(await signedRead()), /caller-key-unknown/)
+  }
+  assert.deepEqual([mac.ran.length, prompts.length], before, "an unpaired computer cannot operate or ask for a grant")
+
   // ── The second device joins with a six-digit code shown on it and typed on the Mac.
   {
     const started = await linux.trust.act({ kind: "pair-start" })
@@ -518,6 +534,31 @@ try {
     assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }), undefined)
   }
 
+  {
+    const read = account.read
+    account.read = () => { throw new Error("offline") }
+    try {
+      await assert.rejects(mac.trust.refresh(), /offline/)
+      await assert.rejects(fromDesktop(await signedRead()), /caller-key-unknown/)
+      const length = account.keys.length
+      assert.match((await mac.trust.act({ kind: "remove-key", device: linux.id })).error ?? "", /Only a device/)
+      assert.equal(account.keys.length, length, "a retained list cannot authorize removing another computer")
+      assert.deepEqual([mac.ran.length, prompts.length], before, "an old list is insufficient after a failed refresh")
+    } finally {
+      account.read = read
+      await mac.trust.refresh()
+    }
+  }
+  for (const mode of ["off", "observe"] as const) {
+    await mac.access.setProtection(mode)
+    const signed = await signedRead()
+    await assert.rejects(fromDesktop(signed, "desktop:other"), /request-mismatch/)
+    await assert.rejects(fromDesktop({ ...signed, thread: "different" }), /request-mismatch/)
+    await fromDesktop(signed)
+    await assert.rejects(fromDesktop(signed), /request-replayed/)
+    assert.equal((await mac.access.recent(1))[0]?.outcome, "refused")
+  }
+  await mac.access.setProtection("enforce")
   // ── A Thread on the Linux box calls the Mac under its own runner: asked once, then granted.
   {
     const command = { action: "observe" }
@@ -824,6 +865,14 @@ try {
     assert.ok(per < 20, "well under a link's round trip")
   }
 
+  {
+    const signed = await signedRead()
+    assert.equal((await mac.trust.act({ kind: "remove-key", device: linux.id })).error, undefined)
+    const count = mac.ran.length
+    await mac.access.setProtection("off")
+    await assert.rejects(fromDesktop(signed), /caller-key-unknown/)
+    assert.equal(mac.ran.length, count, "removing the sender stops even a request signed before removal")
+  }
   console.log("device grants: ok")
 } finally {
   for (const server of servers) server.close()

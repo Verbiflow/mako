@@ -15,8 +15,8 @@ import { DeviceTrustHost } from "@mako/host/control/device-trust"
  * not. Unanswered in time, the call says it waits with the ask's ID, its Thread's wait reads the answer
  * (`RemoteControl.watchAsk`), and the same call made again goes ahead once. Looking never asks; a call's steps ask
  * nothing more and go on only with what their own Thread opened; at full access nothing asks and no reason crosses.
- * Two hosts in memory: a caller's `RemoteControl` and the device's `RemoteControlHost`, its trust in `off` so only the
- * person's answer to the call is in play (enforce's grants are `test-device-grants.ts`'s).
+ * The sender has passed desktop verification. Exercise the real per-call approval path independently.
+ * test-device-grants.ts covers signed desktop requests in each protection mode.
  */
 
 const root = mkdtempSync(join(tmpdir(), "mako-device-approval-"))
@@ -56,7 +56,12 @@ try {
     },
     stop: async () => undefined,
   }
-  const studio = new RemoteControlHost(sessions, () => "studio", { access, trust })
+  const studio = new RemoteControlHost(sessions, () => "studio", { access, trust: {
+    check: async () => ({ run: true, trust: "free" }),
+    approve: call => trust.approve(call),
+    asked: id => trust.asked(id),
+    operationIdentity: () => trust.operationIdentity(),
+  } })
   let tier: RemoteCaller["tier"] = "ask"
   const now = Date.now()
   const devices: AccountDevice[] = [

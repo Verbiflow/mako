@@ -223,7 +223,7 @@ export class DeviceTrustHost {
   /** Keys rotated out of the list: what each signed before its rotation still stands (`revokeSigned`). */
   #retired: ReadonlyMap<string, RetiredKey> = new Map()
   #listProblem: string | undefined
-  #checkedKey?: { account: string; device: string; id: string }
+  #checkedKey?: { env: string; account: string; device: string; id: string }
   #revision = -1
   #lastAsked = 0
   #refreshing: Promise<void> | undefined
@@ -290,7 +290,7 @@ export class DeviceTrustHost {
 
   /** The account said its trust changed: read it again when past what this device holds. */
   heard(revision?: number): void {
-    if (revision !== undefined && revision <= this.#revision) return
+    if (revision !== undefined && revision <= this.#revision && this.#checkedKey) return
     // Without the account's word, read again at most every few seconds, however many calls ask.
     if (revision === undefined && this.#now() - this.#lastAsked < 2_000) return
     this.#lastAsked = this.#now()
@@ -309,6 +309,10 @@ export class DeviceTrustHost {
           this.#again = false
           await this.#refreshOnce()
         } while (this.#again)
+      } catch (error) {
+        this.#checkedKey = undefined
+        this.#workspace = undefined
+        throw error
       } finally {
         this.#refreshing = undefined
         this.#deps.changed?.()
@@ -320,11 +324,10 @@ export class DeviceTrustHost {
   async #refreshOnce(): Promise<void> {
     await this.open()
     const facts = await this.#deps.account.facts()
-    if (!facts) return
-    const trust = await this.#deps.account.read()
+    const trust = facts && await this.#deps.account.read()
     const previous = this.#workspace
     this.#workspace = undefined
-    if (!trust) {
+    if (!facts || !trust) {
       this.#checkedKey = undefined
       this.#trust = undefined
       return
@@ -350,7 +353,7 @@ export class DeviceTrustHost {
       this.#log("the account's device key list doesn't verify; this device keeps what it read before", { seq: read.seq, why: read.why })
     } else {
       this.#listProblem = undefined
-      this.#checkedKey = { account: facts.account, device: facts.device, id: key.id }
+      this.#checkedKey = { env: facts.env, account: facts.account, device: facts.device, id: key.id }
       this.#live = read.live
       this.#retired = read.retired
       this.#state.pin = { seq: read.seq, head: read.head }
@@ -490,7 +493,20 @@ export class DeviceTrustHost {
   /** Sharing a signed-in tool also stops when the sending device leaves the trusted list. */
   deviceToolCaller(device: string, key: string, thread: string, apex?: string): string | undefined {
     const source = this.#live.get(key)
-    return source?.device === device && !this.#denied({ thread, apex }) ? source.name : undefined
+    return this.pairedCaller(device, key) && !this.#denied({ thread, apex }) ? source?.name : undefined
+  }
+
+  #listed(facts: TrustFacts, key: DeviceKey): boolean {
+    const own = this.#checkedKey
+    return !!own && own.env === facts.env && own.account === facts.account && own.device === facts.device &&
+      own.id === key.id && !this.#listProblem && this.#live.get(key.id)?.device === facts.device
+  }
+
+  /** A retained list can still describe a device after a failed refresh. It cannot authorize a call. */
+  pairedCaller(device: string, key: string): boolean {
+    const own = this.#checkedKey
+    return !!own && !!this.#trust && !this.#listProblem && own.device !== device &&
+      this.#live.get(own.id)?.device === own.device && this.#live.get(key)?.device === device
   }
 
   cloudToolAllowed({ thread, apex, key }: CloudTool): boolean {
@@ -513,17 +529,22 @@ export class DeviceTrustHost {
    */
   async check(call: TrustCheck): Promise<TrustOutcome> {
     const mode = await this.#deps.mode()
-    if (mode === "off" && !call.existingOnly) return { run: true, trust: "unchecked" }
+    const desktop = call.via.startsWith("desktop:")
+    const skipGrant = mode === "off" && !call.existingOnly && !call.deviceTool
+    if (!desktop && skipGrant) return { run: true, trust: "unchecked" }
     await this.open()
     const facts = await this.#deps.account.facts()
     if (!facts) {
       const why = "This device isn't signed in to Mako, so it can't check the call's grant."
-      return call.existingOnly || mode === "enforce" ? { run: false, refusal: "auth-missing", why } : { run: true, trust: "would-refuse", refusal: "auth-missing", why }
+      return desktop || call.existingOnly || mode === "enforce" ? { run: false, refusal: "auth-missing", why } : { run: true, trust: "would-refuse", refusal: "auth-missing", why }
     }
     const key = await this.#key(facts)
     const digest = await call.digest()
     const platform = this.#deps.platform(facts.env)
     const auth = carriedAuth(call.carried ?? {}, platform)
+    const issuer = auth?.cert.issuer
+    if (desktop && (issuer?.kind !== "device" || call.via !== "desktop:" + issuer.device || (call.carried?.auth && call.carried.hybrid)))
+      return { run: false, refusal: issuer ? "request-mismatch" : "auth-missing", why: "The request must be signed by the device that sent it." }
     const verdict = await verifyDeviceCall(auth, {
       env: facts.env,
       account: facts.account,
@@ -534,7 +555,16 @@ export class DeviceTrustHost {
       revoked: (grant) => this.#state.revoked.includes(grant),
       nonces: this.nonces,
       now: this.#now(),
-    }, { action: call.action, digest, needs: call.needs, ...(call.via.startsWith("desktop:") && { thread: call.thread }) })
+    }, { action: call.action, digest, needs: skipGrant ? undefined : call.needs, ...(desktop && { thread: call.thread }) })
+    if (desktop) {
+      // Grant protection can be optional. Authentication of the sending desktop never is.
+      if (issuer?.kind !== "device" || !this.#listed(facts, key) || issuer.device === facts.device ||
+          this.#live.get(issuer.key)?.device !== issuer.device)
+        return { run: false, refusal: "caller-key-unknown", why: "Check both computers in Settings → Devices & sync → Trusted devices." }
+      if (!verdict.ok && !ANSWERABLE.has(verdict.refusal) && !(mode === "enforce" && KEPT_SERVES.has(verdict.refusal)))
+        return { run: false, refusal: verdict.refusal, why: verdict.why }
+      if (skipGrant) return { run: true, trust: "free" }
+    }
     if (this.#deps.replayProof && auth) void this.#replayCheck(auth, { env: facts.env, account: facts.account, device: facts.device, own: this.#ownKey(key) }, { action: call.action, digest, needs: call.needs })
     if (call.deviceTool && verdict.ok) {
       if (mode !== "enforce" || !this.#live.has(key.id)) return { run: false, refusal: "auth-missing", why: "MCP sharing requires a paired device enforcing access." }
@@ -919,7 +949,7 @@ export class DeviceTrustHost {
   }
 
   async #pairAnswer(facts: TrustFacts, key: DeviceKey, id: string): Promise<string | undefined> {
-    if (!this.#live.has(key.id)) return "Only a device on your device list lets another join it."
+    if (!this.#listed(facts, key)) return "Only a device on your device list lets another join it."
     const { nonce } = await pairingNonce()
     const posted = await this.#deps.account.post(deviceTrustPairingPath(id, "answer"), { by: key.id, spki: key.spki, ...(key.mldsa && { mldsa: key.mldsa.spki }), nonce, name: facts.name.slice(0, 200) })
     if (!posted.ok) return posted.why
@@ -929,6 +959,7 @@ export class DeviceTrustHost {
 
   /** The code typed here matches the one the joining device shows: its key goes on the list, signed by this one. */
   async #pairConfirm(facts: TrustFacts, key: DeviceKey, id: string, code: string): Promise<string | undefined> {
+    if (!this.#listed(facts, key)) return "Only a device on your device list lets another join it."
     const answering = this.#answering.get(id)
     const pairing = this.#trust?.pairings.find((each) => each.id === id)
     if (!answering || !pairing) return "That pairing isn't waiting any more: start it again on the other device."
@@ -1074,7 +1105,7 @@ export class DeviceTrustHost {
         if (grant.device === facts.device && !this.#state.revoked.includes(grant.id)) {
           this.#revoked(grant.id)
           await this.#save()
-        } else if (!this.#live.has(key.id)) return "Only a device on your device list revokes another's grants: pair this one first."
+        } else if (!this.#listed(facts, key)) return "Only a device on your device list revokes another's grants: pair this one first."
         if (grant.scope.kind === "thread" && this.#workspace?.grants.delete(JSON.stringify([grant.device, grant.scope.thread]))) this.#deps.changed?.()
         const revoke = await signRevoke({ id: randomUUID(), env: facts.env, account: facts.account, device: grant.device, grant: grant.id, at: this.#now() }, key)
         const posted = await this.#deps.account.post(DEVICE_TRUST_REVOKES_PATH, revoke)
@@ -1102,7 +1133,7 @@ export class DeviceTrustHost {
       case "remove-key": {
         const record = [...this.#live.values()].find((each) => each.device === act.device)
         if (!record) return "That device isn't on your device list."
-        if (!this.#live.has(key.id)) return "Only a device on your device list takes another off it."
+        if (!this.#listed(facts, key)) return "Only a device on your device list takes another off it."
         const pin = this.#state.pin
         if (!pin) return "This device hasn't read the list yet."
         const entry = await signKeyEntry({ env: facts.env, account: facts.account, seq: pin.seq + 1, prev: pin.head, op: "remove", key: record, at: this.#now() }, key)

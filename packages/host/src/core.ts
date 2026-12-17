@@ -4527,14 +4527,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         needs: "files", carried: proof, digest: async () => digest, existingOnly: !!snapshot,
       })
       if (!result.run || result.refusal === "grant-revoked") throw new Error(denied)
+      const caller = (proof?.hybrid ?? proof?.auth)?.cert.issuer
+      if (caller?.kind !== "device") throw new Error(denied)
       const grant = result.trust === "granted" || result.trust === "issued" ? result.grant : undefined
       if (snapshot) {
         const { request: { source, folder }, grant: id, branch, activity } = snapshot
         if (result.trust !== "granted" || !grant || grant.id !== id || grant.account !== source.account ||
             grant.device !== source.device || grant.scope.kind !== "thread" || grant.scope.thread !== thread) throw new Error(denied)
         const enabled = await cloudConversations?.worktreePermission(snapshot.request)
-        const caller = (proof?.hybrid ?? proof?.auth)?.cert.issuer
-        if (caller?.kind !== "device") throw new Error(denied)
         const allowed = async () => {
           if (!enabled?.() || await cloudHandOffs?.checkpointsOff(folder) || !deviceTrust.trust.deviceToolCaller(device, caller.key, thread)) return false
           const now = Date.now()
@@ -4545,7 +4545,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return Object.assign(allowed, { history: late.checkpointHistory, holds: (bytes: Buffer) => (variableValues.redaction()?.mask(bytes) ?? bytes) !== bytes })
       }
       return async () => (await deviceTrust.access.setting()).elsewhere &&
-        (grant ? deviceTrust.trust.operationAllowed(grant) : await deviceTrust.access.protection() !== "enforce")
+        (grant ? deviceTrust.trust.operationAllowed(grant) : await deviceTrust.access.protection() !== "enforce") &&
+        deviceTrust.trust.pairedCaller(device, caller.key)
     },
     heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first.

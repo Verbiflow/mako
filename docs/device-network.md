@@ -65,7 +65,13 @@ A new worktree’s owner includes its project and branch with the start reply so
 existing Thread immediately. If the account has already listed that Session, the listing takes precedence.
 Only a listing supplies a source for another project start. Equal folder names alone never group Threads.
 
+Signing in lets the account show shared projects and transcripts. Preparing a local checkout
+does not give the new computer control of the original. If a private checkout stops because
+this computer still needs verification, **Review trusted devices** opens its row under
+**Settings → Devices & sync**. Opening the row changes no permissions.
+
 A paired desktop reads Files and Changes on the Session’s current computer, including on Free.
+Both computers must be on the verified device list, even when grant protection is off.
 The owner checks the published project, Session generation, journal, worktree and device file access.
 A transcript or a saved page alone grants no workspace access. If the viewer remembered an earlier
 refusal, a fresh confirmation from the same owner reopens Files and Changes even at the same revision.
