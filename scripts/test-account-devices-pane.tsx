@@ -109,6 +109,7 @@ const draw = (props: Partial<DevicesProps> = {}) => renderToStaticMarkup(<Toolti
 {
   const html = draw({
     holds: new Map([[STUDIO, [{ harness: "claude", name: "Claude Code", kind: "sign-in" as const }]]]),
+    paired: new Set([ONLINE]),
     onTakeBack: () => {},
     onApiRuns: () => {},
   })
@@ -134,9 +135,16 @@ const draw = (props: Partial<DevicesProps> = {}) => renderToStaticMarkup(<Toolti
   // "Accept API runs": off by default on each device that runs Mako's host, none on a terminal.
   assert.deepEqual(
     Object.fromEntries([...rows].map(([name, row]) => [name, /data-device-api-runs="(on|off)"/.exec(row.html)?.[1] ?? null])),
-    { "Ada's MacBook Pro": "off", "build-box": "off", "gpu-rig": "off", nas: "off", Studio: "off", "ada-terminal": null }
+    { "Ada's MacBook Pro": "off", "build-box": "off", "gpu-rig": null, nas: null, Studio: null, "ada-terminal": null }
   )
-  assert.equal(/data-device-api-runs="(on|off)"/.exec(rowsOf(draw({ devices: devices.map((device) => (device.id === ONLINE ? { ...device, apiRuns: true } : device)), onApiRuns: () => {} })).get("build-box")!.html)?.[1], "on", "turned on, it reads on")
+  const machine = devices.map((device): DeviceRecord => device.id === ONLINE ? { ...device, apiRuns: true, link: { up: true, at: minutesAgo(1), quiet: false, threads: "off" } } : device)
+  const controls = { devices: machine, onThreads: () => {}, onApiRuns: () => {} }
+  const paired = rowsOf(draw({ ...controls, paired: new Set([ONLINE]) })).get("build-box")!
+  assert.match(paired.html, /data-device-api-runs="on"/)
+  assert.match(paired.html, /data-device-threads="off"/)
+  const unpaired = rowsOf(draw(controls)).get("build-box")!
+  assert.doesNotMatch(unpaired.html, /data-device-(api-runs|threads)=/)
+  assert.match(unpaired.text, /Cloud Threads off · API runs on · Manage on build-box or a trusted desktop/)
   // Add a machine, as it opens in a window with no way over SSH: the host's lines with the account's cloud, waiting.
   const sheet = /<section data-machine-sheet[^>]*>([\s\S]*)<\/section>/.exec(html)![1]!
   assert.deepEqual(all(/<pre[^>]*>([\s\S]*?)<\/pre>/g, sheet), ["mako-host join --cloud http://127.0.0.1:8787", "mako-host"])
@@ -151,9 +159,10 @@ const draw = (props: Partial<DevicesProps> = {}) => renderToStaticMarkup(<Toolti
   for (const form of ["touch", "desk"] as const) {
     const html = draw({ form, devices: web, current: BROWSER, currentLabel: "This browser", runs, quiet: new Map([[QUIET, minutesAgo(60 * 3)]]), eyebrow: true, cloud: "https://cloud.example.com" })
     const rows = rowsOf(html)
+    assert.doesNotMatch(html, /data-device-(api-runs|threads)=/)
     assert.equal([...rows.keys()][0], "Safari on iPhone", `${form}: this browser first`)
     assert.match(rows.get("Safari on iPhone")!.text, /^Safari on iPhone This browser Browser · iOS 26\.0 Online now /)
-    assert.match(rows.get("build-box")!.text, /^build-box Linux machine · x64 · Ubuntu 24\.04 · Mako 0\.4\.0 Online now · 2 Threads Joined .+ from Frankfurt, Germany, with a code you approved/)
+    assert.match(rows.get("build-box")!.text, /^build-box Linux machine · x64 · Ubuntu 24\.04 · Mako 0\.4\.0 Online now · 2 Threads API runs off · Manage on build-box or a trusted desktop\. Joined .+ from Frankfurt, Germany, with a code you approved/)
     assert.match(rows.get("gpu-rig")!.text, / Quiet since [^·]+ Wake gpu-rig or check its network; Mako reconnects by itself\. /)
     assert.match(rows.get("Ada's MacBook Pro")!.text, / Mac · macOS 26\.0 · Mako 0\.4\.0 Online now · 1 Thread /)
     assert.match(html, new RegExp(`data-testid="account-devices" data-form="${form}"`))

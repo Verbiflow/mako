@@ -2296,11 +2296,9 @@ export class CloudAccounts {
     return EndedSchema.parse(await (await this.#call("browsers.end", "DELETE", "/v1/browser-sessions")).json()).ended
   }
 
-  /**
-   * "Accept API runs" on one of the account's devices that runs Mako's host: runs a key that names it starts may go
-   * there. The person's own connection sets it; the account's device list says it again.
-   */
+  /** A trusted peer asks this host to apply its own setting. Only this host's connection writes it. */
   async setDeviceApiRuns(id: string, accept: boolean): Promise<{ accept: boolean }> {
+    if (id !== await this.deviceId()) throw new CloudAccountError("Only this device can set whether it accepts API runs.")
     await this.#call("devices.api-runs", "PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept })
     return { accept }
   }

@@ -34,6 +34,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * cloud's `scripts/api-device-runs-proof.ts`) then starts runs with a key, and asks here, one line on stdin each:
  *
  * - `CUT` / `RESTORE`: the first device off the network and back (`CUT {}` / `RESTORED {}` once its host says so);
+ * - `ACCEPT <studio|laptop> <on|off>`: change Accept API runs through that host's own connection.
+ * - `CUT link` leaves HTTP available so Studio can turn off acceptance while its runtime is unreachable.
  * - `FIN <place>`: the newest API run on the first device starts a Fin at `place` as its agent would
  *   (`mako:agents-start` with the run's session as the caller): `FIN {"answer"}`;
  * - `MOVE <child>`: that run's agent moves its Fin `child` to OpenCode (`mako:agents-move`, as `FIN` calls):
@@ -91,11 +93,14 @@ const REPORTED = /Its Fin reported ([A-Za-z0-9-]+)-DONE\./g
 /** How many times a `HAND`'s Apex waits on its Fin before it answers without its report. */
 const HAND_WAITS = 6
 const mako = join(process.cwd(), "packages", "host", "dist", "mako-host.js")
+const AcceptSchema = z.tuple([z.enum(["studio", "laptop"]), z.enum(["on", "off"])])
+const SignedInDeviceSchema = z.object({ state: z.object({ device: z.object({ id: z.uuid() }) }) })
 const AccountSchema = z.object({ state: z.object({ status: z.string(), connection: z.string().optional() }).loose() }).loose()
 const SnapshotSchema = z.object({ sessionId: z.string().optional() }).loose()
 const AnswerSchema = z.json()
 
 // The first device's network: an http relay on this computer's loopback to the cloud's https, sockets and all.
+let linkDown = false
 const carried = new Set<Duplex>()
 const keep = (socket: Duplex) => {
   carried.add(socket)
@@ -113,6 +118,7 @@ const relay = createServer((inbound, outbound) => {
 })
 relay.on("connection", keep)
 relay.on("upgrade", (inbound: IncomingMessage, socket: Duplex, head: Buffer) => {
+  if (linkDown) return socket.destroy()
   keep(socket)
   const onward = tlsConnect({ ...upstream, servername: cloud.hostname, ALPNProtocols: ["http/1.1"] }, () => {
     const lines = [`${inbound.method} ${inbound.url} HTTP/1.1`]
@@ -335,13 +341,24 @@ try {
         if (word === "END") return done()
         if (word === "CUT") {
           await cut()
+          if (rest[0] === "link") {
+            linkDown = true
+            await listen()
+          }
           await connected(studio, false)
           return say("CUT", {})
         }
         if (word === "RESTORE") {
-          await listen()
+          if (linkDown) linkDown = false
+          else await listen()
           await connected(studio, true)
           return say("RESTORED", {})
+        }
+        if (word === "ACCEPT") {
+          const [which, choice] = AcceptSchema.parse(rest)
+          const host = which === "studio" ? studio : laptop
+          const { state } = SignedInDeviceSchema.parse(await host.call("mako:cloud-account", []))
+          return say(word, await host.call("mako:device-api-runs-set", [state.device.id, choice === "on"]))
         }
         if (word === "RELEASE") {
           releaseHeld()

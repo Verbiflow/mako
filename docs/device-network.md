@@ -978,6 +978,21 @@ to that device's `mako:thread-return`, which takes it (section 1). A cloud machi
 what the device would refuse (a harness, its Mako, its remote) is said with its fix before the person is asked or a
 turn is handed off.
 
+### Changing a device’s run permissions
+
+In Settings › Devices & sync, change **Run cloud Threads here** and **Accept API runs** on the device itself
+or from a paired desktop while the device is online. Browsers and unpaired desktops show the current values.
+To manage another computer, pair the computers under **Trusted devices**.
+
+The destination host checks the sending desktop against its refreshed trusted key list, including when Thread
+grant protection is off. The signed request binds the sender, destination, setting and value. Each nonce works
+once. A Thread grant alone cannot change a setting. The destination writes its own API preference and advertises
+its own slot choice. The gateway still opens and manages individual slots.
+
+The signed call uses a new host operation (`mako:device-permission-apply`) on the existing link. Older hosts
+refuse unknown operations, and current hosts refuse the old unsigned slot write from other devices. There is
+no fallback to an unsigned request. Update both hosts for remote changes.
+
 ## 7. API runs on a device
 
 A run started through the public API can run on one of the person's devices, never only in the cloud. A device takes one

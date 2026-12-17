@@ -284,9 +284,9 @@ const SLOT_CALLS = [
 export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set([
   ...ALLOWED,
   ...SLOT_CALLS,
-  // "Run cloud Threads here" in Settings › Devices on another of the person's devices: the handler takes no runtime's call.
+  // Only the signed permission request may change a setting from another device.
   "mako:machine-slots-setting",
-  "mako:machine-slots-set",
+  "mako:device-permission-apply",
 ])
 
 /**

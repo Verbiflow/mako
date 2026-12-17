@@ -1,3 +1,7 @@
+import { declareDevicePermissions, declareMachineThreadsChoice } from "@mako/host/usage/device-permissions"
+import { HostMethods } from "@mako/host/transport/methods"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
 import { DesktopProjectRequestSchema, desktopGitSigned } from "@mako/protocol/desktop-git"
 import { DeviceOperations } from "@mako/host/control/device-operations"
@@ -497,6 +501,39 @@ try {
     promptAnswer = "thread"
   }
 
+  // Settings acts for the person, without borrowing a Thread grant. Exercise both hosts' real method tables.
+  const writes: string[] = []
+  const settings = ({ id, trust }: typeof mac) => {
+    const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+    declareDevicePermissions(methods, {
+      deviceId: async () => id,
+      setDeviceApiRuns: async (device, accept) => {
+        assert.equal(device, id)
+        writes.push(`${id}:api:${accept}`)
+        return { accept }
+      },
+    }, () => trust, async (on) => {
+      writes.push(`${id}:threads:${on}`)
+      return { on, byDefault: false }
+    })
+    return methods
+  }
+  const sender = settings(linux)
+  const receiver = settings(mac)
+  const remote = "gateway:desktop:linux"
+  let sent: readonly Json[] = []
+  declareMachineThreadsChoice(sender, () => async (device, channel, args) => {
+    assert.equal(device, mac.id)
+    sent = args
+    return decodeRuntimeValue(await receiver.invoke(channel, [...args], remote))
+  })
+  const toggle = () => sender.invoke("mako:device-threads-set", [mac.id, true])
+  await sender.invoke("mako:device-api-runs-set", [linux.id, true])
+  await sender.invoke("mako:device-threads-set", [linux.id, false])
+  assert.deepEqual(writes.splice(0), ["linux:api:true", "linux:threads:false"])
+  for (const method of ["mako:device-api-runs-set", "mako:device-threads-set"])
+    await assert.rejects(receiver.invoke(method, [mac.id, true], remote), /own windows/)
+
   const desktopCaller: RemoteCaller = { thread: "desktop-check", label: "Read the project", tier: "full" }
   const readCommand = { action: "observe" }
   const signedRead = async () => ({
@@ -508,6 +545,8 @@ try {
   const before = [mac.ran.length, prompts.length]
   for (const mode of ["off", "observe", "enforce"] as const) {
     await mac.access.setProtection(mode)
+    await assert.rejects(toggle(), /device list|Trusted devices/)
+    assert.deepEqual(writes, [])
     await assert.rejects(fromDesktop(desktopCaller), /auth-missing/)
     await assert.rejects(fromDesktop(await signedRead()), /caller-key-unknown/)
   }
@@ -537,11 +576,28 @@ try {
     assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }), undefined)
   }
 
+  for (const mode of ["off", "observe", "enforce"] as const) {
+    await mac.access.setProtection(mode)
+    await toggle()
+    const receive = (args: readonly Json[], client = remote) => receiver.invoke("mako:device-permission-apply", [...args], client)
+    await assert.rejects(receive(sent), /nonce/)
+    await assert.rejects(receive([mac.id, "threads", false, sent[3]!]), /another call/)
+    await assert.rejects(receive([mac.id, "api-runs", true, sent[3]!]), /another call/)
+    await assert.rejects(receive(["other", "threads", true, sent[3]!]), /Trusted devices/)
+    await assert.rejects(receive([mac.id, "threads", true, {}]), /signed/)
+    for (const client of ["web", "gateway:web:linux", "gateway:runtime:gateway:slots", "gateway:desktop:other"])
+      await assert.rejects(receive(sent, client))
+    await sender.invoke("mako:device-api-runs-set", [mac.id, false])
+    assert.deepEqual(writes.splice(0), ["mac:threads:true", "mac:api:false"])
+  }
+
   {
     const read = account.read
     account.read = () => { throw new Error("offline") }
     try {
       await assert.rejects(mac.trust.refresh(), /offline/)
+      await assert.rejects(toggle(), /offline/)
+      assert.deepEqual(writes, [])
       await assert.rejects(fromDesktop(await signedRead()), /caller-key-unknown/)
       const length = account.keys.length
       assert.match((await mac.trust.act({ kind: "remove-key", device: linux.id })).error ?? "", /Only a device/)
@@ -875,6 +931,8 @@ try {
     await mac.access.setProtection("off")
     await assert.rejects(fromDesktop(signed), /caller-key-unknown/)
     assert.equal(mac.ran.length, count, "removing the sender stops even a request signed before removal")
+    await assert.rejects(toggle(), /device list|Trusted devices/)
+    assert.deepEqual(writes, [], "revoking trust also stops settings changes")
   }
   console.log("device grants: ok")
 } finally {

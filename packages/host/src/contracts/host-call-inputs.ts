@@ -2773,6 +2773,13 @@ const inputs = {
         z.object({ kind: z.literal("remove"), id: z.string() }),
       ]),
     ]),
+  "mako:device-permission-apply": () =>
+    z.tuple([
+      z.string(),
+      z.union([z.literal("threads"), z.literal("api-runs")]),
+      z.boolean(),
+      z.json(),
+    ]),
   "mako:device-sign-in": () => z.tuple([z.string(), sharedInput4()]),
   "mako:device-sign-in-wait": () => z.tuple([z.string(), z.string()]),
   "mako:device-threads-set": () => z.tuple([z.string(), z.boolean()]),
@@ -6411,6 +6418,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:device-harness-install", "harnesses"],
   ["mako:device-harnesses", "harnesses"],
   ["mako:device-mcp", "control"],
+  ["mako:device-permission-apply", "usage"],
   ["mako:device-sign-in", "harnesses"],
   ["mako:device-sign-in-wait", "harnesses"],
   ["mako:device-threads-set", "usage"],
