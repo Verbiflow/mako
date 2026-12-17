@@ -81,13 +81,9 @@ export function secretKeyFile(userRoot: string, { env, cloudMachine }: { env: No
  * keeps its own. The data key is wrapped with AES-256-GCM under a 256-bit
  * key of each binary's own in the keychain (`data-key.ts`).
  *
- * The desktop hands the key over, since it reads its own item without asking
- * the person, and moves a store older builds wrapped with `safeStorage` as it
- * does. The host reads the keychain itself only without a handover, as Mako
- * Helper, after giving a desktop that started it a moment to hand the key
- * over. Handed the key, the host wraps it for itself too, so on its own
- * later it opens the store from an item it made, which asks nothing. Either
- * way each older file is taken over the first time its record is read.
+ * The Helper often keeps its code identity through a local rebuild even
+ * when the desktop changes. On attach it can use its own existing item.
+ * First use, migration and recovery still go through the desktop.
  */
 export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, handoverUntil = 0, keyFile }: HostSecretsInput): HostSecrets {
   const path = dataKeyPath(userRoot)
@@ -95,6 +91,19 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
   const handed = handedKey(path)
   const own = keyFile === undefined ? undefined : fileKey(keyFile)
   let received = false
+  let startup: Promise<void> | undefined
+  const openExisting = async () => {
+    const key = await wrapped.openOwn()
+    if (!key) return
+    try {
+      // The store may have rotated while the Keychain was answering. Validate
+      // the current generation and wake waiting reads exactly as a handover does.
+      await handed.offer(key)
+      received = true
+    } finally {
+      key.fill(0)
+    }
+  }
   const resolve = async (create: boolean, id?: string): Promise<Buffer | null> => {
     const held = await handed.current({ id })
     if (held) return held
@@ -142,7 +151,14 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
       ...legacyFiles(legacy),
     }), join(userRoot, "borrowing")),
     handover: {
-      wanted: async () => !(await handed.held()),
+      async wanted() {
+        if (!own && !received) {
+          // Share one attempt across windows. A locked or changed store still needs the desktop.
+          startup ??= openExisting().catch(() => undefined)
+          await startup
+        }
+        return !(await handed.held())
+      },
       async offer(value) {
         await handed.offer(value)
         received = true
