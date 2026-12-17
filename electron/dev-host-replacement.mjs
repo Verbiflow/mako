@@ -1,6 +1,19 @@
 /** A host cannot relaunch into a different checkout: the launcher owns that
  * choice. Keep the same profile and wait for its owner to release it. */
-export async function replaceDevHost({ original, probe, command, readState, start, compatible, sleep, alive = processAlive, report = () => {}, now = Date.now, timeoutMs = 60_000 }) {
+export async function replaceDevHost(options) {
+  const other = await stopDevHost(options)
+  if (other) {
+    if (options.compatible(other)) return { info: other }
+    throw new Error("Another Mako build took over this profile. Close its launcher and try again.")
+  }
+  const runtime = await options.start()
+  if (!options.compatible(runtime.info))
+    throw new Error("Another launcher started a different Mako build in this profile. Close that launcher and try again.")
+  return runtime
+}
+
+/** Stop only the observed owner. If another host takes over, return it untouched. */
+export async function stopDevHost({ original, probe, command, readState, sleep, alive = processAlive, report = () => {}, now = Date.now, timeoutMs = 60_000 }) {
   let lifecycle = await command({ kind: "wait", action: "quit" })
   let reported = ""
   const inspect = () => {
@@ -21,16 +34,8 @@ export async function replaceDevHost({ original, probe, command, readState, star
     // The host closes its socket before it releases the profile lock; a host
     // started in between cannot take the lock and exits.
     const exited = current.state === "absent" && !alive(original.pid)
-    if (exited) {
-      const runtime = await start()
-      if (!compatible(runtime.info))
-        throw new Error("Another launcher started a different Mako build in this profile. Close that launcher and try again.")
-      return runtime
-    }
-    if (current.state === "ready" && current.info.instanceId !== original.instanceId) {
-      if (compatible(current.info)) return { info: current.info }
-      throw new Error("Another Mako build took over this profile. Close its launcher and try again.")
-    }
+    if (exited) return null
+    if (current.state === "ready" && current.info.instanceId !== original.instanceId) return current.info
     if (current.state === "ready" && (now() >= nextStatus || now() >= deadline)) {
       lifecycle = await readState()
       inspect()

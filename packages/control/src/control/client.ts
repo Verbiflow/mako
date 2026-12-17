@@ -1458,6 +1458,24 @@ export interface ControlDevice {
   lastSeen?: string
 }
 
+/** Each read ends its own session before returning. Never expose a target for later input. */
+function deviceObserver(call: ControlCall) {
+  const read: ControlCall = (action, args) => call("device-call", { observer: { ...args, action } })
+  return Object.freeze({
+    status: () => read("status", {}),
+    apps: async (options: { all?: boolean } = {}) => appsValue(await read("targets", { kind: "apps", ...options })),
+    windows: async (pid: number) => windowsValue(await read("targets", { kind: "windows", pid })),
+    window: (target: { pid: number; window_id: number }) => {
+      const handle = new WindowHandle(read, WindowControlTargetSchema.parse({ kind: "window", ...target }))
+      return Object.freeze({
+        observe: (options?: NativeObserveOptions) => handle.observe(options),
+        screenshot: (options?: Omit<NativeScreenshotOptions, "screenshot_out_file">) => handle.screenshot(options),
+        appshot: () => handle.appshot(),
+      })
+    },
+  })
+}
+
 /**
  * The control API, bound to one device: this one, or with `device`, another of the person's devices, every call going
  * to that device's host (`mako:control-remote`). The same methods either way; refs and tokens are that device's.
@@ -1485,6 +1503,8 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
   }
   return Object.freeze({
     status: () => call("status", {}),
+    /** Passive checks on another device, with no session left open between reads. */
+    observer: () => deviceObserver(onlyDevice("observer")),
     help: (options: { topic?: (typeof CONTROL_HELP_TOPICS)[number]; tool?: string; domain?: string; method?: string } = {}) => call("help", { ...options }),
     app: (target: { pid: number }) => new AppHandle(call, target.pid),
     window: (target: { pid: number; window_id: number }) =>

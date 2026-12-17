@@ -12,7 +12,7 @@ import { finAdmissionFailure } from "./lib/fin-admission-failure.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -26,6 +26,7 @@ import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, type CloudMovesO
 import { DeviceCheckpointSchema, type DeviceCheckpoint } from "@mako/protocol/device-checkpoints"
 import { checkpointThreads, CloudCheckpoints, type CheckpointAccount } from "@mako/host/conversations/cloud-checkpoints"
 import { folderRepository } from "@mako/host/conversations/cloud-conversations"
+import { PROJECT_CHECKOUT_FILE, projectCheckoutText } from "@mako/host/contracts/thread-worktrees"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { applyArrivalCheckout, readyForMove } from "@mako/host/conversations/move-arrival"
 import { memberPath, projectMembers } from "@mako/host/conversations/placed-checkouts"
@@ -62,7 +63,8 @@ type Work = {
  * back), a claim this Mac never heard (found and gone on with), an answer it can't hear (unsettled, then settled by
  * the next host), and a Thread outside a worktree.
  */
-const root = mkdtempSync(join(tmpdir(), "mako-cloud-moves-"))
+// Project registration resolves symlinks, including those in the system temporary directory.
+const root = realpathSync(mkdtempSync(join(tmpdir(), "thread-moves-")))
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
@@ -610,6 +612,7 @@ async function checkpointProject() {
   let excluded: string | undefined = web.repoRoot
   const records: DeviceCheckpoint[] = []
   const sent: string[] = []
+  let now = Date.now(), generation = 1
   let withdraw = true
   const account: CheckpointAccount = {
     sendCloudCheckpointBundle: async ({ sha256 }, file) => {
@@ -624,16 +627,17 @@ async function checkpointProject() {
     },
     dropCloudCheckpoint: async () => undefined,
   }
-  const checkpoints = new CloudCheckpoints({
-    git, account: () => account, off: async () => undefined, file: join(s.folder, "saved.json"), scratch: join(s.folder, "scratch"),
+  const uploader = (hourlyBytes?: number) => new CloudCheckpoints({
+    git, hourlyBytes, now: () => now, account: () => account, off: async () => undefined, file: join(s.folder, "saved.json"), scratch: join(s.folder, "scratch"),
     optedOut: folder => folder === excluded,
     threads: () => checkpointThreads([{
-      thread, conversation: s.conversation, session: s.session, generation: 1, harness: "codex", nativeId: "n-1", state: "idle",
+      thread, conversation: s.conversation, session: s.session, generation, harness: "codex", nativeId: "n-1", state: "idle",
       project: { folder: source }, folder: web.path, repository: { url: web.url },
       createdAt: new Date().toISOString(), activityAt: new Date().toISOString(),
     }], () => null),
     threadOf: () => s.thread, plan: id => s.moves.readyPlan(id),
   })
+  const checkpoints = uploader()
   const plan = await s.moves.readyPlan(s.conversation)
   assert.equal(plan.folder, api.path)
   await assert.rejects(s.moves.goAway(s.conversation, randomUUID(), { why: "sleep" }), /all its worktrees/)
@@ -710,9 +714,169 @@ async function checkpointProject() {
   assert.equal(existsSync(join(target, ".env.local")), false)
   assert.equal(sh(web.path, "show", ":a.txt"), "staged")
   assert.equal(readFileSync(join(web.repoRoot, "a.txt"), "utf8"), "one\n")
+
+  const run = git.run.bind(git)
+  let packs = 0
+  let intervene: (() => void) | undefined
+  const packing = mock.method(git, "run", async (input: Parameters<Git["run"]>[0]) => {
+    const result = await run(input)
+    if (input.args.includes("bundle") && input.args.includes("create")) {
+      packs++
+      const change = intervene
+      intervene = undefined
+      change?.()
+    }
+    return result
+  })
+  const sweep = async (using = checkpoints) => {
+    now += 3_600_000
+    sent.length = 0
+    packs = 0
+    await using.sweep()
+    assert.equal(intervene, undefined)
+  }
+  try {
+    const first = join(api.path, "a.txt"), second = join(web.path, "a.txt")
+    const restarted = uploader()
+    await sweep(restarted)
+    assert.equal(sent.length, 0)
+    await sweep(restarted)
+    assert.equal(packs, 0, "a byte-identical capture recovers the cache after a restart")
+    writeFileSync(first, "prior")
+    writeFileSync(second, "prior")
+    await sweep(uploader(record.checkpoint.bytes))
+    assert.equal(sent.length, 0, "reserve the whole group before sending its first bundle")
+    assert.equal(records.length, 1)
+    intervene = () => {
+      writeFileSync(first, "later")
+      writeFileSync(second, "later")
+    }
+    await sweep()
+    assert.equal(records.length, 1, "the old first file and the new second file never existed together")
+    assert.equal(sent.length, 0)
+    assert.ok(await checkpoints.anyKept())
+    await sweep()
+    assert.equal(records.length, 2, "the next quiet capture succeeds")
+    await sweep()
+    assert.equal(packs, 0, "neither unchanged slot is repacked")
+    assert.equal(sent.length, 0)
+    writeFileSync(second, "third")
+    intervene = () => sh(api.path, "add", "a.txt")
+    await sweep()
+    assert.equal(records.length, 2, "a staged change in the first member stops the second")
+    assert.equal(sh(api.path, "show", ":a.txt"), "later")
+    await sweep()
+    assert.equal(records.length, 3)
+    writeFileSync(second, "final")
+    await sweep()
+    assert.equal(packs, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(records[3]?.checkpoint.sha256, records[2]?.checkpoint.sha256)
+    assert.notEqual(records[3]?.others?.[0]?.checkpoint.sha256, records[2]?.others?.[0]?.checkpoint.sha256)
+    writeFileSync(second, "again")
+    intervene = () => writeFileSync(join(api.path, "late.txt"), "concurrent")
+    await sweep()
+    assert.equal(records.length, 4, "a new untracked file invalidates a previously captured member")
+    assert.equal(readFileSync(join(api.path, "late.txt"), "utf8"), "concurrent")
+    intervene = () => { generation++ }
+    await sweep()
+    assert.equal(sent.length, 0, "a moved Session cannot publish a stale group")
+    assert.equal(records.length, 4)
+  } finally {
+    packing.mock.restore()
+  }
+}
+
+/** A Fin's parent is itself a linked project. Neither marker alone proves which repositories it belongs to. */
+async function nestedCheckpointProject(inside: string) {
+  if (process.platform === "win32") return
+  let service: ThreadWorktreeService
+  const s = setup("nested-checkpoints-" + inside, { make: base => ({
+    ...base, checkout: id => service.threadCheckout(id),
+    session: id => {
+      const session = base.session(id)
+      return session && { ...session, cwd: service.threadCheckout(id)!.worktrees[0]!.path }
+    },
+    repositoryOf: path => folderRepository(git, path),
+    repositoryIsPublic: async () => true,
+  }) })
+  const source = join(s.folder, "source")
+  for (const name of ["api", "web"]) {
+    const path = join(source, inside, name)
+    sh(root, "clone", "-q", join(s.folder, "remote.git"), path)
+    sh(path, "remote", "set-url", "origin", "https://github.com/example/" + name)
+  }
+  service = new ThreadWorktreeService(git, join(s.folder, "trees"), s.threads)
+  const create = async (id: string, from: string, branch: string) => {
+    await service.prepare(id, from, branch, { kind: "branch", branch, make: { from: "origin/main" } })
+    await service.attach(id)
+    await service.settled()
+    return service.threadCheckout(id)!
+  }
+  const parentId = randomUUID()
+  s.threads.registerJournal({ conversationId: parentId, createdAt: clock++, harness: "codex", bindings: [] }, s.threads.person())
+  const parent = await create(parentId, source, "parent")
+  const child = await create(s.conversation, parent.path, "child")
+  assert.equal(child.project, parent.path)
+  assert.equal(readFileSync(join(child.path, PROJECT_CHECKOUT_FILE), "utf8"), projectCheckoutText(inside ? parent.path : source))
+  const api = join(child.path, inside, "api"), web = join(child.path, inside, "web")
+  writeFileSync(join(web, "a.txt"), "new")
+  const records: DeviceCheckpoint[] = []
+  const sent: string[] = []
+  const dropped: string[] = []
+  const account: CheckpointAccount = {
+    sendCloudCheckpointBundle: async bundle => { sent.push(bundle.sha256); return { sent: true } },
+    keepCloudCheckpoint: async record => { records.push(DeviceCheckpointSchema.parse(record)); return { kept: true } },
+    dropCloudCheckpoint: async thread => { dropped.push(thread) },
+  }
+  let excluded: string | undefined
+  const checkpoints = new CloudCheckpoints({
+    git, account: () => account, off: async () => undefined, file: join(s.folder, "saved.json"), scratch: join(s.folder, "scratch"),
+    optedOut: folder => folder === excluded,
+    threads: () => [{ thread: s.thread, conversation: s.conversation, sessions: [{ session: s.session, generation: 1 }],
+      running: [], project: child.path, activityAt: Date.now() }],
+    threadOf: () => s.thread, plan: id => s.moves.readyPlan(id),
+  })
+  const plan = await s.moves.readyPlan(s.conversation)
+  assert.equal(plan.folder, api)
+  for (excluded of [source, join(source, inside, "web"), parent.path, join(parent.path, inside, "api")]) await checkpoints.sweep()
+  assert.equal(sent.length, 0)
+  excluded = undefined
+  const marker = join(parent.path, PROJECT_CHECKOUT_FILE)
+  const saved = readFileSync(marker)
+  writeFileSync(marker, projectCheckoutText(child.path))
+  await checkpoints.sweep()
+  assert.equal(sent.length, 0)
+  writeFileSync(marker, saved)
+  const backlink = join(sh(join(parent.path, inside, "web"), "rev-parse", "--absolute-git-dir"), "gitdir")
+  const original = readFileSync(backlink)
+  writeFileSync(backlink, join(web, ".git"))
+  await checkpoints.sweep()
+  assert.equal(sent.length, 0, "a valid child cannot stand in for its parent's backlink")
+  writeFileSync(backlink, original)
+  const rows = s.threads.worktrees()
+  const duplicate = rows.find(row => row.path === join(parent.path, inside, "web"))!
+  const ambiguous = mock.method(s.threads, "worktrees", () => [...rows, duplicate])
+  try {
+    await checkpoints.sweep()
+    assert.equal(sent.length, 0)
+  } finally {
+    ambiguous.mock.restore()
+  }
+  await checkpoints.sweep()
+  assert.equal(records.length, 1, "the nested linked project has a checkpoint")
+  assert.equal(records[0]?.project, child.path)
+  assert.equal(records[0]?.checkpoint.branch, "child")
+  assert.equal(records[0]?.others?.[0]?.path, web)
+  excluded = join(source, inside, "web")
+  checkpoints.started(s.conversation)
+  await checkpoints.sweep()
+  assert.deepEqual(dropped, [s.thread])
 }
 
 try {
+  await nestedCheckpointProject("")
+  await nestedCheckpointProject("packages")
   await checkpointProject()
   for (const scenario of [...admissionFailures, "default", "missing-default", "named", "mixed", "missing-name", "wrong-name", "wrong-harness", "expired", "changed",
     "all", "four", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in", "stage-failed", "slow-stage"] as const) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -56,16 +56,18 @@ async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
   checkout?: string
+  members?: string[]
   harness?: string
   olderRoster?: boolean
   largeTree?: boolean
+  largeRequests?: boolean
   smallTree?: boolean
   giantEntry?: boolean
   includeChildren?: boolean
   publishOutputs?: (media: TurnMedia, row: ListedSession, root: string, blocks: LiveSnapshot["blocks"]) => Promise<void>
   mixed?: boolean; old?: boolean; busy?: boolean | "waiting"; oldChildren?: boolean; native?: boolean; long?: boolean; queue?: boolean
 } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "desktop-reading-"))
+  const root = await mkdtemp(join(await realpath(tmpdir()), "desktop-reading-"))
   const mac = randomUUID()
   const windows = randomUUID()
   const now = Date.now()
@@ -151,6 +153,8 @@ async function pair(t: TestContext, count = 1, options: {
       agent.child.origin = "linked"
       agent.detail = "Check the history of this work. ".repeat(120)
     }
+  }
+  if (options.largeTree || options.largeRequests) {
     for (let i = 0; i < 220; i++) queued.push({ id: randomUUID(), status: "completed", attachments: [],
       text: "Previous request " + i + " " + "Review the earlier conversation and verify delivery. ".repeat(140) })
   }
@@ -345,7 +349,9 @@ async function pair(t: TestContext, count = 1, options: {
         assert.equal(request.source.thread, listing.thread)
         assert.equal(request.cwd, listing.folder)
         await state.before(channel)
-        return encodeRuntimeValue({ cwd: listing.folder, ahead: 0, behind: 0, files: [] })
+        const repositories = options.members?.map(root => ({ root }))
+        return encodeRuntimeValue({ cwd: listing.folder, ahead: 0, behind: 0, files: [],
+          ...repositories && { repositories, root: request.root ?? repositories[0]!.root } })
       }
       if (channel === "mako:live-edit-queued") {
         if (hidden.has(threadArchiveKey({ kind: "live", id }))) throw new AdmissionRefusedError(PEER_REFUSALS.sharing)
@@ -438,7 +444,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { home, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -919,6 +925,42 @@ test("a desktop starts a passive head without a foreground open", async (t) => {
   await t.waitFor(() => assert.equal(d.operations[0]?.passive, true))
 })
 
+test("a lost multipart older page does not block the first selection of its verified head", async t => {
+  const d = await pair(t, 1, { largeRequests: true, publishOutputs: async (_, _row, _root, blocks) => {
+    blocks.unshift({ type: "text", id: "earlier", text: "x".repeat(300_000) })
+  } })
+  const id = d.row.conversation
+  let interrupted = false
+  d.state.before = async key => {
+    if (key !== id || interrupted || d.ids.filter(value => value === id).length !== 2) return
+    interrupted = true
+    // Unfinished pages from other readers evict the pending older part before it arrives.
+    const other = d.page(d.sibling)
+    other.requests = []
+    other.blocks = [{ type: "text", text: "x".repeat(300_000) }]
+    other.revision++
+    for (let n = 0; n < 8; n++)
+      await d.reader.read(other.session.id, { kind: "snapshot", passive: "project" }, async () => other)
+  }
+  await d.filled()
+  await t.waitFor(() => assert.equal(d.state.failures, 1))
+  assert.ok(interrupted)
+  const start = performance.now()
+  const count = d.operations.length
+  const bytes = d.state.bytes + d.state.requestBytes
+  const first = await readHistoryParts<LiveSnapshot>({ kind: "snapshot", opening: true }, part => d.bridge.liveRead(id, part))
+  t.diagnostic(JSON.stringify({ ms: performance.now() - start, calls: d.operations.length - count,
+    bytes: d.state.bytes + d.state.requestBytes - bytes, preview: !!first.copy?.preview }))
+  assert.ok(first.copy?.preview && first.copy.recovering && first.copy.partial)
+  assert.equal(first.base?.entries.length, 1)
+  assert.equal(d.operations.length, count)
+  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /refresh/i)
+  assert.equal(d.prompts.length, 0)
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /shared/)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot", opening: true }), /shared/)
+})
+
 test("a foreground selection and joined callers bypass backfill, and the head is reused", async t => {
   const d = await pair(t, 132)
   const selected = d.agents.at(-1)!.child
@@ -1227,6 +1269,72 @@ test("a cold reader keeps only authorized pages on a broken link and rejoins sev
   assert.equal(returned().length, selected.length)
   assert.ok(d.operations.every(op => op.op === "host.live-read"))
   assert.deepEqual(d.state.waiting, [message])
+})
+
+test("concurrent peer status reads agree on the first member and respect explicit selection", async t => {
+  const cwd = "/home/example/project"
+  const members = [cwd + "/api", cwd + "/web"]
+  const d = await pair(t, 0, { checkout: cwd, members })
+  await d.filled()
+  const workspace = await d.router.folder(d.row.conversation, cwd)
+  assert.ok(workspace)
+  const status = () => workspace.call("mako:git-status", [])
+  const count = () => d.calls.filter(call => call === "mako:peer-workspace").length
+  const sent = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<void>()
+  d.state.before = async channel => {
+    if (channel !== "mako:peer-workspace" || count() !== 1) return
+    sent.resolve()
+    await reply.promise
+  }
+  const first = withHostClient("window", status)
+  await sent.promise
+  const burst = Promise.allSettled([first, ...Array.from({ length: 11 }, (_, i) => i % 2 ? withHostClient("window", status) : status())])
+  await new Promise<void>(resolve => setImmediate(resolve))
+  reply.resolve()
+  const answers = await burst
+  const failures = answers.filter(answer => answer.status === "rejected")
+  console.log("Concurrent first status", { calls: count(), failures: failures.length })
+  assert.equal(failures.length, 0, failures[0]?.reason?.message)
+  assert.equal(count(), 2, "window and host keep independent grants, concurrent calls within one scope join")
+  await status()
+  assert.equal(count(), 3, "settled results are never reused")
+
+  const tab = new AgentHost("viewer", () => {}, {
+    git: new Git(), previews: new ArtifactPreviews(() => []), watch: childBackend(), attachments: d.root,
+  })
+  t.after(() => tab.dispose())
+  await tab.setCwd(cwd, workspace)
+  for (const change of ["activity", "select", "reopen"]) {
+    const before = count()
+    const held = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    d.state.before = async channel => {
+      if (channel !== "mako:peer-workspace" || count() !== before + 1) return
+      held.resolve()
+      await release.promise
+    }
+    const late = status()
+    await held.promise
+    for (let n = 0; n < 100; n++) tab.elsewhereChanged(d.row.conversation)
+    if (change === "select") {
+      const chosen = await workspace.call("mako:git-select-repository", [cwd, members[1]])
+      assert.ok(chosen !== "here")
+      assert.partialDeepStrictEqual(decodeRuntimeValue(chosen.value), { root: members[1] })
+    }
+    if (change === "reopen") {
+      const next = await d.router.folder(d.row.conversation, cwd)
+      assert.ok(next)
+      await tab.setCwd(cwd, next)
+      await tab.pushGit()
+    }
+    release.resolve()
+    if (change === "select") await assert.rejects(late, /workspace changed/)
+    else await late
+    if (change === "activity") await t.waitFor(() => assert.equal(count(), before + 2))
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(count(), before + 2, change)
+  }
 })
 
 test("a confirmed peer head rebinds a workspace opened under a persisted refusal", async t => {

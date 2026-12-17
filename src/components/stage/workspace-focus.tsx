@@ -5,6 +5,7 @@ import {
 } from "@/components/stage/workspace-focus-context"
 import { activeAcp, useAcp } from "@/state/acp"
 import { actions, useSession } from "@/state/session"
+import { useWorkspaceTransition } from "@/state/workspace-transition"
 import { useTranscriptOwner } from "@/state/transcript-owner"
 import { useThreads } from "@/state/threads"
 
@@ -46,6 +47,7 @@ export function WorkspaceFocusProvider({ children }: { children: ReactNode }) {
     liveThreadPath,
     sessionElsewhere,
     sessionOwner: opened,
+    switching: useWorkspaceTransition(state => state.kind !== "ready"),
   })
 
   if (focus.elsewhere && peer) focus.peer = true

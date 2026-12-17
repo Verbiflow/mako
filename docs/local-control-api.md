@@ -28,6 +28,29 @@ inspect `exitCode`. A missing or empty `cmd` fails before dispatch. Pull files w
 Use `timeout_ms:60000` for large transfers so the progress receipt can arrive,
 then call `await d.transfer(transfer)` for a running copy.
 
+For a passive verification on another device, use an observer from the first UI
+read. Each successful read returns after its private worker exits. Creating the
+observer makes no request.
+
+```js
+const d = control.device("Studio")
+const view = d.observer()
+const { windows } = await view.windows(pid) // pid belongs to the test app
+if (!windows.some(w => w.window_id === testWindowId)) throw new Error("Test window missing")
+const shot = await view.window({ pid, window_id: testWindowId }).screenshot()
+emitImage(shot)
+```
+
+Verify the window ID against the listing first. Await one read at a time.
+`view.status()`, `view.apps()`, `view.windows(pid)` and the window's `observe()`,
+`screenshot()` and `appshot()` are available. Pictures stay inline. Refs and
+view tokens expire with the read. Use the ordinary client for commands, files,
+input, tabs and recording. Finish any jobs or transfers separately. After
+closing the test app, a final `await view.windows(pid)` needs no extra cleanup.
+An ordinary `d.status()` would open or renew a persistent session. An observer
+cannot close one. If a read is uncertain, stop and report it. Older builds can
+refuse observer reads.
+
 Below full access, wait for the person's approval as instructed. After approval,
 submit only that call. Stop on denial. Give each distinct command or push a unique
 non-secret key. Recover a lost reply only with the identical keyed request on the

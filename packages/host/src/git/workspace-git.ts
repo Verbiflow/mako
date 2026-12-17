@@ -219,16 +219,26 @@ export class WorkspaceGit {
     this.watched = { repository, prefix, release: repository.watch([...QUIET_FOLDERS]) }
   }
 
+  private discover(cwd: string) {
+    if (!this.discovery || this.discovery.cwd !== cwd || this.discovery.expires < Date.now()) {
+      // Resolved, as Git resolves every root it reports: `/tmp` and a symlinked projects folder name the same repositories.
+      this.discovery = { cwd, expires: Date.now() + 5000, value: discoverRepositories(this.realCwd) }
+    }
+    return this.discovery.value
+  }
+
   async selectRepository(cwd: string, root: string): Promise<GitStatus> {
     if (cwd !== this.cwdValue) throw new Error("The workspace changed. Refresh Changes and select the repository again.")
     // The renderer can still display a repository list after this owner was
     // recreated. Discovery is evidence; an unpopulated cache is not a refusal.
     if (!this.repositoryRoots.includes(root)) {
       const version = this.version
-      await this.status()
+      // A peer read has a fresh WorkspaceGit. Discover its members without first
+      // computing a full status and diff counts for an unrequested repository.
+      const found = !await this.git.openRepository(cwd) && (await this.discover(cwd)).roots.includes(root)
       if (cwd !== this.cwdValue || version !== this.version) throw new Error("The workspace changed. Refresh Changes and select the repository again.")
+      if (!found) throw new Error("This repository is no longer available in the current workspace. Refresh Changes to update the list.")
     }
-    if (!this.repositoryRoots.includes(root)) throw new Error("This repository is no longer available in the current workspace. Refresh Changes to update the list.")
     const previous = this.selectedRoot
     this.selectedRoot = root
     this.version += 1
@@ -277,11 +287,10 @@ export class WorkspaceGit {
       this.watch(repository)
       return this.describe(cwd, repository, await repository.status())
     }
-    if (!this.discovery || this.discovery.cwd !== cwd || this.discovery.expires < Date.now()) {
-      // Resolved, as Git resolves every root it reports: `/tmp` and a symlinked projects folder name the same repositories.
-      this.discovery = { cwd, expires: Date.now() + 5000, value: discoverRepositories(this.realCwd) }
-    }
-    const discovery = await this.discovery.value
+    const discovery = await this.discover(cwd)
+    const preferred = this.selectedRoot && discovery.roots.includes(this.selectedRoot) ? this.selectedRoot : discovery.roots[0]
+    // The selected member's summary and detail should describe the very same scan.
+    let detail: { repository: Repository; status: RepositoryStatus } | undefined
     const summaries = this.tracking ? (this.summaries ??= new Map()) : null
     const repositories: RepositorySummary[] = []
     for (let offset = 0; offset < discovery.roots.length; offset += 4) {
@@ -294,6 +303,7 @@ export class WorkspaceGit {
           if (!child) summary = { root, label: relative(this.realCwd, root), unavailable: true }
           else {
             const status = await child.status()
+            if (root === preferred) detail = { repository: child, status }
             summary = { root, label: relative(this.realCwd, root), branch: status.head.branch ?? undefined, changes: status.entries.length }
           }
         } catch { summary = { root, label: relative(this.realCwd, root), unavailable: true } }
@@ -308,7 +318,7 @@ export class WorkspaceGit {
     const selected = this.selectedRoot ? await this.git.openRepository(this.selectedRoot) : null
     if (selected) this.watch(selected)
     else this.unwatch()
-    const status = selected ? await this.describe(cwd, selected, await selected.status()) : undefined
+    const status = selected ? await this.describe(cwd, selected, detail?.repository === selected ? detail.status : await selected.status()) : undefined
     const index = repositories.findIndex((repository) => repository.root === this.selectedRoot)
     if (status && index >= 0) {
       // Git for Windows prints forward slashes. Return the exact discovery key the next selection requires.

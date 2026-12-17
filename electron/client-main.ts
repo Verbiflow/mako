@@ -50,6 +50,7 @@ import { desktopUpdates, type DesktopUpdates } from "./desktop-updates-electron.
 import { packagedDistribution } from "@mako/host/application/distribution"
 import { deskUrlPolicy } from "@mako/host/control/desk-policy"
 import { guardDeskNavigation } from "./desk-browser-navigation.js"
+import { previewHost } from "./preview-host.js"
 import { installDevEval } from "./dev-eval.js"
 import { AppshotShortcutHolder } from "./appshot-shortcut-electron.js"
 import type { MenuBar } from "./menu-bar.js"
@@ -71,6 +72,7 @@ const windowsChrome = process.platform === "win32"
 // A taskbar relaunch of a built checkout needs the same renderer and host as the original launch.
 if (windowsChrome && !app.isPackaged && app.commandLine.hasSwitch(CHECKOUT_PRODUCTION)) process.env.MAKO_PROD = "1"
 const isDev = !app.isPackaged && !process.env.MAKO_PROD
+const sharedPreview = isDev && process.env.MAKO_PREVIEW_INSTANCE && process.env.MAKO_PREVIEW_HOST
 const dataRoot = runtimeDataRoot(app.getPath("appData"), process.env)
 const flavor = role === "agent-views"
   ? AGENT_VIEWS_CLIENT
@@ -102,7 +104,7 @@ const hostReady = new Promise<void>((resolve) => { attachHost = resolve })
 const earlyBoots = new Map<string, { answer: Promise<Awaited<ReturnType<typeof invokeRuntimeEncoded>>>; heard: number }>()
 let secretKeys: SecretKeyLink | undefined
 const recoverHost = shareAttachment(async () => {
-  const next = await ensureRuntime(launch)
+  const next = sharedPreview ? await previewHost(sharedPreview, runtime.info.instanceId) : await ensureRuntime(launch)
   if (next.info.instanceId !== runtime.info.instanceId) earlyBoots.clear()
   runtime = next
   await secretKeys?.attached()
@@ -422,7 +424,7 @@ function finishClientShutdown(): void {
   // This app's own update: the host asks for the install once its work has stopped (`update-install`).
   if (shutdownAction === "install" && updates?.ready()) return
   shuttingDown = true
-  if (shutdownAction === "restart") {
+  if (!sharedPreview && shutdownAction === "restart") {
     const verified = checkoutBuilder?.take()
     if (verified) {
       void verified.then((launch) => app.relaunch(launch), () => {
@@ -644,6 +646,10 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     subscription = subscribeRuntime(runtime.socket, id, (packet) => {
       if (window.isDestroyed()) return
       if (packet.channel === "ready") {
+        if (sharedPreview && packet.runtime && packet.runtime.instanceId !== runtime.info.instanceId) {
+          void closeClient("exit")
+          return
+        }
         if (packet.runtime) runtime = { ...runtime, info: packet.runtime }
         stream.ready()
         reconnect.reconnected()
@@ -683,8 +689,8 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   window.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) void shell.openExternal(url); return { action: "deny" } })
   if (!agentView) installDevEval(window, isDev)
   const query = new URLSearchParams()
-  if (process.env.MAKO_PROFILE) query.set("profile", process.env.MAKO_PROFILE)
-  if (options.preview) query.set("preview", id)
+  if (!sharedPreview && process.env.MAKO_PROFILE) query.set("profile", process.env.MAKO_PROFILE)
+  if (sharedPreview || options.preview) query.set("preview", id)
   if (agentView) query.set("preview", agentView)
   try {
     if (isDev) {
@@ -716,6 +722,17 @@ async function start() {
     return
   }
   if (role === "agent-views") return startAgentViews()
+  // The installed desktop owns keys, updates, power events and the desktop link.
+  // A shared preview needs just its own window on that same host.
+  if (sharedPreview) {
+    runtime = await previewHost(sharedPreview, process.env.MAKO_PREVIEW_INSTANCE)
+    attachHost()
+    await app.whenReady()
+    closeOnSignals()
+    await serveWindows()
+    await openWindow({ preview: true })
+    return
+  }
   app.on("second-instance", (_event, argv) => {
     const { link, hidden } = desktopLaunch(argv, windowsChrome)
     if (hidden || closingLocally || shuttingDown || shutdownAction) return
@@ -988,6 +1005,8 @@ async function serveWindows() {
   for (const channel of HOST_CHANNELS) {
     ipcMain.handle(channel, async (event, ...raw: unknown[]) => {
       await hostReady
+      if (sharedPreview && ["mako:restart-client", "mako:lifecycle-command", "mako:relaunch", "mako:install-update", "mako:build-update"].includes(channel))
+        throw new Error("Use the installed desk to restart or update Mako.")
       // A window is a page: a fixture desk refuses it what it refuses a page in a browser, before its arguments are read (`fixture-desk-policy.ts`).
       const refusal = runtime.info.fixture ? fixtureDeskRefusal(channel) : undefined
       if (refusal) throw new FixtureDeskRefusedError(refusal)
@@ -1082,7 +1101,7 @@ app.on("before-quit", (event) => {
   for (const client of clients.values()) client.dispose()
 })
 app.on("window-all-closed", () => {
-  if (windowsChrome) {
+  if (windowsChrome || sharedPreview) {
     // Closing the person's last window closes this client the way "Quit and keep agents running" does; the host
     // stays. Only theirs: the storage bridge's page (`renderer-storage.ts`) closes before the first window opens.
     if (role !== "desktop" || !personWindowOpened || shuttingDown || closingLocally || shutdownAction) return
@@ -1100,7 +1119,7 @@ void start().catch(async (error) => {
   crashes.record("main-rejection", error, "startup")
   await log.flush()
   // An unattended launch must release the singleton, even when nobody can dismiss a dialog.
-  if (role === "agent-views" || hideFirstWindow) return app.exit(1)
+  if (sharedPreview || role === "agent-views" || hideFirstWindow) return app.exit(1)
   await app.whenReady()
   dialog.showErrorBox("Mako could not attach to its shared host", error instanceof Error ? error.message : "Shared host startup failed")
   app.exit(1)
