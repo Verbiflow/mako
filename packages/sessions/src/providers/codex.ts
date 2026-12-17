@@ -293,10 +293,13 @@ export class CodexProvider implements SessionProvider {
   /** Other sessions append to the same database and WAL. Only a unique row
    * naming this exact rollout can stand in for their changing timestamps.
    * Read it afresh, including columns this build does not display. */
-  reviewSidecarRevision(ref: ThreadRef, file: NativeFile): string | undefined {
+  reviewSidecarRevision(ref: ThreadRef, file?: NativeFile): string | undefined {
     if (!existsSync(this.metadataPath)) return
-    const db = this.stores.open(this.metadataPath)
+    const db = this.stores.open(this.metadataPath, { timeout: 0 })
     try {
+      // Never scan a shared database under the Thread store's write lock.
+      const keys = db.prepare("PRAGMA table_info(threads)").all().filter(column => column.pk)
+      if (keys.length !== 1 || keys[0]?.name !== "id") throw new Error("Unverified index key")
       const query = db.prepare("SELECT * FROM threads WHERE id = ? LIMIT 2")
       query.setReadBigInts(true)
       const rows = query.all(ref.nativeId)
@@ -307,11 +310,11 @@ export class CodexProvider implements SessionProvider {
       if (!named || !isAbsolute(named)) throw new Error("Missing rollout path")
       // Codex keeps the plain path when compressing a rollout. A competing
       // plain file is ambiguous even when the names otherwise agree.
-      const current = existsSync(named) ? named : encodedRecordPath(named, recordEncoding(file.path))
-      if (rows.length !== 1 || row.id !== ref.nativeId || rolloutThread(file.path) !== ref.nativeId ||
-        realpathSync.native(current) !== realpathSync.native(file.path) ||
+      const current = existsSync(named) ? named : encodedRecordPath(named, recordEncoding(ref.path))
+      if (rows.length !== 1 || row.id !== ref.nativeId || rolloutThread(ref.path) !== ref.nativeId ||
+        realpathSync.native(current) !== realpathSync.native(ref.path) ||
         row.thread_source === "subagent" || row.archived || row.archived_at ||
-        file.revision !== (name ? `name:${name}` : undefined)) throw new Error("The rollout and its index disagree")
+        (file && file.revision !== (name ? `name:${name}` : undefined))) throw new Error("The rollout and its index disagree")
       return createHash("sha256").update(encodeRow(row)).digest("hex")
     } finally { db.close() }
   }

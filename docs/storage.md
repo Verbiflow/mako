@@ -131,23 +131,29 @@ Grouped Sessions, forks, linked or remote Fins, moved, archived, imported, incom
 local. Review checks the existing catalog beyond the rail limit, the Thread store and the journal metadata.
 It asks the harness reader for the current record when review opens and again for the selected records
 on confirmation. A database entry needs its own identity and revision. Review also checks the physical files
-the reader follows, including write logs. A missing or ambiguous record stays local. Each read needs
-stable files through its final check. Between review and confirmation, Codex can update another
-Session in its shared index. When the index uniquely names the selected rollout, review compares
-the whole selected row, the identities of the index and write log and the full rollout file stamp.
-A changed row, replacement file or conflicting path invalidates the selection. Without a matching
-row, or when the database itself holds the conversation, the full file stamps must still match.
-One stale choice cancels the whole batch. Closing review before confirmation changes nothing.
+the reader follows, including write logs. A missing or ambiguous record stays local.
 
-A Fin reporting progress can advance its parent's journal revision while the parent is idle.
-For local review the live host remembers the revision before a continuous run of changes to the
-Fin roster alone. It can reuse that revision only for the same in-memory snapshots and unchanged
-provider work. Before taking the write lock, review waits for the writer to finish revisions
-already queued for the selected journals. The journal must still be current with the live summary. A parent edit, even a
-queued message or a streaming update before its next flush, invalidates the selection. No permission
-or exception is stored on disk. If confirmation fails, reopen Review and check the selection again.
-The host log records the stage that refused it. For up to five minutes the host can also say
-which checks changed, such as the window, journal or native record. This comparison keeps only
+Codex can update other Sessions in its shared index while the reader checks a rollout. When the
+primary key identifies one row naming that rollout, review reads the whole row before the provider
+reads the file and again at the final check. The rollout stamp, index and write log identities and
+selected row must all match. The shared files must stay stable across the final indexed lookup.
+Without a matching row, or when the database itself holds the conversation, the full file stamps
+must still match. One stale choice cancels the whole batch. Closing review before confirmation
+changes nothing.
+
+A Fin reporting progress, a wait indicator or an unsent suggestion can advance an idle Session's
+revision. The host remembers the revision before an uninterrupted run of those display changes
+while provider work stays unchanged. If it frees memory, it carries that information only across
+the exact journal revision it released. Restarting the host clears it. Loading a journal that needs
+recovery can change its saved state and require a fresh review.
+
+Before taking the write lock, review waits for revisions already queued on the journal writer.
+The journal must still be current with the live summary. A parent edit, even a queued message
+or streaming update before its next flush, invalidates the selection. No permission or exception
+is stored on disk. If confirmation fails, reopen Review and check the selection again.
+The host log distinguishes a missing candidate, eligibility, revision, launch, provider, primary
+file and shared file failures. For up to five minutes it can also identify which signed checks
+changed, such as the window, journal or native record. This comparison keeps only
 keyed digests for at most 256 choices in memory. It grants no access. Neither the digests nor
 the account or Session details enter the log.
 

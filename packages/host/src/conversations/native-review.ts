@@ -5,7 +5,7 @@ import { NativeStores, readOnlyVersion } from "@mako/sessions/read-only-sqlite"
 
 export interface RecordProof {
   evidence: readonly unknown[]
-  current(now: ThreadRef, locator: string): boolean
+  mismatch(now: ThreadRef, locator: string): "provider" | "primary" | "shared" | undefined
 }
 
 export function standaloneRecord(ref: ThreadRef): boolean {
@@ -50,24 +50,42 @@ export function reviewReaders(place: ReaderPlace) {
         if (!primary || !real || (path !== primary && !path.startsWith(primary + "#")) ||
           !reader.roots().some(root => within(root, path) && within(realpathSync.native(root), real)) ||
           locator !== real + path.slice(primary.length)) return
+        // Anchor the selected row before yielding. A change during peek must
+        // not be mistaken for unrelated activity in the shared index.
+        const revision = reader.reviewSidecarRevision?.(ref)
         const file = await nativeFileOf(reader, path)
         if (!file || file.locked || file.path !== path || (ref.bytes !== undefined && file.bytes !== ref.bytes) ||
           (ref.revision !== undefined && file.revision !== ref.revision)) return
         const found = await reader.peek(file)
         if (!found || found.path !== path || found.harness !== ref.harness || found.nativeId !== ref.nativeId ||
           !standaloneRecord(found) || (ref.cwd && found.cwd && ref.cwd !== found.cwd)) return
-        const observed = JSON.stringify(before)
-        // Between reviews a shared index can move for another Session. Keep
-        // the primary stamp and every file identity. Within either review
-        // the entire observation, including the write log, must stay still.
-        const revision = reader.reviewSidecarRevision?.(found, file)
-        const evidence = revision === undefined ? observed :
-          [before[0], before.slice(1).map(part => part?.slice(0, 3)), revision]
+        const primaryStamp = JSON.stringify(before[0])
+        const auxiliary = paths.slice(1)
+        const shared = before.slice(1)
+        const identities = (parts: ReturnType<typeof stamp>) => parts.map(part => part?.slice(0, 3))
+        const evidence = revision === undefined ? JSON.stringify(before) : [before[0], identities(shared), revision]
         return {
           evidence: [evidence, file, found.startedAt, found.updatedAt, found.cwd, found.title],
-          current(now: ThreadRef, stored: string) {
-            if (stored !== locator || now.path !== path || now.nativeId !== found.nativeId || now.harness !== found.harness) return false
-            try { return JSON.stringify(stamp(paths)) === observed } catch { return false }
+          mismatch(now: ThreadRef, stored: string) {
+            if (stored !== locator || now.path !== path || now.nativeId !== found.nativeId || now.harness !== found.harness)
+              return "provider"
+            try {
+              if (JSON.stringify(stamp([primary])[0]) !== primaryStamp) return "primary"
+            } catch { return "primary" }
+            if (!auxiliary.length) return
+            try {
+              const initial = stamp(auxiliary)
+              if (revision === undefined)
+                return JSON.stringify(initial) === JSON.stringify(shared) ? undefined : "shared"
+              // Compare the exact record under the write lock, bounded by
+              // physical observations. A replacement or an unstable lookup
+              // cannot prove this selection, even if it returns the same row.
+              if (JSON.stringify(identities(initial)) !== JSON.stringify(identities(shared)) ||
+                reader.reviewSidecarRevision?.(found, file) !== revision) return "shared"
+              const after = stamp(paths)
+              if (JSON.stringify(after[0]) !== primaryStamp) return "primary"
+              if (JSON.stringify(initial) !== JSON.stringify(after.slice(1))) return "shared"
+            } catch { return "shared" }
           },
         }
       } catch {
