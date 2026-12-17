@@ -4,7 +4,6 @@ import { tabFor } from "@/state/session-panes"
 import { viewerStore } from "@/state/viewer"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { historyTurns, releaseEntries } from "@/state/transcript-residency"
-import { promptAuthors } from "@/state/person-prompts"
 import { projectAcp } from "@/state/live-projection"
 import { replaceAcpConversation } from "@/state/acp-state"
 import { subscribeThreadCache, sweepThreadResidency } from "@/state/thread-viewing"
@@ -116,7 +115,7 @@ export function watchLiveResidency(budget = WINDOW_MEMORY, conversationBytes = C
         const operating = new Set(conversation.requests?.filter(request =>
           ["dispatching", "queued", "held"].includes(request.status)).map(request => `acp-request-${request.id}`))
         for (const turn of historyTurns(projection.exchanges, conversation.blocks, conversation.history.blockStart,
-          conversation.base?.entries ?? [], conversation.base?.start ?? 0, promptAuthors(conversation.requests ?? []))) {
+          conversation.base?.entries ?? [], conversation.base?.start ?? 0)) {
           if (protectedTurns.has(turn.id) || operating.has(turn.id) || transcriptReaders.warm(source, turn.id) ||
               conversation.blocks.slice(turn.blocks.start - conversation.history.blockStart, turn.blocks.end - conversation.history.blockStart)
                 .some(block => block.type === "tool" && !liveToolFinished(block.status))) continue

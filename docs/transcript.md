@@ -67,15 +67,6 @@ before it existed: **copy belongs to the whole answer**, not to each fragment
 of a long reply, and the turn navigator needs something meaningful to jump
 between. The prompt gets its own surface so it is unmistakably the user's.
 
-Previous prompts and the Previous and Next prompt commands follow the person's
-questions by exchange ID. A wait, a report or a provider turn keeps its place in
-the transcript. The mark stays on the last question while the reader passes it.
-Live requests identify the author, so a pasted report still counts as a question.
-Saved prompts use the transcript's message headers. When several messages went
-together, only the person's words appear in the list. A released turn keeps this
-short label separately because its placeholder loses line breaks and may cut a
-message short.
-
 Words written for the agent never reach the person as markup. Harnesses and
 Mako wrap what they tell a model in tags (`<system-reminder>`, OpenCode's
 `<fork-notice>`, Mako's `<mako-…>`) and head Mako's messages to agents with

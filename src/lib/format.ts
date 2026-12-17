@@ -138,8 +138,7 @@ export function fileDir(path: string) {
 }
 
 export function textOf(
-  blocks: Array<{ type: string; text?: string; thinking?: string }>,
-  trim = true
+  blocks: Array<{ type: string; text?: string; thinking?: string }>
 ) {
   let out = ""
   for (const block of blocks) {
@@ -147,7 +146,7 @@ export function textOf(
       out += block.text
     else if (block.type === "thinking" && block.thinking) out += block.thinking
   }
-  return trim ? out.trim() : out
+  return out.trim()
 }
 
 export function firstLine(value: string, limit = 120) {

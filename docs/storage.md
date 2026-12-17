@@ -73,14 +73,11 @@ between groups of age checks. It checks up to 16 candidates for open files and
 active processes, stopping when it finds four to try. The next pass continues
 with the remaining candidates. An explicit storage review still shows all checkouts.
 
-Records have a separate queue. On external power the host schedules a slice
-every two minutes while a round has work. A batch checks up to 24 Threads
-and 24 Sessions. Each slice attempts at most three Session removals, even
-when many Sessions belong to one Thread. Only identifiers wait in the queue.
-The host checks current placement and activity again before the sync daemon
-verifies recovery. A recent sibling keeps the entire Thread local, even if it
-has no native ID yet. Failed checks leave the records in place and let the rest
-of the queue proceed. A restart begins a fresh round with the oldest candidates.
+Records have a separate queue. Each background slice checks up to 24 Threads and
+takes up to three for verification.
+If a backup or verification fails, Mako keeps that copy locally and gives the rest of the
+list a turn before retrying. Every pass checks activity again. A restart begins a fresh
+round with the oldest eligible items.
 
 A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
 

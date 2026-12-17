@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { navigatorPrompts } from "../src/components/transcript/navigator-prompts"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import { FROM_AGENTS } from "@mako/host/contracts/children"
 import { appendFinReports, type FinReportCard } from "@mako/host/contracts/fin-reports"
@@ -49,8 +48,7 @@ const afternoon: LiveUpdate[] = [
   assert.equal(runPhrase(run.run!.cards, (each) => each.report === asks.report), "1 Fin needs you · 1 failed · 3 finished")
   // Where nothing says a question is still open, it was asked.
   assert.equal(run.run!.label, "1 Fin failed · 1 asked · 3 finished")
-  assert.equal(promptLabel(run), run.run!.label)
-  assert.deepEqual(navigatorPrompts(folded).prompts.map(prompt => prompt.id), [folded[0]!.id, folded[2]!.id])
+  assert.equal(promptLabel(run), run.run!.label, "the navigator calls the row what it says")
 
   // The same turns fold to the same objects: a frame that changes nothing draws nothing.
   const again = foldReportRuns(exchanges.slice(), none, folded)

@@ -2,7 +2,8 @@ import { memo, useEffect, useState, useRef, type ReactNode } from "react"
 import { useRowRef } from "@/lib/virtual-row-ref"
 import { useVirtualRows } from "@/lib/virtual-rows"
 import { cn } from "@/lib/utils"
-import type { NavigatorPrompt } from "./navigator-prompts"
+import type { Exchange } from "@/lib/exchanges"
+import { promptLabel } from "@/lib/exchanges"
 
 /**
  * Width of the scroller's own overlay scrollbar track at the pane edge. The
@@ -38,13 +39,13 @@ const MIN_PANE_WIDTH = 360
  * being navigated is worse than no aid at all.
  */
 export const TurnNavigator = memo(function TurnNavigator({
-  prompts,
+  exchanges,
   activeId,
   onJump,
   paneRef,
 }: {
-  /** The person's prompts, from `useNavigatorPrompts`. */
-  prompts: readonly NavigatorPrompt[]
+  /** The session's turns, from `useNavigatorPrompts`. */
+  exchanges: readonly Exchange[]
   activeId: string | null
   onJump: (id: string) => void
   /** The pane the navigator sits in, watched for available width. */
@@ -66,7 +67,8 @@ export const TurnNavigator = memo(function TurnNavigator({
     return () => observer.disconnect()
   }, [paneRef])
 
-  if (!wide) return null
+  // One or two turns is not a session worth navigating.
+  if (exchanges.length < 3 || !wide) return null
 
   return (
     <nav
@@ -93,21 +95,21 @@ export const TurnNavigator = memo(function TurnNavigator({
       className="absolute top-[15%] bottom-[15%] z-10 flex items-center justify-end"
     >
       <NavigatorItems
-        prompts={prompts}
+        exchanges={exchanges}
         estimate={14}
         gap={2}
         className="max-h-full [scrollbar-width:none] overflow-y-auto py-2 pr-2.5"
-        render={(prompt) => {
-          const active = prompt.id === activeId
-          const isHovered = prompt.id === hovered
+        render={(exchange) => {
+          const active = exchange.id === activeId
+          const isHovered = exchange.id === hovered
           return (
             <button
-              key={prompt.id}
+              key={exchange.id}
               type="button"
-              aria-label={prompt.label}
+              aria-label={promptLabel(exchange)}
               aria-current={active ? "true" : undefined}
-              onMouseEnter={() => setHovered(prompt.id)}
-              onClick={() => onJump(prompt.id)}
+              onMouseEnter={() => setHovered(exchange.id)}
+              onClick={() => onJump(exchange.id)}
               className="pressable group/tick flex h-3 shrink-0 items-center justify-end focus-visible:outline focus-visible:outline-ring"
             >
               <span
@@ -132,7 +134,7 @@ export const TurnNavigator = memo(function TurnNavigator({
 
       {open ? (
         <Flyout
-          prompts={prompts}
+          exchanges={exchanges}
           activeId={hovered ?? activeId}
           onJump={onJump}
           onHover={setHovered}
@@ -143,12 +145,12 @@ export const TurnNavigator = memo(function TurnNavigator({
 })
 
 function Flyout({
-  prompts,
+  exchanges,
   activeId,
   onJump,
   onHover,
 }: {
-  prompts: readonly NavigatorPrompt[]
+  exchanges: readonly Exchange[]
   activeId: string | null
   onJump(id: string): void
   onHover(id: string): void
@@ -163,23 +165,23 @@ function Flyout({
       )}
     >
       <div className="px-2 py-1.5 text-label text-faint">
-        {prompts.length} prompts
+        {exchanges.length} prompts
       </div>
       <NavigatorItems
-        prompts={prompts}
+        exchanges={exchanges}
         estimate={44}
         className="min-h-0 overflow-y-auto"
-        render={(prompt, index) => (
+        render={(exchange, index) => (
           <button
-            key={prompt.id}
+            key={exchange.id}
             type="button"
-            onMouseEnter={() => onHover(prompt.id)}
-            onFocus={() => onHover(prompt.id)}
-            onClick={() => onJump(prompt.id)}
-            aria-current={prompt.id === activeId ? "true" : undefined}
+            onMouseEnter={() => onHover(exchange.id)}
+            onFocus={() => onHover(exchange.id)}
+            onClick={() => onJump(exchange.id)}
+            aria-current={exchange.id === activeId ? "true" : undefined}
             className={cn(
               "pressable flex w-full items-baseline gap-2 px-2 py-2 text-left text-ui hover:bg-fill-hover focus-visible:outline focus-visible:outline-ring",
-              prompt.id === activeId && "bg-fill-selected"
+              exchange.id === activeId && "bg-fill-selected"
             )}
           >
             <span
@@ -189,7 +191,7 @@ function Flyout({
               {index + 1}
             </span>
             <span className="line-clamp-2 min-w-0 leading-snug">
-              {prompt.label}
+              {promptLabel(exchange)}
             </span>
           </button>
         )}
@@ -199,33 +201,33 @@ function Flyout({
 }
 
 function NavigatorItems({
-  prompts,
+  exchanges,
   estimate,
   gap = 0,
   className,
   render,
 }: {
-  prompts: readonly NavigatorPrompt[]
+  exchanges: readonly Exchange[]
   estimate: number
   gap?: number
   className: string
-  render(prompt: NavigatorPrompt, index: number): ReactNode
+  render(exchange: Exchange, index: number): ReactNode
 }) {
   const scroller = useRef<HTMLDivElement>(null)
-  const large = prompts.length > 100
+  const large = exchanges.length > 100
   const { virtualizer: rows, items: windowed, totalSize } = useVirtualRows({
-    count: prompts.length,
+    count: exchanges.length,
     enabled: large,
     getScrollElement: () => scroller.current,
     estimateSize: () => estimate,
-    getItemKey: (index) => prompts[index]!.id,
+    getItemKey: (index) => exchanges[index]!.id,
     overscan: 6,
     useAnimationFrameWithResizeObserver: true,
   })
   const measureRow = useRowRef(rows)
   const items = large
     ? windowed
-    : prompts.map((entry, index) => ({ index, key: entry.id, start: 0 }))
+    : exchanges.map((entry, index) => ({ index, key: entry.id, start: 0 }))
   return (
     <div
       ref={scroller}
@@ -250,12 +252,12 @@ function NavigatorItems({
           event.key === "Home"
             ? 0
             : event.key === "End"
-              ? prompts.length - 1
+              ? exchanges.length - 1
               : index + direction
         if (
           (!direction && event.key !== "Home" && event.key !== "End") ||
           next < 0 ||
-          next >= prompts.length
+          next >= exchanges.length
         )
           return
         if (
@@ -291,17 +293,17 @@ function NavigatorItems({
             style={
               large
                 ? {
-                    paddingBottom: item.index < prompts.length - 1 ? gap : 0,
+                    paddingBottom: item.index < exchanges.length - 1 ? gap : 0,
                     position: "absolute",
                     top: 0,
                     left: 0,
                     width: "100%",
                     transform: `translateY(${item.start}px)`,
                   }
-                : { paddingBottom: item.index < prompts.length - 1 ? gap : 0 }
+                : { paddingBottom: item.index < exchanges.length - 1 ? gap : 0 }
             }
           >
-            {render(prompts[item.index]!, item.index)}
+            {render(exchanges[item.index]!, item.index)}
           </div>
         ))}
       </div>

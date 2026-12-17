@@ -2,9 +2,9 @@ import type { ColdOutcome, HeldQuery } from "@mako/sessions/scoped-uploads"
 import { hostLog } from "../base/host-log.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 
-/** The account verifies one Session at a time. A Thread can have many Sessions. */
-const PASS_SESSIONS = 3
-const CHECK_LIMIT = 24
+/** How many Threads one of Mako's own passes takes: each Session is asked of the account, by hash, before it goes. */
+const PASS_THREADS = 3
+const CHECK_THREADS = 24
 const ROUND_MS = 60 * 60_000
 const DAY_MS = 86_400_000
 /** Cold records' items, beside the cold tier's worktrees under the same store (`MakoStorage` routes by `owns`). */
@@ -48,14 +48,12 @@ export interface ColdRecordsDeps {
 /**
  * A quiet Thread can give up verified records only under its current account. Native
  * cleanup requires a provider that also proves it can reconstruct the same Session.
- * Queued identities only schedule a fresh check. They never authorize removal.
+ * Keep only Thread IDs between slices. They never authorize removal.
  */
 export class ColdRecords {
   readonly store = "cold"
   readonly #deps: ColdRecordsDeps
-  /** Only a Thread split across batches needs its remaining Session keys. */
-  readonly #remaining = new Map<string, Set<string> | undefined>()
-  readonly #waiting: { thread: string; key: string }[] = []
+  readonly #remaining = new Set<string>()
   #lastRound?: number
   #pass: Promise<number> | undefined
 
@@ -73,40 +71,40 @@ export class ColdRecords {
     const beforeMs = this.#now() - days * DAY_MS
     const byThread = new Map<string, ColdSession[]>()
     for (const session of this.#deps.sessions()) {
-      if (!session.thread || (only && !only.has(session.thread))) continue
+      if (!session.thread || !session.nativeId || (only && !only.has(session.thread))) continue
       const group = byThread.get(session.thread)
       if (group) group.push(session)
       else byThread.set(session.thread, [session])
     }
-    if (!Number.isSafeInteger(beforeMs) || beforeMs <= 0 || !Number.isSafeInteger(days) || days < 1) byThread.clear()
+    const cold = new Map<string, { quietAt: number; sessions: ColdSession[] }>()
+    if (!Number.isSafeInteger(beforeMs) || beforeMs <= 0 || !Number.isSafeInteger(days) || days < 1) return { cold, days, beforeMs }
     // Bound journal lookups and account checks separately from the cheap in-memory catalog walk.
     const candidates = new Map<string, number>()
     for (const [thread, sessions] of byThread) {
-      if (sessions.every(session => session.archived || !session.nativeId)) continue
-      const written = sessions.reduce((last, session) => Math.max(last, Date.parse(session.updatedAt ?? "")), 0)
+      if (sessions.every(session => session.archived)) continue
+      const written = sessions.reduce((last, session) => Math.max(last, Date.parse(session.updatedAt ?? "") || 0), 0)
       if (written < beforeMs) candidates.set(thread, written)
     }
     if (background) {
+      for (const id of this.#remaining) if (!candidates.has(id)) this.#remaining.delete(id)
       if (!this.#remaining.size) {
         this.#lastRound = this.#now()
-        for (const [id] of [...candidates].sort((a, b) => a[1] - b[1])) this.#remaining.set(id, undefined)
-      } else {
-        for (const id of this.#remaining.keys()) if (!candidates.has(id)) this.#remaining.delete(id)
+        for (const [id] of [...candidates].sort((a, b) => a[1] - b[1])) this.#remaining.add(id)
       }
     }
-    // A previous recovery can take seconds. Read current activity only when
-    // considering this Thread, including siblings with no native ID yet.
-    const group = (thread: string) => {
-      const written = candidates.get(thread)
-      if (written === undefined) return
+    let checked = 0
+    for (const thread of background ? this.#remaining : candidates.keys()) {
+      if (background && checked++ >= CHECK_THREADS) break
       const sessions = byThread.get(thread)!
+      const written = candidates.get(thread)!
       const own = this.#deps.quietAt(thread)
-      if (own === undefined || this.#deps.leadsOpenFins(thread) || sessions.some(session => this.#deps.running(session.path))) return
+      if (own === undefined || this.#deps.leadsOpenFins(thread) || sessions.some((session) => this.#deps.running(session.path))) continue
+      // Quiet since its conversations settled, and its harness last wrote any of its Sessions.
       const quietAt = Math.max(own ?? 0, written)
-      if (!Number.isFinite(quietAt) || quietAt <= 0 || quietAt >= beforeMs) return
-      return { quietAt, sessions: sessions.filter(session => session.nativeId && !session.archived) }
+      if (!Number.isFinite(quietAt) || quietAt <= 0 || quietAt >= beforeMs) continue
+      cold.set(thread, { quietAt, sessions: sessions.filter(session => !session.archived) })
     }
-    return { candidates, group, days, beforeMs }
+    return { cold, days, beforeMs }
   }
 
   #queries(sessions: ColdSession[], beforeMs: number, background = false): HeldQuery[] {
@@ -120,12 +118,10 @@ export class ColdRecords {
   /** Settings › Maintenance's rows: each cold Thread with Sessions whose records may go now, by the bytes they take here. */
   async items(): Promise<ReclaimItem[]> {
     if (await this.#deps.unavailable()) return []
-    const { candidates, group, days, beforeMs } = await this.#cold()
-    const cold = new Map<string, { quietAt: number; sessions: ColdSession[] }>()
-    for (const thread of candidates.keys()) {
-      const row = group(thread)
-      if (row) cold.set(thread, row)
-    }
+    return this.#ready(await this.#cold())
+  }
+
+  async #ready({ cold, days, beforeMs }: { cold: Map<string, { quietAt: number; sessions: ColdSession[] }>; days: number; beforeMs: number }) {
     const asked = this.#queries([...cold.values()].flatMap(thread => thread.sessions), beforeMs)
     if (!asked.length) return []
     const ready = new Map((await this.#deps.evict(asked, false)).filter((outcome) => outcome.state === "ready").map((outcome) => [keyOf(outcome), outcome]))
@@ -145,36 +141,40 @@ export class ColdRecords {
   }
 
   /** The cold Threads asked for: each looked at again, and its Sessions' records gone where the account holds them whole. */
-  async reclaim(items: readonly ReclaimItem[]): Promise<Map<string, true | string>> {
+  reclaim(items: readonly ReclaimItem[]): Promise<Map<string, true | string>> {
+    return this.#reclaim(items, false)
+  }
+
+  async #reclaim(items: readonly ReclaimItem[], background: boolean): Promise<Map<string, true | string>> {
     const outcome = new Map<string, true | string>()
-    if (!items.length) return outcome
     const unavailable = await this.#deps.unavailable()
+    if (!items.length) return outcome
     const plan = unavailable ? undefined : await this.#cold(new Set(items.map(item => item.id.slice(PREFIX.length))))
     for (const item of items) {
       const thread = item.id.slice(PREFIX.length)
-      const sessions = plan?.group(thread)?.sessions
-      outcome.set(item.id, plan && sessions ? await this.#take(thread, sessions, plan.beforeMs, false)
-        : unavailable ?? "Its Thread was worked in since; its records stay.")
+      const sessions = plan?.cold.get(thread)?.sessions
+      if (!plan || !sessions) {
+        outcome.set(item.id, unavailable ?? "Its Thread was worked in since; its records stay.")
+        continue
+      }
+      try {
+        const results = await this.#deps.evict(this.#queries(sessions, plan.beforeMs, background), true)
+        const went = results.filter((each) => each.state === "evicted")
+        if (went.length) {
+          outcome.set(item.id, true)
+          hostLog("storage", "a cold Thread's records went to the account", { thread, sessions: went.length, bytes: went.reduce((total, each) => total + each.bytes, 0), kept: results.filter((each) => each.state === "kept").length })
+        } else outcome.set(item.id, results.find((each) => each.state === "kept")?.why ?? "Its records were already in the account.")
+      } catch (error) {
+        outcome.set(item.id, error instanceof Error ? error.message : "Its records couldn't go to the account; they stay.")
+      }
     }
     return outcome
-  }
-
-  async #take(thread: string, sessions: ColdSession[], beforeMs: number, background: boolean): Promise<true | string> {
-    try {
-      const results = await this.#deps.evict(this.#queries(sessions, beforeMs, background), true)
-      const went = results.filter(each => each.state === "evicted")
-      if (!went.length) return results.find(each => each.state === "kept")?.why ?? "Its records were already in the account."
-      hostLog("storage", "a cold Thread's records went to the account", { thread, sessions: went.length, bytes: went.reduce((total, each) => total + each.bytes, 0), kept: results.filter(each => each.state === "kept").length })
-      return true
-    } catch (error) {
-      return error instanceof Error ? error.message : "Its records couldn't go to the account; they stay."
-    }
   }
 
   /** A short slice while a backlog remains, at most one new round per hour. */
   due(): boolean {
     const now = this.#now()
-    return !!this.#waiting.length || !!this.#remaining.size || this.#lastRound === undefined || now < this.#lastRound || now - this.#lastRound >= ROUND_MS
+    return !!this.#remaining.size || this.#lastRound === undefined || now < this.#lastRound || now - this.#lastRound >= ROUND_MS
   }
 
   /** Verify a few candidates at a time. The next slice reaches past any failed verifications. */
@@ -183,66 +183,26 @@ export class ColdRecords {
     return this.#pass
   }
 
-  /** Check each Session once per round. A later lookup can reorder or remove siblings. */
-  async #fill() {
-    const { group, beforeMs } = await this.#cold(undefined, true)
-    const batch = new Map<string, { thread: string; session: ColdSession; quietAt: number }>()
-    let checked = 0
-    for (const [thread, remaining] of this.#remaining) {
-      if (checked === CHECK_LIMIT || batch.size === CHECK_LIMIT) break
-      checked++
-      const row = group(thread)
-      if (!row) {
-        this.#remaining.delete(thread)
-        continue
-      }
-      const later = new Set<string>()
-      for (const session of row.sessions) {
-        const key = keyOf(queryOf(session))
-        if ((remaining && !remaining.has(key)) || batch.has(key)) continue
-        if (batch.size === CHECK_LIMIT) later.add(key)
-        else batch.set(key, { thread, session, quietAt: row.quietAt })
-      }
-      if (later.size) this.#remaining.set(thread, later)
-      else this.#remaining.delete(thread)
-    }
-    if (!batch.size) {
-      hostLog("storage", "checked quiet Sessions", { checked, sessions: 0, remaining: this.#remaining.size })
-      return
-    }
-    const asked = this.#queries([...batch.values()].map(row => row.session), beforeMs, true)
-    const found = await this.#deps.evict(asked, false)
-    const ready = new Set(found.filter(result => result.state === "ready").map(keyOf))
-    for (const [key, row] of [...batch].sort((a, b) => a[1].quietAt - b[1].quietAt)) {
-      if (ready.has(key)) this.#waiting.push({ thread: row.thread, key })
-    }
-    hostLog("storage", "checked quiet Sessions", { checked, sessions: asked.length, ready: this.#waiting.length,
-      cold: found.filter(result => result.state === "cold").length, remaining: this.#remaining.size })
-  }
-
   async #run(): Promise<number> {
     if (await this.#deps.unavailable()) {
       this.#remaining.clear()
-      this.#waiting.length = 0
       return 0
     }
-    if (!this.#waiting.length) {
-      await this.#fill()
-      if (!this.#waiting.length || await this.#deps.unavailable()) return 0
+    const plan = await this.#cold(undefined, true)
+    const candidates = (await this.#ready(plan)).sort((a, b) => (a.usedAt ?? 0) - (b.usedAt ?? 0))
+    const ready = candidates.slice(0, PASS_THREADS)
+    const deferred = new Set(candidates.slice(PASS_THREADS).map(item => item.id.slice(PREFIX.length)))
+    let checked = 0
+    for (const thread of this.#remaining) {
+      if (checked++ >= CHECK_THREADS) break
+      if (!deferred.has(thread)) this.#remaining.delete(thread)
     }
-    const { group, beforeMs } = await this.#cold(new Set(this.#waiting.map(row => row.thread)))
-    const went = new Set<string>()
-    let attempted = 0
-    while (this.#waiting.length && attempted < PASS_SESSIONS) {
-      const { thread, key } = this.#waiting.shift()!
-      const session = group(thread)?.sessions.find(row => keyOf(queryOf(row)) === key)
-      if (!session) continue
-      attempted++
-      const result = await this.#take(thread, [session], beforeMs, true)
-      if (result === true) went.add(thread)
-      else hostLog("storage", "a cold Thread's records stayed", { id: PREFIX + thread, why: result })
+    let went = 0
+    for (const [id, result] of await this.#reclaim(ready, true)) {
+      if (result === true) went += 1
+      else hostLog("storage", "a cold Thread's records stayed", { id, why: result })
     }
-    return went.size
+    return went
   }
 }
 
