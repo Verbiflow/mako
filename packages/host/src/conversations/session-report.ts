@@ -27,7 +27,7 @@ import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
 import { namedUuid } from "./cloud-moves.js"
-import { finActivity, keepsParent, ownerFins, rememberFins } from "./fin-window.js"
+import { finActivity, keepsParent, ownerFins, publishedWork, rememberFins } from "./fin-window.js"
 import { syncChangeAt, syncTier } from "./sync-window.js"
 import { asks, needsYouWaiting, type Waiting } from "@mako/protocol/attention"
 
@@ -1484,6 +1484,8 @@ export class SessionPublisher {
     const conversation = event.conversation
     // Watched on the last link the gateway named it on: numbered and kept, sent now if that link is the one up.
     if (!conversation || !this.#watchedAnywhere(conversation)) return
+    // A direct watch or a subscription from before an account change is not a history grant.
+    if (event.type === "live-batch" && this.#publication && !this.#publication().conversations.has(conversation)) return
     const line = gatewayEventLine(channel, event)
     if (line.fit === "too-large") return hostWarn("sessions", "a watched conversation's event too large for the gateway wasn't sent", { conversation, type: line.type, bytes: line.bytes })
     const n = ++this.#n
@@ -1550,7 +1552,11 @@ export class SessionPublisher {
     if (event.type !== "live-batch") return
     this.#touch(event.batch.id)
     this.#sawBatch(event.batch.id, event.batch.trace)
-    if (this.#watchedAnywhere(event.batch.id)) this.event("event", encodeRuntimeEvent(event))
+    if (!this.#watchedAnywhere(event.batch.id)) return
+    const published = event.batch.control?.questions || event.batch.nativeAgents ? this.#publication?.() : undefined
+    const outgoing = published ? { type: event.type, batch: publishedWork(event.batch, published),
+      compact: event.compact && publishedWork(event.compact, published) } : event
+    this.event("event", encodeRuntimeEvent(outgoing))
   }
 
   /** A batch of `conversation` came: its Thread is worked out again, or the whole list for a batch of none. */
