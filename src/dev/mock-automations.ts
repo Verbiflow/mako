@@ -15,6 +15,7 @@ import {
   type AutomationDefinition,
   type AutomationDefinitionInput,
   type AutomationDraft,
+  type AutomationElsewhere,
   type AutomationHook,
   type AutomationRunOf,
   type AutomationLocal,
@@ -388,6 +389,7 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
     }
   const runs = seedRuns()
   const proposals = proposalsSeed()
+  let elsewhere: AutomationElsewhere[] = [{ key: "device:studio/4f1c", id: "photo-backup", name: "Check the photo backup", on: true, home: "Studio" }]
   const hooks = new Map<string, { provider: AutomationHook["provider"]; url: string }>()
   const key = (project: string, id: string) => `${project}\u0000${id}`
 
@@ -457,7 +459,12 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
       if (proposal) decide(proposal.id, allow)
     },
     bridge: {
-      automations: async (project?: string): Promise<AutomationsReading> => ({ projects: Object.keys(definitions).filter((each) => !project || each === project).map(reading) }),
+      automations: async (project?: string): Promise<AutomationsReading> => ({ projects: Object.keys(definitions).filter((each) => !project || each === project).map(reading), ...(!project && { elsewhere }) }),
+      setAutomationElsewhere: async (key: string, id: string, enabled: boolean): Promise<AutomationElsewhere[]> => {
+        elsewhere = elsewhere.map((each) => (each.key === key && each.id === id ? { key, id, name: each.name, on: enabled, ...(each.home && { home: each.home }) } : each))
+        emit({ type: "automations-elsewhere", elsewhere })
+        return elsewhere
+      },
       automationRuns: async (project: string, id?: string, limit = 50): Promise<AutomationRun[]> =>
         (id ? (runs[key(project, id)] ?? []) : Object.entries(runs).filter(([each]) => each.startsWith(`${project}\u0000`)).flatMap(([, list]) => list)).slice(0, limit),
       saveAutomation: async (project: string, input: JsonValue, replaces?: string, approve?: string): Promise<AutomationProjectReading> => {

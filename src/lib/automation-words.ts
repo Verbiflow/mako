@@ -21,7 +21,8 @@ import {
   type AutomationWeek,
 } from "@mako/host/contracts/automations"
 import { ACCESS_TIERS } from "@mako/host/contracts/access"
-import type { Brief } from "@mako/host/contracts/agents"
+import { childMode, type Brief } from "@mako/host/contracts/agents"
+import type { LiveSessionMode } from "@mako/host/contracts/providers-acp"
 import { localWords } from "@mako/protocol/computer-words"
 import { placementWords } from "@/lib/automation-placement-words"
 
@@ -457,6 +458,20 @@ export function accessWords(tier: string): string {
   return ACCESS_TIERS.find((info) => info.tier === tier)?.label ?? tier
 }
 
+/**
+ * What to say where the harness named has no mode at the access asked, so its runs start on the widest below it
+ * (`childMode`) and stop for approvals the access asked wouldn't have: with nobody there, a run waits on one until it
+ * runs out of time. Undefined where the harness has the access, or its modes aren't known yet.
+ */
+export function accessLoweredWords(label: string, modes: readonly LiveSessionMode[], access: AutomationStart["access"]): string | undefined {
+  if (!modes.some((mode) => mode.access)) return undefined
+  const runs = childMode(modes, access)
+  if (!runs) return `${label} has nothing at or below ${accessWords(access)}, so it can't start. Pick another access or harness.`
+  if (runs.tier === access) return undefined
+  const summary = ACCESS_TIERS.find((info) => info.tier === runs.tier)?.summary
+  return `${label} has no ${accessWords(access)}, so its runs start on ${accessWords(runs.tier)}.${summary ? ` ${summary}` : ""}`
+}
+
 export function placeWords(place: string): string {
   if (place === "here") return localWords("This Mac")
   if (place === "cloud") return "Cloud"
@@ -762,6 +777,7 @@ export function readTriggers(triggers: AutomationDefinitionInput["triggers"]): A
 /** Why an automation that's on doesn't run, or what it waits on, in words and the hue they carry; undefined when all's well. */
 export function standingNote(view: AutomationView): { text: string; tone: "caution" | "negative" | "faint" } | undefined {
   const waiting = view.definition.triggers.map((trigger) => cloudTriggerWaiting(trigger, view.local.cloudRegistered)).find(Boolean)
+  if (view.local.switched?.waiting) return { text: `${view.local.enabled ? "On" : "Off"} here. Your other devices hear it once Mako reaches your account.`, tone: "caution" }
   if (view.standing === "paused" && view.local.paused) return { text: view.local.paused.reason, tone: "caution" }
   if (view.local.cloudIssue) return { text: `Your cloud account didn’t register it: ${view.local.cloudIssue}`, tone: "negative" }
   if (view.standing === "unsupported") return { text: waiting ?? view.issues[0] ?? localWords("None of its triggers fires on this Mac."), tone: "faint" }

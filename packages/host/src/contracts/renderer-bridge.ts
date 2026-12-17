@@ -137,7 +137,7 @@ import type { ContinueReading } from "./cloud-continues.js"
 import type { TelemetryChoice, TelemetryState } from "./telemetry.js"
 import type { HarnessUpdateInfo } from "./harness-updates.js"
 import type { UpdateState, UsageSummary } from "./automations-usage-updates.js"
-import type { AutomationDraft, AutomationHook, AutomationProjectReading, AutomationProposal, AutomationRun, AutomationRunNowResult, AutomationRunOf, AutomationsReading, AutomationTemplate } from "./automations.js"
+import type { AutomationDraft, AutomationElsewhere, AutomationHook, AutomationProjectReading, AutomationProposal, AutomationRun, AutomationRunNowResult, AutomationRunOf, AutomationsReading, AutomationTemplate } from "./automations.js"
 import type { ConfigProposalView, ProposalKind } from "./config-proposals.js"
 import type { Entry, ModelInfo, SessionState, SessionSummary, Thread, ThreadContextOptions, ThreadFileContext, ThreadPage, ThreadRef, ThreadRunState, ThinkingLevel } from "./conversation-session.js"
 import type { StorageBudgetSettings, StorageReport } from "./storage.js"
@@ -1343,6 +1343,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     saveAutomation: (project: string, definition: JsonValue, replaces?: string, approve?: string) => invokeTrustedHost<AutomationProjectReading>("mako:automations-save", project, definition, replaces, approve),
     deleteAutomation: (project: string, id: string) => invokeTrustedHost<AutomationProjectReading>("mako:automations-delete", project, id),
     setAutomationEnabled: (project: string, id: string, enabled: boolean, approve?: string) => invokeTrustedHost<AutomationProjectReading>("mako:automations-enabled", project, id, enabled, approve),
+    /** The switch of one whose definition is only on another device, by its project's key in the account. */
+    setAutomationElsewhere: (key: string, id: string, enabled: boolean) => invokeTrustedHost<AutomationElsewhere[]>("mako:automations-elsewhere", key, id, enabled),
     runAutomation: (project: string, id: string, clientKey: string, approve?: string) => invokeTrustedHost<AutomationRunNowResult>("mako:automations-run-now", project, id, clientKey, approve),
     /** An occurrence waiting for its preferred device, run now on this one or in the cloud. */
     runWaitingAutomation: (project: string, id: string, occurrence: string, place: "here" | "cloud") => invokeTrustedHost<AutomationRunNowResult>("mako:automations-run-waiting", project, id, occurrence, place),

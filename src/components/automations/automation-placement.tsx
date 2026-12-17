@@ -102,13 +102,18 @@ export function PlacementFields({ place, away, grace, onChange }: { place: strin
  * control whose popover changes it, and where its next run would go now: "Next: Mon 9:00 on Studio".
  */
 export function RunsOnLine({ view }: { view: AutomationView }) {
-  const { definition } = view
   const { choices, self, signedIn } = usePlaceChoices()
+  // `here` is the device that turned it on: seen from another, it's that device by name.
+  const home = view.local.switched?.home
+  const { start } = view.definition
+  const definition = start.place === "here" && home?.self === false && home.name ? { ...view.definition, start: { ...start, place: `device:${home.name}` as const } } : view.definition
+  const away = awayOrderOf(start)
+  const place = (picked: string, order: AwayStep[]) =>
+    void automations.setPlacement(view.project, definition.id, picked === definition.start.place ? start.place : picked === "here" && definition !== view.definition && self ? `device:${self}` : picked, order)
   const [open, setOpen] = useState(false)
   const [now] = useState(() => Date.now())
   const next = nextRunOf(view, now)
   const devices = signedIn ? choices.filter((choice) => choice.kind !== "cloud").map((choice) => ({ name: choice.name, online: choice.online, self: choice.self })) : undefined
-  const away = awayOrderOf(definition.start)
   return (
     <div data-runs-on className="mt-1 flex flex-col gap-0.5 px-2">
       <Popover open={open} onOpenChange={setOpen}>
@@ -129,7 +134,7 @@ export function RunsOnLine({ view }: { view: AutomationView }) {
             place={definition.start.place}
             away={away}
             grace={automationGrace(definition, now)}
-            onChange={(place, order) => void automations.setPlacement(view.project, definition.id, place, order)}
+            onChange={place}
           />
         </PopoverContent>
       </Popover>

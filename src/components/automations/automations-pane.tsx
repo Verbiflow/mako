@@ -4,7 +4,7 @@ import type { AutomationProjectReading, AutomationProposal, AutomationTemplate, 
 import { AutomationEditor } from "@/components/automations/automation-editor"
 import { AutomationPage } from "@/components/automations/automation-page"
 import { AutomationReviewHost } from "@/components/automations/automation-review"
-import { AutomationRow, ProposedRow } from "@/components/automations/automation-row"
+import { AutomationRow, ElsewhereRow, ProposedRow } from "@/components/automations/automation-row"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { Action, Keys } from "@/components/ui/kit"
 import { ListPage, ListSearch, ListSection, ListToolbar, ViewChips, type ListView } from "@/components/ui/list"
@@ -121,6 +121,7 @@ function AutomationsList() {
   const loaded = useAutomations((state) => state.loaded)
   const failed = useAutomations((state) => state.failed)
   const projects = useAutomations((state) => state.projects)
+  const others = useAutomations((state) => state.elsewhere)
   const filter = useAutomationsView((state) => state.filter)
   const query = useAutomationsView((state) => state.query)
   const selected = useAutomationsView((state) => state.focused)
@@ -134,8 +135,9 @@ function AutomationsList() {
   const review = useCallback((key: string) => automationsViewStore.set({ focused: key, reviewing: automationsViewStore.get().reviewing === key ? undefined : key }), [])
   const counts = useMemo(() => {
     const count = (filter: AutomationsFilter) => projects.reduce((sum, reading) => sum + matches(reading, filter, "").length, 0)
-    return { all: count("all"), scheduled: count("scheduled"), needs: count("needs"), paused: count("paused") }
-  }, [projects])
+    const pausedElsewhere = others.filter((each) => each.on && each.paused !== undefined).length
+    return { all: count("all") + others.length, scheduled: count("scheduled"), needs: count("needs"), paused: count("paused") + pausedElsewhere }
+  }, [projects, others])
   const total = counts.all
   const apexes = useApexList()
   const owners = useMemo(() => {
@@ -146,8 +148,11 @@ function AutomationsList() {
     }
     return [...counted.entries()].map(([handle, count]) => ({ handle, count, name: apexes.find((apex) => apexNamedBy(apex, handle))?.name ?? handle }))
   }, [projects, apexes])
-  const on = projects.reduce((sum, reading) => sum + reading.automations.filter((view) => view.local.enabled).length, 0)
+  const on = projects.reduce((sum, reading) => sum + reading.automations.filter((view) => view.local.enabled).length, 0) + others.filter((each) => each.on).length
   const proposed = projects.reduce((sum, reading) => sum + reading.proposals.filter((proposal) => proposal.status === "pending").length, 0)
+  // What only other devices have: by name and switch, so nothing runs that isn't listed here.
+  const words = query.trim().toLowerCase()
+  const elsewhere = others.filter((each) => (filter === "all" || (filter === "paused" && each.on && each.paused !== undefined)) && each.name.toLowerCase().includes(words))
   const creates = filter === "all" || filter === "needs" ? (query ? [] : projects.flatMap((reading) => reading.proposals.filter((proposal) => proposal.status === "pending" && proposal.change === "create"))) : []
   const entries = projects.flatMap((reading) => matches(reading, filter, query).map((view) => ({ view, proposals: reading.proposals.filter((proposal) => proposal.automation === view.definition.id && proposal.change !== "create") })))
   // The person's own (Mako's defaults among them) stand above every project's, each with its switch on the row.
@@ -317,7 +322,14 @@ function AutomationsList() {
                 {groups.paused.map(row)}
               </ListSection>
             ) : null}
-            {!creates.length && !entries.length ? (
+            {elsewhere.length ? (
+              <ListSection label="On your other devices" count={elsewhere.length} data-automations-group="elsewhere">
+                {elsewhere.map((each) => (
+                  <ElsewhereRow key={`${each.key}#${each.id}`} automation={each} />
+                ))}
+              </ListSection>
+            ) : null}
+            {!creates.length && !entries.length && !elsewhere.length ? (
               <p data-automations-none className="py-12 text-center text-ui text-faint">
                 {query ? `No automation matches “${query.trim()}”` : filter === "needs" ? "Nothing needs you here" : filter === "paused" ? "None is paused" : "None runs on a schedule"}
               </p>
