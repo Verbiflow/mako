@@ -58,7 +58,9 @@ A paired desktop reads Files and Changes on the Session’s current computer, in
 The owner checks the published project, Session generation, journal, worktree and device file access.
 A transcript or a saved page alone grants no workspace access. The viewer asks for one folder listing
 at a time. Selecting a repository affects only this view. Make edits and Git changes on the owner.
-Worktree diffs use a checked file handle. Open large patches and linked files on the owner too.
+Worktree diffs use a checked file handle. On Windows, repository selections and previews use the
+same path separators as the owner's folder list, even when Git prints forward slashes.
+Open large patches and linked files on the owner too.
 If the Thread moves, reopen it from the sidebar. An older owner needs an update before it can answer
 the optional `host.peer-workspace` read. The operation name is additive on the existing host link.
 Unknown calls fail closed. The viewer never retries against a default folder.
