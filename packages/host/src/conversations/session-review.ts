@@ -52,41 +52,36 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
     }
     const row = (candidate: Candidate) => {
       const summary = live.get(candidate.conversation)
-      const count = candidate.records.length
+      if (!candidate.path || (candidate.source && sources.moving(candidate.source))) return
       if (!summary || summary.elsewhere || summary.copy || summary.via || summary.accountListed || summary.hasSignInHold ||
-        (summary.hasSessionQuestions && !candidate.split) || summary.hasCompactionRecovery || summary.folderHold || summary.waitingOn ||
+        summary.hasSessionQuestions || summary.hasCompactionRecovery || summary.folderHold || summary.waitingOn ||
         archivedByKeys(liveArchiveKeys(summary), hidden, undefined) || sources.moving(candidate.thread) ||
-        (candidate.source && sources.moving(candidate.source)) || (candidate.parent && sources.moving(candidate.parent.thread)) ||
+        (candidate.parent && sources.moving(candidate.parent.thread))) return
+      const ref = records.get(JSON.stringify([candidate.harness, candidate.native]))
+      if (!ref || ref.sessionId !== candidate.session || ref.threadId !== candidate.thread ||
+        !standaloneRecord(ref) ||
+        ref.parent?.thread !== candidate.parent?.thread || ref.parent?.session !== candidate.parent?.session ||
         summary.parent?.thread !== candidate.parent?.thread || summary.parent?.session !== candidate.parent?.session ||
         (summary.threadId && summary.threadId !== candidate.thread) || (summary.sessionId && summary.sessionId !== candidate.session) ||
-        summary.nativePaths?.length !== count || summary.nativeIds?.length !== count) return
+        (summary.threadPath && summary.threadPath !== ref.path) || summary.nativePaths?.length !== 1 ||
+        summary.nativePaths[0] !== ref.path || summary.nativeIds?.length !== 1) return
       const { session, createdAt } = summary
-      if (session.status === "running" || session.status === "starting") return
-      const originals: { ref: ThreadRef; locator: string }[] = []
-      for (const record of candidate.records) {
-        const ref = records.get(JSON.stringify([record.harness, record.native]))
-        if (!ref || ref.sessionId !== candidate.session || ref.threadId !== candidate.thread || !standaloneRecord(ref) ||
-          ref.parent?.thread !== candidate.parent?.thread || ref.parent?.session !== candidate.parent?.session ||
-          !summary.nativePaths.includes(ref.path) || !summary.nativeIds.some(id =>
-            id.provider === ref.harness && id.nativeId === ref.nativeId)) return
-        originals.push({ ref, locator: record.path })
-      }
-      const active = originals.find(({ ref }) => ref.harness === session.harness && ref.nativeId === session.nativeId)
-      if (!active || (summary.threadPath && summary.threadPath !== active.ref.path)) return
-      return { originals, summary, session, createdAt }
+      const binding = summary.nativeIds[0]
+      if (session.status === "running" || session.status === "starting" || session.harness !== candidate.harness ||
+        session.nativeId !== candidate.native || binding?.provider !== candidate.harness || binding.nativeId !== candidate.native) return
+      return { ref, summary, locator: candidate.path, session, createdAt }
     }
-    const checked = (candidate: Candidate, proofs?: RecordProof[]) => {
+    const checked = (candidate: Candidate, proof?: RecordProof) => {
       const current = row(candidate)
-      if (!current || !proofs || proofs.length !== current.originals.length) return
-      const { originals, summary, session, createdAt } = current
-      const launch = reviewLaunch(sources.journalRoot, summary, candidate.session, candidate.origin === "new",
-        originals.map(({ ref }) => ref), Boolean(candidate.split))
-      if (!launch || originals.some(({ ref, locator }, i) => !proofs[i]?.current(ref, locator))) return
-      const evidence = originals.map(({ ref }, i) => [proofs[i]!.evidence, ref.path, ref.updatedAt, ref.revision, ref.bytes, ref.title, ref.cwd])
+      if (!current || !proof) return
+      const { ref, summary, session, createdAt } = current
+      const launch = reviewLaunch(sources.journalRoot, summary, candidate.session, candidate.origin === "new", ref.path)
+      if (!launch || !proof.current(ref, current.locator)) return
       const fields = { session: candidate.session, title: candidate.title || session.title || "Untitled Session",
         folder: session.cwd, harness: session.harness, createdAt }
-      const choice = candidate.session + "." + createHmac("sha256", lifetime).update(JSON.stringify([scope, candidate, fields, session.title, launch, evidence,
-        summary.epoch, summary.revision, summary.threadPath, summary.nativePaths, summary.nativeIds])).digest("hex")
+      const choice = candidate.session + "." + createHmac("sha256", lifetime).update(JSON.stringify([scope, candidate, fields, session.title, launch, proof.evidence,
+        summary.epoch, summary.revision, summary.threadPath, summary.nativePaths, summary.nativeIds,
+        ref.path, ref.updatedAt, ref.revision, ref.bytes, ref.title, ref.cwd])).digest("hex")
       return { ...fields, choice }
     }
     return { store, destination, owner, row, scope, checked }
@@ -100,19 +95,14 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
     const selected = choices && new Set(choices.map(choice => choice.split(".", 1)[0]))
     if (selected && (!selected.size || selected.size !== choices?.length)) return
     const readers = reviewReaders(sources.place)
-    const proofs = new Map<string, RecordProof[]>()
+    const proofs = new Map<string, RecordProof>()
     try {
       for (const candidate of initial.store.reviewCandidates(initial.owner)) {
         if (selected && !selected.has(candidate.session)) continue
         const row = initial.row(candidate)
         if (!row) continue
-        const checked: RecordProof[] = []
-        for (const { ref, locator } of row.originals) {
-          const proof = await readers.check(ref, locator)
-          if (!proof) break
-          checked.push(proof)
-        }
-        if (checked.length === row.originals.length) proofs.set(candidate.session, checked)
+        const proof = await readers.check(row.ref, row.locator)
+        if (proof) proofs.set(candidate.session, proof)
       }
     } finally {
       readers.close()

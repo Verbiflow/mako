@@ -4379,7 +4379,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const reading = new ReadingPublisher({
     cloud: deviceInventory ? late.cloud : undefined, access: peerHistory, reported: () => sessions.listed(),
     listed: () => cloudConversations?.listedRows() ?? [], stopping: shell.stopping.signal,
-    read: (id, input) => opened.history.read(id, input, () => live.windowSnapshot(id), () => live.coldView(id), undefined, publication()),
+    read: (id, input) => opened.history.read(id, input, () => live.windowSnapshot(id), () => live.coldView(id)),
   })
   const readingLooks = new SessionUploadLooks({
     look: () => reading.look(), needsRetry: () => reading.pending(),

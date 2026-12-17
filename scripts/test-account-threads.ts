@@ -5,9 +5,7 @@ import type { SessionReview } from "@mako/host/contracts/sync-status"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallSchema, type HostArguments } from "@mako/host/contracts/host-call-inputs"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
-import { publishedWork } from "@mako/host/conversations/fin-window"
 import { declareSessionReview } from "@mako/host/conversations/session-review"
-import { splitThreadId, undoThreadSplits } from "@mako/host/threads/thread-split"
 import { ThreadStore } from "@mako/host/threads/store"
 import { QuietSessions, historyProject } from "@mako/host/conversations/quiet-sessions"
 import { HistoryHeadsSchema, HistoryWriteSchema, type HistoryHeads, type HistoryWrite } from "@mako/protocol/session-history"
@@ -2098,57 +2096,6 @@ test("an account switch keeps signed-out work local and protects prior inventori
   }
 })
 
-test("ending an Apex moves only the matching receipts, including a draft, with warm caches and on undo", () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-split-account-"))
-  const path = join(root, "threads.sqlite")
-  let store = new ThreadStore(path, { oneConversation: true })
-  try {
-    const actor = store.person()
-    const fresh = () => ({ conversationId: randomUUID(), harness: "codex", createdAt: NOW, bindings: [] })
-    const first = fresh()
-    const source = store.registerJournal(first, actor, "a")
-    const ref = { harness: first.harness, path: join(root, "one"), nativeId: randomUUID() }
-    store.registerJournal({ ...first, bindings: [{ provider: ref.harness, nativeId: ref.nativeId, path: ref.path }] }, actor)
-    store.keepApex({ thread: source.thread, name: "Work", createdAt: NOW, changedAt: NOW,
-      from: "thread", by: "person", owner: { kind: "person", id: store.localPrincipal } })
-    const tab = () => store.createSession({ thread: source.thread, actor, operationId: randomUUID(), creator: "a" })
-    const draft = tab()
-    const current = tab()
-    const last = { ...fresh(), session: current.session }
-    store.registerJournal(last, actor, "a")
-    assert.deepEqual(store.place(ref, actor), source)
-    assert.deepEqual(store.journalPlacement(first.conversationId), source)
-    assert.deepEqual(store.publication("a").threads, new Set([source.thread]))
-    assert.ok(store.dropApex(source.thread))
-    const earlier = { thread: splitThreadId(source.thread, source.session), session: source.session }
-    assert.deepEqual(store.journalPlacement(first.conversationId), earlier)
-    assert.deepEqual(store.place(ref, actor), earlier)
-    assert.deepEqual(store.journalPlacement(last.conversationId), current)
-    assert.deepEqual(store.publication("a").threads, new Set([source.thread, earlier.thread]))
-    const filled = store.registerJournal({ ...fresh(), session: draft.session }, actor, "a")
-    assert.equal(filled.thread, splitThreadId(source.thread, draft.session))
-    assert.equal(store.publication("a").threads.size, 3)
-    const db = new DatabaseSync(path)
-    try {
-      db.prepare("UPDATE journal_accounts SET owner='b' WHERE session=?").run(draft.session)
-      assert.deepEqual(store.publication("b").threads, new Set([filled.thread]))
-      assert.equal(undoThreadSplits(db).rejoined, 2)
-      assert.deepEqual(store.journalPlacement(first.conversationId), source)
-      assert.deepEqual(store.place(ref, actor), source)
-      assert.equal(store.publication("a").sessions.size, 0)
-      assert.equal(store.publication("b").sessions.size, 0)
-      assert.equal(db.prepare("SELECT count(*) AS n FROM journal_accounts WHERE thread=?").get(source.thread)?.n, 3)
-    } finally { db.close() }
-    store.close()
-    store = new ThreadStore(path, { oneConversation: true })
-    assert.deepEqual(store.publication("a").sessions, new Set([source.session, current.session]))
-    assert.deepEqual(store.publication("b").sessions, new Set([draft.session]))
-  } finally {
-    store.close()
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
 for (const mode of ["group", "apex", "beside"]) {
   test(`empty tabs leave proven ${mode} Sessions available across restart and reverse first sends`, () => {
     const root = mkdtempSync(join(tmpdir(), "mako-tabs-"))
@@ -2222,23 +2169,6 @@ test("a reserved Session cannot inherit an account from a replay, another login,
   }
 })
 
-function reviewDesk(sources: Parameters<typeof declareSessionReview>[1]) {
-  let read!: () => Promise<SessionReview | null>
-  let confirm!: (choices: string[]) => Promise<boolean>
-  declareSessionReview({ handle(channel, listener) {
-    if (channel === "mako:review-sessions") {
-      // SAFETY: this registered channel takes no arguments and returns the local review.
-      read = listener as typeof read
-    }
-    if (channel === "mako:confirm-sessions") confirm = async choices => {
-      // SAFETY: the generated schema for this channel validates the exact argument tuple of its listener.
-      const args = hostCallSchema(channel).parse([choices]) as HostArguments<typeof channel>
-      return await listener(...args) === true
-    }
-  } }, sources)
-  return { read, confirm }
-}
-
 test("review confirms exactly the selected local launches for one enrollment, once", async t => {
   const root = mkdtempSync(join(tmpdir(), "mako-review-"))
   const directory = join(root, ".codex", "sessions")
@@ -2283,10 +2213,25 @@ test("review confirms exactly the selected local launches for one enrollment, on
   let enrollment: string | undefined = "first"
   let moved = false
   let changed = 0
-  const desk = () => reviewDesk({
-    journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => enrollment, account: () => ({ cloud: "example.com", state }),
-    summaries: () => live, hidden: () => new Set(), native: () => native, moving: () => moved, changed: () => { changed++ },
-  })
+  const desk = () => {
+    let read!: () => Promise<SessionReview | null>
+    let confirm!: (choices: string[]) => Promise<boolean>
+    declareSessionReview({ handle(channel, listener) {
+      if (channel === "mako:review-sessions") {
+        // SAFETY: this registered channel takes no arguments and returns the local review.
+        read = listener as typeof read
+      }
+      if (channel === "mako:confirm-sessions") confirm = async choices => {
+        // SAFETY: the generated schema for this channel validates the exact argument tuple of its listener.
+        const args = hostCallSchema(channel).parse([choices]) as HostArguments<typeof channel>
+        return await listener(...args) === true
+      }
+    } }, {
+      journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => enrollment, account: () => ({ cloud: "example.com", state }),
+      summaries: () => live, hidden: () => new Set(), native: () => native, moving: () => moved, changed: () => { changed++ },
+    })
+    return { read, confirm }
+  }
   try {
     const a = owner()
     const first = launch("First")
@@ -2503,177 +2448,6 @@ test("review confirms exactly the selected local launches for one enrollment, on
       }
     })
   } finally {
-    store.close()
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test("only the person can assign a split local launch across verified transfers, without its imported sibling or Fins", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-review-transfer-"))
-  const directory = join(root, ".codex", "sessions", "literal#folder")
-  const folder = join(root, ".local", "share", "opencode")
-  mkdirSync(directory, { recursive: true })
-  mkdirSync(folder, { recursive: true })
-  const path = join(root, "threads.sqlite")
-  const database = join(folder, "opencode.db")
-  const db = new DatabaseSync(database)
-  const open = (oneConversation: boolean) => new ThreadStore(path, { oneConversation, now: () => NOW })
-  let store = open(false)
-  const index = new DatabaseSync(path)
-  const state: Extract<CloudAccountState, { status: "signed-in" }> = {
-    status: "signed-in", connection: "connected", kept: "memory",
-    account: { id: "a", name: "Example", email: "a@example.com", image: null, entitlements: [] },
-    device: { id: uuid(1), kind: "desktop", platform: "test", name: "Example", enrolledBy: "browser", appVersion: null, createdAt: "1", lastSeenAt: "1" },
-  }
-  const owner = () => JSON.stringify(["https://example.com", state.account.id])
-  try {
-    db.exec(`PRAGMA journal_mode=WAL;
-      PRAGMA wal_autocheckpoint=0;
-      CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT, name TEXT);
-      CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, title TEXT, time_created INTEGER,
-        time_updated INTEGER, time_archived INTEGER, project_id TEXT, model TEXT, parent_id TEXT);
-      CREATE TABLE session_message (session_id TEXT, time_updated INTEGER, id TEXT, time_created INTEGER, data TEXT);
-      INSERT INTO session(id,title,time_created,time_updated) VALUES ('ses_tab','Tab',1,2);`)
-    const actor = store.person()
-    const source = store.place({ harness: "codex", nativeId: randomUUID(), path: join(root, "other.jsonl") }, actor)
-    const operationId = randomUUID()
-    const tab = store.createSession({ thread: source.thread, actor, operationId })
-    const id = randomUUID()
-    const first = { id, nativeId: randomUUID(), provider: "codex", path: join(directory, "first.jsonl"), coveredBlocks: 0, includesBase: true }
-    const last = { ...first, id: randomUUID(), provider: "opencode", nativeId: "ses_tab", path: database + "#ses_tab" }
-    const file = (nativeId: string) => writeFileSync(first.path, JSON.stringify({ type: "session_meta", payload: { id: nativeId, cwd: root } }) + "\n")
-    file(first.nativeId)
-    const bindings = [first, last]
-    const snapshot = auditSnapshot(0, last.provider)
-    snapshot.session = summary(id, NOW, { harness: last.provider, nativeId: last.nativeId }).session
-    snapshot.threadPath = last.path
-    snapshot.createdAt = NOW
-    snapshot.control = {
-      session: tab.session, activeBindingId: last.id, bindings, merges: [],
-      questions: [{ id: randomUUID(), bindingId: last.id, dismissed: true, retired: true, native: {
-        sessionId: last.nativeId, turnId: "turn", itemId: "item",
-        questions: [{ id: "one", header: "Choice", question: "Private prompt", isSecret: false, allowOther: true, options: [] }],
-      } }],
-      transfers: [first, first, last, last, last].map((binding, n) => ({
-        createdAt: NOW, input: { id: randomUUID(), provider: binding.provider, text: "", attachments: [] },
-        state: { kind: "accepted", bindingId: binding.id,
-          manifest: { file: "fixture", digest: "fixture", fromBlock: 0, toBlock: 0, includesBase: true, losses: [], sourceRevision: n } },
-      })),
-    }
-    const journal = new LiveJournal(root, id)
-    try { journal.commit(snapshot) } finally { journal.close() }
-    const facts = { conversationId: id, createdAt: NOW, session: tab.session, harness: last.provider, bindings }
-    store.registerJournal({ ...facts, bindings: [{ provider: first.provider, nativeId: first.nativeId }] }, actor)
-    store.registerJournal(facts, actor)
-    store.close()
-    store = open(true)
-    const placed = store.journalPlacement(id)!
-    assert.equal(placed.thread, splitThreadId(source.thread, tab.session))
-    index.prepare("DELETE FROM thread_places WHERE thread_id=?").run(placed.thread)
-    const native: ThreadRef[] = bindings.map(binding => {
-      const ref = { harness: binding.provider, nativeId: binding.nativeId, path: binding.path, sessionId: tab.session, threadId: placed.thread }
-      assert.deepEqual(store.place(ref, actor), placed)
-      return ref
-    })
-    const line: LiveSummary = { ...summary(id, NOW, snapshot.session), revision: snapshot.revision, threadPath: last.path,
-      nativeIds: bindings.map(({ provider, nativeId }) => ({ provider, nativeId })), nativePaths: bindings.map(binding => binding.path),
-      hasSessionQuestions: true, threadId: placed.thread, sessionId: tab.session }
-    const hidden = new Set<string>()
-    const desk = () => reviewDesk({ journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => "here",
-      account: () => ({ cloud: "example.com", state }), summaries: () => [line], native: () => native, hidden: () => hidden,
-      moving: () => false, changed: () => {} })
-    const { read, confirm } = desk()
-    const choice = async () => {
-      const choices = (await read())!.sessions
-      assert.deepEqual(choices.map(row => row.session), [tab.session])
-      return choices[0]!.choice
-    }
-    assert.equal(store.publication(owner()).sessions.size, 0)
-    const before = await choice()
-    const child = ThreadIdSchema.parse(randomUUID())
-    store.keepEdge({ child, parent: placed.thread, parentSession: tab.session, name: "placed", role: "worker",
-      origin: "started", asked: { brief: { objective: "Test" } }, op: "start:placed", startedBy: actor, createdAt: NOW,
-      placed: { target: { kind: "cloud", thread: randomUUID() }, recorded: true, routed: true } })
-    assert.equal(await confirm([before]), false)
-    const withFin = await choice()
-    state.account.id = "b"
-    assert.equal(await confirm([withFin]), false)
-    state.account.id = "a"
-    hidden.add(threadArchiveKey({ kind: "file", path: first.path }))
-    assert.equal(await confirm([withFin]), false)
-    hidden.clear()
-    const stamp = statSync(first.path)
-    file(randomUUID())
-    utimesSync(first.path, stamp.atime, stamp.mtime)
-    assert.equal(await confirm([withFin]), false)
-    assert.deepEqual((await read())!.sessions, [])
-    file(first.nativeId)
-    const withFile = await choice()
-    db.exec("UPDATE session SET title='Changed' WHERE id='ses_tab'")
-    assert.equal(await confirm([withFile]), false)
-    const withWal = await choice()
-    const saved = new DatabaseSync(join(root, id + ".sqlite"))
-    try {
-      const original = String(saved.prepare("SELECT value FROM metadata WHERE id=1").get()?.value)
-      for (const change of [
-        "json_remove(value,'$.control.questions[0].retired')",
-        "json_set(value,'$.control.questions[0].native.questions[0].isSecret',json('true'))",
-        "json_set(value,'$.control.transfers[2].state.kind','queued')",
-        "json_set(value,'$.control.bindings[1].resumed',json('true'))",
-        "json_set(value,'$.control.activeBindingId','" + first.id + "')",
-      ]) {
-        saved.exec("UPDATE metadata SET value=" + change)
-        assert.equal(await confirm([withWal]), false)
-        assert.deepEqual((await read())!.sessions, [])
-        saved.prepare("UPDATE metadata SET value=? WHERE id=1").run(original)
-      }
-    } finally { saved.close() }
-    const prior = await choice()
-    index.prepare("UPDATE thread_splits SET position=2 WHERE thread_id=?").run(placed.thread)
-    assert.equal(await confirm([prior]), false, "a changed allocation invalidates the selection")
-    index.prepare("UPDATE thread_splits SET position=1 WHERE thread_id=?").run(placed.thread)
-    const digest = String(index.prepare("SELECT digest FROM operations WHERE id=?").get(operationId)?.digest)
-    index.prepare("UPDATE operations SET digest='unverified' WHERE id=?").run(operationId)
-    assert.equal(await confirm([prior]), false)
-    index.prepare("UPDATE operations SET digest=? WHERE id=?").run(digest, operationId)
-    index.prepare("INSERT INTO journal_accounts VALUES (?,?,?,?)").run(randomUUID(), source.session, source.thread, "other")
-    assert.deepEqual((await read())!.sessions, [])
-    index.prepare("DELETE FROM journal_accounts WHERE session=?").run(source.session)
-    assert.equal(await desk().confirm([prior]), false)
-    assert.equal(await confirm([await choice()]), true)
-    store.close()
-    store = open(true)
-    const allowed = store.publication(owner())
-    assert.deepEqual(allowed.sessions, new Set([tab.session]))
-    assert.deepEqual(allowed.threads, new Set([placed.thread]))
-    assert.deepEqual(allowed.conversations, new Set([id]))
-    assert.equal(allowed.natives.size, 2)
-    const done: ChildState = { kind: "ended", outcome: "done" }
-    const agent: NativeAgent = { nativeId: "mako-child:private", title: "Private Fin", work: "agent", background: true,
-      state: entryState(done), bindingId: CHILDREN_BINDING, provider: "codex", observedAt: NOW,
-      child: { thread: child, name: "private", origin: "started", state: done } }
-    const view = publishedWork({ ...snapshot, nativeAgents: { agents: [agent], limited: false } }, allowed)
-    assert.deepEqual(view.nativeAgents.agents, [])
-    assert.deepEqual(view.control?.questions, [])
-    assert.equal(snapshot.control.questions?.length, 1)
-    const updates: string[] = []
-    const publisher = new SessionPublisher({ rows: () => [], publication: () => store.publication(owner()), schedule: () => {} })
-    publisher.direct({ watches: () => true, live: (_id, text) => updates.push(text), ephemeral: () => {} })
-    try {
-      const batch = { id, revision: 2, updates: [], control: snapshot.control, nativeAgents: { agents: [agent], limited: false } }
-      publisher.own({ type: "live-batch", batch })
-      assert.equal(updates.length, 1)
-      assert.ok(!updates[0]!.includes("Private prompt") && !updates[0]!.includes("Private Fin"))
-      state.account.id = "b"
-      publisher.own({ type: "live-batch", batch: { ...batch, revision: 3 } })
-      publisher.event("event", encodeRuntimeEvent({ type: "live-batch", batch }))
-      assert.equal(updates.length, 1, "a direct watch cannot outlive the publication grant")
-    } finally { publisher.close() }
-    assert.equal(store.publication(owner()).sessions.size, 0)
-    assert.deepEqual((await desk().read())!.sessions, [])
-  } finally {
-    index.close()
-    db.close()
     store.close()
     rmSync(root, { recursive: true, force: true })
   }

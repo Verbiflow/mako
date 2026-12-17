@@ -48,12 +48,11 @@ export function peerLocation(
   return location
 }
 
-export async function readPeerHistory<T>(access: (() => PeerHistoryAccess | undefined) | undefined, id: string, read: (published?: SessionPublication) => Promise<T>): Promise<T> {
+export async function readPeerHistory<T>(access: (() => PeerHistoryAccess | undefined) | undefined, id: string, read: () => Promise<T>): Promise<T> {
   if (!access || !hostClient().startsWith("gateway:desktop:")) return read()
-  const current = access()
-  const before = peerGrant(id, current)
+  const before = peerGrant(id, access())
   if (!before) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
-  const answer = await read(current?.published)
+  const answer = await read()
   const after = peerGrant(id, access())
   if (!after) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new AdmissionRefusedError("This conversation moved. Open it again from its Thread.")
