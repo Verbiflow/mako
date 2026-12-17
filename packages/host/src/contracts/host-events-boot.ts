@@ -31,7 +31,7 @@ import type {
   ThreadRef as CatalogThreadRef,
 } from "@mako/sessions"
 import type { UpdateState } from "./automations-usage-updates.js"
-import type { AutomationElsewhere, AutomationProjectReading, AutomationRun } from "./automations.js"
+import type { AutomationProjectReading, AutomationRun } from "./automations.js"
 import type {
   ChatMessage,
   ModelInfo,
@@ -253,7 +253,6 @@ export type HostEventBody =
   | { type: "update"; update: UpdateState }
   /** A project's automations, their state on this Mac or their proposals changed: its whole reading (`contracts/automations.ts`). */
   | { type: "automations-changed"; reading: AutomationProjectReading }
-  | { type: "automations-elsewhere"; elsewhere: AutomationElsewhere[] }
   /** A run was recorded or moved: the newest record of its occurrence. */
   | { type: "automation-run"; run: AutomationRun }
   /**

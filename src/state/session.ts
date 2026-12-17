@@ -102,7 +102,6 @@ import { application, applicationStore, sayAutomaticInstall } from "@/state/appl
 import { runCommand } from "@/extend/commands"
 import {
   applyAutomationsChanged,
-  applyAutomationsElsewhere,
   automations,
   noteAutomationRun,
 } from "@/state/automations"
@@ -763,9 +762,6 @@ function applyToActive(event: HostEvent) {
       break
     case "automations-changed":
       applyAutomationsChanged(event.reading)
-      break
-    case "automations-elsewhere":
-      applyAutomationsElsewhere(event.elsewhere)
       break
     case "threads":
       applyThreads(event.threads)

@@ -308,14 +308,6 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
    * the person isn't asked for a file they attached. `verified` is the run that showed the ask.
    */
   stagedReads?: { verified: string }
-  /**
-   * For an agent that asks before every MCP tool, one its server lists as read-only (`readOnlyHint`) too: Mako answers
-   * for its own `mako` tools it lists so (`readOnlyMakoOption`), and for no other server's. An automation's run at Accept
-   * edits otherwise waits on its first look at its own worktree with nobody there to allow it. `tool` is the `mako` tool
-   * a call names as the agent writes it, `undefined` where the name could be another handed server's; `verified` is the
-   * run that showed the ask.
-   */
-  asksReadOnlyTools?: { tool(call: RequestPermissionRequest["toolCall"], servers: readonly string[]): string | undefined; verified: string }
   /** Provider evidence of background commands, and how Stop ends them. Required when Stop ends background work. */
   observeBackground?(): AcpBackgroundObserver
   /**

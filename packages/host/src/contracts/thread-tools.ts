@@ -153,7 +153,7 @@ export type AutomationAction = "list" | "get" | "runs" | "create" | "update" | "
 
 export interface AutomationActInput {
   action: AutomationAction
-  /** The project folder, or `user:` for the person's own automations; absent: the caller's Thread's folder, else the folder in front. */
+  /** The project folder; absent: the caller's Thread's folder, else the folder in front. */
   project?: string
   /** Every action but list, create and proposal: the automation, as list gives it. create may name it here or in definition. */
   id?: string
@@ -405,7 +405,7 @@ export const AUTOMATION_TOOL: ThreadToolDefinition = {
       id: "The automation, as list names it.",
       proposal: "proposal: its id, to read how it stands.",
       limit: "runs: how many, newest first (10).",
-      project: "Default: this Thread's. user: is the person's own.",
+      project: "Default: this Thread's.",
       definition: "create: all of it; update: what changes.",
       why: "Read with the proposal.",
       startOff: "create: true stays off once approved; else it turns on.",

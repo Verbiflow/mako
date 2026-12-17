@@ -106,7 +106,6 @@ export const HOST_CHANNELS = [
   "mako:automations-decide",
   "mako:automations-delete",
   "mako:automations-draft",
-  "mako:automations-elsewhere",
   "mako:automations-enabled",
   "mako:automations-forward-settle",
   "mako:automations-forwarded",

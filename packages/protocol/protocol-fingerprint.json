@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 42
     },
-    "sha256": "42db425513bd9c742e6d74a73d468e48969e432f35538cfed8c86ebff2fc09a4",
+    "sha256": "106f006b8606403ce6bc3b799af0aa445871fbe739e4ee014155d49b87237f7b",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -163,7 +163,6 @@
       "automations-cloud:AWAY_STEPS[2]": "f3010736707aae1a",
       "automations-cloud:AccountPullSchema": "9b8f58aa0b7c8522",
       "automations-cloud:AccountPullsSchema": "03a521d9d442fff8",
-      "automations-cloud:AutomationSwitchSchema": "467960660e62b79f",
       "automations-cloud:AutomationsChangedEventSchema": "0fa86d027faf2a20",
       "automations-cloud:AwayOrderSchema": "af7277036e083748",
       "automations-cloud:AwayStepSchema": "4ee4d05a2b9c3289",
@@ -228,10 +227,6 @@
       "automations-cloud:SLACK_EVENTS[0]": "fd3830a0864dd9df",
       "automations-cloud:SLACK_EVENTS[1]": "28a9568712d74ba9",
       "automations-cloud:SLACK_EVENTS[2]": "76daf20234c671e4",
-      "automations-cloud:SWITCHES_MAX": "0604cd3138feed20",
-      "automations-cloud:SWITCHES_PATH": "e1a22c6d7bfe6090",
-      "automations-cloud:StandingSwitchSchema": "864b6d711ab794bb",
-      "automations-cloud:StandingSwitchesSchema": "a84ae44b41e1fe49",
       "automations-cloud:WhenAwayWordSchema": "017ead6533b95af8",
       "borrow:AccessSchema": "9bfea20e6a2dd47d",
       "borrow:ActorSchema": "f23fa80c36aa5f70",

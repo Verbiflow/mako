@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
-import { accessLoweredWords } from "@/lib/automation-words"
 import { automationForm, clockWords, compareItems, createApprovalWords, durationWords, paragraphs, scheduleWords, secondsWords } from "@/lib/automation-form"
 
 /**
@@ -25,13 +24,6 @@ assert.deepEqual(scheduleWords("*/15 * * * *", "UTC", NOW, LA), { text: "Every 1
 assert.deepEqual(scheduleWords("5 * * * *", "Asia/Kolkata", NOW, "UTC"), { text: "Every hour at :35" }, "an hourly minute in a half-hour zone")
 assert.match(scheduleWords("0 9 * * 1,3", "UTC", NOW, LA).text, /^On a custom schedule, 0 9 \* \* 1,3 UTC$/)
 console.log("PASS: schedules in the person's own time, the zone as written beside")
-
-// Antigravity lists Ask, Edits and Plan, and Full from Mako: an automation asking for Auto stops at each command there.
-const AGY = [{ id: "default", name: "Default", access: "ask" }, { id: "accept-edits", name: "Accept edits", access: "edits" }, { id: "plan", name: "Plan", access: "plan" }, { id: "access:full", name: "Full access", access: "full" }] as const
-assert.equal(accessLoweredWords("Antigravity", AGY, "auto"), "Antigravity has no Auto review, so its runs start on Accept edits. File edits run. Commands wait for approval.")
-assert.equal(accessLoweredWords("Antigravity", AGY, "full"), undefined)
-assert.equal(accessLoweredWords("Antigravity", [], "auto"), undefined, "modes not known yet say nothing")
-assert.match(accessLoweredWords("Cursor", [{ id: "agent", name: "Agent", access: "full" }], "edits") ?? "", /can't start/)
 
 assert.equal(durationWords(240), "4 hours")
 assert.equal(durationWords(90), "1 hour 30 minutes")

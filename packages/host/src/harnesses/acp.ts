@@ -16,7 +16,7 @@ import type { ProviderTurnCause } from "@mako/sessions/provider-turn"
 import type { NativeNotice } from "../contracts/native-activity.js"
 import { turnVerdict } from "./acp-turn-verdict.js"
 import { openAuthenticatedSession } from "./acp-authentication.js"
-import { acpAnsweredRequest, acpDefaultMode, acpInitialSelection, acpModeChange, acpNativeModes, acpReportedMode, acpSessionModes, readOnlyMakoOption } from "./acp-access.js"
+import { acpAnsweredRequest, acpDefaultMode, acpInitialSelection, acpModeChange, acpNativeModes, acpReportedMode, acpSessionModes } from "./acp-access.js"
 import { acpClientCapabilities, inertPromptCommands, midTurnMarker, TURN_CONTENT, type AcpLaunchOptions, type AcpAgentObserver } from "./acp-source.js"
 import { accessModeId, accessTierOfModeId, type AccessTier } from "../contracts/access.js"
 import { heavy } from "../base/heavy-packages.js"
@@ -738,13 +738,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         if (staged !== undefined) {
           hostLog("acp", "allowed a read of a staged attachment", { harness, conversation: id })
           return { outcome: { outcome: "selected" as const, optionId: staged } }
-        }
-        // One of Mako's own tools that only reads, where the agent asks whatever its server lists (`asksReadOnlyTools`).
-        const own = source.asksReadOnlyTools?.tool(params.toolCall, live.mcpServers.map((server) => server.name))
-        const looked = readOnlyMakoOption(own, options.conversationTools?.readOnlyTool, params.options)
-        if (looked !== undefined) {
-          hostLog("acp", "allowed one of Mako's own read-only tools", { harness, conversation: id, tool: own ?? null })
-          return { outcome: { outcome: "selected" as const, optionId: looked } }
         }
         // A tier Mako makes true by answering (`AcpAccessPolicy.answered`) approves the call it covers without a card.
         const approved = acpAnsweredRequest(source.access, live.state.currentMode, request, params.toolCall.toolCallId)
