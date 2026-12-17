@@ -621,7 +621,7 @@ async function checkWindow() {
       session: { ...listed("ready").session, id, cwd: "/Users/you/ledger", title: "Audit local totals" },
     }
     const remote = {
-      ...local, accountListed: true, elsewhere: "Studio", threadId: crypto.randomUUID(), sessionId: session, epoch: "desk",
+      ...local, accountListed: true, elsewhere: "Studio", threadId: crypto.randomUUID(), sessionId: session,
       session: { ...local.session, id: view, title: "Check remote receipts", harness: "antigravity" },
     }
     const snapshot = (row, text) => ({
@@ -644,7 +644,7 @@ async function checkWindow() {
       const saved = { ...answers[key], copy: { at: Date.now(), recovering: true, preview: true },
         blocks: [answers[key].blocks[0], { type: "text", id: "answer", text: "I found nine receipts." }] }
       window.mako.liveRead = async (id, input) => {
-        const preview = id === key && input.opening && !input.epoch && !input.from && !owner.started
+        const preview = id === key && input.opening && !owner.started
         if (id === key && !preview) await owner.promise
         if (preview) owner.started = true
         const data = JSON.stringify(preview ? saved : await window.mako.liveSnapshot(id))
