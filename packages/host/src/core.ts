@@ -1151,8 +1151,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       roster: (id) => late.conversations?.agents?.roster(id),
       apex: (thread, id) => late.conversations?.apexes?.listed(thread, id),
       now: Date.now,
-    }, only || config.machineAgentFd !== undefined ? undefined : (quiet, archive) => {
-      archiveReadings = archive?.filter(row => row.parent || row.kind === "native") ?? []
+    }, only || config.machineAgentFd !== undefined ? undefined : (quiet, archive, readings) => {
+      // Keep one archive entry per Session, but back up each verified native identity it ran under.
+      archiveReadings = readings ?? []
       void quietSessions.update(quiet, allowed?.review, archive).catch(() => hostWarn("history", "Older Session metadata will be checked again on the next full report."))
     })
     // The folders a whole making asks for are the ones read again (`listing`); a few rows' making leaves them as they are.
