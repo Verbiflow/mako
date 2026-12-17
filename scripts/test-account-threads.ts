@@ -2872,6 +2872,9 @@ test("only the person can assign a split local launch across verified transfers,
 
       const current = await choice()
       const revision = progress()
+      // Let the roster writer finish so it cannot repair the stale revision we inject.
+      await parent.waitForReview(id)
+      assert.equal(journalRows.prepare("SELECT revision FROM progress WHERE id=1").get()?.revision, revision)
       const write = journalRows.prepare("UPDATE progress SET revision=? WHERE id=1")
       write.run(revision - 1)
       assert.equal(await confirm([current]), false, "the writer still has to reach the exact current revision")
