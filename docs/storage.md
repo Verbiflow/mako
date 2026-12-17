@@ -84,6 +84,17 @@ Conversation journals stay on the Mac for now; opening a cold Thread reads them 
 
 **Which Sessions follow an account.** A fresh local launch records the service origin and signed-in account alongside the journal, Session and Thread. The owner survives a restart, working offline and signing back in on a new enrollment. A fork requires a proven parent. A native ID must come from a journal binding with consistent ownership. Discovery, opening an older transcript, matching a folder or seeing a previous upload cannot establish ownership.
 
+A new local Fin started while signed in can have a parent that has no account yet. The device
+keeps the account, service origin, local device, launch operation, journal and exact child and
+parent identities together. The Fin stays local until that parent Session belongs to the same
+account. The host checks each link again when deciding what can sync. Only that new Fin qualifies,
+with its original local relationship, a single unmerged journal and no disputed native identities.
+A nested Fin needs its own launch evidence at every step. A move, replacement parent Session or
+loss of the parent's eligibility withholds the affected branch, including its native records.
+The pending record survives a restart and working offline while signed in. Older builds see a
+reserved journal they cannot publish or reassign. Signing in later, replaying a start and reviewing
+the parent cannot supply missing creation evidence for an older or signed-out Fin.
+
 A desktop `+` tab reserves an empty Session before the first send. Mako records the account at reservation
 only when the source Thread already belongs to it and runs here. The reservation survives a restart. The first
 fresh launch must still use that account and the same empty local Session in its original Thread. A replay,
@@ -113,8 +124,8 @@ review. Dismissing a question alone is insufficient. The journal must record its
 
 Confirmation permanently assigns only the selected Session to the displayed account. The imported Session
 and all Fins keep their own permissions. A placed Fin without a local Session cannot supply ownership
-or receive it from its parent. Peer history omits unshared Fins and retired questions. Add an eligible
-local Fin separately after its exact parent Session belongs to this account. A change to a direct
+or receive it from its parent. Peer history omits unshared Fins and retired questions. Review an eligible
+older local Fin separately after its exact parent Session belongs to this account. A change to a direct
 relationship invalidates the selection.
 Grouped Sessions, forks, linked or remote Fins, moved, archived, imported, incomplete and conflicting work stay
 local. Review checks the existing catalog beyond the rail limit, the Thread store and the journal metadata.

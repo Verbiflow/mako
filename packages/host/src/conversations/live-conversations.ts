@@ -357,7 +357,6 @@ export class LiveConversations {
       register: (snapshot, actor, creator, registeredThread) => this.threads.register(snapshot, actor, creator, registeredThread),
       markPurpose: (conversationId, purpose, options) => this.threads.markPurpose(conversationId, purpose, options),
       markTitle: (conversationId, title) => this.threads.markTitle(conversationId, title),
-      markParent: (conversationId, parent) => this.threads.markParent(conversationId, parent),
       markApex: (conversationId, apex) => this.threads.markApex(conversationId, apex),
       markApiRun: (conversationId, bound) => this.threads.markApiRun(conversationId, bound),
       startingSession: (session) => this.threads.startingSession(session),
