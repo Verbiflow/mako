@@ -1773,7 +1773,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         workStarted: (_conversationId, threadId, carrier) => doneEndsAtWork({ store: threads.store, emit }, threadId, carrier),
         threads: () => threads.store ?? undefined,
         returning: (cloudThread) => late.cloudReturns?.returning(cloudThread),
-        hasJournal: id => !!late.conversations?.live.session(id),
         keepsNative: (harness, nativeId, folder) => catalog.keepsNative(harness, nativeId, folder),
         // A message that waited in the account for one of this Mac's Sessions while it was off: sent here now, under
         // its own ID, through the same call a window's send makes, so it runs once however often it's heard.
@@ -3851,7 +3850,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     withHost,
     windowShown: (client, shown) => web()?.windowShown(client, shown) ?? false,
     session: {
-      liveSummaries: () => cloudConversations ? cloudConversations.summaries(live.summaries()) : live.summaries(),
+      // A conversation that moved to the cloud is the cloud's: its journal here stands aside.
+      // The cloud's summary of a conversation stands in for this Mac's only when it has one: a moved conversation it
+      // remembers without one would otherwise be listed by neither, and a window restoring it would take it for this Mac's.
+      liveSummaries: () => {
+        const cloud = cloudConversations?.summaries() ?? []
+        const served = new Set(cloud.map((summary) => summary.session.id))
+        return [...live.summaries().filter((summary) => !served.has(summary.session.id)), ...cloud]
+      },
       archives: () => threads.archives.snapshot(),
       ready,
       withHost,

@@ -1013,59 +1013,6 @@ test("an explicit owner refusal closes one saved view until fresh authority retu
   assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("approved"))
 })
 
-test("a second listed Session with the same conversation ID withdraws pending reads, cached pages and queue access", async t => {
-  const d = await pair(t, 0, { queue: true })
-  await d.filled()
-  const id = d.row.conversation
-  const started = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
-  d.state.before = async key => {
-    if (key === id) {
-      started.resolve()
-      await release.promise
-    }
-  }
-  const reading = d.bridge.liveRead(id, { kind: "snapshot" })
-  await started.promise
-  const other: ListedSession = { ...d.row, thread: randomUUID(), session: randomUUID(), nativeId: id, harness: "claude",
-    runsOn: { kind: "device", deviceId: randomUUID() } }
-  d.change({ type: "sessions-listed", sessions: [other] })
-  release.resolve()
-  await assert.rejects(reading)
-  await d.filled(1)
-  assert.ok(!d.saved().some(body => body.includes(id)))
-  d.state.rows = [...d.state.rows, other]
-  await d.offline(d.sibling.conversation)
-  const calls = d.operations.length
-  await assert.rejects(d.bridge.liveSnapshot(id), /devices disagree/)
-  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Do not send", []), /devices disagree/)
-  assert.equal(d.operations.length, calls)
-  assert.deepEqual(d.state.waiting, [])
-  assert.ok((await d.bridge.liveSnapshot(d.sibling.conversation))?.base)
-  d.state.rows = d.state.rows.filter(row => row !== other)
-  d.change({ type: "sessions-unlisted", sessions: [other.session] })
-  d.state.text = "fresh after resolution"
-  d.state.revision++
-  await d.online()
-  await d.filled()
-  assert.ok(d.saved().some(body => body.includes("fresh after resolution" + id)))
-})
-
-test("a gap between withdrawal and ID reuse cannot redirect an open desktop or its draft", async t => {
-  const d = await pair(t, 0, { queue: true })
-  await d.filled()
-  const id = d.row.conversation
-  await d.bridge.liveRead(id, { kind: "snapshot" })
-  d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
-  const before = d.operations.length
-  const other = { ...d.row, thread: randomUUID(), session: randomUUID() }
-  d.change({ type: "sessions-listed", sessions: [other] })
-  assert.equal(d.router.has(id), false)
-  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Old draft", []), /devices disagree/)
-  assert.deepEqual(d.state.waiting, [])
-  assert.equal(d.operations.length, before)
-})
-
 test("a conflicting owner cannot fall back to an older head or its queue on restart", async t => {
   const d = await pair(t, 0, { queue: true })
   await d.filled()

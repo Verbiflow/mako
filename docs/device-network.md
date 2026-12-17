@@ -25,13 +25,6 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 
 ## 1. Every place is equal
 
-The account lists Sessions. Desktop calls name a conversation, and two independent journals can have the
-same conversation ID. The desktop checks its journal's Thread and Session before routing. A matching move
-still follows its owner. A conflicting device's listing cannot replace a local journal or direct that device's
-forwarded call into it. With no local placement to distinguish two Sessions, the desktop withholds that
-row and refuses calls for it. Open each Thread on its own device. A viewer that had already opened one
-Session can follow it again when the listing is unambiguous. Its tab cannot switch to the other Session.
-
 On the desktop, opening a listed Thread uses its conversation ID. A project's **+** opens a fresh composer tab.
 The destination under the message starts on this computer for a local project. For a project listed only on
 another device, the composer selects that device. Several possible owners leave the choice open until the
