@@ -3434,6 +3434,9 @@ const inputs = {
         z.object({
           kind: z.literal("snapshot"),
           wide: z.literal(true).optional(),
+          passive: z
+            .union([z.literal("project"), z.literal("peer")])
+            .optional(),
           opening: z.literal(true).optional(),
           outputs: z.union([z.literal(true), z.array(z.string())]).optional(),
           from: z.object({ blocks: z.number(), base: z.number() }).optional(),
@@ -3446,6 +3449,9 @@ const inputs = {
           kind: z.literal("earlier"),
           token: z.string(),
           before: z.object({ blocks: z.number(), base: z.number() }),
+          passive: z
+            .union([z.literal("project"), z.literal("peer")])
+            .optional(),
         }),
         z.object({
           kind: z.literal("range"),

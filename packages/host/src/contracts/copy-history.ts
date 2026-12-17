@@ -2,7 +2,7 @@ import type { ThreadPage } from "@mako/sessions"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { WAITING_TEXT_CHARS, type WaitingMessage } from "@mako/protocol/waiting"
 import { HostCallInputs } from "./host-call-inputs.js"
-import { HistoryRecords, HistoryVersions, historyCapture, historyPage, historyRange, isPartial } from "./history-pages.js"
+import { type HistoryRequest, type HistoryValue, HistoryRecords, HistoryVersions, historyCapture, historyPage, historyRange, isPartial } from "./history-pages.js"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "./live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, LiveHistoryReadSchema, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryRead } from "./live-history.js"
 
@@ -174,30 +174,32 @@ export class CopyHistory {
 
   /** A read of a copy's history, as `mako:live-read` answers one (`LiveHistoryReader.read`). */
   async read(id: string, input: LiveHistoryRead, call: CopyCall): Promise<LiveHistoryChunk> {
-    this.#records.prune()
-    if (input.kind === "part") return this.#records.part(id, input.record, input.offset)
-    if (this.#records.busy()) throw new Error("Other history reads are still finishing. Try this read again shortly.")
+    const { frame } = await this.#records.read(id, input, false, request => this.#value(id, request, call))
+    return frame
+  }
+
+  async #value(id: string, input: HistoryRequest, call: CopyCall): Promise<HistoryValue> {
     if (input.kind === "snapshot") {
       const captured = await call.capture()
-      if (!captured) return this.#records.open(id, null)
+      if (!captured) return null
       const held = input.ifCurrent && this.#views.get(input.ifCurrent.token)
       if (held?.id === id && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.snapshot.epoch === input.epoch &&
         captured.snapshot.revision === input.ifCurrent?.revision && sameListing(held.snapshot, captured.snapshot)) {
         this.#touch(input.ifCurrent!.token, held)
-        return this.#records.open(id, { kind: "unchanged", token: input.ifCurrent!.token, revision: captured.snapshot.revision, epoch: captured.snapshot.epoch })
+        return { kind: "unchanged", token: input.ifCurrent!.token, revision: captured.snapshot.revision, epoch: captured.snapshot.epoch }
       }
-      return this.#records.open(id, this.#capture(captured, input.epoch !== undefined && input.epoch === captured.snapshot.epoch ? input.from : undefined))
+      return this.#capture(captured, input.epoch !== undefined && input.epoch === captured.snapshot.epoch ? input.from : undefined)
     }
     const view = this.#views.get(input.token)
     if (!view || view.id !== id) throw new Error(HISTORY_VIEW_EXPIRED)
     this.#touch(input.token, view)
     if (input.kind === "earlier") {
       await this.#reach(view, input.before.base === view.snapshot.base?.start ? input.before.base - 1 : input.before.base)
-      return this.#records.open(id, historyPage(input.token, view.snapshot, input.before, this.#versions))
+      return historyPage(input.token, view.snapshot, input.before, this.#versions)
     }
     if (input.kind === "range") {
       await this.#reach(view, input.from.base)
-      return this.#records.open(id, historyRange(input.token, view.snapshot, input.from, input.to, this.#versions))
+      return historyRange(input.token, view.snapshot, input.from, input.to, this.#versions)
     }
     if (input.kind === "original") throw new Error(copyRefusals.original(call.where))
     if (input.at.kind === "live") throw new Error("That retained history item is unavailable.")
@@ -206,7 +208,7 @@ export class CopyHistory {
     const held = view.snapshot.base?.entries.find((entry) => entry.id === entryId)
     if (!held) throw new Error("That retained history item is unavailable.")
     if (isPartial(held)) throw new Error(`The whole of this output isn't in ${call.where}'s copy: it's read there once it's back.`)
-    return this.#records.open(id, held.type === "tool" ? { ...held, historyVersion: this.#versions.of(held) } : held)
+    return held.type === "tool" ? { ...held, historyVersion: this.#versions.of(held) } : held
   }
 
   /** A conversation's views let go: its device is back, and windows read it there. */

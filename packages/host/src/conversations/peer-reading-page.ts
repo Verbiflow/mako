@@ -6,7 +6,7 @@ import { EntrySchema, type Entry } from "@mako/sessions/entries"
 import { maskWritten } from "../base/written-mask.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
-import { olderLiveVersion, PAGE_OUTPUT_BYTES, type PageOutput, type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
+import { olderLiveVersion, PAGE_OUTPUT_BYTES, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, type PageOutput, type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
 import { FinDisplay, type OverflowProof } from "./peer-fin-overview.js"
 import { type FinLocationSchema, LegacyFinPage } from "./fin-location.js"
@@ -143,15 +143,15 @@ function pageOutputs(entries: Entry[], offers: PageOutput[], complete: boolean) 
 /** Read one passive display page, with no speculative extra parts or read of an original. */
 export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined, read: (input: LiveHistoryRead) => Promise<LiveHistoryChunk>, requestOutputs?: true | string[]): Promise<PeerPage | undefined> {
   const outputs = !earlier && !row.rosterOnly && !row.busy && (row.overflowAt === undefined || !!row.proof) && requestOutputs
-  let request: LiveHistoryRead = earlier ?? { kind: "snapshot", wide: true, ...outputs && { outputs } }
+  let request: LiveHistoryRead = earlier ? { ...earlier, passive: "peer" } : { kind: "snapshot", passive: "peer", wide: true, ...outputs && { outputs } }
   let text = ""
   let bytes = 0
-  for (let part = 0; part < 8; part++) {
+  for (let part = 0; part < PEER_PAGE_FRAMES; part++) {
     const frame = await read(request)
     if (frame.offset !== text.length || (request.kind === "part" && request.record !== frame.record) ||
         !frame.data.length || frame.data.length > SNAPSHOT_CHUNK_CHARS) return
     bytes += Buffer.byteLength(frame.data)
-    if (bytes > 2 * 1024 * 1024) return
+    if (bytes > PEER_PAGE_BYTES) return
     text += frame.data
     if (frame.next === null) {
       if (frame.total !== text.length) return

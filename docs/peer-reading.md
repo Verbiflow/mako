@@ -68,6 +68,20 @@ gets a newest read at most every ten seconds. After 32 newest reads an older pag
 A disconnected device waits for a link event. An expired older cursor can reacquire the newest
 page once. Restart resumes a partial copy only when the epoch, revision and newest page still match.
 
+A background snapshot or earlier request carries the optional `passive: "peer"` hint. The
+owner frames one bounded page before sending it. An empty end frame means the page did
+not fit. Project history uses `passive: "project"` for its four smaller frames. The hint
+confers no access. Each part still needs the same conversation and the usual owner checks.
+Older owners ignore the hint, so readers enforce their limits on every reply.
+
+The owner reserves capacity before opening a journal. Of 32 concurrent reads, the last
+four are available to local windows even when older peers leave reads unfinished.
+A bounded page releases its reservation before the first reply. Only unsent frames
+remain, consumed once in order. At most eight such tails use spare capacity, each under
+2 MiB of JSON. Pressure drops the least recently used tail first. A disconnect therefore
+cannot hold a read slot or displace a foreground stream. A missing tail follows the usual
+expired-read path. A window can still request its own parts ahead and repeat them.
+
 The separate SQLite file is capped at 512 MiB, plus SQLite's temporary rollback journal. Older
 reads stop at half capacity to reserve room for newest pages. A copy holds at most 64 pages and
 4 MiB of display data, with 512 KiB per page. Excess history stays with the owner. No unexpired
