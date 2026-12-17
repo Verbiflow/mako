@@ -13,9 +13,9 @@ read word for word); on/off, next runs, run records and agents' proposals are th
 `<dataRoot>/automations/state.json` (`AutomationStore`), keyed by project and id. `Automations`
 (`workspaces/automations.ts`) serves every project a window has open and every one with an automation on, ticked by
 `AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later). A run is recorded before its
-Thread starts, under `automation:<id>:<occurrence>` (a schedule's occurrence is `scheduleOccurrence(slot)`), whose
-conversation id is fixed by that key, so a repeat or a restart reaches the same Thread; it completes when that
-Thread's turn ends (`turnEnded`, read back on each tick), an approval or a question its agent waits on holding it,
+Thread starts, under `automation:<id>:<occurrence>` (a schedule's occurrence is `scheduleOccurrence(slot)`).
+For a new Thread per run that key also fixes the conversation ID. Each run completes when its Thread's turn ends
+(`turnEnded`, read back on each tick), an approval or a question its agent waits on holding it,
 never a proposal it filed: that waits on the person alone in the Inbox (`automationThreadOf`). A turn that ended on what
 wakes it again (its Fins at work, a wait it armed, their reports on the way: `Agents.waitingOn`) reads `waiting`: the
 run goes on, its timeout (a cap on a turn at work) doesn't stop it, and the turn they wake carries it on and ends it with
@@ -75,6 +75,20 @@ what it was struck under it, and every section that didn't change folded to a li
 line diff with `+` gutters and chip-boxed values it replaced: "It almost reads like code." The editor uses the same
 section titles and labels (`FORM_SECTIONS`, `FORM_LABELS`), so reading and editing look like one form.
 `npm run test:automation-form` holds the words and the marks, `npm run test:automations-ui` the form on each surface.
+
+### Standing Threads on each device
+
+Each host allocates its own random conversation ID for a standing automation. Two devices can run the same
+definition with the same harness and keep independent histories. The host saves that ID in local automation
+state, alongside the entry for the project and automation. It survives restarts, re-enabling, account
+registration changes and run history pruning. Each occurrence still has its own repeatable request ID.
+A different harness, model or access mode can select another local conversation for that plan.
+
+The host checks where the Session runs before submitting. A prior local receipt and the matching request
+or goal on the original journal can establish an older target. Once recorded, the Thread and Session must
+still match. A moved target stays unavailable until it returns. A conversation ID alone cannot authorize reuse.
+The host records the selected conversation before dispatch and fails closed if it cannot save it.
+Only work still marked as prepared may start after a crash. An uncertain dispatch waits for evidence or timeout.
 
 ## Where a run happens
 

@@ -282,6 +282,11 @@ export function automationUuid(name: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${((Number.parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
+/** Older builds named the conversation itself this way. Now it only names a slot in this host's store. */
+export function standingKey(project: string, id: string): string {
+  return automationUuid(`${project}\0${id}\0standing`)
+}
+
 /** A schedule occurrence's name: the contract's, shared with the cloud. */
 export const slotName = scheduleOccurrence
 
@@ -956,7 +961,8 @@ export class Automations {
     }
     const now = this.#now()
     const standing = definition.thread === "standing"
-    const conversationId = turn?.conversation ?? automationUuid(standing ? `${project}\0${definition.id}\0standing` : `${project}\0${base.clientKey}`)
+    const binding = standing ? this.#deps.store.standing(project, definition.id, standingKey(project, definition.id)) : undefined
+    const conversationId = turn?.conversation ?? binding?.conversation ?? automationUuid(`${project}\0${base.clientKey}`)
     const requestId = turn?.request ?? automationUuid(`${project}\0${base.clientKey}\0prompt`)
     const template = definition.start.workspace?.branch
     const timezone = definition.triggers.find((trigger): trigger is ScheduleTrigger => trigger.kind === "schedule")?.timezone
@@ -968,7 +974,8 @@ export class Automations {
     const cloud = offer?.place === "cloud" || (offer === undefined && definition.start.place === "cloud")
     // Kept before its Thread starts: a host that stops between the two starts the same Thread again (`#recover`).
     const run: AutomationRun = { ...base, status: "fired", startedAt: now, thread: { conversation: conversationId, request: requestId, ...(branch && { branch }), ...(cloud && { place: "cloud" }) } }
-    await this.#record(run)
+    if (binding) binding.prepared = requestId
+    await this.#record(run, standing)
     return this.#startThread(project, definition, run, offer)
   }
 
@@ -994,6 +1001,14 @@ export class Automations {
         }
       }
       const grants = gateGrants(project, run)
+      // Only an explicitly prepared standing run is safe to recover. Cross this boundary before
+      // routing or submitting, either of which can have taken effect even if its answer was lost.
+      if (definition.thread === "standing") {
+        const binding = store.standing(project, definition.id, standingKey(project, definition.id))
+        if (binding.prepared !== thread.request || binding.conversation !== thread.conversation) return run
+        delete binding.prepared
+        await store.save(true)
+      }
       const started = await this.#deps.startThread({
         project,
         definition,
@@ -1011,16 +1026,17 @@ export class Automations {
       return this.#record({ ...now, ...(started.to && { to: started.to }), thread: { ...thread, ...(started.conversation && { conversation: started.conversation }), ...(started.thread && { thread: started.thread }), ...(started.place && { place: started.place }) } })
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
-      if (error instanceof AutomationNotStartedError) return this.#failedToStart(run, `Its Thread didn't start: ${why}`)
+      const kept = this.#deps.store.run(project, definition.id, run.occurrence) ?? run
+      if (error instanceof AutomationNotStartedError) return this.#failedToStart(kept, `Its Thread didn't start: ${why}`)
       // Something may have started: the run stays fired, and its timeout or its Thread's end settles it.
       hostWarn("automations", "a run's start failed after it may have begun", { automation: definition.id, occurrence: run.occurrence, error: why })
-      return run
+      return kept
     }
   }
 
-  async #record(run: AutomationRun): Promise<AutomationRun> {
+  async #record(run: AutomationRun, required = false): Promise<AutomationRun> {
     this.#deps.store.putRun(run)
-    await this.#deps.store.save()
+    await this.#deps.store.save(required)
     this.#deps.emit({ type: "automation-run", run })
     if (run.status !== "fired") hostLog("automations", "run recorded", { automation: run.automation, occurrence: run.occurrence, status: run.status, ...(run.why && { why: run.why.slice(0, 200) }) })
     return run
@@ -1395,8 +1411,9 @@ export class Automations {
         })
         continue
       }
-      await this.#deps.stopThread(run.thread.conversation).catch((error: Error) => hostWarn("automations", "a run past its time couldn't be stopped", { conversation: run.thread?.conversation, error: error.message }))
-      const why = `Stopped after ${Math.round(timeoutMs / 60_000)} minutes, its limit.`
+      const unconfirmed = reading.state === "unknown" && this.#deps.store.standingRun(run.thread.conversation, run.thread.request)
+      if (!unconfirmed) await this.#deps.stopThread(run.thread.conversation).catch((error: Error) => hostWarn("automations", "a run past its time couldn't be stopped", { conversation: run.thread?.conversation, error: error.message }))
+      const why = unconfirmed ? "The standing Thread never confirmed this run." : `Stopped after ${Math.round(timeoutMs / 60_000)} minutes, its limit.`
       await this.#inTurn(run.project, run.automation, async () => {
         const current = this.#deps.store.run(run.project, run.automation, run.occurrence)
         if (current?.status !== "fired") return
@@ -1414,7 +1431,7 @@ export class Automations {
   async #recover(): Promise<void> {
     await this.#readLegacyLaunches()
     for (const run of this.#deps.store.active()) {
-      if (run.status !== "fired" || !run.thread || run.cloud || this.#deps.threadOf(run.thread.conversation, run.thread.request, !!run.external).state !== "unknown") continue
+      if (run.status !== "fired" || !run.thread || run.cloud) continue
       // A missing Fin after a restart is uncertain. Never repeat an external operation or construct a new brief.
       if (run.external || (run.thread.place && run.thread.place !== "here")) continue
       // Only a start a stopped host may have cut: an older one settles by its Thread's end or its timeout.
@@ -1427,7 +1444,11 @@ export class Automations {
         hostWarn("automations", "a cut-short run wasn't started again: its definition isn't the approved one now", { automation: run.automation, occurrence: run.occurrence })
         continue
       }
-      void this.#startThread(run.project, definition, run).catch(() => undefined)
+      const standing = definition.thread === "standing"
+      if (standing && this.#deps.store.standing(run.project, run.automation, standingKey(run.project, run.automation)).prepared !== run.thread.request) continue
+      if (this.#deps.threadOf(run.thread.conversation, run.thread.request, standing).state !== "unknown") continue
+      const start = () => this.#startThread(run.project, definition, run)
+      void (standing ? this.#inTurn(run.project, run.automation, start) : start()).catch(() => undefined)
     }
   }
 
