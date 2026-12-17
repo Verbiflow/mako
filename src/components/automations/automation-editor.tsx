@@ -35,6 +35,7 @@ import {
 } from "@/lib/automation-words"
 import { placeName } from "@/lib/automation-placement-words"
 import { PlacementFields } from "@/components/automations/automation-placement"
+import { AccessLowered } from "@/components/automations/automation-access"
 import { FORM_LABELS, FORM_SECTIONS } from "@/lib/automation-form"
 import { goesToChoices, goesToOwner, projectApexes, threadChoices } from "@/lib/automation-goes-to"
 import { useHarnessIdentity } from "@/lib/harness-label"
@@ -53,7 +54,7 @@ import { localWords } from "@mako/protocol/computer-words"
 /**
  * Making or changing an automation: its name, its prompt as a brief, its triggers as sentences, what it starts with,
  * its Thread, its gate, its limits and what a run leaves. Saving writes the project's `.mako/automations.json` through
- * the host, shared with everyone who has the repo; whether it's on stays on this Mac, and a new one starts off.
+ * the host, shared with everyone who has the repo; whether it's on is the person's own, and a new one starts off.
  * Problems show beside their field once it's been touched or a save was tried. ⌘S or ⌘↩ saves; Escape goes back.
  */
 
@@ -304,7 +305,7 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
     const id = draft.id
     toast(route.id ? `Saved ${draft.name.trim()}` : `Added ${draft.name.trim()}`, {
       duration: ACTION_TOAST_MS,
-      description: view?.local.enabled ? "Written to .mako/automations.json" : localWords("Written to .mako/automations.json; it's off on this Mac until you turn it on"),
+      description: view?.local.enabled ? "Written to .mako/automations.json" : "Written to .mako/automations.json; it's off until you turn it on",
       ...(!view?.local.enabled && { action: { label: "Turn on", onClick: () => void automations.setEnabled(project, id, true) } }),
     })
     goAutomations({ kind: "detail", project, id })
@@ -528,9 +529,9 @@ export function AutomationEditor({ route }: { route: EditRoute }) {
             <ShareIcon aria-hidden className="size-3 shrink-0" />
             <span className="truncate">Shared with the repo</span>
           </span>
-          <span className="flex min-w-0 items-center gap-1.5" title={localWords("Whether it runs is your choice on each Mac; a clone never turns it on")}>
+          <span className="flex min-w-0 items-center gap-1.5" title="Whether it runs is your choice, the same on all your devices; a clone never turns it on for anyone else">
             <LaptopIcon aria-hidden className="size-3 shrink-0" />
-            <span className="truncate">{localWords("On or off is this Mac’s")}</span>
+            <span className="truncate">On or off on all your devices</span>
           </span>
         </p>
         <Action tone="ghost" onClick={() => void leave()}>
@@ -640,8 +641,9 @@ function StartFields({ now, draft, set, problem, cloudless }: { now: number; dra
           ))}
         </select>
       </Labeled>
+      <AccessLowered harness={draft.harness} access={draft.access} />
       {draft.access === "full" ? <p className="-mt-1 text-label text-caution">Nothing waits for approval on full access. Give it its own worktree.</p> : null}
-      <Labeled label={FORM_LABELS.place} hint="Its preferred place, then where a run goes when that's away. Every device you turn it on registers it with your account.">
+      <Labeled label={FORM_LABELS.place} hint="Its preferred place, then where a run goes when that's away. Each run starts once, on one of them.">
         <div data-field-problem="place" className="w-full sm:w-80">
           <PlacementFields
             place={draft.place}

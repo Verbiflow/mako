@@ -5,8 +5,9 @@ import { nextCron, parseCron } from "./automations-cron.js"
 /**
  * An automation between a Mac and its Mako account: what a Mac registers, what the account fires and records, and what
  * a run's agent may read of the event that started it. The definition stays the person's, in the project's
- * `.mako/automations.json`, and whether it's on stays on their Mac; a Mac registers each automation that's on and has a
- * trigger the account holds (a schedule, or a GitHub, Slack, Linear, Sentry or signed webhook event). The account fires
+ * `.mako/automations.json`. Whether it's on is one switch for the whole account (`SWITCHES_PATH`), the same on every
+ * device; a Mac registers each automation that's on and has a trigger the account holds (a schedule, or a GitHub,
+ * Slack, Linear, Sentry or signed webhook event). The account fires
  * it, decides who runs it (`placeOrder`: its preferred place, else another of the person's devices, else the cloud,
  * else it waits, as its `away` order says) and records each run under its client key, `automation:<id>:<occurrence>`,
  * so a repeat anywhere reaches the same run, and neither side runs one the other claimed.
@@ -20,11 +21,12 @@ import { nextCron, parseCron } from "./automations-cron.js"
  *   - `POST /claim` `{ project, id, occurrence, cause }` claims an occurrence before the device runs it: 200
  *     `{ ok: true, run }`, or 409 `{ ok: false, run, why }` with the run that holds it.
  *   - `POST /decline` `{ project, id, occurrence, why }` declines one offered to the device.
+ *   - `GET /switches` and `PUT /switches`: every automation's one switch, read and set (`SWITCHES_PATH`).
  *   - `POST /hooks` `{ name, provider, secret?, rotate? }` makes or rotates a hook: `{ hook, secret?, url }`, the secret
  *     shown this once.
  *
  * And on the account's stream, `{ type: "automations-changed", seq }` (`account-events.ts`) says runs changed up to
- * `seq`: a device reads `/runs` on from its last then, its poll kept as the fallback.
+ * `seq`, or a switch did: a device reads `/switches`, and `/runs` on from its last, then, its poll kept as the fallback.
  */
 
 export const AUTOMATIONS_PATH = "/v1/automations"
@@ -241,7 +243,7 @@ export const CloudAutomationSchema = z.lazy(() => z.object({
     access: z.string().min(1).max(40).default("edits"),
     /**
      * The preferred place: `cloud`, `device:<name>` (a device of the person's by its name), or `here`: the device that
-     * turned it on first, of those that registered it (the earliest `enabledAt`).
+     * turned it on (its switch's), else the one that did first of those that registered it (the earliest `enabledAt`).
      */
     place: z.string().min(1).max(120).default("here"),
     /** The first word for `away`, nearest it (`whenAwayWord`): what an account from before `away` reads. */
@@ -514,8 +516,80 @@ function randomMarker(): string {
   return `<<<EVENT-${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}>>>`
 }
 
-/** The account's word that its automations' runs changed, up to `seq`. */
+/** The account's word that its automations' runs changed, up to `seq`, or one of its switches. */
 export const AutomationsChangedEventSchema = z.lazy(() => z.object({ type: z.literal("automations-changed"), seq: z.number().int().positive() }))
+
+/**
+ * An automation's one switch, for every device of the account: on or off is the automation's, never a device's.
+ *
+ * `GET SWITCHES_PATH` answers `{ switches: StandingSwitch[] }`; `PUT SWITCHES_PATH` with an `AutomationSwitch` answers the
+ * `StandingSwitch` that stands after it, which is the one sent or a later decision made elsewhere (`switchStands`).
+ * Every host mirrors them. Off, the account drops every device's registration and refuses a new one, so nothing runs
+ * it, not even a device that was away when it was turned off. An account from before them answers 404, and each device
+ * then keeps its own as it did.
+ */
+export const SWITCHES_PATH = `${AUTOMATIONS_PATH}/switches`
+/** The most switches one account keeps; those of deleted automations go first, then the longest unchanged. */
+export const SWITCHES_MAX = 500
+
+export const AutomationSwitchSchema = z.lazy(() => z.object({
+  /** As its registration names it: a GitHub repository's key, `user:`, or `device:<id>/<hash>` for a folder with no repository. */
+  project: z.string().min(1).max(4096),
+  id: CloudAutomationIdSchema,
+  name: z.string().trim().min(1).max(120),
+  on: z.boolean(),
+  /** When it was decided. The account never keeps one from its future. */
+  at: z.number().int().nonnegative(),
+  /**
+   * `decision`: the person's (or a pause after failures). `kept`: what a device had when its Mako first shared its
+   * switches. `default`: a default Mako turned on by itself on a new device, which never overrides anything.
+   */
+  by: z.enum(["decision", "kept", "default"]),
+  /** The definition the person approved, so the same one is approved on every device. */
+  fingerprint: z.string().min(1).max(80).optional(),
+  /** On, but stopped after failures in a row, everywhere, until it's turned on again. */
+  paused: z.object({ reason: z.string().max(1000), at: z.number().int().nonnegative() }).optional(),
+  /** It was deleted: off, and listed nowhere. */
+  gone: z.literal(true).optional(),
+  /** Whether the device deciding has the automation itself: one that does becomes its `here` as it's turned on. */
+  here: z.boolean(),
+  /** The deciding device's name, as the person named it. Its id is its sign-in's. */
+  device: z.string().min(1).max(120).optional(),
+}))
+export type AutomationSwitch = z.infer<typeof AutomationSwitchSchema>
+
+const SwitchDeviceSchema = z.lazy(() => z.object({ id: z.string(), name: z.string().optional() }))
+/** A switch as the account keeps it and a device reads it. Read leniently: a newer field is passed over. */
+export const StandingSwitchSchema = z.lazy(() => z.object({
+  project: z.string(),
+  id: z.string(),
+  name: z.string(),
+  on: z.boolean(),
+  at: z.number(),
+  by: z.enum(["decision", "kept", "default"]).catch("decision"),
+  fingerprint: z.string().optional(),
+  paused: z.object({ reason: z.string(), at: z.number() }).optional(),
+  gone: z.literal(true).optional(),
+  /** The one device that runs it while it can, while it's on: the others leave its runs to the account. */
+  home: SwitchDeviceSchema.optional(),
+}))
+export type StandingSwitch = z.infer<typeof StandingSwitchSchema>
+export const StandingSwitchesSchema = z.lazy(() => z.object({ switches: z.array(StandingSwitchSchema) }))
+
+type SwitchDecision = Pick<AutomationSwitch, "on" | "at" | "by" | "paused">
+
+/**
+ * Whether `next` takes the place of the switch that stands. The latest decision does. What devices had before they
+ * shared one: on wins over off, since it was running, and of two on the earlier stands, so it keeps running where it
+ * was. A default never replaces anything, and a pause never turns on what's off.
+ */
+export function switchStands(was: SwitchDecision | undefined, next: SwitchDecision): boolean {
+  if (!was) return true
+  if (next.by === "default") return false
+  if (next.by === "kept") return was.by === "default" || (was.by === "kept" && next.on && (!was.on || next.at < was.at))
+  if (next.paused && !was.on) return false
+  return was.by !== "decision" || next.at >= was.at
+}
 
 /**
  * The pull requests the person's Threads opened, as the account keeps them for Fix failing checks: each Thread's host

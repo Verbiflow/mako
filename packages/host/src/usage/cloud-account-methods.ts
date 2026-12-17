@@ -935,6 +935,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       register: (automation) => cloud.registerAutomation(automation),
       unregister: (project, id) => cloud.unregisterAutomation(project, id),
       issues: () => cloud.automationIssues(),
+      switches: () => cloud.automationSwitches(),
+      setSwitch: (decided) => cloud.setAutomationSwitch(decided),
       runs: (after) => cloud.automationRuns(after),
       claim: (input) => cloud.claimAutomationRun(input),
       decline: (input) => cloud.declineAutomationRun(input),

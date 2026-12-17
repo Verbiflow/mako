@@ -673,5 +673,27 @@ await test("friction: an automation's own run is no friction of the person's, an
   assert.equal((await readFriction(dataRoot, at - DAY, Date.now())).key, reading.key, "a run's refusals leave the week's key as it was")
 })
 
+/** What `list` answers a project's Thread with: its own, and the person's beside them. */
+const Listed = z.object({ automations: z.object({ automations: z.array(z.object({ id: z.string() })), yours: z.object({ project: z.string(), automations: z.array(z.object({ id: z.string() })) }) }) })
+
+await test("the automation tool sees and turns off the person's own, from any project's Thread", async () => {
+  const folder = await project([{ id: "theirs", name: "Theirs", prompt: brief }])
+  const state = join(scratch, "tool-own")
+  const world = makeWorld(state, [folder], { user: new UserAutomations(state, { timezone: () => "UTC", defaults: [PLAIN] }) })
+  await world.automations.reading("user:")
+  const agent = { kind: "agent", session: "c0000000-0000-4000-8000-000000000001" } as const
+  const listed = await world.tool.act(agent, { action: "list", clientKey: "l" })
+  const { automations: lists } = Listed.parse(listed)
+  assert.deepEqual([lists.automations.map((each) => each.id), lists.yours.project, lists.yours.automations.map((each) => each.id)], [["theirs"], "user:", [PLAIN.id]], "a project's list says which are the person's own, and how to name them")
+  assert.equal((await world.automations.reading("user:")).automations[0]!.local.enabled, true, "shipped on")
+  const got = await world.tool.act(agent, { action: "get", id: PLAIN.id, project: "user:", clientKey: "g" })
+  assert.equal("outcome" in got && got.outcome, "got")
+  const off = await world.tool.act(agent, { action: "disable", id: PLAIN.id, project: "user:", clientKey: "d" })
+  assert.deepEqual("outcome" in off && off.outcome, "done")
+  assert.equal((await world.automations.reading("user:")).automations[0]!.local.enabled, false)
+  const relative = await world.tool.act(agent, { action: "list", project: "somewhere", clientKey: "r" })
+  assert.equal("refused" in relative && relative.refused, "no-project", "any other name is still no folder")
+})
+
 console.log(`${passed} automation default checks passed`)
 await rm(scratch, { recursive: true, force: true })

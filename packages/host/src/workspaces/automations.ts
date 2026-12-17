@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { MethodTable } from "../base/methods.js"
@@ -38,6 +39,7 @@ import {
   type AutomationDefinition,
   type AutomationDiffEntry,
   type AutomationDraft,
+  type AutomationElsewhere,
   type AutomationLocal,
   type AutomationProjectReading,
   type AutomationProposal,
@@ -48,6 +50,7 @@ import {
   type AutomationRunUsage,
   type AutomationHook,
   type AutomationsReading,
+  type AutomationSwitched,
   type AutomationTemplate,
   type AutomationTrigger,
   type AutomationView,
@@ -56,7 +59,7 @@ import {
 import { ForwardedOutcomeSchema, PROPOSAL_TTL_MS, type ForwardedOutcome, type ProposalChange } from "../contracts/config-proposals.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import { GOAL_OBJECTIVE_LIMIT, goalTokens } from "../contracts/live-goals.js"
-import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type CloudRun, type CloudRunStart, type CloudRunStarted } from "@mako/protocol/automations-cloud"
+import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
 import { shippedWidens } from "./automation-defaults.js"
@@ -68,8 +71,8 @@ import { localWords } from "@mako/protocol/computer-words"
 /**
  * Automations: stored `agents_start`s and what starts them (`contracts/automations.ts`).
  *
- * The definitions are the project's file; on/off, next runs, run records and proposals are this Mac's
- * (`AutomationStore`). It serves every project a window has open and every one with an automation on, not only the
+ * The definitions are the project's file; next runs, run records and proposals are this Mac's (`AutomationStore`). On
+ * or off is one switch for the person's whole account, mirrored here (`mirror`, `AutomationCloud`). It serves every project a window has open and every one with an automation on, not only the
  * one in front: the scheduler ticks over all of them (`AutomationScheduler`, `HostJobs` here; the cloud account's
  * Durable Object in a later slice).
  *
@@ -226,6 +229,11 @@ export interface AutomationsDeps {
    * admitted since `since`, the run's message `request` first, unless the person wrote among them. How many it folded.
    */
   fold?(conversation: string, since: number, request: string): Promise<number>
+  /**
+   * Sets the switch of an automation whose definition is on another of the account's devices
+   * (`AutomationCloud.switchElsewhere`), once this device is signed in.
+   */
+  switches?(): { switchElsewhere(key: string, id: string, on: boolean): Promise<void> } | undefined
   /** The account's webhooks (`AutomationCloud.hook`), once this Mac is signed in to one with the cloud. */
   hooks?(): { hook(name: string, provider?: AutomationHook["provider"], rotate?: boolean, secret?: string): Promise<AutomationHook> } | undefined
   now?(): number
@@ -327,6 +335,8 @@ export class Automations {
   /** What this Mac kept is read and the schedule started: `start` waits on nothing more. */
   #loaded = false
   readonly #proposals: ConfigProposals<AutomationProposal>
+  /** The account's automations whose definitions are only on other devices, as last read. */
+  #elsewhere: AutomationElsewhere[] = []
   /** Proposals being applied now: their own decision settles them, never `#settleOnAlready`. */
   readonly #applying = new Set<string>()
 
@@ -400,6 +410,19 @@ export class Automations {
     return [...new Set([...(this.#deps.user ? [USER_AUTOMATIONS] : []), ...open, ...kept])]
   }
 
+  /**
+   * Every project the person ever turned an automation on in, beside those served: what the list shows, so one that's
+   * off stays there to turn on again, and what mirrors the account's switches (`AutomationCloud`).
+   */
+  known(): string[] {
+    const store = this.#deps.store
+    const kept = store.projects().filter((project) => store.ids(project).some((id) => {
+      const local = store.local(project, id)
+      return local.approved !== undefined || local.switched !== undefined
+    }))
+    return [...new Set([...this.projects(), ...kept])]
+  }
+
   async #file(project: string): Promise<AutomationFileReading> {
     if (isUserAutomations(project)) return this.#userFile()
     const cached = this.#files.get(project)
@@ -426,8 +449,8 @@ export class Automations {
       const now = this.#now()
       if (!reading.seen.has(definition.id)) {
         // One that starts off is approved as shipped and left off: the person's switch turns it on with no review.
-        if (reading.startOff.has(definition.id)) store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: false })
-        else store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) })
+        if (reading.startOff.has(definition.id)) store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: false, switched: { at: now, by: "default", pending: true } })
+        else store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now), switched: { at: now, by: "default", pending: true } })
         fresh.push(definition.id)
         hostLog("automations", reading.startOff.has(definition.id) ? "a shipped default approved, off" : "a shipped default turned on", { automation: definition.id })
         continue
@@ -458,8 +481,11 @@ export class Automations {
 
   async read(project?: string): Promise<AutomationsReading> {
     await this.start()
-    const projects = project === undefined ? this.projects() : [project]
-    return { projects: await Promise.all(projects.map((each) => this.reading(each))) }
+    if (project !== undefined) return { projects: [await this.reading(project)] }
+    const served = new Set(this.projects())
+    const readings = await Promise.all(this.known().map((each) => this.reading(each)))
+    // One that isn't served is listed for its automations alone: a folder since deleted has none, and isn't.
+    return { projects: readings.filter((reading) => served.has(reading.project) || reading.automations.length > 0), elsewhere: this.#elsewhere }
   }
 
   async reading(project: string): Promise<AutomationProjectReading> {
@@ -642,20 +668,22 @@ export class Automations {
     }
     const local = store.local(project, definition.id)
     const fingerprint = automationFingerprint(definition)
-    if (local.enabled && !isApproved(local, fingerprint) && (clean || approveAs === fingerprint)) store.setLocal(project, definition.id, { ...approve(local, definition), nextRunAt: this.#nextRun(definition, this.#now()) })
+    if (local.enabled && !isApproved(local, fingerprint) && (clean || approveAs === fingerprint)) store.setLocal(project, definition.id, this.#decided({ ...approve(local, definition), nextRunAt: this.#nextRun(definition, this.#now()) }))
     return this.#changed(project)
   }
 
   async remove(project: string, id: string): Promise<AutomationProjectReading> {
     // A default Mako ships stays listed, so no later release turns it on again: off is how it goes.
     if (isUserAutomations(project) && (await this.#userFile()).shipped.has(id)) return this.setEnabled(project, id, false)
+    const name = (await this.#definition(project, id))?.name ?? id
     await this.#write(project, (definitions) => definitions.filter((each) => each.id !== id))
-    this.#deps.store.setLocal(project, id, { ...this.#deps.store.local(project, id), enabled: false })
+    const decided = this.#decided({ ...this.#deps.store.local(project, id), enabled: false })
+    this.#deps.store.setLocal(project, id, { ...decided, switched: { ...decided.switched!, gone: { name } } })
     return this.#changed(project)
   }
 
   /**
-   * On or off. On approves the definition as it stands now and clears a pause: at once the first time, and after an
+   * On or off, for every device of the account: decided here, then the account's switch (`AutomationCloud`). On approves the definition as it stands now and clears a pause: at once the first time, and after an
    * earlier approval only with `approve`, the fingerprint of what the file says now, given once the person saw what
    * changed since. Off passes over what was queued.
    */
@@ -672,10 +700,112 @@ export class Automations {
     const now = this.#now()
     if (!enabled) this.#dropQueued(project, id, "It was turned off before its turn.")
     store.setLocal(project, id, enabled
-      ? { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) }
-      : { ...local, enabled: false, nextRunAt: undefined })
+      ? this.#decided({ ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) })
+      : this.#decided({ ...local, enabled: false, nextRunAt: undefined }))
     hostLog("automations", enabled ? "turned on" : "turned off", { automation: id })
     return this.#changed(project)
+  }
+
+  /** Decided here now: what the account's one switch is to say (`AutomationCloud.sync`). Never earlier than what stood. */
+  #decided(local: AutomationLocal): AutomationLocal {
+    const at = Math.max(this.#now(), (local.switched?.at ?? 0) + 1)
+    return { ...local, switched: { ...local.switched, at, by: "decision", pending: true, gone: undefined, waiting: undefined } }
+  }
+
+  /**
+   * What this device has to tell the account of an automation's switch. One from before switches were shared tells what
+   * it had (`kept`). Undefined: the person never turned it on here, so there's nothing to say.
+   */
+  switchOf(view: Pick<AutomationView, "local" | "definition">): { pending: boolean; say: Omit<AutomationSwitch, "project" | "here" | "device"> } | undefined {
+    const { local, definition } = view
+    if (!local.switched && !local.enabled && local.approved === undefined) return undefined
+    const { at, by, pending } = local.switched ?? { at: local.enabledAt ?? 0, by: "kept" as const, pending: true }
+    return {
+      pending: pending === true,
+      say: { id: definition.id, name: definition.name, on: local.enabled, at, by, ...(local.approved !== undefined && { fingerprint: local.approved }), ...(local.enabled && local.paused?.kind === "failures" && { paused: { reason: local.paused.reason, at: local.paused.at } }) },
+    }
+  }
+
+  /** Automations deleted here that the account hasn't heard of yet. */
+  goneFrom(project: string): Array<{ id: string; say: Omit<AutomationSwitch, "project" | "here" | "device"> }> {
+    const store = this.#deps.store
+    return store.ids(project).flatMap((id) => {
+      const switched = store.local(project, id).switched
+      return switched?.gone && switched.pending ? [{ id, say: { id, name: switched.gone.name, on: false, at: switched.at, by: switched.by, gone: true as const } }] : []
+    })
+  }
+
+  /** A deleted automation's switch is the account's now: nothing of it is kept here. */
+  async goneHeard(project: string, id: string): Promise<void> {
+    this.#deps.store.setLocal(project, id, { ...this.#deps.store.local(project, id), switched: undefined })
+    await this.#deps.store.save()
+  }
+
+  /**
+   * The account's switch, mirrored here: on or off, paused, who runs it, and the approval of the same definition the
+   * person gave on another device. `sent`: it answers what this device told it at that time. A decision made here since
+   * then stands until the account hears it.
+   */
+  async mirror(project: string, id: string, standing: StandingSwitch, place: Pick<AutomationSwitched, "home" | "copyOf">, sent?: number): Promise<void> {
+    const store = this.#deps.store
+    const definition = await this.#definition(project, id)
+    if (!definition) return
+    const local = store.local(project, id)
+    if (local.switched?.pending && local.switched.at !== sent) return
+    const now = this.#now()
+    const switched: AutomationSwitched = { at: standing.at, by: standing.by, ...place }
+    let next: AutomationLocal = { ...local, switched }
+    if (standing.on && standing.fingerprint === automationFingerprint(definition) && !isApproved(local, standing.fingerprint)) next = approve(next, definition)
+    if (standing.on !== local.enabled) {
+      next = standing.on
+        ? { ...next, enabled: true, paused: undefined, failures: 0, enabledAt: standing.at, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) }
+        : { ...next, enabled: false, nextRunAt: undefined, cloudIssue: undefined }
+      hostLog("automations", standing.on ? "turned on from the account" : "turned off from the account", { automation: id })
+    }
+    if (standing.on && standing.paused && !next.paused) next = { ...next, paused: { kind: "failures", reason: standing.paused.reason, at: standing.paused.at } }
+    // Turned on again elsewhere after it paused: the newer decision says no pause.
+    else if (standing.on && !standing.paused && next.paused?.kind === "failures") next = { ...next, paused: undefined, failures: 0 }
+    if (isDeepStrictEqual(compact(next), compact(local))) return
+    if (!next.enabled || next.paused) this.#dropQueued(project, id, next.enabled ? "It was paused before its turn." : "It was turned off before its turn.")
+    store.setLocal(project, id, next)
+    await this.#changed(project)
+  }
+
+  /** The account couldn't be reached with a decision made here: its row says its other devices haven't heard. */
+  async switchesWait(): Promise<void> {
+    const store = this.#deps.store
+    for (const project of this.known()) {
+      let waits = false
+      for (const id of store.ids(project)) {
+        const local = store.local(project, id)
+        if (!local.switched?.pending || local.switched.waiting || local.switched.by !== "decision") continue
+        store.setLocal(project, id, { ...local, switched: { ...local.switched, waiting: true } })
+        waits = true
+      }
+      if (!waits) continue
+      await store.save()
+      this.#deps.emit({ type: "automations-changed", reading: await this.reading(project) })
+    }
+  }
+
+  /** The account's automations on other devices, as it last said. */
+  setElsewhere(elsewhere: AutomationElsewhere[]): void {
+    if (isDeepStrictEqual(elsewhere, this.#elsewhere)) return
+    this.#elsewhere = elsewhere
+    this.#deps.emit({ type: "automations-elsewhere", elsewhere })
+  }
+
+  elsewhere(): AutomationElsewhere[] {
+    return this.#elsewhere
+  }
+
+  /** The switch of one whose definition is only on another device, set in the account. */
+  async setElsewhereEnabled(key: string, id: string, enabled: boolean): Promise<AutomationElsewhere[]> {
+    await this.start()
+    const switches = this.#deps.switches?.()
+    if (!switches) throw new Error("It's on another of your devices: sign in to Mako to turn it on or off from here.")
+    await switches.switchElsewhere(key, id, enabled)
+    return this.#elsewhere
   }
 
   /**
@@ -693,7 +823,8 @@ export class Automations {
       const never = approvedDefinitionOf(local) === undefined
       if (cause.kind !== "person") return { refused: `${definition.name} runs only as the person approved it, and its definition ${never ? "was never approved" : "changed since they did"}. Ask them to review it in Automations.` }
       if (approveAs !== fingerprint) return { refused: `${definition.name} ${never ? "hasn't been approved yet" : "changed since you approved it"}: review it, then run it.` }
-      this.#deps.store.setLocal(project, id, { ...approve(local, definition), ...(local.paused?.kind === "changed" && { paused: undefined }) })
+      const approved = approve(local, definition)
+      this.#deps.store.setLocal(project, id, local.enabled ? this.#decided(approved) : approved)
       await this.#changed(project)
     }
     const occurrence = `now-${createHash("sha256").update(clientKey).digest("hex").slice(0, 16)}`
@@ -1057,7 +1188,9 @@ export class Automations {
     const paused = local.enabled && failures >= AUTOMATION_PAUSE_AFTER_FAILURES
       ? { kind: "failures" as const, reason: `Paused after ${failures} failed runs in a row. The last: ${why}`.slice(0, 1000), at: this.#now() }
       : local.paused
-    store.setLocal(project, id, { ...local, failures, ...(paused && { paused }) })
+    const next: AutomationLocal = { ...local, failures, ...(paused && { paused }) }
+    // Paused everywhere: another device taking over would only fail the same way.
+    store.setLocal(project, id, paused && !local.paused ? this.#decided(next) : next)
     if (paused && !local.paused) {
       hostWarn("automations", "paused after failures", { automation: id, failures })
       this.#dropQueued(project, id, "It was paused before its turn.")
@@ -1254,7 +1387,7 @@ export class Automations {
       for (const id of store.ids(project)) {
         const local = store.local(project, id)
         if (present.has(id) || (!local.enabled && local.approved === undefined)) continue
-        store.setLocal(project, id, { enabled: false, failures: 0 })
+        store.setLocal(project, id, { enabled: false, failures: 0, ...(local.switched?.gone && { switched: local.switched }) })
         this.#dropQueued(project, id, "It left the project's file.")
         hostLog("automations", "an automation left its file; what this Mac kept of it is cleared", { automation: id })
         left = true
@@ -1279,8 +1412,8 @@ export class Automations {
 
   /**
    * Fires the latest slot due since the last tick: late (asleep, closed) within its grace (`automationGrace`, by its
-   * cadence), once. A schedule whose preferred place is another device by name is that device's: this one runs a slot
-   * of it only when the account offers it (`offered`), so it never races the device it names.
+   * cadence), once. A schedule another device runs (its home, `runsHere`, or the place it names) is that device's: this
+   * one runs a slot of it only when the account offers it (`offered`), so it never races that device.
    */
   async #schedule(project: string, definition: AutomationDefinition, local: AutomationLocal, now: number): Promise<void> {
     const schedules = definition.triggers.filter((trigger): trigger is ScheduleTrigger => trigger.kind === "schedule")
@@ -1309,7 +1442,7 @@ export class Automations {
     // every 30 s on every idle Mac.
     if (latest !== undefined || missedOld || nextRunAt !== local.nextRunAt) await store.save()
     // Another device's slot is its own to run or miss: this one neither runs nor records it.
-    if (!(await this.#placedHere(definition))) return
+    if (!runsHere(local) || !(await this.#placedHere(definition))) return
     // A missed slot is recorded only when no catch-up runs in its place: the catch-up already says the schedule ran.
     if (latest === undefined) {
       if (missedOld) await this.#missed(project, definition, through, graceStart, automationGrace(definition, now))
@@ -1369,7 +1502,8 @@ export class Automations {
     const definitions = only ? [only] : (await this.#file(project)).definitions.filter((definition) => definition.triggers.some((trigger) => trigger.kind === "commit"))
     const enabled = definitions.filter((definition) => {
       const local = store.local(project, definition.id)
-      return local.enabled && !local.paused && isApproved(local, automationFingerprint(definition))
+      // A commit reaches every device that pulls it: only the one that runs this hears it.
+      return local.enabled && !local.paused && runsHere(local) && isApproved(local, automationFingerprint(definition))
     })
     if (!enabled.length) return
     const read = await this.#deps.head(project).catch(() => undefined)
@@ -1608,13 +1742,13 @@ export class Automations {
     if (proposal.change === "create") {
       const now = this.#now()
       this.#deps.store.setLocal(project, automation, proposal.startOff
-        ? approve({ enabled: false, failures: 0 }, after)
-        : { ...approve({ enabled: true, failures: 0 }, after), enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(after, now) })
+        ? this.#decided(approve({ enabled: false, failures: 0 }, after))
+        : this.#decided({ ...approve({ enabled: true, failures: 0 }, after), enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(after, now) }))
       hostLog("automations", proposal.startOff ? "a create was approved, off as proposed" : "a create was approved and turned on", { automation })
       return
     }
     const local = this.#deps.store.local(project, automation)
-    this.#deps.store.setLocal(project, automation, { ...approve(local, after), ...(local.enabled && { nextRunAt: this.#nextRun(after, this.#now()) }) })
+    this.#deps.store.setLocal(project, automation, local.enabled ? this.#decided({ ...approve(local, after), nextRunAt: this.#nextRun(after, this.#now()) }) : approve(local, after))
   }
 
   /** A cloud run's start, asked by the account of this cloud Thread's host (`AutomationsDeps.cloudStart`). */
@@ -1685,6 +1819,16 @@ function definitionJson(definition: AutomationDefinition): JsonValue {
 /** `local` approving `definition`: its fingerprint and the definition itself, and a pause for a change cleared. */
 function approve(local: AutomationLocal, definition: AutomationDefinition): AutomationLocal {
   return { ...local, approved: automationFingerprint(definition), approvedDefinition: definitionJson(definition), ...(local.paused?.kind === "changed" && { paused: undefined }) }
+}
+
+/** Whether this device starts its runs itself: it's its home, or nothing says another is. Offered, any device runs one. */
+function runsHere(local: Pick<AutomationLocal, "switched">): boolean {
+  return local.switched?.copyOf === undefined && local.switched?.home?.self !== false
+}
+
+/** Without what's absent, as it's kept: two states that read the same compare the same. */
+function compact(local: AutomationLocal): JsonValue {
+  return JsonSchema.parse(JSON.parse(JSON.stringify(local)))
 }
 
 const CHANGED_REASON = "Its definition changed after you turned it on (a pull, or an edit outside Mako). Turn it on again to run what it says now."
@@ -1832,6 +1976,7 @@ export function declareAutomationMethods(methods: MethodTable, automations: Auto
   methods.handle("mako:automations-save", (project: string, definition: JsonValue, replaces?: string, approve?: string) => automations.save(project, definition, replaces, approve))
   methods.handle("mako:automations-delete", (project: string, id: string) => automations.remove(project, id))
   methods.handle("mako:automations-enabled", (project: string, id: string, enabled: boolean, approve?: string) => automations.setEnabled(project, id, enabled, approve))
+  methods.handle("mako:automations-elsewhere", (key: string, id: string, enabled: boolean) => automations.setElsewhereEnabled(key, id, enabled))
   methods.handle("mako:automations-run-now", (project: string, id: string, clientKey: string, approve?: string) => automations.runNow(project, id, clientKey, { kind: "person" }, approve))
   methods.handle("mako:automations-run-waiting", (project: string, id: string, occurrence: string, place: "here" | "cloud") => automations.runWaiting(project, id, occurrence, place === "cloud" ? "cloud" : "here"))
   methods.handle("mako:automations-decide", (proposal: string, approve: boolean) => automations.decide(proposal, approve, "view"))

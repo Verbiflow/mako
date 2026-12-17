@@ -3,7 +3,6 @@ import { causeWords, localTime, nextRunOf, nextRunTitle, whenAheadIn } from "@/l
 import type { RunLineProps } from "./automation-run-line"
 import { automations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
-import { localWords } from "@mako/protocol/computer-words"
 
 /** The run line's words (`AutomationRunLine`), read once a Thread turns out to be an automation's run. */
 export function AutomationRunWords({ run, heard, asked, view }: RunLineProps) {
@@ -36,7 +35,7 @@ export function AutomationRunWords({ run, heard, asked, view }: RunLineProps) {
       ) : view && !view.local.enabled ? (
         <>
           {heard ? <span aria-hidden>·</span> : null}
-          <span className="shrink-0">{localWords("off on this Mac")}</span>
+          <span className="shrink-0">off</span>
         </>
       ) : null}
       {view?.shipped && view.local.enabled ? (

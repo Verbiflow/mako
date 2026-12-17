@@ -9,7 +9,8 @@ model, access, place, worktree with a branch template), `thread: new|standing`, 
 timezone, `commit`, `manual` here; GitHub, Slack, Linear, Sentry and webhook ones the cloud fires once it registers
 them), an optional gate (a command whose exit 1 skips and whose JSON `key` dedupes), limits and a result kind.
 Definitions are the project's `.mako/automations.json` (the reader takes the first shape too and keeps what it can't
-read word for word); on/off, next runs, run records and agents' proposals are the host's, in
+read word for word); on/off is the account's, one for every device ("One switch for every device" below); next runs,
+run records, approvals, agents' proposals and this device's copy of the switch are the host's, in
 `<dataRoot>/automations/state.json` (`AutomationStore`), keyed by project and id. `Automations`
 (`workspaces/automations.ts`) serves every project a window has open and every one with an automation on, ticked by
 `AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later). A run is recorded before its
@@ -90,10 +91,52 @@ still match. A moved target stays unavailable until it returns. A conversation I
 The host records the selected conversation before dispatch and fails closed if it cannot save it.
 Only work still marked as prepared may start after a crash. An uncertain dispatch waits for evidence or timeout.
 
+## One switch for every device
+
+An automation is on or off for the person, not for a device. On/off was each host's own until 2026-12-17: turned off on
+one computer, an automation still ran each morning on the other, which nothing on the first one said. Now the account
+keeps one switch for each project key and id (`/v1/automations/switches`, `AutomationSwitchSchema`), and turning it on or
+off anywhere, by the person or by an agent they allowed, sets it for all of them.
+
+- **The project key** is the GitHub one, `user:` for the person's own, or `device:<device>/<hash of the folder>` for a
+  folder with no GitHub repository: it's on that device alone and still has its switch everywhere.
+- **The latest decision stands** (`switchStands`). What a device had before it first shared (`kept`) yields to any
+  decision, and where two devices kept different ones, on stands: an automation that ran somewhere goes on running until
+  the person says otherwise. A shipped default that turns itself on for a new install (`default`) never replaces anything,
+  so a new computer can't bring back what was turned off. A pause (failures in a row) is shared the same way, and turning
+  it on anywhere clears it.
+- **Off reaches a device that hasn't heard.** The account drops every device's registration as the switch goes off and
+  refuses a new one, and a signed-in host claims each scheduled run from the account before it starts (`wantsCloud`), so
+  a claim is refused. A change made with no connection holds here at once and is sent when there is one
+  (`AutomationLocal.switched.pending`); the row says it's waiting.
+- **One device is its home** (`switched.home`): the one it was turned on from. Only the home fires its schedule and commit
+  triggers and runs its gate; any other runs what the account offers it (`runsHere`). A home that's removed or signed out
+  leaves the role to the next device that registers.
+- **Approval goes with the definition.** One approved on one device is approved on another where its fingerprint is the
+  same. A different one (a checkout on another branch) still pauses there for the person to review.
+- **What only another device has** is listed under On your other devices with its switch (`mako:automations-elsewhere`).
+  An automation that's off stays in the list, and so does one whose project no window has open. Two checkouts of one
+  project on a device show one switch, and one of them runs it (`switched.copyOf`).
+- **Signed out, or on an account that has no switches yet** (it answers 404), each device keeps its own switch as before.
+
+`test-automations-switch.ts` runs two hosts against one account for all of this.
+
+## Approvals nobody is there to give
+
+A run below full access can stop at an approval card, and nobody may be there to answer it. Two things keep that to what
+the person chose:
+
+- Mako answers for its own tools that only read, where the harness asks before every MCP tool whatever its server lists
+  (`asksReadOnlyTools` on the ACP source, `readOnlyMakoOption`). Antigravity does, and a run waited on `worktree_status`
+  (2026-12-17). It's held to what that grant listed with `readOnlyHint`; every other tool is still asked.
+- An access level the harness doesn't have runs on the widest below it, never above (`childMode`). Antigravity has no
+  Auto, so an automation asking for it runs on Accept edits and stops at each command. The editor and the automation's
+  page say so (`accessLoweredWords`).
+
 ## Where a run happens
 
 Every place is equal: this Mac, another Mac, a Linux machine and the cloud. A definition names a **preferred place**
-(`start.place`: `here`, the device that turned it on; `device:<name>`, one of the person's devices by the name it has in
+(`start.place`: `here`, its home, the device that turned it on; `device:<name>`, one of the person's devices by the name it has in
 the account; or `cloud`) and an **away order** (`start.whenAway`, an ordered list of `devices`, `cloud` and `wait`). The
 account decides each occurrence of an automation it holds in one transaction, so exactly one place runs it:
 
@@ -114,10 +157,11 @@ editor, a template, Make this an automation, an agent's create proposal) writes 
 (`newAwayOrder`); one that only reads this device's history should write `["wait"]`. The editor and the page keep the
 first word while the order it says doesn't change.
 
-On a Mac (`Automations`, `AutomationCloud`): a schedule registers with the account whenever its place isn't `here` or
-its order is anything but `["wait"]` (`wantsCloud`); every device that approved the fingerprint registers it under its
+On a Mac (`Automations`, `AutomationCloud`): every schedule registers with the account (`wantsCloud`), so each slot is
+claimed there and runs once; on an account with no switches, only one whose place isn't `here` or whose order is
+anything but `["wait"]`. Every device that approved the fingerprint registers it under its
 own name (`CloudAutomation.device`), with its order (`away`, beside `whenAway` as its nearest word for an account
-from before the order, `whenAwayWord`) and its grace (`waitGraceMs`). A device whose place is another device by name
+from before the order, `whenAwayWord`) and its grace (`waitGraceMs`). A device that isn't its home, or whose place is another device by name
 doesn't fire that schedule itself: it runs a slot only when offered, as preferred or as a fallback, and an offered run
 always runs here, whatever place it names. Run now runs here. A Mac's own catch-up after sleep uses the same grace
 (`automationGrace`). The runs feed is read with `v=AUTOMATIONS_RUNS_VERSION` (2): `missed` and `placedBecause` reach
@@ -187,10 +231,11 @@ The person's own automations live in no project: the project `user:` (`USER_AUTO
 `UserAutomations` (`workspaces/user-automations.ts`, `<dataRoot>/automations/user.json`) and run in a Chats folder of
 their own (`Automations` under the chats root). Automations shows them first, as Yours, each with its switch on the row.
 Mako ships four there, defined in code (`automation-defaults.ts`); three are on for every person: **Loose ends**, weekdays at
-08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter, **Agent friction**, Mondays
+08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter (so a default's fingerprint differs
+between installs, and the account keeps its home's), **Agent friction**, Mondays
 at 09:00, and **Fix failing checks**, below. The first two are each chat access, a standing Thread, a token budget (150k, 300k: a run's first call writes the harness's instructions to its cache, which counts) and a timeout (15, 30 minutes), and waits
 for this device when it was away. The file keeps only what the person changed: the install's salt, which defaults it
-has turned on once (`seen`, so one the person turned off stays off), their edits and any of their own. The release's
+has turned on once (`seen`, so one the person turned off stays off; the account's switch holds it off on a new device too), their edits and any of their own. The release's
 definition is approved as shipped; a later release whose definition reads or does more (`shippedWidens`: access,
 budget, timeout, runs a day, place, workspace, gate, triggers' kinds, result, thread or route) pauses it for the person
 to approve, and any other change is approved with the release. Deleting one turns it off. The first run's message says
