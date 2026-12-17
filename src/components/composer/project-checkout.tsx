@@ -1,4 +1,6 @@
-import type { ProjectPreview } from "@mako/host/contracts/synced-project"
+import { peerReadRefusal } from "@mako/host/contracts/host-connection"
+import { hostWords } from "@/lib/mend"
+import { PROJECT_PATH_TOO_LONG, PROJECT_SPACE_NEEDED, type ProjectPreview } from "@mako/host/contracts/synced-project"
 import { useState } from "react"
 import { FolderOpenIcon } from "lucide-react"
 import { Action } from "@/components/ui/kit"
@@ -19,10 +21,16 @@ export function ProjectCheckout({ choice }: { choice?: ProjectDevice | undefined
     try {
       const next = await actions.projectHere(choice, preview)
       if (next) review(next)
-    } catch {
+    } catch (error) {
       review(undefined)
-      explain(preview ? "Couldn’t open all repositories. Check Git access and disk space, or choose a local folder." :
-        "Couldn’t verify this project’s GitHub repositories. Start on its device or choose a local folder.")
+      const words = hostWords(error)
+      const refusal = peerReadRefusal(words)
+      const local = [PROJECT_PATH_TOO_LONG, PROJECT_SPACE_NEEDED].find(message => words.endsWith(message))
+      if (local) explain(local)
+      else if (refusal === "sharing") explain(`Check that this Thread is shared on ${choice.name}, then reopen the project.`)
+      else if (refusal === "placement") explain("Reopen the project to check which device runs this Thread.")
+      else explain(preview ? "Couldn’t open all repositories. Check Git access or choose a local folder." :
+        `Couldn’t verify this project on ${choice.name}. Check the connection and each repository’s GitHub origin.`)
     } finally {
       setBusy(false)
     }
@@ -34,7 +42,7 @@ export function ProjectCheckout({ choice }: { choice?: ProjectDevice | undefined
       {problem && <p role="alert" className="mt-3 text-ui">{problem}</p>}
       {choice && preview && account?.status === "signed-in" && preview.device === account.device.id && (
         <div className="mt-4 space-y-3 text-ui">
-          <p>Use a matching checkout on {account.device.name} or clone the pushed version with local Git. Work in progress stays on {choice.name}.</p>
+          <p>Use the existing checkout on {account.device.name} as it is, or clone the default branch if none matches. This starts a new Thread. Unpushed commits and edits stay on {choice.name}.</p>
           <ul className="max-h-44 overflow-auto break-all text-label">
             {preview.repositories.map(({ remote, path }) => <li key={path}>{path && <span className="text-muted-foreground">{path} · </span>}{remote}</li>)}
           </ul>

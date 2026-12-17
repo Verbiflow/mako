@@ -1,8 +1,10 @@
 import { lstat, realpath } from "node:fs/promises"
-import { join, relative, sep } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { Git } from "@mako/git"
 import { z } from "zod"
+import { checkoutFailure } from "../base/project-clone.js"
+import { locateCheckout } from "../base/checkout-location.js"
 import { onWindows } from "../base/platform.js"
 import type { Json } from "@mako/protocol"
 import { ProjectSlotSchema } from "@mako/protocol/handoff-project"
@@ -14,6 +16,7 @@ import { linkableLocalFolder } from "../contracts/local-folder.js"
 import type { ProjectHere, ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
 import { projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { discoverRepositories, MAX_PROJECT_REPOSITORIES } from "../git/index.js"
+import { verifyReturningWorktree } from "../workspaces/index.js"
 import type { ThreadStore } from "../threads/index.js"
 import { readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import type { PlacedCheckouts } from "./placed-checkouts.js"
@@ -42,14 +45,26 @@ const Repositories = z.lazy(() => z.array(z.object({
 }))
 
 /** Git's upward search must never turn a subfolder into the repository that surrounds it. */
-export async function projectOrigins(git: Git, folder: string): Promise<ProjectPreview["repositories"]> {
+export async function projectOrigins(git: Git, folder: string, side: "source" | "destination" = "source"): Promise<ProjectPreview["repositories"]> {
   if (!linkableLocalFolder(folder, onWindows())) throw new Error(unavailable)
   const base = await realpath(folder)
   const found = await discoverRepositories(base, { maxRepositories: MAX_PROJECT_REPOSITORIES })
   if (found.limited || !found.roots.length) throw new Error(unavailable)
   const members = []
   for (const root of found.roots) {
-    if (!(await lstat(join(root, ".git"))).isDirectory() || await realpath(root) !== root) throw new Error(unavailable)
+    if (await realpath(root) !== root) throw new Error(unavailable)
+    const marker = await lstat(join(root, ".git"))
+    if (!marker.isDirectory()) {
+      // A published project can itself be a linked checkout. Never follow an arbitrary
+      // member pointer, a submodule or a Thread's .git file copied into the project.
+      if (side !== "source" || root !== base || !marker.isFile()) throw new Error(unavailable)
+      const checkout = await locateCheckout(root)
+      if (!checkout?.linked) throw new Error(unavailable)
+      const main = await realpath(checkout.linked.repoRoot)
+      const registration = await realpath(checkout.gitDir)
+      if (dirname(registration) !== join(main, ".git", "worktrees")) throw new Error(unavailable)
+      await verifyReturningWorktree(git, root, main)
+    }
     const origin = await git.output(root, ["remote", "get-url", "origin"]).catch(() => "")
     members.push({ path: relative(base, root).split(sep).join("/"), remote: githubRepositoryUrl(origin) })
   }
@@ -102,7 +117,7 @@ export async function projectHere(git: Git, checkouts: PlacedCheckouts, request:
   const name = nameOf(request.folder)
   if (repositories[0]!.path && !portable(name)) throw new Error(unavailable)
   const found = await checkouts.openProject(request, preview, name, async () => await destination() === device)
-  if ("refused" in found) throw new Error("Git couldn’t open every repository here. Check access or start on the original device.")
-  if (!isDeepStrictEqual(await projectOrigins(git, found.folder), repositories) || await destination() !== device) throw new Error(changed)
+  if ("refused" in found) throw new Error(checkoutFailure(found.refused) ?? "Git couldn’t open every repository here. Check access or start on the original device.")
+  if (!isDeepStrictEqual(await projectOrigins(git, found.folder, "destination"), repositories) || await destination() !== device) throw new Error(changed)
   return found
 }

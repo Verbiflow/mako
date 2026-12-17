@@ -37,6 +37,9 @@ set -e
 test -n "$MAKO_GIT_HEADER"
 test -z "$GIT_CONFIG_GLOBAL" && test -z "$GIT_CONFIG_PARAMETERS" || exit 1
 test "$GIT_ALLOW_PROTOCOL" = https
+case "$*" in
+  *"/too-long") echo "fatal: private details: Filename too long" >&2; exit 128;;
+esac
 export GIT_ALLOW_PROTOCOL=file
 exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/shop.git" "$@"
 `, { mode: 0o700 })
@@ -93,8 +96,12 @@ exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/s
   let checks = 0
   assert.equal(await desktopGitRead(input, { ...access, identity: async () => ++checks === 1 ? "1001" : "1002" }), false)
   assert.equal(existsSync(folder), false, "discard a clone if identity changed during Git")
+  const tooLong = join(root, "too-long")
+  await assert.rejects(desktopGitRead({ ...input, folder: tooLong }, access), (error: Error) =>
+    error.message.startsWith("A file path is too long") && !error.message.includes("private details"))
+  assert.equal(existsSync(tooLong), false)
   assert.equal(await desktopGitRead(input, access), true)
-  assert.equal(revoked, 3)
+  assert.equal(revoked, 4)
   assert.equal(await desktopGitRead(input, access), false, "no reuse of an existing folder")
   process.env.PATH = original.PATH
   assert.equal(git("-C", folder, "rev-parse", "HEAD"), git("-C", "source", "rev-parse", "HEAD"))

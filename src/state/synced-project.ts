@@ -46,7 +46,7 @@ interface Group {
   busy: boolean
   listed: boolean
   local?: string
-  devices: Map<string, ProjectDevice>
+  devices: Map<string, { place: ProjectDevice; live: boolean }>
 }
 
 function group(): Group {
@@ -60,7 +60,11 @@ function include(target: Group, key: string, row: AcpConversation, account?: Acc
     const place = owner(row, account)
     if (!place || worktreePathKey(place.folder) !== key) return
     const held = target.devices.get(place.source.device)
-    if (!held || held.offline && !place.offline) target.devices.set(place.source.device, place)
+    // For a new draft prefer an owner that actually answered over a catalog row alone.
+    // Never replace an existing draft’s source or treat a live answer as permission.
+    const live = row.kind === "live" && !!row.hydrated && !place.offline
+    if (!held || (held.place.offline && !place.offline) || (live && !held.live))
+      target.devices.set(place.source.device, { place, live })
   } else if (row.kind === "live" && row.session.nativeId && worktreePathKey(row.cwd) === key) {
     target.local = row.cwd
   } else return
@@ -72,7 +76,7 @@ function include(target: Group, key: string, row: AcpConversation, account?: Acc
 }
 
 function location(folder: string, target: Group): SyncedProject | undefined {
-  if (target.listed) return { folder, local: target.local, devices: [...target.devices.values()] }
+  if (target.listed) return { folder, local: target.local, devices: Array.from(target.devices.values(), item => item.place) }
 }
 
 function nativeRoot(thread: ThreadRef) {

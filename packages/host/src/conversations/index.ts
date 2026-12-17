@@ -692,7 +692,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     desktop: deps.machineNotices ? undefined : deps.account,
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
-    known: () => [...(threads.store?.worktrees().map((worktree) => worktree.repoRoot) ?? []), ...live.summaries().flatMap((summary) => summary.session.cwd ?? [])],
+    worktrees: () => threads.store?.worktrees() ?? [],
+    known: () => live.summaries().flatMap(summary => summary.session.cwd ?? []),
   })
   // The checks each repository's branches require, read once and kept: a pull request wait settles only once they ran.
   const requiredChecks = new RequiredChecks()
