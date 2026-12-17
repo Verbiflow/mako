@@ -6,6 +6,7 @@ import { isTurnStart } from "@mako/sessions/live-content"
 import { mediaFacts } from "@mako/sessions/turn-media"
 import type { JsonObject, JsonValue } from "./json.js"
 import type { ContextManifest } from "./conversation-control.js"
+import { CHILDREN_BINDING, type ChildStateReading } from "./native-agents.js"
 import type { LiveSnapshot } from "./live-conversations.js"
 import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot } from "./live-history.js"
 
@@ -391,6 +392,33 @@ export function* historyJsonChunks<Value>(value: Value, size: number): Generator
   if (pending) yield pending
 }
 
+/** A passive reader needs standing and whether an idle Fin is waiting. Never carry its asks or reports. */
+function peerStanding(state: ChildStateReading): ChildStateReading {
+  switch (state.kind) {
+    case "working": return { kind: state.kind }
+    case "idle": return { kind: state.kind, waitingOn: state.waitingOn?.slice(0, 1) }
+    case "blocked": return { kind: state.kind, on: state.on, question: "" }
+    case "ended": return { kind: state.kind, outcome: state.outcome, unfinished: state.unfinished }
+    case "queued": return { kind: state.kind, ahead: state.ahead, reason: state.reason }
+    case "starting": return state
+  }
+}
+
+/** Only the published identities and standing are needed to prove a roster. Preserve every
+ * same-device edge, even an incomplete one that prevents the receiver confirming the set. */
+function peerHead(view: LiveSnapshot) {
+  const { session, sessionId, threadId, epoch, revision, nativeAgents } = view
+  const agents = nativeAgents?.agents.filter(agent => agent.bindingId === CHILDREN_BINDING).map(agent => {
+    const { bindingId, provider, title, startedAt, observedAt, settledAt, since, child } = agent
+    return { bindingId, provider, title, startedAt, observedAt, settledAt, since, child: child && {
+      thread: child.thread, session: child.session, conversation: child.conversation, nativeId: child.nativeId,
+      place: child.place, name: child.name, state: child.state && peerStanding(child.state),
+    } }
+  })
+  return { session: { id: session.id, harness: session.harness, nativeId: session.nativeId },
+    sessionId, threadId, epoch, revision, nativeAgents: nativeAgents && { limited: nativeAgents.limited, agents } }
+}
+
 /** Only a new request can capture a value. Parts address that same answer. */
 export type HistoryRequest = Exclude<LiveHistoryRead, { kind: "part" }>
 /** What a history read answers: a snapshot, a page, an entry whole, or the record an entry was read from. */
@@ -438,29 +466,43 @@ export class HistoryRecords {
     try {
       const value = await load(input)
       const wide = input.kind === "snapshot" && input.wide
-      const frame = passive ? this.#page(id, value, passive, wide) : this.open(id, value, wide)
-      return { frame, value }
+      if (!passive) return { frame: this.open(id, value, wide), value }
+      const stride = wide && passive === "peer" ? SNAPSHOT_CHUNK_CHARS : LIVE_HISTORY_CHUNK_CHARS
+      // The window's requests and controls can outweigh its entire display budget. Project
+      // after publication filtering and keep the original capture for cursors and output proof.
+      const page = passive === "peer" && value && "blocks" in value && value.history ? value : undefined
+      const head = page && "session" in page ? peerHead(page) : undefined
+      const body = page ? { ...head, blocks: page.blocks, base: page.base && { entries: page.base.entries, start: page.base.start },
+        history: page.history && { token: page.history.token, before: page.history.before,
+          blockStart: page.history.blockStart, blockEnd: page.history.blockEnd } } : value
+      const frame = this.#page(id, historyJsonChunks(body, stride), passive)
+      if (frame) return { frame, value }
+      // A single giant entry may still exceed the limit. A separate complete roster can
+      // stand on its own, never as an empty transcript or a partial set of identities.
+      if (head?.nativeAgents?.limited === false) {
+        const roster = this.#page(id, historyJsonChunks({ ...head, rosterOnly: true }, stride), passive)
+        if (roster) return { frame: roster }
+      }
+      return { frame: { record: crypto.randomUUID(), offset: 0, data: "", total: 0, next: null } }
     } finally {
       this.#opening--
     }
   }
 
-  #page(id: string, value: HistoryValue, kind: "peer" | "project", wide = false): LiveHistoryChunk {
+  #page(id: string, chunks: Generator<string>, kind: "peer" | "project"): LiveHistoryChunk | undefined {
     const record = crypto.randomUUID()
-    const stride = wide && kind === "peer" ? SNAPSHOT_CHUNK_CHARS : LIVE_HISTORY_CHUNK_CHARS
     const limit = kind === "peer" ? PEER_PAGE_FRAMES : PROJECT_PAGE_FRAMES
     const parts: LiveHistoryChunk[] = []
     let bytes = 0
     let offset = 0
     let last: LiveHistoryChunk | undefined
-    for (const data of historyJsonChunks(value, stride)) {
+    for (const data of chunks) {
       // A single frame always fits, even at three UTF-8 bytes per code unit.
       if (kind === "peer" && last) {
         if (!bytes) bytes = new TextEncoder().encode(last.data).byteLength
         bytes += new TextEncoder().encode(data).byteLength
       }
-      // An empty end frame means there is no complete page in the requested bounds.
-      if (parts.length === limit || bytes > PEER_PAGE_BYTES) return { record, offset: 0, data: "", total: 0, next: null }
+      if (parts.length === limit || bytes > PEER_PAGE_BYTES) return
       last = { record, offset, data, next: offset + data.length }
       parts.push(last)
       offset += data.length

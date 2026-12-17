@@ -56,6 +56,9 @@ const Identity = z.lazy(() => z.object({
   epoch: z.string().max(512).optional(),
   revision: Index,
 }))
+const RosterOnly = z.lazy(() => z.object({
+  rosterOnly: z.literal(true), blocks: z.never().optional(), base: z.never().optional(), history: z.never().optional(),
+}))
 const Complete = z.lazy(() => z.object({
   nativeAgents: z.object({ agents: z.array(FinDisplay).max(512), limited: z.literal(false) }),
 }))
@@ -107,6 +110,7 @@ function readingEntry(entry: Entry): Entry {
 export type Earlier = Extract<LiveHistoryRead, { kind: "earlier" }>
 
 export interface PeerPage {
+  rosterOnly?: true
   entries: Entry[]
   next?: Earlier
   identity?: z.infer<typeof Identity>
@@ -156,6 +160,12 @@ export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined
     if (frame.next === null) {
       if (frame.total !== text.length) return
       const value: Json = JSON.parse(text)
+      if (!earlier && RosterOnly.safeParse(value).success) {
+        const identity = peerIdentity(row, value)
+        const roster = identity && locations(value, row)
+        if (identity && roster) return { identity, roster, rosterOnly: true, entries: [] }
+        return
+      }
       return peerSnapshot(row, value, earlier, outputs && !part ? frame.outputs : undefined)
     }
     if (frame.next !== text.length || (frame.total !== undefined && frame.total <= text.length)) return

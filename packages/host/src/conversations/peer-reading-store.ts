@@ -329,6 +329,7 @@ export class PeerReadingStore {
   }
 
   save(id: string, row: PeerReadingRow, page: PeerPage, now: number, stamp?: string, enrollment?: string): { stamp: string; next?: Earlier } | undefined {
+    if (page.rosterOnly) return
     const held = this.head(id)
     const { identity } = page
     if (identity?.epoch && held?.epoch === identity.epoch && identity.revision < held.version) return
