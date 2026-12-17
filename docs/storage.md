@@ -156,6 +156,12 @@ while provider work stays unchanged. If it frees memory, it carries that informa
 the exact journal revision it released. Restarting the host clears it. Loading a journal that needs
 recovery can change its saved state and require a fresh review.
 
+An idle Session can also reload its history into memory during review. Filling an empty view
+from the complete native record already named by its only binding preserves the choice when
+the journal stores that history by reference. The host still verifies the record itself at
+confirmation. Replacing a loaded view, reading only part of the record or changing what the
+journal keeps breaks this chain.
+
 Before taking the write lock, review waits for revisions already queued on the journal writer.
 The journal must still be current with the live summary. A parent edit, even a queued message
 or streaming update before its next flush, invalidates the selection. No permission or exception

@@ -346,6 +346,7 @@ export class LiveConversations {
       loadSliced: (id) => this.records.loadSliced(id),
       request: (id, requestId) => this.records.request(id, requestId),
       add: (resident) => this.records.add(resident),
+      restoreBase: (resident, base) => this.displayChange(resident, { base }),
       control: conversationControl,
       flush: (resident, committed) => this.flush(resident, committed),
       noteWork: (resident) => this.noteWork(resident),
@@ -2876,9 +2877,9 @@ export class LiveConversations {
     return true
   }
 
-  /** An unsent suggestion, wait line and Fin roster are absent from the
-   * journal. Only extend an unbroken chain from a saved snapshot. */
-  private displayChange(resident: Resident, change: Pick<LiveSnapshot, "turnWait" | "suggestion" | "nativeAgents">): void {
+  /** Only extend an unbroken chain from a saved snapshot for a change the journal omits. */
+  private displayChange(resident: Resident, change:
+    Pick<LiveSnapshot, "turnWait" | "suggestion" | "nativeAgents"> | { base: NonNullable<LiveSnapshot["base"]> }): void {
     const previous = resident.snapshot
     const next = { ...previous, ...change }
     const revision = this.reviewRevisions.get(previous) ?? (previous === resident.journalSnapshot ? previous.revision : undefined)
