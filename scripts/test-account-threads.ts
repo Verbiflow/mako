@@ -1254,9 +1254,7 @@ test("a Fin qualifies by its own work or start when its parent is expired or has
   assert.deepEqual(ids(select({ ...parent, activityAt: new Date(NOW).toISOString() })), expected)
   assert.deepEqual(ids(select({ ...parent, nativeId: undefined })), expected)
   assert.deepEqual(ids(select(parent, "/parent", NOW + 1)), expected.slice(0, 2))
-  assert.deepEqual(select({ ...parent, state: "working" }, "/parent").sessions.map(item => [item.nativeId, item.tier]), [
-    ["parent", "now"], ["native-2", "now"], ["native-5", "now"], ["native-3", "week"],
-  ], "working in the parent cannot turn an old Fin into live work")
+  assert.deepEqual(ids(select({ ...parent, state: "working" }, "/parent")), ["parent", "native-2", "native-3", "native-4", "native-5"])
   assert.deepEqual(ids(select({ ...parent, fins: undefined }, "/parent")), [])
   assert.deepEqual(select(parent).sessions.map(item => [item.thread, item.busy, item.tier]), [
     [parent.thread, true, "now"], [parent.thread, true, "now"], [parent.thread, false, "week"],
@@ -3028,46 +3026,6 @@ test("the last work in a legacy journal survives a later checkpoint or import", 
   } finally {
     db.close()
   }
-})
-
-test("the upload inventory ranks the full roster by work and keeps the older copies behind the window", () => {
-  const hour = 3_600_000
-  const ago = (hours: number) => NOW - hours * hour
-  const old = ago(400)
-  const agents = Array.from({ length: 105 }, (_, index): NativeAgent => {
-    const state: ChildState = index === 0 ? { kind: "working" } : { kind: "ended", outcome: "done" }
-    return {
-      nativeId: `mako-child:${index}`, title: `fin-${index}`, work: "agent", background: true, state: entryState(state),
-      bindingId: CHILDREN_BINDING, provider: "claude", observedAt: old, startedAt: old,
-      child: { thread: ThreadIdSchema.parse(uuid(201 + index)), name: `fin-${index}`, origin: "started", state, conversation: `fin-${index}` },
-    }
-  })
-  const refs = agents.map((_, index) => nativeRow(index + 1, old))
-  const paths = new ReportWindow(refs)
-  const summaries = [96, 2, 3, 360, 192, 200].map((hours, i) => summary(`c-${i + 1}`, ago(hours), { nativeId: `session-${i + 1}` }))
-  const sources = host(summaries, { threads: Object.fromEntries(summaries.map((s, i) => [s.session.id, 100 + i])), work: [work("c-3", "running")], archived: ["c-6"] })
-  const moved = new Map([["fin-0", ago(1)], ["fin-1", ago(12)], ["fin-2", ago(200)], ["fin-104", ago(0.5)]])
-  let unlisted: ReportedSession[] = []
-  const rows = ownedSessions({ ...sources, roster: id => id === "c-1" ? agents : [], lastMoved: id => moved.get(id), unlisted: rest => { unlisted = rest } })
-  const parent = rows.find(row => row.conversation === "c-1")!
-  assert.equal(parent.fins?.length, LISTED_FINS)
-  const natives = new Map(refs.map(ref => [`claude\n${ref.nativeId}`, ref.sessionId!]))
-  for (const row of [...rows, ...unlisted]) natives.set(`codex\n${row.nativeId}`, row.session)
-  natives.delete("claude\nnative-100")
-  natives.set("codex\npathless", uuid(2000))
-  const scope = uploadScope(rows, { onBattery: false, lowPower: false, percent: 100 }, (_, id) => "/" + id, NOW,
-    new Map([[parent.thread, [...refs, ...refs]]]), paths.fins(new Set(), () => parent.thread),
-    { natives, copies: "copies", originals: "originals", unlisted })
-  assert.deepEqual(scope.sessions.map(({ nativeId, tier }) => [nativeId, tier]), [
-    ["native-1", "now"], ["session-3", "now"], ["native-105", "day"], ["session-2", "day"], ["native-2", "day"], ["session-1", "week"],
-  ])
-  const inventory = scope.inventory!
-  assert.deepEqual(inventory.keys.slice(6, 9), ["codex\nsession-5", "claude\nnative-3", "codex\nsession-4"])
-  assert.equal(inventory.keys.at(-1), "codex\npathless")
-  assert.equal(inventory.keys.length, natives.size)
-  assert.equal(inventory.readings?.length, natives.size - 7)
-  assert.ok(inventory.readings?.some(item => item.key === "claude\nnative-104"), "a quiet Fin outside the compact roster gets a reading path")
-  assert.ok(!inventory.keys.includes("claude\nnative-100") && !inventory.keys.includes("codex\nsession-6"))
 })
 
 test("a recent result beyond the compact Fin roster keeps only its own copies eligible", () => {

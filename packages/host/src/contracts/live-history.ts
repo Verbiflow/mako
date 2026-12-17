@@ -18,8 +18,6 @@ export type LiveHistoryAddress = z.infer<typeof LiveHistoryAddressSchema>
 
 export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("snapshot"), wide: z.literal(true).optional(),
-    // A selection in this window may use the desktop's watched view. Removed before forwarding.
-    opening: z.literal(true).optional(),
     // The reader may acknowledge two recently saved shows from this owner. Neither digest grants a read.
     outputs: z.union([z.literal(true), z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(2)]).optional(),
     from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),

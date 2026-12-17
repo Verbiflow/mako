@@ -1071,8 +1071,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     return store.publication(publicationOwner() ?? "")
   }
   const quietSessions = new QuietSessions(() => late.cloud, (folder) => historyProject(checkoutRepositories, folder))
-  // Replace the same Threads as the live list. The upload inventory also needs activity outside its cut.
-  const unlisted = new Map<string, ReturnType<typeof ownedSessions>>()
   // Incremental reports select the same account as the whole inventory.
   const reportedRows = (conversations?: ReadonlySet<string>, paths?: ReadonlySet<string>) => {
     const live = late.conversations?.live
@@ -1088,15 +1086,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const allowed = deviceInventory ? publication() : undefined
     const make = () => ownedSessions({
       publication: allowed,
-      unlisted: deviceInventory ? rows => {
-        if (affected) for (const thread of affected.threads) unlisted.delete(thread)
-        else unlisted.clear()
-        for (const row of rows) {
-          const held = unlisted.get(row.thread)
-          if (held) held.push(row)
-          else unlisted.set(row.thread, [row])
-        }
-      } : undefined,
       summaries: () => live.summaries(only),
       native: () => affected?.natives ?? window.rows,
       activity: (path) => activity[path],
@@ -1245,7 +1234,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   if (!fixtureDesk && config.machineAgentFd === undefined) {
     uploads = new SessionUploads({
       rows: () => sessions.listed(),
-      unlisted: () => [...unlisted.values()].flat(),
       enrollment,
       natives: () => publication().natives,
       path: (harness, nativeId) => reportWindow().path(harness, nativeId),

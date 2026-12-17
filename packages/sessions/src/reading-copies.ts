@@ -13,7 +13,7 @@ import { statRecord } from "./record-files.js"
 import { placeCopy, writeCopy, type WrittenCopy } from "./copy-writes.js"
 import type { RecordRemote, RecordsLink } from "./record-sync.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
-import { HistoryLane, HISTORY_PACE, ScopedUploads, uploadRemote, type SyncScope, type UploadsStatus } from "./scoped-uploads.js"
+import { ScopedUploads, type SyncScope, type UploadsStatus } from "./scoped-uploads.js"
 import type { SessionView } from "./view-cache.js"
 import { ZstdFrames } from "./zstd-frames.js"
 import { COPY_FORMAT, CopyHeaderSchema, CopyManifestSchema, CopyReader, type CopyHeader, type CopyManifest, type CopyPage, type CopyReaderOptions, type CopyStore, type HeldCopy, type ReadCopy } from "./copy-reader.js"
@@ -153,8 +153,6 @@ export class ReadingCopies {
   readonly #frames = new ZstdFrames()
   /** The bytes this process's uploads share, the originals' included (`UploadBudget`). */
   readonly #budget: UploadBudget | undefined
-  readonly #history: HistoryLane
-  #windowReady = false
   #stopped = false
   /** The repack under way (`#tidy`). */
   #tidying: Promise<void> | undefined
@@ -163,23 +161,21 @@ export class ReadingCopies {
     folder: string,
     views: CopyViews,
     log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void,
-    options: { now?: () => number; remote?: (link: LinkCredential) => RecordRemote; work?: WorkUnderWay; budget?: UploadBudget; history?: HistoryLane; linkDue?: () => void } = {}
+    options: { now?: () => number; remote?: (link: LinkCredential) => RecordRemote; work?: WorkUnderWay; budget?: UploadBudget; linkDue?: () => void } = {}
   ) {
     this.#work = options.work
     this.#linkDue = options.linkDue
     this.#budget = options.budget
-    this.#history = options.history ?? new HistoryLane(HISTORY_PACE)
     this.#folder = folder
     this.#views = views
     this.#log = log
     this.#now = options.now ?? Date.now
-    this.#remote = options.remote ?? uploadRemote
+    this.#remote = options.remote ?? ((link) => recordsOverHttp({ id: link.current.id, base: link.current.base, authorization: () => link.authorization(), renew: () => link.renew() }))
   }
 
   /** The Sessions to keep copies of, most wanted first; said again as the list changes. */
   scope(scope: SyncScope): void {
     this.#scope = scope
-    this.#windowReady = false
     this.#inScope = new Map(scope.sessions.map((session) => [keyOf(session), session]))
     this.#uploads?.scope(scope)
     this.#look()
@@ -202,21 +198,7 @@ export class ReadingCopies {
     if (!link || this.#stopped) return
     const store = this.#open()
     const remote = new LinkCredential(link, this.#linkDue)
-    this.#windowReady = false
-    this.#uploads = new ScopedUploads(store, this.#remote(remote), this.#log, {
-      bytesPerSecond: COPIES_BYTES_PER_SECOND, pushName: "push copy", work: this.#work, budget: this.#budget,
-      now: this.#now, history: this.#history, windowReady: () => this.#windowReady,
-      prepare: async (session, path, signal) => {
-        const key = keyOf(session)
-        const file = copyFile(this.#folder, session.harness, session.nativeId)
-        const records = this.#views.stamp(path)
-        if (!records) throw new Error("The Session is not available to read.")
-        const stamp = `${records}\n${this.#views.translator(session.harness)}`
-        const copied = this.#copied.get(key) ?? await this.#fromFile(key, file)
-        if (copied?.stamp !== stamp) await this.#copy({ ...session, path }, key, file, stamp, signal)
-        if (this.#copied.get(key)?.stamp !== stamp) throw new Error("The Session changed while it was being read.")
-      },
-    })
+    this.#uploads = new ScopedUploads(store, this.#remote(remote), this.#log, { bytesPerSecond: COPIES_BYTES_PER_SECOND, pushName: "push copy", ...this.#work && { work: this.#work }, ...this.#budget && { budget: this.#budget } })
     this.#link = remote
     if (this.#scope) this.#uploads.scope(this.#scope)
     // The uploads look too, not only after a copy: a push waiting to go again goes on time, and a wake is seen (`SLEPT_MS`).
@@ -333,14 +315,7 @@ export class ReadingCopies {
     this.#all = false
     this.#captured.clear()
     this.#looking = this.#lookOnce(only)
-      .catch((error: Error) => {
-        this.#log("warn", "copies stopped looking", { error: error.message })
-        // A failed view must not hold the other store behind this pass indefinitely.
-        if (!this.#all && !this.#windowReady) {
-          this.#windowReady = true
-          this.#uploads?.look()
-        }
-      })
+      .catch((error: Error) => this.#log("warn", "copies stopped looking", { error: error.message }))
       .finally(() => {
         this.#looking = undefined
         this.#next()
@@ -381,18 +356,6 @@ export class ReadingCopies {
       const push = session.busy ? this.#uploads?.pushing(session.harness, session.nativeId) : undefined
       if (push) atWork.push(push)
     }
-    if (!only && this.#scope === scope && this.#uploads) {
-      await this.#uploads.checkCopies(async (session, path) => {
-        const stamp = this.#views.stamp(path)
-        if (!stamp) return true
-        const key = keyOf(session)
-        const copied = this.#copied.get(key) ?? await this.#fromFile(key, copyFile(this.#folder, session.harness, session.nativeId))
-        return copied?.stamp === `${stamp}\n${this.#views.translator(session.harness)}`
-      })
-      if (this.#scope !== scope) return
-      this.#windowReady = true
-      this.#uploads?.look()
-    }
     this.#arm()
     this.#tidy()
   }
@@ -430,14 +393,12 @@ export class ReadingCopies {
     return copied
   }
 
-  async #copy(session: Pick<Wanted, "harness" | "nativeId" | "path">, key: string, file: string, stamp: string, signal?: AbortSignal): Promise<void> {
-    const stopped = () => this.#stopped || (signal ? signal.aborted : !this.#uploads || !this.#inScope.has(key))
-    if (stopped()) return
+  async #copy(session: Wanted, key: string, file: string, stamp: string): Promise<void> {
     await mkdir(dirname(file), { recursive: true })
     const served = await this.#views.view(session.path)
-    if (!served || stopped()) return
+    if (!served || this.#stopped) return
     const { view, ref } = served
-    if (ref.harness !== session.harness || ref.nativeId !== session.nativeId || ref.archived || ref.nativeArchived || ref.copyOnly) return
+    if (ref.harness !== session.harness || ref.nativeId !== session.nativeId) return
     const header: CopyHeader = { copy: COPY_FORMAT, harness: session.harness, nativeId: session.nativeId, translator: view.translator, total: view.total, stamp, at: this.#now() }
     if (ref.title) header.title = ref.title
     if (ref.cwd) header.cwd = ref.cwd
@@ -448,6 +409,7 @@ export class ReadingCopies {
     // one go held it 1 to 7 s. A view written again meanwhile is closed under the copy, which then waits for the next
     // look, whose stamp is the new one's. What the copy before already holds isn't written again (`writeCopy`).
     const frames = this.#frames
+    const stopped = () => this.#stopped
     const slices = async function* () {
       for (let start = 0; start < view.total; start += COPY_SLICE_ENTRIES) {
         const lines = await view.json(start, Math.min(view.total, start + COPY_SLICE_ENTRIES), frames)
@@ -468,7 +430,7 @@ export class ReadingCopies {
       this.#log("info", "a copy was left for the next look", { harness: session.harness, nativeId: session.nativeId, error: error instanceof Error ? error.message : String(error) })
       return
     }
-    if (stopped()) {
+    if (this.#stopped) {
       await rm(temporary, { force: true })
       return
     }
@@ -479,7 +441,7 @@ export class ReadingCopies {
     await this.#open().capture({ harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
     await rm(uncaptured, { force: true })
     this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes })
-    if (!signal) this.#uploads?.look()
+    this.#uploads?.look()
   }
 }
 

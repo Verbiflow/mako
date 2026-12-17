@@ -52,7 +52,7 @@ import { OwnerCheck } from "./owner-check.js"
 import { CloudPreviews } from "./cloud-previews.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import type { ConversationRoutingResult } from "./shared-conversations.js"
-import { olderLiveVersion, SNAPSHOT_CHUNK_CHARS, type LiveHistorySnapshot, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "../contracts/live-history.js"
+import { olderLiveVersion, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
 import { DesktopPeerReading } from "./desktop-peer-reading.js"
 import { PeerFinIndex, SavedFinRoutes, readingOwner, sameReading, type FinWindow, type ReadingKey } from "./peer-fin-index.js"
@@ -218,13 +218,7 @@ function keptApp({ kind, project, phase, processes, startedAt, address }: Looked
   return ready.success ? { project, ready: ready.data } : { project }
 }
 
-type Follow = { subscription?: Subscription; ready?: boolean }
-
-function localPage(page: LiveHistorySnapshot): ConversationRoutingResult | undefined {
-  const data = JSON.stringify(page)
-  if (data.length > SNAPSHOT_CHUNK_CHARS) return
-  return { handled: true, value: encodeRuntimeValue({ record: randomUUID(), offset: 0, total: data.length, data, next: null }) }
-}
+type Follow = { subscription?: Subscription }
 
 /**
  * A cloud Thread made ahead of a new conversation's first message, while the person writes it with Cloud chosen.
@@ -863,12 +857,6 @@ export class CloudConversations {
         if (this.#fileAttempts.get(key) === controller) this.#fileAttempts.delete(key)
       }
     }
-    const request = channel === "mako:live-read" && args[1] !== undefined ? LiveHistoryReadSchema.parse(args[1]) : undefined
-    const selection = request?.kind === "snapshot" && request.opening ? request : undefined
-    if (selection) {
-      delete selection.opening
-      args = [args[0], selection]
-    }
     const id = conversationCallId(channel, args)
     if (!id) return { handled: false }
     await this.start()
@@ -906,14 +894,14 @@ export class CloudConversations {
     }
     const viewer = !hostClient().startsWith(GATEWAY_CLIENT)
     const row = viewer && peer && reading ? this.#reading?.current(id) : undefined
-    const newest = row && (channel === "mako:live-snapshot" || request?.kind === "snapshot")
+    const newest = row && snapshotRead(channel, args)
     if (newest) this.#openedHistory.add(entry)
     const answers = row && this.#reading?.answers(row)
     const previous = answers?.count
     if (writing && this.#reading?.recovering(id, hostClient()))
       throw new AdmissionRefusedError("Refresh this Thread before sending or changing messages.")
     if (writing) this.#reading?.checkRefusal(id)
-    if (row && request && !newest && this.#copyHistory.holds(id, request))
+    if (row && channel === "mako:live-read" && !newest && this.#copyHistory.holds(id, LiveHistoryReadSchema.parse(args[1])))
       return { handled: true, value: await this.#offCall(entry, channel, args) }
     // A successful probe can refresh history. It never redirects a queued message to a live send.
     const runtime = entry.runtime
@@ -944,27 +932,6 @@ export class CloudConversations {
         this.#fromHead.add(entry.threadId)
         this.#follow(entry)
       }
-      if (selection && row && peer && !peer.off && entry.summary && !selection.outputs &&
-          !this.#reading?.recovering(id, hostClient())) {
-        if (selection.ifCurrent) {
-          const proof = this.#reading?.confirmed(id)
-          if (proof && proof.epoch === selection.epoch && proof.token === selection.ifCurrent.token &&
-              proof.revision === selection.ifCurrent.revision)
-            return localPage({ kind: "unchanged", token: proof.token, epoch: proof.epoch, revision: proof.revision })!
-        } else if (!selection.from && !selection.epoch) {
-          const preview = await this.#reading?.preview(row, {
-            conversationId: id, harness: entry.harness, createdAt: entry.createdAt,
-            listed: this.#overview(entry.summary), waiting: [], waitingChanges: 0,
-          })
-          if (this.#entries.get(id) !== entry || !this.#reading?.authorized(row))
-            throw new Error("This Session has changed. Open it again from its Thread.")
-          const page = preview && localPage(preview)
-          if (page && this.#reading.current(id) === row && !peer.off && peer.path === path) {
-            this.#reading.previewing(id, hostClient())
-            return page
-          }
-        }
-      }
       if (channel === "mako:live-fork") return { handled: true, value: await this.#fork(entry, args) }
       // A cloud Thread's conversation goes on on another harness only where its machine runs that one.
       if (channel === "mako:live-transfer" && !entry.runtime) {
@@ -983,7 +950,7 @@ export class CloudConversations {
         path = peer.path
         value = await this.#call(entry, channel, args)
       }
-      if (newest) this.#reading?.resumed(id, hostClient(), channel, value)
+      if (newest) this.#reading?.resumed(id, hostClient())
       return { handled: true, value }
     } catch (error) {
       // A transport failure says nothing about sleep or delivery. Read a permitted local head
@@ -1140,11 +1107,6 @@ export class CloudConversations {
       if (runtime && peer && (peer.off && peer.off.until > Date.now() || this.#quietForRead(runtime, peer))) {
         await this.#connected()
         return offline()
-      }
-      const key = runtime && row && this.#finIndex.get(account, row, thread)
-      if (key && current() && this.#reading?.confirmed(key.conversation)) {
-        const held = this.#entries.get(key.conversation)
-        if (held?.finOf === parent && held.summary?.threadId === thread && this.finKey(key.conversation)) return held.summary
       }
       const location = await this.#finLocation(parent, thread, current)
       if (!current()) return null
@@ -2841,21 +2803,7 @@ export class CloudConversations {
       const reading = runtime && peerRead(channel) ? this.#reading : undefined
       const row = reading?.current(conversationId)
       if (row && !reading?.authorized(row)) throw new Error("This Session has changed. Open it again from its Thread.")
-      // The same fences that retire joined requests also retire answers. A new subscription
-      // must first deliver its opening cursor. A bare reconnect cannot certify an old page.
-      const follow = this.#following.get(threadId)
-      const subscription = follow?.subscription
-      const parent = entry.finOf && reading?.current(entry.finOf.conversationId)
-      // An identical roster can arrive after the Fin opens. The index keeps the
-      // verified route object for unchanged evidence and replaces it on withdrawal.
-      const route = entry.finOf && this.finKey(conversationId)
-      const watched = row && pending && follow && subscription && !hostClient().startsWith(GATEWAY_CLIENT)
-        ? () => !this.#closed && this.#entries.get(conversationId) === entry && this.#session === connection &&
-          this.#lookups.get(entry) === pending && peer?.path === path && !peer?.off &&
-          this.#following.get(threadId) === follow && follow.subscription === subscription && !!follow.ready &&
-          (!entry.finOf || (!!parent && parent === reading?.current(entry.finOf.conversationId) && !!route && route === this.finKey(conversationId)))
-        : undefined
-      const head = reading?.foreground(conversationId, channel, args, watched)
+      const head = reading?.foreground(conversationId, channel, args)
       const accepts = channel === "mako:read-live-file" && row && reading?.beginOutput(row)
       const value = await this.#callThread(threadId, channel, args, { entry, conversationId, runtime, correlationId, ...passive && { passive } }, connection)
         .finally(head?.resume)
@@ -3039,7 +2987,6 @@ export class CloudConversations {
           const after = entry.runtime ? cursor.resumeAfter() : (cursor.last ?? (this.#fromHead.has(entry.threadId) ? Number.MAX_SAFE_INTEGER : entry.seq))
           readings = this.#options.readings?.follow(stream, entry.summary?.session.title)
           const subscription = session.subscribe({ stream, after })
-          follow.ready = false
           follow.subscription = subscription
           let openingHead = Infinity
           let gap = false
@@ -3059,7 +3006,6 @@ export class CloudConversations {
             const verdict = cursor.heard({ seq: frame.seq, text: frame.event.text })
             // A numbered stream replays everything through its opening head before relaying new activity.
             if (verdict.kind === "notice" || verdict.kind === "reread") openingHead = frame.seq
-            if (verdict.kind === "notice" || verdict.kind === "reread") follow.ready = true
             if (verdict.kind === "notice" || verdict.kind === "duplicate") continue
             if (verdict.kind === "reread") {
               readings?.reread()
@@ -3067,7 +3013,6 @@ export class CloudConversations {
               continue
             }
             if (verdict.kind === "gap") {
-              follow.ready = false
               readings?.gap()
               readings?.followedAgain("gap")
               gap = true
@@ -3090,7 +3035,6 @@ export class CloudConversations {
           if (++gapsInRow <= 3) continue
         } catch (error) {
           if (this.#closed || !current()) return
-          follow.ready = false
           // Ended by its probe going unanswered, the link had gone silent; otherwise it closed, or couldn't be followed.
           readings?.followedAgain(!(error instanceof LinkClosedError) ? "failed" : probedAt !== undefined && performance.now() - probedAt < PROBE_ANSWER_MS * 2 ? "silent" : "closed")
           probedAt = undefined

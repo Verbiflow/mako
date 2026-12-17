@@ -31,9 +31,9 @@ export async function readLiveValue<T>(id: string, input: LiveHistoryRead, check
  * transcript restoring a place asks), with `from` saying how far back.
  */
 export function readLiveSnapshot(id: string, conditional?: false | "check"): Promise<LiveSnapshot | null>
-export function readLiveSnapshot(id: string, conditional: true, from?: undefined, preview?: (page: LiveSnapshot) => boolean): Promise<LiveHistorySnapshot>
+export function readLiveSnapshot(id: string, conditional: true): Promise<LiveHistorySnapshot>
 export function readLiveSnapshot(id: string, conditional: false, from: LiveHistoryCursor): Promise<LiveSnapshot | null>
-export async function readLiveSnapshot(id: string, conditional: boolean | "check" = false, from?: LiveHistoryCursor, preview?: (page: LiveSnapshot) => boolean): Promise<LiveHistorySnapshot> {
+export async function readLiveSnapshot(id: string, conditional: boolean | "check" = false, from?: LiveHistoryCursor): Promise<LiveHistorySnapshot> {
   const bridge = getMako()
   const held = acpStore.get().conversations[id]
   // An older owner can name a Fin's first Session even when a different Session owns its journal.
@@ -55,21 +55,10 @@ export async function readLiveSnapshot(id: string, conditional: boolean | "check
     return snapshot
   }
   if (Object.hasOwn(bridge, "liveRead")) {
-    const opening = preview && held?.kind === "live" && held.elsewhere && !held.copy && !held.readRefusal && held.quietSince === undefined
-    try {
-      const page = selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch: held?.epoch,
-        ...opening && { opening: true },
-        ifCurrent: conditional === true && !from && held?.hydrated && held.history && held.revision !== undefined
-          ? { token: held.history.token, revision: held.revision } : undefined,
-        from: from ?? (held?.history ? { blocks: held.history.blockStart, base: held.base?.start ?? 0 } : undefined),
-      }, conditional === "check"))
-      if (!opening || !page || "kind" in page || !page.copy?.preview) return page
-      if (!page.copy.recovering || page.session.id !== id || page.threadId !== held.threadId ||
-          page.sessionId !== held.sessionId || page.session.harness !== held.harness)
-        throw new Error("This Session has changed. Open it again from its Thread.")
-      if (!preview(page)) return null
-      return selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot" }))
-    }
+    try { return selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch: held?.epoch,
+      ifCurrent: conditional === true && !from && held?.hydrated && held.history && held.revision !== undefined
+        ? { token: held.history.token, revision: held.revision } : undefined,
+      from: from ?? (held?.history ? { blocks: held.history.blockStart, base: held.base?.start ?? 0 } : undefined) }, conditional === "check")) }
     catch (error) {
       // Existing hosts keep their old read API. A data/transport failure is
       // never a reason to silently retry an unbounded read.

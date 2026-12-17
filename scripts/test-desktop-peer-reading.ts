@@ -42,7 +42,7 @@ import { continueNoticeChoice } from "../src/state/cloud-continues"
 import { overviewChildren } from "../src/state/apex-overview"
 import { apexViewStore, openFinInApex } from "../src/state/apex-fins"
 import { apexOnScreen, overviewSource } from "../src/state/agents-offered"
-import { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, refreshOnOpen, listLive, unlistLive } from "../src/state/live-recovery"
+import { applyLiveBatch, applyLiveSnapshot, hydrateLive, listLive, unlistLive } from "../src/state/live-recovery"
 import { registeredHarnessIds } from "./registered-harnesses"
 
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
@@ -1022,99 +1022,6 @@ test("an explicit owner refusal closes one saved view until fresh authority retu
   await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("approved"))))
   await d.offline()
   assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("approved"))
-})
-
-test("only an uninterrupted owner view can answer repeated desktop selections locally", async t => {
-  const d = await pair(t, 1)
-  await d.filled()
-  await d.restart()
-  const parent = d.row.conversation
-  const child = d.agents[0]!.child
-  const ids = [parent, child.conversation]
-  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
-  t.after(() => {
-    Reflect.deleteProperty(globalThis, "window")
-    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
-    unlistLive([...ids, d.sibling.conversation])
-  })
-  const open = async (id: string) => {
-    if (id !== parent) {
-      const summary = await d.bridge.remoteFin(parent, child.thread)
-      assert.equal(summary?.session.id, id)
-      if (summary && !acpStore.get().conversations[id]) listLive([summary])
-    }
-    acpStore.set({ activeKey: id })
-    refreshOnOpen(id)
-    return hydrateLive(id)
-  }
-  const arrivals = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
-  d.state.before = async () => { arrivals.resolve(); await release.promise }
-  const at = performance.now()
-  acpStore.set({ activeKey: null })
-  hydrateLiveSummaries(d.router.summaries().filter(row => row.session.id === parent))
-  assert.equal(acpStore.get().activeKey, parent)
-  const first = hydrateLive(parent)
-  await arrivals.promise
-  const readableBy = performance.now() - at
-  const preview = acpStore.get().conversations[parent]
-  await assert.rejects(d.bridge.livePrompt(parent, randomUUID(), "Unsent draft", []), /refresh/i)
-  assert.equal(d.prompts.length, 0)
-  release.resolve()
-  assert.ok(await first)
-  assert.ok(await open(child.conversation))
-  await d.bridge.threadWatched(parent, false)
-  await d.bridge.threadWatched(child.conversation, true)
-  // A parent's deferred observation catches up after its Fin was selected.
-  d.router.finRoster({ ...d.row, account: "a", device: d.mac }, [finLocation(d.row, d.agents, child.thread)!],
-    { epoch: d.state.epoch, revision: d.state.revision, read: 100 })
-  const start = d.calls.length
-  const bytes = d.state.requestBytes + d.state.bytes
-  const ms: number[] = []
-  for (let i = 0; i < 30; ++i) {
-    const at = performance.now()
-    assert.ok(await open(ids[i % 2]!))
-    ms.push(performance.now() - at)
-  }
-  ms.sort((a, b) => a - b)
-  t.diagnostic(JSON.stringify({ readableBy, switches: ms.length, bytes: d.state.requestBytes + d.state.bytes - bytes, p50: ms[14], p95: ms[28], calls: d.calls.length - start,
-    heads: d.calls.slice(start).filter(call => call === "mako:live-read").length }))
-  assert.equal(d.calls.length, start)
-  assert.ok(preview?.kind === "live" && preview.copy?.recovering)
-  assert.ok(JSON.stringify(preview.base?.entries).includes("first" + parent))
-  assert.ok(await hydrateLive(parent))
-  assert.deepEqual(d.calls.slice(start), ["mako:live-read"], "an explicit refresh still consults the owner")
-  assert.ok(await open(parent))
-  assert.equal(d.calls.length, start + 1, "the owner confirmed the same view")
-  const relisted = { ...d.row, listedAt: new Date(d.now).toISOString() }
-  d.change({ type: "sessions-listed", sessions: [relisted] })
-  assert.ok(await open(parent))
-  const relistedAt = d.calls.length
-  assert.ok(await open(parent))
-  assert.equal(d.calls.length, relistedAt, "one confirmation suffices after an identical relist")
-  const newest = { ...relisted, displayRevision: ++d.state.revision }
-  d.state.text = "edited"
-  d.change({ type: "sessions-listed", sessions: [newest] })
-  assert.ok(await open(parent))
-  const held = acpStore.get().conversations[parent]
-  assert.ok(held?.kind === "live" && JSON.stringify(held.blocks).includes("edited"))
-  const lookups = () => d.calls.filter(call => call === "mako:live-fin").length
-  const before = lookups()
-  d.state.revision = 1 // The child itself did not change.
-  assert.ok(await open(child.conversation))
-  assert.equal(lookups(), before + 1, "a new parent requires a fresh route")
-  const verified = d.calls.length
-  assert.ok(await open(child.conversation))
-  assert.equal(d.calls.length, verified, "the owner reconfirmed this Fin under the new parent listing")
-  d.state.published = false
-  assert.equal(await hydrateLive(parent), false)
-  assert.equal(await open(parent), false)
-  const denied = acpStore.get().conversations[parent]
-  assert.ok(denied?.kind === "live" && denied.readRefusal && !denied.base && !denied.blocks.length)
-  d.router.revoked(d.mac)
-  await assert.rejects(d.bridge.liveRead(child.conversation, { kind: "snapshot", opening: true }))
-  assert.equal(d.prompts.length, 0)
 })
 
 test("a selected Session rekeys its watch, history and continuation without forwarding the other journal", async t => {

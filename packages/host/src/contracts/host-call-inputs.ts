@@ -3434,7 +3434,6 @@ const inputs = {
         z.object({
           kind: z.literal("snapshot"),
           wide: z.literal(true).optional(),
-          opening: z.literal(true).optional(),
           outputs: z.union([z.literal(true), z.array(z.string())]).optional(),
           from: z.object({ blocks: z.number(), base: z.number() }).optional(),
           epoch: z.string().optional(),

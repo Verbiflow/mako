@@ -28,7 +28,6 @@ export interface PeerReadingRow extends PeerReadingKey {
   /** The owner's last activity in milliseconds. Neither listing nor reading renews this. */
   activity: number
   revision: string
-  displayRevision?: number
   online: boolean
   retained?: RetainedTarget
   /** The owner still reports work or a wait. The original activity time stands. */
@@ -50,7 +49,7 @@ const Page = z.lazy(() => z.object({
   history: z.object({ token: z.uuid(), before: LiveHistoryCursorSchema.nullable(), blockStart: Index, blockEnd: Index }),
 }))
 const Identity = z.lazy(() => z.object({
-  session: z.object({ id: z.string(), harness: z.string(), nativeId: z.string().optional() }),
+  session: z.object({ id: z.string(), harness: z.string() }),
   sessionId: z.string(),
   threadId: z.string(),
   epoch: z.string().max(512).optional(),
@@ -163,15 +162,6 @@ export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined
   }
 }
 
-export function peerIdentity(row: PeerReadingRow, value: PeerSnapshot) {
-  const identity = Identity.parse(value)
-  if (identity.session.id !== journalId(row.conversation) || identity.session.harness !== row.harness ||
-      identity.threadId !== row.thread || identity.sessionId !== row.session ||
-      (row.live && (!identity.epoch || olderLiveVersion(identity, row.live) !== false))) return
-  if (row.nativeId && identity.session.nativeId && row.nativeId !== identity.session.nativeId) return
-  return identity
-}
-
 export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?: Earlier, offers?: PageOutput[]): PeerPage | undefined {
   const { history, base, blocks } = Page.parse(value)
   const { token, before, blockStart, blockEnd } = history
@@ -186,8 +176,10 @@ export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?:
     if (token !== earlier.token || blockEnd !== earlier.before.blocks || start + count !== earlier.before.base) return
     return { entries, next }
   }
-  const identity = peerIdentity(row, value)
-  if (!identity) return
+  const identity = Identity.parse(value)
+  if (identity.session.id !== journalId(row.conversation) || identity.session.harness !== row.harness ||
+      identity.threadId !== row.thread || identity.sessionId !== row.session ||
+      (row.live && (!identity.epoch || olderLiveVersion(identity, row.live) !== false))) return
   const outputs = offers?.length ? pageOutputs(source, offers, !before && !blockStart && !start) : undefined
   return { entries, next, identity, roster: locations(value, row), outputs }
 }

@@ -597,17 +597,6 @@ async function checkWindow() {
       const original = window.mako.liveSnapshot
       const answers = ${JSON.stringify(answers)}
       window.mako.liveSnapshot = async key => answers[key] ?? original(key)
-      window.owner = Promise.withResolvers()
-      const key = ${JSON.stringify(view)}
-      const saved = { ...answers[key], copy: { at: Date.now(), recovering: true, preview: true },
-        blocks: [answers[key].blocks[0], { type: "text", id: "answer", text: "I found nine receipts." }] }
-      window.mako.liveRead = async (id, input) => {
-        const preview = id === key && input.opening && !owner.started
-        if (id === key && !preview) await owner.promise
-        if (preview) owner.started = true
-        const data = JSON.stringify(preview ? saved : await window.mako.liveSnapshot(id))
-        return { record: crypto.randomUUID(), offset: 0, data, total: data.length, next: null }
-      }
     })()`)
     await hostEvent({ type: "live-listed", summaries: [local, remote] })
     const open = async (row, text, draft) => {
@@ -624,15 +613,9 @@ async function checkWindow() {
     await open(local, totals, "")
     await evaluate("document.querySelector('textarea').focus()")
     await page.insertText("Local note")
-    await open(remote, "I found nine receipts.", "")
-    await until("document.querySelector('[data-copy-notice]')?.innerText.includes('Updating saved copy from Studio')", "checking the owner")
+    await open(remote, receipts, "")
     await evaluate("document.querySelector('textarea').focus()")
     await page.insertText("Studio note")
-    await capture("warm-preview")
-    await evaluate("owner.resolve()")
-    await until(`document.querySelector('[data-live-conversation]')?.innerText.includes(${JSON.stringify(receipts)}) && !document.querySelector('[data-copy-notice]')`, "live answer replaced the preview")
-    assert.equal(await evaluate("document.querySelector('textarea').value"), "Studio note")
-    await capture("warm-current")
     await open(local, totals, "Local note")
     await capture("collision-local")
     await open(remote, receipts, "Studio note")

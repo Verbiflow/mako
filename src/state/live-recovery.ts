@@ -497,7 +497,7 @@ export async function checkCloudStatus(id: string): Promise<void> {
 export function refreshOnOpen(id: string): void {
   const existing = fetching.get(id)
   if (existing) existing.reopened = true
-  else void hydrateLive(id, false, false, true)
+  else void hydrateLive(id)
 }
 
 /** A read sent before the owner came back cannot confirm the state of the new connection. */
@@ -511,7 +511,7 @@ export function refreshReconnectedOwner(id: string): Promise<boolean> {
   return hydrateLive(id)
 }
 
-export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false): Promise<boolean> {
+export async function hydrateLive(id: string, quiet = false, checkHold = false): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
   const existing = fetching.get(id)
   if (existing) return existing.answer
@@ -523,20 +523,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
   const fresh = freshReads.delete(id)
   const since = readsSince()
   const read = readGoesOut(id)
-  // A saved reading page gives us something to draw while the owner answers. Leave the
-  // stream cursor, pending messages and hydration state alone until the live snapshot.
-  const preview = (page: LiveSnapshot) => {
-    const current = acpStore.get().conversations[id]
-    if (read.unlisted || hydration.superseded || current?.kind !== "live" || current.readRefusal) return false
-    if (!current.hydrated && !read.moved)
-      receiveLive(id, { from: "answer" }, () => replaceAcpConversation(id, {
-        ...current, base: page.base, blocks: page.blocks, copy: page.copy,
-        projection: projectLive(page, current.projection, current.pendingPrompts),
-      }))
-    return true
-  }
-  const requested = checkHold ? readLiveSnapshot(id, "check") : readLiveSnapshot(id, true, undefined, opening && !fresh ? preview : undefined)
-  const answer = requested
+  const answer = (checkHold ? readLiveSnapshot(id, "check") : readLiveSnapshot(id, true))
     .then((snapshot) => {
       if (hydration.superseded || read.unlisted) return false
       restored = true
@@ -601,9 +588,6 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
     .finally(() => {
       readAnswered(id, read, null)
       fetching.delete(id)
-      const shown = acpStore.get().conversations[id]
-      if (shown?.kind === "live" && shown.copy?.preview && !read.unlisted)
-        replaceAcpConversation(id, { ...shown, copy: { ...shown.copy, preview: undefined } })
       if (hydration.superseded && !read.unlisted) {
         // The replacement also covers any gap or earlier page that arrived during the old read.
         rereads.delete(id)
@@ -1098,7 +1082,7 @@ export function hydrateLiveSummaries(
   admitLiveSummaries(summaries, reconnect ? "reconnect" : "boot")
   const active = acpStore.get().activeKey
   if (active && summaries.some((summary) => summary.session.id === active))
-    void hydrateLive(active, false, false, !reconnect)
+    void hydrateLive(active)
   // A remote Thread can be absent from this host's boot list. The reconnect still reads it by its saved route.
   else if (active && reconnect) supersedeHydration(active)
   if (reconnect) return
@@ -1120,7 +1104,7 @@ export function hydrateLiveSummaries(
     const selected = selection.summary
     acpStore.set({ activeKey: selected.session.id })
     threadsStore.set({ composerHarness: selected.session.harness })
-    refreshOnOpen(selected.session.id)
+    void hydrateLive(selected.session.id)
   }
 }
 
