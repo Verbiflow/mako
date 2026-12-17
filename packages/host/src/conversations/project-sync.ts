@@ -166,7 +166,7 @@ export class ProjectSync {
         if (!initial) return project.read(request)
         initial = false
         return repositories
-      })
+      }, github)
       if (approved && "folder" in result) {
         const now = project.account()
         const identity = github && now?.status === "signed-in" && now.account.githubId === github ? github : null

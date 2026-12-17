@@ -17,6 +17,8 @@ export type DesktopGitInput = {
   commit?: string
   /** Only the headless project preparation path supplies a cancellation signal. */
   signal?: AbortSignal
+  /** The project's identity check, before signing any repository grant. Host only. */
+  confirm?(githubId: string): boolean
 }
 export type DesktopGitSigner = (scope: DesktopGitScope) => Promise<DesktopGitGrant | undefined>
 
@@ -45,7 +47,7 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
   try {
     if (!await access.current()) return false
     const githubId = await access.identity()
-    if (!githubId || !await access.current()) return false
+    if (!githubId || (input.confirm && !input.confirm(githubId)) || !await access.current()) return false
     const grant = await access.sign({ account, device, repository, githubId })
     if (!grant || !await access.current()) return false
     await mkdir(folder, { mode: 0o700 })

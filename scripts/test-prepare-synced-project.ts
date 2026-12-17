@@ -77,11 +77,15 @@ try {
   let account = source.account
   let enrollment = "desktop"
   const grants: string[] = []
+  let switched = false
+  let liveId: string | undefined = "123"
   const desktop = {
     accountId: () => account, deviceId: async () => enrollment,
-    desktopGitRead: async (input: { remote: string; folder: string; signal?: AbortSignal }) => {
+    desktopGitRead: async (input: { remote: string; folder: string; signal?: AbortSignal; confirm?(id: string): boolean }) => {
       assert.ok(input.signal)
+      if (!liveId || !input.confirm?.(liveId)) return false
       grants.push(input.remote)
+      if (switched) liveId = "456"
       const row = repositories.find(member => member.remote === input.remote)!
       localGit(root, "clone", "-q", join(owner, row.path), input.folder)
       localGit(input.folder, "remote", "set-url", "origin", input.remote)
@@ -91,12 +95,12 @@ try {
   const placements = (name: string, folders = known) => new PlacedCheckouts({ git, projects: join(root, name), known: () => folders, desktop: () => desktop })
   const approved = async (preview: typeof review) => {
     assert.deepEqual(preview, review)
-    return "github" as const
+    return { githubId: "123" }
   }
   const prepare = (held: PlacedCheckouts, signal?: AbortSignal) => prepareSyncedProject(git, held, request, device, read, approved, signal)
   const held = placements("managed")
   const swapped = [{ ...repositories[0]!, path: "Apps/one" }, { ...repositories[1]!, path: "apps/two" }]
-  assert.equal(await prepareSyncedProject(git, held, request, device, async () => swapped, async () => "github"), undefined)
+  assert.equal(await prepareSyncedProject(git, held, request, device, async () => swapped, async () => ({ githubId: "123" })), undefined)
   assert.equal(await prepare(placements("bounded", Array.from({ length: 1_025 }, (_, at) => join(root, "absent-" + at)))), undefined)
   assert.ok(!existsSync(join(root, "bounded")))
   const controller = new AbortController()
@@ -155,7 +159,7 @@ try {
       current = false
     }
     const latest = async () => !current && stop === "owner" ? repositories.slice(0, 1) : repositories
-    const found = await prepareSyncedProject(git, placements(stop, []), request, device, latest, async () => current || stop !== "approval" ? "github" : false, abort.signal)
+    const found = await prepareSyncedProject(git, placements(stop, []), request, device, latest, async () => current || stop !== "approval" ? { githubId: "123" } : false, abort.signal)
     assert.equal(found, undefined)
     assert.deepEqual(readdirSync(join(root, stop)), [])
     assert.deepEqual(git.remote, stop === "owner" ? [api, web] : [api])
@@ -206,10 +210,22 @@ try {
     await assert.rejects(background(), /sync stopped/)
     assert.deepEqual(git.remote, [])
     await sync.setting(scope, true)
+    liveId = undefined
     assert.equal(await background(), undefined, "no linked identity for a private repository")
     assert.deepEqual(grants, [])
     assert.deepEqual(git.remote, [api])
-    linkedId = "123"
+    liveId = "123"
+    switched = true
+    assert.equal(await background(), undefined, "a linked account switch between slots cannot combine checkouts")
+    assert.deepEqual(grants, [api])
+    assert.deepEqual(readdirSync(join(home, "projects")), [])
+    grants.length = 0
+    switched = false
+    liveId = "123"
+    linkedId = "456"
+    assert.equal(await background(), undefined, "a stale identity cannot spend the current link")
+    assert.deepEqual(grants, [])
+    linkedId = liveId
     const normal = sync.desktop.read
     let responses = 0
     let retries = 0

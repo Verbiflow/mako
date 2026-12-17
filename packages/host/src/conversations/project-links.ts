@@ -167,8 +167,8 @@ export class ProjectLinks {
    * mapping with a changed identity or repository set is never a first checkout. */
   async approved(request: ProjectRequest, preview: ProjectPreview, githubId?: string | null, mode: "recent" | "preview" = "preview"): Promise<ClonePermission> {
     const held = await this.saved(request, preview.device)
-    if (!held && mode === "recent") return preview.github && githubId ? "github" : "public"
-    return held && preview.github && githubId && held.approved === digest([githubId, preview.repositories]) ? "github" : false
+    if (!held && mode === "recent") return preview.github ? { githubId: githubId ?? null } : "public"
+    return held && preview.github && githubId && held.approved === digest([githubId, preview.repositories]) ? { githubId } : false
   }
 
   private file(folder: string) {

@@ -205,7 +205,10 @@ published projects in the background without waiting for the sidebar to open. On
 reconnect, changes arriving during the list read count only if they cover the entire interval
 after the snapshot. Missing membership or a gap keeps preparation paused. The desktop can reuse a
 verified checkout or prepare a new managed folder after a fresh reply from a synced owner.
-A private repository needs the linked account’s read access. A prior **Open here** approval applies only to the same account, linked GitHub
+A private repository needs the linked account’s read access. The first automatic checkout
+checks the live GitHub identity even when the desktop sign-in lacks a GitHub ID. The identity
+must match any recorded ID and stay the same across private repositories in that checkout.
+A prior **Open here** approval applies only to the same account, linked GitHub
 identity, source project, computers and repository set. An existing checkout keeps its branch and
 edits. Sync never pulls into it or moves a Thread. Right-click a project and choose **Turn off project
 sync** to stop automatic preparation for that project here. The choice persists across restarts
