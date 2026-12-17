@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { createReadStream, existsSync, mkdirSync } from "node:fs"
 import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises"
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises"
-import { dirname, isAbsolute, join, relative, sep } from "node:path"
+import { dirname, isAbsolute, join, relative } from "node:path"
 import { DatabaseSync as DatabaseSyncConstructor, type DatabaseSync, type StatementSync } from "node:sqlite"
 import { stageFile } from "@mako/lazy/atomic-file"
 import { z } from "zod"
@@ -12,7 +12,7 @@ import { currentVersions, planRecordImport, recordChunks as versionChunks, versi
 import { plainRecordPath, recordChunks, recordFilePath, statRecord } from "./record-files.js"
 import type { ForkFile, ForkIds, ForkRow, RecordDatabase, RecordFork, RecordLines, RecordRoot, RecordRow, RecordTable, RecordValue, SessionRecords } from "./harness-records.js"
 import { forkIds, forkLines } from "./record-fork.js"
-import { checkRoots, placeIn, qualify, RootPlaces, rootFolders } from "./record-roots.js"
+import { checkRoots, placeIn, qualify, rebaseRoot, RootPlaces, rootFolders, splitQualified } from "./record-roots.js"
 import {
   decodeRow, encodeRow, forkIdentity, type ForkIdentity, rowIdentity, KEY_DIGESTS, type KeyDigests, KeyDigestsSchema, keyColumns, keyLiteralSql, lookupSql, lookupStatement, positionColumns, type RowKey, quoted, registerKeyDigests, rowKeyOf, rowUnitKey,
   SqlValueSchema, tagged,
@@ -20,6 +20,7 @@ import {
 import { openReadOnly, NativeStores } from "./read-only-sqlite.js"
 import { declareStoreFormat, guardStoreWrites, inspectStoreFormat, NewerStoreError, readStoreFormat, storeAccess, writeStoreFormat, type StoreStanding } from "./store-format.js"
 import { onWindows } from "./platform.js"
+import { isCarriedRoot } from "./record-carried.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, VERSIONS_ADDED, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { IntentOwner } from "./record-intents.js"
@@ -343,9 +344,11 @@ export interface RestoreInput {
   nativeId: string
   /** The destination's home. */
   home: string
-  /** Where the destination keeps each root, by name. A root it doesn't name goes where it was under the source's home; one the source kept outside its home can't go anywhere unnamed. */
+  /** The destination's private records folder for Mako files whose original location is unknown. */
+  recordsPath?: string
+  /** Where the destination keeps each root, by name. Explicit placements take precedence over the provider's. */
   roots?: RecordRoot[]
-  /** The destination's own records for the session, when it has them: a file or row Mako never saw there means the session went on without it. Its roots count when `roots` isn't given. */
+  /** The destination's own records for the session, when it has them: a file or row Mako never saw there means the session went on without it. Its roots supply the default placements. */
   destination?: SessionRecords
   /** True while something on the machine holds the session open; a restore then writes nothing. */
   held?: () => boolean | Promise<boolean>
@@ -674,6 +677,7 @@ const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored
 const ChunkEntrySchema = ChunkPlaceSchema.extend({ hash: Blob })
 const CountSchema = z.lazy(() => z.object({ n: z.number() }))
 const IdSchema = z.lazy(() => z.object({ id: z.number() }))
+const PriorContentSchema = z.lazy(() => z.object({ seq: z.number(), size: z.number() }).optional())
 const NewestSeqSchema = z.lazy(() => z.object({ seq: z.number().nullable() }))
 const DataVersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
 const MetaValueSchema = z.lazy(() => z.object({ value: z.string() }))
@@ -1208,9 +1212,25 @@ export class RecordStore {
       SELECT u.id, u.key, u.role, u.seen_path, u.seen_identity, u.seen_mtime, u.seen_bytes, u.places, p.seq AS head, v.kind, v.size
       FROM (SELECT su.unit AS unit, max(v.seq) AS seq FROM session_units su JOIN versions v ON v.unit = su.unit WHERE su.session = ? AND v.captured_at <= ? GROUP BY su.unit) p
       JOIN units u ON u.id = p.unit JOIN versions v ON v.unit = p.unit AND v.seq = p.seq ORDER BY u.key`).all(found.id, input.asOf))
+    // Check every destination before writing the first file in this home.
+    for (const unit of pinned) {
+      if (unit.role !== "file") {
+        prepareNative(places, unit.key)
+        continue
+      }
+      await prepareFile(places, unit)
+      if (unit.kind === "delete" && carriedFile(unit.key)) {
+        const content = PriorContentSchema.parse(this.prepared(
+          "SELECT seq, size FROM versions WHERE unit = ? AND seq < ? AND kind != 'delete' ORDER BY seq DESC LIMIT 1",
+        ).get(unit.id, unit.head))
+        if (!content) throw new Error(`No saved content remains for ${unit.key}`)
+        unit.head = content.seq
+        unit.size = content.size
+      }
+    }
     const databases = new Map<string, DatabasePlan & { bytes: number }>()
     for (const unit of pinned) {
-      if (unit.kind === "delete") continue
+      if (unit.kind === "delete" && !carriedFile(unit.key)) continue
       if (unit.role === "file") {
         if (!unit.seen_path) continue
         const target = places.place(plainRecordPath(unit.seen_path))
@@ -1469,13 +1489,7 @@ export class RecordStore {
     const found = z.object({ layout: z.string().nullable() }).optional().parse(this.prepared("SELECT layout FROM sessions WHERE id = ?").get(session))
     if (!found?.layout) return layout
     const before = SessionLayoutSchema.parse(JSON.parse(found.layout))
-    const named = new Set(this.unitRoots(session))
-    for (const [name, path] of Object.entries(before.roots)) {
-      if (name in layout.roots || !named.has(name)) continue
-      const below = relative(before.home, path)
-      const underHome = below !== "" && below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below)
-      layout.roots[name] = underHome ? join(home, below) : path
-    }
+    extendLayout(layout, before, new Set(this.unitRoots(session)))
     return layout
   }
 
@@ -3202,8 +3216,13 @@ export class RecordStore {
       imported.held = already
       // SAFETY: created just above when it didn't exist.
       const session = this.sessionId(bundle.harness, bundle.nativeId, true)!
-      // This store's own layout stands where it captured the session itself; a restore moves paths from whichever it kept.
-      this.prepared("UPDATE sessions SET layout = ? WHERE id = ? AND layout IS NULL").run(JSON.stringify(bundle.layout), session)
+      // Later pages and captures can introduce roots and database path columns
+      // after the first layout. Keep local placements authoritative.
+      const saved = SessionRowSchema.parse(this.prepared("SELECT id, layout FROM sessions WHERE id = ?").get(session))
+      const layout = saved.layout ? SessionLayoutSchema.parse(JSON.parse(saved.layout)) : bundle.layout
+      if (saved.layout) extendLayout(layout, bundle.layout)
+      const merged = JSON.stringify(layout)
+      if (merged !== saved.layout) this.prepared("UPDATE sessions SET layout = ? WHERE id = ?").run(merged, session)
       // Each version names the builds that wrote it: what the session's writers become with them, whatever the bundle's
       // own mark says, since a mark is only taken where this store has none.
       const wrote = { record: new Array<string>(), observed: new Array<string>() }
@@ -3397,7 +3416,7 @@ export class RecordStore {
   private async captureGoneFiles(session: number, folders: ReadonlyMap<string, string>, seen: Set<number>, report: CaptureReport): Promise<void> {
     const units = UnitRowSchema.array().parse(this.prepared(`SELECT u.* FROM session_units su JOIN units u ON u.id = su.unit WHERE su.session = ? AND u.role = 'file'`).all(session))
     for (const unit of units) {
-      if (seen.has(unit.id) || unit.head < 0 || !unit.seen_path || unit.seen_path.startsWith(`${STREAMS_ROOT}:`)) continue
+      if (seen.has(unit.id) || unit.head < 0 || !unit.seen_path || makoFile(unit.seen_path)) continue
       const head = this.head(unit)
       if (!head || head.kind === "delete") continue
       const present = await Promise.all(placements(unit.seen_path, unit.places).map((place) => {
@@ -4016,7 +4035,11 @@ export class RecordStore {
     if (!found?.layout) throw new Error(`Mako holds no records of ${harness} session ${nativeId}`)
     const session = found.id
     const layout = SessionLayoutSchema.parse(JSON.parse(found.layout))
-    const places = new RootPlaces({ home: layout.home, roots: new Map(Object.entries(layout.roots)) }, { home: input.home, roots: input.roots ?? input.destination?.roots })
+    const roots = input.roots ?? []
+    const provider = input.destination?.roots.filter(({ name }) => !roots.some(root => root.name === name)) ?? []
+    const places = new RootPlaces({ home: layout.home, roots: new Map(Object.entries(layout.roots)) }, {
+      home: input.home, recordsPath: input.recordsPath, roots: [...roots, ...provider],
+    })
     const report: RestoreReport = { actions: [], rows: [], diverged: places.missing.map(({ root, reason }) => ({ unit: `${root}:`, reason })), kept: [], movedPaths: 0, written: false }
     // Records go only into the version of their harness that wrote them, or a newer one: asked first, so the answer never depends on where they'd go.
     const outdated = input.installed === undefined ? null : outdatedOf(restoreGate(this.writers(harness, nativeId), input.installed))
@@ -4105,7 +4128,12 @@ export class RecordStore {
     const inventory = await inSlices(this.restoreInventory(session))
     plan.files = UnitRowSchema.array().parse(this.prepared("SELECT u.* FROM units u JOIN session_units su ON su.unit = u.id WHERE su.session = ? AND u.id IN (SELECT value FROM json_each(?)) ORDER BY u.key").all(session, JSON.stringify(inventory.files)))
     for (const unit of plan.files) {
-      if (!unit.seen_path || this.lastContentSeq(unit.id) < 0) continue
+      await prepareFile(places, unit)
+      if (!unit.seen_path) continue
+      if (this.lastContentSeq(unit.id) < 0) {
+        if (carriedFile(unit.key)) throw new Error(`No saved content remains for ${unit.key}`)
+        continue
+      }
       const rule = own?.file(unit.seen_path)
       if (rule === null) {
         report.diverged.push({ unit: unit.key, reason: UNKNOWN_TO_FORK })
@@ -4115,8 +4143,8 @@ export class RecordStore {
         plan.own.files.push({ unit, rule })
         continue
       }
-      // A file its harness deleted is planned as one: nothing is written for it, deferred or not.
-      const target = input.files && this.head(unit)?.kind !== "delete" && places.place(plainRecordPath(unit.seen_path))
+      // A file its harness deleted is planned as one, deferred or not.
+      const target = input.files && (carriedFile(unit.key) || this.head(unit)?.kind !== "delete") && places.place(plainRecordPath(unit.seen_path))
       if (target && !input.files?.(target)) {
         (report.deferred ??= []).push(target)
         plan.deferred.push({ unit, target })
@@ -4129,6 +4157,7 @@ export class RecordStore {
       SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest FROM units u JOIN session_units su ON su.unit = u.id JOIN versions v ON v.unit = u.id AND v.seq = u.head
       WHERE su.session = ? AND u.id IN (SELECT value FROM json_each(?)) ORDER BY u.key`).all(session, JSON.stringify(inventory.lines)))
     for (const unit of lines) {
+      prepareNative(places, unit.key)
       if (own?.linesOwn(unit.key)) {
         plan.own.lines.push(unit)
         continue
@@ -4137,6 +4166,7 @@ export class RecordStore {
       if (linePlan) plan.linePlans.push(linePlan)
     }
     for (const name of inventory.databases) {
+      prepareNative(places, name)
       if (!this.mark(session, name)) {
         plan.incomplete = true
         report.diverged.push({ unit: name, reason: "Mako's first capture of this database never finished, so it holds only part of the session's rows" })
@@ -4201,9 +4231,8 @@ export class RecordStore {
     }
     return {
       fork, ids, database, rowOf,
-      // A launch's stream is Mako's record of what its driver received, a file of its own per launch, not the harness's:
-      // no fork rule names it, and the fork never takes it. It's written where the destination lacks it, as any shared unit.
-      file: (path) => (path.startsWith(`${STREAMS_ROOT}:`) ? "shared" : fork.file(plainRecordPath(path), ids)),
+      // Mako keeps streams and carried transcripts independently of the harness. A fork shares them.
+      file: (path) => (makoFile(path) ? "shared" : fork.file(plainRecordPath(path), ids)),
       linesOwn: (key) => {
         const [, , encoded = "{}"] = key.split("\t")
         return Object.values(LinesKeySchema.parse(JSON.parse(encoded))).includes(nativeId)
@@ -4540,7 +4569,10 @@ export class RecordStore {
       }
     }
     const record = (action: RestoreActionKind, bytes: number) => report.actions.push({ unit: unit.key, action, path: plainRecordPath(path), bytes })
-    const dropped = this.head(unit)?.kind === "delete"
+    // Before carried folders were protected from captureGoneFiles, a
+    // recapture on another host could record a spurious deletion. Recover
+    // the last content without changing the saved version chain.
+    const dropped = !carriedFile(path) && this.head(unit)?.kind === "delete"
     if (!existing || !info) {
       if (dropped) {
         record("skip", 0)
@@ -4664,15 +4696,20 @@ export class RecordStore {
       return
     }
     await mkdir(dirname(plan.target), { recursive: true })
-    const temporary = `${plan.target}.mako-restore-${process.pid}`
-    const handle = await open(temporary, "w")
+    const staged = await stageFile(plan.target, "")
     try {
-      for await (const chunk of this.unitContent(unit.id, seq)) await handle.write(chunk)
-      await handle.sync()
-    } finally {
-      await handle.close()
+      const handle = await open(staged.temporary, "r+")
+      try {
+        for await (const chunk of this.unitContent(unit.id, seq)) await handle.writeFile(chunk)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+      await staged.commit()
+    } catch (error) {
+      await staged.discard()
+      throw error
     }
-    await rename(temporary, plan.target)
     if (plan.existing && plan.existing !== plan.target) await rm(plan.existing, { force: true })
   }
 
@@ -5186,6 +5223,38 @@ export function fileUnitKey(records: Pick<SessionRecords, "place" | "roots">, pa
   return records.place?.(plain)?.key ?? plain
 }
 
+function carriedFile(path: string): boolean {
+  const colon = path.indexOf(":")
+  return colon > 0 && isCarriedRoot(path.slice(0, colon))
+}
+
+function makoFile(path: string): boolean {
+  return path.startsWith(`${STREAMS_ROOT}:`) || carriedFile(path)
+}
+
+function prepareNative(places: RootPlaces, key: string): void {
+  const [path = ""] = key.split("\t")
+  if (path.startsWith("mako-carried:") || path.startsWith("mako-streams@")) throw new Error(`Invalid Mako record root in ${key}`)
+  if (makoFile(path)) throw new Error(`Only file units may use the Mako record folder in ${key}`)
+  places.place(path)
+}
+
+async function prepareFile(places: RootPlaces, unit: Pick<UnitRow, "key" | "seen_path" | "places" | "head">): Promise<void> {
+  const path = unit.seen_path
+  if (!path && unit.head < 0) return
+  if (!path) throw new Error(`No file path is known for ${unit.key}`)
+  if (makoFile(unit.key) || makoFile(path)) {
+    const { below } = splitQualified(path)
+    if (plainRecordPath(path) !== unit.key || unit.places !== null || !below.includes("/") || below.includes("\0") || /[\\:]/.test(below))
+      throw new Error(`Invalid Mako record file ${unit.key}`)
+    await places.prepareMakoFile(unit.key)
+  } else {
+    if (unit.key !== path && unit.key.includes(":")) prepareNative(places, unit.key)
+    prepareNative(places, path)
+    if (unit.places) for (const other of PlacesSchema.parse(JSON.parse(unit.places))) prepareNative(places, other)
+  }
+}
+
 /** Where a file unit may be now, in every encoding: where it was last seen, then every place its harness files it. */
 function placements(seenPath: string, places: string | null): string[] {
   const filed = places ? PlacesSchema.parse(JSON.parse(places)) : []
@@ -5194,6 +5263,21 @@ function placements(seenPath: string, places: string | null): string[] {
 
 function linesUnitKey(name: string, lines: Pick<RecordLines, "field" | "value">): string {
   return `${name}\tlines\t${JSON.stringify({ [lines.field]: lines.value })}`
+}
+
+/** A later page may add a root or path declaration. It cannot move one
+ * already in use. A recapture only carries forward roots still in use. */
+function extendLayout(layout: SessionLayout, other: SessionLayout, used?: ReadonlySet<string>): void {
+  for (const [name, path] of Object.entries(other.roots)) {
+    if (name in layout.roots || (used && !used.has(name))) continue
+    layout.roots[name] = rebaseRoot(other.home, path, layout.home)
+  }
+  for (const [database, tables] of Object.entries(other.paths)) {
+    const { root } = splitQualified(database)
+    if (used && !used.has(root)) continue
+    const paths = layout.paths[database] ??= {}
+    for (const [table, columns] of Object.entries(tables)) if (!(table in paths)) paths[table] = columns
+  }
 }
 
 function layoutOf(home: string, records: SessionRecords): SessionLayout {

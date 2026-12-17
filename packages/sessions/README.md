@@ -45,3 +45,13 @@ An archived `ThreadRef` with `cold: true` retains its original identity and plac
 ## Verification
 
 Run `npm test --workspace @mako/sessions` from the repository root. Desktop integration regressions run with `npm run test:tuning` and `npm run test:live`.
+
+## Restoring older record bundles
+
+A session can gain files after its first upload. When accepting a bundle, keep existing root placements and database path declarations and add missing ones. Interpret a new root under the sender's home relative to that home, using the sender's path conventions. Return the same layout across the pages of a pull. Preserve all versions and chunks, including content preceding a deletion. No change to the bundle format is required.
+
+Give `RecordStore.restore` the destination home and the provider's `destination` or explicit `roots`. An explicit placement takes precedence. An external harness root needs a named destination. A missing or unrecognized harness placement stops restore before publication. For an isolated host, pass its private `recordsPath`. The catalog supplies these placements for a receive and uses the same ones for the dry run and write.
+
+Older bundles can lack the locations of Mako's files. Launch streams go under `<recordsPath>/streams`. For a carried transcript, the catalog can use an exact context root under the destination home from the session's folder notes. A standard home can also use an unambiguous home-relative `conversations/context` location from the layout. Otherwise read the transcript and its payloads at `<recordsPath>/carried-files/<original root name>/<folder>/`. Each original `mako-carried@…` name keeps its own folder. A hash alone cannot recover the original absolute path, and historical prompts still contain their original text.
+
+Re-saving provider records without the carried folders preserves their units. For a carried file that an earlier capture marked deleted on another host, a restore uses the last saved content without changing the version chain. If only the deletion survives, recovery requires the earlier versions and their chunks. A newer receiver can recover complete older bundles without a fresh upload.

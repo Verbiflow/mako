@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto"
-import { isAbsolute, join, posix, relative, sep, win32 } from "node:path"
+import { lstat } from "node:fs/promises"
+import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path"
+import { isCarriedRoot } from "./record-carried.js"
+import { STREAMS_ROOT, makoRecords, streamsRoot } from "./record-streams.js"
+import { makoUserRoot } from "./mako-root.js"
 import { sessionPathBelow } from "./linked-paths.js"
 import type { RecordRoot } from "./harness-records.js"
 
@@ -64,11 +68,34 @@ export function rootFolders(roots: readonly RecordRoot[]): Map<string, string> {
   return new Map(roots.map((root) => [root.name, root.path]))
 }
 
+/** Read the source with its own path rules, including when a Windows
+ * layout reaches a Unix store. A relative root must never resolve via cwd. */
+function belowHome(home: string, path: string): string | undefined {
+  const origin = home.startsWith("/") ? posix : win32
+  if (home.startsWith("/") !== path.startsWith("/") || !origin.isAbsolute(home) || !origin.isAbsolute(path)) return
+  const relativePath = origin.relative(home, path)
+  const below = relativePath.split(origin.sep).join("/")
+  if (below === ".." || below.startsWith("../") || origin.isAbsolute(relativePath) || below.includes("\\")) return
+  return below
+}
+
+/** Keep an additional root relative to the home in the receiving layout.
+ * An external folder stays external, even if its old absolute path happens
+ * to fall inside the next machine's home. */
+export function rebaseRoot(from: string, path: string, home: string): string {
+  if (from === home) return path
+  const below = belowHome(from, path)
+  if (below !== undefined) return (home.startsWith("/") ? posix : win32).join(home, below)
+  if (belowHome(home, path) !== undefined) throw new Error("An external record root would fall inside another home")
+  return path
+}
+
 /**
  * Where a session's roots go in a destination: as the destination names
  * them, else at the same place under the destination's home when the source
  * kept the root under its own home. A root kept elsewhere, which the
- * destination doesn't name, has nowhere to go and the restore says so.
+ * destination doesn't name, requires an explicit placement unless it is
+ * one of Mako's own streams or carried transcripts.
  *
  * A path a session's records name may have been written in another home than
  * the one its layout says: a session that went to a cloud machine and back has
@@ -85,27 +112,87 @@ export class RootPlaces {
   /** Each root kept under its home, by its place there (`.codex`), and where it goes: found in any home. */
   private readonly homed: { below: string; to: string }[] = []
 
-  constructor(source: { home: string; roots: ReadonlyMap<string, string> }, destination: { home: string; roots?: readonly RecordRoot[] }) {
+  private readonly records: string
+  private readonly recordsBoundary: string
+  private readonly boundaries = new Map<string, string>()
+
+  constructor(source: { home: string; roots: ReadonlyMap<string, string> }, destination: { home: string; roots?: readonly RecordRoot[]; recordsPath?: string }) {
+    checkRoots(destination.roots ?? [])
+    const standard = makoRecords(makoUserRoot(destination.home))
+    this.records = destination.recordsPath ?? standard
+    if (!isAbsolute(destination.home) || !isAbsolute(this.records)) throw new Error("A restore needs absolute destination folders")
+    this.recordsBoundary = this.records === standard ? destination.home : this.records
     const named = rootFolders(destination.roots ?? [])
+    // A recapture under another home can give the same relative context
+    // folder a second hash. Never put two profiles' units in one folder.
+    const contexts = new Map<string, number>()
+    for (const [name, from] of source.roots) {
+      if (!isCarriedRoot(name)) continue
+      const below = belowHome(source.home, from)
+      if (below) contexts.set(below, (contexts.get(below) ?? 0) + 1)
+    }
     // Layouts can arrive from another OS. Interpret the source before joining on this machine.
     const origin = source.home.startsWith("/") ? posix : win32
     for (const [name, from] of source.roots) {
-      const relativePath = origin.relative(source.home, from)
-      const below = relativePath.split(origin.sep).join("/")
-      const underHome = below !== ".." && !below.startsWith("../") && !origin.isAbsolute(relativePath) && !below.includes("\\")
-      const to = named.get(name) ?? (underHome ? join(destination.home, below) : undefined)
+      const below = belowHome(source.home, from)
+      const context = isCarriedRoot(name)
+      const underHome = below !== undefined && name !== STREAMS_ROOT &&
+        (!context || (this.records === standard && contexts.get(below) === 1 && /(^|\/)conversations\/context$/.test(below)))
+      const to = named.get(name) ?? (underHome ? join(destination.home, below) : this.ownFolder(name))
+      if (context && underHome) this.boundaries.set(name, destination.home)
       if (to === undefined) {
         this.missing.push({ root: name, reason: `The session's ${name} records were kept at ${from}, outside its home ${source.home}, and the restore names no folder for them` })
         continue
       }
       this.folders.set(name, to)
       if (to !== from) this.moves.push({ from: from.split(origin.sep).join("/"), to })
-      if (underHome && below !== "") this.homed.push({ below, to })
+      if (below !== undefined && below !== "") this.homed.push({ below, to })
     }
     // A root the destination names has its place there, whether or not the session's layout kept it.
-    for (const [name, to] of named) if (!this.folders.has(name)) this.folders.set(name, to)
+    for (const [name, path] of named) {
+      this.folders.set(name, path)
+      this.boundaries.set(name, belowHome(destination.home, path) !== undefined ? destination.home : path)
+    }
     this.moves.sort((left, right) => right.from.length - left.from.length)
     this.homed.sort((left, right) => right.below.length - left.below.length)
+  }
+
+  /** Old layouts can predate the first launch stream or transcript. Only
+   * Mako's own files have a destination independent of the source layout.
+   * Keep different profiles apart even when the bundle names the same file. */
+  private ownFolder(root: string): string | undefined {
+    if (root === STREAMS_ROOT) return streamsRoot(this.records)
+    if (isCarriedRoot(root)) return join(this.records, "carried-files", root)
+    return undefined
+  }
+
+  async prepareMakoFile(qualified: string): Promise<void> {
+    const { root } = splitQualified(qualified)
+    if (!this.folders.has(root)) {
+      const own = this.ownFolder(root)
+      if (own) this.folders.set(root, own)
+    }
+    const target = this.place(qualified)
+    // A lexical child can still reach another profile through a symlink.
+    // Check both encodings before comparison, including dangling links.
+    const boundary = resolve(this.boundaries.get(root) ?? this.recordsBoundary)
+    let path = dirname(target)
+    const paths = [target, target + ".zst"]
+    while (path !== boundary) {
+      if (path === dirname(path)) throw new Error("A restored file would be outside its record folder")
+      paths.push(path)
+      path = dirname(path)
+    }
+    paths.push(boundary)
+    for (const candidate of paths.reverse()) {
+      const info = await lstat(candidate).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error
+        return null
+      })
+      if (!info && candidate !== target && candidate !== target + ".zst") return
+      if (info?.isSymbolicLink() || (info?.isFile() && info.nlink > 1))
+        throw new Error(`A link would redirect the record file ${qualified}`)
+    }
   }
 
   place(qualified: string): string {

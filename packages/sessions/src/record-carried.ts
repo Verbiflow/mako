@@ -77,7 +77,13 @@ export function carriedStamp(carried: readonly CarriedFolder[]): string {
   return carried.flatMap(({ files }) => files.map(({ path, bytes, mtimeMs }) => `${path}\0${bytes}\0${mtimeMs}`)).join("\n")
 }
 
-function carriedRoot(path: string): string {
+/** Only roots made by withCarried have this spelling. The hash identifies
+ * the original folder, and cannot tell a different host where it was. */
+export function isCarriedRoot(name: string): boolean {
+  return /^mako-carried@[0-9a-f]{8}$/.test(name)
+}
+
+export function carriedRoot(path: string): string {
   return `mako-carried@${createHash("sha256").update(path).digest("hex").slice(0, 8)}`
 }
 
