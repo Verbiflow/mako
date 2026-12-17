@@ -1,11 +1,12 @@
-import { ColdManifest } from "./cold-recovery.js"
 import { createHash } from "node:crypto"
 import { createReadStream, existsSync, mkdirSync } from "node:fs"
 import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises"
-import { setTimeout as delay } from "node:timers/promises"
+import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import { DatabaseSync as DatabaseSyncConstructor, type DatabaseSync, type StatementSync } from "node:sqlite"
+import { stageFile } from "@mako/lazy/atomic-file"
 import { z } from "zod"
+import { ColdManifest } from "./cold-recovery.js"
 import { checkStoredChunk, Chunker, chunkHash, HASH_BYTES, Packs, type StoredChunk } from "./record-chunks.js"
 import { currentVersions, planRecordImport, recordChunks as versionChunks, versionChunks as orderedChunks, type HeldUnit, type RecordBundle, type RecordHoldings, type RecordUnit, type RecordVersion } from "@mako/protocol/records"
 import { plainRecordPath, recordChunks, recordFilePath, statRecord } from "./record-files.js"
@@ -16,7 +17,7 @@ import {
   decodeRow, encodeRow, forkIdentity, type ForkIdentity, rowIdentity, KEY_DIGESTS, type KeyDigests, KeyDigestsSchema, keyColumns, keyLiteralSql, lookupSql, lookupStatement, positionColumns, type RowKey, quoted, registerKeyDigests, rowKeyOf, rowUnitKey,
   SqlValueSchema, tagged,
 } from "./record-rows.js"
-import { openReadOnly, type NativeStores } from "./read-only-sqlite.js"
+import { openReadOnly, NativeStores } from "./read-only-sqlite.js"
 import { declareStoreFormat, guardStoreWrites, inspectStoreFormat, NewerStoreError, readStoreFormat, storeAccess, writeStoreFormat, type StoreStanding } from "./store-format.js"
 import { onWindows } from "./platform.js"
 import { STREAMS_ROOT } from "./record-streams.js"
@@ -27,7 +28,7 @@ import { EVIDENCE_RULES, givenVersion, mergeWriters, outdatedOf, restoreGate, ST
 import type { RecordRef } from "./entries.js"
 import { namesBuild } from "./runtime-version.js"
 import { SqliteBusy } from "./providers/sqlite-busy.js"
-import { atOnce, type Steps } from "./slices.js"
+import { atOnce, inSlices, SLICE_MS as TURN_MS, type Steps } from "./slices.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { HeldPrints, type HeldRedaction } from "./held-redaction.js"
 
@@ -192,6 +193,8 @@ const FILES_AT_ONCE = 8
 const ROWS_READ_AT_ONCE = 16
 /** The most of those rows' bytes a plan keeps for its write, which reads the rest again. */
 const ROW_BYTES_KEPT = 64 * 1024 * 1024
+/** Bound the synchronous SQLite commit on a private, unpublished restore. */
+const STAGED_BYTES = 4 * 1024 * 1024
 /**
  * How long a write waits for another process to release the store's write lock: a backfill pass's capture keeps it
  * until its next commit, and a repack while it drops chunks.
@@ -3921,6 +3924,23 @@ export class RecordStore {
     return report
   }
 
+  /** One paced membership walk. Three SQL sorts filtering all the session's units
+   * held the loop even when a large database had just one schema and no files. */
+  private *restoreInventory(session: number): Steps<{ files: number[]; lines: number[]; databases: string[] }> {
+    const files: number[] = []
+    const lines: number[] = []
+    const databases = new Set<string>()
+    let count = 0
+    for (const row of this.prepared(`SELECT u.id, u.role, substr(u.key, 1, instr(u.key, char(9)) - 1) AS name
+        FROM session_units su CROSS JOIN units u ON u.id = su.unit WHERE su.session = ?`).iterate(session)) {
+      if (row.role === "file") files.push(IdSchema.parse(row).id)
+      else if (row.role === "lines") lines.push(IdSchema.parse(row).id)
+      else databases.add(TableNameSchema.parse(row).name)
+      if (++count % 256 === 0) yield
+    }
+    return { files, lines, databases: [...databases].sort() }
+  }
+
   /**
    * What a restore writes to the session's own place: its files, lines and
    * rows as the destination lacks them. With the fork rule (`own`), units it
@@ -3930,7 +3950,8 @@ export class RecordStore {
    */
   private async planRestore(input: RestoreInput, session: number, layout: SessionLayout, places: RootPlaces, report: RestoreReport, own: ForkOwners | null): Promise<RestorePlan> {
     const plan: RestorePlan = { files: [], filePlans: new Map(), linePlans: [], rowPlans: new Map(), incomplete: false, own: { files: [], lines: [], rows: [] }, destinationRows: new Map(), deferred: [] }
-    plan.files = UnitRowSchema.array().parse(this.prepared("SELECT u.* FROM session_units su JOIN units u ON u.id = su.unit WHERE su.session = ? AND u.role = 'file' ORDER BY u.key").all(session))
+    const inventory = await inSlices(this.restoreInventory(session))
+    plan.files = UnitRowSchema.array().parse(this.prepared("SELECT u.* FROM units u JOIN session_units su ON su.unit = u.id WHERE su.session = ? AND u.id IN (SELECT value FROM json_each(?)) ORDER BY u.key").all(session, JSON.stringify(inventory.files)))
     for (const unit of plan.files) {
       if (!unit.seen_path || this.lastContentSeq(unit.id) < 0) continue
       const rule = own?.file(unit.seen_path)
@@ -3953,8 +3974,8 @@ export class RecordStore {
       if (filePlan) plan.filePlans.set(unit.id, filePlan)
     }
     const lines = UnitHeadSchema.array().parse(this.prepared(`
-      SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest FROM session_units su JOIN units u ON u.id = su.unit JOIN versions v ON v.unit = u.id AND v.seq = u.head
-      WHERE su.session = ? AND u.role = 'lines' ORDER BY u.key`).all(session))
+      SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest FROM units u JOIN session_units su ON su.unit = u.id JOIN versions v ON v.unit = u.id AND v.seq = u.head
+      WHERE su.session = ? AND u.id IN (SELECT value FROM json_each(?)) ORDER BY u.key`).all(session, JSON.stringify(inventory.lines)))
     for (const unit of lines) {
       if (own?.linesOwn(unit.key)) {
         plan.own.lines.push(unit)
@@ -3963,10 +3984,7 @@ export class RecordStore {
       const linePlan = await this.planLines(places, unit, report)
       if (linePlan) plan.linePlans.push(linePlan)
     }
-    const databases = TableNameSchema.array().parse(this.prepared(`
-      SELECT DISTINCT substr(u.key, 1, instr(u.key, char(9)) - 1) AS name FROM session_units su JOIN units u ON u.id = su.unit
-      WHERE su.session = ? AND u.role IN ('row', 'schema') ORDER BY name`).all(session)).map((row) => row.name)
-    for (const name of databases) {
+    for (const name of inventory.databases) {
       if (!this.mark(session, name)) {
         plan.incomplete = true
         report.diverged.push({ unit: name, reason: "Mako's first capture of this database never finished, so it holds only part of the session's rows" })
@@ -4554,6 +4572,11 @@ export class RecordStore {
     harness: string, session: number, places: RootPlaces, name: string, paths: Record<string, string[]>, report: RestoreReport,
     forking: { owns: (unit: z.infer<typeof UnitHeadSchema>, table: string) => Promise<"own" | "shared" | "unknown"> } | null = null
   ): Promise<DatabasePlan> {
+    let until = performance.now() + TURN_MS
+    const yieldPlan = async () => {
+      await nextTurn()
+      until = performance.now() + TURN_MS
+    }
     const path = places.place(name)
     const db = existsSync(path) ? openReadOnly(path, { timeout: 5_000 }).database : null
     const moving = places.moving && Object.keys(paths).length > 0
@@ -4629,6 +4652,7 @@ export class RecordStore {
       for (const row of this.prepared(`
         SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest, v.captured_at FROM session_units su JOIN units u ON u.id = su.unit JOIN versions v ON v.unit = u.id AND v.seq = u.head
         WHERE su.session = ? AND u.harness = ? AND u.key >= ? AND u.key < ? ORDER BY u.key`).iterate(session, harness, `${name}\t`, `${name}\n`)) {
+        if (performance.now() >= until) await yieldPlan()
         const unit = UnitHeadSchema.parse(row)
         if (unit.role === "schema") {
           plan.schema = { id: unit.id, head: unit.head }
@@ -4640,6 +4664,7 @@ export class RecordStore {
       }
       const standing = new Map<string, { unit: z.infer<typeof UnitHeadSchema>; key: RowKey; found: RowKey; capturedAt: number }>()
       for (const { unit, key, capturedAt } of numbered) {
+        if (performance.now() >= until) await yieldPlan()
         const spec = identity.of(key.table)!
         let found = key
         if (!sameColumns(key.columns, spec.columns)) {
@@ -4653,6 +4678,7 @@ export class RecordStore {
         if (!held || held.capturedAt < capturedAt) standing.set(named, { unit, key, found, capturedAt })
       }
       for (const [named, { unit, key, found }] of standing) {
+        if (performance.now() >= until) await yieldPlan()
         plan.resolved.add(named)
         await consider(unit, key, found)
       }
@@ -4732,12 +4758,29 @@ export class RecordStore {
     if (!plan.rows.length) return
     const target = places.place(name)
     await mkdir(dirname(target), { recursive: true })
+    // Only a new database in a private restore home can be written in parts. Its
+    // final name stays absent through the last commit and close. A racing creator wins.
+    const own = this.writer instanceof NativeStores && this.writer.strict && this.writer.ownFolder
+    const below = own && relative(own, target)
+    if (below && !below.startsWith("..") && !isAbsolute(below) && !existsSync(target)) {
+      const staged = await stageFile(target, "", { durable: true })
+      try {
+        await this.writeDatabase(places, staged.temporary, plan, true)
+      } catch (error) {
+        await staged.discard()
+        throw error
+      }
+      await staged.commit({ exclusive: true })
+    } else await this.writeDatabase(places, target, plan, false)
+  }
+
+  private async writeDatabase(places: RootPlaces, target: string, plan: DatabasePlan, staged: boolean): Promise<void> {
     const db = this.writer.openForWriting(target)
-    // Rows arrive table by table, children before parents, and replacing a parent row must not cascade into rows already restored.
-    db.exec("PRAGMA foreign_keys = OFF")
-    // The harness may be running and writing the same database; its write lock is waited for, then held for the whole restore.
-    await beginWriting(db, WRITE_BUSY_TIMEOUT_MS)
     try {
+      // Children can arrive before parents. A replacement must not cascade into rows already restored.
+      db.exec("PRAGMA foreign_keys = OFF")
+      // Keep a native database's lock through the whole restore, including while yielding.
+      await beginWriting(db, WRITE_BUSY_TIMEOUT_MS)
       if (plan.schema) applySchema(db, SchemaSnapshotSchema.parse(JSON.parse((await this.versionBytes(plan.schema.id, plan.schema.head)).toString("utf8"))))
       // One statement per table and set of columns, however many rows use it.
       const statements = new Map<string, StatementSync>()
@@ -4756,8 +4799,23 @@ export class RecordStore {
         return found
       }
       const where = (columns: readonly string[]) => columns.map((column) => `${quoted(column)} IS ?`).join(" AND ")
-      const numbered = new Map<string, { values: RecordRow; at: bigint }[]>()
+      const numbered = new Map<string, { values: RecordRow; at: bigint; size: number }[]>()
+      let until = performance.now() + TURN_MS
+      let pending = 0
+      let written = 0
+      const full = () => staged && (pending >= STAGED_BYTES || written >= 512)
+      const yieldWrite = async () => {
+        if (full()) {
+          db.exec("COMMIT; BEGIN IMMEDIATE")
+          pending = 0
+          written = 0
+        }
+        await nextTurn()
+        until = performance.now() + TURN_MS
+      }
+      const due = () => performance.now() >= until || full()
       for (const row of plan.rows) {
+        if (due()) await yieldWrite()
         const key = rowKeyOf(KeySchema.parse(this.prepared("SELECT key FROM units WHERE id = ?").get(row.id)).key)
         const moves = movesOf(plan, key.table)
         const { columns, alias } = identityOf(key.table)
@@ -4767,8 +4825,13 @@ export class RecordStore {
           if (found) statement(`DELETE FROM ${quoted(key.table)} WHERE ${where(found.columns)}`).run(...movedKey(places, found, moves))
           continue
         }
-        const decoded = decodeRow(row.bytes ?? await this.versionBytes(row.id, row.head))
+        const bytes = row.bytes ?? await this.versionBytes(row.id, row.head)
+        const decoded = decodeRow(bytes)
         const values = withoutAbsent(db, key.table, moves ? moveRow(places, decoded, moves) : decoded)
+        if (!alias || row.replace) {
+          pending += bytes.length
+          written++
+        }
         if (!alias) {
           const names = Object.keys(values)
           statement(`INSERT OR REPLACE INTO ${quoted(key.table)} (${names.map(quoted).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`)
@@ -4783,13 +4846,16 @@ export class RecordStore {
           continue
         }
         const list = numbered.get(key.table) ?? []
-        list.push({ values: rest, at: BigIntSchema.catch(0n).parse(at) })
+        list.push({ values: rest, at: BigIntSchema.catch(0n).parse(at), size: bytes.length })
         numbered.set(key.table, list)
       }
       for (const [table, rows] of numbered) {
         const { alias } = identityOf(table)
         rows.sort((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : 0))
-        for (const { values, at } of rows) {
+        for (const { values, at, size } of rows) {
+          if (due()) await yieldWrite()
+          pending += size
+          written++
           const taken = statement(`SELECT 1 FROM ${quoted(table)} WHERE ${quoted(alias!)} = ?`).get(at)
           const row = taken ? values : { [alias!]: at, ...values }
           const names = Object.keys(row)
