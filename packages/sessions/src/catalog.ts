@@ -85,7 +85,6 @@ import { recordsOverHttp } from "@mako/protocol/records-http"
 import { GatewayHttpError } from "@mako/protocol/gateway-http"
 import type { RecordRemote } from "@mako/protocol/records"
 import { readOriginal, type EntryOriginal } from "./record-original.js"
-import { carriedFolders, carriedRoot, isCarriedRoot } from "./record-carried.js"
 import { STREAMS_ROOT, streamOwner, streamsOf, streamsRoot } from "./record-streams.js"
 import { FolderWatches, type RootWatch } from "./root-watch.js"
 
@@ -283,25 +282,16 @@ function withLeadingModel(entries: Entry[], model: string | undefined): Entry[] 
  * there, it's where the reader lists it, whatever the source's home or its roots' places in it were. A root the reader
  * keeps under another name of the same kind (another account's, `claude@…`) goes to its own (`claude`).
  */
-async function ownRoots(provider: SessionProvider, store: RecordStore, session: { harness: string; nativeId: string }, home: string, streams: string | null, destination?: readonly RecordRoot[]): Promise<Pick<RestoreInput, "roots" | "recordsPath">> {
-  const names = store.rootNames(session.harness, session.nativeId)
-  const own = [...(destination ?? []), ...(provider.recordRoots?.() ?? [])]
-  // A note can outlive the folder or arrive from another home. Only
-  // trust a matching context folder under this home's control.
-  if (streams && names.some(isCarriedRoot)) {
-    for (const folder of await carriedFolders(dirname(streams), session.harness, session.nativeId)) {
-      const path = dirname(folder)
-      if (isAbsolute(path) && underHome(home, path) && basename(path) === "context" && basename(dirname(path)) === "conversations")
-        own.push({ name: carriedRoot(path), path })
-    }
-  }
+function ownRoots(provider: SessionProvider, names: readonly string[], streams: string | null): Pick<RestoreInput, "roots"> {
+  const own = provider.recordRoots?.()
+  if (!own) return {}
   const roots = names.flatMap((name): RecordRoot[] => {
     // Mako's own streams of the session's launches go where this host keeps them.
     if (name === STREAMS_ROOT) return streams ? [{ name, path: streams }] : []
-    const path = (own.find((root) => root.name === name) ?? (isCarriedRoot(name) ? undefined : own.find((root) => root.name === baseRoot(name))))?.path
+    const path = (own.find((root) => root.name === name) ?? own.find((root) => root.name === baseRoot(name)))?.path
     return path ? [{ name, path }] : []
   })
-  return { roots, ...streams && { recordsPath: dirname(streams) } }
+  return { roots }
 }
 
 /** Whether `path` is under `home`: a path another host named, under its own home, isn't. */
@@ -1177,7 +1167,6 @@ export class SessionCatalog {
       harness: session.harness, nativeId: session.nativeId, home: this.recordsHome, stores: this.harnessStores,
       ...mark && { held: () => this.stopped || this.coldOwner(mark) !== mark.stub.owner ||
         store.retiredAt(path)?.stub.digest !== mark.stub.digest },
-      ...await ownRoots(provider, store, session, this.recordsHome, this.streams, destination?.roots),
       ...destination && { destination }, ...provider.fork && { fork: provider.fork },
       ...installed !== undefined && { installed },
     })
@@ -2457,7 +2446,7 @@ export class SessionCatalog {
     // Sessions this store held nothing of: what a receive that writes nothing pulled of them goes again, so no row of
     // a session that runs elsewhere stays listed here.
     const fresh = sessions.filter(({ harness, nativeId }) => !Object.keys(store.holdings(harness, nativeId)).length)
-    const pulls: Array<{ provider: SessionProvider; harness: string; nativeId: string; pulled: SyncReport; placement: Pick<RestoreInput, "roots" | "recordsPath"> }> = []
+    const pulls: Array<{ provider: SessionProvider; harness: string; nativeId: string; pulled: SyncReport }> = []
     const unread = new Map<(typeof pulls)[number], KeptRestore>()
     try {
       for (const { harness } of sessions) if (!this.providers.some((each) => each.harness === harness)) throw new Error(`No harness here reads ${harness}'s sessions.`)
@@ -2468,14 +2457,14 @@ export class SessionCatalog {
         const provider = this.readerOf(store, harness, nativeId)
         if (!provider) throw new Error(`No harness here reads ${harness}'s sessions.`)
         this.checkHoldings(store, { harness, nativeId, holdings: sent })
-        pulls.push({ provider, harness, nativeId, pulled, placement: await ownRoots(provider, store, { harness, nativeId }, this.recordsHome, this.streams) })
+        pulls.push({ provider, harness, nativeId, pulled })
       }
       // All or nothing: every restore is asked first, writing nothing, so a refusal never leaves another of these sessions
       // in its harness's store here, where it could run while its Thread runs elsewhere. Where the caller keeps them
       // (`keepOutdated`), a session the build here may not read refuses nothing: its records stay in this store, kept,
       // and it goes on from Mako's transcript (`restoringResume`); the others are written.
       for (const each of pulls) {
-        const dry = await store.restore({ harness: each.harness, nativeId: each.nativeId, home: this.recordsHome, ...each.placement, stores: this.harnessStores, dryRun: true, ...each.provider.fork && { fork: each.provider.fork }, ...installed[each.harness] !== undefined && { installed: installed[each.harness] } })
+        const dry = await store.restore({ harness: each.harness, nativeId: each.nativeId, home: this.recordsHome, ...ownRoots(each.provider, store.rootNames(each.harness, each.nativeId), this.streams), stores: this.harnessStores, dryRun: true, ...each.provider.fork && { fork: each.provider.fork }, ...installed[each.harness] !== undefined && { installed: installed[each.harness] } })
         const refusal: KeptRestore | undefined = dry.outdated
           ? { kind: "outdated", ...dry.outdated }
           : dry.fork
@@ -2507,7 +2496,7 @@ export class SessionCatalog {
         continue
       }
       const started = performance.now()
-      const report = await store.restore({ harness, nativeId, home: this.recordsHome, ...each.placement, stores: this.harnessStores, ...provider.fork && { fork: provider.fork }, ...installed[harness] !== undefined && { installed: installed[harness] } })
+      const report = await store.restore({ harness, nativeId, home: this.recordsHome, ...ownRoots(provider, store.rootNames(harness, nativeId), this.streams), stores: this.harnessStores, ...provider.fork && { fork: provider.fork }, ...installed[harness] !== undefined && { installed: installed[harness] } })
         .catch(async (error: Error) => {
           // Every refusal the dry run could foresee was said before this: what's left is the store failing as it was
           // written, said in words of what failed, the store's own beneath (`cause`). What this store never held of the

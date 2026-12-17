@@ -140,7 +140,8 @@ try {
     assert.equal(arrival.checkout, "applied", "a clone that doesn't read as the checkpoint is never taken as it")
     assert.equal(s.files()[0], "one, staged\n")
   }
-  // A project move prepares the other repository before accepting its checkpoint.
+  // A project folder's other repository, named with its own checkpoint (a going-away's `others`): this machine lacks it,
+  // so the arrival clones it, then lays the Thread's change in it over the clone, as a carry's are, before the mark.
   {
     const s = setup("others")
     const checkpoint = await s.capture("one, in the first repository\n")
@@ -158,18 +159,11 @@ try {
     bundles.set(web.sha256, file)
     const webMachine = join(base, "Users", "ada", "worktrees", "fix-web")
     const cloned: string[] = []
-    const clone: NonNullable<MoveArrivalDeps["clone"]> = async ({ path, url }) => {
+    const deps: MoveArrivalDeps = { ...s.deps, clone: async ({ path, url }) => {
       cloned.push(url)
       sh(root, "clone", "--quiet", webRemote, path)
-      sh(path, "remote", "set-url", "origin", url)
-    }
-    const deps: MoveArrivalDeps = { ...s.deps, clone }
-    const repository = { path: webMachine, url: "https://github.com/acme/web" }
-    const input = { folder: s.machine, checkpoint, sessions, others: [{ ...repository, checkpoint: web }] }
-    await assert.rejects(arriveMove(deps, { ...input, move: randomUUID() }), /prepared project/)
-    assert.deepEqual(cloned, [])
-    await readyForMove(deps, { folder: s.machine, repositories: [repository] })
-    const arrival = await arriveMove(deps, { ...input, move: randomUUID() })
+    } }
+    const arrival = await arriveMove(deps, { move: randomUUID(), folder: s.machine, checkpoint, sessions, others: [{ path: webMachine, url: "https://github.com/acme/web", checkpoint: web }] })
     assert.equal(arrival.checkout, "applied")
     assert.deepEqual(cloned, ["https://github.com/acme/web"], "cloned where this machine lacked it")
     assert.equal(s.files()[0], "one, in the first repository\n")
@@ -178,10 +172,7 @@ try {
     const s2 = setup("others-missing")
     const first = await s2.capture("one, again\n")
     const lost = { ...web, sha256: "0".repeat(64) }
-    const missing: MoveArrivalDeps = { ...s2.deps, clone }
-    const other = { ...repository, path: join(root, "others-missing", "web") }
-    await readyForMove(missing, { folder: s2.machine, repositories: [other] })
-    await assert.rejects(arriveMove(missing, { move: randomUUID(), folder: s2.machine, checkpoint: first, sessions, others: [{ ...other, checkpoint: lost }] }), /other repositories/)
+    await assert.rejects(arriveMove({ ...s2.deps, clone: async ({ path }) => void sh(root, "clone", "--quiet", webRemote, path) }, { move: randomUUID(), folder: s2.machine, checkpoint: first, sessions, others: [{ path: join(root, "others-missing", "web"), url: "https://github.com/acme/web", checkpoint: lost }] }), /other repositories/)
   }
 
   // Getting ready, the machine pulls what the Thread's records hold so far, and the stage after waits for that pull
