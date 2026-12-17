@@ -224,18 +224,22 @@ confirmed captures after a restart.
 **Cursor SDK, on every plan.** Each agent keeps only its newest saved conversation (`cursor-sdk-collect.ts`). The space that frees stays in the agent's file for its next steps; once the agent has been idle a day, the file is compacted. An ended Thread's agent goes once Mako's records hold it, read back identically, and comes back with the next message (`restoreKept`).
 
 
-Mako keeps its own records of captured Sessions. The first upload pass reads the
-latest committed capture for each Session. It looks up the last row in the
-Session index when present. A store awaiting indexing or keeping reading copies
-groups its captures once. Later passes read only the changes since that snapshot.
+Mako keeps its own copy of every harness transcript (session records).
+History therefore survives when the harness prunes its own files, and that copy is synced to the account.
 
-After the configured number of quiet days, records and worktrees qualify for
-separate checks. The records pass checks each Session independently. Its newest
-capture must have an upload receipt. Before removing the local copy Mako also
-asks the account to verify the units and chunks and checks the native files again.
-One Session can stay local while another in the same Thread goes cold. Conversation
-journals and Thread rows stay on the original device. Journal compaction reclaims
-unused pages without applying an age limit to messages.
+A Thread quiet past *N* days becomes cold.
+
+Its local copies can go once the account holds them all:
+
+- its records;
+- its conversation journals;
+- its Cursor agent stores;
+- its worktree.
+
+"Holds them" means:
+
+- **Records:** every session's newest capture was pushed whole (`remote_pushed` ≥ the session's newest capture), and the account, asked just before, holds each unit at the store's version and every chunk of its content (`verifyHeld`).
+- **Worktree:** clean and pushed or landed. Otherwise a Git bundle of its unpushed commits and changes (the moves checkpoint) is in the account, verified by its SHA-256.
 
 A device lists a Thread through exactly 168 elapsed hours after its latest
 eligible Session activity (`SYNC_WINDOW_MS`). The next millisecond is outside
@@ -278,12 +282,15 @@ The device still checks catalog paths, archives and account ownership.
 Working in the parent alone never gives a quiet Fin live priority. Its reading copy follows its own activity.
 A Thread about to go cold is pushed first, whatever its age.
 
-**Finding older work.** The original desktop can still read its journals and
-native files. Search → Cloud history lists saved reading copies separately.
-Show older loads more results. Filtering matches the headings and metadata
-already loaded. Opening a saved conversation reads display pages. This requires
-a published reading copy, and does not restore an executable Session or prove
-that the account holds its original files.
+**Resuming a cold Thread:**
+
+1. Opening it reads its history from the account, as another device does.
+2. Sending a message first pulls its records back (`RecordSync.pull` from the device's originals).
+3. The harness session is then restored (`RecordStore.restore`, as `restoreKept` does).
+4. The worktree is made again, from its branch or its checkpoint.
+5. The composer shows the steps while they run.
+
+The time target is under 10 s for a Thread with under 50 MB of records.
 
 Without the cloud plan nothing is cold: Mako never deletes the only copy of history.
 

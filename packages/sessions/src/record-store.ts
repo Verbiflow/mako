@@ -2437,19 +2437,6 @@ export class RecordStore {
     })
   }
 
-  private initialHeads(through: number) {
-    // The originals backfill builds this index. Look up just the last row of each Session.
-    // A reading-copy store can lack it. Group that store once to avoid a scan per Session.
-    if (this.committedRead("SELECT 1 FROM sqlite_master WHERE type='index' AND name='captures_by_session'").get()) {
-      return this.committedRead(`SELECT s.harness, s.native_id AS nativeId,
-        coalesce((SELECT max(id) FROM captures WHERE session = s.id AND id <= ?), 0) AS capture
-        FROM sessions s WHERE s.layout IS NOT NULL ORDER BY s.id`).all(through)
-    }
-    return this.committedRead(`SELECT s.harness, s.native_id AS nativeId, coalesce(h.latest, 0) AS capture
-      FROM sessions s LEFT JOIN (SELECT session, max(id) AS latest FROM captures WHERE id <= ? GROUP BY session) h
-      ON h.session = s.id WHERE s.layout IS NOT NULL ORDER BY s.id`).all(through)
-  }
-
   /**
    * Each session's newest capture that took something, by `<harness>\n<native id>`, past capture `after` only: a
    * session the store holds with no such capture (pulled, not captured) reads 0 when `after` is 0. With the newest
@@ -2468,7 +2455,7 @@ export class RecordStore {
       const through = z.object({ id: z.number().nullable() }).parse(this.committedRead("SELECT max(id) AS id FROM captures").get()).id ?? 0
       const found = after > 0
         ? this.committedRead("SELECT s.harness, s.native_id AS nativeId, max(c.id) AS capture FROM captures c JOIN sessions s ON s.id = c.session WHERE c.id > ? AND c.id <= ? GROUP BY c.session").all(after, through)
-        : this.initialHeads(through)
+        : this.committedRead("SELECT s.harness, s.native_id AS nativeId, coalesce(max(c.id), 0) AS capture FROM sessions s LEFT JOIN captures c ON c.session = s.id AND c.id <= ? WHERE s.layout IS NOT NULL GROUP BY s.id").all(through)
       for (const row of rows.parse(found)) heads.set(`${row.harness}\n${row.nativeId}`, row.capture)
       return { heads, through }
     } finally {
