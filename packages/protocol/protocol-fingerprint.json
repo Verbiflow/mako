@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 42
     },
-    "sha256": "d37f3fe50bfeb9806be4ff4b7019d8fd33bd5a092f55e148e953e1bbb21c65e5",
+    "sha256": "106f006b8606403ce6bc3b799af0aa445871fbe739e4ee014155d49b87237f7b",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -787,6 +787,12 @@
       "saves:SaveProblemSchema": "fdb6efe3c769df4b",
       "saves:SavedConversationSchema": "42224bc1a29cfa59",
       "saves:ThreadMachineNoticeSchema": "f7a3e905537cd206",
+      "session-history:ArchiveItemSchema": "6b40aefff913461d",
+      "session-history:ArchiveQuerySchema": "65e92882b0b7cbcc",
+      "session-history:ArchiveResultsSchema": "310825679a7ec025",
+      "session-history:ArchiveSessionSchema": "f1b49babb180a946",
+      "session-history:HISTORY_DESKTOP_HEADER": "6671141803969f3f",
+      "session-history:HISTORY_DESKTOP_PATH": "f73b93b3953c980b",
       "session-history:HISTORY_DEVICES": "e29c9c180c6279b0",
       "session-history:HISTORY_READ_ROWS": "f5ca38f748a1d6ea",
       "session-history:HISTORY_WRITE_ROWS": "e29c9c180c6279b0",
@@ -794,7 +800,7 @@
       "session-history:HistoryQuerySchema": "0afe430127dba137",
       "session-history:HistoryReceiptSchema": "d19292298685aedd",
       "session-history:HistoryResultsSchema": "88b16c20206854f9",
-      "session-history:HistoryWriteSchema": "ccb788ec6e1d3189",
+      "session-history:HistoryWriteSchema": "68ffd75ffc547dd2",
       "session-history:QuietSessionSchema": "4f661484c953fe14",
       "session-history:SESSION_HISTORY_PATH": "e73f1501ffb6298e",
       "setup-builds:SETUP_BUILDS_KEPT": "4a44dc15364204a8",
@@ -1034,7 +1040,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "106f006b8606403ce6bc3b799af0aa445871fbe739e4ee014155d49b87237f7b",
+        "reason": "Older desktops send the original project rows. Desktops send richer inventory only when the heads response advertises support. The optional desktop query uses a separate HTTP path. scripts/test-archive-history.ts covers both responses and scripts/test-account-threads.ts exercises legacy project publication."
+      }
+    ]
   },
   "public-api": {
     "versions": {
