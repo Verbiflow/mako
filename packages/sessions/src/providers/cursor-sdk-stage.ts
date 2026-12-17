@@ -18,11 +18,23 @@ type Source = Pick<RestoreInput, "harness" | "nativeId" | "installed"> & {
 export type CursorRetirement = Source & { refs: readonly ThreadRef[]; capture: number; fingerprint: string; beforeMs: number }
 export type CursorReturn = Source & { path: string }
 
+type Transfer = { retire: CursorRetirement } | { warm: CursorReturn }
+
+// RecordStore serializes reconstruction but releases its turn before comparison. Bound private
+// disk space and worker heaps to one agent per provider when several opens arrive together.
+const transfers = new WeakMap<CursorProvider, Promise<void>>()
+export function transferCursorAgent(provider: CursorProvider, stores: NativeStores, stateRoot: string, request: Transfer): Promise<boolean> {
+  const previous = transfers.get(provider) ?? Promise.resolve()
+  const result = previous.then(() => transferNow(provider, stores, stateRoot, request))
+  transfers.set(provider, result.then(() => undefined, () => undefined))
+  return result
+}
+
 /**
  * The catalog pins the verified account recovery and every binding. Reconstruct from the pinned records
  * in a private home, then compare the result with the SDK itself. A masked or partial capture cannot pass.
  */
-export async function transferCursorAgent(provider: CursorProvider, stores: NativeStores, stateRoot: string, request: { retire: CursorRetirement } | { warm: CursorReturn }): Promise<boolean> {
+async function transferNow(provider: CursorProvider, stores: NativeStores, stateRoot: string, request: Transfer): Promise<boolean> {
   const retirement = "retire" in request ? request.retire : undefined
   const proof = "warm" in request ? request.warm : request.retire
   const { harness, nativeId, store, installed } = proof
@@ -35,12 +47,12 @@ export async function transferCursorAgent(provider: CursorProvider, stores: Nati
       ref.childOf || ref.parentNativeId || ref.active || ref.locked || ref.copyOnly || ref.archived || ref.nativeArchived || ref.resumeUnavailable ||
       (ref.identity && ref.identity !== nativeId) || !ref.updatedAt || !(Date.parse(ref.updatedAt) < retirement.beforeMs)) return false
   }
-  if (restoreGate(store.writers(harness, nativeId), installed).kind !== "same-or-newer") return false
 
   const verify = () => {
     const paths = store.pathsOf(harness, nativeId)
     const owner = store.sessionAt(path)
-    return store.captured(harness, nativeId) && paths.length === 1 && paths[0] === path && owner?.harness === harness && owner.nativeId === nativeId &&
+    return restoreGate(store.writers(harness, nativeId), installed).kind === "same-or-newer" &&
+      store.captured(harness, nativeId) && paths.length === 1 && paths[0] === path && owner?.harness === harness && owner.nativeId === nativeId &&
       !store.parentAt(path) && !store.childPaths(harness, nativeId).length &&
       (!retirement || (retirement.capture > 0 && store.captureHead(harness, nativeId).capture === retirement.capture &&
         store.heldStamp(harness, nativeId) === retirement.fingerprint)) && proof.current() === true
@@ -64,11 +76,17 @@ export async function transferCursorAgent(provider: CursorProvider, stores: Nati
       report.rows.some((row) => row.path !== "cursor-sdk:index.db" && row.path !== checkpoint)) return false
     const input = { stateRoot, stores, agentId: nativeId, path, recoveredRoot, verify }
     if (retirement) {
-      provider.storeWritten()
-      const records = await provider.records(path)
-      return records !== null && coolCursorSdkAgent({ ...input, records, beforeMs: retirement.beforeMs }).outcome === "removed"
+      const result = await coolCursorSdkAgent({
+        ...input,
+        beforeMs: retirement.beforeMs,
+        records: () => {
+          provider.storeWritten()
+          return provider.records(path)
+        },
+      })
+      return result.outcome === "removed"
     }
-    const result = warmCursorSdkAgent(input)
+    const result = await warmCursorSdkAgent(input)
     if (result.outcome !== "restored" && result.outcome !== "present") return false
     provider.storeWritten()
     return true
