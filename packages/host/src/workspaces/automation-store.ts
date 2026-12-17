@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { copyFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
@@ -25,9 +26,19 @@ import {
  * and the rest kept, the file copied aside before anything is written over it, so one bad record never costs the rest.
  */
 
+// A plan's old deterministic UUID indexes a private allocation. Only a witnessed local run can
+// carry that old UUID forward as the conversation itself. Keep this beyond the rolling run history.
+const StandingSchema = z.lazy(() => z.record(z.uuid(), z.object({
+  conversation: z.uuid(),
+  prepared: z.string().optional(),
+  witness: z.object({ request: z.string(), occurrence: z.string(), thread: z.string().optional(), session: z.string().optional() }).optional(),
+})))
+export type StandingBinding = z.infer<typeof StandingSchema>[string]
+
 /** One automation: what this Mac keeps of it, and its run records, newest first. */
 interface Entry {
   local: AutomationLocal
+  standing?: Record<string, StandingBinding>
   runs: AutomationRun[]
 }
 /** One project: its automations by id, and when a window last had it open (one with nothing on is let go after a while). */
@@ -103,7 +114,13 @@ export function readState(raw: JsonValue): StateReading {
         if (parsed.success) runs.push(parsed.data)
         else dropped.push(`a run of ${id} in ${project}`)
       }
-      automations[id] = { local: local.data, runs }
+      const standing = StandingSchema.optional().safeParse(record?.standing)
+      if (!standing.success) {
+        dropped.push(`standing targets of ${id} in ${project}`)
+        automations[id] = { local: OFF, runs }
+        continue
+      }
+      automations[id] = { local: local.data, runs, ...(standing.data && { standing: standing.data }) }
     }
     state.projects[project] = { automations, ...(seenAt !== undefined && { seenAt }) }
   }
@@ -225,17 +242,47 @@ export class AutomationStore {
     return this.runs(project, id).find((run) => run.occurrence === occurrence)
   }
 
+  /** Legacy records are candidates only. The journal must still prove receipt before a submission. */
+  knownStanding(project: string, id: string, key: string): StandingBinding | undefined {
+    const entry = this.#entry(project, id)
+    const kept = entry.standing?.[key]
+    if (kept) return kept
+    const previous = entry.runs.find(run => run.thread?.conversation === key && !run.cloud && !run.external && !run.to?.apex &&
+      (!run.thread.place || run.thread.place === "here") && run.status !== "failed-to-start")
+    if (!previous?.thread) return
+    const witness = { request: previous.thread.request, occurrence: previous.occurrence, thread: previous.thread.thread }
+    const binding = { conversation: key, witness }
+    entry.standing ??= {}
+    entry.standing[key] = binding
+    return binding
+  }
+
+  /** The local lineage outlives approval changes, account registrations and the runs that established it. */
+  standing(project: string, id: string, key: string): StandingBinding {
+    const kept = this.knownStanding(project, id, key)
+    if (kept) return kept
+    const entry = this.#entry(project, id)
+    const binding = { conversation: randomUUID() }
+    entry.standing ??= {}
+    entry.standing[key] = binding
+    return binding
+  }
+
   /** Records a run, or its newer state: one record per occurrence, newest first. */
   putRun(given: AutomationRun): void {
     // Held to its schema as it's written: a record the next start couldn't read is never kept.
     const run = AutomationRunSchema.parse(clampRun(given))
     const entry = this.#entry(run.project, run.automation)
     const others = entry.runs.filter((each) => each.occurrence !== run.occurrence)
-    const was = entry.runs.findIndex((each) => each.occurrence === run.occurrence)
+    const was = entry.runs.find((each) => each.occurrence === run.occurrence)
     // A burst of skips must not discard the Fin whose terminal receipt still needs to reach the account.
-    const dropped = was < 0 ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1).filter(each => !each.external || each.external.request.reply.state === "confirmed") : []
-    entry.runs = was < 0 ? [run, ...others.filter(each => !dropped.includes(each))] : entry.runs.map((each) => (each.occurrence === run.occurrence ? run : each))
+    const dropped = !was ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1).filter(each => !each.external || each.external.request.reply.state === "confirmed") : []
+    entry.runs = !was ? [run, ...others.filter(each => !dropped.includes(each))] : entry.runs.map((each) => (each.occurrence === run.occurrence ? run : each))
     if (!this.#byConversation) return
+    if (was?.thread && this.#byConversation.get(was.thread.conversation) === was && was.thread.conversation !== run.thread?.conversation) {
+      this.#byConversation = undefined
+      return
+    }
     for (const gone of dropped) if (gone.thread && this.#byConversation.get(gone.thread.conversation) === gone) this.#byConversation.delete(gone.thread.conversation)
     if (run.thread && !carried(run)) this.#byConversation.set(run.thread.conversation, run)
   }
@@ -252,6 +299,15 @@ export class AutomationStore {
       this.#byConversation = index
     }
     return this.#byConversation.get(conversation)
+  }
+
+  /** A prior turn in the same journal cannot settle a standing request that never arrived. */
+  standingRun(conversation: string, request: string) {
+    const run = this.runByConversation(conversation)
+    if (!run || run.status !== "fired" || run.thread?.request !== request || run.thread.place === "cloud" || run.cloud || run.to?.apex) return
+    const targets = this.#state.projects[run.project]?.automations[run.automation]?.standing
+    const binding = targets && Object.values(targets).find(each => each.conversation === conversation)
+    if (binding) return { run, witness: binding.witness }
   }
 
   /** How far this Mac read the cloud account's runs. */
@@ -311,13 +367,14 @@ export class AutomationStore {
   }
 
   /** Writes what's held; resolves once this and every earlier change is on disk. */
-  save(): Promise<void> {
-    if (this.#unreadable) return this.#writing
+  save(required = false): Promise<void> {
+    if (this.#unreadable) return required ? Promise.reject(new Error("The local automation state cannot be written.")) : this.#writing
     const text = `${JSON.stringify(this.#state)}\n`
-    this.#writing = this.#writing.then(() => publishFile(this.#path, text, { mode: 0o600, dirMode: 0o700 })).catch((error: Error) => {
+    const write = this.#writing.then(() => publishFile(this.#path, text, { mode: 0o600, dirMode: 0o700 }))
+    this.#writing = write.catch((error: Error) => {
       hostWarn("automations", "the automations state couldn't be written", { error: error.message })
     })
-    return this.#writing
+    return required ? write : this.#writing
   }
 
   #project(project: string) {

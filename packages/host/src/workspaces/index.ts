@@ -84,7 +84,7 @@ export { ArtifactPreviews, type ProviderArtifactPreview } from "./artifact-previ
 export { Automations, AutomationNotStartedError, automationUsageOf, automationUuid, decisionNote, gateContext, type AutomationLaunch, type AutomationScheduler, type AutomationThreadReading, type AutomationsDeps, type RunWhenJudge, type ThreadDraftSource } from "./automations.js"
 export { AutomationStore } from "./automation-store.js"
 export { AutomationCloud, type AutomationCloudApi } from "./automation-cloud.js"
-export { planAutomationStart, standingTarget, type AutomationStartInput, type AutomationStartPorts, type StandingSession } from "./automation-start.js"
+export { planAutomationStart, reserveStanding, standingTarget, type AutomationStartInput, type AutomationStartPorts, type StandingSession } from "./automation-start.js"
 export { parseAutomationFile, readAutomationFile } from "./automation-file.js"
 export { UserAutomations, type UserAutomationReading } from "./user-automations.js"
 export { FIX_CHECKS, SHIPPED_DEFAULTS, SHIPPED_GATES, shippedWidens } from "./automation-defaults.js"
