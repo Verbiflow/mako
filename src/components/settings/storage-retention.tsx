@@ -6,35 +6,40 @@ import type { WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/h
 import { Field, ListCard, MendLine, Select, SettingRow, Toggle } from "@/components/ui/kit"
 import { mend, type Mend } from "@/lib/mend"
 import { formatBytes } from "@/lib/format"
-import { readSnapshotBudget, readThreadScratch, readWorktreeRetention, saveSnapshotBudget, saveThreadScratch, saveWorktreeRetention } from "@/state/worktrees"
+import { storageReads } from "@/state/storage"
+import { saveSnapshotBudget, saveThreadScratch } from "@/state/worktrees"
 
 interface Settings {
   scratch: ThreadScratchSettings | null
-  worktrees: WorktreeRetentionReport | null
   rewind: SnapshotBudgetSettings | null
 }
 
 const whole = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max
 
 /** How long each store keeps what it holds, and whether Mako frees space by itself when the disk runs low. */
-export function StorageRetention({ budget, lowBytes, onBudget }: { budget: StorageBudgetSettings; lowBytes: number; onBudget: (next: StorageBudgetSettings) => void }) {
-  const [settings, setSettings] = useState<Settings>({ scratch: null, worktrees: null, rewind: null })
+export function StorageRetention({ budget, lowBytes, onBudget, worktrees, onWorktrees, worktreeFailure }: {
+  budget: StorageBudgetSettings
+  lowBytes: number
+  onBudget: (next: StorageBudgetSettings) => void
+  worktrees: WorktreeRetentionReport | null
+  worktreeFailure: Mend | null
+  onWorktrees: (next: WorktreeRetentionSettings) => void
+}) {
+  const [settings, setSettings] = useState<Settings>({ scratch: null, rewind: null })
   const [failure, setFailure] = useState<Mend | null>(null)
   const read = useCallback(function read(): void {
     setFailure(null)
     const failed = (reason: Error) => setFailure(mend("Some of these settings weren't read", reason, "Read again", read))
     // Each store answers for itself: one unavailable here leaves the others' settings shown.
-    void readThreadScratch().then((report) => setSettings((previous) => ({ ...previous, scratch: report.settings })), failed)
-    void readWorktreeRetention().then((report) => setSettings((previous) => ({ ...previous, worktrees: report })), failed)
-    void readSnapshotBudget().then((report) => setSettings((previous) => ({ ...previous, rewind: report.settings })), failed)
+    void storageReads.scratch().then((report) => setSettings((previous) => ({ ...previous, scratch: report.settings })), failed)
+    void storageReads.rewind().then((report) => setSettings((previous) => ({ ...previous, rewind: report.settings })), failed)
   }, [])
   useEffect(read, [read])
   // A save that didn't go through says so with the same save once more; the control keeps what was saved before.
   const saved = (again: () => void) => (reason: Error) => setFailure(mend("That change wasn't saved", reason, "Try again", again))
   const saveScratch = (scratch: ThreadScratchSettings): void => void saveThreadScratch(scratch).then((report) => { setSettings((previous) => ({ ...previous, scratch: report.settings })); setFailure(null) }, saved(() => saveScratch(scratch)))
-  const saveWorktrees = (worktrees: WorktreeRetentionSettings): void => void saveWorktreeRetention(worktrees).then((report) => { setSettings((previous) => ({ ...previous, worktrees: report })); setFailure(null) }, saved(() => saveWorktrees(worktrees)))
   const saveRewind = (rewind: SnapshotBudgetSettings): void => void saveSnapshotBudget(rewind).then((report) => { setSettings((previous) => ({ ...previous, rewind: report.settings })); setFailure(null) }, saved(() => saveRewind(rewind)))
-  const { scratch, worktrees, rewind } = settings
+  const { scratch, rewind } = settings
 
   return (
     <section data-storage-retention>
@@ -71,7 +76,10 @@ export function StorageRetention({ budget, lowBytes, onBudget }: { budget: Stora
             </div>
           </SettingRow>
         ) : null}
-        {worktrees ? <WorktreeRetention report={worktrees} onSave={saveWorktrees} /> : null}
+        {worktrees ? <WorktreeRetention report={worktrees} onSave={onWorktrees} /> : (
+          <SettingRow title="Worktrees when work is done" anchor="worktrees-when-done" description={worktreeFailure ? undefined : "Checking finished worktrees…"} />
+        )}
+        {worktreeFailure ? <MendLine mend={worktreeFailure} /> : null}
         {rewind ? (
           <SettingRow
             title="Rewind checkpoints"

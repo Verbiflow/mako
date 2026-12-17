@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
-import { SectionTitleContext } from "@/components/settings/section-title"
+import { SectionTargetContext, SectionTitleContext } from "@/components/settings/section-title"
 import { SearchIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { enterLanding, matchedRows, rowAnchor, searchLanding, sectionKeywords, sectionMatches, SETTINGS_GROUPS, type SettingsRow, type SettingsSection } from "@/components/settings/sections/manifest"
@@ -45,15 +45,15 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
    * A setting of the active section a link asked for (`section#anchor`), and when: lit as it's drawn, and again each
    * time it's asked for.
    */
-  asked?: { anchor: string; at: number }
+  asked?: { anchor?: string; at: number }
 }) {
   const descriptors = useThreads((state) => state.descriptors)
   const term = query.trim().toLowerCase()
   const shown = sections.filter((entry) => sectionMatches(entry, term, descriptors))
   const main = useRef<HTMLElement>(null)
   // The setting to light, and when it was asked for, so the same one asked again lights again.
-  const [lit, setLit] = useState<(SettingTarget & { at: number }) | undefined>(undefined)
-  const light = (target: SettingTarget) => setLit({ ...target, at: performance.now() })
+  const [lit, setLit] = useState<(SettingTarget & { at: number; typing: boolean }) | undefined>(undefined)
+  const light = (target: SettingTarget, typing = false) => setLit({ ...target, typing, at: performance.now() })
   useEffect(() => (lit ? revealSetting(lit, () => main.current) : undefined), [lit])
   const askedAnchor = asked?.anchor
   const askedAt = asked?.at
@@ -71,13 +71,21 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
     onQuery(next)
     const nextTerm = next.trim().toLowerCase()
     const landing = searchLanding(sections, active.id, nextTerm, descriptors)
-    if (!landing) return
+    if (!landing) {
+      setLit(undefined)
+      return
+    }
     const { section: destination, row } = landing
     destination.onSearch?.(nextTerm)
     if (destination.id !== active.id) onSectionChange(destination.id)
     // The setting the words name, lit as they're typed; the same one stays lit rather than flashing at each letter.
-    if (row && (lit?.anchor !== rowAnchor(row) || destination.id !== active.id)) light(targetOf(row))
+    if (!row) setLit(undefined)
+    else if (lit?.anchor !== rowAnchor(row) || destination.id !== active.id || (asked && lit.at <= asked.at)) light(targetOf(row), true)
   }
+  // Opening another page, even without a row, supersedes an earlier search.
+  const target = lit && (!asked || lit.at > asked.at)
+    ? { anchor: lit.anchor, search: lit.typing ? term : undefined }
+    : askedAnchor ? { anchor: askedAnchor } : undefined
   return (
     <div className="flex min-h-0 flex-1">
       <nav className="flex w-64 shrink-0 flex-col">
@@ -134,6 +142,7 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
                         aria-current={selected ? "page" : undefined}
                         onClick={() => {
                           if (term) entry.onSearch?.(term)
+                          setLit(undefined)
                           onSectionChange(entry.id)
                         }}
                         className={cn(
@@ -189,8 +198,10 @@ export function SettingsPanes({ sections, active, query, onQuery, onSectionChang
             <h2 className="text-title font-semibold">{active.title}</h2>
           </div>
           <SectionTitleContext value={active.title}>
-          <active.Component />
-        </SectionTitleContext>
+            <SectionTargetContext value={target}>
+              <active.Component />
+            </SectionTargetContext>
+          </SectionTitleContext>
         </div>
       </main>
     </div>
