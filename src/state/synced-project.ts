@@ -130,6 +130,10 @@ function* recentProjects(rows: AcpState["conversations"], account: Account, thre
 }
 
 const warm = new Map<string, Entry>()
+let recheck: ((conversation?: string) => void) | undefined
+export function refreshProjectLinks(conversation?: string) {
+  recheck?.(conversation)
+}
 
 /** Rail changes invalidate synchronously. One alarm retires the oldest entries even on a quiet rail. */
 export function prepareRecentProjects() {
@@ -194,18 +198,19 @@ export function prepareRecentProjects() {
     pending = requestIdleCallback(prepare)
   }
   let checked = Date.now()
-  const refresh = () => {
-    if (Date.now() - checked < 60_000) return
+  recheck = conversation => {
     checked = Date.now()
-    links.recheck()
+    links.recheck(conversation)
     rows = undefined
     change()
   }
+  const refresh = () => { if (Date.now() - checked >= 60_000) refreshProjectLinks() }
   const stop = [railAcpStore.subscribe(change), threadsStore.subscribe(change), cloudAccountStore.subscribe(change), worktreesStore.subscribe(change)]
   globalThis.window?.addEventListener?.("focus", refresh)
   change()
   return () => {
     globalThis.window?.removeEventListener?.("focus", refresh)
+    recheck = undefined
     links.clear()
     for (const unsubscribe of stop) unsubscribe()
     clear()

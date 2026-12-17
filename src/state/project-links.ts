@@ -41,6 +41,8 @@ export function candidates() {
   const peers = new Map<string, { place: ProjectDevice; rows: string[] }>()
   const ambiguous = new Set<string>()
   const byPath = new Map<string, string>()
+  const names = new Set<string>()
+  const repeated = new Set<string>()
   return {
     local(path: string) {
       const name = leaf(path)
@@ -50,7 +52,7 @@ export function candidates() {
     },
     listed(place: ProjectDevice, id: string) {
       const path = worktreePathKey(place.folder)
-      const key = JSON.stringify([place.source.device, leaf(path)])
+      const key = JSON.stringify([place.source.device, path])
       const other = byPath.get(path)
       if (other && other !== key) {
         ambiguous.add(other)
@@ -58,18 +60,22 @@ export function candidates() {
       }
       byPath.set(path, key)
       const held = peers.get(key)
-      if (!held) peers.set(key, { place, rows: [id] })
-      else if (worktreePathKey(held.place.folder) !== path) ambiguous.add(key)
-      else {
-        if (held.place.offline && !place.offline) held.place = place
+      if (!held) {
+        const name = JSON.stringify([place.source.device, leaf(path)])
+        if (names.has(name)) repeated.add(name)
+        names.add(name)
+        peers.set(key, { place, rows: place.offline ? [] : [id] })
+      } else if (!place.offline) {
+        if (held.place.offline) held.place = place
         held.rows.push(id)
       }
     },
     pairs() {
       const result: Connection[] = []
       for (const [key, item] of peers) {
-        const local = locals.get(leaf(item.place.folder))
-        if (!local || ambiguous.has(key) || item.place.offline || worktreePathKey(local) === worktreePathKey(item.place.folder)) continue
+        if (ambiguous.has(key) || item.place.offline) continue
+        const name = leaf(item.place.folder)
+        const local = repeated.has(JSON.stringify([item.place.source.device, name])) ? "" : locals.get(name) ?? ""
         result.push({ local, ...item })
       }
       return result
@@ -82,7 +88,8 @@ export function checkProjectLinks() {
   let epoch = 0
   let active: Connection[] = []
   let previous = ""
-  const answers = new Map<string, Promise<boolean>>()
+  const answers = new Map<string, Promise<string | null>>()
+  const address = ({ local, place }: Connection) => JSON.stringify([local, place.folder, place.source])
   const clear = () => {
     ++epoch
     previous = ""
@@ -92,9 +99,11 @@ export function checkProjectLinks() {
   }
   return {
     clear,
-    recheck() {
+    recheck(conversation?: string) {
+      epoch++
       previous = ""
-      answers.clear()
+      if (!conversation) answers.clear()
+      else for (const pair of active) if (pair.rows.includes(conversation)) answers.delete(address(pair))
     },
     current: (test: (place: ProjectDevice) => boolean) => active.every(item => test(item.place)),
     async check(device: string, pairs: Connection[]) {
@@ -104,18 +113,23 @@ export function checkProjectLinks() {
       previous = stamp
       active = pairs
       const mine = ++epoch
-      const keys = pairs.map(({ local, place }) => JSON.stringify([device, local, place.folder, place.source]))
+      const keys = pairs.map(address)
       const keep = new Set(keys)
       for (const key of answers.keys()) if (!keep.has(key)) answers.delete(key)
+      // A receipt can point to a folder with a different name, or no local Thread yet.
+      const scope = { account: pairs[0]!.place.source.account, device, roots: pairs.map(({ place }) => ({ device: place.source.device, folder: place.folder })) }
+      const hints = new Set(await getMako().projectHints?.(scope).catch(() => []))
+      if (epoch !== mine) return
       const confirmed: Connection[] = []
       for (const [index, pair] of pairs.entries()) {
         const key = keys[index]!
         const { folder, source } = pair.place
-        const read = answers.get(key) ?? getMako().projectLink({ folder, source }, pair.local).catch(() => false)
+        if (!pair.local && !hints.has(index) && !/[\\/]\.mako[\\/]projects[\\/]/i.test(folder)) continue
+        const read = answers.get(key) ?? getMako().projectLink({ folder, source }, pair.local).catch(() => null)
         answers.set(key, read)
         const linked = await read
         if (epoch !== mine) return
-        if (linked) confirmed.push(pair)
+        if (linked) confirmed.push({ ...pair, local: linked })
       }
       publish(confirmed)
     },

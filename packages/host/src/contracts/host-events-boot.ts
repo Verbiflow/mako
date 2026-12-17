@@ -212,6 +212,7 @@ export type HostEventBody =
   /** A provider transport's sign-in changed; window-wide. */
   | { type: "provider-connections"; connections: ProviderConnection[] }
   /** This Mac's Mako account or its connection to the cloud changed; window-wide. */
+  | { type: "project-sync-changed"; conversation: string }
   | { type: "cloud-history-invalidated" }
   | { type: "cloud-account"; account: CloudAccount }
   /** Whether this Mac shares its harnesses' sign-ins with Mako Cloud, and how each stands; window-wide. */

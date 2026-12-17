@@ -66,7 +66,7 @@ function linkedFolders(map: FolderMap, linked: ReadonlyMap<string, string>): Fol
   return linked.size ? Object.assign((path: string) => map(path), { linked }) : map
 }
 
-function heading(path: string) {
+export function projectHeading(path: string) {
   return projectLinks.get().paths.get(worktreePathKey(path)) ?? path
 }
 
@@ -89,7 +89,7 @@ export function useRailProjects() {
   return useMemo(() => {
     if (!linked.size && !pins.length && !hidden.length && !slots.length) return { folderMap, pinnedProjects: localPins, hiddenProjects: localHidden, slots }
     const projects = projectThreads(refs, live, folderMap)
-    return { folderMap, pinnedProjects: projects.paths(pins, localPins.map(heading)), hiddenProjects: projects.paths(hidden, localHidden.map(heading)), slots: projects.order(slots) }
+    return { folderMap, pinnedProjects: projects.paths(pins, localPins.map(projectHeading)), hiddenProjects: projects.paths(hidden, localHidden.map(projectHeading)), slots: projects.order(slots) }
   }, [refs, live, linked, folderMap, pins, hidden, slots, localPins, localHidden])
 }
 
@@ -99,11 +99,11 @@ function chooseProject(path: string, name: "railProjectPins" | "railHiddenProjec
   if (chosen === false && !prefs[name].length && !prefs[local].length) return
   const projects = currentProjects()
   const remaining = prefs[name].filter((id) => projects.folder(id) !== path)
-  const here = prefs[local].some(key => heading(key) === path)
+  const here = prefs[local].some(key => projectHeading(key) === path)
   const there = remaining.length !== prefs[name].length
   if (chosen === (here || there)) return
   if (here || there) {
-    if (here) setPref(local, prefs[local].filter((key) => heading(key) !== path))
+    if (here) setPref(local, prefs[local].filter((key) => projectHeading(key) !== path))
     if (there) setPref(name, remaining)
     return
   }

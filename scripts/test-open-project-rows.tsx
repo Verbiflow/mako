@@ -29,6 +29,9 @@ import { changeWithAgent } from "../src/state/recipe-change"
 import { startThreadFromIssue } from "../src/components/pulls/start-from-issue"
 import { chatFoldersStore } from "../src/state/chat-folders"
 import { tabsStore } from "../src/state/tabs"
+import { prefsStore } from "../src/state/prefs"
+import { combinedOrder } from "../src/state/project-order"
+import { setProjectHidden, togglePinnedProject } from "../src/state/rail-projects"
 import { projectLinks } from "../src/state/project-links"
 import { threadsStore } from "../src/state/thread-store"
 import { acp } from "../src/state/acp"
@@ -284,6 +287,16 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   mock.timers.enable({ apis: ["Date", "setTimeout"], now })
   globalThis.requestIdleCallback = work => { idle = work; return 1 }
   globalThis.cancelIdleCallback = () => { idle = undefined }
+  let indexReads = 0
+  let probes = 0
+  Object.assign(window.mako!, {
+    projectHints: async (scope: { roots: unknown[] }) => {
+      indexReads++
+      assert.ok(scope.roots.length < 510, "one hint per project, not one per Session")
+      return []
+    },
+    projectLink: async () => { probes++; return null },
+  })
   acpStore.set({ conversations: rows })
   const stopPreparing = prepareRecentProjects()
   assert.equal(listedProject("/project/0")?.devices.length, 1, "foreground choice does not wait for the idle callback")
@@ -303,6 +316,9 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.ok(prepared("/newer"), "a newer owner snapshot outranks an older listing")
   assert.equal(prepared("/project/1"), false)
   while (idle) step(20)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(indexReads, 1)
+  assert.equal(probes, 0, "a large unpaired catalog does not contact owners")
   assert.ok(prepared("/project/499"), "all projects within the window are prepared")
   assert.equal(prepared("/old"), false)
   assert.ok(prepared("/boundary"), "exactly seven days is included")
@@ -323,7 +339,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   const home = "D:\\Users\\someone\\.mako\\projects\\simulator"
   const here = { ...recent[0]!.latest!, cwd: home }
   const reads: string[] = []
-  let answer = Promise.resolve(true)
+  let answer = Promise.resolve(home)
   Object.assign(window.mako!, {
     projectLink: (request: { folder: string }, local: string) => {
       assert.equal(request.folder, foreign)
@@ -334,7 +350,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   threadsStore.set({ threads: [here] })
   const drain = async () => {
     while (idle) step(20)
-    await Promise.resolve()
+    await new Promise<void>(resolve => setImmediate(resolve))
   }
   await drain()
   assert.deepEqual(reads, [home], "one comparison for the two remote worktrees")
@@ -343,20 +359,39 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(joined?.local, home)
   assert.equal(joined?.devices[0]?.folder, foreign)
   assert.equal(joined?.devices.length, 1)
+  const key = home.replaceAll("\\", "/").toLowerCase()
+  const prefs = prefsStore.get()
+  prefsStore.set({ pinnedProjects: [foreign], hiddenProjects: [foreign] })
+  assert.deepEqual(combinedOrder([foreign, "/next"], []), [key, "/next"])
+  togglePinnedProject(key)
+  setProjectHidden(key, false)
+  assert.deepEqual(prefsStore.get().pinnedProjects, [])
+  assert.deepEqual(prefsStore.get().hiddenProjects, [])
+  prefsStore.set(prefs)
   threadsStore.set({ threads: [here, { ...here, cwd: "D:/another/simulator" }] })
   await drain()
   assert.equal(projectLinks.get().rows.size, 0, "ambiguous local copies stay separate")
-  const delayed = Promise.withResolvers<boolean>()
+  const delayed = Promise.withResolvers<string>()
   answer = delayed.promise
   threadsStore.set({ threads: [here] })
   await drain()
   assert.equal(reads.length, 2)
   cloudAccountStore.set({ account })
-  delayed.resolve(true)
+  delayed.resolve(home)
   await drain()
   assert.equal(projectLinks.get().rows.size, 0, "withdrawn account cannot publish a late link")
+  const ready = "D:\\Users\\someone\\.mako\\projects\\renamed-2"
+  Object.assign(window.mako!, { projectHints: async () => [0] })
+  answer = Promise.resolve(ready)
   threadsStore.set({ threads: [] })
   cloudAccountStore.set({ account: signedIn })
+  await drain()
+  assert.equal(reads.at(-1), "", "the host resolves a saved checkout before any local Thread")
+  assert.equal(listedProject(ready)?.local, ready)
+  assert.ok(await actions.newConversationIn(ready.replaceAll("\\", "/").toLowerCase(), "rail"))
+  assert.equal(tabs.at(-1), ready, "the actual spelling of the confirmed checkout wins")
+  assert.equal(runPlaceStore.get().device, undefined)
+  assert.equal(runPlaceStore.get().project?.devices[0]?.folder, foreign)
   stopPreparing()
   mock.timers.reset()
   assert.equal(idle, undefined, "leaving the window cancels queued preparation")
@@ -369,7 +404,8 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.deepEqual(opened, ["remote", "second"], "existing worktrees open by conversation, never by project")
   assert.equal(await actions.newConversationIn(foreign, "remote"), true)
   assert.equal(tabs.at(-1), chat, "a foreign path never goes to the local host")
-  assert.equal(runPlaceStore.get().device, source.device)
+  assert.equal(runPlaceStore.get().device, undefined, "a missing local checkout never selects another device")
+  chooseRunPlace(source.device)
   const selected = runPlaceStore.get().project!.devices[0]!
   assert.equal(availableProject(selected, acpStore.get(), cloudAccountStore.get().account?.state), true)
   // SAFETY: the rail only reads the live Session status and its hydration here.
@@ -389,6 +425,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.notEqual(composerDraftKey(chat), remoteKey)
   assert.equal(draftText(composerDraftKey(chat)), "")
   assert.equal(draftText(remoteKey), "An earlier message")
+  chooseRunPlace(source.device)
   const start = acp.startFresh
   const launches: Parameters<typeof acp.startFresh>[] = []
   acp.startFresh = async (...args) => { launches.push(args); return true }

@@ -109,7 +109,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyProject, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, ProjectSync, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyProject, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, accountMcpServers, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, accountRulesRoot, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
@@ -383,6 +383,7 @@ interface LateParts {
   /** Waking the account's devices from this one (`usage/device-wake.ts`): a person's own Mac's or machine's host. */
   deviceWake?: DeviceWake
   /** Turning the cloud on, as one line: told when what it reads changes. */
+  projectSync?: ProjectSync
   turnOn?: CloudTurnOnFollower
   /** The file system's history, for fseventsd's restart to end reads across it. */
   fileHistory?: FileHistory
@@ -557,6 +558,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // A batch of a public API run's tree here goes into the run's log in the account, as a cloud run's machine's does.
     late.runLogs?.own(event)
     // The account and the agents' sign-ins say each change here; turning the cloud on reads them again then.
+    if (event.type === "cloud-account") late.projectSync?.refresh()
     if (event.type === "cloud-account" || event.type === "cloud-sign-ins") {
       void late.turnOn?.changed()
       late.uploadsLook?.()
@@ -4443,19 +4445,35 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     shell.stopping.signal.addEventListener("abort", () => { stop?.(); readingLooks.stop() }, { once: true })
     lookForPages = scheduleReading
   }
+  if (deviceInventory && cloudConversations) {
+    let catalog: ReturnType<typeof sessions.listed>
+    let folders = new Set<string>()
+    const sync = new ProjectSync({
+      account: () => late.cloud?.sessionAccount?.()?.state,
+      watch: recent => cloudConversations.watchRecentProjects(recent),
+      changed: conversation => emit({ type: "project-sync-changed", conversation }),
+      git,
+      destination: request => cloudConversations.projectDevice(request),
+      folders: () => {
+        const latest = sessions.listed()
+        if (catalog !== latest) {
+          catalog = latest
+          folders = new Set(latest?.flatMap(row => row.project && !row.move && row.state !== "moving" ? [row.project.folder] : []))
+        }
+        return folders
+      },
+      read: (request, identity) => devicesLink.call({ kind: "device", device: request.source.device, name: request.source.device }, "mako:project-source", deviceCallArgs(identity ? [request, identity] : [request])),
+      current: async ({ source, folder }, cwd) => await late.cloud?.deviceId() === source.device && late.cloud?.accountId?.() === source.account && sessions.listed()?.some(row =>
+        row.project?.folder === folder && (cwd === undefined || row.folder === cwd) &&
+        row.session === source.session && row.thread === source.thread && row.conversation === source.conversation && row.generation === source.generation && !row.move && row.state !== "moving") === true,
+    }, opened.projectLinks, opened.checkouts)
+    late.projectSync = sync
+    sync.refresh()
+    shell.stopping.signal.addEventListener("abort", () => { delete late.projectSync; sync.close() }, { once: true })
+  }
   declareConversationMethods(methods, {
     toolRefusals,
-    ...deviceInventory && cloudConversations && {
-      syncedProject: {
-        git,
-        destination: request => cloudConversations.projectDevice(request),
-        local: folder => sessions.listed()?.some(row => row.project?.folder === folder && !row.move && row.state !== "moving") === true,
-        read: (request, identity) => devicesLink.call({ kind: "device", device: request.source.device, name: request.source.device }, "mako:project-source", deviceCallArgs(identity ? [request, identity] : [request])),
-        current: async ({ source, folder }, cwd) => await late.cloud?.deviceId() === source.device && late.cloud?.accountId?.() === source.account && sessions.listed()?.some(row =>
-          row.project?.folder === folder && (cwd === undefined || row.folder === cwd) &&
-          row.session === source.session && row.thread === source.thread && row.conversation === source.conversation && row.generation === source.generation && !row.move && row.state !== "moving") === true,
-      },
-    },
+    ...late.projectSync && { projectSync: late.projectSync },
     ...deviceInventory && { peerHistory },
     workspacePermission: async (device, thread, digest, proof) => {
       const denied = PEER_FILES_DENIED

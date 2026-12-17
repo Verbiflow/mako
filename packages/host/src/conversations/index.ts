@@ -1,7 +1,8 @@
 import { copyRefusals } from "../contracts/copy-history.js"
-import type { Json } from "@mako/protocol"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
-import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
+import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
+import type { ProjectSync } from "./project-sync.js"
+export { ProjectSync } from "./project-sync.js"
 import { ProjectLinks } from "./project-links.js"
 import { projectHere, readProjectSource, withPublishedProject } from "./synced-project.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
@@ -1086,13 +1087,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 
 export interface ConversationMethodsDeps {
   workspacePermission?: WorkspacePermission
-  syncedProject?: {
-    git: Git
-    destination(request: ProjectRequest): Promise<string>
-    read(request: ProjectRequest, identity?: "candidate" | "paired"): Promise<Json | undefined>
-    local(folder: string): boolean
-    current(request: ProjectRequest, cwd?: string): Promise<boolean>
-  }
+  projectSync?: ProjectSync
   /** The current account's publication on a personal device. */
   peerHistory?(): PeerHistoryAccess | undefined
   /** Where the `mako` command's refused calls are kept, beside those of the `mako` server (`mako:tool-told`). */
@@ -1593,40 +1588,64 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
     return conversations.checkouts.reach(remote)
   })
+  const sync = deps.projectSync
+  const project = sync?.desktop
   methods.handle("mako:peer-workspace", async (request: PeerWorkspaceRead, proof?: JsonValue) => {
-    const project = deps.syncedProject
     if (!project || !deps.workspacePermission || !deps.peerHistory || !threads.store) throw new Error("Open this project on its computer.")
     return readPeerWorkspace(request, proof, {
       git: project.git, files, store: threads.store, access: deps.peerHistory, permission: deps.workspacePermission,
       current: async () => await project.current(request, request.cwd) && live.session(request.source.conversation)?.cwd === request.cwd,
     })
   })
-  methods.handle("mako:project-source", async (request: ProjectRequest, identity?: "candidate" | "paired") => {
-    const project = deps.syncedProject
+  methods.handle("mako:project-source", async (request: ProjectRequest, identity?: "candidate" | "paired" | "sync") => {
     if (!project || !await project.current(request) || !deps.peerHistory || !threads.store) throw new Error("The project is no longer available.")
-    const members = identity
+    const enabled = () => conversations.projectLinks.enabled(request.source.account, request.source.device, request.source.device, request.folder)
+    if (identity === "sync" && !await enabled()) return null
+    const members = identity && identity !== "sync"
       ? await withPublishedProject(deps.peerHistory, threads.store, request, () =>
         conversations.projectLinks.identity(project.git, request.folder, identity === "candidate"))
       : await readProjectSource(project.git, deps.peerHistory, threads.store, request)
     if (!await project.current(request)) throw new Error("The project’s device changed.")
+    if (identity === "sync") return await enabled() ? { sync: members } : null
     return members
   })
+  const desktopOnly = () => !hostClient().startsWith("gateway:") && !hostSocketCall()?.sessionProof
+  methods.handle("mako:project-hints", async (scope: ProjectSyncScope) => {
+    if (!sync || !desktopOnly()) return []
+    sync.check(scope)
+    return conversations.projectLinks.hints(scope)
+  })
+  methods.handle("mako:project-sync", async (scope: ProjectSyncScope, enabled?: boolean) => {
+    if (!sync || !desktopOnly()) throw new Error("Open the project on this desktop.")
+    return sync.setting(scope, enabled)
+  })
   methods.handle("mako:project-link", async (request: ProjectRequest, local: string) => {
-    const project = deps.syncedProject
-    if (!project || hostClient().startsWith("gateway:") || hostSocketCall()?.sessionProof || !project.local(local)) return false
-    const matched = await conversations.projectLinks.matches(project.git, local, request,
-      () => project.destination(request), mode => project.read(request, mode)).catch(() => false)
-    return matched && project.local(local)
+    if (!project || !desktopOnly()) return null
+    return conversations.projectLinks.resolve(project.git, local, request,
+      () => project.destination(request), mode => project.read(request, mode), project.folders).catch(() => null)
   })
   methods.handle("mako:project-here", async (request: ProjectRequest, approved?: ProjectPreview) => {
-    const project = deps.syncedProject
-    if (!project) throw new Error("Reconnect the project’s device to check its repositories.")
-    const result = await projectHere(project.git, conversations.checkouts, request, approved, () => project.destination(request), () => project.read(request))
-    if (approved && "folder" in result) {
-      await conversations.projectLinks.remember(request, approved, result.folder).catch(() =>
-        hostWarn("threads", "The project opened but its sidebar grouping could not be saved."))
+    if (!project || !sync || !desktopOnly()) throw new Error("Reconnect the project’s device to check its repositories.")
+    const release = sync.recent.foreground()
+    try {
+      const start = project.account()
+      const github = start?.status === "signed-in" ? start.account.githubId : null
+      if (!approved) {
+        const local = await sync.prepare(request, () => true).catch(() => undefined)
+        if (local) return { folder: local }
+      }
+      const result = await projectHere(project.git, conversations.checkouts, request, approved, () => project.destination(request), () => project.read(request))
+      if (approved && "folder" in result) {
+        const now = project.account()
+        const identity = github && now?.status === "signed-in" && now.account.githubId === github ? github : null
+        await conversations.projectLinks.remember(request, approved, result.folder, identity).catch(() =>
+          hostWarn("threads", "The project opened but its sidebar grouping could not be saved."))
+        project.changed(request.source.conversation)
+      }
+      return result
+    } finally {
+      release()
     }
-    return result
   })
   /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
   methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)

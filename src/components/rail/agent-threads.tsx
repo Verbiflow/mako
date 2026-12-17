@@ -124,6 +124,7 @@ import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import {
   ArchiveIcon,
+  RefreshCwIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
@@ -666,7 +667,7 @@ export function AgentThreads() {
     return keys
   })
   const localOrder = useProjectOrder((state) => state.order)
-  const handOrder = useMemo(() => combinedOrder(localOrder, slots), [localOrder, slots])
+  const handOrder = useMemo(() => combinedOrder(localOrder, slots, folderMap.linked), [localOrder, slots, folderMap.linked])
   const revealed = reveal?.key
   // The projects as listed: a cold one, or one with no row to draw, waits behind "N more folders" unless the person
   // placed it there themselves or just added it; a search or a filter lists whatever it found. Then the places the
@@ -1237,6 +1238,26 @@ const FOLDER_ACTIONS =
 const FOLDER_MARK_HIDES =
   "transition-opacity duration-100 group-hover/folder:opacity-0 group-focus-visible/folder:opacity-0 [.rail-folder:has(:focus-visible)_&]:opacity-0"
 
+function ProjectSyncItem({ folder }: { folder: ThreadFolder & { cwd: string } }) {
+  const [enabled, setEnabled] = useState<boolean>()
+  const remote = !!folder.remote
+  useEffect(() => {
+    let current = true
+    void actions.projectSync(folder.cwd, remote).then(value => {
+      if (current) setEnabled(value)
+    }, () => {})
+    return () => { current = false }
+  }, [folder.cwd, remote])
+  if (enabled === undefined) return null
+  return (
+    <MenuItem data-folder-action="sync" onSelect={() => {
+      void actions.projectSync(folder.cwd, remote, !enabled).catch(() => toast.error("Reopen the project menu to check sync."))
+    }}>
+      <RefreshCwIcon className="size-3.5" />{enabled ? "Turn off project sync" : "Turn on project sync"}
+    </MenuItem>
+  )
+}
+
 /** A project's own actions, from right-click on its header or its `…`. */
 export function FolderMenuItems({ folder, closed, hidden, movable, onToggle, onNew, onPin, onHide }: {
   folder: ThreadFolder & { cwd: string }
@@ -1258,6 +1279,7 @@ export function FolderMenuItems({ folder, closed, hidden, movable, onToggle, onN
           <PlusIcon className="size-3.5" />New thread in {folder.name}
         </MenuItem>
       ) : null}
+      {!routed && <ProjectSyncItem folder={folder} />}
       {onPin ? (
         <MenuItem onSelect={onPin}>
           {folder.pinned ? <PinOffIcon className="size-3.5" /> : <PinIcon className="size-3.5" />}{folder.pinned ? "Unpin project" : "Pin project"}

@@ -106,11 +106,11 @@ async function checkWindow() {
       await new Promise((resolveWait) => setTimeout(resolveWait, 30))
     }
   }
-  const click = async (selector) => {
+  const click = async (selector, button = "left") => {
     const at = await evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 } })()`)
     await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...at })
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...at })
-    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...at })
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", button, clickCount: 1, ...at })
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", button, clickCount: 1, ...at })
   }
   /** An event as this Mac's host sends it, through the window's own event path. */
   const hostEvent = (event) => evaluate(`(globalThis.makoMockHost.emit(${JSON.stringify(event)}), true)`)
@@ -150,6 +150,11 @@ async function checkWindow() {
     const summary = { session, threadId: source.thread, sessionId: source.session, revision: 1, createdAt: Date.now(), accountListed: true,
       elsewhere: "Build box", rail: { project: { folder }, source } }
     await evaluate(`(() => {
+      window.syncChanges = []
+      window.mako.projectSync = async (scope, enabled) => {
+        if (enabled !== undefined) window.syncChanges.push([scope.roots, enabled])
+        return window.syncChanges.at(-1)?.[1] ?? true
+      }
       window.linkReads = []
       window.mako.projectLink = (request, local) => {
         window.linkReads.push([request.folder, local])
@@ -163,12 +168,24 @@ async function checkWindow() {
     await until(`${headings} === 2 && Boolean(window.confirmLink)`, "separate roots until confirmed")
     await capture("separate", ["[data-project-name=api]"])
     assert.deepEqual(await evaluate("window.linkReads"), [[folder, "/Users/you/api"]])
-    await evaluate("window.confirmLink(true)")
+    await evaluate('window.confirmLink("/Users/you/api")')
     await until(`${headings} === 1 && Boolean(document.querySelector('${group} [data-elsewhere=device]'))`, "one heading with owner badge")
     await settle()
     assert.match(await evaluate(`document.querySelector('${group}').innerText`), /Verify the Windows build/)
     assert.doesNotMatch(await evaluate(`document.querySelector('${group} [data-folder-toggle]').innerText`), /#1|Build box/)
     await capture("joined", [group])
+    const toggle = '[data-folder-action="sync"]'
+    for (const [index, label] of ["off", "on"].entries()) {
+      await click(group + " [data-folder-toggle]", "right")
+      await until(`document.querySelector('${toggle}')?.innerText.includes("Turn ${label} project sync")`, "the project sync setting")
+      await settle()
+      if (!index) await capture("sync-menu", ["[role=menu]"])
+      await click(toggle)
+      await until(`window.syncChanges.length === ${index + 1} && !document.querySelector('${toggle}')`, "sync choice persisted")
+    }
+    const changes = await evaluate("window.syncChanges")
+    assert.deepEqual(changes.map(change => change[1]), [false, true])
+    assert.deepEqual(changes[0][0].map(item => item.folder), [folder, "/Users/you/api"])
     await click(group + ' [aria-label="New thread in api"]')
     await until(`import('/src/state/run-place.ts').then(({runPlaceStore}) => runPlaceStore.get().project?.local === "/Users/you/api")`)
     const route = await evaluate(`import('/src/state/run-place.ts').then(({runPlaceStore}) => runPlaceStore.get().project?.devices[0])`)

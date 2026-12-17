@@ -4291,7 +4291,9 @@ export function installMockBridge() {
       return { ...mockTelemetry }
     },
     // Where the fixture's project moved to, for the way back and for a message waiting on its folder alike.
-    projectLink: async () => false,
+    projectSync: async (_scope, enabled) => enabled ?? true,
+    projectHints: async () => [],
+    projectLink: async () => null,
     projectHere: async (_request, approved) => approved ? { folder: "/Users/someone/store" } : { preview: {
       device: "d1", github: true, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
     } },

@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
-import type { ProjectPreview } from "@mako/host/contracts/synced-project"
+import type { ProjectPreview, ProjectRequest } from "@mako/host/contracts/synced-project"
 import { CheckoutRepositories } from "@mako/host/conversations/listed-repositories"
 import { ProjectLinks } from "@mako/host/conversations/project-links"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
@@ -258,8 +258,10 @@ try {
   const reverse = { source: { ...source, device: "here" }, folder: copy }
   const fromOriginal = () => original.identity(git, request.folder, false)
   const fromCopy = () => receiving.identity(git, copy, true)
-  const forward = () => receiving.matches(git, copy, request, device, fromOriginal)
-  const backward = () => original.matches(git, request.folder, reverse, async () => source.device, fromCopy)
+  const match = (links: ProjectLinks, local: string, request: ProjectRequest, destination: typeof device, read: Parameters<ProjectLinks["resolve"]>[4]) =>
+    links.resolve(git, local, request, destination, read, () => [local]).then(folder => folder === local)
+  const forward = () => match(receiving, copy, request, device, fromOriginal)
+  const backward = () => match(original, request.folder, reverse, async () => source.device, fromCopy)
   const before = git.calls
   const began = performance.now()
   assert.ok(await forward(), "a managed clone from before receipts")
@@ -268,16 +270,39 @@ try {
   console.log("Verified headings, both directions", (performance.now() - began).toFixed(1), "ms")
   const unrelated = join(scratch, "unrelated", "source")
   for (const member of ["api", "web"]) init(unrelated, member)
-  assert.equal(await original.matches(git, unrelated, request, device, fromOriginal), false, "independent checkout with the same name and slots")
-  assert.equal(await receiving.matches(git, copy, request, device, read), false, "older peer gave no grouping evidence")
+  assert.equal(await match(original, unrelated, request, device, fromOriginal), false, "independent checkout with the same name and slots")
+  assert.equal(await receiving.automatic(request, "here", unrelated, expected.repositories), false)
+  assert.equal(await match(receiving, copy, request, device, read), false, "older peer gave no grouping evidence")
+  const prepared = join(projects, "renamed-2")
+  for (const name of ["web", "api"]) init(prepared, name)
+  const restart = new ProjectLinks(join(scratch, "approved"))
+  const scope = { account: source.account, device: "here", roots: [{ device: source.device, folder: request.folder }, { device: "here", folder: prepared }] }
+  await receiving.remember(request, expected, prepared, "123")
+  assert.deepEqual(await restart.hints(scope), [0])
+  assert.ok(await restart.approved(request, expected, "123"))
+  assert.equal(await restart.approved(request, expected, "456"), false)
+  assert.equal(await restart.approved(request, { ...expected, repositories: expected.repositories.slice(1) }, "123"), false)
+  assert.equal(await restart.resolve(git, "", request, device, fromOriginal, () => []), prepared, "no local Thread or matching name needed")
+  assert.equal(await original.resolve(git, "", { ...reverse, folder: prepared }, async () => source.device,
+    () => restart.identity(git, prepared, true), () => [unrelated, request.folder]), request.folder, "reverse ignores the independent clone")
+  assert.ok(await restart.sync(scope))
+  await receiving.sync(scope, false)
+  assert.equal(await restart.sync(scope), false)
+  assert.equal(await restart.enabled(source.account, "here", "here", prepared), false)
+  assert.ok(await restart.sync({ ...scope, account: "other" }))
+  assert.ok(await restart.sync({ ...scope, device: "other" }))
+  await restart.sync(scope, true)
+  assert.ok(await receiving.sync(scope))
+  assert.ok(await receiving.automatic(request, "here", copy, expected.repositories, "123"), "a verified replacement can have a suffix")
+  assert.equal(await receiving.automatic(request, "here", copy, expected.repositories, "456"), false)
   await receiving.remember(request, expected, copy)
   assert.ok(await forward())
   assert.ok(await backward())
-  assert.equal(await receiving.matches(git, copy, { ...request, source: { ...source, account: "other" } }, device, fromOriginal), false)
-  assert.equal(await receiving.matches(git, copy, request, async () => "replacement", fromOriginal), false)
-  assert.equal(await receiving.matches(git, copy, { ...request, folder: join(scratch, "unrelated", "source") }, device, fromOriginal), false)
+  assert.equal(await match(receiving, copy, { ...request, source: { ...source, account: "other" } }, device, fromOriginal), false)
+  assert.equal(await match(receiving, copy, request, async () => "replacement", fromOriginal), false)
+  assert.equal(await match(receiving, copy, { ...request, folder: join(scratch, "unrelated", "source") }, device, fromOriginal), false)
   let enrolled = true
-  assert.equal(await receiving.matches(git, copy, request, async () => enrolled ? "here" : "other", () => {
+  assert.equal(await match(receiving, copy, request, async () => enrolled ? "here" : "other", () => {
     enrolled = false
     return fromOriginal()
   }), false)

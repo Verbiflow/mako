@@ -1,0 +1,85 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { ProjectLinks } from "@mako/host/conversations/project-links"
+import { ProjectSync } from "@mako/host/conversations/project-sync"
+import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
+import { projectOrigins } from "@mako/host/conversations/synced-project"
+import { dirtyCheckout, init, LocalGit, source } from "./lib/synced-project.js"
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "project-sync-")))
+try {
+  const git = new LocalGit()
+  const projects = join(root, "projects")
+  const local = join(projects, "shop")
+  const request = { source, folder: join(root, "shop") }
+  for (const folder of [local, request.folder]) for (const path of ["web", "api"]) init(folder, path)
+  const intact = dirtyCheckout(join(local, "api"))
+  const repositories = await projectOrigins(git, request.folder)
+  const placement = new PlacedCheckouts({ git, projects, known: () => [] })
+  const scope = { account: source.account, device: "this", roots: [{ device: source.device, folder: request.folder }] }
+  let connected = true
+  let subscriptions = 0
+  let emitted = 0
+  let reads = 0
+  let read = async () => ({ sync: repositories })
+  const links = new ProjectLinks(root)
+  const sync = new ProjectSync({
+    git,
+    // SAFETY: only these fields of the connected desktop are used by sync.
+    account: () => ({ status: "signed-in", connection: connected ? "connected" : "offline", account: { id: source.account }, device: { id: scope.device } }) as never,
+    watch() {
+      subscriptions++
+      return () => { subscriptions-- }
+    },
+    folders: () => [],
+    destination: async () => scope.device,
+    current: async () => true,
+    read: async (_, mode) => {
+      assert.equal(mode, "sync")
+      reads++
+      return read()
+    },
+    changed: conversation => { assert.equal(conversation, source.conversation); emitted++ },
+  }, links, placement)
+
+  try {
+    sync.refresh()
+    sync.refresh()
+    assert.equal(subscriptions, 1)
+    assert.equal(await sync.prepare(request, () => true), local)
+    assert.equal(emitted, 1)
+    assert.equal(await sync.setting(scope, false), false)
+    assert.equal(await new ProjectLinks(root).sync(scope), false)
+    await assert.rejects(sync.setting({ ...scope, device: "replaced" }, true))
+    const before = reads
+    await assert.rejects(sync.prepare(request, () => true), /sync stopped/)
+    assert.equal(before, reads)
+    await sync.setting(scope, true)
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    read = async () => {
+      entered.resolve()
+      await resume.promise
+      return { sync: repositories }
+    }
+    const checking = sync.prepare(request, () => true).catch(() => undefined)
+    await entered.promise
+    await sync.setting(scope, false)
+    resume.resolve()
+    assert.equal(await checking, undefined)
+    connected = false
+    sync.refresh()
+    assert.equal(subscriptions, 0)
+    assert.equal(await sync.prepare(request, () => true), undefined)
+    assert.equal(emitted, 1)
+    intact()
+    assert.deepEqual(git.blocked, [])
+    console.log("Verified local reuse, offline, restart and opt-out during owner read", { reads, calls: git.calls, emitted })
+  } finally {
+    sync.close()
+  }
+} finally {
+  rmSync(root, { recursive: true, force: true })
+}

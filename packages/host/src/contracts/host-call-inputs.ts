@@ -5086,6 +5086,14 @@ const inputs = {
         })
         .optional(),
     ]),
+  "mako:project-hints": () =>
+    z.tuple([
+      z.object({
+        account: z.string(),
+        device: z.string(),
+        roots: z.array(z.object({ device: z.string(), folder: z.string() })),
+      }),
+    ]),
   "mako:project-image": () => z.tuple([z.string()]),
   "mako:project-link": () => z.tuple([sharedInput10(), z.string()]),
   "mako:project-settings": () => z.tuple([z.string()]),
@@ -5097,7 +5105,18 @@ const inputs = {
   "mako:project-source": () =>
     z.tuple([
       sharedInput10(),
-      z.union([z.literal("candidate"), z.literal("paired")]).optional(),
+      z
+        .union([z.literal("candidate"), z.literal("paired"), z.literal("sync")])
+        .optional(),
+    ]),
+  "mako:project-sync": () =>
+    z.tuple([
+      z.object({
+        account: z.string(),
+        device: z.string(),
+        roots: z.array(z.object({ device: z.string(), folder: z.string() })),
+      }),
+      z.boolean().optional(),
     ]),
   "mako:project-variables": () => z.tuple([z.string()]),
   "mako:project-variables-here": () =>
@@ -6606,11 +6625,13 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-clone-cancel", "workspaces"],
   ["mako:project-create", "workspaces"],
   ["mako:project-here", "conversations"],
+  ["mako:project-hints", "conversations"],
   ["mako:project-image", "git"],
   ["mako:project-link", "conversations"],
   ["mako:project-settings", "workspaces"],
   ["mako:project-settings-save", "workspaces"],
   ["mako:project-source", "conversations"],
+  ["mako:project-sync", "conversations"],
   ["mako:project-variables", "workspaces"],
   ["mako:project-variables-here", "workspaces"],
   ["mako:project-variables-remove", "workspaces"],

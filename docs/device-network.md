@@ -37,9 +37,9 @@ use the original journal and owner. Two conflicting Sessions on the same publish
 distinguished on its event stream and are withheld. A transfer in progress cannot authorize a new address.
 
 On the desktop, opening a listed Thread uses its conversation ID. A project's **+** opens a fresh composer tab.
-The destination under the message starts on this computer for a local project. For a project listed only on
-another device, the composer selects that device. Several possible owners leave the choice open until the
-person picks one. A disconnected owner keeps its place. Selecting a different device is explicit.
+The destination under the message starts on this computer for a local or prepared project.
+When there’s no verified checkout here, the composer waits for a choice before sending. A disconnected
+owner keeps its place. Starting on a different device is always explicit.
 Only the composer shows the selected model for a project draft, since a local tab can hold a draft
 for another device.
 
@@ -53,8 +53,8 @@ While the desk is idle it indexes the rail and local catalog already in memory. 
 work first, then those active in the last seven days, newest first. A newer prompt or snapshot counts
 even when the last listing is older. Once work stops, the entry expires just after seven days of inactivity. Expiry
 only clears that shortcut. All folders, files and drafts stay where they are. Changes to the listing,
-account or local catalog discard the index. A click can always read the current listing directly. This step
-never contacts another computer, runs Git, or copies files. A listed project and a local checkout with the
+account or local catalog discard the index. A click can always read the current listing directly.
+This index is independent of checkout preparation. A listed project and a local checkout with the
 same path are still separate places. A branch name cannot identify a repository or reproduce unsent edits.
 
 A new Thread on the original device starts in the project the account lists there, even if it has no Git
@@ -90,8 +90,8 @@ answer to a listing alone. An existing draft stays bound to its chosen Session.
 **Start here** asks that device for the relative paths and GitHub origins of the published project’s repositories.
 A project can itself be a linked Git worktree. The owner checks its common repository and registration
 back to that exact folder. A Thread inside the project does not select its own branch for a new Thread.
-The person reviews the repositories before **Open here** can use a matching local checkout as it is or
-clone the default branch. A fresh clone must have a commit in every slot before it appears. The desk
+If a checkout still needs approval, the person reviews the repositories before **Open here**
+uses an existing checkout as it is or clones the default branch. A fresh clone must have a commit in every slot before it appears. The desk
 checks the project again before placement and checks every local origin before opening a blank composer.
 The original draft stays in its own tab with its chosen destination. Local edits stay intact and work in
 progress stays on the original device. Use Move to bring an existing Thread and its worktree. The blank local
@@ -122,16 +122,30 @@ looking for a local checkout, before each clone or signed read and again before 
 A move can use a grant for a fresh clone. If an existing checkout lacks a commit its own Git cannot fetch,
 the sending device supplies the missing history.
 
+Project sync starts on for paired desktops, including on Free. The desktop host checks recent
+published projects in the background without waiting for the sidebar to open. It can reuse a
+verified checkout. A prior **Open here** approval applies only to the same account, linked GitHub
+identity, source project, computers and repository set. An existing checkout keeps its branch and
+edits. Sync never pulls into it or moves a Thread. Right-click a project and choose **Turn off project
+sync** to stop automatic preparation for that project here. The choice persists across restarts
+and applies to this account and device. Re-enable it from the same menu. Neither action deletes files,
+withdraws an existing conversation share or grants new access.
+
 **By project** groups a published project and its verified local checkout under the local heading.
 Each Thread keeps its device badge, worktree and destination for Files and Changes. **+** starts a
 local draft and still offers the other device. The desk checks plausible pairs at idle. A folder name
 can narrow the search but cannot establish a match. Both desktops must confirm the current account,
 placement and the complete set of relative repository paths and origins. **Open here** saves a local
-digest of the account, both devices and roots, and that set. Earlier versions had no receipt. For those
+private mapping to the local folder and a digest of the account, both devices and roots, and that set.
+The receipt also works when the local folder has a different name or has no Threads yet. Earlier versions had no receipt. For those
 openings only a unique matching pair with one checkout in Mako’s managed projects folder qualifies.
 An ambiguous match, unavailable source or older peer leaves separate headings. Linking does not
 prepare a checkout, transfer files or change a Thread’s permissions.
 
+The desk-only `mako:project-sync` reads or changes automatic preparation. `mako:project-hints`
+filters local receipts. The additive `project-sync-changed` notification invalidates matching
+lookups. Older desks can ignore it. Automatic preparation requires an explicit sync response
+from the owner, so older responses cannot authorize it.
 The desk-only `mako:project-link` uses an optional form of the published project read to compare digests.
 An unsupported reply cannot confirm a match. The original one-argument request is unchanged.
 The desk-only `mako:project-here` and peer read `mako:project-source` use the existing host-call envelope.
