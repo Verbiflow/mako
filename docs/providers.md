@@ -2539,9 +2539,13 @@ one Mako's log has stopped, failed or uncertain, `cutOffRequests`).
 A copy the journal keeps is a row per entry (`base_entries`), written by
 identity: a history read again keeps the objects of the entries that say the
 same (`sharedEntries`), so a turn writes, weighs and holds only what it
-added. While the journal keeps no copy its rows stay, written ahead between
-other work (`stageBase`, `writeAhead`), so the next turn names them without
-writing them; the compaction drops them once the journal closes.
+added. Reading a covered history back from its source still advances the view
+and checks the record. It leaves no new rows to reclaim on close. A queued
+turn or switch starts writing the rows in slices (`stageBase`, `writeAhead`)
+so the turn can name them without writing them all at once. A native refresh
+that needs a new copy does the same and checks that the conversation
+hasn't changed during the write. Existing rows stay available while the
+journal is open. Compaction drops the ones no longer named once it closes.
 `npm run bench:live-read` fails if reading a huge conversation holds the
 event loop. A journal read in a slice at a time (`LiveRecords.loadSliced`, as a
 window or a notice reads a conversation not in memory) has its rows read
@@ -2590,9 +2594,13 @@ reports) on a scratch host.
 
 The host doesn't hold a conversation's history whole, running or not: its
 finished entries are paged (`packages/host/src/conversations/paged-entries.ts`).
-The journal holds every live block as a row and, while the conversation is
-open, every entry of its history (`base_entries`, kept or written ahead), so
-a paged entry keeps its short fields (type, id, request, status, a call's
+The journal holds every live block as a row and each entry of a history
+it needs to keep (`base_entries`, kept or written ahead). For a restored
+history with no rows, only a sweep that reaches long fields opens an
+anonymous SQLite database with a small page cache. Those entries read from
+it until the journal commits their rows or the last paged entry goes. This
+keeps the same memory budget without expanding the journal on a read.
+A paged entry keeps its short fields (type, id, request, status, a call's
 name, a stream's or record's place) and reads its long ones back from its
 row when something reads them. It is still an entry: JSON, spreads, deep
 equality and every reader see what they saw, so nothing that reads history

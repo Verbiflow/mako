@@ -116,6 +116,46 @@ try {
     assert.equal(JSON.stringify(page.entries), warm, "a closed journal's paged entries read through a connection of their own")
   }
 
+  // A sweep pages long restored entries without adding a copy to the journal. A turn can then keep that
+  // reading, even if it changes and shortens it. A closed view still reads what it captured.
+  for (const next of ["close", "edit", "turn"]) {
+    const id = randomUUID()
+    const folder = join(root, "restored")
+    const journal = new LiveJournal(folder, id)
+    const source = { harness, nativeId: "native-1", path: join(root, "session.jsonl") }
+    const base: ThreadPage = {
+      ref: source, start: 0, total: 3, hasEarlier: false,
+      entries: [0, 1, 2].map(index => ({ type: "text", id: String(index), text: long(String(index)) })),
+    }
+    const restored = { ...snapshotOf(id, [], base), baseSource: source }
+    const original = structuredClone(base.entries)
+    journal.commit(restored)
+    assert.equal(journal.writtenAhead(), undefined)
+    journal.pageBase(base.entries, 0, base.entries.length, Infinity)
+    assert.ok(base.entries.every(isPaged))
+    const paged = [...base.entries]
+    journal.pageBase(base.entries, 0, base.entries.length, Infinity)
+    assert.ok(base.entries.every((entry, index) => entry === paged[index]), "a second sweep keeps the existing pages")
+    if (next === "turn") {
+      await journal.writeAhead(base)
+      const running = { ...restored, revision: 2, baseSource: undefined }
+      journal.commit(running, restored)
+      assert.ok(base.entries.every(isPaged))
+      const check = new LiveJournal(folder, id)
+      assert.deepEqual(check.read()?.base?.entries, original)
+      await check.close()
+    } else if (next === "edit") {
+      const changed = { ...base, total: 2, entries: [base.entries[0]!, { type: "text" as const, id: "1", text: "updated" }] }
+      journal.commit({ ...restored, revision: 2, base: changed, baseSource: undefined }, restored)
+      assert.deepEqual(base.entries.map(isPaged), [true, false, false])
+      const check = new LiveJournal(folder, id)
+      assert.deepEqual(check.read()?.base?.entries, [original[0], changed.entries[1]])
+      await check.close()
+    }
+    void journal.close()
+    assert.deepEqual(base.entries, original, "including the old values of changed and removed rows")
+  }
+
   // The host pages a conversation while its harness runs: everything but its turn under way and its newest entries.
   {
     const id = randomUUID()
