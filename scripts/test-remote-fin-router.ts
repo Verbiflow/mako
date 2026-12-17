@@ -570,7 +570,7 @@ test("verified work and waits survive a week without making old or settled Fins 
   assert.ok(d.updates.every((row) => row.activity === old))
 })
 
-for (const change of ["clock", "display revision"]) test(`a new ${change} suspends overflow identities until fresh proof of unchanged work and placement`, t => {
+test("a suspended overflow identity needs fresh proof and cannot survive changed work or placement", t => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 })
   const at = new Date().toISOString()
   const agents = finsAsChildren(Array.from({ length: 103 }, (_, i) => ({
@@ -580,7 +580,7 @@ for (const change of ["clock", "display revision"]) test(`a new ${change} suspen
     thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), harness: "codex", state: "idle",
     createdAt: at, activityAt: at, listedAt: at, generation: 1, runsOn: { kind: "device", deviceId: randomUUID() }, fins: listedFins(agents),
   }
-  const next = change === "clock" ? { ...row, listedAt: new Date(Date.now() + 1).toISOString() } : { ...row, displayRevision: 2 }
+  const next = { ...row, listedAt: new Date(Date.now() + 1).toISOString() }
   const roster = agents.map(({ child }) => finLocation(row, agents, child.thread)!)
   const paused: string[] = []
   const retired: string[] = []

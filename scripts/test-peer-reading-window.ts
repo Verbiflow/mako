@@ -8,8 +8,6 @@ import { test, type TestContext } from "node:test"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
 import { withHostClient } from "@mako/host/base/host-client"
-import type { ListedSession } from "@mako/protocol/thread-listing"
-import { PeerFinIndex, SavedFinRoutes } from "@mako/host/conversations/peer-fin-index"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { peerPage, peerSnapshot, type PeerReadingRow } from "@mako/host/conversations/peer-reading-page"
 import { PeerReadingStore, readingId } from "@mako/host/conversations/peer-reading-store"
@@ -17,7 +15,7 @@ import { setImmediate as turn } from "node:timers/promises"
 import { PeerReadingWindow, type PeerReadingOptions } from "@mako/host/conversations/peer-reading-window"
 import { CopyHistory, type CopyCapture } from "@mako/host/contracts/copy-history"
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
-import { HistoryRecords, PAGE_ITEMS } from "@mako/host/contracts/history-pages"
+import { HistoryRecords } from "@mako/host/contracts/history-pages"
 import { LIVE_HISTORY_CHUNK_CHARS, LiveHistoryReadSchema, readHistoryParts, type LiveHistoryRead, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 
 function folder(t: TestContext) {
@@ -748,90 +746,6 @@ test("a full owner roster schedules over a hundred unopened Fins in bounded turn
   }
 })
 
-for (const pages of [1, 2, 4]) test(`all 58 overflow Fins finish during parent revisions with ${pages} ${pages === 1 ? "page" : "pages"} each`, async t => {
-  const advance = clock(t)
-  const path = folder(t)
-  const owner = new LiveHistoryReader()
-  const root = listed()
-  const at = new Date().toISOString()
-  const children = Array.from({ length: 158 }, listed)
-  const agents = finAgents(children).map(agent => ({ ...agent, startedAt: Date.now(), observedAt: Date.now() }))
-  const roster = peerSnapshot(root, owner.capture({ ...snapshot(root), nativeAgents: { limited: false, agents } }))!.roster!
-  const compact = children.slice(0, 100).map(child => ({
-    thread: child.thread, name: "Fin", startedAt: at, harness: child.harness, state: { kind: "idle" as const },
-  }))
-  let row: ListedSession = {
-    thread: root.thread, session: root.session, conversation: root.conversation, harness: root.harness,
-    createdAt: at, activityAt: at, listedAt: at, generation: 1, displayRevision: 1, state: "idle",
-    runsOn: { kind: "device", deviceId: root.device }, fins: compact,
-  }
-  const overflow = new Set(children.slice(100).map(child => child.thread))
-  const calls = { heads: 0, earlier: 0, bytes: 0 }
-  const distinct = new Set<string>()
-  const cache = open(t, path, {
-    authorized: () => true,
-    read: async (key, input) => {
-      assert.ok(index.get(root.account, row, key.thread))
-      if (input.kind === "snapshot") calls.heads++
-      if (input.kind === "earlier") calls.earlier++
-      const frame = await owner.read(key.conversation, input, async () =>
-        snapshot({ ...root, ...key }, overflow.has(key.thread) ? PAGE_ITEMS * (pages - 1) + 1 : 1))
-      calls.bytes += Buffer.byteLength(frame.data)
-      distinct.add(key.thread)
-      return frame
-    },
-  })
-  const make = () => new PeerFinIndex(() => {}, () => {}, cache)
-  let index = make()
-  index.record(root.account, row, roster, true)
-  for (let i = 0; i < 170 && calls.heads < 158; i++) await advance(500)
-  assert.equal(calls.heads, 158)
-  const first = children[100]!
-  const key = index.get(root.account, row, first.thread)!
-  const store = new PeerReadingStore(path)
-  t.after(() => store.close())
-  const original = store.head(readingId(key))!
-  const start = { ...calls }
-  distinct.clear()
-  for (let revision = 2; revision <= 6; revision++) {
-    row = { ...row, listedAt: new Date().toISOString(), displayRevision: revision }
-    index.reconcile(root.account, () => row, () => true)
-    assert.equal(index.get(root.account, row, first.thread), undefined)
-    assert.equal(await capture(cache, { ...first, ...key }), null)
-    index.record(root.account, row, roster, true)
-    for (let i = 0; i < 20; i++) await advance(500)
-  }
-  if (pages > 2) {
-    // Ten seconds between relists allows only twenty reads. Long copies must rotate
-    // even when the owner always returns exactly the same order.
-    assert.equal(distinct.size, 58)
-    for (let i = 0; i < 80; i++) await advance(500)
-  }
-  const complete = children.filter(child => {
-    const current = index.get(root.account, row, child.thread)
-    return current && store.head(readingId(current))?.complete
-  }).length
-  t.diagnostic(JSON.stringify({ complete, extraHeads: calls.heads - start.heads, extraOlder: calls.earlier - start.earlier,
-    extraBytes: calls.bytes - start.bytes, distinct: distinct.size }))
-  assert.equal(complete, 158)
-  assert.equal(calls.heads, start.heads)
-  assert.equal(calls.earlier, (pages - 1) * 58)
-  assert.equal(store.head(readingId(key))?.stamp, original.stamp)
-  // A revision can change without a change to the listing clock. Neither restart nor
-  // rolling back to the old listing can make the previous proof current again.
-  const old = row
-  row = { ...row, displayRevision: 7 }
-  index.reconcile(root.account, () => row, () => false)
-  const kept = SavedFinRoutes.parse(index.stored())
-  index = make()
-  index.restore(kept)
-  assert.equal(index.get(root.account, old, first.thread), undefined)
-  assert.equal(index.get(root.account, row, first.thread), undefined)
-  index.record(root.account, row, roster, true)
-  assert.equal(store.head(readingId(key))?.stamp, original.stamp)
-  assert.ok(index.get(root.account, row, first.thread))
-})
-
 test("a large page runs against the byte budget and the per-copy ceiling leaves a readable tail", async (t) => {
   const advance = clock(t)
   const path = folder(t)
@@ -859,57 +773,8 @@ test("a large page runs against the byte budget and the per-copy ceiling leaves 
   assert.deepEqual(capped?.snapshot.copy, { at: at[0], partial: true })
   cache.close()
   const store = new PeerReadingStore(path)
-  const head = store.head(readingId(row))!
-  assert.ok(head.bytes <= 4 * 1024 * 1024)
-  assert.deepEqual([head.complete, head.bounded], [0, 1])
+  assert.ok(store.head(readingId(row))!.bytes <= 4 * 1024 * 1024)
   store.close()
-  await checkBoundedRestart(t, path, row, advance)
-})
-
-async function checkBoundedRestart(t: TestContext, path: string, row: PeerReadingRow, advance: ReturnType<typeof clock>) {
-  const owner = new LiveHistoryReader()
-  const calls: string[] = []
-  const cache = open(t, path, {
-    authorized: () => true,
-    read: async (_, input) => {
-      calls.push(input.kind)
-      return owner.read(row.conversation, input, async () => ({ ...snapshot(row), revision: 2 }))
-    },
-  })
-  const online = { ...row, online: true }
-  cache.update(online)
-  await advance()
-  cache.reconnect()
-  cache.update({ ...online, activity: Date.now() })
-  await advance(15_000)
-  assert.deepEqual(calls, [])
-  assert.equal((await capture(cache, row))?.snapshot.copy?.partial, true)
-  cache.update({ ...online, revision: "changed" })
-  await advance(15_000)
-  assert.deepEqual(calls, ["snapshot"])
-  assert.equal((await capture(cache, row))?.snapshot.copy?.partial, undefined)
-}
-
-test("an oversized older display page stops at the previous cursor across restarts", async t => {
-  const advance = clock(t)
-  const row = listed()
-  const path = folder(t)
-  const source = snapshot(row)
-  source.blocks.unshift({ type: "text", text: "x".repeat(550_000) })
-  const owner = new LiveHistoryReader()
-  const cache = open(t, path, {
-    authorized: () => true,
-    read: async (_, input) => owner.read(row.conversation, input, async () => source),
-  })
-  cache.update(row)
-  await advance()
-  await advance(1000)
-  cache.close()
-  const store = new PeerReadingStore(path)
-  const head = store.head(readingId(row))!
-  assert.deepEqual([head.complete, head.bounded, head.pages, head.blocks], [0, 1, 1, 1])
-  store.close()
-  await checkBoundedRestart(t, path, row, advance)
 })
 
 test("an expired cursor can advance after one reopen even when the older queue outlasts a view", async t => {
@@ -1279,7 +1144,6 @@ test("evicting an idle observation queues one paced check even when the old body
 })
 
 test("the page cap stops work, while remaining owner coordinates distinguish a saved suffix from a full copy", async (t) => {
-  const advance = clock(t)
   const row = { ...listed(), online: false }
   const path = folder(t)
   const id = readingId(row)
@@ -1302,21 +1166,12 @@ test("the page cap stops work, while remaining owner coordinates distinguish a s
     if (saved.next) page = await peerPage(row, saved.next, read)
   }
   const head = store.head(id)!
-  assert.deepEqual([head.complete, head.bounded, head.pages, head.blocks, head.base], [0, 1, 64, 0, 1])
+  assert.deepEqual([head.complete, head.pages, head.blocks, head.base], [1, 64, 0, 1])
   store.close()
-  // Recreate a prior build's incorrect completion without changing the stored suffix.
-  const db = new DatabaseSync(join(path, "peer-reading.db"))
-  db.exec("ALTER TABLE copies DROP COLUMN bounded; UPDATE copies SET complete=1")
-  db.close()
-  const migrated = new PeerReadingStore(path)
-  assert.deepEqual(migrated.head(id), head)
-  migrated.close()
   const cache = open(t, path, { authorized: () => true, read: async () => assert.fail("offline") })
   cache.update(row)
   const copy = await capture(cache, row)
   assert.deepEqual(copy?.snapshot.copy, { at, partial: true })
-  cache.close()
-  await checkBoundedRestart(t, path, row, advance)
 })
 
 test("busy Fins keep their real activity through restart and lose the exception when they settle", async (t) => {
@@ -1953,33 +1808,6 @@ test("a suspended Fin loses its readers, pending reads and outputs without exten
   assert.ok(disk.head(readingId(row)))
   await advance()
   assert.equal(disk.head(readingId(row)), undefined)
-})
-
-test("an older owner roster cannot confirm or satisfy a newer display revision", async t => {
-  const advance = clock(t)
-  const parent = { ...listed(), displayRevision: 2 }
-  const path = folder(t)
-  const owner = new LiveHistoryReader()
-  const answer = { ...snapshot(parent), nativeAgents: { agents: finAgents([listed()]), limited: false } }
-  const proofs: number[] = []
-  let calls = 0
-  const options: Omit<PeerReadingOptions, "folder"> = {
-    authorized: () => true,
-    roster: (_, __, stamp) => { proofs.push(stamp.revision) },
-    read: async (_, input) => owner.read(parent.conversation, input, async () => ({ ...answer, revision: ++calls })),
-  }
-  const cache = open(t, path, options)
-  cache.update(parent)
-  await advance()
-  await advance(15_000)
-  assert.equal(calls, 1)
-  assert.deepEqual(proofs, [])
-  assert.equal(await capture(cache, parent), null)
-  cache.close()
-  const restarted = open(t, path, options)
-  restarted.update(parent)
-  await advance()
-  assert.deepEqual(proofs, [2])
 })
 
 test("neither a prior listing's delayed roster nor a partial reply can confirm suspended Fins", async t => {

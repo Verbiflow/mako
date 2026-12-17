@@ -19,7 +19,6 @@ import { z } from "zod"
 import { Git } from "@mako/git"
 import { decodeOperation, ThreadFileHistorySchema } from "@mako/protocol"
 import type { CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
-import { localWords } from "@mako/protocol/computer-words"
 import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest } from "@mako/protocol/moves"
 import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
@@ -1092,7 +1091,7 @@ try {
     assert.equal(execution?.generation, 3, "released (2), claimed (3)")
     assert.deepEqual(await s.moves.move(s.conversation, id), outcome, "asked again, the same answer, nothing done twice")
     const made = s.gateway.made.length
-    assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason: localWords("This Thread runs in the cloud already. Bring it back to this Mac first to move it again.") }, "a new move of a Thread in the cloud says where it is")
+    assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason: "This Thread runs in the cloud already. Bring it back to this Mac first to move it again." }, "a new move of a Thread in the cloud says where it is")
     assert.equal(s.gateway.made.length, made, "and makes nothing")
     assert.equal(s.gateway.calls.filter((call) => call.channel === "mako:live-start").length, 1)
   }
@@ -1209,7 +1208,7 @@ try {
   // and what clears it, before anything is made, and a handoff (a quit, a sleep) is refused the same, at once, rather
   // than after a machine was made and its pause waited out. An Apex whose Fins all ended moves as any Thread.
   {
-    const fin = localWords('This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.')
+    const fin = 'This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.'
     const led = setup("tree-fin", { make: (base) => ({ ...base, tree: () => ({ apex: { title: "Ship the importer" } }) }) })
     assert.deepEqual(await led.moves.move(led.conversation, move()), { kind: "kept-here", reason: fin, tree: "fin" }, "marked as its tree's refusal, which no retry changes")
     assert.deepEqual(led.steps, [{ kind: "kept-here", reason: fin, tree: "fin" }])
@@ -1220,9 +1219,9 @@ try {
     assert.deepEqual(state(led), { state: "here", owner: led.threads.self, generation: 1 }, "nothing begun")
     assert.deepEqual([led.gateway.made.length, led.gateway.sentRecords.length, led.gateway.checkpoints.size], [0, 0, 0], "no cloud Thread made, nothing sent")
     const away = setup("tree-fin-away", { make: (base) => ({ ...base, tree: () => ({ apex: { away: true } }) }) })
-    assert.deepEqual(await away.moves.move(away.conversation, move()), { kind: "kept-here", reason: localWords("This Thread is a Fin of a Thread on another device. Its reports reach that Thread from this Mac, so it stays here."), tree: "fin" })
+    assert.deepEqual(await away.moves.move(away.conversation, move()), { kind: "kept-here", reason: "This Thread is a Fin of a Thread on another device. Its reports reach that Thread from this Mac, so it stays here.", tree: "fin" })
 
-    const open = localWords("This Thread leads 2 Fins that haven't ended, and their reports reach it only on this Mac. It can move once they finish or are stopped.")
+    const open = "This Thread leads 2 Fins that haven't ended, and their reports reach it only on this Mac. It can move once they finish or are stopped."
     const fins = [{ state: { kind: "idle" } }, { state: { kind: "working" } }, { state: { kind: "ended" } }]
     const apex = setup("tree-apex", { make: (base) => ({ ...base, tree: () => ({ fins }) }) })
     assert.deepEqual(await apex.moves.move(apex.conversation, move()), { kind: "kept-here", reason: open, tree: "open-fins" }, "how many are open, and what clears it")
@@ -1234,8 +1233,7 @@ try {
     assert.deepEqual(apex.work.continuedHere, [])
     assert.deepEqual([apex.gateway.made.length, apex.gateway.sentRecords.length, apex.gateway.checkpoints.size], [0, 0, 0], "and no machine was made for it")
     const one = setup("tree-apex-one", { make: (base) => ({ ...base, tree: () => ({ fins: [{ state: { kind: "queued" } }] }) }) })
-    const oneOpen = localWords("This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped.")
-    assert.deepEqual(await one.moves.move(one.conversation, move()), { kind: "kept-here", reason: oneOpen, tree: "open-fins" })
+    assert.deepEqual(await one.moves.move(one.conversation, move()), { kind: "kept-here", reason: "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped.", tree: "open-fins" })
     // A Fin started after the plan asked holds the release: kept in the plan's own words, marked the same, and the
     // cloud Thread made ahead is refused so its machine ends.
     const made: { length: number }[] = []
@@ -1243,7 +1241,7 @@ try {
     made.push(late.gateway.made)
     late.busy.late.push('"Lead" leads Fins that haven\'t ended, which a move would leave behind')
     const lateMove = move()
-    assert.deepEqual(await late.moves.move(late.conversation, lateMove), { kind: "kept-here", reason: oneOpen, tree: "open-fins" })
+    assert.deepEqual(await late.moves.move(late.conversation, lateMove), { kind: "kept-here", reason: "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped.", tree: "open-fins" })
     assert.equal(late.gateway.made.length, 1, "its cloud Thread was made ahead, before the Fin started")
     assert.equal(late.gateway.answers.get(lateMove)?.kind, "refused")
     assert.deepEqual(state(late), { state: "here", owner: late.threads.self, generation: 1 })
@@ -1290,7 +1288,7 @@ try {
     assert.equal((await carried.moves.move(carried.conversation, move())).kind, "moved", "it moves with them")
     assert.ok(asked.length >= 1, "its carry took their records")
     const pinned = setup("tree-apex-pinned", { make: (base) => ({ ...base, tree: () => ({ fins: [...elsewhere, { state: { kind: "working" } }] }), carriesTree: () => true }) })
-    assert.deepEqual(await pinned.moves.move(pinned.conversation, move()), { kind: "kept-here", reason: `${oneOpen} Its 2 Fins elsewhere would go with it.`, tree: "open-fins" })
+    assert.deepEqual(await pinned.moves.move(pinned.conversation, move()), { kind: "kept-here", reason: "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped. Its 2 Fins elsewhere would go with it.", tree: "open-fins" })
     // A Fin just started elsewhere is on record with the account only once the account answered: a move asked in
     // between (0.9 s after the start, in #1929's live proof) waits for that answer (`treeSettled`) and weighs the tree
     // as it stands then, whoever asks: the person's move, the popover's check, an agent's `thread_move`.
@@ -1305,7 +1303,7 @@ try {
       assert.equal((await moving.moves.move(moving.conversation, move())).kind, "moved", "the move went")
       answered = 0
       const now = just("tree-apex-just-started")
-      assert.equal(now.moves.treeKeeps(now.conversation), oneOpen, "read from memory before the account answered, the Fin keeps it")
+      assert.match(now.moves.treeKeeps(now.conversation) ?? "", /reports reach it only on this Mac/, "read from memory before the account answered, the Fin keeps it")
       assert.equal(await now.moves.treeKeepsSettled(now.conversation), undefined, "once it answered, it doesn't")
       answered = 0
       const checked = just("tree-apex-just-started-check")
@@ -1363,7 +1361,7 @@ try {
       order: () => ["codex", "claude"],
     }
     const s = setup("harness-no-cloud", { make: (base) => ({ ...base, harnessCloud }) })
-    const words = localWords("Codex can't run in the cloud yet, so this Thread stays on this Mac: Not proven on a machine. Switch it to Claude Code to move it.")
+    const words = "Codex can't run in the cloud yet, so this Thread stays on this Mac: Not proven on a machine. Switch it to Claude Code to move it."
     assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason: words })
     assert.deepEqual([s.gateway.made.length, s.gateway.sentRecords.length], [0, 0], "no cloud Thread made, nothing sent")
     assert.deepEqual(await s.moves.harnessCheck(s.conversation), { kind: "harness", harness: "codex", refusal: words, instead: "claude" }, "the popover's check says it, with the switch")

@@ -1,15 +1,7 @@
 # Storage
 
 What Mako keeps on a Mac, what it removes, and what lives in the account instead.
-Choose **Review storage** in Settings › Maintenance to measure folders and preview what can go.
-A link to Storage or one of its settings opens the report directly. Searching for a whole word
-such as “rewind” or choosing a matching row does the same. Visiting Updates or Diagnostics,
-or scrolling past Storage, leaves the report closed. Agents use the `settings` tool.
-
-Both day controls use the same worktree retention report. A second visit while a read is
-running shares it. A later visit reads again. The cleanup plan checks eligibility separately
-and removal still checks what is safe at the time. Run `node scripts/test-storage-settings-ui.mjs`
-to check the calls in a disposable Electron window with the fixture desk.
+Settings › Maintenance shows it, and agents read and run it through the `settings` tool.
 
 ## Three kinds of bytes
 

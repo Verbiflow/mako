@@ -2955,7 +2955,7 @@ test("partial output evidence never revives a prior write at the same path", asy
   }
 })
 
-for (const change of ["clock", "display revision"]) test(`a new listing ${change} suspends open overflow Fins until one matching parent page returns`, async t => {
+test("a new listing clock suspends open overflow Fins until one matching parent page returns", async t => {
   const d = await pair(t, 102)
   await d.filled()
   await d.offline()
@@ -2969,7 +2969,7 @@ for (const change of ["clock", "display revision"]) test(`a new listing ${change
   const before = await d.bridge.liveSnapshot(id)
   assert.ok(before?.copy)
   const count = d.ids.length
-  const next = { ...d.row, listedAt: new Date().toISOString(), ...change === "display revision" && { displayRevision: ++d.state.revision } }
+  const next = { ...d.row, listedAt: new Date().toISOString() }
   d.state.rows = [next, d.sibling]
   const emitted = d.events.length
   d.change({ type: "sessions-listed", sessions: [next] })

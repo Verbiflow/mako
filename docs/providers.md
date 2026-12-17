@@ -2558,20 +2558,9 @@ opened. It parses the metadata and requests, a slice at a time, and the
 blocks a page shows, by index; SQLite counts the turns and requests before
 a page. The conversation is read in only when something acts on it, which
 lets its cold views go (`historyLoaded`), and what they hold counts in the
-conversations' memory budget (`historyHeld`). A journal left running or
-sending, or one that keeps its own copy of the history, needs a resident
-(`LiveRecords.cold`). A passive reader can also read a settled Session whose
-single native record covers the entire stream. The owner merges the complete
-record with the covered blocks in slices, keeping the result in the existing
-view budget. Concurrent readers share the opening. Each repeat checks the
-journal and its write-ahead log, asks for the current record and roster,
-and checks the placement. A new native checkpoint or decoder takes the
-normal refresh path. Without a checkpoint the owner compares a fresh merge.
-A foreground open, recovery, fork or hand-off still gets the resident it
-needs. This avoids staging rows just to delete them and compact the file on
-each passive read (`test-merged-history.ts`).
-
-On copies of ten Fins' journals (22 to
+conversations' memory budget (`historyHeld`). One its last host left
+running or sending, or that keeps a base (`baseSource` or a copy), is read
+in as before (`LiveRecords.cold`). On copies of ten Fins' journals (22 to
 122 MB) the first reads took 2.4 s in all against 7.8 s, a 122 MB one's
 0.6 s against 1.8 s, and the host's RSS peaked at 0.9 GB against 1.6 GB
 (`test-cold-history.ts`). A history read from its session whose

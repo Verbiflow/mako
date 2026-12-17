@@ -1427,7 +1427,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-read", (id: string, request: LiveHistoryRead) => {
     const input = LiveHistoryReadSchema.parse(request)
     return readPeerChunk(deps.peerHistory, id, input, (published, grant) =>
-      history.read(id, input, () => live.windowSnapshot(id), (passive) => live.coldView(id, { passive }),
+      history.read(id, input, () => live.windowSnapshot(id), () => live.coldView(id),
         (view, known) => artifacts.offer(id, view, known), published, grant))
   })
   methods.handle("mako:live-state", (id: string) => live.session(id) ?? null)

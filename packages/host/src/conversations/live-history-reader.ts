@@ -35,16 +35,7 @@ const SHOWN_MOST = 4
  * A capture a window reads from. `cold`: its blocks are read where the journal lies, a page at a time, under a read
  * transaction the view holds until it's let go (`ColdJournal`); `snapshot.blocks` is then empty.
  */
-interface View {
-  id: string
-  snapshot: LiveSnapshot
-  used: number
-  shownAt?: number
-  cold?: ColdJournal
-  mergedBytes?: number
-  recheck?: ColdView["recheck"]
-  prior?: string[]
-}
+interface View { id: string; snapshot: LiveSnapshot; used: number; shownAt?: number; cold?: ColdJournal; prior?: string[] }
 
 /** A parent can gain or lose Fins without another journal write, including while it stays cold. */
 function sameRoster(left: LiveSnapshot, right: LiveSnapshot): boolean {
@@ -52,14 +43,7 @@ function sameRoster(left: LiveSnapshot, right: LiveSnapshot): boolean {
     isDeepStrictEqual(left.fins, right.fins) && isDeepStrictEqual(left.children, right.children)
 }
 /** Conversation `id` read where its journal lies, when nothing holds it in memory (`LiveConversations.coldView`). */
-export interface ColdView {
-  journal: ColdJournal
-  snapshot: LiveSnapshot
-  still(): boolean
-  /** Revalidate the journal and its native record, and take the current roster. */
-  recheck?(): Promise<LiveSnapshot | undefined>
-}
-export type ColdOpener = (passive: boolean) => Promise<ColdView | undefined>
+export type ColdOpener = () => Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined>
 
 function blocksOf(view: View): HistoryBlocks {
   return view.cold ?? arrayBlocks(view.snapshot.blocks)
@@ -87,7 +71,6 @@ type OutputOffer = (view: LiveSnapshot, known: string[]) => Promise<LiveHistoryC
  * details cross the bridge; every read is pinned to an immutable capture. */
 export class LiveHistoryReader {
   private readonly views = new Map<string, View>()
-  private readonly opening = new Map<string, Promise<ColdView | undefined>>()
   private readonly records = new HistoryRecords()
   private readonly versions = new HistoryVersions()
   private readonly weights = new ContentWeights(pagedWeight)
@@ -154,18 +137,11 @@ export class LiveHistoryReader {
     return [...latest].sort((left, right) => right[1] - left[1]).slice(0, SHOWN_MOST).some(([shown]) => shown === id)
   }
 
-  /** A cold view holds the blocks it paged and, for a passive merge, the resulting history. */
+  /** What cold views hold: the blocks they've read, about two bytes a character. */
   coldBytes(): number {
-    let bytes = 0
-    for (const view of this.views.values()) {
-      if (!view.cold) continue
-      bytes += view.cold.chars * 2
-      if (view.snapshot.baseLiveStart !== undefined && view.snapshot.base) {
-        view.mergedBytes ??= this.weights.of(view.snapshot)
-        bytes += view.mergedBytes
-      }
-    }
-    return bytes
+    let chars = 0
+    for (const view of this.views.values()) chars += view.cold?.chars ?? 0
+    return chars * 2
   }
 
   /** Conversation `id` was let go: its views go with it, and a window reading one reads the conversation again. */
@@ -202,15 +178,15 @@ export class LiveHistoryReader {
     return this.capture(snapshot) as Result
   }
 
-  capture(snapshot: LiveSnapshot, from?: LiveHistoryCursor, opened?: ColdView, passive = false): LiveSnapshot {
+  capture(snapshot: LiveSnapshot, from?: LiveHistoryCursor, cold?: ColdJournal, passive = false): LiveSnapshot {
     const held = [...this.views].find(([, view]) => view.id === snapshot.session.id &&
       view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision)
     let token = held?.[0] ?? randomUUID()
     let view: View
     if (held) {
       // A view of the same revision is read on; the journal opened for this one isn't needed.
+      cold?.close()
       view = held[1]
-      if (opened && view.cold !== opened.journal) opened.journal.close()
       if (!sameRoster(view.snapshot, snapshot)) {
         // A second reader can still ask with the previous token. Keep its cursors valid, but only
         // the new token can confirm this roster. All readers share one pinned history and journal.
@@ -220,7 +196,7 @@ export class LiveHistoryReader {
         view.snapshot = { ...view.snapshot, nativeAgents: snapshot.nativeAgents, fins: snapshot.fins, children: snapshot.children }
       }
     } else {
-      view = { id: snapshot.session.id, snapshot, used: Date.now(), ...opened && { cold: opened.journal, recheck: opened.recheck } }
+      view = { id: snapshot.session.id, snapshot, used: Date.now(), ...cold && { cold } }
     }
     this.touchView(token, view, passive)
     this.pruneSoon()
@@ -246,55 +222,31 @@ export class LiveHistoryReader {
     }
   }
 
-  /** Opening and paging a long journal each take a few tens of milliseconds. Give each a turn of its own. */
-  private async openCold(open: ColdOpener, passive: boolean): Promise<ColdView | undefined> {
-    const cold = await open(passive)
-    if (cold) await new Promise((resolve) => setImmediate(resolve))
-    return cold
-  }
-
-  /** Concurrent passive looks share just the opening. Each caller still projects its own grant and page. */
-  private openPassive(id: string, open: ColdOpener): Promise<ColdView | undefined> {
-    const running = this.opening.get(id)
-    if (running) return running
-    const work = this.openCold(open, true).finally(() => this.opening.delete(id))
-    this.opening.set(id, work)
-    return work
-  }
-
   private async readValue(id: string, input: HistoryRequest, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, published?: SessionPublication): Promise<HistoryValue> {
     if (this.pruneDue) this.prunePending()
     else if (Date.now() - this.pruned > PRUNE_MS) this.pruneViews()
     let value: HistoryValue | undefined
     if (input.kind === "snapshot") {
       // One nothing holds in memory is read where its journal lies, and isn't read in for a window to look at it.
-      const prior = input.passive && coldOpen ? [...this.views.values()].find(view => view.id === id && view.recheck) : undefined
-      // A failed proof needs the regular refresh, which retires the old transaction before a new revision is shown.
-      let checked: LiveSnapshot | undefined
-      let cold: ColdView | undefined
-      if (prior) {
-        const fresh = await prior.recheck?.()
-        if (prior.cold?.current() && fresh && fresh.threadId === prior.snapshot.threadId && fresh.sessionId === prior.snapshot.sessionId &&
-            isDeepStrictEqual(fresh.parent, prior.snapshot.parent)) checked = fresh
-      } else if (coldOpen) {
-        cold = await (input.passive ? this.openPassive(id, coldOpen) : this.openCold(coldOpen, false))
-      }
+      let cold = await coldOpen?.()
+      // Opening it and paging it are each a few tens of milliseconds on a long one: on turns of their own.
+      if (cold) await new Promise((resolve) => setImmediate(resolve))
       // Read in meanwhile (its `loaded` came before this view was held): a view must not pin a journal a host writes.
       if (cold && !cold.still()) {
         cold.journal.close()
         cold = undefined
       }
-      const captured = checked ?? cold?.snapshot ?? await snapshot()
+      const captured = cold?.snapshot ?? await snapshot()
       if (!captured) value = null
       else {
         const held = input.ifCurrent && this.views.get(input.ifCurrent.token)
         if (held?.id === id && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.epoch === input.epoch &&
             held.snapshot.revision === captured.revision && captured.revision === input.ifCurrent?.revision &&
             sameRoster(held.snapshot, captured)) {
-          if (cold && held.cold !== cold.journal) cold.journal.close()
+          cold?.journal.close()
           this.touchView(input.ifCurrent.token, held, !!input.passive)
           value = { kind: "unchanged", token: input.ifCurrent.token, revision: captured.revision, epoch: captured.epoch }
-        } else value = this.capture(captured, input.epoch !== undefined && input.epoch === captured.epoch ? input.from : undefined, cold, !!input.passive)
+        } else value = this.capture(captured, input.epoch !== undefined && input.epoch === captured.epoch ? input.from : undefined, cold?.journal, !!input.passive)
       }
     } else {
       const current = this.views.get(input.token)

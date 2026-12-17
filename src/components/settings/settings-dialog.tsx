@@ -55,8 +55,7 @@ export function SettingsDialog({
   const searchRef = useRef<HTMLInputElement>(null)
 
   // A deep link may name a setting or a group within its section, as `git#depth` or `git#commit-messages`.
-  // The low disk notice still opens the former Storage page by its bare id.
-  const anchor = section.split("#")[1] ?? (section === "storage" ? section : undefined)
+  const anchor = section.split("#")[1]
   const active = sectionForLink(SECTIONS, section) ?? SECTIONS[0]
   // Each time Settings is asked for, the setting it names is lit again, even the one already shown.
   const [askedAt, setAskedAt] = useState(() => performance.now())
@@ -119,7 +118,7 @@ export function SettingsDialog({
             onQuery={setQuery}
             onSectionChange={onSectionChange}
             searchRef={searchRef}
-            asked={open ? { anchor, at: askedAt } : undefined}
+            asked={open && anchor ? { anchor, at: askedAt } : undefined}
             foot={
               <>
                 <button

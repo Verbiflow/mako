@@ -2602,9 +2602,9 @@ const TURN_ROWS = `SELECT id, json_extract(value,'$.type') AS type, json_extract
  * when it opened, whatever is written after, and nothing of the conversation is read in. `snapshot` is its metadata and
  * requests with no blocks; a page reads its blocks by index (`at`), each kept for the view's life so a preview and the
  * detail read later are the same entry, and the counts a page carries (`before`) come from an index of the blocks that
- * begin a turn or name a request, made by SQLite once. A journal that keeps its own history needs a resident.
- * A session covering every block can be paged from the record or, for a passive reader, merged with the covered
- * stream here without a writer (`LiveSources.passiveBase`).
+ * begin a turn or name a request, made by SQLite once. A journal that keeps a copy of its history isn't read cold, nor
+ * one whose session's record merges with its blocks: those are read as a resident's are. One whose record covers every
+ * block is, its pages the record's.
  *
  * Reading a 122 MB journal in whole took 1.8 s and 50 to 100 MB of heap, all of it paged out again 15 s later.
  */
@@ -2620,10 +2620,8 @@ export class ColdJournal {
   readonly #read = new Map<number, Entry>()
   #turns: z.infer<typeof TurnRowSchema>[] | undefined
   #chars = 0
-  readonly #stamp?: string
 
-  private constructor(db: DatabaseSync, key: string, snapshot: LiveSnapshot, length: number, appended: ReadonlyMap<number, number>, turns?: z.infer<typeof TurnRowSchema>[], stamp?: string) {
-    this.#stamp = stamp
+  private constructor(db: DatabaseSync, key: string, snapshot: LiveSnapshot, length: number, appended: ReadonlyMap<number, number>, turns?: z.infer<typeof TurnRowSchema>[]) {
     this.#db = db
     this.#turns = turns
     this.key = key
@@ -2640,7 +2638,7 @@ export class ColdJournal {
   }
 
   /** `open` as `Steps`, its requests parsed `ROWS_PER_STEP` at a time: a long Fin's 793 held the loop 73 ms at once. */
-  static *opening(root: string, id: string, scanned?: ColdScan, passive = false): Steps<ColdJournal | undefined> {
+  static *opening(root: string, id: string, scanned?: ColdScan): Steps<ColdJournal | undefined> {
     const path = join(root, `${id}.sqlite`)
     if (!existsSync(path)) return undefined
     const key = join(realpathSync(root), `${id}.sqlite`)
@@ -2651,7 +2649,6 @@ export class ColdJournal {
       db.exec("BEGIN")
       const metadata = metadataRow(db)
       const base = db.prepare("SELECT value FROM base WHERE id=1").get()
-      const stamp = passive ? journalStamp(key) : undefined
       const kept = base !== undefined && RowSchema.parse(base).value !== "null"
       if (!metadata || kept) {
         ColdJournal.#end(db)
@@ -2663,20 +2660,12 @@ export class ColdJournal {
       // since is read here, as every one was.
       const scan = scanned?.revision === revision ? scanned : readTurnIndex(db)
       const counted = scan ?? BlockCountSchema.parse(db.prepare("SELECT count(*) AS count, max(id) AS last FROM blocks").get())
-      // A passive read can merge a whole, covered record without starting a writer. A fork needs its parent's
-      // history, a span may need an older capture, and a hand-off or recovery needs the resident's own checks.
+      // Blocks are kept by index; a journal whose ids say otherwise is read whole, as it always was. One whose history is
+      // its session's record is read cold only when that record covers every block with nothing to merge: its pages are
+      // the record's, read a page at a time (`LiveConversations.coldView`); one that merges reads them all.
       const source = stored.baseSource
-      const control = stored.control
-      const binding = control?.bindings.length === 1 ? control.bindings[0] : undefined
-      const merge = passive && source && counted.count > 0 && stored.session.id === id && binding &&
-        binding.provider === source.harness && binding.id === control?.activeBindingId &&
-        !control.ancestry && !control.compactionRecovery && !control.questions?.length && !control.transfers.length &&
-        !control.actions?.some(action => action.state.kind === "dispatching") &&
-        !control.approvalResponses?.some(response => response.state.kind === "dispatching") &&
-        stored.baseSupplied === undefined && baseKeptBecause({ ...stored, base: null, blocks: { length: counted.count } }) === null
-      const covered = source && !source.span && (stored.baseCoveredBlocks ?? 0) === counted.count &&
-        (stored.baseLiveStart === undefined || merge)
-      if ((source && !covered) || (counted.last ?? -1) !== counted.count - 1) {
+      const recordOnly = source && !source.span && stored.baseLiveStart === undefined && (stored.baseCoveredBlocks ?? 0) === counted.count
+      if ((source && !recordOnly) || (counted.last ?? -1) !== counted.count - 1) {
         ColdJournal.#end(db)
         return undefined
       }
@@ -2698,7 +2687,7 @@ export class ColdJournal {
         blocks: [],
         requests,
       }
-      return new ColdJournal(db, key, snapshot, counted.count, appended, scan?.turns, stamp)
+      return new ColdJournal(db, key, snapshot, counted.count, appended, scan?.turns)
     } catch (error) {
       ColdJournal.#end(db)
       throw error
@@ -2710,33 +2699,8 @@ export class ColdJournal {
     db.close()
   }
 
-  /** A transaction still shows the original rows after a write or file replacement. Only reuse an unchanged one. */
-  current(): boolean {
-    try {
-      return this.#db.isOpen && this.#stamp !== undefined && this.#stamp === journalStamp(this.key)
-    } catch {
-      return false
-    }
-  }
-
-  /** The covered stream for one merge. Keep only the merged history in the view once the merge ends. */
-  *stream(): Steps<Entry[]> {
-    const blocks: Entry[] = []
-    for (let at = 0; at < this.length; at++) {
-      const entry = this.#entry(at, false)
-      if (!entry) throw new Error("A block of the covered stream is missing")
-      blocks.push(entry)
-      yield
-    }
-    return blocks
-  }
-
   /** Block `index` as the journal held it when this opened, its appends folded in; the same object each time. */
   at(index: number): Entry | undefined {
-    return this.#entry(index, true)
-  }
-
-  #entry(index: number, keep: boolean): Entry | undefined {
     if (index < 0 || index >= this.length) return undefined
     const held = this.#read.get(index)
     if (held) return held
@@ -2755,10 +2719,8 @@ export class ColdJournal {
         else throw new Error("Journal append has no matching block")
       }
     }
-    if (keep) {
-      this.#read.set(index, entry)
-      this.#chars += chars
-    }
+    this.#read.set(index, entry)
+    this.#chars += chars
     return entry
   }
 

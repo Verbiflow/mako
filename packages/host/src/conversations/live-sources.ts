@@ -10,9 +10,9 @@ import { currentRecordPath } from "@mako/sessions/record-files"
 import type { BaseSource, BaseSpan, LiveSnapshot, LiveRequest } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { capturedThread } from "./live-context.js"
-import { copiedBaseBytesSteps, journalIds, LiveJournal, type ColdJournal } from "./live-journal.js"
+import { copiedBaseBytesSteps, journalIds, LiveJournal } from "./live-journal.js"
 import { activeBinding, bindingPath, conversationControl, noteCarriedFolders, residentOf, type Dependencies, type LiveAccess, type Resident } from "./live-runtime.js"
-import { captureNativeHistory, nativeHistoryRevision, withSeed } from "./native-history.js"
+import { captureNativeHistory, withSeed } from "./native-history.js"
 import { baseKeptBecause, baseKeptOnceHeld, baseUnread, samePlace, sourceOfPage, spanIds, spanOf } from "./base-source.js"
 import { cutOffRequests, firstLiveStartSteps, mergedBaseSteps } from "./stream-merging.js"
 import { sameEntries, samePage, sharedEntries } from "./shared-entries.js"
@@ -522,50 +522,6 @@ export class LiveSources {
     const blocks = await readBack(snapshot.blocks.slice(0, snapshot.baseCoveredBlocks ?? 0))
     const rebuilt = await inSlices(mergedBaseSteps({ ...read, entries, total: base.total, hasEarlier: false }, blocks, snapshot.baseCoveredBlocks ?? 0, recordLiveStart(snapshot), { cutOff: cutOffRequests(snapshot.requests) }))
     return await inSlices(sameTurns(rebuilt.base.entries, base.entries)) ? { span } : keep("its session, read again, holds other turns than the history it keeps")
-  }
-
-  /**
-   * A passive look at a record that covers the whole stream. Merge a consistent reading with the same cut-offs
-   * as a resident. A repeat still asks the current decoder for the newest page before trusting that merge.
-   */
-  async passiveBase(snapshot: LiveSnapshot, journal: ColdJournal, prior?: ThreadPage): Promise<ThreadPage | null> {
-    const source = snapshot.baseSource
-    if (!source) return null
-    if (snapshot.baseLiveStart === undefined) {
-      // A record-only view keeps paging backwards independently. Revalidate the original newest page alone.
-      const newest = await this.newestBase(source)
-      if (!newest || !prior) return newest
-      const entries = await sharedEntries(prior.entries, newest.entries)
-      return samePage(prior, { ...newest, entries }) ? prior : null
-    }
-    try {
-      const path = this.located(source)
-      const read = (before?: number) => this.historyPage(path, before, this.access.dependencies.history, false)
-      const latest = await read()
-      if (!latest || latest.preview || latest.unread?.length || latest.ref.path !== path ||
-          latest.ref.harness !== source.harness || latest.ref.nativeId !== source.nativeId) return null
-      if (prior) {
-        if (latest.translator !== prior.translator || nativeHistoryRevision(latest) !== nativeHistoryRevision(prior)) return null
-        if (latest.checkpoint !== undefined) return prior
-      }
-      const page = await captureNativeHistory(path, async (_, before) => {
-        if (before === undefined) return latest
-        const earlier = await read(before)
-        return earlier && earlier.ref.harness === source.harness && earlier.translator === latest.translator &&
-          !earlier.preview && !earlier.unread?.length ? earlier : null
-      })
-      if (!page || page.start !== 0 || page.entries.length !== page.total || !journal.current()) return null
-      const stopping = () => this.access.admission.closed
-      const blocks = await inSlices(journal.stream(), undefined, stopping)
-      const merged = await inSlices(mergedBaseSteps(page, blocks, journal.length, snapshot.baseLiveStart,
-        { cutOff: cutOffRequests(snapshot.requests) }), undefined, stopping)
-      if (!prior) return merged.base
-      const entries = await sharedEntries(prior.entries, merged.base.entries)
-      return samePage(prior, { ...merged.base, entries }) ? prior : null
-    } catch {
-      // A missing or changing history goes through the resident's refresh and recovery checks.
-      return null
-    }
   }
 
   /** Where `source`'s session is now, by its identity; its harness may have moved it, as Codex compresses an idle rollout in place. */

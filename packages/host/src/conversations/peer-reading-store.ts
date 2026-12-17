@@ -44,7 +44,7 @@ const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
 const Head = z.lazy(() => z.object({
   stamp: z.string(), at: z.number(), total: z.number(), bytes: z.number(), pages: z.number(),
   first: z.string(), blocks: z.number(), base: z.number(),
-  revision: z.string(), epoch: z.string().nullable(), version: z.number(), complete: z.number(), bounded: z.number(),
+  revision: z.string(), epoch: z.string().nullable(), version: z.number(), complete: z.number(),
 }))
 type Head = z.infer<typeof Head>
 
@@ -103,7 +103,7 @@ export class PeerReadingStore {
         id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, activity INTEGER NOT NULL,
         stamp TEXT NOT NULL, at INTEGER NOT NULL, total INTEGER NOT NULL, bytes INTEGER NOT NULL, pages INTEGER NOT NULL,
         first TEXT NOT NULL, blocks INTEGER NOT NULL, base INTEGER NOT NULL,
-        revision TEXT NOT NULL, epoch TEXT, version INTEGER NOT NULL, complete INTEGER NOT NULL, retired INTEGER DEFAULT 0, bounded INTEGER NOT NULL DEFAULT 0
+        revision TEXT NOT NULL, epoch TEXT, version INTEGER NOT NULL, complete INTEGER NOT NULL, retired INTEGER DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS expiry ON copies(retired,activity);
       CREATE TABLE IF NOT EXISTS pages (
@@ -129,13 +129,6 @@ export class PeerReadingStore {
           AND NOT EXISTS (SELECT 1 FROM outputs WHERE account=OLD.account AND sha=OLD.sha);
       END;
     `)
-    // Older stores called the last permitted page complete even with an owner cursor.
-    if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='bounded'").get()) {
-      this.#write(() => this.#db.exec(`
-        ALTER TABLE copies ADD COLUMN bounded INTEGER NOT NULL DEFAULT 0;
-        UPDATE copies SET complete=0, bounded=1 WHERE complete=1 AND (blocks>0 OR base>0);
-      `))
-    }
   }
 
   /** Keep the newest passive references without displacing explicit opens. Charge one body per
@@ -341,7 +334,7 @@ export class PeerReadingStore {
     const held = this.head(id)
     const { identity } = page
     if (identity?.epoch && held?.epoch === identity.epoch && identity.revision < held.version) return
-    if (!identity && (!held || held.stamp !== stamp || held.complete || held.bounded)) return
+    if (!identity && (!held || held.stamp !== stamp || held.complete)) return
     const body = JSON.stringify(page.entries)
     const bytes = Buffer.byteLength(body)
     const { blocks, base } = page.next?.before ?? { blocks: 0, base: 0 }
@@ -352,16 +345,10 @@ export class PeerReadingStore {
     const previous = identity ? undefined : held
     const size = (previous?.bytes ?? 0) + bytes
     const pages = (previous?.pages ?? 0) + 1
-    if (!reuse && (bytes > PAGE_BYTES || size > COPY_BYTES || pages > COPY_PAGES)) {
-      // A per-copy limit won't improve on reconnect. Disk pressure, by contrast, can clear.
-      if (previous) this.#db.prepare("UPDATE copies SET bounded=1 WHERE id=? AND stamp=?").run(id, previous.stamp)
-      return
-    }
-    if (!reuse && !this.room(!!previous)) return
-    const bounded = !!page.next && (pages >= COPY_PAGES || size >= COPY_BYTES)
+    if (!reuse && (bytes > PAGE_BYTES || size > COPY_BYTES || pages > COPY_PAGES || !this.room(!!previous))) return
     const next = reuse
-      ? page.next && !reuse.complete && !reuse.bounded ? { ...page.next, before: { blocks: reuse.blocks, base: reuse.base } } : undefined
-      : bounded ? undefined : page.next
+      ? page.next && !reuse.complete ? { ...page.next, before: { blocks: reuse.blocks, base: reuse.base } } : undefined
+      : pages < COPY_PAGES && size < COPY_BYTES ? page.next : undefined
     const tail = previous?.total ?? 0
     const total = tail + page.entries.length
     const version = reuse?.stamp ?? previous?.stamp ?? randomUUID()
@@ -374,12 +361,12 @@ export class PeerReadingStore {
         this.#db.prepare("UPDATE copies SET revision=?, activity=? WHERE id=?").run(readingRevision(row), row.activity, id)
       } else if (identity && first) {
         this.#db.prepare(`INSERT OR REPLACE INTO copies
-          (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete,bounded) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
           .run(id, digest(row.account), digest(row.device), row.activity, version, now, total, size, pages, first, blocks, base,
-            readingRevision(row), identity.epoch ?? null, identity.revision, Number(!page.next), Number(bounded))
+            readingRevision(row), identity.epoch ?? null, identity.revision, Number(!next))
       } else {
-        this.#db.prepare("UPDATE copies SET total=?, bytes=?, pages=?, blocks=?, base=?, complete=?, bounded=? WHERE id=?")
-          .run(total, size, pages, blocks, base, Number(!page.next), Number(bounded), id)
+        this.#db.prepare("UPDATE copies SET total=?, bytes=?, pages=?, blocks=?, base=?, complete=? WHERE id=?")
+          .run(total, size, pages, blocks, base, Number(!next), id)
       }
       if (!reuse) this.#db.prepare("INSERT INTO pages VALUES (?,?,?)").run(id, tail, body)
       for (const file of incoming) {

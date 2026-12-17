@@ -101,8 +101,7 @@ import { LiveLaunches, nativeStart } from "./live-launches.js"
 import { syncMemory } from "./live-ledger.js"
 import { LiveMoves } from "./live-moves.js"
 import { LiveQuestions } from "./live-questions.js"
-import type { ColdView } from "./live-history-reader.js"
-import { LiveRecords, wakeAt, type ColdOptions, type ColdRefusal } from "./live-records.js"
+import { LiveRecords, wakeAt, type ColdRefusal } from "./live-records.js"
 import { LiveFolderHolds } from "./live-folder-holds.js"
 import { isPaged } from "./paged-entries.js"
 import { LiveRelocations } from "./live-relocations.js"
@@ -1010,35 +1009,23 @@ export class LiveConversations {
    * Conversation `id` read where its journal lies, for a window or a search, when nothing holds it in memory
    * (`LiveRecords.cold`); `releasing` reads one still being let go of, as a search does.
    */
-  async coldView(id: string, options: ColdOptions = {}): Promise<ColdView | undefined> {
-    const cold = await this.records.cold(id, options)
+  async coldView(id: string, releasing = false, refused?: (why: ColdRefusal) => void): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
+    const cold = await this.records.cold(id, releasing, refused)
     if (!cold) return undefined
-    const { journal, snapshot } = cold
-    const source = snapshot.baseSource
-    const base = !source ? null : options.passive ? await this.sources.passiveBase(snapshot, journal) : await this.sources.newestBase(source)
-    const still = () => cold.still() && (!options.passive || journal.current())
-    if ((source && !base) || !still()) {
-      journal.close()
-      options.refused?.(!cold.still() ? { kind: "busy" } : { kind: "structural", why: "its session's record couldn't be read" })
+    // Its history is its session's record: the newest page of it, the rest read as a window pages back.
+    const source = cold.snapshot.baseSource
+    const base = source ? await this.sources.newestBase(source) : null
+    if (source && (!base || !cold.still())) {
+      cold.journal.close()
+      refused?.(!cold.still() ? { kind: "busy" } : { kind: "structural", why: "its session's record couldn't be read" })
       return undefined
     }
     // Its Fins, as reading it in adds them (`takeChildren`): the engine's, never the journal's.
-    const read = base ? { ...snapshot, base } : snapshot
-    const current = () => {
-      const agents = this.dependencies.agents?.()?.roster(id)
-      const nativeAgents = agents ? withChildren(snapshot.nativeAgents, agents) : snapshot.nativeAgents
-      return this.stamp(nativeAgents === read.nativeAgents ? read : { ...read, nativeAgents })
-    }
-    let checking: Promise<boolean> | undefined
-    const recheck = async () => {
-      if (!still()) return undefined
-      if (base) {
-        checking ??= this.sources.passiveBase(snapshot, journal, base).then(Boolean).finally(() => { checking = undefined })
-        if (!await checking) return undefined
-      }
-      return still() ? current() : undefined
-    }
-    return { journal, still, snapshot: current(), ...options.passive && { recheck } }
+    const agents = this.dependencies.agents?.()?.roster(id)
+    const nativeAgents = agents ? withChildren(cold.snapshot.nativeAgents, agents) : cold.snapshot.nativeAgents
+    const read = base ? { ...cold.snapshot, base } : cold.snapshot
+    const snapshot = nativeAgents === read.nativeAgents ? read : { ...read, nativeAgents }
+    return { journal: cold.journal, still: cold.still, snapshot: this.stamp(snapshot) }
   }
 
   /**
@@ -1047,7 +1034,7 @@ export class LiveConversations {
    */
   async coldSearch(id: string): Promise<ColdSearch> {
     let refusal: ColdRefusal | undefined
-    const view = await this.coldView(id, { releasing: true, refused: (why) => { refusal = why } })
+    const view = await this.coldView(id, true, (why) => { refusal = why })
     return view ?? { refused: refusal ?? { kind: "busy" } }
   }
 

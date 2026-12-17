@@ -7,12 +7,12 @@ import { IfCanReveal } from "@/components/ui/machine-gate"
 import { Shimmer } from "@/components/ui/shimmer"
 import { formatBytes, formatRelative } from "@/lib/format"
 import { desktop } from "@/state/desktop"
-import { freeStorage, planStorage, readStorage, reclaimStorage, setStorageBudget, storageReads } from "@/state/storage"
+import { freeStorage, planStorage, readStorage, reclaimStorage, setStorageBudget } from "@/state/storage"
 import { Biggest, ReclaimClasses, ReclaimHistory } from "./storage-reclaim"
 import { StorageRetention } from "./storage-retention"
 import { StorageFreeUp } from "./storage-free-up"
-import { saveWorktreeRetention } from "@/state/worktrees"
-import type { WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
+import { readWorktreeRetention, saveWorktreeRetention } from "@/state/worktrees"
+import type { WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
 import { localWords } from "@mako/protocol/computer-words"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
 
@@ -65,12 +65,19 @@ export function StorageSection() {
   const [busy, setBusy] = useState<"measuring" | "freeing" | null>("measuring")
   const follow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // The hot days are the worktrees' quiet days: one setting, shown here and with each store's below.
-  const [retention, setRetention] = useState<WorktreeRetentionReport | null>(null)
-  const [retentionFailure, setRetentionFailure] = useState<Mend | null>(null)
+  const [retention, setRetention] = useState<WorktreeRetentionSettings | null>(null)
   // The whole history's upload, which the cold tier waits on: read while the section is open.
   const sync = useSyncStatus((state) => state.status)
   useEffect(() => syncStatus.watch(), [])
   const history = sync && "history" in sync ? sync.history : undefined
+  useEffect(() => { void readWorktreeRetention().then((next) => setRetention(next.settings), () => undefined) }, [])
+  const setDays = (days: number) => {
+    if (!retention) return
+    void saveWorktreeRetention({ ...retention, days }).then((next) => {
+      setRetention(next.settings)
+      settle("What can go wasn't looked at", planStorage)
+    }, (reason) => setFailure(mend("The days weren't saved", reason, "Try again", () => setDays(days))))
+  }
 
   // Each step that fails says so with the one that tries it again; a report already read stays, with its age.
   const settle = useCallback(function settle(line: string, work: () => Promise<StorageReport>): void {
@@ -79,26 +86,9 @@ export function StorageSection() {
       (reason) => setFailure(mend(line, reason, "Try again", () => settle(line, work))),
     ).finally(() => setBusy(null))
   }, [])
-  const saveRetention = (settings: WorktreeRetentionSettings) => {
-    void saveWorktreeRetention(settings).then((next) => {
-      setRetention(next)
-      setRetentionFailure(null)
-      if (next.settings.days !== retention?.settings.days) settle("What can go wasn't looked at", planStorage)
-    }, (reason) => setRetentionFailure(mend("That change wasn't saved", reason, "Try again", () => saveRetention(settings))))
-  }
   useEffect(() => {
-    let active = true
-    function readRetention() {
-      setRetentionFailure(null)
-      void storageReads.worktrees().then(
-        (next) => { if (active) setRetention(next) },
-        (reason) => { if (active) setRetentionFailure(mend("Worktree settings weren't read", reason, "Read again", readRetention)) },
-      )
-    }
-    readRetention()
-    settle("What can go wasn't looked at", storageReads.plan)
-    settle("Mako's folders weren't measured", storageReads.measure)
-    return () => { active = false }
+    settle("What can go wasn't looked at", planStorage)
+    settle("Mako's folders weren't measured", () => readStorage(true))
   }, [settle])
   // A preview or a removal runs behind its answer: read the report until neither runs.
   useEffect(() => {
@@ -163,7 +153,7 @@ export function StorageSection() {
           </Action>
         </div>
 
-        {report ? <StorageFreeUp parts={parts} plan={report.plan} busy={report.reclaiming || report.planning} days={retention?.settings.days ?? null} onDays={(days) => retention && saveRetention({ ...retention.settings, days })} onFree={(ids) => remove("now", ids)} history={history} /> : null}
+        {report ? <StorageFreeUp parts={parts} plan={report.plan} busy={report.reclaiming || report.planning} days={retention?.days ?? null} onDays={setDays} onFree={(ids) => remove("now", ids)} history={history} /> : null}
 
         {!report && !failure ? <p className="text-ui text-faint"><Shimmer text="Measuring Mako's folders…" /></p> : null}
       </section>
@@ -206,16 +196,7 @@ export function StorageSection() {
         {failure ? <MendLine mend={failure} className="pt-2" /> : null}
       </section>
 
-      {report ? (
-        <StorageRetention
-          worktrees={retention}
-          worktreeFailure={retentionFailure}
-          onWorktrees={saveRetention}
-          budget={report.budget}
-          lowBytes={report.lowBytes}
-          onBudget={budget}
-        />
-      ) : null}
+      {report ? <StorageRetention key={retention?.days ?? 0} budget={report.budget} lowBytes={report.lowBytes} onBudget={budget} /> : null}
     </div>
   )
 }

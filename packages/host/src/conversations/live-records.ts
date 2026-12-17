@@ -126,12 +126,6 @@ export interface ForkFacts {
  */
 export type ColdRefusal = { kind: "busy" } | { kind: "structural"; why: string; record?: { path: string; harness: string } }
 
-export interface ColdOptions {
-  releasing?: boolean
-  refused?: (why: ColdRefusal) => void
-  passive?: boolean
-}
-
 export type { ListedJournal } from "./live-journal.js"
 
 /** How long journals are listed in one go before the loop turns (`listJournals`). */
@@ -594,9 +588,8 @@ export class LiveRecords {
    * read (a cold journal's opening is `journalOpened`, which keeps a releasing journal from tidying it); a window's
    * view waits for the release instead.
    */
-  async cold(id: string, { releasing, refused, passive }: ColdOptions = {}): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
-    const listed = this.recovered.get(id)
-    const readable = () => !!listed && this.recovered.get(id) === listed && !this.stopping() && !this.residents.has(id) && !this.reading.has(id) && (releasing || !this.releasing.has(id))
+  async cold(id: string, releasing = false, refused?: (why: ColdRefusal) => void): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
+    const readable = () => !this.stopping() && !this.residents.has(id) && !this.reading.has(id) && (releasing || !this.releasing.has(id)) && this.recovered.has(id)
     // Why it isn't read cold, for a search: what's under way passes, what the journal is doesn't.
     const busy = () => (refused?.({ kind: "busy" }), undefined)
     if (!readable()) return busy()
@@ -607,7 +600,7 @@ export class LiveRecords {
       const path = join(this.dependencies.root, `${id}.sqlite`)
       const scanned = turnIndexWhole(path) ? undefined : await this.readers.scan(path).catch(() => undefined)
       if (!readable()) return busy()
-      journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned, passive), undefined, () => this.stopping())
+      journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned), undefined, () => this.stopping())
     } catch (error) {
       // Cut by the host's stop: the opening closed what it opened, and nothing's wrong with the journal.
       if (error instanceof StepsStopped) return busy()
@@ -628,9 +621,7 @@ export class LiveRecords {
     // One whose history is its session's record reads that record's newest page as it opens, as such a refresh would.
     const refreshable = !saved.baseSource && Boolean(binding?.path && binding.nativeId) &&
       (journal.length === 0 || (binding!.includesBase && onlyOpening(journal, binding!.coveredBlocks ?? 0)))
-    const pending = saved.baseSource && saved.baseLiveStart !== undefined && (saved.session.status === "starting" || saved.permissions.length > 0 ||
-      saved.requests.some((request) => request.status === "queued" || request.status === "held"))
-    if (pending || refreshable || saved.session.status === "running" || saved.requests.some((request) => request.status === "dispatching")) {
+    if (refreshable || saved.session.status === "running" || saved.requests.some((request) => request.status === "dispatching")) {
       journal.close()
       // Its history is its harness's own record: a search reads that instead.
       if (refreshable) refused?.({ kind: "structural", why: "its history is its session's own record", ...(binding?.path && { record: { path: binding.path, harness: binding.provider } }) })

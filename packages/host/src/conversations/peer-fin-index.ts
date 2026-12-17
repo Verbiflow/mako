@@ -3,7 +3,7 @@ import { LISTED_FINS, ListedFinSchema, type ListedFin, type ListedSession } from
 import { FinPath, FIN_PATH_LIMIT } from "../contracts/live-history.js"
 import { CHILDREN_BINDING, NATIVE_AGENT_LIMIT } from "../contracts/native-agents.js"
 import { finsAsChildren, rollup } from "../contracts/children.js"
-import { compactRoster, FinStanding, listingFingerprint, OverflowProof, overflowScope } from "./peer-fin-overview.js"
+import { compactRoster, FinStanding, listingFingerprint, OverflowProof } from "./peer-fin-overview.js"
 import type { PeerLocation } from "./peer-reading-page.js"
 import { busyFin } from "./fin-location.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
@@ -104,11 +104,6 @@ function suspended(route: Route): boolean {
   return !!route.proof && !route.overflowAt
 }
 
-function sameScope(route: Route, row: ListedSession): boolean {
-  const proof = route.proof
-  return !!proof?.listing && (proof.listing === listingFingerprint(row) || proof.scope === overflowScope(row))
-}
-
 // Only a fresh complete proof of the same work can release a copy. A single explicit lookup
 // may grant a new route, but it cannot say the old body is still usable.
 function reusable(previous: Route, next: Route, row: ListedSession): boolean {
@@ -116,13 +111,12 @@ function reusable(previous: Route, next: Route, row: ListedSession): boolean {
   if (!suspended(previous)) return true
   return sameOwner(previous, next.account, row) && !!next.proof && previous.started === next.started &&
     previous.activity === next.activity && (next.activity ?? next.started) >= next.seen - SYNC_WINDOW_MS &&
-    !previous.rosterBusy && !next.rosterBusy && sameScope(previous, row) &&
+    !previous.rosterBusy && !next.rosterBusy && previous.proof?.listing === next.proof.listing &&
     previous.proof?.compact === next.proof.compact && JSON.stringify(previous.proof.display) === JSON.stringify(next.proof.display)
 }
 
 function permits(route: Route, account: string, row: ListedSession): boolean {
   if (suspended(route) || !sameOwner(route, account, row)) return false
-  if (route.proof?.listing && route.proof.listing !== listingFingerprint(row)) return false
   const fin = listedFin(row, route.thread)
   return fin ? fin.harness === route.harness && fin.state.kind !== "queued" && Date.parse(fin.startedAt) === route.started
     : row.fins?.length === LISTED_FINS && row.listedAt === route.overflowAt && (!route.proof || route.proof.compact === compactRoster(row))
@@ -305,7 +299,7 @@ export class PeerFinIndex {
       const listing = listingFingerprint(row)
       for (const { agent, display } of locations) {
         const route = next.get(agent.child!.thread)!
-        if (route.overflowAt) route.proof = { listing, scope: overflowScope(row), compact, total: next.size, display }
+        if (route.overflowAt) route.proof = { listing, compact, total: next.size, display }
       }
     }
     if (single) {
@@ -364,9 +358,9 @@ export class PeerFinIndex {
       const row = account && parent(route)
       if (account && row && this.get(account, row, route.thread)) {
         if (!pending?.has(route.parent.conversation)) this.#publish(route, row, online(route.device))
-      } else if (account && row && this.#window?.suspend &&
+      } else if (account && row && this.#window?.suspend && route.proof?.listing &&
           sameOwner(route, account, row) && (route.activity ?? route.started) >= Date.now() - SYNC_WINDOW_MS &&
-          sameScope(route, row)) {
+          route.proof.listing === listingFingerprint(row)) {
         if (suspended(route)) continue
         if (route.branch) this.descendants(route.conversation)
         delete route.overflowAt
