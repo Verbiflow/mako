@@ -16,6 +16,7 @@ import type { DeviceGrantPrompt } from "../contracts/desktop-channel.js"
 import type { DeviceAskAnswer, DeviceCallAskView, DeviceGrantAskView, DeviceGrantView, DevicePairingView, DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "../contracts/device-trust.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { HostLogFields } from "../base/host-log.js"
+import { UnlistedProjectSigner } from "../base/project-clone.js"
 import type { DeviceKey, DeviceKeys } from "./device-key.js"
 
 /*
@@ -222,6 +223,7 @@ export class DeviceTrustHost {
   /** Keys rotated out of the list: what each signed before its rotation still stands (`revokeSigned`). */
   #retired: ReadonlyMap<string, RetiredKey> = new Map()
   #listProblem: string | undefined
+  #checkedKey?: { account: string; device: string; id: string }
   #revision = -1
   #lastAsked = 0
   #refreshing: Promise<void> | undefined
@@ -323,6 +325,7 @@ export class DeviceTrustHost {
     const previous = this.#workspace
     this.#workspace = undefined
     if (!trust) {
+      this.#checkedKey = undefined
       this.#trust = undefined
       return
     }
@@ -330,6 +333,7 @@ export class DeviceTrustHost {
     this.#revision = Math.max(this.#revision, trust.revision)
     let key = await this.#key(facts)
     if (!trust.keys.length) {
+      this.#checkedKey = undefined
       // The person's first device on grants starts the list with its own key: hybrid, made so now if it was P-256.
       if (!key.mldsa) key = await this.#replaced(facts)
       const record = this.#record(facts, key)
@@ -346,6 +350,7 @@ export class DeviceTrustHost {
       this.#log("the account's device key list doesn't verify; this device keeps what it read before", { seq: read.seq, why: read.why })
     } else {
       this.#listProblem = undefined
+      this.#checkedKey = { account: facts.account, device: facts.device, id: key.id }
       this.#live = read.live
       this.#retired = read.retired
       this.#state.pin = { seq: read.seq, head: read.head }
@@ -810,11 +815,23 @@ export class DeviceTrustHost {
   }
 
   /** A clone cannot enroll a device or create a standing grant. The account rechecks the live key at use. */
-  async desktopGit(scope: DesktopGitScope) {
+  async desktopGit(scope: DesktopGitScope, project = false) {
+    // Join a list verification already in flight. A checkout must never start one:
+    // refreshing an empty list can enroll the first device.
+    if (project && this.#refreshing) await this.#refreshing
     const facts = await this.#deps.account.facts()
     if (!facts || facts.account !== scope.account || facts.device !== scope.device || !this.#trust || this.#listProblem) return undefined
     const key = await this.#key(facts)
-    if (this.#live.get(key.id)?.device !== facts.device) return undefined
+    const { account, device, githubId } = scope
+    const id = key.id
+    const checked = () => this.#checkedKey?.account === account && this.#checkedKey.device === device &&
+      this.#checkedKey.id === id && !this.#listProblem
+    if (!checked()) return undefined
+    if (this.#live.get(id)?.device !== device) {
+      if (project && !this.#live.has(id) && !this.#retired.has(id))
+        throw new UnlistedProjectSigner(githubId, () => checked() && this.#live.get(id)?.device === device)
+      return undefined
+    }
     return signDesktopGit(scope, facts.env, key, this.#now())
   }
 

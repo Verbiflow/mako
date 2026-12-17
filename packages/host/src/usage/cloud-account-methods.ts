@@ -783,7 +783,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       keep: (home) => cloud.keepHomeInstructions(home),
       drop: () => cloud.dropHomeInstructions(),
     },
-    desktopGitRead: (input, allowed) => cloud.desktopGitRead(input, (scope) => deviceTrust?.()?.desktopGit?.(scope) ?? Promise.resolve(undefined), allowed),
+    desktopGitRead: (input, allowed) => cloud.desktopGitRead(input, (scope) => deviceTrust?.()?.desktopGit?.(scope, !!input.confirm) ?? Promise.resolve(undefined), allowed),
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     connectGitHub: (token: string) => cloud.connectGitHub(token),
     githubAuthorship: () => cloud.githubAuthorship(),

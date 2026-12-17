@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
-import { projectSpace } from "@mako/host/base/project-clone"
+import { PROJECT_SIGNER_UNLISTED } from "@mako/host/contracts/synced-project"
+import type { SignerWait } from "@mako/host/conversations/recent-projects"
+import { UnlistedProjectSigner, projectSpace } from "@mako/host/base/project-clone"
 import { withHostClient } from "@mako/host/base/host-client"
 import { ProjectLinks } from "@mako/host/conversations/project-links"
 import { ProjectSync } from "@mako/host/conversations/project-sync"
@@ -77,13 +79,15 @@ try {
   let account = source.account
   let enrollment = "desktop"
   const grants: string[] = []
+  let unlisted: string | undefined
   let switched = false
   let liveId: string | undefined = "123"
   const desktop = {
     accountId: () => account, deviceId: async () => enrollment,
     desktopGitRead: async (input: { remote: string; folder: string; signal?: AbortSignal; confirm?(id: string): boolean }) => {
-      assert.ok(input.signal)
       if (!liveId || !input.confirm?.(liveId)) return false
+      if (unlisted === input.remote) throw new UnlistedProjectSigner(liveId, () => !unlisted)
+      assert.ok(input.signal)
       grants.push(input.remote)
       if (switched) liveId = "456"
       const row = repositories.find(member => member.remote === input.remote)!
@@ -181,6 +185,32 @@ try {
   assert.equal(await prepare(placements("no-space", [])), undefined)
   assert.deepEqual(grants, [])
   git.failure = "access denied"
+  const blocked = placements("blocked", [])
+  const waits: SignerWait[] = []
+  const wait = (missing: SignerWait) => waits.push(missing)
+  unlisted = web
+  assert.equal(await prepareSyncedProject(git, blocked, request, device, read, approved, undefined, { wait }), undefined)
+  assert.equal(waits.length, 0, "a completed first slot can never request another checkout")
+  assert.deepEqual(grants, [api])
+  assert.deepEqual(readdirSync(join(root, "blocked")), [])
+  grants.length = 0
+  unlisted = api
+  await assert.rejects(projectHere(git, blocked, request, review, device, read), { message: PROJECT_SIGNER_UNLISTED })
+  assert.equal(await prepareSyncedProject(git, blocked, request, device, read, approved, undefined, { wait }), undefined)
+  assert.equal(waits.length, 1)
+  const resume = waits[0]!
+  assert.equal(resume.listed(), false)
+  assert.deepEqual(resume.preview, review)
+  assert.deepEqual(readdirSync(join(root, "blocked")), [])
+  unlisted = undefined
+  git.remote.length = 0
+  assert.equal(await prepareSyncedProject(git, blocked, request, device, async () => repositories.slice(1), approved, undefined, { resume }), undefined)
+  assert.equal(await prepareSyncedProject(git, blocked, request, device, read, async () => false, undefined, { resume }), undefined)
+  assert.deepEqual(git.remote, [], "changed repository set or policy stops before Git")
+  liveId = "456"
+  assert.equal(await prepareSyncedProject(git, blocked, request, device, read, async () => ({ githubId: null }), undefined, { resume }), undefined)
+  assert.deepEqual(grants, [], "a changed live identity cannot spend the earlier approval")
+  liveId = "123"
   assert.ok(await prepare(placements("private", [])))
   assert.deepEqual(grants, [api, web])
   // No prior Open here on this enrollment. The scheduler receives an exact, live owner

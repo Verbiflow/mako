@@ -1,8 +1,20 @@
 import { statfs } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { Git } from "@mako/git"
-import { PROJECT_PATH_TOO_LONG, PROJECT_SPACE_NEEDED } from "../contracts/synced-project.js"
+import { PROJECT_PATH_TOO_LONG, PROJECT_SIGNER_UNLISTED, PROJECT_SPACE_NEEDED } from "../contracts/synced-project.js"
 import { onWindows } from "./platform.js"
+
+/** Host only. Neither an error string nor an unknown signing result can wake a checkout. */
+export class UnlistedProjectSigner extends Error {
+  readonly githubId: string
+  readonly listed: () => boolean
+
+  constructor(githubId: string, listed: () => boolean) {
+    super(PROJECT_SIGNER_UNLISTED)
+    this.githubId = githubId
+    this.listed = listed
+  }
+}
 
 // clone's own --config takes effect before checkout and stays in this repository for later worktrees.
 export const projectClone = ["clone", "--quiet", ...onWindows() ? ["--config=core.longpaths=true"] : []]

@@ -2,7 +2,7 @@ import type { DesktopGitRead, DesktopGitGrant, DesktopGitScope } from "@mako/pro
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import { checkoutFailure, isolatedProjectGit, populateProjectClone, projectClone } from "../base/project-clone.js"
+import { UnlistedProjectSigner, checkoutFailure, isolatedProjectGit, populateProjectClone, projectClone } from "../base/project-clone.js"
 import { hostLog } from "../base/host-log.js"
 import { belowAgents } from "../base/background-priority.js"
 import { resolveExecutable } from "../base/executable.js"
@@ -21,7 +21,7 @@ export type DesktopGitInput = {
   /** The project's identity check, before signing any repository grant. Host only. */
   confirm?(githubId: string): boolean
 }
-export type DesktopGitSigner = (scope: DesktopGitScope) => Promise<DesktopGitGrant | undefined>
+export type DesktopGitSigner = (scope: DesktopGitScope, project?: boolean) => Promise<DesktopGitGrant | undefined>
 
 /** Only the host's verified checkout path supplies these. A grant never leaves the host via a method or event. */
 interface DesktopGitAccess {
@@ -78,6 +78,7 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
     cloned = await access.current() && await access.identity() === githubId && await access.current()
     return cloned
   } catch (error) {
+    if (input.confirm && stage === "signature" && error instanceof UnlistedProjectSigner) throw error
     // Only known local failures may leave this boundary. A raw cause could include the authorization header.
     if (error instanceof Error) failure = checkoutFailure(error.message)
   } finally {

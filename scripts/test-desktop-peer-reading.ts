@@ -14,6 +14,7 @@ import { LISTED_PER_OWNER, mayReplace, sameListed, SessionsReportSchema, type Li
 import { finsAsChildren } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
 import { withHostClient } from "@mako/host/base/host-client"
 import { compactLiveBatch, isCompactBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveHistoryReadSchema, readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
@@ -3351,6 +3352,7 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
   const local = join(d.root, "viewer-links", "projects")
   let clones = 0
   let privateReads = 0
+  let listed = false
   // A linked desktop can have a live installation grant without a GitHub sign-in ID.
   const desktop = {
     deviceId: async () => d.windows, accountId: () => "a",
@@ -3358,6 +3360,7 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
       assert.equal(remote, "https://github.com/example/engine")
       assert.ok(confirm?.("123"))
       assert.ok(await current())
+      if (!listed) throw new UnlistedProjectSigner("123", () => listed)
       privateReads++
       localGit(d.root, "clone", "-q", fixture.main, folder)
       localGit(folder, "remote", "set-url", "origin", remote)
@@ -3429,9 +3432,20 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
     t.mock.timers.tick(500)
   }
   await t.waitFor(() => assert.equal(completed, 3), { timeout: 4000 })
+  if (!stored) {
+    assert.equal(changed, 0)
+    assert.equal(privateReads, 0)
+    for (let i = 0; i < 20; i++) first.recent.signerChanged()
+    t.mock.timers.tick(300_000)
+    assert.equal(clones, 1, "neither time nor unrelated trust refreshes retry Git")
+    listed = true
+    for (let i = 0; i < 20; i++) first.recent.signerChanged()
+    t.mock.timers.tick(500)
+    await t.waitFor(() => assert.equal(changed, 1), { timeout: 2000 })
+  }
   assert.equal(privateReads, stored ? 0 : 1)
   assert.equal(changed, 1)
-  assert.equal(clones, 1)
+  assert.equal(clones, stored ? 1 : 2)
   const found = () => links.resolve(git, "", project, destination, send, () => [])
   assert.equal(await found(), join(local, "engine"))
   const receipts = join(d.root, "viewer-links", "project-links")
@@ -3443,17 +3457,17 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
   const restarted = start()
   t.mock.timers.tick(1)
   if (!stored) {
-    await t.waitFor(() => assert.equal(completed, 4))
+    await t.waitFor(() => assert.equal(completed, 5))
     t.mock.timers.tick(500)
   }
   await t.waitFor(() => assert.equal(changed, 2))
   assert.equal(await found(), join(local, "engine"))
-  assert.equal(clones, 1)
+  assert.equal(clones, stored ? 1 : 2)
   assert.deepEqual(await stamps(), before, "restart revalidates without rewriting the receipt")
   assert.equal(privateReads, stored ? 0 : 1)
   assert.deepEqual(await restarted.source(denied), project)
   assert.deepEqual(await restarted.here(denied), { folder: join(local, "engine") })
-  assert.equal(clones, 1)
+  assert.equal(clones, stored ? 1 : 2)
   if (stored) {
     await assert.rejects(d.router.projectDevice(denied), /no longer shared/, "the refused Thread remains refused")
   }

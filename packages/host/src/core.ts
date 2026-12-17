@@ -485,6 +485,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     changed: () => {
       emit({ type: "device-trust-changed" })
       late.cloudConversations?.refreshWorktrees()
+      late.projectSync?.recent.signerChanged()
     },
   }) : undefined
   /** On a cloud machine: the key its calls to the person's devices are signed with, and its Thread's grants (`MachineRunner`). */

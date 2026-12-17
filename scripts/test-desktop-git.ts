@@ -10,6 +10,7 @@ import { test } from "node:test"
 import { newKeyPair, softwareSigner } from "@mako/protocol/device-trust"
 import { DesktopGitReadSchema, signDesktopGit, type DesktopGitGrant, type DesktopGitScope } from "@mako/protocol/desktop-git"
 import { resolveExecutable } from "@mako/host/base/executable"
+import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
 import { desktopGitRead, type DesktopGitInput } from "@mako/host/usage/desktop-git"
 
 test("an approved desktop clone uses only its temporary Git environment", { skip: process.platform === "win32" }, async (t) => {
@@ -79,6 +80,12 @@ exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/s
   assert.equal(asks, 0)
   assert.equal(await desktopGitRead(input, { ...access, identity: async () => undefined }), false)
   assert.equal(await desktopGitRead(input, { ...access, sign: async () => undefined }), false)
+  const missing = new UnlistedProjectSigner("1001", () => false)
+  const project = { ...input, confirm: () => true }
+  await assert.rejects(desktopGitRead(project, { ...access, sign: async () => { throw missing } }), error => error === missing)
+  assert.equal(await desktopGitRead(project, { ...access, sign: async () => undefined }), false)
+  assert.equal(await desktopGitRead(project, { ...access, spend: async () => { throw missing } }), false, "no retry after spend")
+  assert.equal(existsSync(folder), false)
   let signed = false
   assert.equal(await desktopGitRead({ ...input, confirm: id => id === "1002" }, {
     ...access, sign: async () => { signed = true; return undefined },

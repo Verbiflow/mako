@@ -215,6 +215,14 @@ sync** to stop automatic preparation for that project here. The choice persists 
 and applies to this account and device. Re-enable it from the same menu. Neither action deletes files,
 withdraws an existing conversation share or grants new access.
 
+If the verified key list is missing this computer’s signing key, **Open here** asks you to
+verify the computer in Settings. Background setup waits in memory only when it stopped on
+the first repository before signing or spending a grant and removed its temporary files.
+Once that key appears on the verified list, setup can resume once for the same Session.
+It rechecks sharing, device, sync setting, GitHub identity and the full repository set.
+There is no polling or automatic pairing. A partial checkout, unknown result or other
+denial never schedules a retry on a trust change.
+
 When a listed Thread is no longer shared, another recently active Session can independently
 confirm the same project for setup, **Start here** and grouping. It must be on the same account
 and device at the exact published project folder. The desktop skips known refusals locally.

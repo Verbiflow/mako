@@ -1,3 +1,4 @@
+import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
 import { desktopGitSigned } from "@mako/protocol/desktop-git"
 import { DeviceOperations } from "@mako/host/control/device-operations"
 import assert from "node:assert/strict"
@@ -300,6 +301,11 @@ try {
   await linux.trust.refresh()
   const selection = { device: linux.id, account: ACCOUNT, repository: "acme/shop", githubId: "1001" }
   assert.equal(await linux.trust.desktopGit(selection), undefined, "an unpaired desktop cannot sign a Git read")
+  const waiting = await linux.trust.desktopGit(selection, true).catch((error: Error) => error)
+  assert.ok(waiting instanceof UnlistedProjectSigner)
+  assert.equal(waiting.githubId, selection.githubId)
+  assert.equal(waiting.listed(), false)
+  assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }, true), undefined)
   assert.equal((await linux.trust.view()).key?.listed, false)
   assert.ok(z.object({ mldsa: z.object({ spki: z.string() }) }).safeParse(JSON.parse(readFileSync(join(root, "linux", "devices", "key-linux.json"), "utf8"))).success)
 
@@ -488,7 +494,8 @@ try {
     await linux.trust.refresh()
     assert.equal((await linux.trust.view()).key?.listed, true, "the Linux box is a trusted device now")
     const list = await readKeyList(account.keys, { env: ENV, account: ACCOUNT })
-    const grant = await linux.trust.desktopGit(selection)
+    assert.equal(waiting.listed(), true, "only a verified key list can release the waiting project")
+    const grant = await linux.trust.desktopGit(selection, true)
     assert.ok(grant && list.ok && await desktopGitSigned(grant, list.live.get(grant.key)!))
     assert.equal(await linux.trust.desktopGit({ ...selection, device: mac.id }), undefined)
     assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }), undefined)
