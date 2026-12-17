@@ -333,6 +333,13 @@ async function checkWindow() {
     assert.equal(await evaluate("document.querySelector('textarea').value"), "Keep this draft")
     await capture("studio-restored-window")
 
+    // Reading a closed journal must leave the account row in its own project.
+    await hostEvent({ type: "live-batch", batch: { id: STUDIO, epoch: live.epoch, revision: live.revision + 1, sessionChanges: { status: "closed" }, updates: [] } })
+    await settle()
+    assert.deepEqual(await projectOfStudio(), ["/Users/you/api", false])
+    assert.match(await evaluate(`${studioRow}.getAttribute('aria-label')`), /Closed/)
+    assert.match(await evaluate("document.body.innerText"), /Waiting on CI\./)
+
     // 2. It finished there: the row says so as the list changes.
     await hostEvent({ type: "live-listed", summaries: [listed("ready")] })
     await settle()

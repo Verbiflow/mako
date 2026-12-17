@@ -320,6 +320,7 @@ const PRESENCE_STATE = {
   "needs-permission": "waiting",
   failed: "failed",
   ready: "idle",
+  closed: "idle",
 } satisfies Record<AcpPresence["status"], SessionState>
 
 /**

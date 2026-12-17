@@ -135,7 +135,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
               ? presence.background === 1 ? "Waiting on a background task" : `Waiting on ${presence.background ?? 0} background tasks`
               : presence.openElsewhere
                 ? `Open in ${harnessLabel(presence.harness)}`
-                : "Ready"
+                : presence.status === "closed" ? "Closed" : "Ready"
   const foldState = useThreads(
     (threadState) => (folded ? foldedThreadState(folded.members, (member) => threadStatus(member, threadState)) : null),
     sameFoldedThreadState
