@@ -625,7 +625,7 @@ async function checkWindow() {
     await evaluate("document.querySelector('textarea').focus()")
     await page.insertText("Local note")
     await open(remote, "I found nine receipts.", "")
-    await until("document.querySelector('[data-copy-notice]')?.innerText.includes('Showing a saved copy')", "checking the owner")
+    await until("document.querySelector('[data-copy-notice]')?.innerText.includes('Updating saved copy from Studio')", "checking the owner")
     await evaluate("document.querySelector('textarea').focus()")
     await page.insertText("Studio note")
     await capture("warm-preview")

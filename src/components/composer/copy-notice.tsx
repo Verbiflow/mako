@@ -110,7 +110,7 @@ export function useCopyLine() {
   if (!copy) return undefined
   const device = copy.where ?? "Its computer"
   const line = copy.refresh
-    ? { title: copy.preview ? `Showing a saved copy while checking with ${device}` : `Waiting for this Thread on ${device}`, fix: "Your draft stays here.", description: undefined }
+    ? { title: copy.preview ? `Updating saved copy from ${device}` : `Waiting for this Thread on ${device}`, fix: "Your draft stays here.", description: undefined }
     : quietLine({ name: device, ...(!copy.missing && { copyAt: copy.at }), ...(copy.why && { why: copy.why }), ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
   const earlier = copy.partial ? `Earlier messages are on ${device}.` : undefined
   const draft = copy.refresh ? line.fix : copy.draftOnly ? `Keep a draft here and send it when ${device} reconnects.` : undefined
