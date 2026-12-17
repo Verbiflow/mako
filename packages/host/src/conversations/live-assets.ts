@@ -145,7 +145,7 @@ function retainedFile(attachment: PromptAttachment, path: string): PromptAttachm
   return { name, mimeType, ...size !== undefined && { size }, path, ...mimeType.startsWith("image/") && { inlineImage: true } }
 }
 
-const storedName = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100)
+export const storedName = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100)
 
 /**
  * Write what `data` decodes to into `file`, and answer its SHA-256. Whole pieces of clean base64 decode alone; a
@@ -491,8 +491,13 @@ export class LiveAssets {
     if (update.kind === "attachment")
       return [{ ...update, attachment: this.attachment(update.attachment) }]
     if (update.kind === "plan" || update.kind === "provider-turn" || update.kind === "event" || update.kind === "retract") return [update]
-    const attachments =
-      update.attachments?.map((attachment) => this.attachment(attachment)) ?? []
+    const attachments = update.attachments?.map((attachment) => {
+      // A tool naming a file already in the store did not return the bytes. Preserve that distinction on replay.
+      const { source } = attachment
+      if (update.kind !== "user" && source.kind === "file" && this.owns(source.path))
+        return { ...attachment, source: { ...source, originalPath: source.originalPath ?? source.path } }
+      return this.attachment(attachment)
+    }) ?? []
     if (update.kind === "user") return [{ ...update, attachments }]
     const next = { ...update }
     if (update.attachments) next.attachments = attachments

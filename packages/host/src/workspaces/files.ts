@@ -1,3 +1,4 @@
+import { assetDigest } from "../contracts/retained-image.js"
 import { openStaged, REATTACH } from "../base/staged-attachments.js"
 import type { Git } from "@mako/git"
 import { confinedRoots, openConfined, type KeptFile } from "./confined-read.js"
@@ -173,6 +174,12 @@ export class WorkspaceFiles {
    * applied — a truncated file that does not say so is a lie about the code.
    */
   async read(requested: string, options?: FileReadOptions): Promise<FileContents> {
+    // Check a retained tool image before a cold prompt lookup walks the request rows.
+    const image = options?.confined && assetDigest(requested) ? options.generated : undefined
+    if (image) {
+      const retained = await image()
+      if (retained) return retained
+    }
     // An absolute link may outlive the original. Ask only for that exact output, even on a miss.
     const located = options?.confined && options.generated && isAbsolute(requested)
       ? { path: requested, absolute: requested }
@@ -184,7 +191,7 @@ export class WorkspaceFiles {
       : undefined
     if (options?.confined && !confined) {
       const withheld = options.preview && options.generated ? "Open this link to check for a saved copy." : OUTSIDE_THREAD_WORDS
-      return await options.generated?.() ?? { path, contents: "", size: 0, binary: false, truncated: false, withheld }
+      return (image ? undefined : await options.generated?.()) ?? { path, contents: "", size: 0, binary: false, truncated: false, withheld }
     }
     try {
       return await this.readAt(path, confined?.real ?? located.absolute, options, confined?.handle, confined?.bytes)
