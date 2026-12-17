@@ -4,7 +4,6 @@ import { resetWords } from "./account-usage.js"
 import { limitReset } from "./limit-reset.js"
 import { cooldownStep, limitKind, THROTTLE_OUTLIVES_MS, type LimitKind } from "./limit-cooldown.js"
 import { permanentFailure, type ProviderFailureKind } from "./provider-failure.js"
-import { nativeVerificationPending } from "./native-verification-message.js"
 
 import type { RetryCause } from "./retry-cause.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -248,7 +247,7 @@ export function waitsForReset(retry: Pick<RequestRetry, "at" | "until">): boolea
 }
 
 /** The queue row's line for a message that goes again by itself: what holds it, in the harness's name. */
-export function retryWords(retry: Pick<RequestRetry, "cause" | "until" | "limit"> & { reason?: string }, harness: string, now = Date.now()): string {
+export function retryWords(retry: Pick<RequestRetry, "cause" | "until" | "limit">, harness: string, now = Date.now()): string {
   switch (retry.cause) {
     case "rate-limited":
       if (retry.until !== undefined && retry.until > now) return `${harness} is at its usage limit until ${resetWords(retry.until, now)}`
@@ -258,8 +257,6 @@ export function retryWords(retry: Pick<RequestRetry, "cause" | "until" | "limit"
     case "network":
       return `the connection to ${harness} dropped`
     case "launch-stalled":
-      if (retry.reason && nativeVerificationPending(retry.reason))
-        return `Mako couldn’t verify that ${harness} can resume this session`
       return `${harness} went quiet while starting`
     case "busy":
       return `${harness} still has this session open`
