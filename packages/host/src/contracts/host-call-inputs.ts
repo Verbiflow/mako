@@ -2267,6 +2267,8 @@ const inputs = {
   "mako:automations-decide": () => z.tuple([z.string(), z.boolean()]),
   "mako:automations-delete": () => z.tuple([z.string(), z.string()]),
   "mako:automations-draft": () => z.tuple([z.string()]),
+  "mako:automations-elsewhere": () =>
+    z.tuple([z.string(), z.string(), z.boolean()]),
   "mako:automations-enabled": () =>
     z.tuple([z.string(), z.string(), z.boolean(), z.string().optional()]),
   "mako:automations-forward-settle": () =>
@@ -6293,6 +6295,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:automations-decide", "workspaces"],
   ["mako:automations-delete", "workspaces"],
   ["mako:automations-draft", "workspaces"],
+  ["mako:automations-elsewhere", "workspaces"],
   ["mako:automations-enabled", "workspaces"],
   ["mako:automations-forward-settle", "workspaces"],
   ["mako:automations-forwarded", "workspaces"],

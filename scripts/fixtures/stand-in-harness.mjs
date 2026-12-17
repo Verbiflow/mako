@@ -115,6 +115,7 @@ export async function installStandIn({ load, providerHost, context, store }) {
         }
       },
     },
+    promptSuggestions: { kind: "unavailable", reason: "The stand-in agent suggests no next prompt." },
     backgroundStop: { kind: "ends-with-turn", evidence: "Its only tool runs in the foreground, and Stop's session/cancel ends it." },
     modelRoutes: { kind: "absent", reason: "The stand-in runs its one scripted model and no connection of the person's." },
     nativeRouting: { kind: "instructions", reason: "The stand-in starts no agents of its own to send to Mako." },

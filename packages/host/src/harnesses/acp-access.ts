@@ -188,6 +188,21 @@ export function acpReportedMode(
 }
 
 /**
+ * The option that allows a call of one of Mako's own read-only tools once, for an agent that asks before a tool its
+ * server lists as read-only (`ProviderAcpSource.asksReadOnlyTools`): `tool` is the `mako` tool it names, `readOnly`
+ * the grant's own listing (`ToolGrant.readOnlyTool`). Asked with more than allow and reject, it's the person's.
+ */
+export function readOnlyMakoOption(
+  tool: string | undefined,
+  readOnly: ((tool: string) => boolean) | undefined,
+  options: readonly { optionId: string; kind?: string }[]
+): string | undefined {
+  if (tool === undefined || !readOnly?.(tool)) return undefined
+  if (!options.every((option) => option.kind && /^(allow|reject)_(once|always)$/.test(option.kind))) return undefined
+  return options.find((option) => option.kind === "allow_once")?.optionId
+}
+
+/**
  * Whether Mako answers this tool request itself: the session's mode is a tier
  * Mako answers for (`AcpAccessPolicy.answered`), and the request asks to run a
  * call, with a choice to allow it, rather than putting a question to the person.

@@ -7,7 +7,7 @@ import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRun
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
 import { SETUP_BUILD_PATHS, SetupLogSchema, SetupStatusSchema, type SetupRepository, type SetupStatus } from "@mako/protocol/setup-builds"
 import { LAND_LEASE_PATH, LandLeaseAnswerSchema, LandLeaseAskSchema, type LandLeaseAnswer, type LandLeaseAsk } from "@mako/protocol/land-lease"
-import { type ExternalClaim, type ExternalDecision, AccountPullsSchema, AUTOMATIONS_PATH, AUTOMATIONS_RUNS_VERSION, CloudClaimSchema, CloudHookSchema, CloudRunSchema, PullClaimAnswerSchema, PULLS_PATH, type AccountPull, type PullClaimAnswer, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
+import { type ExternalClaim, type ExternalDecision, AccountPullsSchema, AUTOMATIONS_PATH, AUTOMATIONS_RUNS_VERSION, CloudClaimSchema, CloudHookSchema, CloudRunSchema, PullClaimAnswerSchema, PULLS_PATH, StandingSwitchesSchema, StandingSwitchSchema, SWITCHES_PATH, type AutomationSwitch, type StandingSwitch, type AccountPull, type PullClaimAnswer, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type PullClaim, type ReportedPull } from "@mako/protocol/automations-cloud"
 import { ACCOUNT_USAGE_PATH, AccountUsageAnswerSchema, type AccountUsageAnswer } from "@mako/protocol/account-usage"
 import type { UsageDestination } from "./account-digest.js"
 import { keepAwakePath, MACHINE_TIME_PATH, MachineTimeSchema, threadDesktopPath, ThreadDesktopSchema, threadMachinePath, ThreadMachineSchema, type KeepAwakeRequest, type MachineTime, type ThreadDesktop, type ThreadMachine } from "@mako/protocol/machine-time"
@@ -1175,6 +1175,17 @@ export class CloudAccounts {
   async automationIssues(): Promise<Array<{ project: string; id: string; issue: string }>> {
     const listed = AutomationIssuesSchema.parse(await (await this.#call("automations.list", "GET", AUTOMATIONS_PATH)).json())
     return listed.automations.flatMap(({ project, id, issue }) => (issue ? [{ project, id, issue }] : []))
+  }
+
+  /** Every automation's one switch, for all the account's devices; undefined from an account that keeps none (404). */
+  async automationSwitches(): Promise<StandingSwitch[] | undefined> {
+    const response = await this.#call("automations.switches", "GET", SWITCHES_PATH, undefined, false, [404])
+    return response.status === 404 ? undefined : StandingSwitchesSchema.parse(await response.json()).switches
+  }
+
+  /** Tells the account a switch: the one that stands after it, this one or a later decision made elsewhere. */
+  async setAutomationSwitch(decided: AutomationSwitch): Promise<StandingSwitch> {
+    return StandingSwitchSchema.parse(await (await this.#call("automations.switch", "PUT", SWITCHES_PATH, decided)).json())
   }
 
   /** One automation taken back; one the account doesn't hold (404) is taken back already. */

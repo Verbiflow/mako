@@ -52,6 +52,8 @@ export interface ToolGrant {
    * `call_tool` for as long as the grant holds; a later fit replaces them.
    */
   fitTools?: (servers: readonly HandedServer[], budget: number, launch: Launch) => Promise<HandedServer[]>
+  /** Whether `tool` is one the `mako` server listed to this grant's agent as read-only (`readOnlyHint`). */
+  readOnlyTool?: (tool: string) => boolean
 }
 
 /** `conversationId` for a scope's calls, throwing once its grant no longer holds. */
@@ -71,6 +73,8 @@ interface Scope {
   controlRequests: Map<string, AbortController>
   /** The person's servers its harness wasn't handed (`fitTools`), which `mako` reaches. */
   overflow?: OverflowServers
+  /** The `mako` tools its agent was listed as read-only (`ToolGrant.readOnlyTool`). */
+  readOnly: Set<string>
 }
 
 /** What an agent reads about the `mako` server before calling any of its tools (`contracts/primer.ts`). */
@@ -176,13 +180,15 @@ export async function startConversationMcp(
   }
   const serveMako = makoTools.length > 0
   /** The `mako` server's tools for a grant's conversation, each schema listed compact (`compactToolLists`). */
-  const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined, url?: string, overflow?: OverflowServers) => {
+  const registerMako = (mako: McpServer, conversationId: () => string, conversation: string | undefined, url?: string, scope?: Scope) => {
     compactToolLists(mako, { fieldWords: new URLSearchParams(url?.split("?", 2)[1]).get(FIELD_WORDS_PARAM) !== "0" })
     guardToolCalls(mako, conversationId, () => conversation === undefined ? undefined : outputs?.(conversation))
     if (conversation !== undefined && calls) heardToolCalls(mako, (tool, code) => {
       const harness = calls.harnessOf(conversation)
       calls.heard({ door: "mcp", tool, conversation, ...(code !== undefined && { code }), ...(harness && { harness }) })
     })
+    if (scope) noteReadOnly(mako, scope.readOnly)
+    const overflow = scope?.overflow
     for (const register of makoTools) register(mako, conversationId, conversation)
     if (overflow?.names.length) registerOverflowTools(mako, overflow, conversationId)
   }
@@ -279,7 +285,7 @@ export async function startConversationMcp(
             }
           })
         : new McpServer({ name: "mako", version: "1.0.0" }, makoServerOptions(request.url))
-      if (route === "mako") registerMako(mcp, authorized, scope.conversationId, request.url, scope.overflow)
+      if (route === "mako") registerMako(mcp, authorized, scope.conversationId, request.url, scope)
       response.once("close", () => {
         if (controlRequestId !== undefined) scope.controlRequests.delete(controlRequestId)
         if (!response.writableFinished) disconnected.abort()
@@ -321,10 +327,11 @@ export async function startConversationMcp(
         conversationId,
         lifetime: new AbortController,
         controlRequests: new Map(),
+        readOnly: new Set(),
       }
       scopes.set(token, scope)
       hostLog("agent-tools", "issued a task grant", { conversation: conversationId, binding: bindingId })
-      const grant: ToolGrant = { token, computerUrl }
+      const grant: ToolGrant = { token, computerUrl, readOnlyTool: (tool) => scope.readOnly.has(tool) }
       const served = proxy?.open(token, conversationId)
       if (served?.length) grant.servers = served.map((name) => ({ name, url: `${base}${SERVERS_PATH}${encodeURIComponent(name)}` }))
       if (makoUrl) {
@@ -333,7 +340,7 @@ export async function startConversationMcp(
           const { McpServer } = await heavy.mcpServer.load("an agent's in-process mako server")
           const mako = new McpServer({ name: "mako", version: "1.0.0" }, { instructions: MAKO_INSTRUCTIONS })
           const authorized = scopeAuthorizer(owner, scope)
-          registerMako(mako, authorized, scope.conversationId, undefined, scope.overflow)
+          registerMako(mako, authorized, scope.conversationId, undefined, scope)
           return mako
         }
       }
@@ -428,6 +435,24 @@ function guardToolCalls(server: McpServer, authorize: () => string, folder: () =
       const answer = call.success ? CallContent.safeParse(result) : undefined
       const content = answer?.success && call.success ? await retainedContent(answer.data.content, folder(), call.data.params.name, { failed: answer.data.isError === true }) : undefined
       return content ? Object.assign(result, { content }) : result
+    })
+}
+
+const ListedHints = z.lazy(() => z.object({ tools: z.array(z.object({ name: z.string(), annotations: z.object({ readOnlyHint: z.boolean().optional() }).optional() })) }))
+
+/** Keeps in `names` the tools `server` lists as read-only. Call before registering any tool, as `compactToolLists`. */
+function noteReadOnly(server: McpServer, names: Set<string>): void {
+  const inner = server.server
+  const set = inner.setRequestHandler.bind(inner)
+  inner.setRequestHandler = (schema, handler) =>
+    set(schema, async (request, extra) => {
+      const result = await handler(request, extra)
+      const listed = request.method === "tools/list" ? ListedHints.safeParse(result).data : undefined
+      if (listed) {
+        names.clear()
+        for (const tool of listed.tools) if (tool.annotations?.readOnlyHint === true) names.add(tool.name)
+      }
+      return result
     })
 }
 

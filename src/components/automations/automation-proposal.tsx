@@ -10,7 +10,6 @@ import { APPROVE_WORDS, PROPOSAL_CHANGE_WORDS, PROPOSAL_STATUS_WORDS, whenAgo } 
 import { cn } from "@/lib/utils"
 import { openRunThread } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
-import { localWords } from "@mako/protocol/computer-words"
 
 const BUTTON = "pressable flex h-7 items-center gap-1.5 px-2.5 text-label transition-colors disabled:opacity-50 [&_svg]:size-3"
 const PRIMARY = "bg-foreground text-background hover:opacity-90"
@@ -102,7 +101,7 @@ export const ProposalBlock = memo(function ProposalBlock({
         </div>
       ) : null}
       {pending ? (
-        <p data-proposal-note className="-mt-1 text-label text-faint">{proposal.change === "delete" ? "Removed from .mako/automations.json" : proposal.change === "enable" ? localWords("It then runs on its own on this Mac") : "Saved to .mako/automations.json"}</p>
+        <p data-proposal-note className="-mt-1 text-label text-faint">{proposal.change === "delete" ? "Removed from .mako/automations.json" : proposal.change === "enable" ? "It then runs on its own" : "Saved to .mako/automations.json"}</p>
       ) : (
         <p data-proposal-ended className={cn("text-label", proposal.status === "approved" ? "text-positive" : proposal.status === "stale" ? "text-caution" : "text-muted-foreground")}>
           {PROPOSAL_STATUS_WORDS[proposal.status]}

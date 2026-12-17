@@ -5,7 +5,7 @@ import type { MethodTable } from "../base/methods.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { AgentCaller } from "../contracts/agents.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
-import { approvedDefinitionOf, AUTOMATION_DEFINITION_GUIDE, AutomationRunReportSchema, automationDiff, isApproved, triggerWords, type AutomationCause, type AutomationRunReport, type AutomationProjectReading, type AutomationProposal, type AutomationRun, type AutomationRunNowResult } from "../contracts/automations.js"
+import { approvedDefinitionOf, AUTOMATION_DEFINITION_GUIDE, AutomationRunReportSchema, automationDiff, isApproved, isUserAutomations, USER_AUTOMATIONS, triggerWords, type AutomationCause, type AutomationRunReport, type AutomationProjectReading, type AutomationProposal, type AutomationRun, type AutomationRunNowResult } from "../contracts/automations.js"
 import type { ProposalChange } from "../contracts/config-proposals.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { GuardedChange, GuardVerdict, ProseSource } from "../contracts/prose-guard.js"
@@ -76,7 +76,7 @@ export class AutomationTool {
       }
     }
     const project = input.project ?? (own ? this.#deps.folderOf(own) : undefined) ?? this.#deps.frontFolder?.()
-    if (!project || !isAbsolute(project)) return { refused: "no-project", why: "Name the project folder (project), as an absolute path: this Thread has none." }
+    if (!project || (!isAbsolute(project) && !isUserAutomations(project))) return { refused: "no-project", why: "Name the project folder (project), as an absolute path: this Thread has none." }
     try {
       return await this.#act(automations, caller, own, project, input)
     } catch (error) {
@@ -93,7 +93,9 @@ export class AutomationTool {
     }
     if (action === "list") {
       const reading = await automations.reading(project)
-      return { outcome: "listed", automations: listJson(reading), definitionGuide: AUTOMATION_DEFINITION_GUIDE }
+      // The person's own go with every project's list: they run whatever project is open.
+      const yours = isUserAutomations(project) ? undefined : await automations.reading(USER_AUTOMATIONS)
+      return { outcome: "listed", automations: yours?.automations.length ? json({ ...objectOf(listJson(reading)), yours: listJson(yours) }) : listJson(reading), definitionGuide: AUTOMATION_DEFINITION_GUIDE }
     }
     if (action === "create") return this.#propose(automations, caller, own, project, "create", input)
     if (!input.id) return { refused: "no-automation", why: "Name the automation: list gives each one's id." }

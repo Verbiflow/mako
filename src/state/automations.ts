@@ -3,6 +3,7 @@ import { z } from "zod"
 import type {
   AutomationDefinition,
   AutomationDraft,
+  AutomationElsewhere,
   AutomationProjectReading,
   AutomationProposal,
   AutomationHook,
@@ -24,8 +25,8 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
  * Automations, as this window holds them: each project's reading (its definitions, what this Mac keeps of each, its
  * proposals and how its file read), each automation's runs once asked for, and the templates.
  *
- * The definitions live in the project's `.mako/automations.json`, committed and shared; whether one is on is this
- * Mac's alone, held by the host and never written back. A reading arrives whole per project
+ * The definitions live in the project's `.mako/automations.json`, committed and shared; whether one is on is the
+ * person's, one switch for all their devices, mirrored by the host and never written back. A reading arrives whole per project
  * (`automations-changed`) and a run as it moves (`automation-run`), so the view, the rail's count and a Thread's line
  * all read from here.
  */
@@ -34,6 +35,8 @@ export interface AutomationsState {
   /** Why the host couldn't read them, while it can't. */
   failed?: string
   projects: AutomationProjectReading[]
+  /** The account's automations whose definitions are only on other devices. */
+  elsewhere: AutomationElsewhere[]
   /** Runs per automation (`runsKey`), newest first, once the view asked for them. */
   runs: Record<string, AutomationRun[]>
   templates: AutomationTemplate[] | null
@@ -64,6 +67,7 @@ export interface AutomationReview {
 export const automationsStore = createStore<AutomationsState>({
   loaded: false,
   projects: [],
+  elsewhere: [],
   runs: {},
   templates: null,
   byConversation: {},
@@ -96,7 +100,7 @@ export function proposalById(state: AutomationsState, id: string): AutomationPro
 
 /** Every automation that's on, across projects: the rail's count. */
 export function automationsOn(state: AutomationsState): number {
-  return state.projects.reduce((sum, reading) => sum + reading.automations.filter((view) => view.local.enabled).length, 0)
+  return state.projects.reduce((sum, reading) => sum + reading.automations.filter((view) => view.local.enabled).length, state.elsewhere.filter((each) => each.on).length)
 }
 
 /**
@@ -139,6 +143,11 @@ export function applyAutomationsChanged(reading: AutomationProjectReading): void
   const at = state.projects.findIndex((each) => each.project === reading.project)
   const projects = at === -1 ? [...state.projects, reading] : state.projects.map((each, index) => (index === at ? reading : each))
   automationsStore.set({ projects, loaded: true, byConversation: indexRuns(state.byConversation, readingRuns(reading)) })
+}
+
+/** The account's automations on other devices, whole: `automations-elsewhere`, and their switch's answer. */
+export function applyAutomationsElsewhere(elsewhere: AutomationElsewhere[]): void {
+  automationsStore.set({ elsewhere })
 }
 
 /** A run recorded or moved (`automation-run`): its automation's history, its row's last and active run, and its Thread. */
@@ -235,7 +244,7 @@ export const automations = {
       .then(
         (reading) => {
           const state = automationsStore.get()
-          automationsStore.set({ loaded: true, failed: undefined, projects: reading.projects, byConversation: indexRuns(state.byConversation, reading.projects.flatMap(readingRuns)) })
+          automationsStore.set({ loaded: true, failed: undefined, projects: reading.projects, elsewhere: reading.elsewhere ?? [], byConversation: indexRuns(state.byConversation, reading.projects.flatMap(readingRuns)) })
         },
         (error) => automationsStore.set({ loaded: true, failed: failure(error instanceof Error ? error : String(error)) })
       )
@@ -318,6 +327,15 @@ export const automations = {
     }
     try {
       applyAutomationsChanged(await getMako().setAutomationEnabled(project, id, enabled, approve))
+    } catch (error) {
+      toast.error(enabled ? "Couldn't turn it on" : "Couldn't turn it off", { description: failure(error instanceof Error ? error : String(error)) })
+    }
+  },
+
+  /** The switch of one whose definition is only on another device. */
+  async setElsewhereEnabled(key: string, id: string, enabled: boolean): Promise<void> {
+    try {
+      applyAutomationsElsewhere(await getMako().setAutomationElsewhere(key, id, enabled))
     } catch (error) {
       toast.error(enabled ? "Couldn't turn it on" : "Couldn't turn it off", { description: failure(error instanceof Error ? error : String(error)) })
     }

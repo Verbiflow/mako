@@ -3163,6 +3163,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     deviceName: async () => (await late.cloud?.deviceName?.().catch(() => undefined)) ?? (await describeThisDevice(environment.version)).name,
     changed: (project) => void automationCloud?.sync(project),
     hooks: () => automationCloud,
+    switches: () => automationCloud,
     forward: () => automationCloud?.forward,
     cloudStart: (launch) => startCloudRun(launch),
     // A cloud machine's host: what its agents propose is applied on the person's Mac, which reads it from here.
@@ -3575,6 +3576,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const threads = placeLink(() => late.cloud)
     const linked = new AutomationCloud({
       api: () => (late.cloud?.accountHeard?.() ? late.cloud.automations : undefined),
+      signedIn: () => late.cloud?.automations?.accountId?.() !== undefined,
       threadCall: (thread, channel, args, passive) => threads.call({ kind: "cloud", thread }, channel, args, { passive }),
       automations: workspaceAutomations,
       store: automationStore,

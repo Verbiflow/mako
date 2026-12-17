@@ -104,6 +104,8 @@ The process reads its preset at launch; selecting that preset after Plan must sw
 native agent back to Build before reporting success. Native saved grants, session rules and
 plugins remain OpenCode's responsibility. Mako forwards every native approval to the user. Follow the migration and retained-history
 retirement gate in `docs/meta-harness/delivery-plan.md` (OpenCode v2-only migration).
+Antigravity asks before every MCP tool, one its server lists as read-only too, so Mako answers for its own `mako` tools
+it lists so (`asksReadOnlyTools`, `docs/automations.md`); it classifies no other tool.
 Claude maps its own modes, with `bypassPermissions`
 allowed at launch so a later switch is accepted. Codex sends approval policy,
 sandbox, and reviewer with every `turn/start`; a change applies to the next

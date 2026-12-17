@@ -1,7 +1,7 @@
 import { memo } from "react"
 import { z } from "zod"
-import { CheckIcon, CopyIcon, MoreHorizontalIcon, PencilLineIcon, PlayIcon, PowerIcon, Trash2Icon } from "lucide-react"
-import { automationOwner, isUserAutomations, type AutomationProposal, type AutomationView } from "@mako/host/contracts/automations"
+import { CheckIcon, CopyIcon, LaptopIcon, MoreHorizontalIcon, PencilLineIcon, PlayIcon, PowerIcon, Trash2Icon } from "lucide-react"
+import { automationOwner, isUserAutomations, type AutomationElsewhere, type AutomationProposal, type AutomationView } from "@mako/host/contracts/automations"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { TRIGGER_ICONS } from "@/components/automations/trigger-icons"
 import { WeekStrip } from "@/components/automations/automation-week"
@@ -15,7 +15,6 @@ import { ApexMark } from "@/components/ui/apex-mark"
 import { useApexNamed } from "@/state/apexes"
 import { automations } from "@/state/automations"
 import { duplicateAutomation, editAutomation, rowKey, showAutomation } from "@/state/automations-view"
-import { localWords } from "@mako/protocol/computer-words"
 
 const DOT = {
   working: "bg-foreground/40",
@@ -190,7 +189,7 @@ function RowMenu({ view }: { view: AutomationView }) {
         </MenuItem>
         <MenuItem data-automation-action="toggle" onSelect={() => void automations.setEnabled(project, id, !on)}>
           <PowerIcon className="size-3.5" />
-          <span className="flex-1">{on ? localWords("Turn off on this Mac") : localWords("Turn on on this Mac")}</span>
+          <span className="flex-1">{on ? "Turn off" : "Turn on"}</span>
           <Keys keys={["T"]} />
         </MenuItem>
         <MenuItem data-automation-action="duplicate" onSelect={() => duplicateAutomation(project, id)}>
@@ -209,6 +208,28 @@ function RowMenu({ view }: { view: AutomationView }) {
         )}
       </MenuContent>
     </Menu>
+  )
+}
+
+/** One whose definition is only on another device: its name, the device that runs it, and its one switch. */
+export function ElsewhereRow({ automation }: { automation: AutomationElsewhere }) {
+  const { key, id, name, on, paused, home } = automation
+  return (
+    <div data-automation-elsewhere={id} className="flex min-h-10 min-w-0 items-center gap-2.5 px-2">
+      <span className={cn("flex size-4 shrink-0 items-center justify-center", on ? "text-muted-foreground" : "text-faint")}>
+        <LaptopIcon aria-hidden className="size-3.5" />
+      </span>
+      <span className={cn("min-w-0 flex-1 truncate text-ui font-medium", on ? "text-foreground" : "text-foreground/60")}>{name}</span>
+      <span className={cn("min-w-0 truncate text-label", on && paused ? "text-caution" : "text-faint")} title={paused}>
+        {!on ? "Off" : paused ? "Paused after failures" : home ? `Runs on ${home}` : "On"}
+      </span>
+      {on && paused ? (
+        <Action size="xs" tone="quiet" className="text-label" onClick={() => void automations.setElsewhereEnabled(key, id, true)}>
+          Turn on
+        </Action>
+      ) : null}
+      <Toggle label={`${name} ${on ? "on" : "off"}`} on={on} onChange={() => void automations.setElsewhereEnabled(key, id, !on)} />
+    </div>
   )
 }
 
