@@ -20,7 +20,7 @@ export type DesktopGitInput = {
 }
 export type DesktopGitSigner = (scope: DesktopGitScope) => Promise<DesktopGitGrant | undefined>
 
-/** Only the host's explicit checkout path supplies these. A grant never leaves the host via a method or event. */
+/** Only the host's verified checkout path supplies these. A grant never leaves the host via a method or event. */
 interface DesktopGitAccess {
   current(): Promise<boolean>
   identity(): Promise<string | undefined>

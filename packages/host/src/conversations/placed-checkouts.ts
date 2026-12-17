@@ -24,9 +24,11 @@ const LOOKUP_LIMIT = 3
 const BACKGROUND_CANDIDATES = 1_024
 
 type DesktopRead = Omit<Parameters<NonNullable<CloudAccount["desktopGitRead"]>>[0], "account" | "device">
+export type ClonePermission = false | "public" | "github"
+
 interface Preparation {
   signal?: AbortSignal
-  canClone: boolean
+  canClone: ClonePermission
   verify(folder: string): Promise<void>
 }
 
@@ -169,7 +171,7 @@ export class PlacedCheckouts {
         return this.deps.desktop?.() === desktop && !preparation.signal?.aborted
       }
       if (!await current()) return { refused: "The project changed. Reopen it and check its repositories." }
-      const grant = github && preparation.canClone ? this.explicit(repositories.map(row => row.remote), async id => id === preview.device && await current()) : undefined
+      const grant = github && preparation.canClone === "github" ? this.explicit(repositories.map(row => row.remote), async id => id === preview.device && await current()) : undefined
       const access = { ...grant, current: grant?.current ?? current, preparation }
       const first = repositories[0]!
       const result = await (first.path ? this.findProject(name, repositories, access) : this.find(first.remote, access))
@@ -190,7 +192,7 @@ export class PlacedCheckouts {
     return this.once(JSON.stringify([scope, request, preview, preparation.canClone]), undefined, start)
   }
 
-  /** Called after a local review, a current receipt of that review or a signed explicit move.
+  /** Only a verified project sync, a local review or a signed move may request a repository read.
    * The account and device are captured now. No credential leaves the account implementation. */
   explicit(remotes: readonly string[], allowed?: (device: string) => Promise<boolean>): DesktopGitAccess | undefined {
     const cloud = this.deps.desktop?.()

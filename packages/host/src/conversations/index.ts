@@ -1631,7 +1631,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       const start = project.account()
       const github = start?.status === "signed-in" ? start.account.githubId : null
       if (!approved) {
-        const local = await sync.prepare(request, () => true).catch(() => undefined)
+        const local = await sync.prepare(request).catch(() => undefined)
         if (local) return { folder: local }
       }
       const result = await projectHere(project.git, conversations.checkouts, request, approved, () => project.destination(request), () => project.read(request))

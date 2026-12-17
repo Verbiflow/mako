@@ -20,7 +20,7 @@ import { verifyReturningWorktree } from "../workspaces/index.js"
 import type { ThreadStore } from "../threads/index.js"
 import { readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import { checkProjectSlots } from "./device-project.js"
-import type { PlacedCheckouts } from "./placed-checkouts.js"
+import type { ClonePermission, PlacedCheckouts } from "./placed-checkouts.js"
 
 const changed = "The project changed. Reopen it and check its repositories."
 const unavailable = "Start on the original device or choose a local folder. This project needs a GitHub origin for every repository to open here."
@@ -121,7 +121,7 @@ export function readProjectSource(git: Git, access: () => PeerHistoryAccess | un
 
 type Destination = () => Promise<string>
 type Read = () => Promise<Json | undefined>
-type Approved = (preview: ProjectPreview) => Promise<boolean>
+type Approved = (preview: ProjectPreview) => Promise<ClonePermission>
 
 async function inspect(checkouts: PlacedCheckouts, request: ProjectRequest, destination: Destination, read: Read, signal?: AbortSignal) {
   if (hostClient().startsWith("gateway:") || hostSocketCall()?.sessionProof) throw new Error(changed)
@@ -142,7 +142,7 @@ async function place(git: Git, checkouts: PlacedCheckouts, request: ProjectReque
   if (repositories[0]!.path && !portable(name)) throw new Error(unavailable)
   const canClone = await approved(preview)
   const current = async () => !signal?.aborted && await destination() === device &&
-    (!canClone || await approved(preview)) && !signal?.aborted
+    (!canClone || await approved(preview) === canClone) && !signal?.aborted
   const verify = async (folder: string) => {
     if (!isDeepStrictEqual(await projectOrigins(git, folder, "destination", signal), repositories)) throw new Error(changed)
   }
@@ -161,7 +161,7 @@ async function place(git: Git, checkouts: PlacedCheckouts, request: ProjectReque
 }
 
 /** A recent project can reuse an exact local checkout without permission to create another.
- * Only a current receipt can authorize a background clone. A refusal leaves the explicit review available. */
+ * First sync and a later explicit approval are separate choices. A refusal leaves the explicit review available. */
 export async function prepareSyncedProject(git: Git, checkouts: PlacedCheckouts, request: ProjectRequest,
   destination: Destination, read: Read, approved: Approved, signal: AbortSignal = new AbortController().signal) {
   try {
@@ -178,5 +178,5 @@ export async function projectHere(git: Git, checkouts: PlacedCheckouts, request:
   const preview = await inspect(checkouts, request, destination, read)
   if (!approved) return { preview }
   if (!isDeepStrictEqual(approved, preview)) throw new Error(changed)
-  return place(git, checkouts, request, preview, destination, read, async () => true)
+  return place(git, checkouts, request, preview, destination, read, async () => preview.github ? "github" : "public")
 }

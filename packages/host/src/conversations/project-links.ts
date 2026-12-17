@@ -8,6 +8,7 @@ import type { Git } from "@mako/git"
 import { nameOf } from "../base/path-style.js"
 import type { ProjectPreview, ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
 import { worktreePathKey } from "../contracts/worktree-paths.js"
+import type { ClonePermission } from "./placed-checkouts.js"
 import { projectOrigins } from "./synced-project.js"
 
 const digest = (parts: readonly unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
@@ -107,14 +108,19 @@ export class ProjectLinks {
 
   private async saved({ source, folder }: ProjectRequest, device: string) {
     const file = join(this.directory(source.account, device), key(source.account, source.device, folder))
-    const data = await readFile(file, "utf8").catch(() => undefined)
-    return data ? mapping.parse(JSON.parse(data)) : undefined
+    const data = await readFile(file, "utf8").catch(error => {
+      if (error.code !== "ENOENT") throw error
+      return undefined
+    })
+    return data === undefined ? undefined : mapping.parse(JSON.parse(data))
   }
 
-  async approved(request: ProjectRequest, preview: ProjectPreview, githubId?: string | null) {
-    if (!preview.github || !githubId) return false
+  /** Only a scheduled, owner-confirmed sync can prepare a first checkout. An old
+   * mapping with a changed identity or repository set is never a first checkout. */
+  async approved(request: ProjectRequest, preview: ProjectPreview, githubId?: string | null, mode: "recent" | "preview" = "preview"): Promise<ClonePermission> {
     const held = await this.saved(request, preview.device)
-    return !!held && held.approved === digest([githubId, preview.repositories])
+    if (!held && mode === "recent") return preview.github && githubId ? "github" : "public"
+    return held && preview.github && githubId && held.approved === digest([githubId, preview.repositories]) ? "github" : false
   }
 
   private file(folder: string) {

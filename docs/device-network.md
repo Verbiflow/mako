@@ -124,7 +124,8 @@ the sending device supplies the missing history.
 
 Project sync starts on for paired desktops, including on Free. The desktop host checks recent
 published projects in the background without waiting for the sidebar to open. It can reuse a
-verified checkout. A prior **Open here** approval applies only to the same account, linked GitHub
+verified checkout or prepare a new managed folder after a fresh reply from a synced owner.
+A private repository needs the linked account’s read access. A prior **Open here** approval applies only to the same account, linked GitHub
 identity, source project, computers and repository set. An existing checkout keeps its branch and
 edits. Sync never pulls into it or moves a Thread. Right-click a project and choose **Turn off project
 sync** to stop automatic preparation for that project here. The choice persists across restarts

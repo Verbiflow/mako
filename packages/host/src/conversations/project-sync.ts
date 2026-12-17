@@ -32,7 +32,7 @@ export class ProjectSync {
     this.links = links
     this.checkouts = checkouts
     this.recent = new RecentProjects({
-      prepare: async (request, current, signal) => !!await this.prepare(request, current, signal),
+      prepare: async (request, current, signal) => !!await this.prepare(request, { current, signal }),
     })
   }
 
@@ -72,17 +72,17 @@ export class ProjectSync {
     }
   }
 
-  async prepare(request: ProjectRequest, current: () => boolean, signal?: AbortSignal) {
+  async prepare(request: ProjectRequest, recent?: { current(): boolean; signal: AbortSignal }) {
     const { source, folder } = request
     const { desktop, links } = this
     const policy = links.signal()
-    const active = signal ? AbortSignal.any([signal, policy]) : policy
+    const active = recent ? AbortSignal.any([recent.signal, policy]) : policy
     const state = desktop.account()
     if (state?.status !== "signed-in" || state.account.id !== source.account || state.connection !== "connected") return
     const device = state.device.id
     const valid = () => {
       const now = desktop.account()
-      return !active.aborted && current() && now?.status === "signed-in" && now.connection === "connected" &&
+      return !active.aborted && (!recent || recent.current()) && now?.status === "signed-in" && now.connection === "connected" &&
         now.account.id === source.account && now.device.id === device && now.account.githubId === state.account.githubId
     }
     const destination = async () => {
@@ -95,7 +95,7 @@ export class ProjectSync {
       async () => {
         const reply = await desktop.read(request, "sync")
         return isJsonObject(reply) ? reply.sync : undefined
-      }, preview => links.approved(request, preview, state.account.githubId), active)
+      }, preview => links.approved(request, preview, state.account.githubId, recent ? "recent" : "preview"), active)
     if (!result || !await links.enabled(source.account, device, device, result.folder) ||
         !await links.automatic(request, device, result.folder, result.repositories, state.account.githubId)) return
     await destination()

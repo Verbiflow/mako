@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
 import { projectSpace } from "@mako/host/base/project-clone"
 import { withHostClient } from "@mako/host/base/host-client"
+import { ProjectLinks } from "@mako/host/conversations/project-links"
+import { ProjectSync } from "@mako/host/conversations/project-sync"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { prepareSyncedProject, projectHere, projectOrigins } from "@mako/host/conversations/synced-project"
 
@@ -89,12 +91,12 @@ try {
   const placements = (name: string, folders = known) => new PlacedCheckouts({ git, projects: join(root, name), known: () => folders, desktop: () => desktop })
   const approved = async (preview: typeof review) => {
     assert.deepEqual(preview, review)
-    return true
+    return "github" as const
   }
   const prepare = (held: PlacedCheckouts, signal?: AbortSignal) => prepareSyncedProject(git, held, request, device, read, approved, signal)
   const held = placements("managed")
   const swapped = [{ ...repositories[0]!, path: "Apps/one" }, { ...repositories[1]!, path: "apps/two" }]
-  assert.equal(await prepareSyncedProject(git, held, request, device, async () => swapped, async () => true), undefined)
+  assert.equal(await prepareSyncedProject(git, held, request, device, async () => swapped, async () => "github"), undefined)
   assert.equal(await prepare(placements("bounded", Array.from({ length: 1_025 }, (_, at) => join(root, "absent-" + at)))), undefined)
   assert.ok(!existsSync(join(root, "bounded")))
   const controller = new AbortController()
@@ -153,7 +155,7 @@ try {
       current = false
     }
     const latest = async () => !current && stop === "owner" ? repositories.slice(0, 1) : repositories
-    const found = await prepareSyncedProject(git, placements(stop, []), request, device, latest, async () => current || stop !== "approval", abort.signal)
+    const found = await prepareSyncedProject(git, placements(stop, []), request, device, latest, async () => current || stop !== "approval" ? "github" : false, abort.signal)
     assert.equal(found, undefined)
     assert.deepEqual(readdirSync(join(root, stop)), [])
     assert.deepEqual(git.remote, stop === "owner" ? [api, web] : [api])
@@ -177,6 +179,52 @@ try {
   git.failure = "access denied"
   assert.ok(await prepare(placements("private", [])))
   assert.deepEqual(grants, [api, web])
+  // No prior Open here on this enrollment. The scheduler receives an exact, live owner
+  // response. A foreground preview, a disabled project or an older owner cannot trigger it.
+  const home = join(root, "paired")
+  const links = new ProjectLinks(home)
+  const scope = { account, device: enrollment, roots: [{ device: source.device, folder: request.folder }] }
+  let linkedId: string | undefined
+  let offered = false
+  const prepared: string[] = []
+  const sync = new ProjectSync({
+    git, destination: device, current: async () => true, folders: () => [], watch: () => () => {},
+    // SAFETY: this fixture supplies just the signed-in fields used by the project host.
+    account: () => ({ status: "signed-in", connection: "connected", account: { id: account, githubId: linkedId },
+      device: { id: enrollment } }) as never,
+    read: async (_, mode) => mode === "sync" && offered ? { sync: repositories } : undefined,
+    changed: id => prepared.push(id),
+  }, links, placements(join("paired", "projects"), []))
+  try {
+    const background = () => sync.prepare(request, { current: () => true, signal: new AbortController().signal })
+    git.remote.length = 0
+    grants.length = 0
+    assert.equal(await background(), undefined)
+    offered = true
+    assert.equal(await sync.prepare(request), undefined)
+    await sync.setting(scope, false)
+    await assert.rejects(background(), /sync stopped/)
+    assert.deepEqual(git.remote, [])
+    await sync.setting(scope, true)
+    assert.equal(await background(), undefined, "no linked identity for a private repository")
+    assert.deepEqual(grants, [])
+    assert.deepEqual(git.remote, [api])
+    linkedId = "123"
+    const ready = await background()
+    assert.ok(ready)
+    assert.deepEqual(grants, [api, web])
+    assert.deepEqual(prepared, [source.conversation])
+    assert.equal(await links.approved(request, review, linkedId), false, "automatic setup writes no manual approval")
+    const edit = dirtyCheckout(join(ready, "api"))
+    git.remote.length = 0
+    assert.equal(await background(), ready)
+    assert.deepEqual(git.remote, [])
+    assert.deepEqual(grants, [api, web])
+    edit()
+  } finally {
+    sync.close()
+  }
+
   const { linked, main, keep: keepLinked } = linkedProject(root)
   const standalone = await projectOrigins(git, linked)
   const engine = await prepareSyncedProject(git, placements("simulator", [linked]), { source, folder: linked },

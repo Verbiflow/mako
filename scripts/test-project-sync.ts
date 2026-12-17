@@ -48,13 +48,13 @@ try {
     sync.refresh()
     sync.refresh()
     assert.equal(subscriptions, 1)
-    assert.equal(await sync.prepare(request, () => true), local)
+    assert.equal(await sync.prepare(request), local)
     assert.equal(emitted, 1)
     assert.equal(await sync.setting(scope, false), false)
     assert.equal(await new ProjectLinks(root).sync(scope), false)
     await assert.rejects(sync.setting({ ...scope, device: "replaced" }, true))
     const before = reads
-    await assert.rejects(sync.prepare(request, () => true), /sync stopped/)
+    await assert.rejects(sync.prepare(request), /sync stopped/)
     assert.equal(before, reads)
     await sync.setting(scope, true)
     const entered = Promise.withResolvers<void>()
@@ -64,7 +64,7 @@ try {
       await resume.promise
       return { sync: repositories }
     }
-    const checking = sync.prepare(request, () => true).catch(() => undefined)
+    const checking = sync.prepare(request).catch(() => undefined)
     await entered.promise
     const pending = links.signal()
     const off = sync.setting(scope, false)
@@ -77,7 +77,7 @@ try {
     connected = false
     sync.refresh()
     assert.equal(subscriptions, 0)
-    assert.equal(await sync.prepare(request, () => true), undefined)
+    assert.equal(await sync.prepare(request), undefined)
     assert.equal(emitted, 1)
     intact()
     assert.deepEqual(git.blocked, [])
