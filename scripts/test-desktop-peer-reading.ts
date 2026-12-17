@@ -14,7 +14,7 @@ import { finsAsChildren } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { withHostClient } from "@mako/host/base/host-client"
-import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { compactLiveBatch, isCompactBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
@@ -42,11 +42,13 @@ import { continueNoticeChoice } from "../src/state/cloud-continues"
 import { overviewChildren } from "../src/state/apex-overview"
 import { apexViewStore, openFinInApex } from "../src/state/apex-fins"
 import { apexOnScreen, overviewSource } from "../src/state/agents-offered"
-import { applyLiveSnapshot, listLive, unlistLive } from "../src/state/live-recovery"
+import { applyLiveBatch, applyLiveSnapshot, hydrateLive, listLive, unlistLive } from "../src/state/live-recovery"
 
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
 async function pair(t: TestContext, count = 1, options: {
+  /** Missing owner publication before or after a passive reader learned the refusal. */
+  unpublished?: "cold" | "known"
   olderRoster?: boolean
   includeChildren?: boolean
   publishOutputs?: (media: TurnMedia, row: ListedSession, root: string, blocks: LiveSnapshot["blocks"]) => Promise<void>
@@ -105,6 +107,7 @@ async function pair(t: TestContext, count = 1, options: {
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
     unreachable: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
+    published: !options.unpublished, beforeReply: async () => {},
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, epoch: "owner", revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
   const hidden = new Set<string>()
@@ -133,11 +136,12 @@ async function pair(t: TestContext, count = 1, options: {
         assert.deepEqual(operation.target, { kind: "runtime", runtimeId: "d-" + mac })
         state.requestBytes += Buffer.byteLength(operation.input.text)
         operations.push({ op: operation.op, passive: !!operation.passive })
-        if (state.unreachable && operation.op === "host.live-read")
+        if ((state.unreachable || (operation.passive && options.unpublished === "cold" && !state.published)) && operation.op === "host.live-read")
           return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
             problem: problem("unavailable", "Reconnecting", operation.correlationId, "not-applied", { status: 503 }) }
         const response = await client.call(operation, signal)
         if (!response.ok) state.failures++
+        if (options.unpublished && !operation.passive && operation.op === "host.live-read") await state.beforeReply()
         state.bytes += Buffer.byteLength(JSON.stringify(response))
         return response
       }, subscribe: (request) => client.subscribe(request),
@@ -283,7 +287,7 @@ async function pair(t: TestContext, count = 1, options: {
           enrollment: mac, hidden, summary: () => value,
           store: { journalPlacement: () => ({ thread: ThreadIdSchema.parse(value.threadId), session: SessionIdSchema.parse(value.sessionId) }),
             execution: () => undefined },
-          published: { conversations: new Set([id]), threads: new Set([value.threadId!]), sessions: new Set([value.sessionId!]),
+          published: { conversations: new Set(state.published ? [id] : []), threads: new Set([value.threadId!]), sessions: new Set([value.sessionId!]),
             natives: new Map(), review: false },
         } : undefined
         const cold = async () => {
@@ -340,9 +344,12 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
   return { home, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
-    batch: (epoch?: string) => {
-      const event = encodeRuntimeEvent({ type: "live-batch", batch: { id: parent, epoch, revision: state.revision, updates: [] } })
-      owner.live(parent, Payload.encoded(runtimeEventLine("event", event).slice(0, -1)), { n: 1 })
+    batch: (epoch?: string, compact = false) => {
+      const batch = { id: parent, epoch, revision: state.revision, updates: [] }
+      const line = compact
+        ? JSON.stringify({ type: "live-batch", batch: compactLiveBatch({ ...batch, sessionChanges: { status: "ready" } }, { blocks: [], requests: [] }) })
+        : runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch })).slice(0, -1)
+      owner.live(parent, Payload.encoded(line), { n: 1 })
     },
     listedFins: () => events.flatMap(event => event.type === "live-listed" ?
       decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
@@ -714,6 +721,72 @@ function accessNotices(events: RuntimeEvent[]) {
     : [])
 }
 
+for (const unpublished of ["cold", "known"] as const) test(`a status frame before the first desktop history answer cannot hide a sharing refusal (${unpublished})`, async t => {
+  const d = await pair(t, 100, { unpublished })
+  const id = d.row.conversation
+  assert.equal(d.row.fins?.length, 100)
+  assert.equal(d.row.nativeId, undefined)
+  const reads = () => d.operations.filter(op => !op.passive).map(op => op.op)
+  const disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
+  t.after(() => disk.close())
+  const refusals = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
+  if (unpublished === "known") await t.waitFor(() => assert.equal(refusals(), 2))
+  else assert.equal(refusals(), 0)
+  const arrived = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  d.state.beforeReply = async () => { arrived.resolve(); await release.promise }
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    release.resolve()
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+    unlistLive([id, d.sibling.conversation])
+  })
+  listLive(d.router.summaries())
+  acpStore.set({ activeKey: id })
+  const cursor = d.events.length
+  const result = hydrateLive(id)
+  await arrived.promise
+  await t.waitFor(() => assert.ok(d.watched.has(id)))
+  d.batch(d.state.epoch, true)
+  await t.waitFor(() => assert.ok(d.events.some(event => event.type === "live-batch")))
+  const event = d.events.find(event => event.type === "live-batch")!
+  const { batch } = decodeRuntimeEvent<Extract<HostEvent, { type: "live-batch" }>>(event.payload)
+  assert.ok(isCompactBatch(batch))
+  applyLiveBatch(batch)
+  release.resolve()
+  assert.equal(await result, false)
+  const held = acpStore.get().conversations[id]
+  assert.equal(held?.kind === "live" && held.readRefusal, "sharing")
+  assert.equal(held?.hydrated, false)
+  assert.equal(d.saved().length, 0)
+  assert.deepEqual(accessNotices(d.events.slice(cursor)).map(s => s.readRefusal), unpublished === "cold" ? ["sharing"] : [])
+  assert.equal(refusals(), unpublished === "cold" ? 1 : 2)
+  applyLiveBatch({ id, epoch: d.state.epoch, revision: d.state.revision, updates: [] })
+  assert.deepEqual(reads(), ["host.live-read"])
+  d.state.published = true
+  const start = d.events.length
+  if (unpublished === "cold") {
+    d.notice("linked")
+    await t.waitFor(() => assert.deepEqual(returnedReaders(d.events.slice(start)), [id]))
+  } else {
+    d.change({ type: "sessions-listed", sessions: [{ ...d.row, changedAt: new Date().toISOString() }] })
+    await t.waitFor(() => assert.ok(accessNotices(d.events.slice(start)).some(item => item.readRefusal === null)), { timeout: 15_000 })
+  }
+  for (const event of d.events.slice(start)) if (event.type === "live-listed") {
+    const listing = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload)
+    listLive(listing.summaries, listing.ownerBack)
+  }
+  applyLiveBatch(batch)
+  await t.waitFor(() => assert.ok(acpStore.get().conversations[id]?.hydrated))
+  assert.deepEqual(reads(), ["host.live-read", "host.live-read"])
+  const current = acpStore.get().conversations[id]
+  assert.ok(current?.kind === "live" && current.hydrated && current.blocks.length)
+  assert.equal(current.revision, batch.revision)
+  assert.equal(current.readRefusal, undefined)
+})
+
 for (const source of ["passive", "another window"]) test(`a refusal from ${source} retires the visible copy without another read`, async t => {
   const d = await pair(t, 0, { queue: true })
   await d.filled()
@@ -787,6 +860,9 @@ test("a late refusal shared by two windows cannot close a newer successful view"
   const cursor = d.events.length
   const old = Promise.allSettled([read("a"), read("b")])
   await sent.promise
+  await t.waitFor(() => assert.ok(d.watched.has(id)))
+  d.batch(d.state.epoch, true)
+  await t.waitFor(() => assert.ok(d.events.slice(cursor).some(event => event.type === "live-batch")))
   d.state.before = async () => {}
   d.state.text = "newer"
   d.state.revision++

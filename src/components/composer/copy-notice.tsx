@@ -49,7 +49,7 @@ export function useCopyNotice(): ComposerNotice | null {
     const sharing = reason === "sharing"
     return {
       id: "device-copy",
-      tone: "info",
+      tone: "attention",
       icon: <RefreshCwIcon className="text-muted-foreground" />,
       title: sharing ? `${device} isn’t sharing this Thread` : "The devices disagree about where this Thread runs",
       description: sharing ? `Open it on ${device}.` : "Check its location, then refresh.",
