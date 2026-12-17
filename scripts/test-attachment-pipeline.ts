@@ -440,7 +440,6 @@ try {
     mock.method(bridge, "readLiveFile", async (_id: string, path: string) => {
       reads += 1
       await nextTurn()
-      if (path.endsWith("-image")) return { ...signed(path), generatedSha256: digest }
       return path.endsWith(".md") ? { path, contents: "# Notes", size: 7, binary: false, truncated: false } : signed(basename(path))
     })
     const kept = { path: join(store, `${digest}-screenshot.png`), liveId: conversation, settled: true }
@@ -481,19 +480,11 @@ try {
     assert.equal(media.heldTranscriptMedia(kept), undefined, "a late local response cannot fill the owner's cache")
     const remote = await media.readTranscriptMedia(kept)
     assert.equal(media.heldTranscriptMedia(kept), remote)
-    const tool = { path: `C:\\Profile\\conversations\\assets\\${digest}-image`, liveId: conversation }
-    const verified = await media.readTranscriptMedia(tool)
-    const remoteState = acpStore.get().conversations[conversation]!
-    acpStore.set({ conversations: { [conversation]: { ...remoteState, revision: (remoteState.revision ?? 0) + 1 } } })
-    assert.equal(media.heldTranscriptFile({ ...tool, purpose: "preview" }, Date.now() + 6000), verified)
     acpStore.set({ conversations: { [conversation]: { ...here, elsewhere: "Studio", epoch: "studio", copy: { at: 123 } } } })
-    assert.equal(media.heldTranscriptMedia(tool), undefined)
     assert.equal(media.heldTranscriptMedia(kept), undefined)
     const beforeCopy = reads
     await assert.rejects(media.readTranscriptMedia(kept), /computer running the conversation/)
     assert.equal(reads, beforeCopy, "the saved copy makes no file request of the viewing computer")
-    await media.readTranscriptMedia({ path: "mako-peer-image:" + digest, liveId: conversation })
-    assert.equal(reads, beforeCopy + 1, "only a local copy reference can reach the peer reading store")
     acpStore.set({ conversations: { [conversation]: { ...here, elsewhere: "Studio", epoch: "studio" } } })
     assert.equal(media.heldTranscriptMedia(kept), undefined, "reconnect asks the owner again even if its epoch is unchanged")
     await media.readTranscriptMedia(kept)

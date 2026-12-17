@@ -21,7 +21,7 @@ import {
 import { chooseRunPlace } from "../src/state/place-choice"
 import { composerDraftKey, forgetTabPlace, projectTab, runPlaceStore, showTabPlace } from "../src/state/run-place"
 import { startNewThread } from "../src/state/new-thread-start"
-import { availableProject, listedProject, prepareRecentProjects, refreshProjectLinks } from "../src/state/synced-project"
+import { availableProject, listedProject, prepareRecentProjects } from "../src/state/synced-project"
 import { cloudAccountStore } from "../src/state/cloud-account"
 import { acpStore, type AcpState } from "../src/state/acp-state"
 import { SYNC_WINDOW_MS } from "@mako/host/contracts/sync-window"
@@ -340,12 +340,10 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   const here = { ...recent[0]!.latest!, cwd: home }
   const reads: string[] = []
   let answer = Promise.resolve(home)
-  let requirePrepared = true
   Object.assign(window.mako!, {
-    projectLink: (request: { folder: string; source: typeof source }, local: string) => {
+    projectLink: (request: { folder: string }, local: string) => {
       assert.equal(request.folder, foreign)
       reads.push(local)
-      if (requirePrepared && request.source.conversation !== second.key) return Promise.resolve(null)
       return answer
     },
   })
@@ -356,12 +354,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   }
   await drain()
   assert.deepEqual(reads, [home], "one comparison for the two remote worktrees")
-  assert.equal(projectLinks.get().rows.size, 0)
-  refreshProjectLinks(second.key)
-  await drain()
-  assert.equal(projectLinks.get().rows.size, 2, "the Session that completed preparation can confirm the pair after a cold miss")
-  assert.deepEqual(reads, [home, home])
-  requirePrepared = false
+  assert.equal(projectLinks.get().rows.size, 2)
   const joined = listedProject(home)
   assert.equal(joined?.local, home)
   assert.equal(joined?.devices[0]?.folder, foreign)
@@ -382,7 +375,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   answer = delayed.promise
   threadsStore.set({ threads: [here] })
   await drain()
-  assert.equal(reads.length, 3)
+  assert.equal(reads.length, 2)
   cloudAccountStore.set({ account })
   delayed.resolve(home)
   await drain()

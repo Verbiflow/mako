@@ -1,4 +1,3 @@
-import { assetDigest, PEER_IMAGE } from "@mako/host/contracts/retained-image"
 import type { FileContents } from "@/lib/types"
 import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { getMako } from "@/lib/bridge"
@@ -68,8 +67,6 @@ function revisionOf(read: TranscriptFileRead): Revision | undefined {
 function current(read: TranscriptFileRead, entry: Kept, now: number): boolean {
   const age = now - entry.at
   if (age > (entry.file.previewUrl ? URL_KEPT_MS : TEXT_KEPT_MS)) return false
-  // A verified image cannot change under its content address. The owner generation still fences every hit.
-  if (entry.file.media === "image" && entry.file.generatedSha256 && entry.file.generatedSha256 === assetDigest(read.path)) return true
   const revision = revisionOf(read)
   if (!revision) return true
   // Kept from before the conversation last moved (a call, a turn), or while the agent works: what's on disk may have moved.
@@ -135,11 +132,7 @@ export function readTranscriptFile(read: TranscriptFileRead, options: { fresh?: 
 }
 
 async function ask({ path, threadPath, liveId, purpose }: TranscriptFileRead): Promise<FileContents> {
-  if (liveId && transcriptOwner(liveId).unavailable) {
-    const live = acpStore.get().conversations[liveId]
-    if (live?.kind !== "live" || !live.copy || live.readRefusal || !path.startsWith(PEER_IMAGE) || hostConnectionStore.get().kind !== "connected")
-      throw new Error("This preview needs the computer running the conversation.")
-  }
+  if (liveId && transcriptOwner(liveId).unavailable) throw new Error("This preview needs the computer running the conversation.")
   const bridge = getMako()
   const file = liveId
     ? await bridge.readLiveFile(liveId, path, purpose)

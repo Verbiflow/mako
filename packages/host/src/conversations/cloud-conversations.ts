@@ -1,4 +1,3 @@
-import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
 import { placedView, journalId, VIEW_PREFIX } from "../contracts/placed-view.js"
 import { PlacedViews, viewAddress } from "./placed-views.js"
 import { peerGrant, type PeerHistoryAccess } from "./peer-history-access.js"
@@ -1085,11 +1084,6 @@ export class CloudConversations {
     }
     const viewer = !hostClient().startsWith(GATEWAY_CLIENT)
     const row = viewer && peer && (reading || writing) ? this.#reading?.current(id) : undefined
-    // A local reading copy can outlive a reconnect. Its opaque image references never leave this desktop.
-    if (channel === "mako:read-live-file" && this.#inputs.of(channel).parse(args)[1].startsWith(PEER_IMAGE)) {
-      if (!row) throw new AdmissionRefusedError(PEER_REFUSALS.sharing)
-      return { handled: true, value: await this.#offCall(entry, channel, args) }
-    }
     const newest = row && (channel === "mako:live-snapshot" || request?.kind === "snapshot")
     if (newest) this.#openedHistory.add(entry)
     const answers = row && this.#reading?.answers(row)
@@ -3217,7 +3211,7 @@ export class CloudConversations {
       // Never let an older reply restore a file refused or replaced in the meantime.
       if (channel === "mako:read-live-file" && row && pending && this.#lookups.get(entry) === pending && peer?.path === path && value) {
         const [, path, purpose] = this.#inputs.of(channel).parse(args)
-        if (!purpose || assetDigest(path)) reading?.output(row, path, value, !!purpose)
+        if (!purpose) reading?.output(row, path, value)
       }
       head?.observe(value)
       if (row && reading && snapshotRead(channel, args)) reading.answers(row).count++

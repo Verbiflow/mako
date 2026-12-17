@@ -4,9 +4,7 @@ import { journalId } from "../contracts/placed-view.js"
 import type { RetainedTarget } from "@mako/protocol/retained-history"
 import type { Json } from "@mako/protocol"
 import { z } from "zod"
-import type { AttachmentContent } from "@mako/sessions"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
-import { imageReference, toolImages } from "./tool-images.js"
 import { maskWritten } from "../base/written-mask.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
@@ -96,7 +94,7 @@ function locations(value: PeerSnapshot, row: PeerReadingRow): PeerLocation[] | u
   return result
 }
 
-/** Keep the readable transcript only. In particular tool payloads, source paths, raw records and control state stay out. */
+/** Keep the readable transcript only. In particular tool payloads, attachments, raw records and control state stay out. */
 function readingEntry(entry: Entry): Entry {
   const { id, at } = entry
   switch (entry.type) {
@@ -108,16 +106,7 @@ function readingEntry(entry: Entry): Entry {
     case "event": return { type: "event", id, at, label: maskWritten(entry.label), tone: entry.tone }
     case "provider-turn": return { type: "provider-turn", id, at, reason: maskWritten(entry.reason) }
     case "unread": return { type: "unread", id, at, reason: entry.reason, kind: entry.kind, rawOmitted: true }
-    case "tool": {
-      // Keep the position, never the source name or path. Only a verified read can fill this slot.
-      const attachments: AttachmentContent[] = []
-      for (const { path, mimeType } of toolImages(entry)) {
-        attachments.push({ type: "attachment", name: "Image", mimeType, source: { kind: "file", path: imageReference(path) } })
-        if (attachments.length === 16) break
-      }
-      return { type: "tool", id: entry.id, at, name: entry.name, status: entry.status, contentOmitted: true,
-        ...attachments.length && { attachments } }
-    }
+    case "tool": return { type: "tool", id: entry.id, at, name: entry.name, status: entry.status, contentOmitted: true }
     case "attachment": return { type: "event", id, at, label: "Attachment on the other device" }
   }
 }

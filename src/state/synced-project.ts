@@ -4,7 +4,7 @@ import type { ListedProjectSource } from "@mako/host/contracts/live-conversation
 import { projectFolder, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { acpStore, railAcpStore, type AcpConversation, type AcpState } from "./acp-state"
 import { cloudAccountStore } from "./cloud-account"
-import { checkProjectLinks, projectLinks, type ProjectCandidates } from "./project-links"
+import { candidates, checkProjectLinks, projectLinks } from "./project-links"
 import { worktreesStore } from "./worktrees"
 import { threadsStore } from "./thread-store"
 
@@ -93,7 +93,7 @@ interface Entry {
 }
 
 /** Yield during discovery too, so even one project with a long history can give way to a click. */
-function* recentProjects(rows: AcpState["conversations"], account: Account, threads: readonly ThreadRef[], now: number, matching: ProjectCandidates) {
+function* recentProjects(rows: AcpState["conversations"], account: Account, threads: readonly ThreadRef[], now: number, matching: ReturnType<typeof candidates>) {
   const { folderMap } = worktreesStore.get()
   const groups = new Map<string, Group>()
   const get = (key: string) => {
@@ -175,7 +175,7 @@ export function prepareRecentProjects() {
     threads = threadsStore.get().threads
     account = next
     if (!globalThis.requestIdleCallback || account?.status !== "signed-in") return
-    const matching = links.candidates()
+    const matching = candidates()
     const device = account.device.id
     const work = recentProjects(rows, account, threads, Date.now(), matching)
     const prepare = (deadline: IdleDeadline) => {

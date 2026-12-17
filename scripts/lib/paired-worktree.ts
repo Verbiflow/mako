@@ -15,7 +15,7 @@ import type { PeerWorkspaceRead } from "@mako/host/contracts/synced-project"
 import { dirtyCheckout, linkedProject, localGit } from "./synced-project.js"
 
 export async function pairedWorktree(root: string, row: ListedSession, device: string, viewer: string, withBase: boolean) {
-  const { main, linked, worktrees } = linkedProject(root)
+  const { linked, worktrees } = linkedProject(root)
   const member = { ...worktrees[0]!, branch: "owner", thread: row.thread }
   const links = new ProjectLinks(join(root, "viewer-links"))
   const ownerLinks = new ProjectLinks(join(root, "owner-links"))
@@ -50,13 +50,9 @@ export async function pairedWorktree(root: string, row: ListedSession, device: s
     assertMovePlace: (thread: string) => assert.equal(thread, row.thread),
   }
   const published = { threads: new Set([row.thread]), sessions: new Set([row.session]), conversations: new Set([row.conversation]), natives: new Map() }
-  // SAFETY: this synthetic Session is the only published journal.
-  const access = () => ({ store, published, enrollment: device, hidden: new Set(), summary: () => ({ session: { cwd: member.path } }) }) as never
   let revoked = false
   return {
-    git, project, links, ownerLinks, destination, main, access,
-    // SAFETY: only this owner’s placement reads are used.
-    store: store as never,
+    git, project, links, ownerLinks, destination,
     revoke: () => { revoked = true },
     close: () => { files.close(); unchanged() },
     options: {
@@ -68,7 +64,8 @@ export async function pairedWorktree(root: string, row: ListedSession, device: s
       git, files,
       // SAFETY: this fixture provides only this owner's placement reads and publication.
       store: store as never,
-      access,
+      // SAFETY: this synthetic Session is the only published journal.
+      access: () => ({ store, published, enrollment: device, hidden: new Set(), summary: () => ({ session: { cwd: member.path } }) }) as never,
       current: async () => !revoked,
       permission: async (caller, thread, digest, carried, permit) => {
         assert.equal(caller, viewer)

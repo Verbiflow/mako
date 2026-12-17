@@ -36,7 +36,7 @@ function publish(confirmed: Connection[]) {
 const leaf = (path: string) => workspaceName(path).toLowerCase()
 
 /** Narrow the idle pass to plausible pairs. A name can rule out work, never prove identity. */
-function candidates(prepared: ReadonlySet<string>) {
+export function candidates() {
   const locals = new Map<string, string>()
   const peers = new Map<string, { place: ProjectDevice; rows: string[] }>()
   const ambiguous = new Set<string>()
@@ -66,8 +66,7 @@ function candidates(prepared: ReadonlySet<string>) {
         names.add(name)
         peers.set(key, { place, rows: place.offline ? [] : [id] })
       } else if (!place.offline) {
-        // The first rail row may be older than the Session the owner just verified.
-        if (held.place.offline || prepared.has(id)) held.place = place
+        if (held.place.offline) held.place = place
         held.rows.push(id)
       }
     },
@@ -84,48 +83,31 @@ function candidates(prepared: ReadonlySet<string>) {
   }
 }
 
-export type ProjectCandidates = ReturnType<typeof candidates>
-
 /** One read at a time, once per stable placement. No network work on render or clicks. */
 export function checkProjectLinks() {
   let epoch = 0
   let active: Connection[] = []
   let previous = ""
-  const prepared = new Set<string>()
   const answers = new Map<string, Promise<string | null>>()
   const address = ({ local, place }: Connection) => JSON.stringify([local, place.folder, place.source])
   const clear = () => {
     ++epoch
     previous = ""
     active = []
-    prepared.clear()
     answers.clear()
     publish([])
   }
   return {
     clear,
-    candidates: () => candidates(prepared),
     recheck(conversation?: string) {
       epoch++
       previous = ""
       if (!conversation) answers.clear()
-      else {
-        for (const pair of active) if (pair.rows.includes(conversation)) {
-          answers.delete(address(pair))
-          prepared.delete(pair.place.source.conversation)
-        }
-        prepared.add(conversation)
-      }
+      else for (const pair of active) if (pair.rows.includes(conversation)) answers.delete(address(pair))
     },
     current: (test: (place: ProjectDevice) => boolean) => active.every(item => test(item.place)),
     async check(device: string, pairs: Connection[]) {
       if (!hasBridge() || !getMako().projectLink || !pairs.length) return clear()
-      // Retain at most one preference per active project, scoped to this enrollment.
-      if (prepared.size) {
-        const keep = pairs.map(pair => pair.place.source.conversation).filter(id => prepared.has(id))
-        prepared.clear()
-        for (const id of keep) prepared.add(id)
-      }
       const stamp = JSON.stringify([device, pairs])
       if (stamp === previous) return
       previous = stamp

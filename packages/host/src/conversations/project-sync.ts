@@ -1,56 +1,22 @@
 import type { Git } from "@mako/git"
 import type { Json } from "@mako/protocol"
-import type { ReportedSession } from "@mako/protocol/thread-listing"
-import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
-import { hostLog } from "../base/host-log.js"
-import { hostClient } from "../base/host-client.js"
-import type { ThreadStore } from "../threads/index.js"
-import type { PeerHistoryAccess } from "./peer-history-access.js"
 import { isJsonObject } from "../base/json-values.js"
 import type { CloudAccount } from "../contracts/cloud-account.js"
 import type { ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
 import type { PlacedCheckouts } from "./placed-checkouts.js"
 import type { ProjectLinks } from "./project-links.js"
 import { RecentProjects } from "./recent-projects.js"
-import { prepareSyncedProject, readProjectSource, withPublishedProject } from "./synced-project.js"
+import { prepareSyncedProject } from "./synced-project.js"
 
 export interface ProjectDesktop {
   git: Git
   destination(request: ProjectRequest): Promise<string>
   read(request: ProjectRequest, mode?: "candidate" | "paired" | "sync"): Promise<Json | undefined>
   folders(): Iterable<string>
-  current(request: ProjectRequest, cwd?: string): Promise<boolean | undefined>
+  current(request: ProjectRequest, cwd?: string): Promise<boolean>
   account(): CloudAccount["state"] | undefined
   watch(recent: RecentProjects): () => void
   changed(conversation: string): void
-}
-
-/** Undefined is the gap before the first report for this enrollment. An empty report is authoritative. */
-export function publishedProject({ source, folder }: ProjectRequest, account: string | undefined, device: string | undefined,
-  rows: readonly ReportedSession[] | undefined, cwd?: string) {
-  if (device !== source.device || account !== source.account) return false
-  return rows?.some(row => row.project?.folder === folder && (cwd === undefined || row.folder === cwd) &&
-    row.session === source.session && row.thread === source.thread && row.conversation === source.conversation &&
-    row.generation === source.generation && !row.move && row.state !== "moving")
-}
-
-export async function desktopProjectSource(project: Pick<ProjectDesktop, "current" | "git">, links: ProjectLinks,
-  access: () => PeerHistoryAccess | undefined, store: ThreadStore, request: ProjectRequest, mode?: "candidate" | "paired" | "sync") {
-  const { source, folder } = request
-  const enabled = () => links.enabled(source.account, source.device, source.device, folder)
-  const current = await project.current(request)
-  if (mode === "sync" && current !== false) {
-    if (!hostClient().startsWith("gateway:desktop:")) throw new Error("Open the project on a paired desktop.")
-    if (!await enabled()) return null
-    if (current === undefined) return { publicationPending: true }
-  }
-  if (!current) throw new Error("The project is no longer available.")
-  const members = mode && mode !== "sync"
-    ? await withPublishedProject(access, store, request, () => links.identity(project.git, folder, mode === "candidate"))
-    : await readProjectSource(project.git, access, store, request)
-  if (!await project.current(request)) throw new Error("The project’s device changed.")
-  if (mode === "sync") return await enabled() ? { sync: members } : null
-  return members
 }
 
 /** One owner of automatic preparation, even with no window or several windows open. */
@@ -66,14 +32,7 @@ export class ProjectSync {
     this.links = links
     this.checkouts = checkouts
     this.recent = new RecentProjects({
-      prepare: async (request, current, signal) => {
-        let pending = false
-        const folder = await this.prepare(request, { current, signal, retry(reason) {
-          pending = true
-          hostLog("project-sync", "Project preflight deferred", { reason })
-        } })
-        return pending ? "retry" : !!folder
-      },
+      prepare: async (request, current, signal) => !!await this.prepare(request, { current, signal }),
     })
   }
 
@@ -113,7 +72,7 @@ export class ProjectSync {
     }
   }
 
-  async prepare(request: ProjectRequest, recent?: { current(): boolean; signal: AbortSignal; retry?(reason: "publication" | "connection" | "foreground"): void }) {
+  async prepare(request: ProjectRequest, recent?: { current(): boolean; signal: AbortSignal }) {
     const { source, folder } = request
     const { desktop, links } = this
     const policy = links.signal()
@@ -132,28 +91,10 @@ export class ProjectSync {
       return device
     }
     await destination()
-    // The helper also reads the source again after cloning. Only the first read can schedule another attempt.
-    let initial = true
     const result = await prepareSyncedProject(desktop.git, this.checkouts, request, destination,
       async () => {
-        const preflight = initial
-        initial = false
-        try {
-          const reply = await desktop.read(request, "sync")
-          if (!isJsonObject(reply)) return
-          if (preflight && recent?.signal.aborted && (reply.publicationPending === true || Array.isArray(reply.sync))) {
-            recent.retry?.("foreground")
-            return
-          }
-          if (reply.publicationPending === true) {
-            if (preflight && valid()) recent?.retry?.("publication")
-            return
-          }
-          return reply.sync
-        } catch (error) {
-          if (preflight && valid() && error instanceof RuntimeDisconnectedError && !error.unconfirmed) recent?.retry?.("connection")
-          return
-        }
+        const reply = await desktop.read(request, "sync")
+        return isJsonObject(reply) ? reply.sync : undefined
       }, preview => links.approved(request, preview, state.account.githubId, recent ? "recent" : "preview"), active)
     if (!result || !await links.enabled(source.account, device, device, result.folder) ||
         !await links.automatic(request, device, result.folder, result.repositories, state.account.githubId)) return

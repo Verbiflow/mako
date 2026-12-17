@@ -1,5 +1,3 @@
-import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
-import { imageReference } from "./tool-images.js"
 import { journalId } from "../contracts/placed-view.js"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync, statSync } from "node:fs"
@@ -211,13 +209,11 @@ export class PeerReadingStore {
     const valid = (source: PeerReadingRow | undefined) => source && source.activity >= now - SYNC_WINDOW_MS &&
       this.head(readingId(source))?.revision === readingRevision(source)
     if (!valid(row)) return
-    const image = assetDigest(path)
-    const name = digest([enrollment, image ? imageReference(path) : path])
+    const name = digest([enrollment, path])
     if (value !== undefined) {
       // An owner's newer refusal invalidates even an earlier successful read.
       const parsed = value.length <= 512 * 1024 ? Output.safeParse(JSON.parse(value)).data : undefined
-      const file = parsed?.path === path && (!image || parsed.media === "image" && parsed.generatedSha256 === image)
-        ? parsed : undefined
+      const file = parsed?.path === path ? parsed : undefined
       const by = file?.reportedBy
       const child = by && routes.current(by.conversation)
       const producer = child && by?.session === child.session && by.thread === child.thread ? readingId(child) : null
@@ -231,7 +227,7 @@ export class PeerReadingStore {
       const sha = file.generatedSha256
       const previous = this.#db.prepare("SELECT sha,producer,at,activity FROM outputs LEFT JOIN passive USING(id,name) WHERE id=? AND name=?").get(id, name)
       if (previous?.sha === sha && previous.producer === producer && Number(previous.at) >= now - SYNC_WINDOW_MS) {
-        if (!preview && previous.activity !== null) this.#promote(id, name)
+        if (previous.activity !== null) this.#promote(id, name)
         return
       }
       this.#write(() => {
@@ -242,8 +238,7 @@ export class PeerReadingStore {
         if (!this.room(false)) return
         this.#db.prepare("INSERT OR IGNORE INTO output_bytes VALUES (?,?,?)").run(account, sha, bytes)
         this.#db.prepare("INSERT INTO outputs VALUES (?,?,?,?,?,?,?)").run(id, name, account, sha, file.mimeType ?? null, now, producer)
-        if (preview) this.#db.prepare("INSERT INTO passive VALUES (?,?,?)").run(id, name, row.activity)
-        this.#trim(!preview)
+        this.#trim(true)
       })
       return
     }
@@ -511,7 +506,7 @@ export class PeerReadingStore {
     return files
   }
 
-  page(id: string, key: PeerReadingKey, head: Head, before: number, limit: number, enrollment?: string): CopyPage | null {
+  page(id: string, key: PeerReadingKey, head: Head, before: number, limit: number): CopyPage | null {
     if (before <= 0 || before > head.total || limit <= 0) return null
     const offset = head.total - before
     const row = this.#db.prepare(`SELECT body,tail FROM pages JOIN readable USING (id)
@@ -522,20 +517,6 @@ export class PeerReadingStore {
     const end = all.length - (offset - tail)
     if (end <= 0) return null
     const entries = all.slice(Math.max(0, end - limit), end)
-    // An unfilled or evicted image does not start a probe. The actual read checks the grant and hashes the bytes.
-    let saved: ReturnType<DatabaseSync["prepare"]> | undefined
-    for (const entry of entries) if (entry.type === "tool" && entry.attachments) {
-      saved ??= this.#db.prepare("SELECT mime FROM outputs WHERE id=? AND name=? AND at>=?")
-      const images = []
-      if (enrollment) for (const attachment of entry.attachments) {
-        const { source } = attachment
-        if (source.kind === "file" && source.path.startsWith(PEER_IMAGE) &&
-            saved.get(id, digest([enrollment, source.path]), Date.now() - SYNC_WINDOW_MS)?.mime === attachment.mimeType)
-          images.push(attachment)
-      }
-      if (images.length) entry.attachments = images
-      else delete entry.attachments
-    }
     return {
       header: { copy: 1, harness: key.harness, nativeId: key.nativeId ?? key.conversation,
         translator: "peer", total: head.total, stamp: head.stamp, at: head.at },

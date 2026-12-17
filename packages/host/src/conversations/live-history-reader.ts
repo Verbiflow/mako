@@ -16,7 +16,6 @@ import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
 import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import { hostLog } from "../base/host-log.js"
-import { toolImages } from "./tool-images.js"
 import { pagedOf, pagedWeight } from "./paged-entries.js"
 
 /** A conversation's newest views: the one its windows hold, and ones a read still in flight names. */
@@ -27,8 +26,6 @@ const VIEW_BYTES = 128 * 1024 * 1024
 const PRUNE_MS = 30_000
 /** Views let go, remembered by token so a read naming one says why. */
 const GONE_KEPT = 256
-/** Only recent peer pages need positions for older tool results. */
-const IMAGE_ROWS = 512
 const IDLE_MS = 10 * 60_000
 /** A conversation a window read this recently is on screen (`shown`), of the few read last. */
 const SHOWN_MS = 10 * 60_000
@@ -89,23 +86,6 @@ type OutputOffer = (view: LiveSnapshot, known: string[]) => Promise<LiveHistoryC
 /** The journal stays complete. Only display windows and explicitly requested
  * details cross the bridge; every read is pinned to an immutable capture. */
 export class LiveHistoryReader {
-  // Store coordinates only for pages a peer actually saw. An old coordinate never authorizes a read.
-  private readonly imageRows = new Map<string, number>()
-
-  imageRow(id: string, path: string) {
-    return this.imageRows.get(JSON.stringify([id, path]))
-  }
-
-  private rememberImages(id: string, blocks: readonly Entry[], start: number) {
-    if (!hostClient().startsWith("gateway:desktop:")) return
-    for (const [offset, entry] of blocks.entries()) for (const { path } of toolImages(entry)) {
-      const key = JSON.stringify([id, path])
-      this.imageRows.delete(key)
-      this.imageRows.set(key, start + offset)
-      if (this.imageRows.size > IMAGE_ROWS) this.imageRows.delete(this.imageRows.keys().next().value!)
-    }
-  }
-
   private readonly views = new Map<string, View>()
   private readonly opening = new Map<string, Promise<ColdView | undefined>>()
   private readonly records = new HistoryRecords()
@@ -244,9 +224,7 @@ export class LiveHistoryReader {
     }
     this.touchView(token, view, passive)
     this.pruneSoon()
-    const page = historyCapture(token, view.snapshot, this.versions, from, blocksOf(view))
-    if (page.history) this.rememberImages(view.id, page.blocks, page.history.blockStart)
-    return page
+    return historyCapture(token, view.snapshot, this.versions, from, blocksOf(view))
   }
 
   async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication, grant?: FinGrant): Promise<LiveHistoryChunk> {
@@ -340,7 +318,6 @@ export class LiveHistoryReader {
         }
         value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, blocksOf(view))
           : historyPage(input.token, view.snapshot, input.before, this.versions, blocksOf(view))
-        this.rememberImages(id, value.blocks, value.history.blockStart)
       }
       else if (input.kind === "original") value = await this.original(view.snapshot, blocksOf(view), input.at)
       else if (input.at.kind === "live") {

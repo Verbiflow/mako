@@ -75,7 +75,6 @@ import { LiveCompactions } from "./live-compactions.js"
 import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.js"
 import { LiveApprovals } from "./live-approvals.js"
 import { LiveAsks } from "./live-asks.js"
-import { toolImageMime } from "./tool-images.js"
 import { LiveAssets, promptFingerprint } from "./live-assets.js"
 import { namedUuid } from "./cloud-moves.js"
 import { LiveAutoContinue } from "./live-auto-continue.js"
@@ -975,11 +974,6 @@ export class LiveConversations {
     if (!resident) return null
     this.flush(resident)
     return this.stamp(resident.snapshot)
-  }
-
-  toolImage(id: string, path: string, index?: number) {
-    if (!this.records.session(id)) return
-    return toolImageMime(this.dependencies.root, id, path, index, this.held(id)?.blocks)
   }
 
   /** The sender may preview a file this conversation actually received, never another conversation's assets. */

@@ -9,19 +9,16 @@ import { INLINE_OUTPUT_BYTES, type FileContents, type FileReadPurpose } from "..
 import { PAGE_OUTPUT_BYTES, PageOutputMime, type PageOutput } from "../contracts/live-history.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
-import { assetDigest } from "../contracts/retained-image.js"
 import { fileMimeTypeForPath } from "../contracts/file-mime.js"
 import type { KeptMedia } from "../contracts/turn-media.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import { evidenceStat, localEvidencePath, type TurnMedia } from "../media/index.js"
 import { fileIdentity, filePreviewUrl, openConfined } from "../workspaces/index.js"
 import type { finLocation } from "./fin-location.js"
-import { RASTER } from "./tool-images.js"
 import { readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 
 interface Sources {
   access?: () => PeerHistoryAccess | undefined
-  toolImage(id: string, path: string): string | undefined
   shown?: TurnMedia["shownFile"]
   fin(parent: string, thread: string): ReturnType<typeof finLocation>
   snapshot(id: string): Promise<LiveSnapshot | null | undefined>
@@ -30,6 +27,7 @@ interface Sources {
 }
 
 const DOCUMENT = /^\.(?:md|markdown|txt|csv|tsv|html?|json)$/i
+const RASTER = /^image\/(?:png|jpeg|gif|webp)$/
 
 function document(path: string, contents: string, hide: Sources["hide"]): FileContents | undefined {
   if (contents.length > INLINE_OUTPUT_BYTES || contents.includes("\0")) return
@@ -41,14 +39,14 @@ function document(path: string, contents: string, hide: Sources["hide"]): FileCo
 }
 
 /** Hash a single descriptor. Even a retained movie uses only one bounded buffer. The caller
- * supplies a retained image, a kept copy or the exact path under the reporting Fin's evidence root. */
-async function verified(path: string, digest: string, hide: Sources["hide"], media?: KeptMedia, imageMime?: string): Promise<FileContents | undefined> {
+ * supplies either a kept copy or the exact path under the reporting Fin's evidence root. */
+async function verified(path: string, digest: string, hide: Sources["hide"], media?: KeptMedia): Promise<FileContents | undefined> {
   const file = media?.file ?? path
   const info = await evidenceStat(file)
   if (!info?.isFile() || info.nlink !== 1 || media && info.size !== media.bytes) return
   const size = info.size
-  const mimeType = imageMime ?? media?.mimeType ?? fileMimeTypeForPath(path)
-  const text = !imageMime && (media ? media.kind === "html" : DOCUMENT.test(extname(path)))
+  const mimeType = media?.mimeType ?? fileMimeTypeForPath(path)
+  const text = media ? media.kind === "html" : DOCUMENT.test(extname(path))
   const inline = mimeType && (RASTER.test(mimeType) || mimeType === "application/pdf")
   if (size > (!media || text ? INLINE_OUTPUT_BYTES : 500 * 1024 * 1024) || !media && !text && !inline) return
   const expected = await realpath(file).catch(() => undefined)
@@ -72,7 +70,7 @@ async function verified(path: string, digest: string, hide: Sources["hide"], med
       at += length
     }
     const after = await copy.handle.stat()
-    if (hash.digest("hex") !== digest || before.ctimeMs !== after.ctimeMs || before.mtimeMs !== after.mtimeMs || after.nlink !== 1 || after.size !== size) return
+    if (hash.digest("hex") !== digest || before.ctimeMs !== after.ctimeMs || after.size !== size) return
     if (text) {
       const page = document(path, buffer.toString("utf8"), hide)
       return page?.generatedSha256 === digest ? page : undefined
@@ -196,7 +194,7 @@ export class PeerArtifacts {
 
   lookup(id: string, path: string, purpose?: FileReadPurpose) {
     const { access } = this.#sources
-    if (!access || !hostClient().startsWith("gateway:desktop:") || !assetDigest(path) && !eligible(path)) return
+    if (!access || !hostClient().startsWith("gateway:desktop:") || !eligible(path)) return
     // The reader joins duplicates only until its next batch. A later open needs a fresh owner decision.
     return () => readPeerHistory(access, id, async () => {
       const queued = this.#running >= 2
@@ -215,18 +213,13 @@ export class PeerArtifacts {
   }
 
   async #read(id: string, path: string, purpose?: FileReadPurpose): Promise<FileContents | undefined> {
-    const digest = assetDigest(path)
-    if (digest) {
-      const mime = this.#sources.toolImage(id, path)
-      return mime ? verified(path, digest, this.#sources.hide, undefined, mime) : undefined
-    }
     const shown = this.#sources.shown?.(id, path)
     if (shown === null) return // An ambiguous show must not fall through to a different recorded write.
     if (shown?.digest) {
       if (purpose && shown.bytes > INLINE_OUTPUT_BYTES) return
       return verified(path, shown.digest, this.#sources.hide, shown)
     }
-    // Only an intentional open loads a full snapshot. No tool inputs, commands or prose.
+    // Only an intentional open consults the journal. No tool inputs, commands or prose.
     if (purpose) return
     const textFile = DOCUMENT.test(extname(path))
     if (!textFile && !/\.(?:png|jpe?g|gif|webp|pdf)$/i.test(path)) return

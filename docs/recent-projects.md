@@ -31,18 +31,7 @@ checks the owner, consent, available space and exact repositories before
 publication. It can reuse an existing checkout after a restart. An ordinary
 relist leaves completed work alone. Only a known transient failure before
 any write may request another look, after 30 seconds and then two minutes.
-On startup, a receiver can have a verified list before its owner has published
-the first inventory for this enrollment. In that gap the sync read answers
-with only `publicationPending`. Older receivers ignore a response without
-repositories. The receiver can retry this initial read or a connection failure
-known to have occurred before delivery. An empty published inventory, a refusal
-or an uncertain result cannot start a retry. Foreground interruption after
-preparation may have written files also stops that attempt.
-
-The sidebar keeps the two headings until it verifies a match. A successful
-preparation prompts another lookup using the exact Session that succeeded,
-even when a different Thread in that project appears first on the rail.
-Matching an older managed folder can combine headings without writing a receipt.
+A refusal or an uncertain result cannot start a retry.
 
 Run `npx tsx scripts/test-recent-projects.ts` for the roster, scheduling and
 local Git fixtures. The load case measures the initial index and single-row

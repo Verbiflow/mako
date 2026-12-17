@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { AdmissionRefusedError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { ProjectLinks } from "@mako/host/conversations/project-links"
 import { ProjectSync } from "@mako/host/conversations/project-sync"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
@@ -58,14 +57,6 @@ try {
     await assert.rejects(sync.prepare(request), /sync stopped/)
     assert.equal(before, reads)
     await sync.setting(scope, true)
-    const retries: string[] = []
-    for (const failure of [new AdmissionRefusedError(), new RuntimeDisconnectedError(true), new RuntimeDisconnectedError(false)]) {
-      read = async () => { throw failure }
-      assert.equal(await sync.prepare(request, {
-        current: () => true, signal: new AbortController().signal, retry: reason => retries.push(reason),
-      }), undefined)
-    }
-    assert.deepEqual(retries, ["connection"], "only a known pre-delivery loss can schedule another attempt")
     const entered = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
     read = async () => {

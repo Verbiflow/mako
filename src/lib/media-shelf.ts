@@ -1,4 +1,3 @@
-import { assetDigest, PEER_IMAGE } from "@mako/host/contracts/retained-image"
 import type { AttachmentContent } from "@mako/sessions"
 import type { MediaConfirmation } from "@mako/host/contracts/turn-media"
 import { countedChanges, type RequestChanges } from "@mako/host/contracts/turn-changes"
@@ -136,10 +135,9 @@ export function placeMadeMedia(sections: readonly ResponseSection[], media: read
  * until the host has kept it.
  */
 export function mediaAttachment(candidate: MediaCandidate, answer: MediaConfirmation | undefined): AttachmentContent | undefined {
-  const name = candidate.path?.split(/[/\\]/).at(-1)
+  const name = candidate.path?.split("/").at(-1)
   if (candidate.attachment) {
     const attachment = candidate.attachment
-    if (candidate.path && (assetDigest(candidate.path) || candidate.path.startsWith(PEER_IMAGE))) return attachment
     return name && (attachment.name === "image" || attachment.name === "image_url") ? { ...attachment, name } : attachment
   }
   if (answer?.kind !== "kept" || !name) return undefined
