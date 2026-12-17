@@ -22,7 +22,7 @@ export function useLedgerNotice(): ComposerNotice | null {
   const live = useAcp((state) => {
     const active = activeAcp(state)
     if (!active) return null
-    return !active.elsewhere && active.kind === "live" && active.session.connection !== "connected" && active.session.connection !== "starting"
+    return active.kind === "live" && active.session.connection !== "connected" && active.session.connection !== "starting"
       ? active.session.nativePath ?? ""
       : ""
   })

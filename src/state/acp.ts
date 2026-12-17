@@ -279,7 +279,7 @@ export const acp = {
   bindThreads(refs: ThreadRef[]): void {
     const state = acpStore.get()
     const active = activeLiveAcp(state)
-    if (active && !active.elsewhere && active.session.status !== "running") {
+    if (active && active.session.status !== "running") {
       const ref = refs.find((candidate) => candidate.path === (active.threadPath ?? active.base?.ref.path))
       if (ref && (!active.base || ref.revision !== active.base.ref.revision ||
           ref.bytes !== active.base.ref.bytes || ref.updatedAt !== active.base.ref.updatedAt))
@@ -294,9 +294,8 @@ export const acp = {
     for (const conversation of Object.values(state.conversations)) {
       // A bound conversation follows its record when the record moves (Claude
       // Code entering a worktree), never to another store under the same id.
-      // A peer's native paths and IDs belong to its own catalog, even if one matches here.
       if (
-        conversation.kind !== "live" || conversation.elsewhere ||
+        conversation.kind !== "live" ||
         (conversation.threadPath && listed.has(conversation.threadPath)) ||
         !conversation.session.nativeId
       )

@@ -1465,7 +1465,6 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     const live = activeLiveAcp(state)
     if (!live || !draftOnlyCopy(live)) return null
     if (live.readRefusal) return "Draft a message until access returns"
-    if (!live.copy) return "Draft a message while this Thread loads"
     return refreshingCopy(live) ? "Draft a message while this Thread refreshes" : `Draft a message until ${live.elsewhere ?? "its computer"} reconnects`
   })
   const steeringKind = useThreads((state) => {

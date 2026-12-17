@@ -41,31 +41,6 @@ const window = (id: string) => {
 }
 
 {
-  // The listing and stream can arrive before the owner can return a first page.
-  const owner = { ...conversation(42, 1), elsewhere: "Studio", threadId: auditId(543), sessionId: auditId(544) }
-  const id = owner.session.id
-  const reader = new LiveHistoryReader()
-  let reads = 0
-  mock.method(getMako(), "liveRead", (asked: string, input: LiveHistoryRead) =>
-    reader.read(asked, input, async () => ++reads === 1 ? null : owner))
-  listLive([owner])
-  acpStore.set({ activeKey: id })
-  const open = hydrateLive(id)
-  applyLiveBatch({ id, revision: owner.revision, epoch: owner.epoch, updates: [] })
-  assert.equal(await open, false)
-  applyLiveBatch({ id, revision: ++owner.revision, epoch: owner.epoch, updates: [] })
-  await tick()
-  assert.equal(reads, 1, "a status event must not keep retrying a missing page")
-  assert.equal(acpStore.get().conversations[id]?.hydrated, false)
-  assert.ok(await hydrateLive(id))
-  assert.equal(window(id).revision, owner.revision)
-  assert.equal(reads, 2)
-  acpStore.set({ activeKey: null })
-  unlistLive([id])
-  console.log("PASS: an absent first page needs one explicit read and recovers on the original owner")
-}
-
-{
   // Another viewer learns of a refusal before the current read comes back. No event can reuse that read.
   const owner = { ...conversation(41, 1), elsewhere: "Studio", threadId: auditId(541), sessionId: auditId(542) }
   const id = owner.session.id

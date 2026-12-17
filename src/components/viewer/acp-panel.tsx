@@ -34,7 +34,6 @@ import { ConversationTimeline } from "@/components/transcript/conversation-timel
 import { useKeptEntries } from "@/components/transcript/use-kept-entries"
 import { usePacedProjection } from "./paced-projection"
 import { acp, acpStore, activeLiveAcp, useAcp } from "@/state/acp"
-import { awaitingPeerHistory } from "@/state/acp-state"
 import { scopedAcp, scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
 import { asksInSession, descriptorFor } from "@/state/descriptors"
@@ -138,22 +137,12 @@ function RefreshConversation({ id }: { id: string }) {
     const conversation = state.conversations[id]
     return conversation?.parent && conversation.elsewhere
   })
-  const reading = useAcp(state => awaitingPeerHistory(state.conversations[id]))
   const connected = useHostConnection((state) => state.kind === "connected")
   const held = useCloudHold(id)
-  if (held || !connected) return null
-  if (!failed) return reading ? (
-    <p role="status" className="py-2 text-center text-label text-faint">Reading this Thread from {reading}…</p>
-  ) : null
+  if (held || !failed || !connected) return null
   if (device && failed.description.includes(copyRefusals.none(device)))
     return <MendLine className="justify-center py-2" mend={{
       line: `${device} is off. This Fin will load when it reconnects.`,
-      label: "Try again",
-      run: () => { void hydrateLive(id) },
-    }} />
-  if (reading && !failed.transient)
-    return <MendLine className="justify-center py-2" mend={{
-      line: `Couldn’t load history from ${reading}.`,
       label: "Try again",
       run: () => { void hydrateLive(id) },
     }} />
