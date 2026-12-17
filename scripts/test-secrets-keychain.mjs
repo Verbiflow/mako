@@ -157,6 +157,7 @@ try {
   const desktop = await step("desktop-read", "desktop")
   assert.equal(desktop.matched, true, "the desktop opens the store from its own item, with no safeStorage")
   const alone = await step("host-alone", "host")
+  assert.equal(alone.wanted, false, "a restarted Helper can open its own item before asking the updated desktop")
   assert.equal(alone.matched, true, "the host on its own opens it from its own item")
 
   // An older domain file safeStorage sealed is taken over by a host that is safeStorage's own binary in Node mode.
