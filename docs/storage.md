@@ -342,6 +342,19 @@ native Session when required. If the account, authorization, contents or runtime
 cannot be verified, continuation waits. An uncertain write keeps its recovery
 record so another pass cannot repeat it blindly.
 
+### Restoring transcripts from earlier backups
+
+Some older backups list only the folders known at the first upload. A later
+launch may have added a stream, a transcript and its attachments. When the
+receiving device cannot match a transcript to a local context folder, it
+keeps the files under `carried-files` in its private records folder, separated
+by the original folder identifier. The text of old prompts stays unchanged.
+
+An older device could record a deletion simply because it lacked that folder.
+For these transcript files, recovery reads the last saved content and preserves
+the version history. Without that content, recovery stops before writing the
+Session. See [restoring older record bundles](../packages/sessions/README.md#restoring-older-record-bundles).
+
 ## Safety
 
 - Nothing in use, uncommitted, or kept on purpose goes.

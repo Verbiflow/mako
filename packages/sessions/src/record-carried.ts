@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
-import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { mkdir, readFile, readdir, stat } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { z } from "zod"
 import type { SessionRecords } from "./harness-records.js"
 
@@ -23,6 +24,7 @@ const IndexSchema = z.lazy(() => z.object({ folders: z.array(z.string()) }))
 
 /** Where the record store keeps which transcript folders a session was given. */
 export function carriedIndexPath(records: string, harness: string, nativeId: string): string {
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(harness)) throw new Error("Invalid harness for a carried folder index")
   return join(records, CARRIED, harness, `${createHash("sha256").update(nativeId).digest("hex").slice(0, 32)}.json`)
 }
 
@@ -34,19 +36,31 @@ export async function carriedFolders(records: string, harness: string, nativeId:
 
 /** Notes that a session was given the transcript folder `folder`; idempotent, and written whole by a rename. */
 export async function noteCarried(records: string, harness: string, nativeId: string, folder: string): Promise<void> {
-  const folders = await carriedFolders(records, harness, nativeId)
-  if (folders.includes(folder)) return
-  const path = carriedIndexPath(records, harness, nativeId)
-  await mkdir(dirname(path), { recursive: true })
-  const temporary = `${path}.${process.pid}.${Date.now()}`
-  await writeFile(temporary, JSON.stringify({ folders: [...folders, folder] }), { mode: 0o600 })
-  await rename(temporary, path)
+  await noteCarriedFolders(records, harness, nativeId, [folder])
 }
 
-/** Each noted folder that still exists, with its files: what capture takes, and what its stamp counts. */
+/** A restore can return more than one transcript. Record all the folders in
+ * one publication, preserving notes for transcripts given on this host. */
+export async function noteCarriedFolders(records: string, harness: string, nativeId: string, added: Iterable<string>): Promise<void> {
+  const path = carriedIndexPath(records, harness, nativeId)
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return null
+  })
+  const folders = new Set(text === null ? [] : IndexSchema.parse(JSON.parse(text)).folders)
+  const previous = folders.size
+  for (const folder of added) folders.add(folder)
+  if (folders.size === previous) return
+  await mkdir(dirname(path), { recursive: true })
+  await writeFileAtomically(path, JSON.stringify({ folders: [...folders] }))
+}
+
+/** What capture takes from a noted folder. A private restore supplies its placement alone. */
 export interface CarriedFolder {
   /** The folder's parent: the root its files are keyed under. */
   root: string
+  /** A private restore retains the original unit names across homes. */
+  restoredRoot?: string
   folder: string
   files: { path: string; bytes: number; mtimeMs: number }[]
 }
@@ -54,9 +68,17 @@ export interface CarriedFolder {
 export async function carriedFiles(records: string, harness: string, nativeId: string): Promise<CarriedFolder[]> {
   const found: CarriedFolder[] = []
   for (const folder of await carriedFolders(records, harness, nativeId)) {
+    const root = dirname(folder)
+    const name = basename(root)
+    if (isCarriedRoot(name) && root === privateCarriedRoot(records, name)) {
+      // The store already holds these units. Do not scan a recovered
+      // folder for new files or capture a second copy of its payloads.
+      found.push({ root, restoredRoot: name, folder, files: [] })
+      continue
+    }
     const files = await listed(folder)
     // A folder already gone keeps what the store took of it; nothing new to take.
-    if (files.length) found.push({ root: dirname(folder), folder, files })
+    if (files.length) found.push({ root, folder, files })
   }
   return found
 }
@@ -64,7 +86,10 @@ export async function carriedFiles(records: string, harness: string, nativeId: s
 /** The session's records with the transcripts it was given, each folder's parent a root named for its place. */
 export function withCarried(records: SessionRecords, carried: readonly CarriedFolder[]): SessionRecords {
   if (!carried.length) return records
-  const roots = new Map(carried.map(({ root }) => [root, carriedRoot(root)]))
+  // If an original returns, its own placement supersedes the private copy.
+  const roots = new Map(carried.filter(folder => !folder.restoredRoot).map(({ root }) => [root, carriedRoot(root)]))
+  const originals = new Set(roots.values())
+  for (const { root, restoredRoot } of carried) if (restoredRoot && !originals.has(restoredRoot)) roots.set(root, restoredRoot)
   return {
     ...records,
     roots: [...records.roots, ...[...roots].map(([path, name]) => ({ name, path }))],
@@ -77,7 +102,18 @@ export function carriedStamp(carried: readonly CarriedFolder[]): string {
   return carried.flatMap(({ files }) => files.map(({ path, bytes, mtimeMs }) => `${path}\0${bytes}\0${mtimeMs}`)).join("\n")
 }
 
-function carriedRoot(path: string): string {
+/** Only roots made by withCarried have this spelling. The hash identifies
+ * the original folder, and cannot tell a different host where it was. */
+export function isCarriedRoot(name: string): boolean {
+  return /^mako-carried@[0-9a-f]{8}$/.test(name)
+}
+
+export function privateCarriedRoot(records: string, name: string): string {
+  if (!isCarriedRoot(name)) throw new Error("Invalid carried record root")
+  return join(records, "carried-files", name)
+}
+
+export function carriedRoot(path: string): string {
   return `mako-carried@${createHash("sha256").update(path).digest("hex").slice(0, 8)}`
 }
 
