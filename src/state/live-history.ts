@@ -1,3 +1,4 @@
+import { placedView } from "@mako/host/contracts/placed-view"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { getMako } from "@/lib/bridge"
@@ -39,6 +40,14 @@ export async function readLiveSnapshot(id: string, conditional: boolean | "check
   // The parent Thread must agree. Its snapshot names the Session that started it, while live-fin
   // names the Session whose roster we opened. Another tab of the same parent can own that roster.
   const selected = (snapshot: LiveHistorySnapshot) => {
+    const view = placedView(id)
+    if (view && snapshot && !("kind" in snapshot)) {
+      if (!held?.elsewhere || held.sessionId !== view.session || snapshot.sessionId !== view.session ||
+          snapshot.threadId !== held.threadId || snapshot.session.harness !== held.harness ||
+          (snapshot.session.id !== view.conversation && snapshot.session.id !== id))
+        throw new Error("This Session has changed. Open it again from its Thread.")
+      return { ...snapshot, session: { ...snapshot.session, id } }
+    }
     if (!held?.elsewhere || !held.parent || held.accountListed || (snapshot && "kind" in snapshot)) return snapshot
     if (!snapshot || snapshot.session.id !== id || snapshot.threadId !== held.threadId || snapshot.sessionId !== held.sessionId ||
         (snapshot.parent && snapshot.parent.thread !== held.parent.thread))

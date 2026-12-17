@@ -126,6 +126,7 @@ async function pair(t: TestContext, count = 1, options: {
       : [{ type: "text", text: state.text + listed.conversation, id: "answer" }],
   })
   const reader = new LiveHistoryReader()
+  const prompts: unknown[][] = []
   const watched = new Set<string>()
   const account = (local: string): CloudAccount => ({
     token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => state.enrolled ? "a" : undefined,
@@ -151,7 +152,7 @@ async function pair(t: TestContext, count = 1, options: {
     }),
     devices: async () => {
       if (state.devicesUnavailable) throw new Error("Membership unknown")
-      return { devices: state.allowed ? [{ id: mac, name: "Studio", kind: "desktop" }] : [], current: local }
+      return { devices: state.allowed ? [{ id: mac, name: "Studio", kind: "desktop" }, { id: windows, name: "Viewer", kind: "desktop" }] : [], current: local }
     },
     ...options.queue && {
       waitMessage: async (session, id, input) => {
@@ -185,6 +186,12 @@ async function pair(t: TestContext, count = 1, options: {
     const router = new CloudConversations({
       account: () => cloud, file: join(root, local, "conversations.json"), emit: (event) => events.push(event),
       keepsNative: (_harness, id) => catalog.get(id), nativeChangedMs: 0,
+      peerHistory: () => local === mac && state.enrolled ? {
+        enrollment: mac, hidden, summary: id => id === parent ? page(row) : undefined,
+        store: { journalPlacement: id => id === parent ? { thread, session: sessions.get(parent)! } : undefined, execution: () => undefined },
+        published: { conversations: new Set(state.published ? [parent] : []), threads: new Set([thread]),
+          sessions: new Set([row.session]), natives: new Map(), review: false },
+      } : undefined,
       repositoryOf: unexpected, peerFolder: join(root, local), copies: { page: unexpected },
     })
     await router.start()
@@ -242,6 +249,7 @@ async function pair(t: TestContext, count = 1, options: {
   const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
     runtimeId: "d-" + mac, build: "test", watch: (ids) => { for (const id of ids) watched.add(id) },
     invoke: async (channel, args, caller = "web", history) => withHostClient(caller, async () => {
+      if (channel !== "mako:live-fin") assert.equal((await home.route(channel, args)).handled, false, "the owner reads its own journal")
       const id = String(args[0])
       calls.push(channel)
       ids.push(id)
@@ -266,7 +274,6 @@ async function pair(t: TestContext, count = 1, options: {
         } : undefined
         return encodeRuntimeValue(peerLocation(access, id, location))
       }
-      assert.equal((await home.route(channel, args)).handled, false, "the owner reads its own journal")
       const listed = state.rows.find(item => item.conversation === id)
       const agent = agents.find((agent) => agent.child.conversation === id)
       const value = id === row.conversation ? { ...(publishing?.snapshot ?? page(row)), nativeAgents: { agents: [...agents], limited: false } }
@@ -277,6 +284,10 @@ async function pair(t: TestContext, count = 1, options: {
         const file = await readOutput(id, String(args[1]), args[2] === "preview" ? "preview" : undefined)
         await state.before(id)
         return encodeRuntimeValue(file)
+      }
+      if (channel === "mako:live-prompt") {
+        prompts.push(args)
+        return encodeRuntimeValue(undefined)
       }
       if (channel === "mako:thread-watched") return encodeRuntimeValue(undefined)
       if (channel === "mako:live-state") {
@@ -345,7 +356,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { home, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { home, prompts, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -1013,7 +1024,58 @@ test("an explicit owner refusal closes one saved view until fresh authority retu
   assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("approved"))
 })
 
-test("a second listed Session with the same conversation ID withdraws pending reads, cached pages and queue access", async t => {
+test("a selected Session rekeys its watch, history and continuation without forwarding the other journal", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  await d.bridge.liveRead(id, { kind: "snapshot" })
+  await t.waitFor(() => assert.ok(d.watched.has(id)))
+  const other: ListedSession = { ...d.row, thread: randomUUID(), session: randomUUID(), nativeId: id,
+    runsOn: { kind: "device", deviceId: d.windows } }
+  d.change({ type: "sessions-listed", sessions: [other] })
+  const view = d.router.summaries().find(item => item.sessionId === d.row.session)?.session.id
+  assert.ok(view && view !== id)
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+    unlistLive([id, view, d.sibling.conversation])
+  })
+  listLive([d.page(other)])
+  assert.equal(acpStore.get().conversations[id]?.draftKey, id)
+  listLive(d.router.summaries())
+  const local = acpStore.get().conversations[id]
+  assert.ok(local && local.draftKey !== id && local.draftKey !== view)
+  acpStore.set({ activeKey: view })
+  assert.ok(await hydrateLive(view))
+  assert.equal(acpStore.get().conversations[view]?.sessionId, d.row.session)
+  assert.equal(acpStore.get().conversations[view]?.draftKey, view)
+  assert.equal(acpStore.get().conversations[id]?.sessionId, other.session)
+  const request = randomUUID()
+  await d.bridge.livePrompt(view, request, "Continue here", [])
+  assert.deepEqual(d.prompts.map(args => args.slice(0, 2)), [[id, request]])
+  const cursor = d.events.length
+  d.state.revision++
+  d.batch(d.state.epoch, true)
+  const heard = () => d.events.slice(cursor).find(event => event.type === "live-batch")
+  await t.waitFor(() => assert.ok(heard()))
+  const { batch } = decodeRuntimeEvent<Extract<HostEvent, { type: "live-batch" }>>(heard()!.payload)
+  assert.equal(batch.id, view)
+  applyLiveBatch(batch)
+  assert.equal(acpStore.get().conversations[id], local)
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(d.bridge.liveRead(view, { kind: "snapshot" }), /no longer shared/)
+  await assert.rejects(d.bridge.livePrompt(view, randomUUID(), "Held", []))
+  d.hidden.clear()
+  await d.bridge.liveRead(view, { kind: "snapshot" })
+  d.router.revoked(d.mac)
+  assert.equal(d.router.has(view), false)
+  await assert.rejects(d.bridge.liveRead(view, { kind: "snapshot" }))
+  assert.equal(d.prompts.length, 1)
+})
+
+test("a second listed Session with the same conversation ID retires bare reads and keeps the exact saved page and queue", async t => {
   const d = await pair(t, 0, { queue: true })
   await d.filled()
   const id = d.row.conversation
@@ -1032,23 +1094,43 @@ test("a second listed Session with the same conversation ID withdraws pending re
   d.change({ type: "sessions-listed", sessions: [other] })
   release.resolve()
   await assert.rejects(reading)
-  await d.filled(1)
-  assert.ok(!d.saved().some(body => body.includes(id)))
+  const view = d.router.summaries().find(item => item.sessionId === d.row.session)?.session.id
+  assert.ok(view && view !== id)
+  assert.ok(d.saved().some(body => body.includes(id)))
   d.state.rows = [...d.state.rows, other]
   await d.offline(d.sibling.conversation)
   const calls = d.operations.length
   await assert.rejects(d.bridge.liveSnapshot(id), /devices disagree/)
   await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Do not send", []), /devices disagree/)
   assert.equal(d.operations.length, calls)
-  assert.deepEqual(d.state.waiting, [])
+  assert.equal(d.state.waiting.length, 0)
+  const saved = await d.bridge.liveSnapshot(view)
+  assert.equal(saved?.session.id, view)
+  assert.equal(saved?.sessionId, d.row.session)
+  assert.ok(JSON.stringify(saved?.base?.entries).includes("first" + id))
+  assert.equal(d.operations.length, calls)
+  const request = randomUUID()
+  await d.bridge.livePrompt(view, request, "For the original owner", [])
+  assert.deepEqual(d.state.waiting.map(item => [item.session, item.conversation, item.id]), [[d.row.session, id, request]])
   assert.ok((await d.bridge.liveSnapshot(d.sibling.conversation))?.base)
   d.state.rows = d.state.rows.filter(row => row !== other)
   d.change({ type: "sessions-unlisted", sessions: [other.session] })
   d.state.text = "fresh after resolution"
   d.state.revision++
   await d.online()
-  await d.filled()
-  assert.ok(d.saved().some(body => body.includes("fresh after resolution" + id)))
+  assert.equal(d.router.summaries().find(item => item.sessionId === d.row.session)?.session.id, view)
+  const answer = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, input => d.bridge.liveRead(view, input))
+  assert.equal(answer.session.id, id, "the owner keeps its journal ID")
+  assert.equal(answer.sessionId, d.row.session)
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("fresh after resolution" + id))))
+  // A single surviving row after a cold boot must never reclaim the ambiguous selector.
+  await d.offline(d.sibling.conversation)
+  await assert.rejects(d.bridge.liveSnapshot(id), /devices disagree/)
+  const restored = await d.bridge.liveSnapshot(view)
+  assert.equal(restored?.session.id, view)
+  assert.ok(JSON.stringify(restored?.base?.entries).includes("fresh after resolution" + id))
+  assert.equal(d.state.waiting.length, 1)
+  assert.equal(d.prompts.length, 0)
 })
 
 test("a gap between withdrawal and ID reuse cannot redirect an open desktop or its draft", async t => {
@@ -2267,7 +2349,9 @@ test("a new listing clock suspends open overflow Fins until one matching parent 
   assert.ok(d.saved().some(body => body.includes(id)))
   await d.online()
   await t.waitFor(() => assert.equal(d.ids.length, count + 1))
-  await t.waitFor(async () => assert.ok((await d.routes()).includes(next.listedAt)))
+  // The router coalesces writes for a full second, exactly the default waitFor deadline.
+  // Allow the atomic write to finish before checking the persisted proof.
+  await t.waitFor(async () => assert.ok((await d.routes()).includes(next.listedAt)), { timeout: 3000 })
   // Keep the owner online past the refresh interval. A later head on this same device
   // cannot finish until the scheduler has examined both reactivated Fins.
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() })

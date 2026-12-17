@@ -1,3 +1,4 @@
+import { journalId } from "../contracts/placed-view.js"
 import { retainedTarget } from "@mako/protocol/retained-history"
 import { retainedCapture } from "./retained-pages.js"
 import type { ClientSession } from "@mako/protocol"
@@ -174,14 +175,23 @@ export class DesktopPeerReading {
   }
 
   /** Withdraw old placements before admitting replacements, even for the same conversation ID. */
-  listed(rows: readonly ListedSession[], only: ReadonlySet<string> | undefined, quiet: (device: string) => boolean): void {
+  listed(rows: readonly ListedSession[], only: ReadonlySet<string> | undefined, quiet: (device: string) => boolean, project?: (row: ListedSession) => ListedSession): void {
     const owners = new Set<string>()
     const activity = threadActivity(rows)
+    const projected = project ? rows.map(project) : rows
+    // A late collision changes the window address, never the disk identity. Retire
+    // callbacks before the replacement job can read the same verified page.
+    if (project) for (const row of projected) {
+      const id = journalId(row.conversation)
+      if (id === row.conversation) continue
+      const held = this.current(id)
+      if (held && held.session === row.session) this.suspend(held)
+    }
     const now = Date.now()
     // The owner can put the same compact roster on every Session. Consult it once per expired
     // Thread, using an already running Session where possible. A new Fin cannot renew its parent.
     const discovery = new Map<string, ListedSession>()
-    for (const row of rows) {
+    for (const row of projected) {
       if (!row.fins?.length || syncTier(Date.parse(activity.get(row.thread) ?? row.activityAt), false, now)) continue
       const owner = this.#account && readingOwner(this.#account, row)
       if (!owner || !this.#granted(owner)) continue
@@ -189,12 +199,12 @@ export class DesktopPeerReading {
       if (!previous || (busyRow(previous) !== busyRow(row) ? busyRow(row) : newerSession(row, previous)))
         discovery.set(row.thread, row)
     }
-    for (const row of rows) {
+    for (const row of projected) {
       const at = Date.parse(activity.get(row.thread) ?? row.activityAt)
       const busy = busyRow(row) || undefined
       const rosterOnly = !busy && discovery.get(row.thread) === row ? true : undefined
       const old = this.#rows.get(row.conversation)
-      if (only && !only.has(row.conversation) && old?.activity === at && old.busy === busy && old.rosterOnly === rosterOnly) continue
+      if (only && !only.has(journalId(row.conversation)) && old?.activity === at && old.busy === busy && old.rosterOnly === rosterOnly) continue
       const owner = this.#account && readingOwner(this.#account, row)
       if (!owner || !this.#granted(owner)) continue
       // A capped roster cannot speak for the Fins it omitted after a new listing.
@@ -202,11 +212,11 @@ export class DesktopPeerReading {
         row.fins?.length === LISTED_FINS ? row.listedAt : undefined,
         ...row.displayRevision === undefined ? [] : [row.displayRevision]])
       owners.add(row.conversation)
-      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision, retained: retainedTarget(row),
+      this.update({ ...owner, activity: at, online: !quiet(owner.device), revision, retained: retainedTarget(project ? { ...row, conversation: journalId(row.conversation) } : row),
         ...busy && { busy }, ...rosterOnly && { rosterOnly } })
     }
     for (const row of this.#rows.values()) {
-      if (!row.parent && (!only || only.has(row.conversation)) && !owners.has(row.conversation)) this.remove(row)
+      if (!row.parent && (!only || only.has(journalId(row.conversation))) && !owners.has(row.conversation)) this.remove(row)
     }
   }
 

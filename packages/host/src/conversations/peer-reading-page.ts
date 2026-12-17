@@ -1,3 +1,4 @@
+import { journalId } from "../contracts/placed-view.js"
 import type { RetainedTarget } from "@mako/protocol/retained-history"
 import type { Json } from "@mako/protocol"
 import { z } from "zod"
@@ -176,7 +177,7 @@ export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?:
     return { entries, next }
   }
   const identity = Identity.parse(value)
-  if (identity.session.id !== row.conversation || identity.session.harness !== row.harness ||
+  if (identity.session.id !== journalId(row.conversation) || identity.session.harness !== row.harness ||
       identity.threadId !== row.thread || identity.sessionId !== row.session ||
       (row.live && (!identity.epoch || olderLiveVersion(identity, row.live) !== false))) return
   const outputs = offers?.length ? pageOutputs(source, offers, !before && !blockStart && !start) : undefined
