@@ -1,4 +1,5 @@
 import { assessProviderResume } from "@mako/host/harnesses/provider-recovery"
+import { retryWords } from "@mako/host/contracts/delivery-retry"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -94,6 +95,7 @@ async function check(provider: string, fault: "identity" | "probe" | "mismatch" 
     const retry = request().retry!
     assert.ok(retry)
     assert.notEqual(retry.cause, "rate-limited", "identity/ownership verification is not a quota")
+    assert.equal(retryWords(retry, "the agent"), "Mako couldn’t verify that the agent can resume this session")
     assert.equal(retry.until, undefined, "verification never waits for an account reset")
     assert.ok(retry.at - retry.since <= 30_000, "the first re-verification is prompt")
     if (stop) await owner.cancel(id)
@@ -114,6 +116,7 @@ async function check(provider: string, fault: "identity" | "probe" | "mismatch" 
   }
 }
 
+assert.equal(retryWords({ cause: "launch-stalled", reason: "startup timeout" }, "Agent"), "Agent went quiet while starting")
 for (const harness of registeredHarnessIds()) {
   await check(harness, "identity")
   await check(harness, "probe")

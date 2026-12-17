@@ -1,6 +1,7 @@
 import { grokHome } from "@mako/sessions"
+import { parentOfAncestor } from "../../base/path-style.js"
 import { readFile, stat } from "node:fs/promises"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { z } from "zod"
 import { processIdentityMatches, START_READING_TOLERANCE_MS } from "../../base/process-liveness.js"
 import { probeOpenFiles } from "../open-files-probe.js"
@@ -94,9 +95,8 @@ export const grokProcessProbe: ProviderProcessProbe = {
   pollIntervalMs: 3_000,
   staleAfterMs: 10_000,
   async probe(signal, target) {
-    const marker = target?.path.lastIndexOf("/sessions/") ?? -1
-    if (target && marker < 0) return { kind: "unavailable", reason: "unsupported" }
-    const root = target && marker > 0 ? target.path.slice(0, marker) : grokHome(process.env)
+    const root = target ? parentOfAncestor(target.path, "sessions") : grokHome(process.env)
+    if (!root || !isAbsolute(root)) return { kind: "unavailable", reason: "unsupported" }
     const path = join(root, "active_sessions.json")
     let info
     try {

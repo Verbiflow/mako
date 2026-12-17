@@ -11,9 +11,18 @@ import { grokProcessProbe } from "@mako/host/harnesses/grok/process-probe"
 import { createCodexProcessProbe } from "@mako/host/harnesses/codex/process-probe"
 import { cursorProcessProbe } from "@mako/host/harnesses/cursor/process-probe"
 import { fileResumeEvidence, resumeVerdict } from "@mako/host/harnesses/native-continuation"
+import { parentOfAncestor } from "@mako/host/base/path-style"
 
 const codexProcessProbe = createCodexProcessProbe()
 const run = promisify(execFile)
+
+assert.equal(parentOfAncestor("C:\\Users\\someone\\.claude\\projects\\work\\id.jsonl", "projects"), "C:\\Users\\someone\\.claude")
+assert.equal(parentOfAncestor("d:\\projects\\account/projects\\work/id.jsonl", "projects"), "D:\\projects\\account")
+assert.equal(parentOfAncestor("\\\\server\\share\\account\\sessions\\work\\id\\updates.jsonl", "sessions"), "\\\\server\\share\\account")
+assert.equal(parentOfAncestor("D:\\sessions\\work\\id\\updates.jsonl", "sessions"), "D:\\")
+assert.equal(parentOfAncestor("/Users/someone\\projects\\work/id.jsonl", "projects"), undefined)
+assert.equal(parentOfAncestor("/Users/someone/projects-old/work/id.jsonl", "projects"), undefined)
+assert.equal(parentOfAncestor("relative/projects/work/id.jsonl", "projects"), undefined)
 
 /**
  * Node under another name, a native executable that stays up. macOS kills a copy whose signature no longer matches
@@ -39,6 +48,11 @@ try {
   const binding = { id, provider: "claude", nativeId: id, path, coveredBlocks: 0, includesBase: false }
   const probe = claudeProcessProbeFor(join(root, "unrelated-default-home"))
   assert.equal((await resumeVerdict(binding, probe)).kind, "held", "custom-account registry owns its source even when the default registry is absent")
+  const alternate = path.replaceAll("\\", "/")
+  assert.equal((await resumeVerdict({ ...binding, path: alternate }, probe)).kind, "held")
+  assert.equal((await resumeVerdict({ ...binding, path: join(root, "unknown", id) }, probe)).kind, "unavailable")
+  await rm(join(profile, "sessions", "active.json"))
+  assert.equal((await resumeVerdict(binding, probe)).kind, "resumable", "the same binding may reopen after the registered process leaves")
   await writeFile(join(profile, "sessions", "active.json"), JSON.stringify({ pid: process.pid }))
   assert.equal((await resumeVerdict(binding, probe)).kind, "unavailable", "an unidentifiable live record is incomplete evidence, not an empty registry")
   await writeFile(join(profile, "sessions", "active.json"), JSON.stringify({ sessionId: id, pid: process.pid, state: "working" }))
