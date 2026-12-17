@@ -64,7 +64,7 @@ type Work = {
  * the next host), and a Thread outside a worktree.
  */
 // Project registration resolves symlinks, including those in the system temporary directory.
-const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-cloud-moves-")))
+const root = realpathSync(mkdtempSync(join(tmpdir(), "thread-moves-")))
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
