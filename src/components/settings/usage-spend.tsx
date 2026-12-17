@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 import { descriptorFor } from "@/state/descriptors"
 import { setPref, usePrefs } from "@/state/prefs"
 import { useThreads } from "@/state/threads"
-import { loadUsage } from "@/state/usage"
+import { loadUsage, refreshAccountUsage } from "@/state/usage"
 import { UsageChart } from "./usage-chart"
 import { TypeSplit } from "./usage-share-bar"
 import { UsagePrices } from "./usage-prices"
@@ -85,6 +85,7 @@ export function SpendOverview() {
         <IconAction label="Read usage again" size="xs" disabled={read.reading} aria-busy={read.reading} onClick={() => {
             setRead((previous) => ({ summary: previous.summary, reading: true }))
             setGeneration((value) => value + 1)
+            refreshAccountUsage()
           }}>
           <Spinner icon={RefreshCwIcon} turning={read.reading && Boolean(read.summary)} className="size-3.5" />
         </IconAction>

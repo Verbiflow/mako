@@ -4,7 +4,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { cloudMachinesStore, type MachineSetup } from "@/state/cloud-machines"
 
 /**
- * What a cloud Thread's machine controls ask of the host (the Cloud chip's popover, Settings › Usage's machine time),
+ * What a cloud Thread's machine controls ask of the host,
  * apart from the store every window reads at start (`cloud-machines.ts`): loaded with the pieces that use them.
  */
 
@@ -38,13 +38,6 @@ export async function keepAwake(conversationId: string, hour: boolean): Promise<
   } finally {
     cloudMachinesStore.set((state) => ({ ...state, keeping: Object.fromEntries(Object.entries(state.keeping).filter(([id]) => id !== conversationId)) }))
   }
-}
-
-/** The account's machine time by Thread over the week; null from a cloud that doesn't say. */
-export async function readMachineTime(): Promise<void> {
-  if (!hasBridge()) return
-  const time = await getMako().cloudMachineTime().catch(() => undefined)
-  if (time !== undefined) cloudMachinesStore.set((state) => ({ ...state, time }))
 }
 
 function setupSaid(folder: string, setup: MachineSetup): void {
