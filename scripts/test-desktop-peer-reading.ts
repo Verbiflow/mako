@@ -59,6 +59,7 @@ async function pair(t: TestContext, count = 1, options: {
   harness?: string
   olderRoster?: boolean
   largeTree?: boolean
+  largeRequests?: boolean
   smallTree?: boolean
   giantEntry?: boolean
   includeChildren?: boolean
@@ -151,6 +152,8 @@ async function pair(t: TestContext, count = 1, options: {
       agent.child.origin = "linked"
       agent.detail = "Check the history of this work. ".repeat(120)
     }
+  }
+  if (options.largeTree || options.largeRequests) {
     for (let i = 0; i < 220; i++) queued.push({ id: randomUUID(), status: "completed", attachments: [],
       text: "Previous request " + i + " " + "Review the earlier conversation and verify delivery. ".repeat(140) })
   }
@@ -438,7 +441,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { home, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -917,6 +920,42 @@ test("a restarted owner can refresh a streamed Session before another batch, eve
 test("a desktop starts a passive head without a foreground open", async (t) => {
   const d = await pair(t)
   await t.waitFor(() => assert.equal(d.operations[0]?.passive, true))
+})
+
+test("a lost multipart older page does not block the first selection of its verified head", async t => {
+  const d = await pair(t, 1, { largeRequests: true, publishOutputs: async (_, _row, _root, blocks) => {
+    blocks.unshift({ type: "text", id: "earlier", text: "x".repeat(300_000) })
+  } })
+  const id = d.row.conversation
+  let interrupted = false
+  d.state.before = async key => {
+    if (key !== id || interrupted || d.ids.filter(value => value === id).length !== 2) return
+    interrupted = true
+    // Unfinished pages from other readers evict the pending older part before it arrives.
+    const other = d.page(d.sibling)
+    other.requests = []
+    other.blocks = [{ type: "text", text: "x".repeat(300_000) }]
+    other.revision++
+    for (let n = 0; n < 8; n++)
+      await d.reader.read(other.session.id, { kind: "snapshot", passive: "project" }, async () => other)
+  }
+  await d.filled()
+  await t.waitFor(() => assert.equal(d.state.failures, 1))
+  assert.ok(interrupted)
+  const start = performance.now()
+  const count = d.operations.length
+  const bytes = d.state.bytes + d.state.requestBytes
+  const first = await readHistoryParts<LiveSnapshot>({ kind: "snapshot", opening: true }, part => d.bridge.liveRead(id, part))
+  t.diagnostic(JSON.stringify({ ms: performance.now() - start, calls: d.operations.length - count,
+    bytes: d.state.bytes + d.state.requestBytes - bytes, preview: !!first.copy?.preview }))
+  assert.ok(first.copy?.preview && first.copy.recovering && first.copy.partial)
+  assert.equal(first.base?.entries.length, 1)
+  assert.equal(d.operations.length, count)
+  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /refresh/i)
+  assert.equal(d.prompts.length, 0)
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /shared/)
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot", opening: true }), /shared/)
 })
 
 test("a foreground selection and joined callers bypass backfill, and the head is reused", async t => {

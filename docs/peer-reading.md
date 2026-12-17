@@ -66,8 +66,15 @@ flight and at most one per device. Received payload bytes delay subsequent pages
 A page can burst up to eight frames and 2 MiB of accepted JSON. A continuously changing conversation
 gets a newest read at most every ten seconds. After 32 newest reads an older page gets a turn.
 A disconnected device waits for a link event. An expired older cursor or interrupted multipart
-record can reacquire the newest page once if the owner reports expiry. Restart resumes
-a partial copy only when the epoch, revision and newest page still match.
+record can reacquire the newest page once if the owner reports expiry. A renewed older
+cursor can expire again if it waits behind the entire backlog. On older turns, renewed
+cursors rotate ahead of ordinary backfill until complete or stopped by the same limits.
+Restart resumes a partial copy only when the epoch, revision and newest page still match.
+
+Losing an older view or multipart record leaves an authorized, revision-matched newest page
+available for a draft-only preview while the window checks with the owner. It cannot confirm
+a live view. A changed native history, a failed newest read or an access refusal still blocks
+the preview.
 
 A background snapshot or earlier request carries the optional `passive: "peer"` hint. The
 owner frames one bounded page after applying publication rules. It sends the entries and
@@ -88,6 +95,10 @@ remain, consumed once in order. At most eight such tails use spare capacity, eac
 2 MiB of JSON. Pressure drops the least recently used tail first. A disconnect therefore
 cannot hold a read slot or displace a foreground stream. A missing tail follows the usual
 expired-read path. A window can still request its own parts ahead and repeat them.
+A speculative request can reach the end while earlier parts are still in flight. After
+keeping the newest answer, the bounded replay cache favors those missing parts over replies
+already served. Passive pages share history views with windows but never count toward the
+four conversations kept resident because a window recently read them.
 
 The separate SQLite file is capped at 512 MiB, plus SQLite's temporary rollback journal. Older
 reads stop at half capacity to reserve room for newest pages. A copy holds at most 64 pages and

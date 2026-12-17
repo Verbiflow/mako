@@ -184,6 +184,81 @@ test("a malformed cursor or a never-ending multipart answer cannot advance the c
   assert.equal(calls, 8)
 })
 
+test("foreground parts arriving after the last part outrank completed replays", async t => {
+  const owner = new LiveHistoryReader()
+  const row = listed()
+  const source = snapshot(row)
+  source.blocks = [{ type: "text", text: "x".repeat(1_200_000) }]
+  const read = (input: LiveHistoryRead) => owner.read(row.conversation, input, async () => source)
+  const resume = Promise.withResolvers<void>()
+  const ahead = Promise.withResolvers<void>()
+  const bytes: number[] = []
+  const started = performance.now()
+  const opening = readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, async input => {
+    if (input.kind === "part" && input.offset === bytes[0]) await resume.promise
+    const frame = await read(input)
+    bytes.push(Buffer.byteLength(frame.data))
+    if (frame.next === null && frame.data) ahead.resolve()
+    return frame
+  })
+  await ahead.promise
+  const other = listed()
+  for (let n = 0; n < 12; n++) {
+    await owner.read(other.conversation, { kind: "snapshot" }, async () => snapshot(other))
+    await read({ kind: "snapshot", passive: "peer", wide: true })
+  }
+  resume.resolve()
+  const result = await opening
+  t.diagnostic(JSON.stringify({ frames: bytes.length, bytes: bytes.reduce((sum, n) => sum + n, 0), ms: performance.now() - started }))
+  assert.deepEqual(result.blocks, source.blocks)
+})
+
+test("abandoned speculative reads share the existing replay budget and yield to the newest answer", () => {
+  const records = new HistoryRecords()
+  const source = { type: "text" as const, text: "x".repeat(2 * LIVE_HISTORY_CHUNK_CHARS) }
+  const keys = Array.from({ length: 12 }, () => {
+    const { record } = records.open("one", source)
+    records.part("one", record, 2 * LIVE_HISTORY_CHUNK_CHARS)
+    return record
+  })
+  const latest = records.open("one", null)
+  assert.deepEqual(records.part("one", latest.record, 0), latest)
+  assert.equal(keys.filter(key => records.holds("one", key)).length, 7)
+  records.released("one")
+  assert.throws(() => records.part("one", keys.at(-1)!, LIVE_HISTORY_CHUNK_CHARS), /expired/)
+})
+
+test("passive pages do not count as windows or displace their resident conversations", async t => {
+  const advance = clock(t)
+  const owner = new LiveHistoryReader()
+  const row = listed()
+  const source = snapshot(row, 81)
+  const read = (input: LiveHistoryRead) => owner.read(row.conversation, input, async () => source)
+  const first = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, read)
+  const { token, before } = first.history!
+  assert.ok(before)
+  const others = Array.from({ length: 6 }, listed)
+  for (const other of others) {
+    await advance()
+    const get = (input: LiveHistoryRead) => owner.read(other.conversation, input, async () => snapshot(other, 81))
+    const page = await peerPage(other, undefined, get)
+    assert.ok(page?.next)
+    await peerPage(other, page.next, get)
+    await get({ kind: "snapshot", passive: "project" })
+  }
+  // LiveRecords can release an otherwise idle resident if its window is no longer shown.
+  if (!owner.shown(row.conversation)) owner.released(row.conversation)
+  t.diagnostic(JSON.stringify({ foreground: owner.shown(row.conversation), passive: others.filter(other => owner.shown(other.conversation)).length }))
+  const older = await readHistoryParts<LiveHistoryPage>({ kind: "earlier", token, before }, read)
+  assert.equal(older.blocks.length, 1)
+  assert.ok(others.every(other => !owner.shown(other.conversation)))
+  await advance(600_001)
+  await peerPage(row, undefined, read)
+  assert.equal(owner.shown(row.conversation), false)
+  await read({ kind: "snapshot" })
+  assert.equal(owner.shown(row.conversation), true)
+})
+
 test("interrupted peer pages cannot exhaust the owner or replace a window's pinned answer", async () => {
   const row = listed()
   const source = snapshot(row)
@@ -700,6 +775,68 @@ test("a large page runs against the byte budget and the per-copy ceiling leaves 
   const store = new PeerReadingStore(path)
   assert.ok(store.head(readingId(row))!.bytes <= 4 * 1024 * 1024)
   store.close()
+})
+
+test("an expired cursor can advance after one reopen even when the older queue outlasts a view", async t => {
+  const advance = clock(t)
+  const owner = new LiveHistoryReader()
+  const rows = Array.from({ length: 187 }, listed)
+  const calls = { heads: 0, older: 0, expired: 0, bytes: 0 }
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => {
+      if (input.kind === "snapshot") calls.heads++
+      if (input.kind === "earlier") calls.older++
+      try {
+        const frame = await owner.read(key.conversation, input, async () => snapshot({ ...rows[0]!, ...key }, 161))
+        calls.bytes += Buffer.byteLength(frame.data)
+        return frame
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("history view expired")) calls.expired++
+        throw error
+      }
+    },
+  })
+  for (const row of rows) cache.update(row)
+  // One simulated device. Even small pages can wait over ten minutes behind slow round trips.
+  for (let n = 0; n < rows.length * 5; n++) await advance(3500)
+  let complete = 0
+  for (const row of rows) if ((await capture(cache, row))?.snapshot.base?.total === 161) complete++
+  t.diagnostic(JSON.stringify({ ...calls, complete }))
+  assert.ok(calls.expired > 0)
+  assert.ok(calls.heads <= rows.length * 2)
+  assert.equal(complete, rows.length)
+})
+
+test("a renewed older cursor still yields to a working head and stops on withdrawal", async t => {
+  const advance = clock(t)
+  const owner = new LiveHistoryReader()
+  const row = listed()
+  const active: PeerReadingRow = { ...listed(), busy: true }
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => {
+      const working = key.conversation === active.conversation
+      calls.push(working ? "active" : input.kind)
+      return owner.read(key.conversation, input, async () => working ? snapshot(active) : snapshot(row, 161))
+    },
+  })
+  cache.update(row)
+  await advance()
+  owner.released(row.conversation)
+  await advance(1000)
+  await advance(10_000)
+  assert.deepEqual(calls, ["snapshot", "earlier", "snapshot"])
+  cache.update(active)
+  await advance(1000)
+  assert.equal(calls.at(-1), "active")
+  await advance(1000)
+  assert.equal((await capture(cache, row))?.snapshot.base?.total, 160)
+  cache.remove(row)
+  await advance(10_000)
+  assert.equal(await capture(cache, row), null)
+  assert.deepEqual(calls, ["snapshot", "earlier", "snapshot", "active", "earlier"])
 })
 
 test("when an owner's cursor expires the next snapshot resumes once without mixing history", async (t) => {

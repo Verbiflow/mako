@@ -35,7 +35,7 @@ const SHOWN_MOST = 4
  * A capture a window reads from. `cold`: its blocks are read where the journal lies, a page at a time, under a read
  * transaction the view holds until it's let go (`ColdJournal`); `snapshot.blocks` is then empty.
  */
-interface View { id: string; snapshot: LiveSnapshot; used: number; cold?: ColdJournal; prior?: string[] }
+interface View { id: string; snapshot: LiveSnapshot; used: number; shownAt?: number; cold?: ColdJournal; prior?: string[] }
 
 /** A parent can gain or lose Fins without another journal write, including while it stays cold. */
 function sameRoster(left: LiveSnapshot, right: LiveSnapshot): boolean {
@@ -131,7 +131,8 @@ export class LiveHistoryReader {
   shown(id: string, now = Date.now()): boolean {
     const latest = new Map<string, number>()
     for (const view of this.views.values())
-      if (!view.cold && now - view.used < SHOWN_MS) latest.set(view.id, Math.max(latest.get(view.id) ?? 0, view.used))
+      if (!view.cold && view.shownAt !== undefined && now - view.shownAt < SHOWN_MS)
+        latest.set(view.id, Math.max(latest.get(view.id) ?? 0, view.shownAt))
     if (!latest.has(id)) return false
     return [...latest].sort((left, right) => right[1] - left[1]).slice(0, SHOWN_MOST).some(([shown]) => shown === id)
   }
@@ -177,7 +178,7 @@ export class LiveHistoryReader {
     return this.capture(snapshot) as Result
   }
 
-  capture(snapshot: LiveSnapshot, from?: LiveHistoryCursor, cold?: ColdJournal): LiveSnapshot {
+  capture(snapshot: LiveSnapshot, from?: LiveHistoryCursor, cold?: ColdJournal, passive = false): LiveSnapshot {
     const held = [...this.views].find(([, view]) => view.id === snapshot.session.id &&
       view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision)
     let token = held?.[0] ?? randomUUID()
@@ -194,11 +195,10 @@ export class LiveHistoryReader {
         token = randomUUID()
         view.snapshot = { ...view.snapshot, nativeAgents: snapshot.nativeAgents, fins: snapshot.fins, children: snapshot.children }
       }
-      this.touchView(token, view)
     } else {
       view = { id: snapshot.session.id, snapshot, used: Date.now(), ...cold && { cold } }
-      this.views.set(token, view)
     }
+    this.touchView(token, view, passive)
     this.pruneSoon()
     return historyCapture(token, view.snapshot, this.versions, from, blocksOf(view))
   }
@@ -244,16 +244,16 @@ export class LiveHistoryReader {
             held.snapshot.revision === captured.revision && captured.revision === input.ifCurrent?.revision &&
             sameRoster(held.snapshot, captured)) {
           cold?.journal.close()
-          this.touchView(input.ifCurrent.token, held)
+          this.touchView(input.ifCurrent.token, held, !!input.passive)
           value = { kind: "unchanged", token: input.ifCurrent.token, revision: captured.revision, epoch: captured.epoch }
-        } else value = this.capture(captured, input.epoch !== undefined && input.epoch === captured.epoch ? input.from : undefined, cold?.journal)
+        } else value = this.capture(captured, input.epoch !== undefined && input.epoch === captured.epoch ? input.from : undefined, cold?.journal, !!input.passive)
       }
     } else {
       const current = this.views.get(input.token)
       const prior = current ? undefined : [...this.views].find(([, view]) => view.id === id && view.prior?.includes(input.token))
       const view = current ?? prior?.[1]
       if (!view || view.id !== id) throw this.expired(id, input.token, view)
-      this.touchView(prior?.[0] ?? input.token, view)
+      this.touchView(prior?.[0] ?? input.token, view, input.kind === "earlier" && !!input.passive)
       if (input.kind === "earlier" || input.kind === "range") {
         const before = input.kind === "earlier" ? input.before : input.to
         const base = view.snapshot.base
@@ -387,8 +387,10 @@ export class LiveHistoryReader {
     return new Error(HISTORY_VIEW_EXPIRED)
   }
 
-  private touchView(token: string, view: View): void {
+  private touchView(token: string, view: View, passive: boolean): void {
     view.used = Date.now()
+    // Backfill uses the same capture, but cannot pin it as a window or displace one.
+    if (!passive) view.shownAt = view.used
     this.views.delete(token)
     this.views.set(token, view)
   }
