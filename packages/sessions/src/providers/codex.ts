@@ -1,3 +1,4 @@
+import { sessionPathBelow } from "../linked-paths.js"
 import { createHash } from "node:crypto"
 import { existsSync, realpathSync, statSync, type Stats } from "node:fs"
 import { z } from "zod"
@@ -466,7 +467,7 @@ export class CodexProvider implements SessionProvider {
         }
       : ref
     followCurrentCwd(next, turnCwd)
-    if (file.path.startsWith(`${this.archivedRoot}/`)) {
+    if (sessionPathBelow(this.archivedRoot, file.path)) {
       next.nativeArchived = true
       // Unarchiving sets the rollout's mtime and archiving keeps it, so each
       // archive has its own; `migrate-rollouts` rewrites the file but keeps it.

@@ -1,3 +1,4 @@
+import { sessionPathBelow } from "../linked-paths.js"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
@@ -30,10 +31,12 @@ const AGENT_TOOLS = new Set(["Agent", "Task"])
 
 /** The session a subagent transcript belongs to, when `path` is one under `roots`. */
 export function claudeChildPath(path: string, roots: readonly string[]): { parentPath: string; sessionId: string; agentId: string } | null {
-  const match = /^(.+)\/([^/]+)\/subagents\/agent-([^/]+)\.jsonl$/.exec(path)
-  if (!match || !roots.some((root) => path.startsWith(`${root}/`))) return null
-  const [, project, sessionId, agentId] = match
-  if (!project || !sessionId || !agentId || dirname(project) === project) return null
+  const agentId = /^agent-(.+)\.jsonl$/.exec(basename(path))?.[1]
+  if (!agentId || basename(dirname(path)) !== "subagents" || !roots.some(root => sessionPathBelow(root, path))) return null
+  const session = dirname(dirname(path))
+  const sessionId = basename(session)
+  const project = dirname(session)
+  if (!sessionId || dirname(project) === project) return null
   return { parentPath: join(project, `${sessionId}.jsonl`), sessionId, agentId }
 }
 
