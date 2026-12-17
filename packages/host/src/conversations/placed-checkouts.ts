@@ -443,7 +443,7 @@ export class PlacedCheckouts {
         for (let n = 2; await lstat(folder).then(() => true, missing); n += 1) folder = join(this.deps.projects, `${base}-${n}`)
         await check()
         await rename(making, folder)
-        hostLog("agents", "cloned a project", { repositories: members.length, folder, ms: Math.round(performance.now() - began) })
+        hostLog("agents", "cloned a project", { repositories: members.length, ...!signal && { folder }, ms: Math.round(performance.now() - began) })
         return { folder }
       } finally {
         await rm(privateDir, { recursive: true, force: true })
