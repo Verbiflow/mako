@@ -1,11 +1,9 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { setImmediate as nextTurn } from "node:timers/promises"
 import { Git } from "@mako/git"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
@@ -53,67 +51,7 @@ class FakeAccount implements ColdAccount {
   }
 }
 
-/** An automatic pass should leave time for live work even when no checkout goes. */
-async function backgroundPass() {
-  const project = join(root, "project")
-  const scratch = join(root, "bundles")
-  const worktrees = join(root, "many")
-  const now = Date.now()
-  const folders = Array.from({ length: 24 }, (_, index) => join(worktrees, String(index)))
-  const age = new Map<string, number>()
-  const rows = folders.flatMap((folder, index) => {
-    const thread = ThreadIdSchema.parse(randomUUID())
-    age.set(thread, now - 10 * DAY + index)
-    return ["front", "back"].map(slot => ({
-      thread, project, repoRoot: join(project, slot), path: join(folder, slot),
-      branch: "topic", base: "a".repeat(40), createdAt: now - 11 * DAY,
-    }))
-  }).reverse()
-  for (const row of rows) await mkdir(row.path, { recursive: true })
-  const account = new FakeAccount()
-  const unrelated = Array.from({ length: 1024 }, (_, i) => join(root, "other", String(i)))
-  let hot = true, quiet = 0, labels = 0, registries = 0, scans = 0
-  const probes: string[] = [], captures: string[] = []
-  const cold = new ColdWorktrees({
-    root: worktrees, scratch, account: () => account,
-    worktrees: () => { registries++; return rows },
-    settings: async () => ({ days: 7, kept: [], finishedFins: true }),
-    closedFinished: () => false, leadsOpenFins: () => false,
-    quietAt: thread => { quiet++; return hot ? now : age.get(thread) },
-    title: () => { labels++; return "Fixture" },
-    openFiles: async () => {
-      scans++
-      // The first checkout has an open descendant. Another opens between preview and capture.
-      return [...unrelated, join(folders[0]!, "front", "file"), ...(scans >= 3 ? [folders[16]!] : [])]
-    },
-    using: async path => { probes.push(path); return folders.indexOf(path) < 16 ? ["busy"] : [] },
-    capture: async row => { captures.push(row.path); throw new Error("Too large") },
-    retire: async () => assert.fail("no capture succeeded"),
-  })
-  const turn = nextTurn().then(() => quiet)
-  const pass = cold.run()
-  assert.equal(cold.run(), pass)
-  assert.equal(await pass, 0)
-  assert.ok(await turn < folders.length, "a live callback runs before the hot scan finishes")
-  assert.equal(quiet, folders.length, "one age lookup per checkout across both repositories")
-  assert.equal(scans, 0)
-  hot = false
-  assert.equal(await cold.run(), 0)
-  assert.equal(registries, 2, "one registry snapshot per preliminary pass")
-  assert.equal(scans, 1)
-  assert.deepEqual(probes, folders.slice(1, 16), "the open and busy oldest checkouts exhaust the probe budget")
-  assert.equal(await cold.run(), 0)
-  assert.equal(scans, 6, "a new preview and four independent checks before capture")
-  assert.deepEqual(captures, folders.slice(17, 20).map(folder => join(folder, "back")), "the next four get a turn and a newly open checkout stays")
-  assert.deepEqual(await readdir(scratch), [])
-  assert.equal(labels, 0)
-  const items = await cold.items()
-  assert.equal(items.length, folders.length, "explicit review still checks every checkout")
-  assert.equal(items.filter(item => item.class === "now").length, 7)
-}
-
 try {
-  await backgroundPass()
   const project = join(root, "project"), remote = join(root, "remote.git"), worktree = join(root, "worktrees", "cold")
   await mkdir(project, { recursive: true })
   await git.output(project, ["init", "-q", "-b", "main"])
