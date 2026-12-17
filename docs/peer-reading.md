@@ -219,6 +219,10 @@ The composer identifies the saved copy and keeps the draft on this desktop. The 
 advances the live cursor or grants permission to send. After a restart the first open still
 checks with the owner, even if a matching page was prefetched.
 
+While a first read is in flight, a change to the list of Fins alone can update the
+sidebar without restarting that read. The owner, placement and live version must still
+match. A reconnect requires confirmation again.
+
 Returning to a loaded Thread can skip that check when its live view token, epoch and revision
 match a confirmed answer on the same uninterrupted numbered subscription. A Fin also needs
 its original parent and roster evidence. This is a desktop selection hint, stripped before

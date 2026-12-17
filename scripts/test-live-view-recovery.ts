@@ -364,11 +364,19 @@ const window = (id: string) => {
   })
   listLive([summary])
   acpStore.set({ activeKey: id })
-  assert.ok(await hydrateLive(id))
+  const firstPage = hydrateLive(id)
+  const fins = listedFins(agents.slice(-100))
+  for (let i = 1; i <= 20; i++) {
+    const roster = fins?.slice(0, i)
+    listLive([{ ...summary, fins: roster, children: rollup(finsAsChildren(roster)) }])
+    assert.equal(acpStore.get().conversations[id]?.hydrated, false, "a roster does not confirm the first page")
+  }
+  assert.ok(await firstPage)
+  assert.deepEqual(calls, [id], "changes to the same owner's roster do not restart a first read")
+  assert.equal(window(id).nativeAgents?.agents.length, 130)
   for (let n = 0; n < 661; n++) applyLiveBatch({ id, epoch: owner.epoch, revision: ++owner.revision, updates: [] })
   const before = window(id)
   assert.equal(before.revision, owner.revision)
-  const fins = listedFins(agents.slice(-100))
   const update = { ...summary, revision: owner.revision, fins, children: rollup(finsAsChildren(fins)) }
   listLive([update])
   await tick()
