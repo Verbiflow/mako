@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
+import type { SessionPublication } from "../threads/index.js"
+import { publishedWork } from "./fin-window.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
 import { HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type HistoryBlocks, type HistoryValue } from "../contracts/history-pages.js"
@@ -200,8 +202,8 @@ export class LiveHistoryReader {
     return historyCapture(token, view.snapshot, this.versions, from, blocksOf(view))
   }
 
-  async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer): Promise<LiveHistoryChunk> {
-    try { return await this.readValue(id, input, snapshot, coldOpen, offer) }
+  async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication): Promise<LiveHistoryChunk> {
+    try { return await this.readValue(id, input, snapshot, coldOpen, offer, published) }
     catch (error) {
       if (error instanceof HistoryCursorError) hostLog("history", "a read named a cursor outside its retained view", {
         conversation: id, kind: input.kind, ...error.facts,
@@ -210,7 +212,7 @@ export class LiveHistoryReader {
     }
   }
 
-  private async readValue(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer): Promise<LiveHistoryChunk> {
+  private async readValue(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication): Promise<LiveHistoryChunk> {
     if (this.pruneDue) this.prunePending()
     else if (Date.now() - this.pruned > PRUNE_MS) this.pruneViews()
     this.records.prune()
@@ -286,6 +288,9 @@ export class LiveHistoryReader {
       }
       if (value === undefined) throw new Error("That retained history item is unavailable.")
     }
+    // Filter after capture. Local and remote readers can hold the same pinned view.
+    if (published && input.kind === "snapshot" && value && "session" in value && "blocks" in value)
+      value = publishedWork(value, published)
     const frame = this.records.open(id, value, input.kind === "snapshot" && input.wide)
     if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length <= 128 * 1024 &&
         value && "session" in value && "blocks" in value) {

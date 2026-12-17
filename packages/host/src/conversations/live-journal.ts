@@ -715,36 +715,76 @@ export function bindingMetadata({ session, control }: Pick<LiveSnapshot, "sessio
   return { path: binding.path, pin: binding.account === "" ? null : binding.account }
 }
 
-/** A path recorded after a first send is normal. A resume, imported base or transfer is not a fresh launch. */
-export function reviewLaunch(root: string, summary: LiveSummary, session: string, tab: boolean, path: string) {
+/** Every additional binding must be an accepted handoff in this journal. A return to
+ * a previous binding is valid, as is a reconnect on the first binding. */
+function reviewedBindings(control: NonNullable<LiveSnapshot["control"]>, summary: LiveSummary,
+  records: readonly { harness: string; nativeId: string; path: string }[], split: boolean) {
+  const { bindings, transfers, questions } = control
+  const original = bindings[0]
+  if (!original || original.id !== summary.session.id || !original.includesBase ||
+    bindings.length !== records.length || (!split && (transfers.length || questions?.length)) ||
+    new Set(bindings.map(binding => binding.id)).size !== bindings.length ||
+    new Set(bindings.map(binding => binding.path)).size !== bindings.length) return
+  for (const [index, binding] of bindings.entries()) {
+    const listed = summary.nativeIds?.[index]
+    if (!binding.nativeId || !binding.path || binding.resumed || binding.seeded || binding.lost || binding.accountFrom ||
+      listed?.provider !== binding.provider || listed.nativeId !== binding.nativeId ||
+      summary.nativePaths?.[index] !== binding.path || !records.some(record => record.harness === binding.provider &&
+        record.nativeId === binding.nativeId && record.path === binding.path)) return
+  }
+  const seen = new Set([original.id])
+  const requests = new Set<string>()
+  let active = original
+  for (const transfer of transfers) {
+    const { input, state } = transfer
+    if (state.kind !== "accepted" || state.carried === "native" || state.nativeForkDeclined || transfer.first ||
+      requests.has(input.id) || (input.bindingId && input.bindingId !== state.bindingId)) return
+    const target = bindings.find(binding => binding.id === state.bindingId)
+    if (!target || target.provider !== input.provider || (!seen.has(target.id) && bindings[seen.size] !== target)) return
+    requests.add(input.id)
+    seen.add(target.id)
+    active = target
+  }
+  if (seen.size !== bindings.length || active.id !== control.activeBindingId || active.provider !== summary.session.harness ||
+    active.nativeId !== summary.session.nativeId || (summary.threadPath && active.path !== summary.threadPath)) return
+  // Dismissal by itself proves nothing. An independently retired question can no longer be answered.
+  for (const question of questions ?? []) {
+    const binding = bindings.find(item => item.id === question.bindingId)
+    if (!binding || binding.nativeId !== question.native.sessionId ||
+      question.native.questions.some(item => item.isSecret || (!question.retired && !question.answered?.includes(item.id)))) return
+  }
+  return original
+}
+
+/** Reopen the journal at confirmation. A snapshot that misses pending WAL entries cannot prove a launch. */
+export function reviewLaunch(root: string, summary: LiveSummary, session: string, tab: boolean,
+  records: readonly { harness: string; nativeId: string; path: string }[], split: boolean) {
   const { id, harness, nativeId } = summary.session
   if (!UuidSchema.safeParse(id).success) return
   try {
     const file = join(realpathSync(root), id + ".sqlite")
     if (realpathSync(file) !== file) return
-    const { database } = openReadOnly(file)
+    const { database, access } = openReadOnly(file)
     try {
       database.exec("BEGIN")
       const text = metadataRow(database)
-      if (!text) return
+      if (!text || (access !== "live" && statSync(file + "-wal", { throwIfNoEntry: false })?.size)) return
       const saved = MetadataSchema.parse(JSON.parse(text))
       const { control, baseSource } = saved
-      const binding = control?.bindings[0]
       const progress = database.prepare("SELECT revision FROM progress WHERE id=1").get()
-      if (!control || control.ancestry || control.merges.length || control.transfers.length || control.questions?.length ||
+      if (!control || control.ancestry || control.merges.length || control.asks?.length ||
         saved.permissions.length || saved.baseSupplied !== undefined || saved.createdAt !== summary.createdAt ||
         saved.session.id !== id || saved.session.harness !== harness || saved.session.nativeId !== nativeId ||
         saved.session.status === "running" || saved.session.status === "starting" ||
         saved.threadPath !== summary.threadPath || Math.max(saved.revision, Number(progress?.revision ?? 0)) !== summary.revision ||
-        ((tab || control.session !== undefined) && control.session !== session) ||
-        control.bindings.length !== 1 || control.activeBindingId !== id || binding?.id !== id || binding.resumed ||
-        binding.lost || binding.seeded || !binding.includesBase || binding.nativeId !== nativeId ||
-        binding.provider !== harness || binding.path !== path) return
-      if (baseSource && (baseSource.path !== path || baseSource.nativeId !== nativeId || baseSource.harness !== harness)) return
+        ((tab || control.session !== undefined) && control.session !== session)) return
+      const original = reviewedBindings(control, summary, records, split)
+      if (!original || (baseSource && (baseSource.path !== original.path || baseSource.nativeId !== original.nativeId ||
+        baseSource.harness !== original.provider))) return
       const base = database.prepare(`SELECT json_extract(value,'$.ref.harness') AS harness,
         json_extract(value,'$.ref.nativeId') AS native, json_extract(value,'$.ref.path') AS path
         FROM base WHERE id=1 AND json_type(value)<>'null'`).get()
-      if (base && (!baseSource || base.path !== path || base.native !== nativeId || base.harness !== harness)) return
+      if (base && (!baseSource || base.path !== original.path || base.native !== original.nativeId || base.harness !== original.provider)) return
       return createHash("sha256").update(text).update(JSON.stringify(base ?? null)).digest("hex")
     } finally {
       database.close()

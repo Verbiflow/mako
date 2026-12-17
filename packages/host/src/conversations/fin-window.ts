@@ -1,3 +1,5 @@
+import type { SessionPublication } from "../threads/index.js"
+import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { LISTED_FINS, type ListedFin, type ReportedSession } from "@mako/protocol/thread-listing"
 import { childStateOf, listedFins } from "../contracts/children.js"
 import type { NativeAgent } from "../contracts/native-agents.js"
@@ -55,4 +57,23 @@ export function ownerFins(
 
 export function keepsParent(row: ReportedSession, now: number): boolean {
   return !!row.apex || !!finActivity(row)?.some(fin => fin.decision || syncTier(fin.at, fin.busy, now) !== undefined)
+}
+
+/** A review admits a Session, never the Fins it names. Apply the same rule to the
+ * captured page and subsequent updates without changing the owner's local view. */
+export function publishedWork<T extends Pick<LiveSnapshot, "control" | "nativeAgents" | "fins" | "children">>(
+  value: T, published: SessionPublication,
+): T {
+  const { nativeAgents, control, fins } = value
+  const agents = nativeAgents?.agents.filter(agent => !agent.child || published.threads.has(agent.child.thread))
+  const listed = fins?.filter(fin => published.threads.has(fin.thread))
+  const questions = control?.questions?.filter(question => !question.retired && !question.dismissed &&
+    question.native.questions.some(item => !question.answered?.includes(item.id)))
+  const fewer = agents?.length !== nativeAgents?.agents.length || listed?.length !== fins?.length
+  if (!fewer && questions?.length === control?.questions?.length) return value
+  return {
+    ...value,
+    ...fewer && { children: undefined, fins: listed, nativeAgents: nativeAgents && agents && { ...nativeAgents, agents } },
+    ...control && { control: { ...control, questions } },
+  }
 }
