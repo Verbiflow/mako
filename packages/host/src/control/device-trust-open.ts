@@ -36,7 +36,7 @@ export function openDeviceTrust(options: {
   prompt: TrustPrompt
   changed: () => void
 }): DeviceTrustParts {
-  const access = new DeviceAccess(options.userRoot)
+  const access = new DeviceAccess(options.userRoot, options.changed)
   const log = (message: string, fields?: HostLogFields) => hostLog("device-trust", message, fields)
   const helper = deviceKeyHelper(options)
   const keys = new DeviceKeys({ userRoot: options.userRoot, ...(options.keychain && { keychain: options.keychain }), helper: () => helper }, log)

@@ -43,7 +43,10 @@ export class DeviceAccess {
   #setting: DeviceAccessSetting | undefined
   #writing: Promise<void> = Promise.resolve()
 
-  constructor(userRoot: string) {
+  readonly #changed?: () => void
+
+  constructor(userRoot: string, changed?: () => void) {
+    this.#changed = changed
     this.#settingPath = join(userRoot, "devices", "access.json")
     this.#auditPath = join(userRoot, "devices", "audit.jsonl")
   }
@@ -76,7 +79,9 @@ export class DeviceAccess {
   }
 
   async set(elsewhere: boolean): Promise<DeviceAccessSetting> {
-    return this.#write({ ...(await this.setting()), elsewhere })
+    const result = await this.#write({ ...(await this.setting()), elsewhere })
+    this.#changed?.()
+    return result
   }
 
   /** Whether a Thread elsewhere below full access acts here without asking each call: the person's Always. */

@@ -8,7 +8,7 @@ import {
   CAPABILITY_WORDS, DEVICE_CAPABILITIES, DEVICE_TRUST_GRANTS_PATH, DEVICE_TRUST_KEYS_PATH, DEVICE_TRUST_PAIRINGS_PATH, DEVICE_TRUST_REVOKES_PATH,
   GrantSchema, PAIRING_MS, RUNNER_CERT_MOST_MS, STANDING_GRANT_MOST_MS, THREAD_GRANT_MOST_MS,
   callDigest, carriedAuth, carry, deviceTrustPairingPath, keyEntryHash, newNonce, newRunnerSigner, pairingCode, pairingNonce, pairingRevealed, possessionProof, possessionProven,
-  readKeyList, revokeSigned, signDeviceCall, signGrant, signKeyEntry, signRevoke, signRunnerCert, verifyDeviceCall,
+  grantSigned, readKeyList, revokeSigned, signDeviceCall, signGrant, signKeyEntry, signRevoke, signRunnerCert, verifyDeviceCall,
   type CarriedAuth, type DeviceCallAuth, type DeviceCapability, type DeviceTrust, type DeviceTrustRefusal, type Grant, type KeyEntry, type KeyRecord,
   type NamedTrustKey, type NonceBook, type Pairing, type PlatformKey, type ProtectionMode, type RetiredKey, type RunnerCert, type TrustPostAnswer, type TrustSigner,
 } from "@mako/protocol/device-trust"
@@ -126,6 +126,8 @@ export type TrustCheck = {
    * about, since their answer to the call is that answer. Everything else about the call is checked as ever, first.
    */
   perCall?: boolean
+  /** A passive read may use only a verified carried grant. Never ask or issue one. */
+  existingOnly?: boolean
   /** A named MCP share checks the signed caller without asking for a general device grant. */
   deviceTool?: boolean
 }
@@ -215,6 +217,7 @@ export class DeviceTrustHost {
   #opened: Promise<void> | undefined
   #saving: Promise<void> = Promise.resolve()
   #trust: DeviceTrust | undefined
+  #workspace?: { account: string; local: string; grants: Map<string, Grant> }
   #live: ReadonlyMap<string, KeyRecord> = new Map()
   /** Keys rotated out of the list: what each signed before its rotation still stands (`revokeSigned`). */
   #retired: ReadonlyMap<string, RetiredKey> = new Map()
@@ -317,6 +320,8 @@ export class DeviceTrustHost {
     const facts = await this.#deps.account.facts()
     if (!facts) return
     const trust = await this.#deps.account.read()
+    const previous = this.#workspace
+    this.#workspace = undefined
     if (!trust) {
       this.#trust = undefined
       return
@@ -358,6 +363,23 @@ export class DeviceTrustHost {
     }
     this.#state.issued = this.#state.issued.filter((grant) => grant.expires > this.#now() - DAY_MS)
     this.#state.denied = this.#state.denied.filter((each) => each.until > this.#now())
+    if (!this.#listProblem && this.#live.get(key.id)?.device === facts.device) {
+      const grants = new Map<string, Grant>()
+      const revoked = new Set(trust.revokes.map(revoke => revoke.grant))
+      for (const grant of trust.grants) {
+        if (grant.account !== facts.account || grant.env !== facts.env || grant.scope.kind !== "thread" ||
+            grant.expires <= this.#now() || revoked.has(grant.id) || this.#live.get(grant.key)?.device !== grant.device) continue
+        const id = JSON.stringify([grant.device, grant.scope.thread])
+        if ((grants.get(id)?.expires ?? 0) < grant.expires) grants.set(id, grant)
+      }
+      for (const [id, grant] of grants) {
+        if (JSON.stringify(previous?.grants.get(id)) === JSON.stringify(grant)) continue
+        const signer = this.#live.get(grant.key)
+        if (!grant.caps.includes("files") || !signer || !await grantSigned(grant, { env: facts.env, account: facts.account, device: grant.device, key: signer }))
+          grants.delete(id)
+      }
+      this.#workspace = { account: facts.account, local: facts.device, grants }
+    }
     await this.#pairingSteps(key, trust.pairings)
     await this.#save()
   }
@@ -486,12 +508,12 @@ export class DeviceTrustHost {
    */
   async check(call: TrustCheck): Promise<TrustOutcome> {
     const mode = await this.#deps.mode()
-    if (mode === "off") return { run: true, trust: "unchecked" }
+    if (mode === "off" && !call.existingOnly) return { run: true, trust: "unchecked" }
     await this.open()
     const facts = await this.#deps.account.facts()
     if (!facts) {
       const why = "This device isn't signed in to Mako, so it can't check the call's grant."
-      return mode === "enforce" ? { run: false, refusal: "auth-missing", why } : { run: true, trust: "would-refuse", refusal: "auth-missing", why }
+      return call.existingOnly || mode === "enforce" ? { run: false, refusal: "auth-missing", why } : { run: true, trust: "would-refuse", refusal: "auth-missing", why }
     }
     const key = await this.#key(facts)
     const digest = await call.digest()
@@ -524,7 +546,7 @@ export class DeviceTrustHost {
       return { run: true, trust: "free" }
     }
     if (verdict.ok) return { run: true, trust: verdict.grant ? "granted" : "free", ...(verdict.grant && { grant: verdict.grant }) }
-    if (call.deviceTool) return { run: false, refusal: verdict.refusal, why: verdict.why }
+    if (call.deviceTool || call.existingOnly) return { run: false, refusal: verdict.refusal, why: verdict.why }
     if (mode === "observe") return { run: true, trust: "would-refuse", refusal: verdict.refusal, why: verdict.why, ...(verdict.grant && { grant: verdict.grant }) }
     // No grant that serves (none, one too narrow, one expired or revoked) is the one fault the person can answer.
     // A call they allowed as it is (`approve`) is answered already, and isn't asked about again.
@@ -775,6 +797,18 @@ export class DeviceTrustHost {
 
   // ── Calling another device ────────────────────────────────────────────────────────────────────────────────────────
 
+  workspaceKnown(account: string, local: string) {
+    return this.#workspace?.account === account && this.#workspace.local === local && !this.#listProblem
+  }
+
+  /** Match the exact Thread and both live devices before signing a passive workspace read. */
+  workspaceGrant(account: string, local: string, owner: string, thread: string) {
+    const workspace = this.#workspace
+    if (!workspace || !this.workspaceKnown(account, local)) return
+    const grant = workspace.grants.get(JSON.stringify([owner, thread]))
+    return grant?.caps.includes("files") && this.operationAllowed(grant) ? grant : undefined
+  }
+
   /** A clone cannot enroll a device or create a standing grant. The account rechecks the live key at use. */
   async desktopGit(scope: DesktopGitScope) {
     const facts = await this.#deps.account.facts()
@@ -1019,6 +1053,7 @@ export class DeviceTrustHost {
           this.#revoked(grant.id)
           await this.#save()
         } else if (!this.#live.has(key.id)) return "Only a device on your device list revokes another's grants: pair this one first."
+        if (grant.scope.kind === "thread" && this.#workspace?.grants.delete(JSON.stringify([grant.device, grant.scope.thread]))) this.#deps.changed?.()
         const revoke = await signRevoke({ id: randomUUID(), env: facts.env, account: facts.account, device: grant.device, grant: grant.id, at: this.#now() }, key)
         const posted = await this.#deps.account.post(DEVICE_TRUST_REVOKES_PATH, revoke)
         this.#log("revoked a grant", { grant: grant.id, device: grant.device, sent: posted.ok })
