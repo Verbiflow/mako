@@ -53,12 +53,10 @@ export async function pairedWorktree(root: string, row: ListedSession, device: s
   // SAFETY: this synthetic Session is the only published journal.
   const access = () => ({ store, published, enrollment: device, hidden: new Set(), summary: () => ({ session: { cwd: member.path } }) }) as never
   let revoked = false
-  let paired = true
   return {
     git, project, links, ownerLinks, destination, main, access,
     // SAFETY: only this owner’s placement reads are used.
     store: store as never,
-    unpair: () => { paired = false },
     revoke: () => { revoked = true },
     close: () => { files.close(); unchanged() },
     options: {
@@ -76,10 +74,10 @@ export async function pairedWorktree(root: string, row: ListedSession, device: s
         assert.equal(caller, viewer)
         const verdict = await verifyDeviceCall(carried?.auth, {
           env, account, device, own, now: Date.now(), platform: [], nonces, revoked: () => revoked,
-          live: new Map(paired ? [[peer.id, { id: peer.id, device: viewer, name: "Viewer", posture: "file", spki: peer.spki }]] : []),
+          live: new Map([[peer.id, { id: peer.id, device: viewer, name: "Viewer", posture: "file", spki: peer.spki }]]),
         }, { thread, action: "mako:peer-workspace", digest, needs: "files" })
-        if (!verdict.ok || verdict.grant?.id !== (permit ? permit.grant : grant.id)) throw new Error("File access denied")
-        return async () => paired && !revoked
+        assert.ok(verdict.ok && verdict.grant?.id === permit?.grant)
+        return async () => !revoked
       },
     }),
   }

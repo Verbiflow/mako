@@ -180,7 +180,6 @@ export interface RemoteHostParts {
     check(call: TrustCheck): Promise<TrustOutcome>
     approve(call: ApprovalCall): Promise<ApprovalOutcome>
     operationAllowed?(grant: Grant): boolean
-    pairedCaller?(device: string, key: string): boolean
     cloudToolAllowed?(tool: CloudTool): boolean
     cloudToolCurrent?(tool: CloudTool, id: string): Promise<boolean>
     deviceToolCaller?(device: string, key: string, thread: string, apex?: string): string | undefined
@@ -288,10 +287,6 @@ export class RemoteControlHost {
     this.#device = device
     this.#parts = parts
     this.mcp = new DeviceMcpShares(parts)
-  }
-
-  get verifiesDevices(): boolean {
-    return !!this.#parts.trust?.pairedCaller
   }
 
   /**
@@ -437,10 +432,6 @@ export class RemoteControlHost {
       approval = decided.by
     }
     // A fresh signature on a step cannot revive a plan opened under a revoked grant.
-    const checkPair = () => {
-      if (from === "device" && issuer?.kind === "device" && this.#parts.trust?.pairedCaller?.(issuer.device, issuer.key) === false)
-        throw new Error("The computers are no longer verified together.")
-    }
     const check = async (effect = false) => {
       if (shared) await shared.check(effect)
       if (account && account !== await this.#deviceAccount()) throw new Error("The device account changed.")
@@ -448,11 +439,9 @@ export class RemoteControlHost {
       for (const held of [transfer?.grant, grant]) {
         if (held && this.#parts.trust?.operationAllowed?.(held) === false) throw new Error("The device grant expired or was revoked.")
       }
-      checkPair()
       signal.throwIfAborted()
     }
     try {
-      checkPair()
       if (observation && ticket) {
         const observer = `observer:${await callDigest([account, via, caller.thread])}`
         const verify = async () => {

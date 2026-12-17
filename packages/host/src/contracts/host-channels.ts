@@ -224,7 +224,6 @@ export const HOST_CHANNELS = [
   "mako:device-harness-install",
   "mako:device-harnesses",
   "mako:device-mcp",
-  "mako:device-permission-apply",
   "mako:device-sign-in",
   "mako:device-sign-in-wait",
   "mako:device-threads-set",

@@ -19,7 +19,7 @@ export type GitHubDisconnect = { account: string; device: string; createdAt: str
 export type GitHubDisconnectResult = "disconnected" | "changed" | "unavailable"
 export type GitHubCloudAccount = z.infer<typeof GitHubCloudAccountSchema>
 /** The account's answer: who, or none when Mako knows no GitHub account of the person's. */
-export const GitHubCloudAccountAnswerSchema = z.lazy(() => z.object({ github: GitHubCloudAccountSchema.nullable(), deviceLink: z.boolean().optional(), projectRead: z.boolean().optional() }))
+export const GitHubCloudAccountAnswerSchema = z.lazy(() => z.object({ github: GitHubCloudAccountSchema.nullable(), deviceLink: z.boolean().optional() }))
 
 /**
  * Connect GitHub through Mako's GitHub App's device flow, from any of the person's devices: the code they enter on

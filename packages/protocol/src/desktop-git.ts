@@ -1,9 +1,8 @@
 import { z } from "zod"
-import { KeyRecordSchema, newNonce, seal, sealed, TrustSig, type KeyRecord, type TrustSigner } from "./device-trust.js"
+import { newNonce, seal, sealed, TrustSig, type KeyRecord, type TrustSigner } from "./device-trust.js"
 
 /** An optional HTTP operation. Older gateways answer 404 and the desktop can still copy from its peer. */
 export const DESKTOP_GIT_READ = "/github-access/desktop-read"
-export const DESKTOP_PROJECT_READ = "/github-access/project-read"
 export const DESKTOP_GIT_GRANT_MS = 60_000
 const PURPOSE = "desktop-git-clone"
 const name = z.string().min(1).max(200)
@@ -22,12 +21,6 @@ export const DesktopGitGrantSchema = z.lazy(() => z.strictObject({
 }))
 export type DesktopGitGrant = z.infer<typeof DesktopGitGrantSchema>
 export type DesktopGitScope = Pick<DesktopGitGrant, "account" | "device" | "githubId" | "repository">
-
-/** The public key proves possession only. The service checks GitHub approval on the authenticated enrollment. */
-export const DesktopProjectRequestSchema = z.lazy(() => z.strictObject({
-  grant: DesktopGitGrantSchema, key: KeyRecordSchema,
-}))
-export type DesktopProjectRequest = z.infer<typeof DesktopProjectRequestSchema>
 
 export async function signDesktopGit(scope: DesktopGitScope, env: string, key: TrustSigner, at: number): Promise<DesktopGitGrant> {
   const body = { ...scope, v: 1, env, key: key.id, at, nonce: newNonce() }

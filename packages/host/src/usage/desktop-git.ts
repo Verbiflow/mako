@@ -1,8 +1,8 @@
-import type { DesktopGitRead, DesktopGitGrant, DesktopGitScope, DesktopProjectRequest } from "@mako/protocol/desktop-git"
+import type { DesktopGitRead, DesktopGitGrant, DesktopGitScope } from "@mako/protocol/desktop-git"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import { type ProjectReadProof, UnlistedProjectSigner, checkoutFailure, isolatedProjectGit, populateProjectClone, projectClone } from "../base/project-clone.js"
+import { checkoutFailure, isolatedProjectGit, populateProjectClone, projectClone } from "../base/project-clone.js"
 import { hostLog } from "../base/host-log.js"
 import { belowAgents } from "../base/background-priority.js"
 import { resolveExecutable } from "../base/executable.js"
@@ -21,14 +21,14 @@ export type DesktopGitInput = {
   /** The project's identity check, before signing any repository grant. Host only. */
   confirm?(githubId: string): boolean
 }
-export type DesktopGitSigner = (scope: DesktopGitScope, project?: ProjectReadProof) => Promise<DesktopGitGrant | DesktopProjectRequest | undefined>
+export type DesktopGitSigner = (scope: DesktopGitScope) => Promise<DesktopGitGrant | undefined>
 
 /** Only the host's verified checkout path supplies these. A grant never leaves the host via a method or event. */
 interface DesktopGitAccess {
   current(): Promise<boolean>
   identity(): Promise<string | undefined>
   sign: DesktopGitSigner
-  spend(grant: DesktopGitGrant, key?: DesktopProjectRequest["key"]): Promise<DesktopGitRead | undefined>
+  spend(grant: DesktopGitGrant): Promise<DesktopGitRead | undefined>
 }
 
 // Refuse local paths, credentials, query strings, ports and alternate hosts before asking the account anything.
@@ -52,18 +52,14 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
     const githubId = await access.identity()
     if (!githubId || (input.confirm && !input.confirm(githubId)) || !await access.current()) return false
     stage = "signature"
-    const signed = await access.sign({ account, device, repository, githubId })
-    if (!signed || !await access.current()) return false
-    const grant = "grant" in signed ? signed.grant : signed
-    const key = "grant" in signed ? signed.key : undefined
-    if (grant.account !== account || grant.device !== device || grant.repository !== repository || grant.githubId !== githubId ||
-        ("grant" in signed && (!input.confirm || !key || key.id !== grant.key || key.device !== device))) return false
+    const grant = await access.sign({ account, device, repository, githubId })
+    if (!grant || !await access.current()) return false
     stage = "folder"
     await mkdir(folder, { mode: 0o700 })
     made = true
     if (!await access.current()) return false
     stage = "grant"
-    const read = await access.spend(grant, key)
+    const read = await access.spend(grant)
     if (!read || read.account !== account || read.device !== device || read.githubId !== githubId ||
       read.nonce !== grant.nonce || read.repository !== repository || Date.parse(read.expiresAt) <= Date.now()) return false
     try {
@@ -82,7 +78,6 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
     cloned = await access.current() && await access.identity() === githubId && await access.current()
     return cloned
   } catch (error) {
-    if (input.confirm && stage === "signature" && error instanceof UnlistedProjectSigner) throw error
     // Only known local failures may leave this boundary. A raw cause could include the authorization header.
     if (error instanceof Error) failure = checkoutFailure(error.message)
   } finally {

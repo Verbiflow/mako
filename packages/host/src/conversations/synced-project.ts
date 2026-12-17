@@ -3,8 +3,7 @@ import { dirname, join, normalize, relative, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { Git } from "@mako/git"
 import { z } from "zod"
-import type { SignerWait } from "./recent-projects.js"
-import { UnlistedProjectSigner, checkoutFailure, projectOutput } from "../base/project-clone.js"
+import { checkoutFailure, projectOutput } from "../base/project-clone.js"
 import { locateCheckout } from "../base/checkout-location.js"
 import { onWindows } from "../base/platform.js"
 import type { Json } from "@mako/protocol"
@@ -14,7 +13,7 @@ import { nameOf } from "../base/path-style.js"
 import { hostClient, hostSocketCall } from "../base/host-client.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { linkableLocalFolder } from "../contracts/local-folder.js"
-import { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_SIGNER_UNLISTED, type ProjectHere, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
+import type { ProjectHere, ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
 import { projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { discoverRepositories, MAX_PROJECT_REPOSITORIES } from "../git/index.js"
 import { verifyReturningWorktree } from "../workspaces/index.js"
@@ -155,11 +154,7 @@ async function place(git: Git, checkouts: PlacedCheckouts, request: ProjectReque
       await verify(folder)
     },
   })
-  if ("refused" in found) {
-    if (found.refused === PROJECT_SIGNER_UNLISTED || found.refused === PROJECT_GITHUB_VERIFICATION_REQUIRED)
-      throw new Error(found.refused)
-    throw new Error(checkoutFailure(found.refused) ?? "Git couldn’t open every repository here. Check access or start on the original device.")
-  }
+  if ("refused" in found) throw new Error(checkoutFailure(found.refused) ?? "Git couldn’t open every repository here. Check access or start on the original device.")
   await verify(found.folder)
   if (!await current() || checkouts.canRead(request.source.account) !== preview.github) throw new Error(changed)
   return found
@@ -168,25 +163,12 @@ async function place(git: Git, checkouts: PlacedCheckouts, request: ProjectReque
 /** A recent project can reuse an exact local checkout without permission to create another.
  * First sync and a later explicit approval are separate choices. A refusal leaves the explicit review available. */
 export async function prepareSyncedProject(git: Git, checkouts: PlacedCheckouts, request: ProjectRequest,
-  destination: Destination, read: Read, approved: Approved, signal: AbortSignal = new AbortController().signal,
-  signer?: { resume?: SignerWait; wait?(missing: SignerWait): void }) {
-  let preview: ProjectPreview | undefined
+  destination: Destination, read: Read, approved: Approved, signal: AbortSignal = new AbortController().signal) {
   try {
-    preview = await inspect(checkouts, request, destination, read, signal)
-    const resume = signer?.resume
-    if (resume && !isDeepStrictEqual(resume.preview, preview)) return
-    const permission: Approved = async next => {
-      const allowed = await approved(next)
-      if (!resume) return allowed
-      if (!allowed || allowed === "public" || !resume.eligible() ||
-          (allowed.githubId && allowed.githubId !== resume.githubId)) throw new Error(changed)
-      return { githubId: resume.githubId }
-    }
-    const { folder } = await place(git, checkouts, request, preview, destination, read, permission, signal)
+    const preview = await inspect(checkouts, request, destination, read, signal)
+    const { folder } = await place(git, checkouts, request, preview, destination, read, approved, signal)
     return { folder, repositories: preview.repositories }
-  } catch (error) {
-    if (preview && error instanceof UnlistedProjectSigner && !signal.aborted)
-      signer?.wait?.({ preview, githubId: error.githubId, eligible: error.eligible })
+  } catch {
     return undefined
   }
 }

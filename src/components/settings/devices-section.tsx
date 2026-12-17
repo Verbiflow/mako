@@ -1,4 +1,3 @@
-import { useDeviceTrust } from "@/state/device-trust"
 import { useThreads } from "@/state/thread-store"
 import { useEffect, useMemo, useState } from "react"
 import { XIcon } from "lucide-react"
@@ -64,10 +63,6 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
   const joined = useCloudAccount((store) => store.joined)
   const ownWake = useOwnWake()
   const { connection, device: current } = state
-  const trust = useDeviceTrust((store) => store.view)
-  const paired = trust?.available && trust.key?.listed && !trust.listProblem
-    ? new Set(trust.devices.filter((device) => device.listed).map((device) => device.id))
-    : undefined
   useEffect(() => {
     if (connection !== "connected") return
     return watchAccountDetail("devices", state.account.id)
@@ -127,7 +122,7 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       heard={heard}
       removing={busy?.startsWith("remove:") ? busy.slice("remove:".length) : undefined}
       busy={Boolean(busy)}
-      failure={failure && /^(remove|api-runs|threads):/.test(failure.action) ? { device: failure.action.slice(failure.action.indexOf(":") + 1), message: failure.message } : undefined}
+      failure={failure && /^(remove|api-runs):/.test(failure.action) ? { device: failure.action.slice(failure.action.indexOf(":") + 1), message: failure.message } : undefined}
       unread={!devices && failure?.action === "devices" ? failure.message : undefined}
       eyebrow={false}
       onRemove={(id) => cloudAccount.removeDevice(id)}
@@ -138,7 +133,6 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       Sheet={MachineDialog}
       holds={holds}
       onTakeBack={(harness, deviceId) => void cloudAccount.takeSignInBack(harness, deviceId)}
-      paired={paired}
       onThreads={(deviceId, on) => void cloudAccount.setDeviceThreads(deviceId, on)}
       threadsBusy={busy?.startsWith("threads:") ? busy.slice("threads:".length) : undefined}
       onApiRuns={(deviceId, accept) => void cloudAccount.setDeviceApiRuns(deviceId, accept)}

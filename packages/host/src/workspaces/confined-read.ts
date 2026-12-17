@@ -2,13 +2,13 @@ import { constants } from "node:fs"
 import { open, realpath, stat, type FileHandle } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve, sep } from "node:path"
-import { folderOf, partsOf, windowsStyle, within } from "../base/path-style.js"
 
 /**
  * Folders whose files are a person's keys wherever a root would let them be read: never opened for another device,
  * whichever Thread's folder holds them.
  */
 const SECRET_FOLDERS = [".ssh", ".aws", ".gnupg"]
+const KEYCHAINS = `${sep}Library${sep}Keychains${sep}`
 
 /** A file opened for another device: its descriptor, and the path it was verified at. */
 export interface ConfinedFile {
@@ -30,7 +30,7 @@ export async function confinedRoots(roots: readonly (string | null | undefined)[
   for (const root of roots) {
     if (!root) continue
     const folder = await realpath(resolve(root)).catch(() => undefined)
-    if (!folder || folderOf(folder) === folder || within(folder, realHome)) continue
+    if (!folder || folder === realHome || realHome.startsWith(folder + sep) || folder === sep) continue
     kept.push(folder)
   }
   return kept
@@ -38,9 +38,8 @@ export async function confinedRoots(roots: readonly (string | null | undefined)[
 
 /** Whether a resolved path is in a folder of keys (`.ssh`, `.aws`, `.gnupg`, a keychain). */
 export function secretPath(real: string): boolean {
-  const parts = partsOf(windowsStyle(real) ? real.toLowerCase() : real)
-  return parts.some((part, i) => SECRET_FOLDERS.includes(part) ||
-    (part.toLowerCase() === "keychains" && parts[i - 1]?.toLowerCase() === "library"))
+  const parts = real.split(sep)
+  return parts.some((part) => SECRET_FOLDERS.includes(part)) || real.includes(KEYCHAINS)
 }
 
 /**

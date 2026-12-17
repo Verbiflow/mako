@@ -2,21 +2,15 @@ import { REQUEST_SKEW_MS } from "@mako/protocol/device-trust"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { hostLog } from "../base/host-log.js"
 import { absolutePath } from "../base/path-style.js"
-import type { ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
+import type { ProjectRequest } from "../contracts/synced-project.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 
-export interface SignerWait {
-  preview: ProjectPreview
-  githubId: string
-  eligible(): boolean
-}
-
-type Preparation = boolean | "retry" | "withheld" | SignerWait
+type Preparation = boolean | "retry" | "withheld"
 
 interface Options {
   /** Only the initial, read-only lookup can report "retry" (temporary) or "withheld"
    * (this journal cannot speak for the project). Uncertain outcomes always stop. */
-  prepare(request: ProjectRequest, current: () => boolean, signal: AbortSignal, resume?: SignerWait): Promise<Preparation>
+  prepare(request: ProjectRequest, current: () => boolean, signal: AbortSignal): Promise<Preparation>
 }
 
 interface Candidate {
@@ -72,7 +66,6 @@ export class RecentProjects {
   readonly #projects = new Map<string, Project>()
   readonly #conversations = new Map<string, Candidate[]>()
   readonly #pending = new Set<Project>()
-  readonly #waiting = new Map<Project, SignerWait>()
   readonly #later = new Map<Project, number>()
   #ranked?: Project[]
   #account?: string
@@ -143,7 +136,6 @@ export class RecentProjects {
       if (project.attempted && !this.#current(project.attempted)) {
         project.attempted = undefined
         project.failures = 0
-        this.#waiting.delete(project)
         this.#later.delete(project)
       }
       if (!project.newest) {
@@ -202,28 +194,12 @@ export class RecentProjects {
     }
   }
 
-  /** A trust or GitHub change can wake the exact stopped placement. Each new
-   * attempt verifies access again. No Git, disk or account reads on refresh. */
-  signerChanged(): void {
-    let ready = false
-    for (const [project, wait] of this.#waiting) {
-      if (!project.attempted || !this.#current(project.attempted)) this.#waiting.delete(project)
-      else if (!this.#pending.has(project) && wait.eligible()) {
-        this.#pending.add(project)
-        this.#ranked = undefined
-        ready = true
-      }
-    }
-    if (ready) this.#schedule()
-  }
-
   clear(): void {
     this.#account = this.#device = undefined
     this.#allowed = undefined
     this.#projects.clear()
     this.#conversations.clear()
     this.#pending.clear()
-    this.#waiting.clear()
     this.#later.clear()
     this.#ranked = undefined
     this.#running?.controller.abort()
@@ -284,13 +260,9 @@ export class RecentProjects {
     while (this.#pending.size) {
       if (!dispatch || now < this.#after) return this.#alarm(this.#after)
       const project = this.#next()
-      const resume = this.#waiting.get(project)
-      this.#waiting.delete(project)
-      let row = resume ? project.attempted : project.newest
+      let row = project.newest
       if (!row || !this.#current(row) || (project.withheld?.size ?? 0) >= MAX_WITHHELD) continue
-      if (resume && !resume.eligible()) continue
       if (!this.#eligible(row)) {
-        if (resume) continue
         const other = this.alternative(row.request)
         if (!other) {
           // Rejection can also touch disk. Yield between projects on a stale inventory.
@@ -304,7 +276,7 @@ export class RecentProjects {
       this.#running = job
       this.#issued++
       this.#alarm(row.activity + SYNC_WINDOW_MS + 1)
-      void this.#run(job, resume)
+      void this.#run(job)
       return
     }
     this.#alarm(wake)
@@ -323,18 +295,18 @@ export class RecentProjects {
     return project
   }
 
-  async #run({ row, controller }: Running, resume?: SignerWait): Promise<void> {
+  async #run({ row, controller }: Running): Promise<void> {
     const { project } = row
     const current = () => !controller.signal.aborted && !!this.#current(row) && (this.#allowed?.(row.request) ?? true)
     let result: Preparation | undefined
     try {
-      result = await this.#options.prepare(row.request, current, controller.signal, resume)
+      result = await this.#options.prepare(row.request, current, controller.signal)
     } catch {
       // An unknown outcome is never a request to repeat a checkout.
     } finally {
       this.#running = undefined
       this.#after = Date.now() + INTERVAL_MS
-      if (!resume && this.#current(row) && project.attempted === row) {
+      if (this.#current(row) && project.attempted === row) {
         // Foreground interruption alone cannot tell us whether the checkout already wrote files.
         if (result === "withheld") {
           // Only a definitive refusal of the initial read, before Git. Keep the same
@@ -350,13 +322,6 @@ export class RecentProjects {
         } else if (result === "retry") {
           const delay = RETRIES[project.failures++]
           if (delay !== undefined) this.#later.set(project, Date.now() + delay)
-        } else if (result && result !== true && !controller.signal.aborted) {
-          this.#waiting.set(project, result)
-          // Verification may have finished during lookup or private folder cleanup.
-          if (result.eligible()) {
-            this.#pending.add(project)
-            this.#ranked = undefined
-          }
         }
       }
       this.#schedule()

@@ -7,7 +7,6 @@ import { after, test } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { Git } from "@mako/git"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
-import { localWords } from "@mako/protocol/computer-words"
 import type { OwnerAnswer } from "@mako/protocol/handoff"
 import { continueCloudThread, type ContinueState } from "@mako/protocol/continues"
 import type { MoveAnswer } from "@mako/protocol/moves"
@@ -566,7 +565,7 @@ scenario("offline, a message waits as long as the check, then runs here once", a
   assert.equal(checks?.at(-1)?.why, "wake")
   assert.equal(checks?.at(-1)?.outcome, "gave-up")
   // Diagnostics report elapsed time: a 300 ms timer can read 299 ms, or seconds on a busy runner.
-  assert.match(describeOwnerChecks(checks) ?? "", new RegExp(localWords(String.raw`^not heard (?:\d+ ms|\d+\.\d s) after this Mac woke, so what waited ran here$`)))
+  assert.match(describeOwnerChecks(checks) ?? "", /^not heard (?:\d+ ms|\d+\.\d s) after this Mac woke, so what waited ran here$/)
 })
 
 // 3. Still this Mac's: the message runs here as the list arrives, with no wait beyond it.
@@ -589,7 +588,7 @@ scenario("still this Mac's, a message runs here as the list arrives", async () =
   assert.deepEqual(waits, [], `as the list arrives, with no wait beyond it (${after.toFixed(1)} ms after it)`)
   console.log(`  still here: sent ${after.toFixed(1)} ms after the list answered`)
   assert.equal(w.threads.execution(w.placed.session)?.state, "here")
-  assert.match(describeOwnerChecks(w.readings.readings().list.ownerChecks) ?? "", new RegExp(localWords(String.raw`^heard \d+ ms after this Mac woke$`)))
+  assert.match(describeOwnerChecks(w.readings.readings().list.ownerChecks) ?? "", /^heard \d+ ms after this Mac woke$/)
 })
 
 // A read begun before the account's link opened again isn't the account's word: the list is read once more.

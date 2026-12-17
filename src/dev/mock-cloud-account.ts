@@ -292,7 +292,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       await new Promise((resolve) => setTimeout(resolve, 400))
     },
     deviceApiRunsSet: async (id: string, accept: boolean) => {
-      const device = id === thisMac.id ? thisMac : others.find((each) => each.id === id)
+      const device = others.find((each) => each.id === id)
       if (device) device.apiRuns = accept
       return { accept }
     },

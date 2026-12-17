@@ -3,19 +3,16 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { pathToFileURL } from "node:url"
-import { Git, type RunOptions } from "@mako/git"
 import { newKeyPair, softwareSigner } from "@mako/protocol/device-trust"
 import { DesktopGitReadSchema, signDesktopGit, type DesktopGitGrant, type DesktopGitScope } from "@mako/protocol/desktop-git"
 import { resolveExecutable } from "@mako/host/base/executable"
-import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
 import { desktopGitRead, type DesktopGitInput } from "@mako/host/usage/desktop-git"
 
-test("an approved desktop clone uses only its temporary Git environment", async (t) => {
+test("an approved desktop clone uses only its temporary Git environment", { skip: process.platform === "win32" }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "mako-desktop-read-"))
   const original = { ...process.env }
   t.after(async () => {
@@ -33,30 +30,26 @@ test("an approved desktop clone uses only its temporary Git environment", async 
   git("init", "-qb", "main", "source")
   git("-C", "source", "commit", "--allow-empty", "-qm", "Original")
   const before = await readFile(global, "utf8")
-  // Keep the real Git process on every platform. Redirect just this clone to disposable objects
-  // after checking the environment, so the test needs neither a Unix shell nor network access.
-  const run = Git.prototype.run
-  const remote = "https://github.com/acme/shop.git"
-  const localUrl = pathToFileURL(join(root, "source")).href
-  t.mock.method(Git.prototype, "run", function (this: Git, options: RunOptions) {
-    const env = { ...this.environment(), ...options.env }
-    assert.ok(!env.GIT_CONFIG_GLOBAL && !env.GIT_CONFIG_PARAMETERS)
-    if (!options.args.includes("clone")) {
-      assert.ok(!env.MAKO_GIT_HEADER)
-      assert.equal(env.GIT_ALLOW_PROTOCOL, "file")
-      return run.call(this, options)
-    }
-    assert.ok(env.MAKO_GIT_HEADER)
-    assert.equal(env.GIT_ALLOW_PROTOCOL, "https")
-    assert.equal(options.args.at(-2), remote)
-    assert.ok(options.args.includes("--config-env=http." + remote + ".extraHeader=MAKO_GIT_HEADER"))
-    if (options.args.at(-1) === join(root, "too-long")) throw new Error("fatal: private details: Filename too long")
-    return run.call(this, {
-      ...options,
-      args: ["-c", "url." + localUrl + ".insteadOf=" + remote, ...options.args],
-      env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" },
-    })
-  })
+  // Run real Git against disposable objects only. The wrapper refuses an inherited config or a missing header.
+  const wrapper = join(root, "git")
+  await writeFile(wrapper, `#!/bin/sh
+set -e
+case "$*" in
+  *"ls-tree "*|*"read-tree "*|*"checkout-index "*)
+    test -z "$MAKO_GIT_HEADER" && test "$GIT_ALLOW_PROTOCOL" = file || exit 1
+    exec "${real}" "$@";;
+esac
+test -n "$MAKO_GIT_HEADER"
+test -z "$GIT_CONFIG_GLOBAL" && test -z "$GIT_CONFIG_PARAMETERS" || exit 1
+test "$GIT_ALLOW_PROTOCOL" = https
+case "$*" in
+  *"/too-long") echo "fatal: private details: Filename too long" >&2; exit 128;;
+esac
+export GIT_ALLOW_PROTOCOL=file
+exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/shop.git" "$@"
+`, { mode: 0o700 })
+  process.env.PATH = `${root}:/usr/bin:/bin`
+  assert.equal(resolveExecutable("git"), wrapper)
   const folder = join(root, "new")
   const input: DesktopGitInput = { account: "one", device: "desktop", operation: "clone", folder, remote: "git@github.com:Acme/Shop.git" }
   const key = await softwareSigner(await newKeyPair())
@@ -86,12 +79,6 @@ test("an approved desktop clone uses only its temporary Git environment", async 
   assert.equal(asks, 0)
   assert.equal(await desktopGitRead(input, { ...access, identity: async () => undefined }), false)
   assert.equal(await desktopGitRead(input, { ...access, sign: async () => undefined }), false)
-  const missing = new UnlistedProjectSigner("1001", () => false)
-  const project = { ...input, confirm: () => true }
-  await assert.rejects(desktopGitRead(project, { ...access, sign: async () => { throw missing } }), error => error === missing)
-  assert.equal(await desktopGitRead(project, { ...access, sign: async () => undefined }), false)
-  assert.equal(await desktopGitRead(project, { ...access, spend: async () => { throw missing } }), false, "no retry after spend")
-  assert.equal(existsSync(folder), false)
   let signed = false
   assert.equal(await desktopGitRead({ ...input, confirm: id => id === "1002" }, {
     ...access, sign: async () => { signed = true; return undefined },
@@ -125,30 +112,11 @@ test("an approved desktop clone uses only its temporary Git environment", async 
   assert.equal(existsSync(tooLong), false)
   assert.equal(await desktopGitRead(input, access), true)
   assert.equal(revoked, 4)
-  const enrolled = join(root, "enrolled")
-  const local = { id: key.id, device: input.device, name: "Desktop", posture: "file" as const, spki: key.spki }
-  const sign = async (scope: DesktopGitScope) => ({ grant: await access.sign(scope), key: local })
-  let dispatched = 0
-  const checkout = { ...access, sign, spend: async (grant: DesktopGitGrant, record?: { id: string }) => {
-    assert.equal(record, local)
-    dispatched++
-    return access.spend(grant)
-  } }
-  assert.equal(await desktopGitRead({ ...input, folder: enrolled }, checkout), false, "ordinary desktop reads cannot use an unlisted key")
-  assert.equal(await desktopGitRead({ ...project, folder: enrolled }, {
-    ...checkout, sign: async scope => sign({ ...scope, repository: "acme/other" }),
-  }), false)
-  assert.equal(dispatched, 0)
-  const stale = await access.sign({ account: input.account, device: input.device, githubId: "1001", repository: "acme/shop" })
-  assert.equal(await desktopGitRead({ ...project, folder: enrolled }, { ...checkout, spend: () => access.spend(stale) }), false)
-  assert.equal(existsSync(enrolled), false, "a different request's reply cannot populate the project")
-  assert.ok(await desktopGitRead({ ...project, folder: enrolled }, checkout))
-  assert.equal(dispatched, 1)
-  assert.equal(revoked, 5)
   const background = join(root, "background")
   assert.equal(await desktopGitRead({ ...input, folder: background, signal: new AbortController().signal }, access), true)
-  assert.equal(revoked, 6, "an automatic read also releases its temporary grant")
+  assert.equal(revoked, 5, "an automatic read also releases its temporary grant")
   assert.equal(await desktopGitRead(input, access), false, "no reuse of an existing folder")
+  process.env.PATH = original.PATH
   assert.equal(git("-C", folder, "rev-parse", "HEAD"), git("-C", "source", "rev-parse", "HEAD"))
   assert.equal(git("-C", folder, "remote", "get-url", "origin"), "https://github.com/acme/shop.git")
   assert.equal(git("-C", folder, "config", "user.name"), "Local author")

@@ -87,15 +87,9 @@ link cannot establish delivery, the sending worker requires a new `observe()`
 of the same device and target before sending further input. Neither a read of
 a sibling tab nor a late answer clears that requirement.
 
-For a call from another desktop, the receiving computer verifies both computers on the
-device list. It checks the sender against the connection and the signature against the
-Thread, destination and exact request. A signature cannot be reused. Turning grant
-protection off or choosing Observe leaves these checks in place. Verifying GitHub
-access for project checkout gives no permission to control another computer.
-
-The account handles calls from its cloud Threads separately (`accountCall`, below).
-After authentication a Thread can look at any access level.
-A Thread at full access acts (input, commands, files written,
+Only a desktop's call is taken, or the account's own
+for one of its cloud Threads (`accountCall`, below), and looking is served at
+any access. A Thread at full access acts (input, commands, files written,
 recordings, forwards); one below full access acts only once the person on that
 device allows the call (`remoteKind`, `DeviceTrustHost.approve`). Its card
 (Settings › Devices and that device's Inbox) shows the call as it is: what it

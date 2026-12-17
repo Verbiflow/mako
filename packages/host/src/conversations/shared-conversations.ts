@@ -12,7 +12,7 @@ import { LIVE_FORM, WHOLE_LIVE_FORM } from "@mako/protocol/live-form"
 import { runtimeEventRouting } from "../contracts/runtime.js"
 import { hostReplacementPending } from "../application/index.js"
 import { HostCallTimeoutError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
-import { GATEWAY_CLIENT, hostClient, hostHistoryPaging } from "../base/host-client.js"
+import { hostHistoryPaging } from "../base/host-client.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import { ownerFileRead } from "../workspaces/index.js"
 
@@ -163,8 +163,6 @@ export class SharedConversations {
   async route(channel: string, args: unknown[]): Promise<ConversationRoutingResult> {
     const id = conversationCallId(channel, args)
     if (!id) return { handled: false }
-    // The other socket sees a local caller. Only the receiving host can judge a remote transcript read.
-    if (channel === "mako:read-live-file" && hostClient().startsWith(GATEWAY_CLIENT)) return { handled: false }
     const route = this.memory.routeForConversation(id)
     if (!route) return { handled: false }
     try {

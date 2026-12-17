@@ -550,7 +550,6 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
     const client = hostClient()
     const cloud = accountCall(client)
     if (!cloud && !client.startsWith(`${GATEWAY_CLIENT}desktop:`)) throw new Error("Only a Thread on another of your devices, or one in the cloud through your account, controls this one this way.")
-    if (!cloud && !control.remoteHost.verifiesDevices) throw new Error("This computer cannot verify the calling device.")
     const via = cloud ? `cloud:${cloud}` : client.slice(GATEWAY_CLIENT.length)
     return control.remoteHost.run(via, RemoteCallerSchema.parse(caller), command, AbortSignal.timeout(REMOTE_CONTROL_MS))
   })

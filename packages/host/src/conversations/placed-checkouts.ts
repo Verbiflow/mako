@@ -12,7 +12,7 @@ import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { checkName, nameKey } from "../base/portable-names.js"
 import { absolutePath, insideOf, kept, separatorOf, within } from "../base/path-style.js"
 import { errorMessage } from "../base/error-message.js"
-import { UnlistedProjectSigner, checkoutFailure, isolatedProjectGit, populateProjectClone, projectClone, projectOutput, projectSpace } from "../base/project-clone.js"
+import { checkoutFailure, isolatedProjectGit, populateProjectClone, projectClone, projectOutput, projectSpace } from "../base/project-clone.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 
 /** How long a clone for a placed Fin may take before it's given up. */
@@ -376,7 +376,6 @@ export class PlacedCheckouts {
       if (access && !await access.current()) throw new Error("The project changed. Reopen it and check its repositories.")
     }
     const began = performance.now()
-    let attempts = 0
     const base = name.replace(/[^A-Za-z0-9._-]/g, "-").replace(/^\.+$/, "") || "project"
     try {
       // A slow lookup can outlast the placement that approved it.
@@ -393,7 +392,6 @@ export class PlacedCheckouts {
         const confirm = (id: string) => (githubId ??= id) === id
         // Keep approved reads serial. For independent clones mapLimit drains both writers before cleanup.
         await mapLimit(members, access ? 1 : 2, async ({ path: relative, remote }) => {
-          attempts++
           const path = join(making, relative)
           await mkdir(dirname(path), { recursive: true })
           // A previous clone may have taken minutes. Recheck this source before using its objects.
@@ -453,12 +451,6 @@ export class PlacedCheckouts {
         await rm(privateDir, { recursive: true, force: true })
       }
     } catch (error) {
-      // Only the first member can stop before any other clone or grant. A failed
-      // cleanup replaces this exception, so an uncertain result cannot be resumed.
-      if (preparation && error instanceof UnlistedProjectSigner) {
-        if (!signal) return { refused: error.message }
-        if (attempts === 1) throw error
-      }
       const message = errorMessage({ error })
       if (signal) return { refused: checkoutFailure(message) ?? "The project is not ready on this device." }
       hostWarn("agents", "a project couldn't be cloned", { project: base, error: message })

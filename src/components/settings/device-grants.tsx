@@ -15,8 +15,8 @@ const MODES: Array<{ value: Mode; label: string }> = [
 ]
 
 const MODE_WORDS = {
-  off: "Threads can use this device without a grant. Other computers still need to be trusted.",
-  observe: "Mako logs missing grants and lets calls through. Other computers still need to be trusted.",
+  off: "Threads elsewhere use it as before, under the switch above, without a grant.",
+  observe: "Every call from elsewhere is checked and written down below. None is refused for want of a grant yet.",
   enforce: "A Thread elsewhere needs a grant this device signed. Its first use asks you here.",
 } satisfies Record<Mode, string>
 
@@ -78,7 +78,7 @@ export function DeviceGrantsPanel({ label }: { label: string }) {
           {lowering ? (
             <div data-protection-lowering className="flex animate-enter items-center gap-3">
               <p className="min-w-0 flex-1 text-label text-pretty text-caution">
-                Threads can run on {label} without a grant. {lowering === "observe" && "Mako will log missing grants. "}Other computers still need to be trusted.
+                {lowering === "off" ? `Threads will run on ${label} without a grant signed by it, and nothing is checked.` : `Threads without a grant will run on ${label} and be written down, not refused.`}
               </p>
               <Action size="xs" onClick={() => setLowering(undefined)}>Cancel</Action>
               <Action size="xs" tone="danger" onClick={() => void deviceTrust.act({ kind: "mode", mode: lowering }).then(() => setLowering(undefined))}>
@@ -87,7 +87,7 @@ export function DeviceGrantsPanel({ label }: { label: string }) {
             </div>
           ) : null}
         </ListCardRow>
-        <ListCardRow className="flex items-center gap-3" data-setting-row="trusted-devices" data-device-key={listed ? "listed" : "unlisted"}>
+        <ListCardRow className="flex items-center gap-3" data-device-key={listed ? "listed" : "unlisted"}>
           <div className="min-w-0 flex-1">
             <p className="text-ui">{listed ? `${label} is one of your trusted devices` : `${label} isn't one of your trusted devices yet`}</p>
             <p className="text-label text-faint">

@@ -87,8 +87,6 @@ export interface DevicesProps {
   holds?: ReadonlyMap<string, ReadonlyArray<{ harness: string; name: string; kind: "sign-in" | "key" }>>
   /** Takes a sign-in back from a device (a lost one, or one that isn't the person's any more). */
   onTakeBack?(harness: string, deviceId: string): void
-  /** The host verifies each change. This list tells the desk where to offer the controls. */
-  paired?: ReadonlySet<string>
   /** "Run cloud Threads here" on a machine of the person's that runs them in its slots (`link.threads`); absent, not offered. */
   onThreads?(deviceId: string, on: boolean): void
   /** The machine whose choice is being said to it now. */
@@ -162,7 +160,6 @@ export function Devices(props: DevicesProps) {
     setAdding(undefined)
     props.onAdding?.(false)
   }
-  const canManage = (id: string) => id === current || props.paired?.has(id)
   const rows = ordered.map((device) => (
     <DeviceRow
       key={device.id}
@@ -170,9 +167,9 @@ export function Devices(props: DevicesProps) {
       device={device}
       holds={props.holds?.get(device.id)}
       onTakeBack={props.onTakeBack ? (harness) => props.onTakeBack!(harness, device.id) : undefined}
-      onThreads={props.onThreads && canManage(device.id) && device.link?.threads ? (on) => props.onThreads!(device.id, on) : undefined}
+      onThreads={props.onThreads && device.link?.threads ? (on) => props.onThreads!(device.id, on) : undefined}
       threadsBusy={props.threadsBusy === device.id}
-      onApiRuns={props.onApiRuns && canManage(device.id) && device.apiRuns !== undefined ? (accept) => props.onApiRuns!(device.id, accept) : undefined}
+      onApiRuns={props.onApiRuns && device.apiRuns !== undefined ? (accept) => props.onApiRuns!(device.id, accept) : undefined}
       apiRunsBusy={props.apiRunsBusy === device.id}
       ownWake={device.id === current ? props.ownWake : undefined}
       followed={device.id === current ? undefined : props.followed?.get(device.id)}
@@ -432,12 +429,6 @@ function DeviceRow({
               <Toggle label={`Accept API runs on ${device.name}`} on={device.apiRuns === true} disabled={apiRunsBusy} onChange={() => onApiRuns(device.apiRuns !== true)} />
               <span title={`Runs your API keys start may go to ${device.name}, for a key that names it`}>Accept API runs</span>
             </div>
-          ) : null}
-          {!onThreads && !onApiRuns && (device.link?.threads || device.apiRuns !== undefined) ? (
-            <p className="mt-1 text-label text-faint" data-device-permissions="read-only">
-              {[device.link?.threads && `Cloud Threads ${device.link.threads}`, device.apiRuns !== undefined && `API runs ${device.apiRuns ? "on" : "off"}`].filter(Boolean).join(" · ")}
-              {" · "}Manage on {device.name} or a trusted desktop.
-            </p>
           ) : null}
           {joined ? (
             <p data-device-joined className={cn("text-label text-faint", touch ? "text-pretty" : "truncate")} title={joined}>

@@ -95,24 +95,6 @@ index adds or removes what differs; only a lost event, a burst of more than 500 
 nobody read for five seconds reads the folder again. A conversation's folder browsed from another device has an index
 of its own with a watch of its own, dropped three minutes after the last look (`ConversationFiles.index`).
 
-On a personal computer, signing in lets another device read the shared transcript, including
-its retained prompt attachments, gallery copies and verified outputs. A file name in the
-transcript grants no access to the current file. The owner answers `mako:read-live-file`
-without searching the checkout, Git root or Thread data folder. A remote attachment preview
-covers only that file. A saved gallery page can also load the assets kept in its own folder.
-
-The receiving host resolves links before checking workspace roots. It excludes the home
-folder and its ancestors, filesystem roots, Windows drive roots and network share roots.
-An ordinary project folder below one of these roots can still be shared.
-
-When the person opens a link with no saved copy, a desktop asks for the file inside the
-listed checkout through `mako:peer-workspace`. Folder listings, name searches and text searches
-use that same [verified desktop access](device-network.md). Automatic previews and link detection
-never request a grant. A desktop refuses direct gateway requests for the live index or journal
-file references before routing them. A cloud machine still answers these requests for its own
-workspace. This changes the receiving host's permission checks and uses the existing call
-arguments and replies, so the link version stays the same.
-
 A window asks for folders a few at a time (`mako:files-folders`, `mako:live-files-folders` for a conversation's),
 each listed folders first and to 2,000 entries, a chain of lone folders folded into one row, and says which version
 it holds, so a refresh with nothing changed is one small answer; Git's changed marks follow a step behind and never

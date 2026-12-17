@@ -168,13 +168,12 @@ try {
   const call = (client: string) => methods.invoke("mako:machine-slot-has", [sha256], client).then((value) => decodeRuntimeValue(value), (error: Error) => error.message)
   assert.equal(await call("gateway:runtime:gateway:slots"), true)
   for (const client of ["web", "gateway:device:d-1", "gateway:runtime:m-1.g1", "gateway:runtime:gateway:thread-1"]) assert.match(String(await call(client)), /Only Mako's cloud opens a slot|A machine runs no Thread here/, client)
-  // The raw switch stays local. Even the gateway slot operator cannot change it.
+  // "Run cloud Threads here" is the person's, from this machine or another of their devices; never the gateway's or a machine's.
   const choose = (client: string, on: boolean) => methods.invoke("mako:machine-slots-set", [on], client).then((value) => decodeRuntimeValue(value), (error: Error) => error.message)
   assert.deepEqual(await choose("web", false), { on: false, byDefault: true })
-  for (const client of ["gateway:device:d-1", "gateway:desktop:d-1", "gateway:web:d-1", "gateway:runtime:gateway:slots", "gateway:runtime:m-1.g1"])
-    assert.match(String(await choose(client, true)), /own windows/, client)
-  assert.equal(second.on, false)
-  assert.deepEqual(await choose("web", true), { on: true, byDefault: true })
+  assert.deepEqual(await choose("gateway:device:d-1", true), { on: true, byDefault: true })
+  for (const client of ["gateway:runtime:gateway:slots", "gateway:runtime:m-1.g1"]) assert.match(String(await choose(client, false)), /Only the person|A machine runs no Thread here/, client)
+  assert.equal(second.on, true)
 } finally {
   await slots.stop()
   await second?.stop()

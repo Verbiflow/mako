@@ -65,13 +65,7 @@ A new worktree’s owner includes its project and branch with the start reply so
 existing Thread immediately. If the account has already listed that Session, the listing takes precedence.
 Only a listing supplies a source for another project start. Equal folder names alone never group Threads.
 
-Signing in lets the account show shared projects and transcripts. Preparing a local checkout
-does not give the new computer control of the original. If a private checkout stops because
-this computer still needs verification, **Review trusted devices** opens its row under
-**Settings → Devices & sync**. Opening the row changes no permissions.
-
 A paired desktop reads Files and Changes on the Session’s current computer, including on Free.
-Both computers must be on the verified device list, even when grant protection is off.
 The owner checks the published project, Session generation, journal, worktree and device file access.
 A transcript or a saved page alone grants no workspace access. If the viewer remembered an earlier
 refusal, a fresh confirmation from the same owner reopens Files and Changes even at the same revision.
@@ -220,18 +214,6 @@ edits. Sync never pulls into it or moves a Thread. Right-click a project and cho
 sync** to stop automatic preparation for that project here. The choice persists across restarts
 and applies to this account and device. Re-enable it from the same menu. Neither action deletes files,
 withdraws an existing conversation share or grants new access.
-
-A private checkout can also use GitHub approval verified on this computer, without
-pairing it for device control. A GitHub identity on another computer alone cannot
-authorize this read. Signing in with GitHub on this computer or approving GitHub
-access here can supply that proof. An already verified computer needs no second sign-in.
-
-Background setup waits in memory only for a known missing proof on the first
-repository, before signing or spending a grant and after cleaning up private files.
-A new GitHub verification or a verified key list containing this computer can wake
-the same Session once. Setup rechecks sharing, placement, device, sync setting,
-GitHub identity and all repository slots. A partial checkout, unknown result or
-other denial cannot schedule a retry. There is no polling or automatic pairing.
 
 When a listed Thread is no longer shared, another recently active Session can independently
 confirm the same project for setup, **Start here** and grouping. It must be on the same account
@@ -977,21 +959,6 @@ to that device's `mako:thread-return`, which takes it (section 1). A cloud machi
 (`ThreadReturnOptions.to`, relayed by their host). PR 7: `thread_move` to a device asks `CloudMoves.check` first, so
 what the device would refuse (a harness, its Mako, its remote) is said with its fix before the person is asked or a
 turn is handed off.
-
-### Changing a device’s run permissions
-
-In Settings › Devices & sync, change **Run cloud Threads here** and **Accept API runs** on the device itself
-or from a paired desktop while the device is online. Browsers and unpaired desktops show the current values.
-To manage another computer, pair the computers under **Trusted devices**.
-
-The destination host checks the sending desktop against its refreshed trusted key list, including when Thread
-grant protection is off. The signed request binds the sender, destination, setting and value. Each nonce works
-once. A Thread grant alone cannot change a setting. The destination writes its own API preference and advertises
-its own slot choice. The gateway still opens and manages individual slots.
-
-The signed call uses a new host operation (`mako:device-permission-apply`) on the existing link. Older hosts
-refuse unknown operations, and current hosts refuse the old unsigned slot write from other devices. There is
-no fallback to an unsigned request. Update both hosts for remote changes.
 
 ## 7. API runs on a device
 
