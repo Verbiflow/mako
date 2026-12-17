@@ -372,6 +372,8 @@ uses repository, device, harness, time and a short Session identifier. The filte
 loaded labels, not message bodies. **Show older** follows the account cursor. A click can
 pass up to eight empty or filtered pages before offering another click. **Fins** lists the
 selected Thread and Session's saved children. A Fin can have Fins of its own.
+A saved Fin without a repository key can appear under its verified parent
+in project results. A Fin with a different key stays out of those results.
 
 Open a result to read saved message text. **Load earlier messages** prepends older text.
 Attachments, commands and file links are inert. Search never selects a live conversation,

@@ -183,8 +183,10 @@ export class DesktopHistory {
       for (const item of page.rows) {
         const owner = view.owners.get(item.device)
         const live = recent.get(item.session)
+        // Fins can have no project field. Only an exact, rechecked parent in this search can place one.
+        const project = item.project ?? (parent && view.project)
         if (!owner || !isDeepStrictEqual(item.parent, link) || (parent && parent.item.device !== item.device) ||
-            (view.project && item.project !== view.project) || (live && !matches(item, live))) continue
+            (view.project && project !== view.project) || (live && !matches(item, live))) continue
         // A cancelled Fin search can finish after Back. A new look can reuse its handle,
         // but must never attach a newer record to an old selection.
         const id = view.sessions.get(item.session) ?? randomUUID()

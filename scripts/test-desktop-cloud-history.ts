@@ -22,7 +22,7 @@ const root: ArchiveItem = {
 }
 const other = { ...root, session: randomUUID(), thread: randomUUID(), nativeId: randomUUID(), activity: activity - 1 }
 const parent = { thread: root.thread, session: root.session }
-const child = { ...other, session: randomUUID(), parent }
+const child = { ...other, session: randomUUID(), parent, project: undefined }
 const before = { activity, through: 8, session: root.session }
 const recent = ListedSessionSchema.parse({
   ...parent, conversation: root.conversation, harness: root.harness, nativeId: root.nativeId, generation: 1,
@@ -52,7 +52,7 @@ function desk() {
       if (query.session) return { through: 8, partial: false, rows: active.items.filter(row => row.session === query.session) }
       if (query.parent) {
         assert.deepEqual(query.parent, parent)
-        return { through: 8, partial: false, rows: [child, { ...child, parent: { ...parent, session: randomUUID() } }] }
+        return { through: 8, partial: false, rows: [child, { ...child, session: randomUUID(), project: "github.com/example/another" }, { ...child, parent: { ...parent, session: randomUUID() } }] }
       }
       if (!query.before) return { through: 8, rows: [], next: before, partial: true }
       assert.deepEqual(query.before, before)
