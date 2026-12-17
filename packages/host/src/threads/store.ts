@@ -1601,6 +1601,22 @@ export class ThreadStore {
     return value
   }
 
+  /** Match account rows against this store's journals in one read, including closed journals. */
+  journalPlacements(ids: Iterable<string>): Map<string, ThreadPlacement> {
+    this.syncVersion()
+    const found = new Map<string, ThreadPlacement>()
+    const keys = [...ids]
+    if (!keys.length) return found
+    const rows = this.sql(`SELECT j.conversation_id, j.session_id, m.thread_id, s.merged_into
+      FROM journals j JOIN sessions s ON s.id=j.session_id LEFT JOIN memberships m ON m.session_id=j.session_id
+      WHERE j.conversation_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(keys))
+    for (const row of rows) {
+      const session = SessionIdSchema.parse(row.session_id)
+      found.set(String(row.conversation_id), row.merged_into ? this.placeSession(session) : { session, thread: ThreadIdSchema.parse(row.thread_id) })
+    }
+    return found
+  }
+
   /** Where a journal's Session is, answered from memory until any commit moves a Session. */
   journalPlacement(conversationId: string): ThreadPlacement | undefined {
     this.syncVersion()

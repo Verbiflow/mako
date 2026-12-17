@@ -46,7 +46,7 @@ import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import { cloudRuntimeOf, namedUuid } from "@mako/host/conversations/cloud-moves"
 import { DeviceIdSchema, MoveIdSchema, type RuntimeId } from "@mako/host/contracts/thread-execution"
-import { SessionIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
+import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { ThreadStore } from "@mako/host/threads/store"
 import type { CloudPrepareLaunch, CloudRepository } from "@mako/host/contracts/cloud-threads"
 import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/contracts/cloud-threads"
@@ -2591,6 +2591,114 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
   assert.equal(shown(working)?.quietSince, undefined)
   say({ seq: 5, event: { type: "device-quiet", deviceId: studio, since } })
   assert.deepEqual(states().slice(0, 2), [["ready", undefined], ["ready", undefined]], "and quiet again")
+})
+
+test("two owners keep unrelated journals with one conversation ID and a third desktop never guesses", async () => {
+  const { account } = await cloudMachine()
+  const id = randomUUID()
+  const now = new Date().toISOString()
+  const owner = (harness: string, nativeId: string) => {
+    const device = randomUUID()
+    const store = new ThreadStore(join(scratch, device + ".sqlite"), { now: Date.now, realPath: path => path })
+    after(() => store.close())
+    const placed = store.registerJournal({ conversationId: id, createdAt: Date.now(), harness,
+      bindings: [{ provider: harness, nativeId, path: CLONE + "/" + nativeId }] }, store.person())
+    const row: ListedSession = {
+      ...placed, conversation: id, harness, nativeId, state: "idle", generation: 1,
+      runsOn: { kind: "device", deviceId: device }, createdAt: now, activityAt: now, listedAt: now,
+    }
+    return { device, store, row }
+  }
+  const a = owner("antigravity", randomUUID())
+  const b = owner("claude", id)
+  assert.notEqual(a.row.session, b.row.session)
+  assert.notEqual(a.row.thread, b.row.thread)
+  const marker = { ...b.row, session: randomUUID(), conversation: randomUUID(), thread: randomUUID(), nativeId: randomUUID(),
+    runsOn: { kind: "device" as const, deviceId: randomUUID() } }
+  const devices = [a.device, b.device, marker.runsOn.deviceId].map(id => ({ id, name: "Desktop", kind: "desktop" }))
+  const open = async (sessions: ListedSession[], local?: typeof a) => {
+    const current = local?.device ?? randomUUID()
+    let say: ((heard: AccountListHeard) => void) | undefined
+    const sent: string[] = []
+    const { router, events } = conversations({
+      ...account, deviceId: async () => current, cloudBlocked: async () => "no-cloud",
+      devices: async () => ({ current, devices }),
+      sessionListings: async () => ({ sessions: [...sessions, marker], seq: 1 }),
+      onThreadListings: listener => { say = listener; return () => {} },
+      session: () => ({ ...account.session(), call: async operation => {
+        sent.push(operation.op)
+        throw new Error("unexpected forwarding")
+      } }),
+    }, join(scratch, current, "conversations.json"), undefined, undefined, undefined, { threads: () => local?.store })
+    await router.start()
+    await until("initial account list applied", () => router.has(marker.conversation))
+    return { router, events, sent, change: (heard: AccountListHeard) => say!(heard) }
+  }
+  const calls: [string, unknown[]][] = [
+    ["mako:live-read", [id, { kind: "snapshot" }]], ["mako:live-prompt-versions", [id]],
+    ["mako:thread-watched", [id, true]], ["mako:live-state", [id]], ["mako:read-live-file", [id, CLONE]],
+    ["mako:live-prompt", [id, randomUUID(), "test", []]], ["mako:live-cancel", [id]],
+  ]
+  for (const [mine, other] of [[a, b], [b, a]] as const) {
+    const { router, change, sent } = await open([a.row, b.row], mine)
+    const local: LiveSummary = {
+      session: { id, harness: mine.row.harness, nativeId: mine.row.nativeId, cwd: CLONE, status: "closed",
+        connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
+      threadId: mine.row.thread, sessionId: mine.row.session, revision: 1, createdAt: Date.parse(now),
+    }
+    assert.deepEqual(router.summaries([local]).filter(summary => summary.session.id === id), [local])
+    assert.equal(router.has(id), false, "a remote row would replace the local journal at boot")
+    assert.equal(router.listedRow(id)?.session, mine.row.session)
+    await assert.rejects(router.cloudThreadOf({ conversationId: id, sessionId: other.row.session }), AdmissionRefusedError)
+    assert.equal(await router.folder(id, CLONE), undefined)
+    await Promise.all(calls.map(async ([name, args]) => {
+      assert.deepEqual(await router.route(name, args), { handled: false })
+      await assert.rejects(withHostClient(`gateway:desktop:${other.device}`, () => router.route(name, args)), AdmissionRefusedError)
+    }))
+    assert.deepEqual(await withHostClient(`gateway:desktop:${marker.runsOn.deviceId}`, () =>
+      router.route("mako:live-read", [id, { kind: "snapshot" }])), { handled: false }, "a separate reader still reaches owner authorization")
+    change({ seq: 2, event: { type: "sessions-unlisted", sessions: [mine.row.session] } })
+    assert.equal(router.has(id), false, "the local journal survives even when its account row ages out")
+    assert.equal(router.listedRow(id), undefined)
+    change({ seq: 3, event: { type: "sessions-listed", sessions: [{ ...other.row, state: "working" }] } })
+    assert.equal(router.has(id), false)
+    assert.deepEqual(sent, [])
+    // A matching move may route this same journal elsewhere despite the unrelated row.
+    const target = { kind: "device" as const, device: DeviceIdSchema.parse(marker.runsOn.deviceId) }
+    const move = MoveIdSchema.parse(randomUUID())
+    mine.store.beginMove({ move, thread: ThreadIdSchema.parse(mine.row.thread), target, actor: mine.store.person() })
+    const handoff = mine.store.release({ operationId: randomUUID(), move, actor: mine.store.person() })
+    mine.store.confirm({ operationId: randomUUID(), actor: mine.store.person(), receipt: { move, owner: target,
+      sessions: handoff.sessions.map(item => ({ id: item.id, generation: item.generation + 1 })) } })
+    const moved = { ...mine.row, generation: 2, runsOn: marker.runsOn }
+    change({ seq: 4, event: { type: "sessions-listed", sessions: [moved, other.row] } })
+    const [away] = router.summaries([local]).filter(summary => summary.session.id === id)
+    assert.ok(away?.elsewhere && away.sessionId === mine.row.session)
+    assert.equal(router.listedRow(id)?.session, mine.row.session)
+  }
+  for (const rows of [[a.row, b.row], [b.row, a.row]]) {
+    const { router, sent } = await open(rows)
+    assert.equal(router.has(id), false)
+    assert.equal(router.listedRow(id), undefined)
+    await assert.rejects(router.cloudThreadOf({ conversationId: id }), AdmissionRefusedError)
+    await assert.rejects(router.archiveOnOwner(id, { id: randomUUID(), archived: true }), AdmissionRefusedError)
+    for (const [name, args] of calls) await assert.rejects(router.route(name, args), AdmissionRefusedError)
+    await assert.rejects(router.folder(id, CLONE), AdmissionRefusedError)
+    assert.deepEqual(sent, [])
+  }
+  const { router, change, events, sent } = await open([a.row])
+  const folder = await router.folder(id, CLONE)
+  assert.ok(folder)
+  change({ seq: 2, event: { type: "sessions-listed", sessions: [b.row] } })
+  assert.equal(router.has(id), false)
+  assert.ok(events.some(event => event.type === "live-unlisted" && JSON.parse(event.payload).ids.includes(id)))
+  change({ seq: 3, event: { type: "sessions-unlisted", sessions: [a.row.session] } })
+  await assert.rejects(router.route("mako:live-prompt", [id, randomUUID(), "old draft", []]), AdmissionRefusedError)
+  await assert.rejects(folder.call("mako:git-status", []))
+  assert.deepEqual(sent, [])
+  change({ seq: 4, event: { type: "sessions-listed", sessions: [a.row] } })
+  change({ seq: 5, event: { type: "sessions-unlisted", sessions: [b.row.session] } })
+  assert.equal(router.summaries().find(row => row.session.id === id)?.sessionId, a.row.session)
 })
 
 for (const via of ["gateway", "direct"]) {
