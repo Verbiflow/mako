@@ -20,7 +20,7 @@ import {
 import { openReadOnly, NativeStores } from "./read-only-sqlite.js"
 import { declareStoreFormat, guardStoreWrites, inspectStoreFormat, NewerStoreError, readStoreFormat, storeAccess, writeStoreFormat, type StoreStanding } from "./store-format.js"
 import { onWindows } from "./platform.js"
-import { isCarriedRoot } from "./record-carried.js"
+import { isCarriedRoot, noteCarriedFolders } from "./record-carried.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, VERSIONS_ADDED, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { IntentOwner } from "./record-intents.js"
@@ -4076,6 +4076,8 @@ export class RecordStore {
       report.outdated = { installed: givenVersion(input.installed), lacks }
       return report
     }
+    const indexRecords = places.privateCarried.size && !input.files && !report.kept.length && !report.fork ? input.recordsPath : undefined
+    if (indexRecords) await places.prepareCarriedIndex(harness, nativeId)
     if (report.diverged.length || report.fork?.diverged.length || input.dryRun) return report
     if (await input.held?.()) {
       report.diverged.push({ unit: nativeId, reason: "Something on this machine holds the session open" })
@@ -4095,6 +4097,9 @@ export class RecordStore {
     for (const linePlan of plan.linePlans) await this.applyLines(linePlan)
     for (const [name, rowPlan] of plan.rowPlans) await this.applyDatabase(places, name, rowPlan)
     if (forkPlan && report.fork) await this.applyFork(owners!, places, forkPlan, report.fork)
+    // Publish the private folder index only after all of its files landed.
+    // Read-back homes, deferred reads and unconfirmed copies never register.
+    if (indexRecords) await noteCarriedFolders(indexRecords, harness, nativeId, places.privateCarried)
     report.written = wrote(report) || Boolean(report.fork?.written)
     return report
   }

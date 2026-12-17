@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { lstat } from "node:fs/promises"
 import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path"
-import { isCarriedRoot } from "./record-carried.js"
+import { carriedIndexPath, isCarriedRoot, privateCarriedRoot } from "./record-carried.js"
 import { STREAMS_ROOT, makoRecords, streamsRoot } from "./record-streams.js"
 import { makoUserRoot } from "./mako-root.js"
 import { sessionPathBelow } from "./linked-paths.js"
@@ -106,6 +106,7 @@ export function rebaseRoot(from: string, path: string, home: string): string {
  */
 export class RootPlaces {
   readonly folders = new Map<string, string>()
+  readonly privateCarried = new Set<string>()
   /** Roots that have no place in the destination, with why. */
   readonly missing: { root: string; reason: string }[] = []
   private readonly moves: { from: string; to: string }[] = []
@@ -162,20 +163,32 @@ export class RootPlaces {
    * Keep different profiles apart even when the bundle names the same file. */
   private ownFolder(root: string): string | undefined {
     if (root === STREAMS_ROOT) return streamsRoot(this.records)
-    if (isCarriedRoot(root)) return join(this.records, "carried-files", root)
+    if (isCarriedRoot(root)) return privateCarriedRoot(this.records, root)
     return undefined
   }
 
+  async prepareCarriedIndex(harness: string, nativeId: string): Promise<void> {
+    await this.checkLinks(carriedIndexPath(this.records, harness, nativeId), this.recordsBoundary)
+  }
+
   async prepareMakoFile(qualified: string): Promise<void> {
-    const { root } = splitQualified(qualified)
+    const { root, below } = splitQualified(qualified)
     if (!this.folders.has(root)) {
       const own = this.ownFolder(root)
       if (own) this.folders.set(root, own)
     }
     const target = this.place(qualified)
+    if (isCarriedRoot(root)) {
+      const privateRoot = privateCarriedRoot(this.records, root)
+      if (this.folders.get(root) === privateRoot) this.privateCarried.add(join(privateRoot, below.split("/")[0]!))
+    }
+    await this.checkLinks(target, this.boundaries.get(root) ?? this.recordsBoundary)
+  }
+
+  private async checkLinks(target: string, folder: string): Promise<void> {
     // A lexical child can still reach another profile through a symlink.
     // Check both encodings before comparison, including dangling links.
-    const boundary = resolve(this.boundaries.get(root) ?? this.recordsBoundary)
+    const boundary = resolve(folder)
     let path = dirname(target)
     const paths = [target, target + ".zst"]
     while (path !== boundary) {
@@ -191,7 +204,7 @@ export class RootPlaces {
       })
       if (!info && candidate !== target && candidate !== target + ".zst") return
       if (info?.isSymbolicLink() || (info?.isFile() && info.nlink > 1))
-        throw new Error(`A link would redirect the record file ${qualified}`)
+        throw new Error("A link would redirect the record file")
     }
   }
 
