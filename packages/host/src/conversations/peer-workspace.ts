@@ -1,5 +1,5 @@
 import { lstat, stat } from "node:fs/promises"
-import { isAbsolute, join, sep } from "node:path"
+import { isAbsolute, join } from "node:path"
 import type { Git, PreviewReader } from "@mako/git"
 import { callDigest, CarriedAuthSchema, type CarriedAuth } from "@mako/protocol/device-trust"
 import { hostClient } from "../base/host-client.js"
@@ -36,8 +36,7 @@ function relativeFile(path: string) {
 
 const readDiff: PreviewReader = async (root, path, limit) => {
   const absolute = join(root, relativeFile(path))
-  // Compare Git's root with the resolved file using the owner's native separators.
-  const file = await openConfined(absolute, [root.replaceAll("/", sep)])
+  const file = await openConfined(absolute, [root])
   if (!file) {
     try { await lstat(absolute) }
     catch (error) {

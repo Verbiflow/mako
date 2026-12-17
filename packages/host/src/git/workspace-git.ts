@@ -311,9 +311,6 @@ export class WorkspaceGit {
     const status = selected ? await this.describe(cwd, selected, await selected.status()) : undefined
     const index = repositories.findIndex((repository) => repository.root === this.selectedRoot)
     if (status && index >= 0) {
-      // Git for Windows prints forward slashes. Return the exact discovery key the next selection requires.
-      const root = repositories[index]!.root
-      if (status.root?.replaceAll("/", sep) === root) status.root = root
       repositories[index] = { ...repositories[index]!, branch: status.branch, changes: status.files.length }
       summaries?.set(repositories[index]!.root, repositories[index]!)
     }

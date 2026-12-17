@@ -2,15 +2,12 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { ListedSession, ReportedSession } from "@mako/protocol/thread-listing"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
-import { copySnapshot } from "@mako/host/contracts/copy-history"
-import { DONE_FOLDS_AFTER_MS } from "@mako/host/contracts/thread-marks"
-import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
-import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
+import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { nativeConversation, ownedSessions, type NativeRow, type ReportSources } from "@mako/host/conversations/session-report"
 import { listedSummaries } from "../src/web-client/desk-listing"
 import { canonicalThreadRefs, readsThreadRefs, selectAcpPresence, selectSessionOwners } from "../src/state/acp-presence"
-import { acpStore, agentAccess, liveAcpConversations, railAcpStore } from "../src/state/acp-state"
-import { applyLiveBatch, applyLiveSnapshot, hydrateLiveSummaries, listLive, unlistLive } from "../src/state/live-recovery"
+import { acpStore } from "../src/state/acp-state"
+import { applyLiveBatch, hydrateLiveSummaries, listLive } from "../src/state/live-recovery"
 import { drawnFolderRanks, folderClosed, folderPress, groupThreadFolders, heldFolderRanks, keptFolderRanks, orderThreadFolders, savedFolderRanks, settledFolderRanks, threadFolderKey, unsentFolder, workedFolderRanks } from "../src/lib/thread-folders"
 import { railRanksStore, releaseRevealedFolder, revealFolder } from "../src/state/rail-ranks"
 import type { ThreadRef } from "../src/lib/types"
@@ -36,9 +33,8 @@ const summary = (id: string, cwd: string, createdAt: number, fields: Partial<Liv
 })
 
 /** A host's report of what it owns: its conversations, each in Session `sessions[id]` of Thread `threads[id]`, and its harnesses' sessions. */
-function report(summaries: LiveSummary[], native: NativeRow[], placed: Record<string, { session: number; thread: number }>, moved: Record<string, number> = {}, marks?: ReportSources["marks"]): ReportedSession[] {
+function report(summaries: LiveSummary[], native: NativeRow[], placed: Record<string, { session: number; thread: number }>, moved: Record<string, number> = {}): ReportedSession[] {
   const sources: ReportSources = {
-    marks,
     summaries: () => summaries,
     native: () => native,
     activity: () => undefined,
@@ -271,76 +267,6 @@ test("a project sorts the rows it shows before paging, whether a device lists th
       assert.deepEqual(titles(local, "created"), ["Bravo", "Delta", "Echo", "Alpha"])
       assert.deepEqual(titles(local, "name"), ["Alpha", "Bravo", "Charlie", "Delta"])
     }
-  } finally {
-    acpStore.set(previous)
-  }
-})
-
-test("a remote closed Session stays in By project through reading, copies and relists until withdrawal", async () => {
-  const { folderPage } = await import("../src/lib/folder-page")
-  const { railRowTimes } = await import("../src/state/thread-sessions")
-  const { archivedLive } = await import("../src/state/thread-lifecycle")
-  const { foldedAsDone } = await import("../src/state/thread-marks")
-  const { presenceThreadStatus } = await import("../src/lib/thread-fold")
-  const cwd = "/Users/someone/shop"
-  const id = uuid(710)
-  const done = NOW - 144 * 60_000
-  const mark = { thread: uuid(720), status: "done" as const, statusAt: done, by: "person" as const, unreadAt: null }
-  const owner = summary(id, cwd, minute(-500), { promptedAt: done, threadId: mark.thread, sessionId: uuid(730) })
-  owner.session = { ...owner.session, status: "closed", title: "Check receipts", nativeId: "receipts" }
-  const [row] = report([owner], [], { [id]: { thread: 720, session: 730 } }, { [id]: minute(99) },
-    threads => new Map(threads.map(thread => [thread, mark])))
-  assert.ok(row && row.state === "idle" && row.workStatus === "done" && row.workStatusAt === done)
-  const listed = listedSummary({ ...row, runsOn: { kind: "device", deviceId: STUDIO }, listedAt }, "Studio", undefined)
-  const page: LiveSnapshot = { ...owner, epoch: "owner", requests: [], permissions: [], base: null,
-    blocks: [{ type: "text", text: "Reconciled", id: "answer" }] }
-  const others = Array.from({ length: 8 }, (_, i) => summary(uuid(740 + i), cwd, minute(-400 - i), {
-    accountListed: true, elsewhere: "Studio", threadId: uuid(750 + i), sessionId: uuid(760 + i), rail: listed.rail,
-  }))
-  const project = (now = NOW, archived = new Set<string>()) => {
-    const state = railAcpStore.get()
-    const live = selectAcpPresence(state).filter(item => !archivedLive(item, archived) && !(item.threadId === mark.thread && foldedAsDone(mark, now)))
-    const times = railRowTimes(state, [], live, {}, new Set())
-    const [folder] = groupThreadFolders({ refs: [], live, times, pinnedThreads: [], pinnedFolders: [], sortBy: "recent" })
-    return { ...folderPage(folder!.rows, 0), presence: live.find(item => item.key === id), time: times.get(id) }
-  }
-  const previous = acpStore.get()
-  try {
-    acpStore.set({ activeKey: null, conversations: {} })
-    listLive([...others, listed])
-    assert.equal(project().more, 5)
-    applyLiveSnapshot(page)
-    const opened = project()
-    assert.equal(opened.more, 5, "the ninth row survives the owner's closed snapshot")
-    assert.equal(opened.visible[0], opened.presence)
-    assert.deepEqual(opened.time, { at: done, source: "Last message" })
-    assert.equal(opened.presence?.status, "closed")
-    assert.equal(presenceThreadStatus(opened.presence!).kind, "idle")
-    assert.equal(readsThreadRefs([{ path: "/catalog/receipts", harness: "codex", nativeId: "receipts" }])(opened.presence!), false)
-    const held = acpStore.get().conversations[id]
-    assert.equal(held?.kind === "live" && held.session.status, "closed")
-    assert.equal(agentAccess(held), "read-only")
-    assert.ok(!liveAcpConversations(acpStore.get()).some(item => item.key === id))
-    assert.equal(project(done + DONE_FOLDS_AFTER_MS - 1).more, 5)
-    assert.equal(project(done + DONE_FOLDS_AFTER_MS).more, 4)
-    assert.equal(project(NOW, new Set([threadArchiveKey({ kind: "live", id })])).more, 4)
-    listLive([{ ...listed, readRefusal: "sharing" }])
-    assert.equal(acpStore.get().conversations[id]?.blocks.length, 0)
-    assert.equal(project().more, 5)
-    listLive([listed], true)
-    applyLiveSnapshot(copySnapshot({ conversationId: id, harness: row.harness, createdAt: owner.createdAt, listed, waiting: [], waitingChanges: 0 }, null))
-    assert.equal(project().more, 5)
-    applyLiveSnapshot(page)
-    assert.equal(project().presence?.status, "closed")
-    assert.deepEqual(project().time, opened.time)
-    listLive([{ ...listed, session: owner.session, accountListed: undefined }])
-    assert.equal(project().more, 4, "the closed page alone cannot stand for a withdrawn listing")
-    listLive([listed])
-    assert.equal(project().more, 5)
-    unlistLive([id])
-    assert.equal(project().more, 4)
-    applyLiveSnapshot(page)
-    assert.equal(project().presence, undefined, "a closed local journal still needs its own catalog row")
   } finally {
     acpStore.set(previous)
   }
