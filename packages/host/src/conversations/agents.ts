@@ -480,7 +480,7 @@ interface Crossing {
 
 type Live = Pick<
   LiveConversations,
-  "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
+  "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "strandedRequest" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
 > & Partial<Pick<LiveConversations, "waitChanged" | "expect" | "idleChanged">>
 
 /** What a start placed elsewhere says beside its answer: the harness the cloud took in place of the one it inherited. */
@@ -1464,8 +1464,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         return !(reading.source === "followed" && reading.working)
       }
       const conversation = this.conversationOf(report.child)
-      const snapshot = conversation ? this.deps.live.snapshot(conversation) : undefined
-      return snapshot ? strandedTurn(snapshot.requests)?.id === cut : false
+      return conversation !== undefined && this.deps.live.strandedRequest(conversation) === cut
     }
     // Nor that it waits on an ask it no longer does: answered by the person, say, while its Apex's turn ran on.
     if (report.implicit && report.status === "blocked") {

@@ -926,7 +926,7 @@ export class LiveConversations {
    * waits, so one only on disk waits on nothing, and isn't read back in to find out.
    */
   waitingOn(id: string): Waiting | undefined {
-    const resident = this.records.has(id) ? this.records.load(id) : undefined
+    const resident = this.records.get(id)
     // An open approval, question or agent's ask keeps a conversation in memory (`LiveRecords.pinned`).
     if (!resident) return undefined
     const permission = resident.snapshot.permissions[0]
@@ -934,17 +934,18 @@ export class LiveConversations {
     if (permission) return requestWaiting(permission, bareCommand)
     const question = latestPendingQuestion(conversationControl(resident), resident.snapshot.requests)
     const asked = question?.native.questions.find((item) => !question.answered?.includes(item.id))
-    return asked ? questionWaiting(asked.question) : this.askWaiting(id)
+    return asked ? questionWaiting(asked.question) : askedWaiting(resident.snapshot.control?.asks)
   }
 
-  /** What its agent asked the person through Mako's tools, as its row says it. */
+  /** The listing keeps a saved ask across a restart. Only answering it needs the journal. */
   askWaiting(id: string): Waiting | undefined {
-    return askedWaiting(this.asks.open(id))
+    const summary = this.records.summary(id)
+    return summary?.waitingFor && summary.waitingOn !== undefined ? { for: summary.waitingFor, line: summary.waitingOn } : undefined
   }
 
   /** What `waitingOn` names, whole, so an answer can reach it through `permission`. */
   pendingAsk(id: string): PendingAsk | undefined {
-    const resident = this.records.has(id) ? this.records.load(id) : undefined
+    const resident = this.records.get(id)
     if (!resident) return undefined
     const permission = resident.snapshot.permissions[0]
     if (permission)
@@ -958,7 +959,8 @@ export class LiveConversations {
       }
     const question = latestPendingQuestion(conversationControl(resident), resident.snapshot.requests)
     const open = question?.native.questions.filter((item) => !question.answered?.includes(item.id)) ?? []
-    return question && open.length ? { request: question.id, kind: "question", options: [], questions: open } : this.asks.pending(id)
+    if (question && open.length) return { request: question.id, kind: "question", options: [], questions: open }
+    return resident.snapshot.control?.asks?.length ? this.asks.pending(id) : undefined
   }
 
   /** Only recorded work moves a conversation. A revision can change for a suggestion or a restored roster. */
@@ -2414,6 +2416,11 @@ export class LiveConversations {
   /** Whether `id`'s last request that ran was cut short (`cutLast`), without reading its journal in when it's on disk. */
   turnCut(id: string): boolean {
     return this.records.turnCut(id)
+  }
+
+  /** The turn a Fin still needs help continuing, without opening its transcript. */
+  strandedRequest(id: string): string | undefined {
+    return this.records.strandedRequest(id)
   }
 
   /** Whether the host before this one left a message of `id` waiting, paused or running: an exit pauses them, a crash cuts the turn. */
