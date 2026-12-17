@@ -68,7 +68,7 @@ import type { ReaderPlace } from "./readers.js"
 import { RecordStore, type ColdMark, type RestoreInput } from "./record-store.js"
 import type { RecordRoot } from "./harness-records.js"
 import { ReadingCopies, ReceivedCopies, type CopyPage } from "./reading-copies.js"
-import { FAILURES_SAID, HISTORY_PACE, LASTING_MS, ScopedUploads, countTiers, longestFailing, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
+import { FAILURES_SAID, HISTORY_PACE, HistoryLane, LASTING_MS, ScopedUploads, uploadRemote, countTiers, longestFailing, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
 import { otherWorkBusy } from "./machine-busy.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { onLinux } from "./platform.js"
@@ -478,6 +478,15 @@ export class SessionCatalog {
    * up in parallel from this process, and what its memory guard sheds (`UploadBudget`).
    */
   readonly uploadBudget = new UploadBudget()
+  private historyLane?: HistoryLane
+
+  private historyUploads(): HistoryLane {
+    if (!this.historyLane) {
+      const busy = otherWorkBusy()
+      this.historyLane = new HistoryLane({ ...HISTORY_PACE, busy: () => this.decoding.size > 0 || busy() })
+    }
+    return this.historyLane
+  }
   /** Restores running, by path: a second ask shares the first. */
   private readonly restoring = new Map<string, Promise<KeptRestore>>()
 
@@ -1934,10 +1943,10 @@ export class SessionCatalog {
     if (!link || !store || this.stopped) return
     const log = (level: "info" | "warn", message: string, fields: Record<string, string | number>) => (level === "warn" ? console.warn : console.info)(`Session originals: ${message}`, JSON.stringify(fields))
     const current = new LinkCredential(link, () => this.emit({ type: "link-due", form: "originals" }))
-    const uploads = new ScopedUploads(store, recordsOverHttp({ id: link.id, base: link.base, authorization: () => current.authorization(), renew: () => current.renew() }), log, {
+    const uploads = new ScopedUploads(store, uploadRemote(current), log, {
       bytesPerSecond: ORIGINALS_BYTES_PER_SECOND,
       budget: this.uploadBudget,
-      history: { ...HISTORY_PACE, busy: otherWorkBusy() },
+      history: this.historyUploads(),
       ...this.work && { work: this.work },
     })
     const timer = setInterval(() => uploads.look(), ORIGINALS_LOOK_MS)
@@ -2181,7 +2190,7 @@ export class SessionCatalog {
       },
       stamp: (path) => this.stampOf(path),
       translator: (harness) => this.translators(harness),
-    }, log, { budget: this.uploadBudget, ...this.work && { work: this.work }, linkDue: () => this.emit({ type: "link-due", form: "copies" }) })
+    }, log, { budget: this.uploadBudget, history: this.historyUploads(), ...this.work && { work: this.work }, linkDue: () => this.emit({ type: "link-due", form: "copies" }) })
     return this.readingCopies
   }
 

@@ -1246,7 +1246,7 @@
     "versions": {
       "PROTOCOL_VERSION": 36
     },
-    "sha256": "a341b02e20bd9a5362e68ed0a393af5aa9065c979269b015ec61ef3cbd12735b",
+    "sha256": "40527ae013126ac8d56aebc6ec4ea39a0b7e23f063bbfe5996a2f1c3c3341cc9",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
@@ -1298,10 +1298,15 @@
       "daemon-wire:frames.requests.records": "5bbcb8c9abbd8970",
       "daemon-wire:frames.requests.send-records": "dfdc52cd607af5d8",
       "daemon-wire:frames.requests.stage-records": "4b4429c2053f6f3b",
-      "daemon-wire:frames.requests.sync-scope": "8e24948719bb2d9c",
+      "daemon-wire:frames.requests.sync-scope": "f352637183db7c12",
       "daemon-wire:frames.requests.verify-held": "33ec15c822fe369f"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "40527ae013126ac8d56aebc6ec4ea39a0b7e23f063bbfe5996a2f1c3c3341cc9",
+        "reason": "The optional inventory.readings paths are ignored by older daemons. Without them, only window copies go. packages/sessions/test/reading-copies.mjs checks both sync-scope frames and the window-only default."
+      }
+    ]
   },
   "terminal": {
     "versions": {
