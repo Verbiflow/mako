@@ -30,7 +30,7 @@ import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostHistoryPaging, withHos
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
-import { AdmissionRefusedError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
 import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
@@ -44,7 +44,7 @@ import { SessionIdSchema, type Actor as StoreActor, type SessionId, type ThreadP
 import { gatewayHostCalls, type GatewayHostCallsOptions } from "../transport/index.js"
 import { sendWithRepeats, type GatewayCallLog } from "../contracts/gateway-host-calls.js"
 import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
-import { carryError, ownerFileRead, type FileOwner } from "../workspaces/index.js"
+import { carryError, ownerFileRead, type ElsewhereFolder, type FileOwner } from "../workspaces/index.js"
 import { CloudControlPreviews } from "./cloud-control-previews.js"
 import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
 import { AccountSessions, type AccountListHeard } from "@mako/protocol/account-sessions"
@@ -392,17 +392,6 @@ export type AwayThreads = {
 /** What a fork's answer names: the conversation it made, and the Session its host put it in. */
 const ForkAnswerSchema = z.lazy(() => z.object({ session: z.object({ id: z.string(), harness: z.string() }).loose(), sessionId: z.string().optional() }).loose())
 
-/**
- * A cloud conversation's folder on its machine, as a window reads it: each call answered where the conversation runs
- * when it's made, through its Thread then, or `here` once it runs on this Mac again (its Thread came back).
- */
-export type ElsewhereFolderRoute = {
-  conversation: string
-  where: string
-  /** `passive`: a window's own look, which neither wakes a sleeping machine nor keeps it up (a shell's read). */
-  call(channel: string, args: readonly unknown[], how?: { passive?: boolean }): Promise<{ value: EncodedValue } | "here">
-}
-
 /** One receiving session's evidence for a runtime. A route change alone never proves the owner can serve a read. */
 type Peer = {
   direct?: Extract<DirectRouteState, { via: "direct" }> | "removed"
@@ -605,6 +594,8 @@ export class CloudConversations {
   readonly #copyHistory = new CopyHistory()
   /** Never broadcast passive access changes for rows no window has opened. */
   readonly #openedHistory = new WeakSet<Entry>()
+  // Opening Files can precede the first history request, including after a viewer restart.
+  readonly #workspaceReads = new WeakMap<Entry, { refusal?: string }>()
   /** Whether this Mac heard its account since it was last away; it was, until it reads the list at its start. */
   readonly #ownerCheck: OwnerCheck
   /** The account has the cloud, as the last read found: only then can it continue a Session of this Mac's. */
@@ -630,7 +621,10 @@ export class CloudConversations {
       roster: (key, locations, stamp) => this.finRoster(key, locations, stamp),
       accessChanged: (id, readRefusal) => {
         const entry = this.#entries.get(id)
-        if (entry?.summary && this.#openedHistory.has(entry))
+        if (!entry) return
+        const workspace = this.#workspaceReads.has(entry)
+        if (workspace) this.#workspaceReads.set(entry, { refusal: readRefusal ? PEER_REFUSALS[readRefusal] : undefined })
+        if (entry.summary && (this.#openedHistory.has(entry) || workspace))
           options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [{ ...entry.summary, readRefusal }] }))
       },
       released: id => {
@@ -2603,7 +2597,7 @@ export class CloudConversations {
   }
 
   /** A window can keep the folder across a move. Each call resolves the current owner again. */
-  async folder(conversationId: string, cwd?: string): Promise<ElsewhereFolderRoute | undefined> {
+  async folder(conversationId: string, cwd?: string): Promise<ElsewhereFolder | undefined> {
     await this.start()
     const owner = await this.#current(conversationId)
     if (!owner) return undefined
@@ -2617,6 +2611,7 @@ export class CloudConversations {
     return {
       conversation: conversationId,
       where: owner.runtime ? owner.summary?.elsewhere ?? "another computer" : CLOUD_FOLDER_WHERE,
+      gitRefused: () => !!this.#workspaceReads.get(owner)?.refusal,
       call: async (channel, args, how) => {
         const entry = await this.#current(conversationId)
         if ((entry?.runtime || peer) && !channel.startsWith("mako:thread-app") && !channel.startsWith("mako:checkout-refresh")) {
@@ -2628,11 +2623,25 @@ export class CloudConversations {
           const selecting = channel === "mako:git-select-repository"
           if (selecting) ++selection
           const version = selection
+          const access = this.#workspaceReads.get(entry) ?? { refusal: undefined }
+          this.#workspaceReads.set(entry, access)
+          const refused = (cause: unknown): never => {
+            if (cause instanceof Error && this.#workspaceReads.get(entry) === access) {
+              const reason = peerReadRefusal(cause.message)
+              // Retire every read begun under the previous grant, including a Git status still in flight.
+              if (reason || cause.message.endsWith(PEER_FILES_DENIED))
+                this.#workspaceReads.set(entry, { refusal: reason ? PEER_REFUSALS[reason] : PEER_FILES_DENIED })
+            }
+            throw cause
+          }
           const bound = this.#reading?.current(conversationId)
           const current = async () => {
-            await this.projectDevice(project)
-            if ((bound && !this.#reading?.authorized(bound)) || this.#entries.get(conversationId) !== entry || this.#list.sessions().get(source.session)?.folder !== checkout ||
+            await this.projectDevice(project).catch(refused)
+            if ((bound && !this.#reading?.authorized(bound)) ||
+                this.#entries.get(conversationId) !== entry || this.#list.sessions().get(source.session)?.folder !== checkout ||
                 entry.runtime !== "d-" + source.device || (git && version !== selection)) throw new Error(workspaceChanged)
+            const latest = this.#workspaceReads.get(entry)
+            if (latest !== access) throw new Error(latest?.refusal ?? workspaceChanged)
           }
           await current()
           const target = selecting ? this.#inputs.of(channel).parse(args)[1] : root
@@ -2646,9 +2655,10 @@ export class CloudConversations {
           try {
             value = await this.#call(entry, action, proof ? [request, proof] : [request], how?.passive)
           } catch (error) {
+            await current()
             if (error instanceof Error && error.message === "This host has no such call: host.peer-workspace")
               throw new Error("Update Mako on the computer running this Thread to browse its workspace.", { cause: error })
-            throw error
+            return refused(error)
           }
           await current()
           if (session !== this.#session) throw new Error(workspaceChanged)
@@ -2656,6 +2666,7 @@ export class CloudConversations {
             // The first status also selects a member. Its diffs must stay on that member.
             const status = WorkspaceSelection.parse(decodeRuntimeValue(value))
             if (status.cwd !== checkout || (target && status.root !== target)) throw new Error(workspaceChanged)
+            access.refusal = undefined
             const member = status.repositories?.some(row => row.root === status.root) ? status.root : undefined
             if (selecting || root !== member) ++selection
             root = member

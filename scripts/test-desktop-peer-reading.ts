@@ -21,13 +21,16 @@ import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRunti
 import { Git } from "@mako/git"
 import { readSignedFile } from "@mako/host/workspaces/file-readers"
 import { MediaRenditions } from "@mako/host/workspaces/media-renditions"
+import { AgentHost } from "@mako/host/workspaces/agent-host"
+import { childBackend } from "@mako/host/workspaces/watch-backend"
 import { ArtifactPreviews, ConversationFiles, OwnedFiles } from "@mako/host/workspaces/index"
 import { TurnMedia } from "@mako/host/media/index"
 import { PeerArtifacts } from "@mako/host/conversations/peer-artifacts"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
-import { AdmissionRefusedError } from "@mako/host/contracts/host-connection"
+import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
+import { AdmissionRefusedError, PEER_FILES_DENIED } from "@mako/host/contracts/host-connection"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { ACTIVITY_REPORT_MS, ownedSessions, SessionPublisher, withThreadNames, type SessionLink } from "@mako/host/conversations/session-report"
@@ -37,6 +40,7 @@ import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
+import { transcriptOwner } from "../src/state/transcript-owner"
 import { acpStore } from "../src/state/acp-state"
 import { continueNoticeChoice } from "../src/state/cloud-continues"
 import { overviewChildren } from "../src/state/apex-overview"
@@ -50,6 +54,7 @@ const unexpected = async () => assert.fail("unexpected write, hosted copy or mac
 async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
+  checkout?: string
   harness?: string
   olderRoster?: boolean
   includeChildren?: boolean
@@ -105,6 +110,10 @@ async function pair(t: TestContext, count = 1, options: {
   const row = rows.find(item => item.conversation === parent)!
   const sibling = rows.find(item => item.conversation === older)!
   assert.ok(row && sibling)
+  if (options.checkout) {
+    row.project = { folder: "/home/example/store" }
+    row.folder = options.checkout
+  }
   const catalog = new Map([["listed-parent", false]])
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
@@ -284,6 +293,15 @@ async function pair(t: TestContext, count = 1, options: {
         const file = await readOutput(id, String(args[1]), args[2] === "preview" ? "preview" : undefined)
         await state.before(id)
         return encodeRuntimeValue(file)
+      }
+      if (channel === "mako:peer-workspace") {
+        const request = hostCallSchema(channel).parse(args)[0]
+        const listing = state.rows.find(item => item.session === request.source.session)
+        assert.ok(listing)
+        assert.equal(request.source.thread, listing.thread)
+        assert.equal(request.cwd, listing.folder)
+        await state.before(channel)
+        return encodeRuntimeValue({ cwd: listing.folder, ahead: 0, behind: 0, files: [] })
       }
       if (channel === "mako:live-prompt") {
         prompts.push(args)
@@ -998,6 +1016,98 @@ test("a cold reader keeps only authorized pages on a broken link and rejoins sev
   assert.equal(returned().length, selected.length)
   assert.ok(d.operations.every(op => op.op === "host.live-read"))
   assert.deepEqual(d.state.waiting, [message])
+})
+
+test("a confirmed peer head rebinds a workspace opened under a persisted refusal", async t => {
+  const cwd = "/home/example/checkouts/fix"
+  const d = await pair(t, 1, { checkout: cwd, busy: true })
+  await d.filled()
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  const fin = { ...d.row, harness: "claude", thread: child.thread, session: child.session, conversation: child.conversation,
+    fins: undefined, folder: cwd + "-fin" }
+  d.state.rows.push(fin)
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /no longer shared/)
+  d.state.unreachable = true
+  await d.restart()
+  const summary = d.router.summaries().find(s => s.session.id === id)!
+  assert.ok(summary.rail?.source)
+  listLive([summary])
+  t.after(() => unlistLive([id]))
+  const workspace = await d.router.folder(id, cwd)
+  assert.ok(workspace)
+  let attempts = 0
+  const tab = new AgentHost("viewer", () => {}, {
+    git: new Git(), previews: new ArtifactPreviews(() => []), watch: childBackend(), attachments: d.root,
+  })
+  t.after(() => tab.dispose())
+  await tab.setCwd(cwd, { ...workspace, call: (...args) => { attempts++; return workspace.call(...args) } })
+  const read = (channel: string) => tab.elsewhere!.call(channel, [])
+  for (const channel of ["mako:git-status", "mako:list-files"]) await assert.rejects(read(channel), /no longer shared/)
+  for (let n = 0; n < 422; n++) tab.elsewhereChanged(id)
+  assert.equal(attempts, 2, "a refused workspace must not read Git again on every burst")
+  assert.ok(!d.calls.includes("mako:peer-workspace"))
+  const other = await d.router.folder(fin.conversation, fin.folder)
+  assert.ok(other)
+  await other.call("mako:git-status", [])
+  const wrong = await d.router.folder(fin.conversation, cwd)
+  assert.ok(wrong)
+  await assert.rejects(wrong.call("mako:list-files", []), /workspace changed/)
+  assert.equal(workspace.gitRefused?.(), true, "a Fin's successful read cannot renew its parent's access")
+  const cursor = d.events.length
+  d.hidden.clear()
+  d.state.unreachable = false
+  const snapshot = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  applyLiveSnapshot(snapshot, undefined, undefined, true)
+  assert.ok(acpStore.get().conversations[id]?.hydrated)
+  const before = transcriptOwner(id)
+  await t.waitFor(() => assert.ok(accessNotices(d.events.slice(cursor)).some(s => s.readRefusal === null)))
+  const notice = accessNotices(d.events.slice(cursor)).find(s => s.readRefusal === null)!
+  assert.equal(acpStore.get().conversations[id]?.cwd, cwd)
+  const source = notice.rail!.source!
+  for (const changed of [{ device: randomUUID() }, { account: "other" }, { generation: source.generation + 1 }]) {
+    listLive([{ ...notice, rail: { ...notice.rail, source: { ...source, ...changed } } }])
+  }
+  listLive([{ ...notice, session: { ...notice.session, cwd: cwd + "-other" } }])
+  assert.equal(transcriptOwner(id), before, "a different placement cannot renew an open workspace")
+  listLive([notice])
+  assert.notEqual(transcriptOwner(id), before, "the live transcript must not retain a refused workspace")
+  await tab.pushGit()
+  await read("mako:list-files")
+  assert.equal(d.calls.filter(call => call === "mako:peer-workspace").length, 3)
+
+  // A Git result already on the wire cannot undo either kind of withdrawal.
+  for (const denial of ["files", "history"]) {
+    const sent = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<void>()
+    d.state.before = async channel => {
+      if (channel !== "mako:peer-workspace") return
+      sent.resolve()
+      await reply.promise
+    }
+    const late = read("mako:git-status")
+    await sent.promise
+    if (denial === "files") {
+      d.state.before = async () => { throw new Error(PEER_FILES_DENIED) }
+      await assert.rejects(read("mako:list-files"), /Check file access/)
+      d.state.before = async () => {}
+    } else {
+      d.hidden.add(threadArchiveKey({ kind: "live", id }))
+      await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /no longer shared/)
+      assert.equal(workspace.gitRefused?.(), true)
+      d.hidden.clear()
+      await d.bridge.liveRead(id, { kind: "snapshot" })
+      await t.waitFor(() => assert.equal(workspace.gitRefused?.(), false))
+    }
+    reply.resolve()
+    await assert.rejects(late, denial === "files" ? /Check file access/ : /workspace changed/)
+    if (denial === "files") {
+      assert.equal(workspace.gitRefused?.(), true)
+      await read("mako:git-status")
+      assert.equal(workspace.gitRefused?.(), false, "explicit status can confirm restored file access")
+    }
+  }
 })
 
 test("an explicit owner refusal closes one saved view until fresh authority returns", async t => {

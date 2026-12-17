@@ -285,6 +285,8 @@ async function checkWindow() {
     assert.match(await evaluate(`document.querySelector('textarea').placeholder`), /Draft a message until access returns/)
     assert.doesNotMatch(await evaluate("document.body.innerText"), /Conversation could not refresh|Two decoder fixtures changed/)
     assert.ok(await evaluate("Boolean(document.querySelector('[data-access-closed]'))"))
+    const changeCount = "document.querySelector('[data-surface-id=changes] [data-tab-reading]')?.textContent"
+    assert.equal(await evaluate(changeCount), undefined, "a refusal hides the previous workspace's count")
     await capture("studio-access-window")
 
     // Refresh reads only the selected Session. Its owner now answers and the copy controls go away.
@@ -332,6 +334,46 @@ async function checkWindow() {
     assert.equal(await evaluate("window.studioReads"), 1)
     assert.equal(await evaluate("document.querySelector('textarea').value"), "Keep this draft")
     await capture("studio-restored-window")
+
+    // On restart the host can remember a refusal that this window never displayed.
+    // A matching owner confirmation must reopen both panels without refreshing history.
+    const source = { account: "example", device: crypto.randomUUID(), conversation: STUDIO, thread: identity.threadId, session: identity.sessionId, generation: 1 }
+    const bound = { ...returning, rail: { ...returning.rail, source } }
+    await evaluate(`(() => {
+      const {gitStatus, filesFolders} = window.mako
+      window.allowed = false
+      window.statusReads = 0
+      window.mako.gitStatus = async () => {
+        window.statusReads++
+        if (!window.allowed) throw new Error("This conversation is no longer shared by this device.")
+        return gitStatus()
+      }
+      window.mako.filesFolders = async (...args) => {
+        if (!window.allowed) throw new Error("This conversation is no longer shared by this device.")
+        return filesFolders(...args)
+      }
+      return true
+    })()`)
+    await hostEvent({ type: "live-listed", summaries: [bound] })
+    await until(`document.body.innerText.includes('Refresh Thread')`, "a separate workspace access check")
+    assert.doesNotMatch(await evaluate("document.body.innerText"), /no longer shared by this device/)
+    assert.match(await evaluate("document.body.innerText"), /Waiting on CI\./)
+    await capture("workspace-check")
+    const historyReads = await evaluate("window.studioReads")
+    const panel = name => evaluate(`import('/src/state/stage.ts').then(({stage}) => stage.open("${name}"))`)
+    await panel("files")
+    await until(`document.body.innerText.includes('Refresh Thread')`, "Files closed with Changes")
+    await evaluate("window.allowed = true")
+    await hostEvent({ type: "live-listed", summaries: [{ ...bound, readRefusal: null }] })
+    await until(`document.querySelector('#files-rows')?.innerText.includes("README.md")`, "the same checkout reopened automatically")
+    await capture("workspace-files")
+    await panel("changes")
+    await until(`Boolean(document.querySelector('[data-changes-header]'))`, "Changes reopened automatically")
+    assert.equal(await evaluate(changeCount), "4")
+    await capture("workspace-changes")
+    assert.equal(await evaluate("window.statusReads"), 2, "one new status request")
+    assert.equal(await evaluate("window.studioReads"), historyReads, "no additional history request")
+    assert.equal(await evaluate("document.querySelector('textarea').value"), "Keep this draft")
 
     // Reading a closed journal must leave the account row in its own project.
     await hostEvent({ type: "live-batch", batch: { id: STUDIO, epoch: live.epoch, revision: live.revision + 1, sessionChanges: { status: "closed" }, updates: [] } })

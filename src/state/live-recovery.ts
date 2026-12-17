@@ -324,7 +324,9 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     // doesn't repeat: kept from the listing, so the rail row doesn't fall back to the Session's title once it's opened.
     threadTitle: snapshot.threadTitle ?? existing?.threadTitle,
     movedAt: snapshot.movedAt ?? existing?.movedAt,
-    rail: snapshot.rail ?? existing?.rail,
+    // A live journal can carry a project label but only the account listing binds the device.
+    rail: existing?.rail?.source ? existing.rail : snapshot.rail ?? existing?.rail,
+    workspaceProof: existing?.kind === "live" ? existing.workspaceProof : undefined,
     promptedAt: laterPrompt(personPromptedAt(snapshot.requests, snapshot.control?.actions), snapshot.promptedAt ?? existing?.promptedAt),
     threadId: snapshot.threadId ?? existing?.threadId,
     sessionId: snapshot.sessionId ?? existing?.sessionId,
@@ -1089,6 +1091,11 @@ function accessChanged(summary: LiveSummary, refusal: PeerRefusal | null): void 
       held.threadId !== summary.threadId || held.sessionId !== summary.sessionId || held.harness !== summary.session.harness) return
   if (refusal) refuseTranscript(id, held, refusal)
   else if (held.readRefusal && activeKey === id) refreshOnOpen(id)
+  else if (summary.rail?.source && sameListedFolder(held.rail, summary.rail) && held.cwd === summary.session.cwd) {
+    // On restart the host can still hold a refusal this window never saw. Its first Files
+    // and Git reads may have failed even though the same-version transcript is already live.
+    replaceAcpConversation(id, { ...held, workspaceProof: (held.workspaceProof ?? 0) + 1 })
+  }
 }
 
 export function hydrateLiveSummaries(
