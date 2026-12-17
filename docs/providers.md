@@ -2078,10 +2078,24 @@ provably gone: its lock is free and, on Linux, its pid is no longer the
 process that started then. A capture still running, in this process or
 another, keeps its chunks; one that finds a held chunk such an intent
 stored, or a sweep found unnamed, claims it in the transaction that finds
-it, so the drop, which reads the versions without the lock and judges under
-it, never takes a chunk named meanwhile, and what a capture found held
-earlier meets the drop generation (`RecordStore.slice`). `tsx
-scripts/records.ts orphans` shows, read only, each unnamed chunk's bytes,
+it. A capture that found a chunk held earlier checks the drop generation
+before continuing (`RecordStore.slice`).
+
+The repack checks up to 1,024 candidates at a time. It reads versions
+and stages each page outside the write lock. Under the lock, it checks
+SQLite's `data_version` and judges the page again if another connection
+committed a change, including a new claim. Each drop records where to
+scrub the deleted bytes and raises the generation in the same commit.
+Between pages it releases the writer and yields to
+captures. An import can name a held chunk without claiming it, so a new
+version makes the repack read the versions again once. Further changes
+or a new capture still writing between pages leave the rest for the
+next pass. Only a completed pass clears abandoned intents and records
+the sweep time. After an interruption the next pass can finish the
+remaining drops and scrub the entries already committed. It clears the
+scrub list in pages after syncing the packs.
+
+`tsx scripts/records.ts orphans` shows, read only, each unnamed chunk's bytes,
 intent and why the next repack drops it or not, each intent's owner, and
 the packs' dead space; `records.ts repack` says what it dropped (`--sweep`
 sweeps now). Then it trims the newest pack, which compaction never
@@ -2093,8 +2107,9 @@ finishes it the next time. `test/record-orphans.mjs` kills captures (SIGKILL, in
 processes of their own) at each step of their writes and repacks at each
 of theirs (the trim included), and `npm run bench:orphans -- --store <a bench:backfill --keep
 store>` measures it: on 380,000 chunks (840 MiB of packs) a sweep reads
-every version in 1.2 s without the lock, and dropping 3,300 chunks a killed
-capture and deleted sessions left held the store's turn 42 ms. It lays out quiet sessions that live capture scattered, several to a pack. It
+every version in 1.2 s without the lock. Before paging, dropping 3,300 chunks
+a killed capture and deleted sessions left held the store's turn 42 ms.
+It lays out quiet sessions that live capture scattered, several to a pack. It
 compacts packs under half live. Copies go to temporary files and the index
 switches in short turns, so a crash at any step loses nothing. `tsx
 scripts/records.ts backfill` compares the rail with the store's stamps and
