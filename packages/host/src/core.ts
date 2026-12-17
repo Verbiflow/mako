@@ -65,7 +65,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, standingTarget, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
@@ -3229,34 +3229,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       }
     },
   })
-  const standingJournal = (id: string, automation: string) => {
-    const placed = threads.store?.journalPlacement(id)
-    const session = live.session(id)
-    if (!placed && !session && !cloudConversations?.has(id)) return undefined
-    const execution = placed && threads.store?.execution(placed.session)
-    if (!placed || !session || execution?.state !== "here") return "unavailable" as const
-    return {
-      ...placed, generation: execution.generation, harness: session.harness, mode: session.currentMode, model: session.settings?.model,
-      received(request: string, occurrence: string) {
-        const snapshot = live.held(id) ?? live.snapshot(id)
-        return !!snapshot && (snapshot.requests.some(each => each.id === request) ||
-          !!snapshot.goal?.objective.includes(` (${automation}), run ${occurrence}, on `))
-      },
-    }
-  }
   /** How a run's Thread stands: here from its requests, in the cloud from its listing's attention. */
   const automationThreadOf = (conversation: string, request: string, exact = false): AutomationThreadReading => {
-    const standing = automationStore.standingRun(conversation, request)
-    if (standing) {
-      const journal = standingJournal(conversation, standing.run.automation)
-      const witness = standing.witness
-      if (!journal || journal === "unavailable" || !witness || (witness.thread && witness.thread !== journal.thread) ||
-          (witness.session ? witness.session !== journal.session : journal.generation !== 1) ||
-          !journal.received(request, standing.run.occurrence)) return { state: "unknown" }
-    }
     const held = live.held(conversation)
     if (!held) {
-      if (exact || standing) return { state: "unknown" }
+      if (exact) return { state: "unknown" }
       const listed = cloudConversations?.summaries().find((summary) => summary.session.id === conversation)
       if (!listed) return { state: "unknown" }
       if (listed.session.status === "running" || listed.session.status === "starting") return { state: "working" }
@@ -3333,28 +3310,43 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     if (routed?.kind === "apex") return { conversation: routed.conversation, to: routed.to }
     if (launch.run.external) throw new AutomationNotStartedError("The approved Apex could not take this request here.")
     const to = routed?.to
-    const planned = await planAutomationStart(automationStartPorts, {
+    const plan = (conversationId: string) => planAutomationStart(automationStartPorts, {
       cwd: project,
       start,
       title: `${definition.name} · ${launch.run.occurrence}`,
-      conversationId: launch.conversationId,
+      conversationId,
       requestId: launch.requestId,
       text: launch.text,
       ...(definition.limits.tokenBudget && { tokenBudget: definition.limits.tokenBudget }),
       ...(launch.grants?.length && { grants: launch.grants }),
     })
-    const target = launch.standing ? await reserveStanding(automationStore, launch.run, planned, id => standingJournal(id, definition.id)) : undefined
-    target?.check()
-    const conversationId = target?.conversationId ?? launch.conversationId
-    if (target?.submit) {
-      live.submit(conversationId, launch.requestId, launch.text, [], undefined, undefined, undefined, undefined, launch.grants?.length ? { grants: launch.grants } : {})
-      return { conversation: conversationId, ...(to && { to }) }
+    let conversationId = launch.conversationId
+    if (launch.standing) {
+      // Its standing Thread takes the run only while its session runs as the approved start plans now (`standingTarget`).
+      const target = standingTarget(launch.conversationId, await plan(launch.conversationId), (id) => {
+        const session = live.session(id)
+        return session && { harness: session.harness, mode: session.currentMode, ...(session.settings?.model && { model: session.settings.model }) }
+      }, (signature) => automationUuid(`${launch.conversationId}\0${signature}`))
+      if (target.submit) {
+        live.submit(target.conversationId, launch.requestId, launch.text, [], undefined, undefined, undefined, undefined, launch.grants?.length ? { grants: launch.grants } : {})
+        return { ...(target.conversationId !== launch.conversationId && { conversation: target.conversationId }), ...(to && { to }) }
+      }
+      conversationId = target.conversationId
     }
+    const planned = await planAutomationStart(automationStartPorts, {
+      cwd: project,
+      start,
+      title: `${definition.name} · ${launch.run.occurrence}`,
+      conversationId,
+      requestId: launch.requestId,
+      text: launch.text,
+      ...(definition.limits.tokenBudget && { tokenBudget: definition.limits.tokenBudget }),
+      ...(launch.grants?.length && { grants: launch.grants }),
+    })
     const workspace = checkout ? (checkout.worktree ? { branch: checkout.branch } : undefined) : start.workspace
     const branch = launch.branch
     const options: LiveStartOptions = {
       ...planned.options,
-      conversationId,
       ...(workspace && {
         worktree: true,
         // A pull request's head branch, fetched and tracking the remote's when only the remote has it.
@@ -3365,8 +3357,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     }
     telemetry.feature("automation.ran", planned.harness)
     await methods.invoke("mako:live-start", [planned.harness, project, options])
-    target?.started()
-    return { ...(target && { conversation: conversationId }), ...(start.place === "cloud" && { place: "cloud" }), ...(to && { to }) }
+    return { ...(start.place === "cloud" && { place: "cloud" }), ...(conversationId !== launch.conversationId && { conversation: conversationId }), ...(to && { to }) }
   }
   /** A cloud run's start on this machine's host (`mako:automations-cloud-start`): the same mapping as a run on the person's Mac. */
   const startCloudRun = async (asked: CloudRunStart): Promise<CloudRunStarted> => {

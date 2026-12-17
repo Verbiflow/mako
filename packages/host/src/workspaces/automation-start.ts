@@ -1,14 +1,13 @@
 import { cloudUnavailableLine, runsInCloud, type CloudStanding } from "../contracts/cloud-placement.js"
 import type { AccessTier } from "../contracts/access.js"
 import { childMode } from "../contracts/agents.js"
-import type { AutomationRun, AutomationStart } from "../contracts/automations.js"
+import type { AutomationStart } from "../contracts/automations.js"
 import type { FinChoicesReading, FinTarget } from "../contracts/fin-tuning.js"
 import { resolveFinTuning } from "../contracts/fin-tuning.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import { GOAL_OBJECTIVE_LIMIT } from "../contracts/live-goals.js"
 import type { HarnessProfile, LiveSessionMode } from "../contracts/providers-acp.js"
-import { AutomationNotStartedError, automationUuid, standingKey } from "./automations.js"
-import type { AutomationStore, StandingBinding } from "./automation-store.js"
+import { AutomationNotStartedError } from "./automations.js"
 
 /**
  * How a run's Thread starts on a host: its harness, model, reasoning and rule settled as `agents_start` settles a
@@ -114,17 +113,6 @@ export interface StandingSession {
   model?: string
 }
 
-type StandingPlan = { harness: string; options: LiveStartOptions }
-
-function standingSignature(plan: StandingPlan): string {
-  return `${plan.harness}\0${plan.options.modeId ?? ""}\0${plan.options.tuning?.model ?? ""}`
-}
-
-function matchesPlan(plan: StandingPlan, session: StandingSession): boolean {
-  const model = plan.options.tuning?.model
-  return session.harness === plan.harness && session.mode === (plan.options.modeId ?? null) && (model === undefined || session.model === model)
-}
-
 /**
  * Where a standing Thread's next run goes. Its session takes the run as its next message only while it runs as the
  * approved start plans now: the same harness, mode and model. One that doesn't (its access tightened since, or its
@@ -132,83 +120,15 @@ function matchesPlan(plan: StandingPlan, session: StandingSession): boolean {
  * plan, which later runs of the same plan reach. One that drifted from its own plan (its mode changed by hand) refuses
  * the run, saying why, rather than run it at another access than the one approved.
  */
-export function standingTarget(fixed: string, plan: StandingPlan, sessionOf: (conversation: string) => StandingSession | undefined, derive: (signature: string) => string): StandingTarget {
+export function standingTarget(fixed: string, plan: { harness: string; options: LiveStartOptions }, sessionOf: (conversation: string) => StandingSession | undefined, derive: (signature: string) => string): StandingTarget {
+  const model = plan.options.tuning?.model
+  const matches = (session: StandingSession) => session.harness === plan.harness && session.mode === (plan.options.modeId ?? null) && (model === undefined || session.model === model)
   const kept = sessionOf(fixed)
   if (!kept) return { conversationId: fixed, submit: false }
-  if (matchesPlan(plan, kept)) return { conversationId: fixed, submit: true }
-  const conversationId = derive(standingSignature(plan))
+  if (matches(kept)) return { conversationId: fixed, submit: true }
+  const conversationId = derive(`${plan.harness}\0${plan.options.modeId ?? ""}\0${model ?? ""}`)
   const fresh = sessionOf(conversationId)
   if (!fresh) return { conversationId, submit: false }
-  if (matchesPlan(plan, fresh)) return { conversationId, submit: true }
+  if (matches(fresh)) return { conversationId, submit: true }
   throw new AutomationNotStartedError("Its standing Thread no longer runs at the access, harness or model its approved start says; it wasn't sent this run. Start it again from Automations.")
-}
-
-/** A known journal away from here or without a provable owner is unavailable, never an empty slot. */
-type StandingJournal = StandingSession & {
-  thread: string
-  session: string
-  generation: number
-  received(request: string, occurrence: string): boolean
-}
-
-function unavailable(): never {
-  throw new AutomationNotStartedError("The standing Thread's local ownership couldn't be confirmed. Check where it runs before starting it again.")
-}
-
-/** Before the first durable binding, require a receipt from this host's original journal. After that
- * the same Thread and Session may return through an explicit move, even at a later generation. */
-function localJournal(binding: StandingBinding, journal: StandingJournal | "unavailable" | undefined): StandingJournal | undefined {
-  const known = binding.witness
-  if (!known && !journal) return
-  if (!known || !journal || journal === "unavailable" || (known.thread && journal.thread !== known.thread)) unavailable()
-  if (known.session ? known.session !== journal.session : journal.generation !== 1 || !journal.received(known.request, known.occurrence)) unavailable()
-  known.thread = journal.thread
-  known.session = journal.session
-  return journal
-}
-
-/** Pin the plan's actual conversation and its first request in the same write before crossing into live start. */
-export async function reserveStanding(
-  store: AutomationStore,
-  run: AutomationRun,
-  plan: StandingPlan,
-  inspect: (conversation: string) => StandingJournal | "unavailable" | undefined,
-) {
-  const { project, automation, thread } = run
-  const key = standingKey(project, automation)
-  const root = store.standing(project, automation, key)
-  if (!thread || root.conversation !== thread.conversation) unavailable()
-  // The first plan may already have aged out of legacy history while this plan is still in use.
-  const alternate = (signature: string) => automationUuid(`${key}\0${signature}`)
-  let selected = root.witness ? root : store.knownStanding(project, automation, alternate(standingSignature(plan))) ?? root
-  const target = standingTarget(selected.conversation, plan, id => localJournal(selected, inspect(id)), signature => {
-    selected = store.standing(project, automation, alternate(signature))
-    return selected.conversation
-  })
-  const id = target.conversationId
-  if (!target.submit) selected.witness = { request: thread.request, occurrence: run.occurrence }
-  if (id !== thread.conversation) store.putRun({ ...run, thread: { ...thread, conversation: id } })
-  await store.save(true)
-  return {
-    ...target,
-    // A move or a change to the mode could have landed while the write was in flight.
-    check() {
-      const current = inspect(id)
-      if (!target.submit) {
-        if (current) unavailable()
-        return
-      }
-      const journal = localJournal(selected, current)
-      if (!journal || !matchesPlan(plan, journal)) unavailable()
-    },
-    started() {
-      const journal = inspect(id)
-      // A goal's first request may arrive after start returns. The next run can verify it then.
-      const witness = selected.witness
-      if (journal && journal !== "unavailable" && journal.generation === 1 && witness && journal.received(witness.request, witness.occurrence)) {
-        witness.thread = journal.thread
-        witness.session = journal.session
-      }
-    },
-  }
 }
