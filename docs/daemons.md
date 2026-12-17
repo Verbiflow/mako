@@ -28,6 +28,9 @@ show recent native rows from that reader’s existing cache while it connects.
 The cache belongs to the same reader build, runtime and store roots. The preview
 does not place new Sessions or supply rows for execution or sync. The reader’s
 saved list replaces it, and only discovery marks the catalog ready.
+The shared reader's 500 ms probe covers connecting and the first ping.
+After that, link updates and sync status use the same three-second deadline
+as the login reader. A delayed answer never triggers a replay by the client.
 
 A detached sync reader can answer before discovery finishes. If discovery
 fails, the reader retires every connection, including clients that never
@@ -79,6 +82,12 @@ turn by the work it costs (`MS_PER_MIB`, 100 ms a MiB: 15 s for 146 MB), and a
 Session changed before its turn goes when the turn comes, not at the next look.
 Captures of Sessions outside the scope (the backfill's) look at nothing, and
 captures during a look are looked at together after it, one look at a time.
+
+A reading copy keeps its SQLite snapshot open between slices. The cache can
+evict the view immediately and closes its reader when the copy releases it.
+If a Session becomes active during a history read, both paths share one draw
+for the same stamp. The window checks the account, path and power state before
+drawing. A revoked claim stops the draw and releases the snapshot.
 The daemon logs each hold of its thread of a second or more (`loop held
 ms=… during=…`, `loop-watch.ts`) with the work under way by name (`copy`,
 `push`, `capture`, `request <op>`). `test/daemon.mjs`,
