@@ -1389,10 +1389,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const session = live.session(id)
     if (!session) throw new Error("That conversation is unavailable")
     const dataDir = environments ? () => environments.fileDataDir({ conversationId: id, cwd: session.cwd }) : undefined
-    // Another device reads through the gateway: only the Thread's folders, never a path anywhere on this Mac.
-    const kept = deps.keptMedia
-    return files.read(session.cwd, path, dataDir, purpose, hostClient().startsWith(GATEWAY_CLIENT), async real =>
-      live.keptPrompt(id, real) ?? Boolean(await kept?.(id, real)), artifacts.lookup(id, path, purpose))
+    // Only a cloud machine has arrival. A desktop serves transcript copies here, even inside the checkout.
+    const remote = hostClient().startsWith(GATEWAY_CLIENT)
+    const kept = async (real: string) => live.keptPrompt(id, real) ?? Boolean(await deps.keptMedia?.(id, real))
+    if (!remote || deps.arrival) return files.read(session.cwd, path, dataDir, purpose, remote, kept)
+    return readPeerHistory(deps.peerHistory, id, () =>
+      files.read(session.cwd, path, undefined, purpose, "transcript", kept, artifacts.lookup(id, path, purpose)))
   })
   /** A conversation's folder, browsed from wherever its window is: another device's Files view. */
   const folderIndex = (id: string) => {

@@ -284,7 +284,7 @@ async function pair(t: TestContext, count = 1, options: {
       data, hide: value => value.replaceAll("private marker", "masked"), snapshot: async id => { await beforeSnapshot?.(); return id === parent ? snapshot : undefined },
     })
     const read = async (id: string, path: string, purpose?: "preview") =>
-      files.read(cwd, path, undefined, purpose, true, undefined, artifacts.lookup(id, path, purpose))
+      files.read(cwd, path, undefined, purpose, "transcript", undefined, artifacts.lookup(id, path, purpose))
     readOutput = read
     return { snapshot, media, data, read, root, artifacts, checked }
   }
@@ -1514,6 +1514,38 @@ test("a cold reader keeps only authorized pages on a broken link and rejoins sev
   assert.equal(returned().length, selected.length)
   assert.ok(d.operations.every(op => op.op === "host.live-read"))
   assert.deepEqual(d.state.waiting, [message])
+})
+
+test("live desktop files use signed reads only after transcript evidence falls short", async t => {
+  const d = await pair(t, 1, { snapshot: true })
+  const { snapshot } = d
+  assert.ok(snapshot)
+  await d.filled()
+  const output = await d.output()
+  const id = d.row.conversation
+  const path = join(d.row.folder!, "work")
+  const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
+  const unsigned = { ...snapshot.project, cwd: d.row.folder!, channel: "mako:read-file", args: ["work"] }
+  await withHostClient("gateway:desktop:" + d.windows, () => assert.rejects(snapshot.read(unsigned), /File access denied/))
+  await withHostClient("gateway:desktop:", () => assert.rejects(snapshot.read(unsigned), /Check file access/))
+  const before = reads()
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).withheld, PEER_FILES_DENIED)
+  const shown = join(d.row.folder!, "shown.png")
+  await writeFile(shown, await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).png().toBuffer())
+  await output.media.show(shown, { conversation: id })
+  await rm(shown)
+  assert.ok((await d.bridge.readLiveFile(id, shown)).previewUrl)
+  assert.equal(reads(), before, "no file access prompt for a preview or a retained gallery image")
+  assert.equal((await d.bridge.readLiveFile(id, path)).contents, "dirty")
+  assert.equal((await d.bridge.readLiveFile(id, "work")).contents, "dirty")
+  assert.match(JSON.stringify(await d.bridge.liveFilesFolders(id, [""])), /work/)
+  assert.match(JSON.stringify(await d.bridge.liveFilesFind(id, "work")), /work/)
+  assert.ok((await d.bridge.liveFilesGrep(id, "dirty")).total)
+  assert.equal(reads(), before + 5)
+  snapshot.unpair()
+  await assert.rejects(d.bridge.readLiveFile(id, path), /File access denied/)
+  await assert.rejects(d.bridge.liveFilesFind(id, "work"), /File access denied/)
+  assert.ok((await d.bridge.readLiveFile(id, shown)).previewUrl, "the shared gallery survives unpairing")
 })
 
 test("concurrent peer status reads agree on the first member and respect explicit selection", async t => {

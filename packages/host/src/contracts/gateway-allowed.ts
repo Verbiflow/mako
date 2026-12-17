@@ -40,6 +40,11 @@ export const MACHINE_WORKSPACE_CALLS = [
  */
 const CLOUD_MACHINE_CALL_LIST = [
   ...MACHINE_WORKSPACE_CALLS,
+  // A conversation ID grants no desktop workspace access. Desktop Files goes through mako:peer-workspace.
+  "mako:live-files-folders",
+  "mako:live-files-find",
+  "mako:live-files-grep",
+  "mako:resolve-file-references",
   "mako:terminal-list",
   "mako:terminal-create",
   "mako:terminal-read",
@@ -142,7 +147,6 @@ const ALLOWED: readonly string[] = [
   "mako:wake-hold",
   "mako:fin-defaults",
   "mako:fin-limit-set",
-  "mako:resolve-file-references",
   // The browser's Pull requests page: a project's lists, asked of the computer that runs it, and one pull request
   // opened. They read the named folders' Git remotes and GitHub, nothing else of the folders, and change nothing.
   "mako:project-board",
