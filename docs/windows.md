@@ -19,6 +19,11 @@ path, including when an account has its own folder. The check accepts native
 Windows separators and older paths with mixed separators. An unknown location
 or incomplete registry keeps the message waiting.
 
+Grok can also hold a Session without registering it. For a follow-up with
+no matching registry row, the host checks Windows for running Grok CLI
+processes. An unidentified owner or a failed process query keeps the
+message waiting. This check runs only when resuming a specific Session.
+
 ## A checkout from Mac to Windows and back
 
 `device-roundtrip.yml` passes a synthetic Git checkpoint and Thread handoff
