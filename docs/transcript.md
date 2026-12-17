@@ -72,8 +72,10 @@ questions by exchange ID. A wait, a report or a provider turn keeps its place in
 the transcript. The mark stays on the last question while the reader passes it.
 Live requests identify the author, so a pasted report still counts as a question.
 Saved prompts use the transcript's message headers. When several messages went
-together, only the person's words appear in the list. A released turn keeps this
-short label separately because its placeholder loses line breaks and may cut a
+together, only the person's words appear in the list. The navigator reads the
+attached context before shortening the label, so a file sent alone shows its
+name and a prompt with a file shows the words above it. A released turn keeps
+this label separately because its placeholder loses line breaks and may cut a
 message short.
 
 Words written for the agent never reach the person as markup. Harnesses and

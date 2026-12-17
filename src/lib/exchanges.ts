@@ -1,6 +1,7 @@
 import type { Block, ChatMessage } from "@/lib/types"
 import { TURN_FAILED } from "@mako/sessions/events"
 import { mergeMedia, type MediaCandidate } from "@mako/sessions/turn-media"
+import { readMessage, unescapeTags } from "@/lib/context/wire"
 import { textOf } from "@/lib/format"
 import { causeWords, eventLabel, foldLimitMoves, limitFailure } from "@/lib/transcript-events"
 import { foldUsageLimits } from "@/lib/usage-limit-folds"
@@ -665,6 +666,15 @@ const labels = new WeakMap<Exchange, string>()
 export const PROMPT_LABEL_CHARS = 512
 export const shortPromptLabel = (text: string) => text.slice(0, PROMPT_LABEL_CHARS * 4).replace(/\s+/g, " ").trim().slice(0, PROMPT_LABEL_CHARS)
 
+/** Read before shortening. A trailing example without any parsed items is still the person's text. */
+export function attachedPromptWords(text: string): string {
+  const { body, items } = readMessage(text)
+  if (!items.length) return body === text ? text : unescapeTags(text, true)
+  if (body) return body
+  const file = items.find(item => item.kind === "file")
+  return file?.attrs.label || file?.attrs.name || "Attachment"
+}
+
 export function promptLabel(exchange: Exchange): string {
   let label = labels.get(exchange)
   if (label === undefined) labels.set(exchange, (label = labelOf(exchange)))
@@ -675,7 +685,7 @@ function labelOf(exchange: Exchange): string {
   if (exchange.unloaded !== undefined) return shortPromptLabel(exchange.unloaded)
   if (exchange.run) return shortPromptLabel(exchange.run.label)
   const direct = exchange.direct?.note
-  if (direct?.direct) return shortPromptLabel(`To ${direct.direct.to}: ${direct.body ?? ""}`)
+  if (direct?.direct) return shortPromptLabel(`To ${direct.direct.to}: ${attachedPromptWords(direct.body ?? "")}`)
   const cause = !exchange.prompt ? exchange.opener?.note?.cause : undefined
   if (cause) return eventLabel(causeWords(cause))
   const opening = exchange.prompt ?? exchange.opener
