@@ -639,6 +639,63 @@ async function checkWindow() {
     await capture("collision-remote")
     console.log("Account Threads UI: independent history and unsent drafts for two journals with one ID")
   }
+  {
+    // Cloud history opens in Search, even with the owner asleep and no live Thread selected.
+    await navigate(window, `${base}?mock&cloud=signed-in&invited&events`)
+    await projectRail(300)
+    await evaluate(`(async () => {
+      const { cloudAccountStore } = await import('/src/state/cloud-account.ts')
+      const account = cloudAccountStore.get().account
+      cloudAccountStore.set({ account: { ...account, state: { ...account.state, account: { ...account.state.account, entitlements: ["cloud"] } } } })
+      const row = (id, age) => ({ id, session: id, project: "github.com/example/studio", owner: "Studio laptop", harness: "codex", activity: Date.now() - age * 86400000 })
+      window.historyCalls = []
+      window.mako.cloudHistory = async request => {
+        historyCalls.push(request.kind)
+        switch (request.kind) {
+          case "start": return { kind: "list", rows: [row("ca245bf1", 9), row("bbc12675", 14)], next: "next" }
+          case "more": return { kind: "list", rows: [row("bbc12675", 14), row("d3c4c596", 45)] }
+          case "fins": return { kind: "list", rows: [row("ab992703", 10)] }
+          case "open": return request.cached ? { kind: "current" } : { kind: "page", lines: [{ type: "text", text:
+            request.id === "ab992703" ? "The contrast check passed for both themes." : "The new layout keeps keyboard focus on the selected result. Both themes passed the contrast check." }], version: "recent", earlier: true }
+          case "earlier": return { kind: "page", lines: [{ type: "user", text: "Check the new layout in light and dark mode." }], version: "complete", earlier: false }
+        }
+      }
+    })()`)
+    await click('[data-rail-top-row="view.command-palette"]')
+    await until("!!document.querySelector('[data-palette-footer] button')")
+    await settle()
+    const action = (text) => evaluate(`[...document.querySelectorAll('[data-search-view] button')].find(el => el.innerText === ${JSON.stringify(text)}).click()`)
+    assert.deepEqual(await evaluate("historyCalls"), [])
+    await click("[data-palette-footer] button")
+    await until("document.querySelectorAll('[data-history-row]').length === 2")
+    await action("Show older")
+    await until("document.querySelectorAll('[data-history-row]').length === 3")
+    await capture("history-threads")
+    await click("[data-history-row] button")
+    await until("document.querySelector('[data-history-page]')?.innerText.includes('keyboard focus')")
+    await action("Load earlier messages")
+    const ordered = `document.querySelector('[data-history-page] p')?.innerText.startsWith('Check the new layout')`
+    await until(ordered)
+    await capture("history-earlier")
+    const back = '[aria-label="Back to results"]'
+    await click(back)
+    await until("document.querySelector('[data-history-row]')")
+    await click("[data-history-row] button")
+    await until(ordered)
+    await click(back)
+    await until("document.querySelector('[data-history-row]')")
+    await action("Fins")
+    await until("document.querySelectorAll('[data-history-row]').length === 1")
+    await click("[data-history-row] button")
+    await until("document.querySelector('[data-history-page]')?.innerText.includes('both themes')")
+    await capture("history-fin")
+    assert.deepEqual(await evaluate("historyCalls"), ["start", "more", "open", "earlier", "open", "fins", "open"])
+    await hostEvent({ type: "cloud-history-invalidated" })
+    await until("!document.querySelector('[data-cloud-history]')")
+    await evaluate(`(async () => { delete window.mako.cloudHistory; (await import('/src/state/search.ts')).search.history() })()`)
+    await until(`document.querySelector('[data-cloud-history] [role=alert]')?.innerText.includes('refresh')`)
+    console.log("Cloud history: on demand, exact Sessions, cached return, earlier messages, Fins, invalidation and older host")
+  }
   clearTimeout(watchdog)
   app.exit(0)
 }

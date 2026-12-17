@@ -1,3 +1,4 @@
+import type { CloudHistoryAnswer, CloudHistoryRequest } from "./cloud-history.js"
 import type { ProjectHere, ProjectPreview, ProjectRequest } from "./synced-project.js"
 import type { DeviceMcpAct, DeviceMcpRow } from "./device-mcp.js"
 import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
@@ -786,6 +787,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     simulatorsWatch: (input: SimulatorsWatchInput) => invokeTrustedHost<SimulatorsWatchResult>("mako:simulators-watch", { kind: "person" }, input),
     cloudSignIn: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-in"),
     cloudSignInCancel: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-in-cancel"),
+    cloudHistory: (request: CloudHistoryRequest) => invokeTrustedHost<CloudHistoryAnswer>("mako:cloud-history", request),
     cloudDevices: () => invokeTrustedHost<{ devices: CloudDevice[]; current: string }>("mako:cloud-devices"),
     cloudDeviceRemove: (id: string) => invokeTrustedHost<CloudAccount>("mako:cloud-device-remove", id),
     /** Wakes one of the account's devices asleep, from this Mac or the device on its network, and waits for it to answer (`@mako/protocol/wake`). */

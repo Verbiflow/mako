@@ -86,7 +86,7 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, digestFollowsReadings, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, setUpBuild, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice, DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf, macIdleSeconds, readMacBanners } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, DesktopHistory, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, digestFollowsReadings, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, setUpBuild, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice, DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf, macIdleSeconds, readMacBanners } from "./usage/index.js"
 import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, ToolDelivery, PendingNotes, WriteHolds, harnessCloud, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineDesktopAnswer, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
@@ -4410,6 +4410,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     if (!store || !current || !publicationOwner()) return
     return { store, enrollment: current, published: publication(), hidden: threads.archives.hidden(), summary: (id: string) => live.listedOne(id) }
   }
+  const desktopHistory = new DesktopHistory({
+    cloud: () => deviceInventory ? late.cloud : undefined,
+    listed: () => cloudConversations?.listedRows() ?? [],
+    folder: client => {
+      const tab = workspaceClients.opened(client)?.active
+      return tab?.elsewhere ? undefined : tab?.workspace
+    },
+    project: folder => historyProject(checkoutRepositories, folder),
+  })
+  desktopHistory.declare(methods)
+
   const reading = new ReadingPublisher({
     cloud: deviceInventory ? late.cloud : undefined, access: peerHistory, reported: () => sessions.listed(),
     listed: () => cloudConversations?.listedRows() ?? [], stopping: shell.stopping.signal,
@@ -4424,6 +4435,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareReadingSettings(methods, reading, scheduleReading)
   if (deviceInventory) {
     const stop = late.cloud?.onThreadListings?.(notice => {
+      if (desktopHistory.invalidate(notice)) emit({ type: "cloud-history-invalidated" })
       if (notice === "linked" || notice !== "account-changed" && "event" in notice && notice.event.type === "sessions-listed")
         scheduleReading()
     })
@@ -4910,6 +4922,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       workspaceMovers.outputHints?.reconcile()
       shell.terminals.current()?.release(client)
       remoteTerminals?.released(client)
+      desktopHistory.disconnect(client)
       cloudConversations?.disconnected(client)
       void workspaceClients.release(client)
     },

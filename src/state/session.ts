@@ -1,3 +1,4 @@
+import { search } from "@/state/search"
 import type { ProjectPreview } from "@mako/host/contracts/synced-project"
 import { availableProject, listedProject, prepareRecentProjects, type ProjectDevice } from "./synced-project"
 import { windowRoutesStore } from "@/state/window-routes"
@@ -534,12 +535,22 @@ function apply(event: HostEvent) {
     finDefaultsStore.set({ reading: event.reading, failed: false })
     return
   }
+  if (event.type === "cloud-history-invalidated") {
+    search.closeHistory()
+    return
+  }
   if (event.type === "cloud-account") {
+    const before = cloudAccountStore.get().account?.state
+    const after = event.account.state
+    if (after.status !== "signed-in" || after.connection !== "connected" || !after.account.entitlements.includes("cloud") ||
+        before?.status !== "signed-in" || before.account.id !== after.account.id || before.device.id !== after.device.id)
+      search.closeHistory()
     cloudAccountStore.set({ account: event.account })
     offerCloudProjects(event.account)
     return
   }
   if (event.type === "cloud-account-event") {
+    if (event.event.type === "device-removed") search.closeHistory()
     heardAccountEvent(event)
     return
   }
@@ -568,6 +579,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "device-trust-changed") {
+    search.closeHistory()
     deviceTrust.changed()
     return
   }

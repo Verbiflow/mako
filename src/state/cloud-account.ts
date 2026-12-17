@@ -53,6 +53,10 @@ interface CloudAccountState {
 export const cloudAccountStore = createStore<CloudAccountState>({})
 export const useCloudAccount = createHook(cloudAccountStore)
 
+export function useCloudHistory() {
+  return useCloudAccount(({ account }) => account?.state.status === "signed-in" && account.state.account.entitlements.includes("cloud"))
+}
+
 let loading: Promise<void> | undefined
 let accountReaders: ViewRefetch | undefined
 

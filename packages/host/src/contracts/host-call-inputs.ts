@@ -2391,6 +2391,25 @@ const inputs = {
   "mako:cloud-devices": () => z.tuple([]),
   "mako:cloud-global-instructions": () => z.tuple([]),
   "mako:cloud-global-instructions-decide": () => z.tuple([z.boolean()]),
+  "mako:cloud-history": () =>
+    z.tuple([
+      z.union([
+        z.object({ kind: z.literal("start"), folder: z.string().optional() }),
+        z.object({ kind: z.literal("more"), cursor: z.string() }),
+        z.object({ kind: z.literal("fins"), id: z.string() }),
+        z.object({
+          kind: z.literal("open"),
+          id: z.string(),
+          cached: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("earlier"),
+          id: z.string(),
+          cursor: z.string(),
+        }),
+        z.object({ kind: z.literal("close") }),
+      ]),
+    ]),
   "mako:cloud-keep-awake": () =>
     z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
   "mako:cloud-machine-time": () => z.tuple([]),
@@ -6213,6 +6232,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-devices", "usage"],
   ["mako:cloud-global-instructions", "workspaces"],
   ["mako:cloud-global-instructions-decide", "workspaces"],
+  ["mako:cloud-history", "usage"],
   ["mako:cloud-keep-awake", "conversations"],
   ["mako:cloud-machine-time", "conversations"],
   ["mako:cloud-offer-projects", "conversations"],

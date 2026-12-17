@@ -357,3 +357,30 @@ Session or nested Fin may need a reading copy even when its parent has no rail
 row. Those extra copies share the paced history queue. The owner checks the Fin’s
 current parent and Session before queuing it. Repeated status notifications for
 the same completed upload do not trigger new full reports.
+
+### Reading older history on the desktop
+
+On a connected Cloud desktop, open Search and choose **Cloud history**. For the current
+local project, its menu also offers **Project Cloud history**. The host resolves the open
+folder to the same repository and subfolder key used at publication. A matching name or
+a path from another device never selects a folder. Use **All projects** for copies without
+a repository key. The owner can be asleep. The reader needs an account connection.
+
+This search starts only on request. It shows the newest saved Sessions first, including
+recent ones with a copy. A matching recent Session can supply a title. Otherwise the list
+uses repository, device, harness, time and a short Session identifier. The filter searches
+loaded labels, not message bodies. **Show older** follows the account cursor. A click can
+pass up to eight empty or filtered pages before offering another click. **Fins** lists the
+selected Thread and Session's saved children. A Fin can have Fins of its own.
+
+Open a result to read saved message text. **Load earlier messages** prepends older text.
+Attachments, commands and file links are inert. Search never selects a live conversation,
+attaches a draft or permits a send. The seven-day desktop reader continues independently.
+While Search stays open, the window keeps up to six message views. Returning to a view
+checks its exact account entry again without reading record chunks if it is unchanged.
+Closing Search discards the views. A changed placement, removed device or gap in account
+events can end a search. Refresh to discover what is still available. An older host without
+the desktop history method leaves regular Search available.
+
+Run `npx tsx scripts/test-desktop-cloud-history.ts` for desktop authorization and paging
+and `npm run test:account-threads-ui` for the mock desk.
