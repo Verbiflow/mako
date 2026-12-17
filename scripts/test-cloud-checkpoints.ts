@@ -87,8 +87,41 @@ function world(off: () => Promise<string | undefined> = async () => undefined) {
     afterWriteMs: 5,
     changed: () => void told.changed++,
   })
-  return { dir, work, sent, records, dropped, clock, power, network, optedOut, thread, checkpoints, told, done: () => rmSync(dir, { recursive: true, force: true }) }
+  return { dir, work, account, sent, records, dropped, clock, power, network, optedOut, thread, checkpoints, told, done: () => rmSync(dir, { recursive: true, force: true }) }
 }
+
+test("sweeps retain actual activity order across clock ticks and make room for urgent turns", async () => {
+  const w = world()
+  try {
+    const now = w.clock.now
+    const week = 7 * 24 * 60 * 60_000
+    const rows = Array.from({ length: 56 }, (_, rank) => ({
+      ...w.thread, conversation: String(rank), thread: String(rank), activityAt: now - rank * 60_000,
+    }))
+    let listed = [...rows].reverse()
+    const order: number[] = []
+    const queue = new CloudCheckpoints({
+      git, account: () => w.account, off: async () => undefined, file: join(w.dir, "queue.json"), scratch: w.dir,
+      threads: () => listed, threadOf: id => id, now: () => w.clock.now++,
+      plan: async id => {
+        order.push(Number(id))
+        if (id === "0") {
+          queue.ended("55")
+          queue.ended("55")
+        }
+        throw new Error("Stop after selection")
+      },
+    })
+    await queue.sweep()
+    assert.deepEqual(order, [0, 55, ...Array.from({ length: 49 }, (_, i) => i + 1)])
+    order.length = 0
+    listed = rows.slice(1, 4).map((row, i) => ({ ...row, activityAt: w.clock.now - week - Math.floor(i / 2) }))
+    await queue.sweep()
+    assert.deepEqual(order, [1, 2], "ties are stable and the seven-day boundary is inclusive")
+  } finally {
+    w.done()
+  }
+})
 
 test("a clean, pushed checkout keeps none; uncommitted, untracked and unpushed work does, secrets and large files left", async () => {
   const w = world()

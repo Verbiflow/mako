@@ -75,8 +75,9 @@ represent it. An explicit move still takes all repositories. These checks add no
 
 - **After a turn's writes**: 5 s after the last tool call that wrote (`CAPTURE_AFTER_WRITE_MS`), so a burst of edits
   makes one; at most every 30 s while the turn runs; at once when the turn ends.
-- **After a change from outside a turn** (the person's editor, a `git commit` in a terminal): the worktree watcher's
-  fingerprint is read at most every 5 minutes (`STILL_KEPT_MS`) for Threads that keep one.
+- **After a change from outside a turn** (the person's editor, a `git commit` in a terminal): every 15 minutes,
+  check up to 50 eligible Threads active in the last seven days. The newest reported activity goes first.
+  Queued turn starts, turn ends and shutdown requests take priority. Threads sharing a folder keep separate records.
 - **On sleep, shutdown and quit**: inside the sleep hold (`SLEEP_HOLD_MS`, 25 s), what is pending is captured and sent
   first, newest change first, before the going-away note. A Thread already sent at its current fingerprint costs
   nothing there.

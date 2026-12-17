@@ -218,7 +218,7 @@ export class CloudCheckpoints {
   readonly #options: CloudCheckpointsOptions
   #kept: Record<string, Kept> | undefined
   #saving: Promise<void> = Promise.resolve()
-  /** Threads waiting their turn, by Thread: the strongest cause asked, and when it was asked (the newest go first). */
+  /** Threads waiting their turn, by Thread: the strongest cause and the time of the activity that prompted it. */
   readonly #queue = new Map<string, { cause: CheckpointCause; at: number; urgent: boolean }>()
   readonly #due = new Map<string, ReturnType<typeof setTimeout>>()
   #running: Promise<void> | undefined
@@ -275,9 +275,10 @@ export class CloudCheckpoints {
   /** Threads worked in this week, looked at for changes made outside a turn. */
   async sweep(): Promise<void> {
     if (await this.#isOff("*")) return
-    const since = this.#now() - SWEEP_DAYS_MS
+    const now = this.#now()
+    const since = now - SWEEP_DAYS_MS
     const recent = this.#options.threads().filter((each) => each.activityAt >= since).sort((left, right) => right.activityAt - left.activityAt).slice(0, SWEEP_THREADS)
-    for (const each of recent) this.#ask(each.thread, "sweep")
+    for (const each of recent) this.#ask(each.thread, "sweep", Math.min(now, each.activityAt))
     await this.#drained()
   }
 
@@ -348,10 +349,10 @@ export class CloudCheckpoints {
     return off !== undefined
   }
 
-  #ask(thread: string, cause: CheckpointCause): void {
+  #ask(thread: string, cause: CheckpointCause, at = this.#now()): void {
     const held = this.#queue.get(thread)
     // A start, an end and the flush go whatever the spacing, and a capture asked beside one goes with it.
-    this.#queue.set(thread, { cause: stronger(held?.cause, cause), at: this.#now(), urgent: Boolean(held?.urgent) || URGENT.has(cause) })
+    this.#queue.set(thread, { cause: stronger(held?.cause, cause), at: Math.max(at, held?.at ?? at), urgent: Boolean(held?.urgent) || URGENT.has(cause) })
     this.#running ??= this.#drain().finally(() => {
       this.#running = undefined
     })
@@ -361,10 +362,14 @@ export class CloudCheckpoints {
     while (this.#running) await this.#running
   }
 
-  /** One at a time, the newest asked first, until none waits. */
+  /** Service urgent requests first. Equal activity times retain insertion order. */
   async #drain(): Promise<void> {
     while (this.#queue.size) {
-      const [thread, asked] = [...this.#queue.entries()].reduce((newest, each) => (each[1].at > newest[1].at ? each : newest))
+      const [thread, asked] = [...this.#queue.entries()].reduce((next, each) => {
+        const candidate = each[1], current = next[1]
+        if (candidate.urgent !== current.urgent) return candidate.urgent ? each : next
+        return candidate.at > current.at ? each : next
+      })
       this.#queue.delete(thread)
       try {
         await this.#take(thread, asked.cause, asked.urgent)
