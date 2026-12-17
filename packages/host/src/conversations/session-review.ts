@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "../base/host-client.js"
 import type { ReaderPlace, ThreadRef } from "@mako/sessions"
+import { hostLog } from "../base/host-log.js"
 import type { MethodTable } from "../base/methods.js"
 import type { CloudAccount } from "../contracts/cloud-account.js"
 import type { LiveSummary } from "../contracts/live-conversations.js"
@@ -21,6 +22,7 @@ interface ReviewSources {
   enrollment(): string | undefined
   store(): ThreadStore | null
   summaries(): LiveSummary[]
+  reviewRevision(summary: LiveSummary): number | undefined
   native(): readonly ThreadRef[]
   hidden(): ReadonlySet<string>
   moving(thread: ThreadId): boolean
@@ -79,14 +81,16 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
       const current = row(candidate)
       if (!current || !proofs || proofs.length !== current.originals.length) return
       const { originals, summary, session, createdAt } = current
+      const revision = sources.reviewRevision(summary)
+      if (revision === undefined) return
       const launch = reviewLaunch(sources.journalRoot, summary, candidate.session, candidate.origin === "new",
-        originals.map(({ ref }) => ref), Boolean(candidate.split))
+        originals.map(({ ref }) => ref), Boolean(candidate.split), revision)
       if (!launch || originals.some(({ ref, locator }, i) => !proofs[i]?.current(ref, locator))) return
       const evidence = originals.map(({ ref }, i) => [proofs[i]!.evidence, ref.path, ref.updatedAt, ref.revision, ref.bytes, ref.title, ref.cwd])
       const fields = { session: candidate.session, title: candidate.title || session.title || "Untitled Session",
         folder: session.cwd, harness: session.harness, createdAt }
       const choice = candidate.session + "." + createHmac("sha256", lifetime).update(JSON.stringify([scope, candidate, fields, session.title, launch, evidence,
-        summary.epoch, summary.revision, summary.threadPath, summary.nativePaths, summary.nativeIds])).digest("hex")
+        summary.epoch, revision, summary.threadPath, summary.nativePaths, summary.nativeIds])).digest("hex")
       return { ...fields, choice }
     }
     return { store, destination, owner, row, scope, checked }
@@ -132,9 +136,23 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
     return { ...current.destination, sessions: sessions.sort((a, b) => b.createdAt - a.createdAt) }
   })
   methods.handle("mako:confirm-sessions", async (choices: string[]) => {
-    const current = recheck(await prepare(choices))
-    if (!current || !current.store.confirmSessions(current.owner, choices, candidate =>
-      current.checked(candidate)?.choice)) return false
+    // Keep the refusal stage local. Never log a choice, Session or account identifier.
+    const refuse = (reason: string) => {
+      hostLog("sessions", "local review needs a fresh selection", { reason })
+      return false
+    }
+    const prepared = await prepare(choices)
+    if (!prepared) return refuse("review unavailable or selection invalid")
+    const current = recheck(prepared)
+    if (!current) return refuse("account, enrollment or store changed during review")
+    if (prepared.proofs.size !== choices.length) return refuse("selected Session or native record unavailable")
+    let verified = 0
+    const saved = current.store.confirmSessions(current.owner, choices, candidate => {
+      const checked = current.checked(candidate)
+      if (checked) verified++
+      return checked?.choice
+    })
+    if (!saved) return refuse(verified === choices.length ? "selection changed since review" : "final Session check failed")
     sources.changed()
     return true
   })
