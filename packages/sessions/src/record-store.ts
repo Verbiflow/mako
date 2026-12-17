@@ -86,9 +86,9 @@ const READS_VERSION = 2
 /** The first format Mako released: a store from before it is moved aside. */
 const RELEASED_SCHEMA = 2
 /** Every table of the store, each guarded against an older build's writes once the format is raised (`guardStoreWrites`). */
-const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "retired", "retired_paths", "session_changes", "remote_whole", "session_unit_changes", "meta"] as const
+const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "retired", "retired_paths", "retired_cleanup", "session_changes", "remote_whole", "session_unit_changes", "meta"] as const
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
-const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "retired", "remote-whole", "unit-changes"]
+const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "retired", "remote-whole", "unit-changes", "retired-cleanup"]
 /** Captures a store reads through to find a session's while they aren't indexed (`capturesFound`): a few milliseconds. */
 const UNINDEXED_CAPTURES = 20_000
 const LastCaptureSchema = z.lazy(() => z.object({ last: z.number().nullable() }))
@@ -141,10 +141,15 @@ const PushedCaptureSchema = z.lazy(() => z.object({ capture: z.number().int().po
 const CaptureHeadSchema = z.lazy(() => z.object({ capture: z.number(), bytes: z.number(), at: z.number() }))
 const VersionCountSchema = z.lazy(() => z.object({ versions: z.number() }))
 /**
- * A session whose records went from the store once the account held them whole (`RecordStore.evictCold`): the
- * capture they stood at, the stamp of its harness's files then, where it was read and its children were, and the bytes
- * its captures stored.
+ * Detached session ids stay reserved until maintenance has removed every reference.
  */
+const CleanupSchema = z.lazy(() => z.object({ id: z.number(), mark: z.string(), replaced: z.number() }).optional())
+const DestinationSchema = z.lazy(() => z.object({ remote: z.string().nullable() }))
+const WritesSchema = z.lazy(() => z.object({ writes: z.number() }))
+// No other reader may see half a unit. Defer an individually oversized unit before touching the provider.
+const UNIT_VERSIONS = 4096
+const UNIT_HASHES = 2048
+const CLEANUP_ROWS = 128
 const RetiredRowSchema = z.lazy(() => z.object({ mark: z.string() }).optional())
 const RetiredSchema = z.lazy(() => z.object({
   harness: z.string(), nativeId: z.string(), capture: z.number(), fingerprint: z.string(), paths: PathListSchema,
@@ -1064,6 +1069,7 @@ export class RecordStore {
    */
   private committed: { db: DatabaseSync; statements: Map<string, StatementSync> } | null = null
   private readonly turns = new Turns()
+  private readonly preparedRetirements = new WeakMap<RetiredSession, string>()
   /** Each session's capture in progress, so its next capture or a restore of it waits for it. */
   private readonly capturing = new Map<string, Promise<unknown>>()
   /** When the store's current write transaction began. */
@@ -1520,22 +1526,32 @@ export class RecordStore {
     // What remotes are known to hold of it goes too: a session made later may be given its number again.
     for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions", "remote_whole", "session_changes", "session_unit_changes"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
     this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
-    // A capture that found one of these chunks held before they became candidates, and hasn't named it yet, starts over.
-    this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(DROPPED)
+    this.raiseDropGeneration()
     return { units, versions }
+  }
+
+  /** A capture that saw a chunk held before it became a candidate must start over. */
+  private raiseDropGeneration(): void {
+    this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(DROPPED)
   }
 
   /** Only this session's units, in one committed snapshot. A gap cannot be replayed by a fresh store. */
   *coldDigest(harness: string, nativeId: string, retiring = false): Steps<string> {
-    const found = SessionRowSchema.optional().parse(this.committedRead("SELECT id, layout FROM sessions WHERE harness = ? AND native_id = ?").get(harness, nativeId))
-    if (!found?.layout) throw new Error("There is no session layout.")
-    const head = this.sessionHead(found.id, harness, nativeId, found.layout)
-    const rows = this.committedConnection().db.prepare(`SELECT u.id, u.key, u.role, u.head, u.seen_path, u.places,
-      v.seq, v.kind, v.at, v.size, v.digest, v.tail, v.chunks, v.detail, v.writer, v.writer_source
-      FROM session_units su CROSS JOIN units u ON u.id = su.unit LEFT JOIN versions v ON v.unit = u.id
-      WHERE su.session = ? ORDER BY su.unit, v.seq`)
+    // An export may still have a snapshot open on the usual committed reader. A
+    // verification must observe every commit made before the writer fence was taken.
+    const snapshot = new DatabaseSyncConstructor(join(this.folder, "records.sqlite"), { readOnly: true })
     const manifest = new ColdManifest()
     try {
+      snapshot.exec("BEGIN")
+      const found = SessionRowSchema.optional().parse(snapshot.prepare("SELECT id, layout FROM sessions WHERE harness = ? AND native_id = ?").get(harness, nativeId))
+      if (!found?.layout) throw new Error("There is no session layout.")
+      const head = { harness, nativeId, layout: SessionLayoutSchema.parse(JSON.parse(found.layout)) }
+      const rows = snapshot.prepare(`SELECT u.id, u.key, u.role, u.head, u.seen_path, u.places,
+        v.seq, v.kind, v.at, v.size, v.digest, v.tail, v.chunks, v.detail, v.writer, v.writer_source
+        FROM session_units su CROSS JOIN units u ON u.id = su.unit LEFT JOIN versions v ON v.unit = u.id
+        WHERE su.session = ? ORDER BY su.unit, v.seq`)
+      const databases = new Set<string>()
+      const complete = snapshot.prepare("SELECT 1 FROM marks WHERE session = ? AND name = ? AND fingerprint != ''")
       let previous = 0
       let next = 0
       let end = 0
@@ -1543,16 +1559,20 @@ export class RecordStore {
       let hashes = 0
       for (const raw of rows.iterate(found.id)) {
         const row = ColdVersionSchema.parse(raw)
-        // Deleting rows and scheduling orphan hashes is one synchronous SQLite commit.
-        // Defer larger retirements until those writes can be paged. Never limit a recovery.
-        hashes += row.chunks.length / HASH_BYTES
-        if (retiring && (count >= 4096 || hashes > 2048)) throw new Error("Too many versions or chunks to retire in one turn.")
         if (row.id !== previous) {
           if (next !== end) throw new Error("A unit is incomplete.")
+          if (row.role === "row" || row.role === "schema") {
+            const name = row.key.split("\t", 1)[0]!
+            if (!databases.has(name) && !complete.get(found.id, name)) throw new Error("An incomplete database cannot be restored.")
+            databases.add(name)
+          }
           previous = row.id
+          hashes = 0
           next = 0
           end = row.head + 1
         }
+        hashes += row.chunks.length / HASH_BYTES
+        if (retiring && (end > UNIT_VERSIONS || hashes > UNIT_HASHES)) throw new Error("A single unit is too large to retire safely.")
         if (row.seq !== next++) throw new Error("A version is missing.")
         manifest.add({ key: row.key, role: row.role, path: row.seen_path, places: row.places }, exportedVersion(row))
         if (++count % 128 === 0) yield
@@ -1560,20 +1580,37 @@ export class RecordStore {
       if (next !== end) throw new Error("A unit is incomplete.")
       return yield* manifest.digest(head)
     } finally {
+      snapshot.close()
       manifest.close()
     }
   }
 
-  /** Committed before the provider gets its turn. A crash during that turn must never replay it. */
-  prepareCold(mark: RetiredSession, current: () => boolean): Promise<boolean> {
+  /** SQLite counts commits on other connections separately from this one's own writes. */
+  private writerStamp(): string {
+    const other = DataVersionSchema.parse(this.prepared("PRAGMA data_version").get()).data_version
+    const local = WritesSchema.parse(this.prepared("SELECT total_changes() AS writes").get()).writes
+    return `${other}:${local}`
+  }
+
+  /** Commit the pending mark before touching native files. Repeat the local comparison after
+   * the network reads, then fence every write through the provider's last check and detachment.
+   * Even a shared unit losing a version need not change the session's newest capture. */
+  async prepareCold(mark: RetiredSession, current: () => boolean): Promise<boolean> {
     this.writable()
+    const { harness, nativeId, stub } = mark
+    if (this.db.isTransaction || !current() || mark.paths.length + mark.children.length > CLEANUP_ROWS) return false
+    const stamp = this.writerStamp()
+    if (await inSlices(this.coldDigest(harness, nativeId, true), TURN_MS, () => !current()) !== stub.digest) return false
     return this.serially(() => this.written(() => {
-      const { harness, nativeId } = mark
-      if (!current() || this.pendingCold(harness, nativeId) || this.restoringCold(harness, nativeId)) return false
+      if (this.writerStamp() !== stamp || !current() || this.pendingCold(harness, nativeId) || this.restoringCold(harness, nativeId)) return false
+      const owns = (session: { harness: string; nativeId: string } | null) => session?.harness === harness && session.nativeId === nativeId
+      if (!mark.paths.every(path => owns(this.sessionAt(path))) || !mark.children.every(path => owns(this.parentAt(path))) ||
+          this.listing(harness, nativeId) !== stub.listing) return false
       this.clearCold(harness, nativeId)
       this.prepared("INSERT INTO retired VALUES (?, ?, ?, 'pending')").run(harness, nativeId, JSON.stringify(RetiredSchema.parse(mark)))
       const add = this.prepared("INSERT INTO retired_paths VALUES (?, ?, ?)")
       for (const path of new Set([...mark.paths, ...mark.children])) add.run(path, harness, nativeId)
+      this.preparedRetirements.set(mark, this.writerStamp())
       return true
     }))
   }
@@ -1597,6 +1634,10 @@ export class RecordStore {
 
   /** Read back after commit, and inside the transaction which lets the capture go. */
   preparedCold(mark: RetiredSession): boolean {
+    return !this.capturing.has(`${mark.harness}\n${mark.nativeId}`) && this.preparedRetirements.get(mark) === this.writerStamp() && this.pendingMatches(mark)
+  }
+
+  private pendingMatches(mark: RetiredSession): boolean {
     const { harness, nativeId } = mark
     const row = this.prepared("SELECT mark FROM retired WHERE harness = ? AND native_id = ? AND state = 'pending'").get(harness, nativeId)
     if (row?.mark !== JSON.stringify(RetiredSchema.parse(mark))) return false
@@ -1615,7 +1656,7 @@ export class RecordStore {
   cancelCold(mark: RetiredSession, previous: RetiredSession | null): Promise<void> {
     this.writable()
     return this.serially(() => this.written(() => {
-      if (!this.preparedCold(mark)) return
+      if (!this.pendingMatches(mark)) return
       if (previous) this.prepared("UPDATE retired SET state = 'read', mark = ? WHERE harness = ? AND native_id = ?")
         .run(JSON.stringify(previous), mark.harness, mark.nativeId)
       else this.clearCold(mark.harness, mark.nativeId)
@@ -1631,13 +1672,24 @@ export class RecordStore {
       const session = this.sessionId(harness, nativeId, false)
       if (session === null || !this.preparedCold(mark) || !current()) return false
       this.prepared("UPDATE retired SET state = 'cold' WHERE harness = ? AND native_id = ?").run(harness, nativeId)
-      this.dropSession(session)
-      if (JSON.stringify(this.coldMark(harness, nativeId)) !== JSON.stringify(RetiredSchema.parse(mark)) || !this.pathsReady(mark)) throw new Error("The recovery mark could not be saved.")
+      // Commit the visibility change and the work it leaves in one short transaction. All
+      // dependent rows keep their old owner number until repack reclaims them in batches.
+      const saved = JSON.stringify(RetiredSchema.parse(mark))
+      this.prepared("INSERT INTO retired_cleanup (id, mark) VALUES (?, ?)").run(session, saved)
+      for (const path of mark.paths) this.prepared("DELETE FROM session_paths WHERE path = ? AND session = ?").run(path, session)
+      for (const path of mark.children) this.prepared("DELETE FROM child_paths WHERE path = ? AND session = ?").run(path, session)
+      this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
+      this.raiseDropGeneration()
+      if (JSON.stringify(this.coldMark(harness, nativeId)) !== saved || !this.pathsReady(mark)) throw new Error("The recovery mark could not be saved.")
       return true
     }))
   }
 
   private clearCold(harness: string, nativeId: string): void {
+    // A new local capture or an explicit deletion supersedes a verified stub. Its detached
+    // predecessor still needs collecting, including after the new capture claimed some units.
+    this.prepared(`UPDATE retired_cleanup SET replaced = 1 WHERE mark =
+      (SELECT mark FROM retired WHERE harness = ? AND native_id = ?)`).run(harness, nativeId)
     this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
     this.prepared("DELETE FROM retired_paths WHERE harness = ? AND native_id = ?").run(harness, nativeId)
     this.prepared("DELETE FROM retired WHERE harness = ? AND native_id = ?").run(harness, nativeId)
@@ -2061,6 +2113,16 @@ export class RecordStore {
       ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS interrupted_retirements ON retired (state) WHERE state IN ('pending', 'warming');
       CREATE INDEX IF NOT EXISTS retired_by_session ON retired_paths (harness, native_id);
+      CREATE TABLE IF NOT EXISTS retired_cleanup (id INTEGER PRIMARY KEY, mark TEXT NOT NULL, replaced INTEGER NOT NULL DEFAULT 0, destination TEXT);
+      CREATE INDEX IF NOT EXISTS cleanup_by_mark ON retired_cleanup (mark);
+      -- SQLite may recycle the highest rowid immediately. Even an older writer must leave
+      -- a detached session's number alone. Writers resolve the id by name after insertion.
+      CREATE TRIGGER IF NOT EXISTS reserve_retired_session AFTER INSERT ON sessions
+        WHEN EXISTS (SELECT 1 FROM retired_cleanup WHERE id = NEW.id)
+        BEGIN
+          UPDATE sessions SET id = 1 + max((SELECT max(id) FROM sessions), (SELECT max(id) FROM retired_cleanup))
+            WHERE id = NEW.id;
+        END;
     `)
     if (!TableColumnsSchema.parse(this.db.prepare("PRAGMA table_info(chunks)").all()).some((column) => column.name === "intent"))
       this.db.exec("ALTER TABLE chunks ADD COLUMN intent INTEGER")
@@ -2078,6 +2140,13 @@ export class RecordStore {
       CREATE TABLE IF NOT EXISTS session_changes (session INTEGER PRIMARY KEY, changes INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS remote_whole (remote TEXT NOT NULL, session INTEGER NOT NULL, changes INTEGER NOT NULL, PRIMARY KEY (remote, session)) WITHOUT ROWID;
     `)
+    // A peer can have resolved a session number before it waited for our transaction.
+    // Never let its late acknowledgements or path bindings follow a detached number.
+    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_sessions", "remote_whole", "remote_session_units"]) {
+      this.db.exec(`CREATE TRIGGER IF NOT EXISTS fence_retired_${table} BEFORE INSERT ON ${table}
+        WHEN EXISTS (SELECT 1 FROM retired_cleanup WHERE id = NEW.session)
+        BEGIN SELECT RAISE(ABORT, 'The session was retired during a write.'); END`)
+    }
     this.logUnitChanges()
     const additions = new Set((meta("additions") ?? "").split(" ").filter(Boolean))
     if (ADDITIONS.some((name) => !additions.has(name)))
@@ -2332,13 +2401,96 @@ export class RecordStore {
   }
 
   /**
+   * Detached rows are invisible to readers but continue to protect their chunks. Resume
+   * here, before a repack, never on startup. Every commit is a restart point. The job
+   * leaves only after all references to the old session number are gone.
+   */
+  private async reclaimRetired(): Promise<void> {
+    let after = 0
+    while (!this.closed && !this.capturing.size) {
+      const job = CleanupSchema.parse(this.prepared("SELECT id, mark, replaced FROM retired_cleanup WHERE id > ? ORDER BY id LIMIT 1").get(after))
+      if (!job) return
+      const more = await this.serially(() => this.written(() => {
+        this.writable()
+        const { id, mark, replaced } = job
+        if (!this.prepared("SELECT 1 FROM retired_cleanup WHERE id = ? AND mark = ? AND replaced = ?").get(id, mark, replaced) ||
+            this.prepared("SELECT 1 FROM sessions WHERE id = ?").get(id)) return false
+        if (!replaced) {
+          const saved = RetiredSchema.parse(JSON.parse(mark))
+          if (!this.prepared("SELECT 1 FROM retired WHERE harness = ? AND native_id = ? AND mark = ?").get(saved.harness, saved.nativeId, mark) ||
+              !this.pathsReady(saved)) return false
+        }
+        return this.reclaimBatch(id)
+      }))
+      if (!more) after = job.id
+      await nextTurn()
+    }
+  }
+
+  /** Remote indexes start with the destination. A seek to the next one costs the
+   * same however many other sessions have acknowledgements in this store. */
+  private reclaimBatch(id: number): boolean {
+    const destinations = ["remote_session_units", "remote_sessions", "remote_pushed", "remote_whole"]
+    const cursor = this.prepared("SELECT destination FROM retired_cleanup WHERE id = ?").get(id)
+    const after = DestinationSchema.parse({ remote: cursor?.destination }).remote
+    const seek = destinations.map(table => `SELECT (SELECT remote FROM ${table} ${after === null ? "" : "WHERE remote > ?1"} ORDER BY remote LIMIT 1) AS remote`)
+    const next = this.prepared(`SELECT min(remote) AS remote FROM (${seek.join(" UNION ALL ")})`)
+    const { remote } = DestinationSchema.parse(after === null ? next.get() : next.get(after))
+    if (remote !== null) {
+      const removed = this.prepared(`DELETE FROM remote_session_units WHERE remote = ?1 AND session = ?2 AND unit IN
+        (SELECT unit FROM remote_session_units WHERE remote = ?1 AND session = ?2 LIMIT ${CLEANUP_ROWS})`).run(remote, id)
+      if (removed.changes === CLEANUP_ROWS) return true
+      for (const table of destinations.slice(1)) this.prepared(`DELETE FROM ${table} WHERE remote = ? AND session = ?`).run(remote, id)
+      this.prepared("UPDATE retired_cleanup SET destination = ? WHERE id = ?").run(remote, id)
+      return true
+    }
+
+    const batch = ChangedUnitsSchema.parse(this.prepared(`SELECT unit FROM session_units WHERE session = ? ORDER BY unit LIMIT ${CLEANUP_ROWS}`).all(id))
+    if (batch.length) {
+      const started = performance.now()
+      let versions = 0
+      let hashes = 0
+      for (const { unit } of batch) {
+        // A capture or pull may have claimed this key since the previous commit.
+        this.prepared("DELETE FROM session_units WHERE session = ? AND unit = ?").run(id, unit)
+        if (!this.prepared("SELECT 1 FROM session_units WHERE unit = ? LIMIT 1").get(unit)) {
+          const before = hashes
+          let count = 0
+          for (const row of this.prepared("SELECT chunks FROM versions WHERE unit = ?").iterate(unit)) {
+            const chunks = Blob.parse(row.chunks)
+            hashes += chunks.length / HASH_BYTES
+            if (++count > UNIT_VERSIONS || hashes - before > UNIT_HASHES) throw new Error("A detached unit grew during cleanup.")
+            for (let at = 0; at < chunks.length; at += HASH_BYTES)
+              this.prepared("INSERT OR IGNORE INTO orphans (hash) VALUES (?)").run(chunks.subarray(at, at + HASH_BYTES))
+          }
+          versions += count
+          this.prepared("DELETE FROM versions WHERE unit = ?").run(unit)
+          this.prepared("DELETE FROM units WHERE id = ?").run(unit)
+        }
+        if (versions >= CLEANUP_ROWS || hashes >= CLEANUP_ROWS || performance.now() - started >= TURN_MS) break
+      }
+      if (versions) this.raiseDropGeneration()
+      return true
+    }
+    for (const [table, key] of [["marks", "name"], ["captures", "id"], ["session_unit_changes", "unit"]]) {
+      const removed = this.prepared(`DELETE FROM ${table} WHERE session = ?1 AND ${key} IN
+        (SELECT ${key} FROM ${table} WHERE session = ?1 LIMIT ${CLEANUP_ROWS})`).run(id)
+      if (removed.changes === CLEANUP_ROWS) return true
+    }
+    this.prepared("DELETE FROM session_changes WHERE session = ?").run(id)
+    this.prepared("DELETE FROM retired_cleanup WHERE id = ?").run(id)
+    return false
+  }
+
+  /**
    * Drops the chunks no version names, of those `forget` left as candidates,
    * and lays each quiet session's chunks out together in packs of their own
    * (`record-repack.ts`). It reads and copies between turns, and takes the
    * store's turn only to switch the index over.
    */
-  repack(options: RepackOptions = {}): Promise<RepackReport> {
+  async repack(options: RepackOptions = {}): Promise<RepackReport> {
     this.writable()
+    await this.reclaimRetired()
     return repackStore({ folder: this.folder, packs: this.packs, turn: (work) => this.serially(work), format: SCHEMA_VERSION }, options)
   }
 
