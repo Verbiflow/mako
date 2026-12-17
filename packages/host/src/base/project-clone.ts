@@ -1,18 +1,25 @@
 import { statfs } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { Git } from "@mako/git"
-import { PROJECT_PATH_TOO_LONG, PROJECT_SIGNER_UNLISTED, PROJECT_SPACE_NEEDED } from "../contracts/synced-project.js"
+import { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_PATH_TOO_LONG, PROJECT_SIGNER_UNLISTED, PROJECT_SPACE_NEEDED } from "../contracts/synced-project.js"
 import { onWindows } from "./platform.js"
+
+/** The current response selects the route. Later observations can only wake a fresh preflight. */
+export interface ProjectReadProof {
+  verified?: boolean
+  current(): boolean
+  eligible(): boolean
+}
 
 /** Host only. Neither an error string nor an unknown signing result can wake a checkout. */
 export class UnlistedProjectSigner extends Error {
   readonly githubId: string
-  readonly listed: () => boolean
+  readonly eligible: () => boolean
 
-  constructor(githubId: string, listed: () => boolean) {
-    super(PROJECT_SIGNER_UNLISTED)
+  constructor(githubId: string, eligible: () => boolean, needsGitHub = false) {
+    super(needsGitHub ? PROJECT_GITHUB_VERIFICATION_REQUIRED : PROJECT_SIGNER_UNLISTED)
     this.githubId = githubId
-    this.listed = listed
+    this.eligible = eligible
   }
 }
 

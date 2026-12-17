@@ -119,9 +119,29 @@ exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/s
   assert.equal(existsSync(tooLong), false)
   assert.equal(await desktopGitRead(input, access), true)
   assert.equal(revoked, 4)
+  const enrolled = join(root, "enrolled")
+  const local = { id: key.id, device: input.device, name: "Desktop", posture: "file" as const, spki: key.spki }
+  const sign = async (scope: DesktopGitScope) => ({ grant: await access.sign(scope), key: local })
+  let dispatched = 0
+  const checkout = { ...access, sign, spend: async (grant: DesktopGitGrant, record?: { id: string }) => {
+    assert.equal(record, local)
+    dispatched++
+    return access.spend(grant)
+  } }
+  assert.equal(await desktopGitRead({ ...input, folder: enrolled }, checkout), false, "ordinary desktop reads cannot use an unlisted key")
+  assert.equal(await desktopGitRead({ ...project, folder: enrolled }, {
+    ...checkout, sign: async scope => sign({ ...scope, repository: "acme/other" }),
+  }), false)
+  assert.equal(dispatched, 0)
+  const stale = await access.sign({ account: input.account, device: input.device, githubId: "1001", repository: "acme/shop" })
+  assert.equal(await desktopGitRead({ ...project, folder: enrolled }, { ...checkout, spend: () => access.spend(stale) }), false)
+  assert.equal(existsSync(enrolled), false, "a different request's reply cannot populate the project")
+  assert.ok(await desktopGitRead({ ...project, folder: enrolled }, checkout))
+  assert.equal(dispatched, 1)
+  assert.equal(revoked, 5)
   const background = join(root, "background")
   assert.equal(await desktopGitRead({ ...input, folder: background, signal: new AbortController().signal }, access), true)
-  assert.equal(revoked, 5, "an automatic read also releases its temporary grant")
+  assert.equal(revoked, 6, "an automatic read also releases its temporary grant")
   assert.equal(await desktopGitRead(input, access), false, "no reuse of an existing folder")
   process.env.PATH = original.PATH
   assert.equal(git("-C", folder, "rev-parse", "HEAD"), git("-C", "source", "rev-parse", "HEAD"))

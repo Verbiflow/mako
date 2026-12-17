@@ -1,5 +1,6 @@
 import type { ListedProjectSource } from "./live-conversations.js"
 
+export const PROJECT_GITHUB_VERIFICATION_REQUIRED = "Sign in to Mako with GitHub on this computer to open private repositories."
 export const PROJECT_SIGNER_UNLISTED = "Verify this computer in Settings to open private repositories."
 export const PROJECT_PATH_TOO_LONG = "A file path is too long for this device. Choose an existing checkout under a shorter path or start on the original device."
 export const PROJECT_SPACE_NEEDED = "There isn’t enough space on this device for the full checkout. Free up space or choose an existing project on another device."

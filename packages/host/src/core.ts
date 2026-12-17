@@ -1614,6 +1614,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     media: controlVideoMedia(() => control.current()?.previews),
     waitingForAccount: () => cloudConversations?.waitingForAccount() === true || late.awayNotes?.any() === true,
     finLimitsChanged: announceFinDefaults,
+    projectReadChanged: () => late.projectSync?.recent.signerChanged(),
     ...(lending && {
       lending: {
         // Each link is told again as it enrols, and with what's lent that this host takes its Fins' notices from the account.

@@ -1,5 +1,5 @@
 import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
-import { desktopGitSigned } from "@mako/protocol/desktop-git"
+import { DesktopProjectRequestSchema, desktopGitSigned } from "@mako/protocol/desktop-git"
 import { DeviceOperations } from "@mako/host/control/device-operations"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -301,11 +301,28 @@ try {
   await linux.trust.refresh()
   const selection = { device: linux.id, account: ACCOUNT, repository: "acme/shop", githubId: "1001" }
   assert.equal(await linux.trust.desktopGit(selection), undefined, "an unpaired desktop cannot sign a Git read")
-  const waiting = await linux.trust.desktopGit(selection, true).catch((error: Error) => error)
+  const entries = account.keys.length
+  let verified = false
+  const proof = { verified: false, current: () => true, eligible: () => verified }
+  const waiting = await linux.trust.desktopGit(selection, proof).catch((error: Error) => error)
   assert.ok(waiting instanceof UnlistedProjectSigner)
   assert.equal(waiting.githubId, selection.githubId)
-  assert.equal(waiting.listed(), false)
-  assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }, true), undefined)
+  assert.equal(waiting.eligible(), false)
+  const legacy = await linux.trust.desktopGit(selection, { ...proof, verified: undefined }).catch((error: Error) => error)
+  assert.ok(legacy instanceof UnlistedProjectSigner && !legacy.eligible())
+  verified = true
+  assert.equal(waiting.eligible(), true, "a fresh verification can wake the stopped preflight")
+  const approved = { ...proof, verified: true }
+  assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }, approved), undefined)
+  assert.equal(await linux.trust.desktopGit({ ...selection, device: mac.id }, approved), undefined)
+  assert.equal(await linux.trust.desktopGit(selection, { ...approved, current: () => false }), undefined)
+  const request = DesktopProjectRequestSchema.parse(await linux.trust.desktopGit(selection, approved))
+  assert.ok(await desktopGitSigned(request.grant, request.key))
+  assert.ok(!await desktopGitSigned({ ...request.grant, repository: "acme/sibling" }, request.key))
+  assert.equal(account.keys.length, entries)
+  assert.equal(await linux.trust.desktopGit(selection), undefined, "even a verified project cannot authorize a move")
+  verified = false
+  assert.equal(waiting.eligible(), false)
   assert.equal((await linux.trust.view()).key?.listed, false)
   assert.ok(z.object({ mldsa: z.object({ spki: z.string() }) }).safeParse(JSON.parse(readFileSync(join(root, "linux", "devices", "key-linux.json"), "utf8"))).success)
 
@@ -494,9 +511,9 @@ try {
     await linux.trust.refresh()
     assert.equal((await linux.trust.view()).key?.listed, true, "the Linux box is a trusted device now")
     const list = await readKeyList(account.keys, { env: ENV, account: ACCOUNT })
-    assert.equal(waiting.listed(), true, "only a verified key list can release the waiting project")
-    const grant = await linux.trust.desktopGit(selection, true)
-    assert.ok(grant && list.ok && await desktopGitSigned(grant, list.live.get(grant.key)!))
+    assert.equal(waiting.eligible(), true, "only a verified key list can release the waiting project")
+    const grant = await linux.trust.desktopGit(selection, approved)
+    assert.ok(grant && !("grant" in grant) && list.ok && await desktopGitSigned(grant, list.live.get(grant.key)!))
     assert.equal(await linux.trust.desktopGit({ ...selection, device: mac.id }), undefined)
     assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }), undefined)
   }

@@ -16,7 +16,7 @@ import type { DeviceGrantPrompt } from "../contracts/desktop-channel.js"
 import type { DeviceAskAnswer, DeviceCallAskView, DeviceGrantAskView, DeviceGrantView, DevicePairingView, DeviceTrustAct, DeviceTrustActed, DeviceTrustView } from "../contracts/device-trust.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { HostLogFields } from "../base/host-log.js"
-import { UnlistedProjectSigner } from "../base/project-clone.js"
+import { UnlistedProjectSigner, type ProjectReadProof } from "../base/project-clone.js"
 import type { DeviceKey, DeviceKeys } from "./device-key.js"
 
 /*
@@ -814,25 +814,30 @@ export class DeviceTrustHost {
     return grant?.caps.includes("files") && this.operationAllowed(grant) ? grant : undefined
   }
 
-  /** A clone cannot enroll a device or create a standing grant. The account rechecks the live key at use. */
-  async desktopGit(scope: DesktopGitScope, project = false) {
-    // Join a list verification already in flight. A checkout must never start one:
-    // refreshing an empty list can enroll the first device.
+  /** Only a synced project can use proof of GitHub approval on this enrollment.
+   * Signing never changes the key list or asks for a refresh that could start one. */
+  async desktopGit(scope: DesktopGitScope, project?: ProjectReadProof) {
     if (project && this.#refreshing) await this.#refreshing
     const facts = await this.#deps.account.facts()
-    if (!facts || facts.account !== scope.account || facts.device !== scope.device || !this.#trust || this.#listProblem) return undefined
-    const key = await this.#key(facts)
     const { account, device, githubId } = scope
+    if (!facts || facts.account !== account || facts.device !== device || this.#listProblem || (!project && !this.#trust)) return
+    const key = await this.#key(facts)
     const id = key.id
-    const checked = () => this.#checkedKey?.account === account && this.#checkedKey.device === device &&
-      this.#checkedKey.id === id && !this.#listProblem
-    if (!checked()) return undefined
-    if (this.#live.get(id)?.device !== device) {
-      if (project && !this.#live.has(id) && !this.#retired.has(id))
-        throw new UnlistedProjectSigner(githubId, () => checked() && this.#live.get(id)?.device === device)
-      return undefined
+    const checked = () => this.#checkedKey?.account === account && this.#checkedKey.device === device && this.#checkedKey.id === id
+    const listed = () => checked() && !this.#listProblem && this.#live.get(id)?.device === device
+    if (listed()) return signDesktopGit(scope, facts.env, key, this.#now())
+    if (!project) return
+    const unlisted = () => !this.#listProblem && (!this.#checkedKey || checked()) &&
+      !this.#live.has(id) && !this.#retired.has(id) && !this.#trust?.keys.some(entry => entry.op === "remove" && entry.key.id === id)
+    if (!unlisted() || !project.current()) return
+    if (!project.verified) {
+      // An older gateway makes no assertion. Wait only for a known unlisted key in that case.
+      if (project.verified === undefined && !this.#checkedKey) return
+      throw new UnlistedProjectSigner(githubId, () => project.current() &&
+        (listed() || (unlisted() && project.eligible())), project.verified === false)
     }
-    return signDesktopGit(scope, facts.env, key, this.#now())
+    const grant = await signDesktopGit(scope, facts.env, key, this.#now())
+    if (unlisted() && project.current() && project.eligible()) return { grant, key: this.#record(facts, key) }
   }
 
   /**

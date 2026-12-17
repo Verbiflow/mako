@@ -411,6 +411,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   signedIn,
   signedOut,
   finLimitsChanged,
+  projectReadChanged,
   request,
   harnessSignIns,
   sessions,
@@ -457,6 +458,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   signedIn?: () => void
   signedOut?: () => void
   finLimitsChanged?: () => void
+  projectReadChanged?: () => void
   request?: (call: DiagnosticEvents["cloud.request"]) => void
   /** Shares this Mac's harness sign-ins with the account's cloud machines; a fixture desk shares none. */
   harnessSignIns?: (options: { dataRoot: string; store: HarnessSignInStore; onChange: (signIns: CloudSignInsState) => void }) => HarnessSignInSharing
@@ -667,6 +669,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       for (const listener of runtimeListeners) listener()
     },
     onFinLimitsChanged: () => finLimitsChanged?.(),
+    onProjectReadChanged: projectReadChanged,
     onRequest: request,
     sessions,
     ...(lending && { lending }),
@@ -783,7 +786,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       keep: (home) => cloud.keepHomeInstructions(home),
       drop: () => cloud.dropHomeInstructions(),
     },
-    desktopGitRead: (input, allowed) => cloud.desktopGitRead(input, (scope) => deviceTrust?.()?.desktopGit?.(scope, !!input.confirm) ?? Promise.resolve(undefined), allowed),
+    desktopGitRead: (input, allowed) => cloud.desktopGitRead(input, (scope, project) => deviceTrust?.()?.desktopGit?.(scope, project) ?? Promise.resolve(undefined), allowed),
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     connectGitHub: (token: string) => cloud.connectGitHub(token),
     githubAuthorship: () => cloud.githubAuthorship(),

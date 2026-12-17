@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
-import { PROJECT_SIGNER_UNLISTED } from "@mako/host/contracts/synced-project"
+import { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_SIGNER_UNLISTED } from "@mako/host/contracts/synced-project"
 import type { SignerWait } from "@mako/host/conversations/recent-projects"
 import { UnlistedProjectSigner, projectSpace } from "@mako/host/base/project-clone"
 import { withHostClient } from "@mako/host/base/host-client"
@@ -80,13 +80,14 @@ try {
   let enrollment = "desktop"
   const grants: string[] = []
   let unlisted: string | undefined
+  let missingProof = false
   let switched = false
   let liveId: string | undefined = "123"
   const desktop = {
     accountId: () => account, deviceId: async () => enrollment,
     desktopGitRead: async (input: { remote: string; folder: string; signal?: AbortSignal; confirm?(id: string): boolean }) => {
       if (!liveId || !input.confirm?.(liveId)) return false
-      if (unlisted === input.remote) throw new UnlistedProjectSigner(liveId, () => !unlisted)
+      if (unlisted === input.remote) throw new UnlistedProjectSigner(liveId, () => !unlisted, missingProof)
       assert.ok(input.signal)
       grants.push(input.remote)
       if (switched) liveId = "456"
@@ -188,6 +189,7 @@ try {
   const blocked = placements("blocked", [])
   const waits: SignerWait[] = []
   const wait = (missing: SignerWait) => waits.push(missing)
+  missingProof = true
   unlisted = web
   assert.equal(await prepareSyncedProject(git, blocked, request, device, read, approved, undefined, { wait }), undefined)
   assert.equal(waits.length, 0, "a completed first slot can never request another checkout")
@@ -195,11 +197,13 @@ try {
   assert.deepEqual(readdirSync(join(root, "blocked")), [])
   grants.length = 0
   unlisted = api
+  await assert.rejects(projectHere(git, blocked, request, review, device, read), { message: PROJECT_GITHUB_VERIFICATION_REQUIRED })
+  missingProof = false
   await assert.rejects(projectHere(git, blocked, request, review, device, read), { message: PROJECT_SIGNER_UNLISTED })
   assert.equal(await prepareSyncedProject(git, blocked, request, device, read, approved, undefined, { wait }), undefined)
   assert.equal(waits.length, 1)
   const resume = waits[0]!
-  assert.equal(resume.listed(), false)
+  assert.equal(resume.eligible(), false)
   assert.deepEqual(resume.preview, review)
   assert.deepEqual(readdirSync(join(root, "blocked")), [])
   unlisted = undefined

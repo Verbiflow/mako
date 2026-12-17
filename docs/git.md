@@ -398,7 +398,7 @@ answer, a per-pool limit, a secondary limit with and without `Retry-After`,
 and an early lift; `test-identity-ui.tsx` and `test-pull-wait-delays.ts` hold
 the desk and the waits to them.
 
-## One GitHub read for a trusted desktop
+## One GitHub read for a desktop checkout
 
 Signing in to Mako identifies the account. GitHub sign-in can supply a verified
 GitHub identity directly. A linked GitHub identity also works. Neither an email
@@ -407,8 +407,19 @@ address nor a remote URL authorizes a clone.
 For a verified project sync, explicit start or move, the destination can use
 `CloudAccount.desktopGitRead` after its own Git cannot clone a selected repository.
 The desktop signs a single request for that repository. This works on Free.
-Listing and opening Threads and placing agents grant no such permission. A missing identity, a revoked device, an older service or an existing
-checkout leaves the caller free to copy from a trusted peer instead.
+Listing and opening Threads and placing agents grant no such permission.
+
+A listed signing key uses `/github-access/desktop-read`. A fresh synced project on a
+computer without a listed key can use `/github-access/project-read` when the account
+confirms GitHub approval on this exact desktop enrollment. Each request includes a
+single signed grant and the public key that proves possession. The service must
+independently check the enrollment, current numeric GitHub identity and read access
+to that repository. The key never joins the trusted list. Moves, control and
+permission management keep their existing trust requirements.
+
+The desktop chooses one route before dispatch. An older service that omits
+`projectRead` cannot enable the new route. A denial, malformed reply or lost
+response ends the attempt. No other route gets the request.
 
 For recent paired projects, `prepareSyncedProject` uses the same source preview and destination
 checks as **Open here**. An existing exact project can be reused as it stands. A background clone

@@ -8,7 +8,7 @@ import { SYNC_WINDOW_MS } from "./sync-window.js"
 export interface SignerWait {
   preview: ProjectPreview
   githubId: string
-  listed(): boolean
+  eligible(): boolean
 }
 
 type Preparation = boolean | "retry" | "withheld" | SignerWait
@@ -202,13 +202,13 @@ export class RecentProjects {
     }
   }
 
-  /** A trust notification is only a hint. Wake the exact stopped placement once
-   * its own verified key appears. No Git, disk or account reads on refresh. */
+  /** A trust or GitHub change can wake the exact stopped placement. Each new
+   * attempt verifies access again. No Git, disk or account reads on refresh. */
   signerChanged(): void {
     let ready = false
     for (const [project, wait] of this.#waiting) {
       if (!project.attempted || !this.#current(project.attempted)) this.#waiting.delete(project)
-      else if (!this.#pending.has(project) && wait.listed()) {
+      else if (!this.#pending.has(project) && wait.eligible()) {
         this.#pending.add(project)
         this.#ranked = undefined
         ready = true
@@ -288,7 +288,7 @@ export class RecentProjects {
       this.#waiting.delete(project)
       let row = resume ? project.attempted : project.newest
       if (!row || !this.#current(row) || (project.withheld?.size ?? 0) >= MAX_WITHHELD) continue
-      if (resume && !resume.listed()) continue
+      if (resume && !resume.eligible()) continue
       if (!this.#eligible(row)) {
         if (resume) continue
         const other = this.alternative(row.request)
@@ -353,7 +353,7 @@ export class RecentProjects {
         } else if (result && result !== true && !controller.signal.aborted) {
           this.#waiting.set(project, result)
           // Verification may have finished during lookup or private folder cleanup.
-          if (result.listed()) {
+          if (result.eligible()) {
             this.#pending.add(project)
             this.#ranked = undefined
           }

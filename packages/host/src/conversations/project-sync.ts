@@ -202,7 +202,7 @@ export class ProjectSync {
     const device = state.device.id
     const valid = () => {
       const now = desktop.account()
-      return !active.aborted && (!recent?.resume || recent.resume.listed()) && (!recent || recent.current()) && now?.status === "signed-in" && now.connection === "connected" &&
+      return !active.aborted && (!recent?.resume || recent.resume.eligible()) && (!recent || recent.current()) && now?.status === "signed-in" && now.connection === "connected" &&
         now.account.id === source.account && now.device.id === device && now.account.githubId === state.account.githubId
     }
     const destination = async () => {

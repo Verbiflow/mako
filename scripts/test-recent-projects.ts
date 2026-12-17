@@ -231,7 +231,7 @@ test("only the same eligible placement resumes once, even if the key arrives dur
   const calls: string[] = []
   const release = Promise.withResolvers<void>()
   let listed = false
-  const missing = { preview: { device: local, github: true, repositories: [] }, githubId: "123", listed: () => listed }
+  const missing = { preview: { device: local, github: true, repositories: [] }, githubId: "123", eligible: () => listed }
   const recent = new RecentProjects({ prepare: async ({ source }, _current, _signal, resume) => {
     calls.push(source.session)
     if (resume) assert.equal(resume, missing)

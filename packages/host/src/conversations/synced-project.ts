@@ -14,7 +14,7 @@ import { nameOf } from "../base/path-style.js"
 import { hostClient, hostSocketCall } from "../base/host-client.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { linkableLocalFolder } from "../contracts/local-folder.js"
-import { PROJECT_SIGNER_UNLISTED, type ProjectHere, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
+import { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_SIGNER_UNLISTED, type ProjectHere, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
 import { projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { discoverRepositories, MAX_PROJECT_REPOSITORIES } from "../git/index.js"
 import { verifyReturningWorktree } from "../workspaces/index.js"
@@ -156,7 +156,8 @@ async function place(git: Git, checkouts: PlacedCheckouts, request: ProjectReque
     },
   })
   if ("refused" in found) {
-    if (found.refused === PROJECT_SIGNER_UNLISTED) throw new Error(PROJECT_SIGNER_UNLISTED)
+    if (found.refused === PROJECT_SIGNER_UNLISTED || found.refused === PROJECT_GITHUB_VERIFICATION_REQUIRED)
+      throw new Error(found.refused)
     throw new Error(checkoutFailure(found.refused) ?? "Git couldn’t open every repository here. Check access or start on the original device.")
   }
   await verify(found.folder)
@@ -177,7 +178,7 @@ export async function prepareSyncedProject(git: Git, checkouts: PlacedCheckouts,
     const permission: Approved = async next => {
       const allowed = await approved(next)
       if (!resume) return allowed
-      if (!allowed || allowed === "public" || !resume.listed() ||
+      if (!allowed || allowed === "public" || !resume.eligible() ||
           (allowed.githubId && allowed.githubId !== resume.githubId)) throw new Error(changed)
       return { githubId: resume.githubId }
     }
@@ -185,7 +186,7 @@ export async function prepareSyncedProject(git: Git, checkouts: PlacedCheckouts,
     return { folder, repositories: preview.repositories }
   } catch (error) {
     if (preview && error instanceof UnlistedProjectSigner && !signal.aborted)
-      signer?.wait?.({ preview, githubId: error.githubId, listed: error.listed })
+      signer?.wait?.({ preview, githubId: error.githubId, eligible: error.eligible })
     return undefined
   }
 }

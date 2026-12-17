@@ -1,5 +1,5 @@
 import { RETAINED_HISTORY_PATH, RetainedAnswerSchema, type RetainedRequest } from "@mako/protocol/retained-history"
-import { DESKTOP_GIT_READ, DesktopGitReadSchema } from "@mako/protocol/desktop-git"
+import { DESKTOP_GIT_READ, DESKTOP_PROJECT_READ, DesktopGitReadSchema, DesktopProjectRequestSchema } from "@mako/protocol/desktop-git"
 import { desktopGitRead, type DesktopGitInput, type DesktopGitSigner } from "./desktop-git.js"
 import { HISTORY_DESKTOP_HEADER, HISTORY_DESKTOP_PATH, ArchiveResultsSchema, type ArchiveQuery, SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
@@ -414,6 +414,7 @@ export type CloudAccountOptions = {
   fixture?: boolean
   onPreferencesAccount?: (account: PreferencesAccount | undefined) => void
   onFinLimitsChanged?: () => void
+  onProjectReadChanged?: () => void
   onChange: (account: CloudAccount) => void
   /** Whether local work is waiting for an authoritative account ownership answer. */
   waitingForAccount?: () => boolean
@@ -527,6 +528,8 @@ export class CloudAccounts {
   #state: CloudAccountState = { status: "signed-out" }
   #stored: Stored | undefined
   #enrollment: AccountEventScope | undefined
+  /** A wake hint only. Each clone reads its own approval from the service. */
+  #projectRead?: { id: string; verified: boolean }
   /** The last event of the account's stream this device heard: kept with `#stored` when it's next written. */
   #seen: number | undefined
   #seenSave: (() => void) | undefined
@@ -1154,6 +1157,7 @@ export class CloudAccounts {
     this.#stored = stored
     const scope = eventScope(stored)
     this.#enrollment = scope
+    this.#projectRead = undefined
     const ask = async (preferences?: Preferences) => {
       const response = preferences
         ? await this.#call("preferences.write", "PATCH", PREFERENCES_PATH, { preferences }, false, [404], undefined, scope)
@@ -1462,23 +1466,50 @@ export class CloudAccounts {
 
   /** Who the account's cloud Threads are on GitHub; null when Mako knows no GitHub account of the person's. */
   async githubAccount(scope?: AccountEventScope): Promise<GitHubCloudAccount | null> {
+    return (await this.#githubIdentity(scope, !scope))?.github ?? null
+  }
+
+  async #githubIdentity(scope: AccountEventScope | undefined, observe: boolean) {
+    const enrollment = this.#enrollment
     const response = await this.#call("github-account.read", "GET", `${this.#accountPath()}/github-account`, undefined, false, [404], undefined, scope)
     const answer = response.status === 404 ? undefined : GitHubCloudAccountAnswerSchema.parse(await response.json())
     // A gateway before desktop linking would send a Free user to a cloud-only flow.
     if (!scope && !answer?.github && !answer?.deviceLink && this.#state.status === "signed-in" && !this.#state.account.entitlements.includes("cloud"))
       throw new CloudAccountError("GitHub linking isn't available on this desktop.")
-    return answer?.github ?? null
+    if (observe && enrollment && this.#enrollment === enrollment) {
+      const previous = this.#projectRead
+      const id = answer?.github?.id
+      this.#projectRead = id && answer?.projectRead !== undefined ? { id, verified: answer.projectRead } : undefined
+      if (this.#projectRead?.verified && (!previous?.verified || previous.id !== id)) this.#options.onProjectReadChanged?.()
+    }
+    return answer
   }
 
   desktopGitRead(input: DesktopGitInput, sign: DesktopGitSigner, allowed: () => Promise<boolean>): Promise<boolean> {
     const scope = this.#enrollment
     if (!scope || scope.account !== input.account || scope.device !== input.device) return Promise.resolve(false)
+    const current = () => !this.#closed && this.#enrollment === scope && this.#state.status === "signed-in"
+    let verified: boolean | undefined
+    let project = false
     return desktopGitRead(input, {
-      current: async () => await allowed() && !this.#closed && this.#enrollment === scope && this.#state.status === "signed-in",
-      identity: async () => (await this.githubAccount(scope))?.id,
-      sign,
-      spend: async (grant) => {
-        const response = await this.#call("github-access.desktop-read", "POST", `${this.#accountPath()}${DESKTOP_GIT_READ}`, grant, true, "any", undefined, scope)
+      current: async () => await allowed() && current() && !input.signal?.aborted,
+      identity: async () => {
+        const answer = await this.#githubIdentity(scope, !!input.confirm)
+        verified = answer?.projectRead
+        return project && !verified ? undefined : answer?.github?.id
+      },
+      sign: selection => sign(selection, input.confirm ? {
+        verified, current, eligible: () => this.#projectRead?.id === selection.githubId && this.#projectRead.verified,
+      } : undefined),
+      spend: async (grant, key) => {
+        // Pick one route before dispatch. Neither a refusal nor an unknown outcome can use the other.
+        project = !!key
+        if (key && (!input.confirm || !verified || this.#projectRead?.id !== grant.githubId || !this.#projectRead.verified)) return
+        const path = this.#accountPath()
+        const response = key
+          ? await this.#call("github-access.project-read", "POST", path + DESKTOP_PROJECT_READ,
+            DesktopProjectRequestSchema.parse({ grant, key }), true, "any", undefined, scope)
+          : await this.#call("github-access.desktop-read", "POST", path + DESKTOP_GIT_READ, grant, true, "any", undefined, scope)
         return response.status === 200 ? DesktopGitReadSchema.safeParse(await response.json()).data : undefined
       },
     })
@@ -1494,7 +1525,10 @@ export class CloudAccounts {
     if (linked?.source !== "linked" || linked.id !== id || linked.linkedAt !== linkedAt) return "changed"
     const response = await this.#call("github-account.disconnect", "POST", `${this.#accountPath()}/github-account/disconnect`,
       { device, id, linkedAt }, true, [403, 404, 409], undefined, scope)
-    if (response.status === 204) return "disconnected"
+    if (response.status === 204) {
+      if (scope === this.#enrollment) this.#projectRead = undefined
+      return "disconnected"
+    }
     return response.status === 409 ? "changed" : "unavailable"
   }
 
@@ -1506,8 +1540,14 @@ export class CloudAccounts {
 
   /** How a device flow stands; the account asks GitHub no more often than GitHub said. */
   async githubDevicePoll(flow: string): Promise<GitHubDevicePoll> {
+    const scope = this.#enrollment
     const response = await this.#call("github-account.device-poll", "POST", `${this.#accountPath()}/github-account/device/${encodeURIComponent(flow)}`, undefined, false, [403, 404])
-    return response.ok ? GitHubDevicePollSchema.parse(await response.json()) : { state: "gone" }
+    if (!response.ok) return { state: "gone" }
+    const result = GitHubDevicePollSchema.parse(await response.json())
+    if (result.state === "linked" && result.github && scope && scope === this.#enrollment &&
+        this.#projectRead?.id === result.github.id && !this.#projectRead.verified)
+      await this.#githubIdentity(scope, true).catch(() => undefined)
+    return result
   }
 
   async githubDeviceCancel(flow: string): Promise<void> {
@@ -2634,6 +2674,7 @@ export class CloudAccounts {
   async #forget(notice?: CloudSignedOutNotice): Promise<void> {
     this.#stored = undefined
     this.#enrollment = undefined
+    this.#projectRead = undefined
     this.#options.onPreferencesAccount?.(undefined)
     this.#seen = undefined
     this.#inlineSave?.()
