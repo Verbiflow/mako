@@ -1,5 +1,3 @@
-import type { CarriedAuth } from "@mako/protocol/device-trust"
-import { peerWorkspaceRead, workspaceChanged, workspaceDigest } from "./peer-workspace.js"
 import type { ProjectRequest } from "../contracts/synced-project.js"
 import { HostCallInputs } from "../contracts/host-call-inputs.js"
 import { prepareFiles, type UploadCall } from "./prompt-files.js"
@@ -95,8 +93,6 @@ const WARY_COMPOSING_MS = 10_000
  * long, so its harness starts once the machine is ready rather than at the composer's next ask, half a minute on.
  */
 const READY_ASK_MS = 2_000
-const WorkspaceSelection = z.lazy(() => z.object({ cwd: z.string(), root: z.string().optional(), repositories: z.array(z.object({ root: z.string() })).optional() }))
-const WorkspaceArgs = z.lazy(() => z.array(z.json()))
 const READY_ASK_FOR_MS = 90_000
 /** Onboarding offers this many of the Mac's most recent projects for project bases. */
 const PROJECTS_OFFERED = 5
@@ -252,7 +248,6 @@ const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema)
 const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema }))
 
 export type CloudConversationsOptions = {
-  signWorkspace?(device: string, call: { thread: string; action: string; digest: string }): Promise<CarriedAuth | undefined>
   /** The Mako account, once its domain is loaded. */
   account(): CloudAccount | undefined
   /**
@@ -2494,65 +2489,15 @@ export class CloudConversations {
   }
 
   /** A window can keep the folder across a move. Each call resolves the current owner again. */
-  async folder(conversationId: string, cwd?: string): Promise<ElsewhereFolderRoute | undefined> {
+  async folder(conversationId: string): Promise<ElsewhereFolderRoute | undefined> {
     await this.start()
     const owner = this.#entries.get(conversationId)
     if (!owner) return undefined
-    const peer = owner.runtime
-    const source = peer ? owner.summary?.rail?.source : undefined
-    const listed = source && this.#list.sessions().get(source.session)
-    const folder = listed?.project?.folder
-    const checkout = cwd ?? listed?.folder
-    let root: string | undefined
-    let selection = 0
     return {
       conversation: conversationId,
       where: owner.runtime ? owner.summary?.elsewhere ?? "another computer" : CLOUD_FOLDER_WHERE,
       call: async (channel, args, how) => {
         const entry = await this.#current(conversationId)
-        if ((entry?.runtime || peer) && !channel.startsWith("mako:thread-app") && !channel.startsWith("mako:checkout-refresh")) {
-          if (!entry?.runtime || !source || !folder || !checkout || entry.runtime !== "d-" + source.device)
-            throw new Error(workspaceChanged)
-          if (!peerWorkspaceRead(channel)) throw new Error("Make changes on the computer running this Thread.")
-          const project = { source, folder }
-          const git = channel.startsWith("mako:git-")
-          const selecting = channel === "mako:git-select-repository"
-          if (selecting) ++selection
-          const version = selection
-          const bound = this.#reading?.current(conversationId)
-          const current = async () => {
-            await this.projectDevice(project)
-            if ((bound && !this.#reading?.authorized(bound)) || this.#entries.get(conversationId) !== entry || this.#list.sessions().get(source.session)?.folder !== checkout ||
-                entry.runtime !== "d-" + source.device || (git && version !== selection)) throw new Error(workspaceChanged)
-          }
-          await current()
-          const target = selecting ? this.#inputs.of(channel).parse(args)[1] : root
-          const request = { ...project, cwd: checkout, channel, args: WorkspaceArgs.parse(args.filter(arg => arg !== undefined)),
-            ...(target && git && { root: target }) }
-          const action = "mako:peer-workspace"
-          const proof = await this.#options.signWorkspace?.(source.device, { thread: source.thread, action, digest: await workspaceDigest(request) })
-          await current()
-          const session = await this.#connected()
-          let value: EncodedValue
-          try {
-            value = await this.#call(entry, action, proof ? [request, proof] : [request], how?.passive)
-          } catch (error) {
-            if (error instanceof Error && error.message === "This host has no such call: host.peer-workspace")
-              throw new Error("Update Mako on the computer running this Thread to browse its workspace.", { cause: error })
-            throw error
-          }
-          await current()
-          if (session !== this.#session) throw new Error(workspaceChanged)
-          if (selecting || channel === "mako:git-status") {
-            // The first status also selects a member. Its diffs must stay on that member.
-            const status = WorkspaceSelection.parse(decodeRuntimeValue(value))
-            if (status.cwd !== checkout || (target && status.root !== target)) throw new Error(workspaceChanged)
-            const member = status.repositories?.some(row => row.root === status.root) ? status.root : undefined
-            if (selecting || root !== member) ++selection
-            root = member
-          }
-          return { value: channel === "mako:read-file" ? ownerFileRead({ kind: "device", deviceId: source.device }, value) : value }
-        }
         if (!entry) {
           // Back on this Mac, in the folder it moved from, which a moved Thread's machine had at the same path.
           if (this.#options.threads?.()?.journalPlacement(conversationId)) return "here"

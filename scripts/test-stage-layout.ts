@@ -337,9 +337,6 @@ assert.deepEqual(
   { identity: "live:pending", title: "Retry", ready: false },
   "a device start never opens its listed path here, even if the local path is identical",
 )
-const peer = { sessionCwd: CLONE, sessionElsewhere: "peer", sessionOwner: 1, live: { id: "peer", cwd: CLONE, elsewhere: true, owner: 2 } }
-assert.equal(workspaceFocusOf(peer).ready, false, "a new owner or connection must bind the same path again")
-assert.equal(workspaceFocusOf({ ...peer, sessionOwner: 2 }).ready, true)
 assert.equal(workspaceFocusOf({ sessionCwd: CLONE, sessionElsewhere: "cloud-2", live: { id: "cloud-2", cwd: CLONE, elsewhere: true } }).ready, true)
 assert.equal(workspaceFocusOf({ sessionCwd: CLONE, live: { id: "cloud-2", cwd: CLONE, elsewhere: true } }).ready, false, "a folder opened for no conversation is this Mac's")
 assert.equal(workspaceFocusOf({ sessionCwd: "/repo/arca", sessionElsewhere: "cloud-1", live: { id: "live-1", cwd: "/repo/arca" } }).ready, false, "back on this Mac's folder from a cloud one: opened again, as this Mac's")

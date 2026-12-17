@@ -4911,34 +4911,6 @@ const inputs = {
   "mako:pause-all": () => z.tuple([]),
   "mako:pause-all-resume": () => z.tuple([z.array(z.string()).optional()]),
   "mako:pause-all-state": () => z.tuple([]),
-  "mako:peer-workspace": () =>
-    z.tuple([
-      z.object({
-        cwd: z.string(),
-        root: z.string().optional(),
-        channel: z.string(),
-        args: z.array(z.json()),
-        source: z.object({
-          account: z.string(),
-          device: z.string(),
-          generation: z.number(),
-          session: z.string(),
-          thread: z.string(),
-          conversation: z.string(),
-        }),
-        folder: z.string(),
-      }),
-      z
-        .union([
-          z.boolean(),
-          z.null(),
-          z.string(),
-          z.number(),
-          z.record(z.string(), z.json()),
-          z.array(z.json()),
-        ])
-        .optional(),
-    ]),
   "mako:pick-folder": () => z.tuple([z.string().optional()]),
   "mako:place-checkout": () => z.tuple([z.object({ remote: z.string() })]),
   "mako:place-harnesses": () => z.tuple([]),
@@ -6509,7 +6481,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:pause-all", "conversations"],
   ["mako:pause-all-resume", "conversations"],
   ["mako:pause-all-state", "conversations"],
-  ["mako:peer-workspace", "conversations"],
   ["mako:pick-folder", "workspaces"],
   ["mako:place-checkout", "conversations"],
   ["mako:place-harnesses", "harnesses"],

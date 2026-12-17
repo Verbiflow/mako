@@ -80,7 +80,6 @@ const reads = [
   /** Lists of projects' pull requests or issues, conditional GETs kept a minute; changes nothing on GitHub. */
   "mako:project-board",
   "mako:project-source",
-  "mako:peer-workspace",
   /** One pull request a board listed, read when opened; changes nothing on GitHub. */
   "mako:board-pull",
   /** One issue a board listed, read when opened; changes nothing on GitHub. */

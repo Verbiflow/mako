@@ -1,9 +1,6 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { WorkspaceFile } from "@/lib/types"
-import { workspaceFiles } from "./file-tree"
-import { useTranscriptOwner } from "./transcript-owner"
-import { useWorkspaceTransition } from "./workspace-transition"
 import { useSession } from "@/state/session"
 
 /**
@@ -29,21 +26,21 @@ function publish() {
   for (const listener of listeners) listener()
 }
 
-function load(key: string) {
-  if (inFlightFor === key || loadedFor === key || !hasBridge()) return
+function load(cwd: string) {
+  if (inFlightFor === cwd || loadedFor === cwd || !hasBridge()) return
   const mine = ++loadGeneration
-  inFlightFor = key
+  inFlightFor = cwd
   void getMako()
     .listFiles()
     .then((next) => {
       if (mine !== loadGeneration) return
       index = { kind: "ready", files: next }
-      loadedFor = key
+      loadedFor = cwd
       publish()
     })
     .catch((error) => {
       if (mine !== loadGeneration) return
-      loadedFor = key
+      loadedFor = cwd
       index = {
         kind: "failed",
         files: [],
@@ -59,25 +56,36 @@ function load(key: string) {
     })
 }
 
+export function invalidateWorkspaceFiles() {
+  loadGeneration += 1
+  inFlightFor = null
+  loadedFor = null
+  index = EMPTY_INDEX
+  publish()
+}
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
+export function retryWorkspaceFiles(cwd: string) {
+  invalidateWorkspaceFiles()
+  load(cwd)
+}
+
 /** `active` gates the fetch, so merely rendering the composer costs nothing. */
-export function useWorkspaceFiles(active: boolean) {
-  const cwd = useSession(state => state.meta?.cwd)
-  const elsewhere = useSession(state => state.elsewhere)
-  const opened = useSession(state => state.workspaceOwner)
-  const current = useTranscriptOwner(elsewhere)
-  const owner = elsewhere ? JSON.stringify([elsewhere, opened]) : undefined
-  const ready = useWorkspaceTransition(state => state.kind === "ready") &&
-    (!elsewhere || (!current.unavailable && opened === current.generation))
-  const source = useMemo(() => ready && cwd ? workspaceFiles(cwd, owner) : undefined, [ready, cwd, owner])
+export function useWorkspaceFiles(
+  active: boolean,
+  focusedCwd?: string
+): FileIndex {
+  const sessionCwd = useSession((state) => state.meta?.cwd)
+  const cwd = focusedCwd ?? sessionCwd
+  const loadFiles = load
 
   useEffect(() => {
-    if (active && source) load(source.key)
-  }, [active, source])
+    if (active && cwd) loadFiles(cwd)
+  }, [active, cwd, loadFiles])
 
-  const snapshot = () => (source && loadedFor === source.key ? index : EMPTY_INDEX)
-  return { ...useSyncExternalStore(subscribe, snapshot, snapshot), source }
+  const snapshot = () => (cwd && loadedFor === cwd ? index : EMPTY_INDEX)
+  return useSyncExternalStore(subscribe, snapshot, snapshot)
 }

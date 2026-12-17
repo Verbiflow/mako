@@ -1,6 +1,5 @@
 import type { Json } from "@mako/protocol"
-import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
-import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
+import type { ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
 import { projectHere, readProjectSource } from "./synced-project.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import type { JsonValue } from "../contracts/json.js"
@@ -1080,12 +1079,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 export interface ConversationMethodsDeps {
-  workspacePermission?: WorkspacePermission
   syncedProject?: {
     git: Git
     destination(request: ProjectRequest): Promise<string>
     read(request: ProjectRequest): Promise<Json | undefined>
-    current(request: ProjectRequest, cwd?: string): Promise<boolean>
+    current(request: ProjectRequest): Promise<boolean>
   }
   /** The current account's publication on a personal device. */
   peerHistory?(): PeerHistoryAccess | undefined
@@ -1583,14 +1581,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const { remote } = PlaceReachInputSchema.parse(input)
     if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
     return conversations.checkouts.reach(remote)
-  })
-  methods.handle("mako:peer-workspace", async (request: PeerWorkspaceRead, proof?: JsonValue) => {
-    const project = deps.syncedProject
-    if (!project || !deps.workspacePermission || !deps.peerHistory || !threads.store) throw new Error("Open this project on its computer.")
-    return readPeerWorkspace(request, proof, {
-      git: project.git, files, store: threads.store, access: deps.peerHistory, permission: deps.workspacePermission,
-      current: async () => await project.current(request, request.cwd) && live.session(request.source.conversation)?.cwd === request.cwd,
-    })
   })
   methods.handle("mako:project-source", async (request: ProjectRequest) => {
     const project = deps.syncedProject

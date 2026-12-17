@@ -13,14 +13,13 @@ import { getMako } from "@/lib/bridge"
 export interface FilesSource {
   /** Which files: a workspace's folder, or a conversation. A model is kept per key. */
   key: string
-  remote?: boolean
   folders(paths: string[], options?: FileFoldersOptions): Promise<FileFolders>
   find(query: string, limit?: number): Promise<FileFindResults>
   grep(query: string, options?: FileGrepOptions): Promise<FileGrepResults>
 }
 
 /** This window's workspace, on its host. */
-export function workspaceFiles(cwd: string, owner?: string): FilesSource {
+export function workspaceFiles(cwd: string): FilesSource {
   let local: Promise<FileIndexCore> | undefined
   /** The host refused the index's calls: an older host, read once with `listFiles` and answered here. */
   const fallback = (): Promise<FileIndexCore> => {
@@ -30,16 +29,10 @@ export function workspaceFiles(cwd: string, owner?: string): FilesSource {
     })
     return local
   }
-  // Never retry a refused peer read with a request for the entire list.
-  function read<T>(ask: () => Promise<T>, cached: (core: FileIndexCore) => T) {
-    if (owner) return ask()
-    return local ? local.then(cached) : ask().catch(() => fallback().then(cached))
-  }
   return {
-    key: owner ? JSON.stringify([owner, cwd]) : `workspace:${cwd}`,
-    remote: !!owner,
-    folders: (paths, options) => read(() => getMako().filesFolders(paths, options), core => core.folders(paths, options)),
-    find: (query, limit) => read(() => getMako().filesFind(query, limit), core => core.find(query, limit)),
+    key: `workspace:${cwd}`,
+    folders: (paths, options) => (local ? local.then((core) => core.folders(paths, options)) : getMako().filesFolders(paths, options).catch(() => fallback().then((core) => core.folders(paths, options)))),
+    find: (query, limit) => (local ? local.then((core) => core.find(query, limit)) : getMako().filesFind(query, limit).catch(() => fallback().then((core) => core.find(query, limit)))),
     grep: (query, options) => getMako().filesGrep(query, options),
   }
 }
@@ -224,7 +217,6 @@ export class FileTreeModel {
       this.#state = { epoch: answeredBy, version, total, status: "ready" }
       this.#publish()
     } catch (error) {
-      if (this.source.remote) this.#listings.clear()
       this.#state = { ...this.#state, status: this.#listings.size ? "ready" : "failed", error: error instanceof Error ? error.message : String(error) }
       this.#publish()
     }

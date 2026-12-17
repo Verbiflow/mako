@@ -17,11 +17,8 @@ export type Preview =
   | { kind: "patch"; patch: string; limited: boolean }
   | { kind: "unavailable"; reason: string }
 
-/** A remote viewer supplies the only reader allowed to open a worktree file. */
-export type PreviewReader = (root: string, path: string, limit: number) => Promise<Buffer | "missing" | "withheld">
-
 /** HEAD against the working tree, a commit against the working tree, a commit against its first parent, or one tree against another. */
-export type Comparison = { kind: "worktree"; read?: PreviewReader } | { kind: "since"; oid: string; read?: PreviewReader } | { kind: "commit"; oid: string } | { kind: "trees"; from: string; to: string }
+export type Comparison = { kind: "worktree" } | { kind: "since"; oid: string } | { kind: "commit"; oid: string } | { kind: "trees"; from: string; to: string }
 
 /** Sides read in full up to this size; larger ones are compared as a patch. */
 const INLINE_BYTES = 64 * 1024
@@ -69,14 +66,11 @@ export async function readPreview(context: PreviewContext, path: string, compari
   const literal = `:(literal)${path}`
   const mime = IMAGES.get(path.slice(path.lastIndexOf(".") + 1).toLowerCase()) ?? null
   const limit = mime ? IMAGE_BYTES : INLINE_BYTES
-  const read = comparison.kind === "worktree" || comparison.kind === "since" ? comparison.read : undefined
   const [before, after] = comparison.kind === "commit"
     ? await Promise.all([blob(context.objects, `${comparison.oid}^:${from}`, limit), blob(context.objects, `${comparison.oid}:${path}`, limit)])
     : comparison.kind === "trees"
       ? await Promise.all([blob(context.objects, `${comparison.from}:${from}`, limit), blob(context.objects, `${comparison.to}:${path}`, limit)])
-      : await Promise.all([blob(context.objects, `${comparison.kind === "since" ? comparison.oid : "HEAD"}:${from}`, limit), worktree(context.root, path, limit, read)])
-  const unavailable = "Open this diff on the computer running this Thread."
-  if (read && after.kind === "special") return { kind: "unavailable", reason: unavailable }
+      : await Promise.all([blob(context.objects, `${comparison.kind === "since" ? comparison.oid : "HEAD"}:${from}`, limit), worktree(context.root, path, limit)])
   const sides = [before, after]
   if (mime && sides.every((side) => side.kind !== "special")) return { kind: "binary", mime, before: binarySide(before, true), after: binarySide(after, true) }
   if (sides.some((side) => side.kind === "large" && side.size > SOURCE_BYTES))
@@ -85,8 +79,6 @@ export async function readPreview(context: PreviewContext, path: string, compari
   if (sides.every((side) => side.kind === "missing" || (side.kind === "bytes" && lines(side.data) <= FILE_LINES)))
     return { kind: "files", before: text(before), after: text(after) }
 
-  // A patch would have Git reopen the worktree by path, outside the reader’s checks.
-  if (read) return { kind: "unavailable", reason: unavailable }
   const renamed = from !== path
   const flags = renamed ? [...DIFF_FLAGS.filter((flag) => flag !== "--no-renames"), "-M"] : DIFF_FLAGS
   const paths = renamed ? [`:(literal)${from}`, literal] : [literal]
@@ -140,11 +132,7 @@ async function blob(objects: ObjectReader, name: string, limit: number): Promise
   return contents ? { kind: "bytes", data: contents.data } : { kind: "missing" }
 }
 
-async function worktree(root: string, path: string, limit: number, read?: PreviewReader): Promise<Side> {
-  if (read) {
-    const data = await read(root, path, limit)
-    return data === "missing" ? { kind: "missing" } : data === "withheld" ? { kind: "special" } : { kind: "bytes", data }
-  }
+async function worktree(root: string, path: string, limit: number): Promise<Side> {
   const absolute = join(root, path)
   try {
     const stats = await lstat(absolute)

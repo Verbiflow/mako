@@ -5,8 +5,7 @@ import { Blank } from "@/components/ui/kit"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { workspaceFiles } from "@/state/file-tree"
 import { setPref, usePrefs } from "@/state/prefs"
-import { useWorkspaceTransition } from "@/state/workspace-transition"
-import { actions, useSession } from "@/state/session"
+import { useSession } from "@/state/session"
 import { viewer, useViewer } from "@/state/viewer"
 
 /**
@@ -22,17 +21,12 @@ export function FileTree() {
   const active = useViewer((state) => state.path)
   // Git's view of the folder moves with every change the watcher hears: the open folders are read again then.
   const gitChanged = useSession((state) => state.git)
-  const transition = useWorkspaceTransition(state => state)
-  const owner = focus.elsewhere ? focus.identity : undefined
-  const source = useMemo(() => (focus.cwd ? workspaceFiles(focus.cwd, owner) : undefined), [focus.cwd, owner])
+  const source = useMemo(() => (focus.cwd ? workspaceFiles(focus.cwd) : undefined), [focus.cwd])
   const open = useMemo(() => new Set(openDirs), [openDirs])
   const onOpenChange = useCallback((next: string[]) => setPref("openDirs", next), [])
   const onOpenFile = useCallback((path: string, line?: number) => void viewer.open(path, line), [])
   const onMention = useCallback((path: string) => window.dispatchEvent(new CustomEvent("mako:insert", { detail: `@${path} ` })), [])
 
-  if (transition.kind === "failed") return <Blank icon={<FolderIcon />} title="Couldn’t open this folder" body={transition.message}
-    action={<button type="button" className="pressable text-ui underline" onClick={() => void actions.openWorkspace(transition.cwd, focus.elsewhere)}>Retry project</button>} />
-  if (!source && focus.elsewhere) return <Blank icon={<FolderIcon />} title="Folder unavailable" body="Reopen this Thread once its computer shares the project." />
   if (!focus.ready || !source) {
     return <Blank icon={<FolderIcon />} title="Opening the project's files" body={focus.cwd} />
   }

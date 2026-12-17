@@ -1727,7 +1727,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const cloudConversations: CloudConversations | undefined = fixtureDesk || config.machineAgentFd !== undefined
     ? undefined
     : new CloudConversations({
-        signWorkspace: async (device, call) => deviceTrust?.trust.callerAuth(device, call),
         staged,
         account: () => late.cloud,
         harnessCloud: {
@@ -3855,7 +3854,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       machine: () => machineOffer(machine),
       sourceRoot: config.development ? environment.appRoot : undefined,
       onWorkspaceChanged: (cwd) => workspaceAutomations.opened(cwd),
-      elsewhere: async (conversation, cwd) => cloudConversations?.folder(conversation, cwd),
+      elsewhere: async (conversation) => cloudConversations?.folder(conversation),
       unmadeFolder: () => machineWorkspace.unmade(),
     },
     emit,
@@ -4404,27 +4403,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         git,
         destination: request => cloudConversations.projectDevice(request),
         read: request => devicesLink.call({ kind: "device", device: request.source.device, name: request.source.device }, "mako:project-source", deviceCallArgs([request])),
-        current: async ({ source, folder }, cwd) => await late.cloud?.deviceId() === source.device && late.cloud?.accountId?.() === source.account && sessions.listed()?.some(row =>
-          row.project?.folder === folder && (cwd === undefined || row.folder === cwd) &&
+        current: async ({ source, folder }) => await late.cloud?.deviceId() === source.device && late.cloud?.accountId?.() === source.account && sessions.listed()?.some(row =>
+          row.project?.folder === folder &&
           row.session === source.session && row.thread === source.thread && row.conversation === source.conversation && row.generation === source.generation && !row.move && row.state !== "moving") === true,
       },
     },
     ...deviceInventory && { peerHistory },
-    workspacePermission: async (device, thread, digest, proof) => {
-      const denied = "Check file access in Settings → Devices on the computer running this Thread."
-      if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) throw new Error(denied)
-      for (const signed of [proof?.auth, proof?.hybrid]) {
-        if (signed && (signed.cert.issuer.kind !== "device" || signed.cert.issuer.device !== device)) throw new Error(denied)
-      }
-      const result = await deviceTrust.trust.check({
-        via: "desktop:" + device, thread, action: "mako:peer-workspace", label: "Read this Thread’s files",
-        needs: "files", carried: proof, digest: async () => digest,
-      })
-      if (!result.run || result.refusal === "grant-revoked") throw new Error(denied)
-      const grant = result.trust === "granted" || result.trust === "issued" ? result.grant : undefined
-      return async () => (await deviceTrust.access.setting()).elsewhere &&
-        (grant ? deviceTrust.trust.operationAllowed(grant) : await deviceTrust.access.protection() !== "enforce")
-    },
     heldRedaction: () => variableValues.redaction(),
     // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
     ...(deviceTrust && {
@@ -4702,8 +4686,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       const tab = workspaceClients.opened(hostClient())?.active
       const elsewhere = tab?.elsewhere
       if (tab && elsewhere) {
-        // The peer owns the path. Never watch a local file of the same name.
-        if (channel === "mako:watch-file") return { handled: true, value: undefined }
         // Its folder opens in an editor or Finder only where this Mac keeps a copy: the worktree of a Thread moved from
         // here, which follows each cloud turn.
         const opened = channel === "mako:open-in-editor" || channel === "mako:reveal" ? OPENED_PATH.safeParse(args) : undefined
@@ -4713,8 +4695,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         }
         if (answeredElsewhere(channel, args, tab.workspace) || ((channel === "mako:board-pull" || channel === "mako:board-issue") && cloudBoards.opens(args, tab.workspace))) {
           const answered = await elsewhere.call(channel, args)
-          if (tab.elsewhere !== elsewhere || workspaceClients.opened(hostClient())?.active !== tab)
-            throw new Error("The active project changed. Try again in the selected Thread.")
           // Its Thread came back: the folder is this Mac's again, and this host answers it.
           if (answered !== "here") {
             if (channel === "mako:project-board") cloudBoards.heard(tab.workspace, answered.value)

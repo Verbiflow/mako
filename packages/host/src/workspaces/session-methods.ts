@@ -23,7 +23,7 @@ export interface SessionMethodsDeps {
   sourceRoot?: string
   onWorkspaceChanged?(cwd: string): void | Promise<void>
   /** A conversation's folder on another host, when the conversation is one whose folder isn't on this Mac. */
-  elsewhere?(conversation: string, cwd: string): Promise<ElsewhereFolder | undefined>
+  elsewhere?(conversation: string): Promise<ElsewhereFolder | undefined>
   /**
    * On a cloud machine: why its Thread's folder, a clone of its repository, isn't made, after asking its agent again;
    * undefined once it's made, or when the Thread has no repository.
@@ -112,15 +112,10 @@ export function declareSessionMethods(methods: MethodTable, context: SessionMeth
       return host.state()
     })
   )
-  const opening = new WeakMap<AgentHost, symbol>()
   // `conversation`: the conversation whose folder this is, so one on another host is read there.
   methods.handle("mako:set-cwd", (cwd: string, conversation?: string) =>
     withHost(async (host): Promise<TabSnapshot> => {
-      const intent = Symbol()
-      opening.set(host, intent)
-      const elsewhere = conversation ? await context.elsewhere?.(conversation, cwd) : undefined
-      if (opening.get(host) !== intent) throw new Error("The selected Thread changed.")
-      if (conversation && !elsewhere) throw new Error("This Thread moved. Reopen it from the sidebar.")
+      const elsewhere = conversation ? await context.elsewhere?.(conversation) : undefined
       // A folder on another host is that host's to judge; one here is never a share.
       if (!elsewhere) refuseRemoteFolder(cwd)
       await host.setCwd(cwd, elsewhere)

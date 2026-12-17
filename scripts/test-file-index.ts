@@ -7,39 +7,13 @@ import { join } from "node:path"
 import { Git } from "@mako/git"
 import { FileIndexCore } from "@mako/host/contracts/file-index"
 import { FolderIndex } from "@mako/host/workspaces/file-index"
-import { FileTreeModel, FileTreeModels, workspaceFiles } from "@/state/file-tree"
+import { FileTreeModel } from "@/state/file-tree"
 
 /*
  * The Files view's index: the tree a folder at a time (folded chains, counts, Git's marks, a folder's limit), names
  * found as they're typed (ranking, narrowing, every word of a query), and the host's index of a real repository kept
  * current path by path (added, deleted, ignored, a new folder), with its text search stopping at its limit.
  */
-
-// Identical path strings on different owners never share folders or late replies.
-for (const path of ["/projects/shop", "C:\\Projects\\shop"]) {
-  const models = new FileTreeModels()
-  const held = new FileIndexCore(["before.ts"])
-  const first = workspaceFiles(path, "live:one:1")
-  let refused = false
-  first.folders = async paths => {
-    if (refused) throw new Error("Access withdrawn")
-    return held.folders(paths)
-  }
-  const model = models.of(first)
-  assert.notEqual(model, models.of(workspaceFiles(path, "live:two:1")))
-  assert.notEqual(model, models.of(workspaceFiles(path, "live:one:2")))
-  assert.notEqual(model, models.of(workspaceFiles(path)))
-  const refresh = () => new Promise<void>(done => {
-    const stop = model.subscribe(() => { stop(); done() })
-    model.refresh()
-  })
-  await refresh()
-  assert.equal(model.rows(new Set())[0]?.kind, "file")
-  refused = true
-  await refresh()
-  assert.equal(model.state.status, "failed")
-  assert.equal(model.rows(new Set()).some(row => row.kind === "file"), false)
-}
 
 const core = new FileIndexCore([
   "README.md",

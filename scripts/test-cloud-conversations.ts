@@ -29,7 +29,6 @@ import {
 import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
 import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-gateway"
 import { Git } from "@mako/git"
-import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import type { PlaceCheckout } from "@mako/host/contracts/place-checkout"
 import { CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
 import { readMessage, writeMessage } from "@mako/sessions/context-wire"
@@ -606,7 +605,6 @@ test("a new Thread started here on another device starts in that device's checko
   const calls: Array<{ channel: string; args: unknown[] }> = []
   const watched: string[][] = []
   const listeners = new Set<(heard: AccountListHeard | "account-changed") => void>()
-  let onWorkspace: (() => Promise<void>) | undefined
   let duringStart: ((snapshot: LiveSnapshot) => Promise<void>) | undefined
   type OwnerStart = (harness: string, cwd: string, options: LiveStartOptions) => Promise<LiveSnapshot>
   let startOnOwner: OwnerStart
@@ -638,11 +636,6 @@ test("a new Thread started here on another device starts in that device's checko
     build: "test",
     invoke: async (channel, args) => {
       calls.push({ channel, args })
-      if (channel === "mako:peer-workspace") {
-        await onWorkspace?.()
-        const { cwd, root } = hostCallSchema(channel).parse(args)[0]
-        return JSON.stringify({ cwd, root: root ?? cwd + "/api", repositories: [{ root: cwd + "/api" }, { root: cwd + "/web" }] })
-      }
       if (channel === "mako:place-checkout") return JSON.stringify(checkoutAnswer)
       if (channel === "mako:live-start") {
         const [harness, cwd, options] = DeviceStartSchema.parse(args)
@@ -676,37 +669,6 @@ test("a new Thread started here on another device starts in that device's checko
   const remotes = new Map<string, string>([["/Users/ana/app", "git@github.com:ana/app.git"]])
   const { router, events } = conversations(machine.account, join(scratch, "started-on", "conversations.json"), undefined, undefined, undefined, { folderRemote: async (folder) => remotes.get(folder) })
   await router.start()
-  // Cold viewer on Free. No earlier launch, local project or active workspace is required.
-  await until("the project is published", () => router.summaries().some(each => each.session.id === listed.conversation && !!each.rail?.source))
-  const source = router.summaries().find(each => each.session.id === listed.conversation)?.rail?.source
-  assert.ok(source)
-  const workspace = await router.folder(listed.conversation)
-  assert.ok(workspace)
-  await workspace.call("mako:files-folders", [[""]])
-  assert.equal(calls[0]?.channel, "mako:peer-workspace", "a peer read never targets its gateway client's default folder")
-  assert.deepEqual(calls[0]?.args[0], { source, folder: listed.project!.folder, cwd: listed.folder, channel: "mako:files-folders", args: [[""]] })
-  calls.length = 0
-  await assert.rejects(workspace.call("mako:git-stage", [["work"]]))
-  onWorkspace = async () => { throw new Error("This host has no such call: host.peer-workspace") }
-  await assert.rejects(workspace.call("mako:git-status", []), /Update Mako/)
-  assert.deepEqual(calls.splice(0).map(call => call.channel), ["mako:peer-workspace"], "older peers never fall through")
-  onWorkspace = undefined
-  await workspace.call("mako:git-status", [])
-  await workspace.call("mako:git-diff", ["file"])
-  assert.deepEqual(calls.at(-1)?.args[0], { source, folder: listed.project!.folder, cwd: listed.folder, root: listed.folder + "/api", channel: "mako:git-diff", args: ["file"] })
-  const pause = Promise.withResolvers<void>()
-  const arrived = Promise.withResolvers<void>()
-  onWorkspace = () => { arrived.resolve(); return pause.promise }
-  const stale = workspace.call("mako:git-status", [])
-  await arrived.promise
-  onWorkspace = undefined
-  await workspace.call("mako:git-select-repository", [listed.folder, listed.folder + "/web"])
-  pause.resolve()
-  await assert.rejects(stale, /workspace changed/)
-  await workspace.call("mako:git-diff", ["file"])
-  assert.deepEqual(calls.at(-1)?.args[0], { source, folder: listed.project!.folder, cwd: listed.folder, root: listed.folder + "/web", channel: "mako:git-diff", args: ["file"] })
-  calls.length = 0
-
   const start = (conversationId: string, folder = "/Users/ana/app") =>
     router.route("mako:live-start", ["codex", folder, { conversationId, device: box, worktree: true, title: "Fix the flaky upload", threadPath: "/Users/ana/.mako/threads/x", worktreeStart: { kind: "newest" }, initialRequest: { id: randomUUID(), text: "Fix the flaky upload", attachments: [] } }])
   const id = randomUUID()
@@ -741,6 +703,8 @@ test("a new Thread started here on another device starts in that device's checko
   assert.equal(calls.length, 0)
 
   // A remote-only project starts directly on its owner, with no local folder, clone or compute plan.
+  const source = router.summaries().find(each => each.session.id === listed.conversation)?.rail?.source
+  assert.ok(source)
   const there = (folder: string, changes: Partial<typeof source> = {}) => router.route("mako:live-start", [
     "codex", folder, { conversationId: randomUUID(), device: box, listedProject: { ...source, ...changes } },
   ])
@@ -1239,6 +1203,7 @@ test("the desktop composer hands one draft to the cloud through Send", async (t)
   const { putSessionDraft, leaveSessionDraft } = await import("@/state/thread-groups")
   const { pendingMessages } = await import("@/state/message-outbox")
   const { createMakoBridge } = await import("@mako/host/contracts/renderer-bridge")
+  const { hostCallSchema } = await import("@mako/host/contracts/host-call-inputs")
   const saved = new Map<string, string>()
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {

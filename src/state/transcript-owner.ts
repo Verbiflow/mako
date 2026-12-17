@@ -39,7 +39,7 @@ hostConnectionStore.subscribe(() => owners.clear())
 export function transcriptOwner(liveId?: string): TranscriptOwner {
   const live = liveId ? acpConversations.get(liveId) : undefined
   // The account's movedAt follows activity, even when the same device is still serving the same open file.
-  const key = JSON.stringify([live?.sessionId, live?.rail?.source, live?.kind === "live" && live.readRefusal, live?.epoch, live?.control?.activeBindingId, live?.elsewhere, live?.accountListed, live?.copy?.at, live?.quietSince, live?.cwd])
+  const key = JSON.stringify([live?.sessionId, live?.epoch, live?.control?.activeBindingId, live?.elsewhere, live?.accountListed, live?.copy?.at, live?.quietSince, live?.cwd])
   const previous = owners.get(liveId ?? "")
   if (previous?.key === key) return previous.owner
   const remote = !!liveId && (!live || live.elsewhere !== undefined || !!live.copy || !!live.accountListed)
