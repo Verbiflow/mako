@@ -104,8 +104,6 @@ account. Adding the original leaves earlier tabs for separate review.
 Older builds kept tabs together before splitting them into Threads. A fresh tab beside an imported Session
 can have a local creation receipt even when the imported Session has no account. Review verifies the
 person's original allocation, the migration's exact source and resulting Thread, and the first launch.
-A local Fin attached to the imported Session stays with it and does not block review of the separate
-tab. An attachment that names the wrong Session or a conflicting account still blocks review.
 Taking a worktree of its own can remove a tab's shared place. The split record still identifies it.
 Every additional native record must match a distinct binding reached by an accepted transfer in the
 same journal. A resume from another source, incomplete handoff, unanswered or secret question blocks

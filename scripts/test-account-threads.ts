@@ -2589,23 +2589,6 @@ test("only the person can assign a split local launch across verified transfers,
       return choices[0]!.choice
     }
     assert.equal(store.publication(owner()).sessions.size, 0)
-    const siblingChildren = ["started", "started", "attached"] as const
-    const family = siblingChildren.map((origin, i) => {
-      const member = store.place({ harness: "codex", nativeId: randomUUID(), path: join(root, `other-${i}.jsonl`) }, actor)
-      store.keepEdge({ child: member.thread, parent: source.thread, parentSession: source.session, name: `other-${i}`,
-        role: "worker", origin, asked: { brief: { objective: "Test" } }, op: `${origin}:${i}`, startedBy: actor, createdAt: NOW })
-      return member
-    })
-    const attached = family[2]!
-    const withSibling = await choice()
-    index.prepare("INSERT INTO journal_accounts VALUES (?,?,?,?)").run(randomUUID(), attached.session, attached.thread, "other")
-    assert.equal(await confirm([withSibling]), false, "a conflicting account on an attached descendant still blocks confirmation")
-    assert.deepEqual((await read())!.sessions, [])
-    index.prepare("DELETE FROM journal_accounts WHERE session=?").run(attached.session)
-    const retarget = index.prepare("UPDATE thread_parents SET record=json_set(record,'$.parentSession',?) WHERE child_thread=?")
-    retarget.run(tab.session, attached.thread)
-    assert.deepEqual((await read())!.sessions, [], "an attachment naming the split Session is ambiguous")
-    retarget.run(source.session, attached.thread)
     const before = await choice()
     const child = ThreadIdSchema.parse(randomUUID())
     store.keepEdge({ child, parent: placed.thread, parentSession: tab.session, name: "placed", role: "worker",

@@ -1465,8 +1465,7 @@ export class ThreadStore {
       WHERE NOT EXISTS (SELECT 1 FROM memberships WHERE thread_id=p.child_thread)
         AND NOT EXISTS (SELECT 1 FROM journal_accounts WHERE thread=p.child_thread)
         AND NOT EXISTS (SELECT 1 FROM session_reservations WHERE thread=p.child_thread)`).all().map(row => String(row.child_thread)))
-    for (const row of this.sql(`SELECT child_thread, parent_thread, x.session_id AS splitSession,
-        (SELECT session_id FROM memberships WHERE thread_id=p.parent_thread AND position=0) AS originalSession
+    for (const row of this.sql(`SELECT child_thread, parent_thread, x.session_id AS splitSession
       FROM thread_parents p LEFT JOIN thread_splits x ON x.thread_id=p.parent_thread ORDER BY child_thread`).all()) {
       const child = String(row.child_thread)
       const parent = String(row.parent_thread)
@@ -1476,11 +1475,7 @@ export class ThreadStore {
         blocked.add(child)
         blocked.add(parent)
         splitBlocked.add(child)
-        // An attachment to the imported Session stays with that Session. It cannot
-        // affect a separate tab's review. Keep all account conflicts collected above.
-        const siblingAttachment = !row.splitSession && edge?.origin === "attached" && edge.parent === parent &&
-          edge.parentSession === row.originalSession && !edge.remote && !edge.run && !edge.placed
-        if (!siblingAttachment) splitBlocked.add(parent)
+        splitBlocked.add(parent)
         continue
       }
       // A placed child has no Session here. Its edge and questions are not part of a split parent's claim.
