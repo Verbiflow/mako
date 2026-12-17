@@ -24,6 +24,7 @@ const GrokActiveSessionSchema = z.lazy(() => z.object({
   pid: z.number().int().positive(),
 }))
 const GrokActiveSessionsSchema = z.lazy(() => z.array(GrokActiveSessionSchema).max(4_096))
+const OwnerPidsSchema = z.lazy(() => z.array(z.number().int().positive()).max(4_096))
 
 export function parseGrokActiveSessions<Value>(
   value: Value,
@@ -104,7 +105,7 @@ async function windowsOwners(signal: AbortSignal) {
   const { stdout, stderr } = await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", script],
     { maxBuffer: 64 * 1024, signal, windowsHide: true })
   if (stderr.trim() || signal.aborted) throw new Error("Grok process inventory incomplete")
-  const pids = z.array(z.number().int().positive()).max(4096).parse(JSON.parse(stdout))
+  const pids = OwnerPidsSchema.parse(JSON.parse(stdout))
   return { kind: "available" as const, pids, groups: new Map<number, number>() }
 }
 
