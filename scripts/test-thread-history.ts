@@ -338,7 +338,7 @@ async function main() {
   const reader = new LiveHistoryReader()
   const tools = threadHistoryTools({
     project: {
-      local: (id, input) => reader.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, true)),
+      local: (id, input) => reader.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, { releasing: true })),
       lastMoved: () => undefined,
       origin: () => undefined,
       hide: (value) => value,

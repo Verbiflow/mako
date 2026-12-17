@@ -57,7 +57,7 @@ interface Job {
   pendingHeads?: number
   since: number
   started?: number
-  earlier?: { input: Earlier; stamp: string }
+  earlier?: { input: Earlier; stamp: string; turn: number }
   failed?: "read" | "expiredEarlier"
   recheck?: boolean
   reopened?: "earlier" | "head"
@@ -73,12 +73,19 @@ export class PeerReadingWindow {
   readonly #options: PeerReadingOptions
   readonly #store: PeerReadingStore
   readonly #jobs = new Map<string, Job>()
+  // The owner cursor alone grants nothing. Keep it off every queue until a fresh
+  // roster restores the same idle Fin. A restart always reacquires the newest page.
+  readonly #suspended = new Map<string, {
+    device: string; revision: string; earlier: NonNullable<Job["earlier"]>; reopened: Job["reopened"]
+  }>()
   #heads = new Set<Job>()
   #rankHeads = false
-  readonly #older = new Set<Job>()
+  #older = new Set<Job>()
+  #turn = 0
+  #rankOlder = false
   // A renewed cursor cannot survive another lap of the same backlog. Rotate renewed
   // copies together on older turns, still under the page, byte and per-copy limits.
-  readonly #resuming = new Set<Job>()
+  #resuming = new Set<Job>()
   readonly #foreground = new Map<Job, Observation>()
   readonly #held = new Set<string>()
   readonly #working = new Set<string>()
@@ -126,6 +133,7 @@ export class PeerReadingWindow {
       for (const key of suspended) if (key.account === account) yield readingId(key)
     }
     this.#store.retain(retained())
+    this.#suspended.clear()
     for (const job of missing.values()) this.#forget(job)
     this.#prune = 0
     this.#schedule()
@@ -176,7 +184,14 @@ export class PeerReadingWindow {
     this.#jobs.set(id, job)
     this.#dequeueOlder(job)
     this.#foreground.delete(job)
-    if (row.online) this.#queueHead(job, previous)
+    const paused = this.#suspended.get(id)
+    this.#suspended.delete(id)
+    if (row.online && paused && row.proof && !row.branch && !row.busy && paused.revision === readingRevision(row)) {
+      job.earlier = paused.earlier
+      job.reopened = paused.reopened
+      this.#rankOlder = true
+      this.#queueOlder(job)
+    } else if (row.online) this.#queueHead(job, previous)
     else {
       this.#heads.delete(job)
       job.running?.abort()
@@ -279,12 +294,17 @@ export class PeerReadingWindow {
 
   suspend(key: PeerReadingKey): void {
     if (this.#closed || key.account !== this.#account) return
-    this.#withdraw(readingId(key))
+    const id = readingId(key)
+    const job = this.#jobs.get(id)
+    if (job?.earlier && !job.failed && !job.row.branch && !job.row.busy && job.row.proof && this.#suspended.size < ROWS)
+      this.#suspended.set(id, { device: key.device, revision: readingRevision(job.row), earlier: job.earlier, reopened: job.reopened })
+    this.#withdraw(id)
   }
 
   remove(key: PeerReadingKey): void {
     if (this.#closed || key.account !== this.#account) return
     const id = readingId(key)
+    this.#suspended.delete(id)
     this.#withdraw(id)
     this.#store.remove(id)
   }
@@ -300,6 +320,7 @@ export class PeerReadingWindow {
     if (this.#closed) return
     for (const job of this.#jobs.values()) if (job.row.device === device) this.#forget(job)
     this.#paused.delete(device)
+    for (const [id, saved] of this.#suspended) if (saved.device === device) this.#suspended.delete(id)
     this.#store.revoke(device)
     this.#prune = 0
     this.#schedule()
@@ -376,6 +397,7 @@ export class PeerReadingWindow {
   #clear(): void {
     for (const job of this.#jobs.values()) this.#forget(job)
     this.#paused.clear()
+    this.#suspended.clear()
     this.#activity.clear()
     this.#expiry = Infinity
   }
@@ -410,6 +432,11 @@ export class PeerReadingWindow {
       }
     }, Math.max(0, Math.min(SYNC_WINDOW_MS + 1, at - Date.now())))
     this.#timer.unref()
+  }
+
+  #queueOlder(job: Job): void {
+    if (job.reopened === "earlier") this.#resuming.add(job)
+    else this.#older.add(job)
   }
 
   #dequeueOlder(job: Job): void {
@@ -464,6 +491,13 @@ export class PeerReadingWindow {
         Number(!!b.row.busy) - Number(!!a.row.busy) || b.row.activity - a.row.activity))
       this.#rankHeads = false
     }
+    // Restoring in roster order would give the first few Fins every turn on frequent relists.
+    if (this.#rankOlder) {
+      const byTurn = (a: Job, b: Job) => a.earlier!.turn - b.earlier!.turn
+      if (this.#older.size > 1) this.#older = new Set([...this.#older].sort(byTurn))
+      if (this.#resuming.size > 1) this.#resuming = new Set([...this.#resuming].sort(byTurn))
+      this.#rankOlder = false
+    }
     // Each turn examines only a slice of a restored backlog, even when every revision is already on disk.
     let examined = 0
     // Even a constantly changing list eventually lets a pinned older cursor advance.
@@ -485,7 +519,13 @@ export class PeerReadingWindow {
           if (!this.#options.roster || (job.row.parent && !job.row.branch) || job.rosterRevision === readingRevision(job.row)) continue
         } else {
           const held = this.#store.head(job.id)
-          if (!job.earlier && !job.recheck && held?.complete && held.revision === readingRevision(job.row)) continue
+          if (job.earlier && held?.stamp !== job.earlier.stamp) {
+            job.earlier = undefined
+            this.#queueHead(job)
+            this.#schedule()
+            continue
+          }
+          if (!job.earlier && !job.recheck && held && (held.complete || held.bounded) && held.revision === readingRevision(job.row)) continue
           if ((job.earlier || !this.#options.roster || job.row.parent) && !this.#store.room(!!job.earlier)) continue
         }
         this.#headsRead = job.earlier ? 0 : this.#headsRead + 1
@@ -588,6 +628,11 @@ export class PeerReadingWindow {
     const { id, row } = job
     if (page.identity) {
       const { epoch, revision } = page.identity
+      // Saving an older roster as the new listing would also skip its next proof after restart.
+      if (page.roster && !row.parent && row.displayRevision !== undefined && revision < row.displayRevision) {
+        if (!foreground) job.failed = "read"
+        return
+      }
       const held = job.latest ? undefined : this.#store.head(id)
       const prior = job.latest ?? (held && { epoch: held.epoch ?? undefined, revision: held.version })
       if (prior && ((prior.epoch && !epoch) || olderLiveVersion(page.identity, prior))) return
@@ -628,9 +673,8 @@ export class PeerReadingWindow {
       return
     }
     if (saved?.next && !job.recheck) {
-      job.earlier = { input: saved.next, stamp: saved.stamp }
-      if (job.reopened === "earlier") this.#resuming.add(job)
-      else this.#older.add(job)
+      job.earlier = { input: saved.next, stamp: saved.stamp, turn: ++this.#turn }
+      this.#queueOlder(job)
     } else job.earlier = undefined
   }
 }

@@ -3676,7 +3676,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   late.movers = workspaceMovers
   const history = threadHistoryTools({
     project: {
-      local: (id, input) => opened.history.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, true)),
+      local: (id, input) => opened.history.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, { releasing: true })),
       origin: (folder) => threads.origins.projectFolder(folder),
       lastMoved: (id) => live.lastMoved(id),
       hide: (text) => redactHeld(text, variableValues.redaction()),
@@ -4425,7 +4425,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const reading = new ReadingPublisher({
     cloud: deviceInventory ? late.cloud : undefined, access: peerHistory, reported: () => sessions.listed(),
     listed: () => cloudConversations?.listedRows() ?? [], stopping: shell.stopping.signal,
-    read: (id, input) => opened.history.read(id, input, () => live.windowSnapshot(id), () => live.coldView(id), undefined, publication()),
+    read: (id, input) => opened.history.read(id, input, () => live.windowSnapshot(id), (passive) => live.coldView(id, { passive }), undefined, publication()),
   })
   const readingLooks = new SessionUploadLooks({
     look: () => reading.look(), needsRetry: () => reading.pending(),

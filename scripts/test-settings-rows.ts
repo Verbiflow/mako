@@ -11,6 +11,7 @@ import assert from "node:assert/strict"
 import { createElement, type ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { SectionTargetContext } from "@/components/settings/section-title"
 import { SETTINGS_SECTIONS } from "@/components/settings/settings-dialog"
 import { enterLanding, matchedRows, rowAnchor, rowLink, searchLanding, sectionForLink, sectionMatches, SETTINGS_GROUPS } from "@/components/settings/sections/manifest"
 import { ConversationDisplay } from "@/components/settings/conversation-section"
@@ -44,6 +45,7 @@ const READ_FIRST = new Set([
   "integrations#what-your-cloud-sees",
   "integrations#computer-use",
   "account#devices",
+  "account#read-while-this-computer-sleeps",
   "account#sync",
   "account#agents-in-the-cloud",
   "account#handing-off",
@@ -99,7 +101,10 @@ const READ_FIRST = new Set([
   const missing: string[] = []
   const drawnAnyway: string[] = []
   for (const section of SETTINGS_SECTIONS) {
-    const root = draw(createElement(section.Component))
+    const component = createElement(section.Component)
+    const root = section.id === "maintenance"
+      ? draw(createElement(SectionTargetContext, { value: { anchor: "storage" } }, component))
+      : draw(component)
     for (const row of section.rows ?? []) {
       const link = rowLink(section, row)
       const drawn = found(root, rowAnchor(row), row.title)

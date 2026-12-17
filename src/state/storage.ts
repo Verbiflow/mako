@@ -1,4 +1,5 @@
 import type { StorageBudgetSettings, StorageReport } from "@mako/host/contracts/storage"
+import { readSnapshotBudget, readThreadScratch, readWorktreeRetention } from "./worktrees"
 import { getMako, hasBridge } from "@/lib/bridge"
 
 const NOTHING: StorageReport = {
@@ -33,4 +34,18 @@ export async function reclaimStorage(consent: "now" | "approve", ids: string[]):
 export async function setStorageBudget(settings: StorageBudgetSettings): Promise<StorageReport> {
   if (!hasBridge()) return NOTHING
   return getMako().setStorageBudget(settings)
+}
+
+/** A second mount while a read is running joins it. Never keep a result past that read or share a write. */
+function shareRead<T>(read: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | undefined
+  return () => pending ??= read().finally(() => { pending = undefined })
+}
+
+export const storageReads = {
+  plan: shareRead(planStorage),
+  measure: shareRead(() => readStorage(true)),
+  worktrees: shareRead(readWorktreeRetention),
+  scratch: shareRead(readThreadScratch),
+  rewind: shareRead(readSnapshotBudget),
 }
