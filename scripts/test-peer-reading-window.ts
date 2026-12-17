@@ -188,6 +188,7 @@ test("interrupted peer pages cannot exhaust the owner or replace a window's pinn
   const row = listed()
   const source = snapshot(row)
   source.blocks = [{ type: "text", text: "x".repeat(600_000) }]
+  source.nativeAgents = { limited: false, agents: finAgents([listed()]) }
   const owner = new LiveHistoryReader()
   const read = (input: LiveHistoryRead) => owner.read(row.conversation, LiveHistoryReadSchema.parse(input), async () => source)
   const active = await read({ kind: "snapshot", wide: true })
@@ -208,8 +209,65 @@ test("interrupted peer pages cannot exhaust the owner or replace a window's pinn
   const last = await read(part)
   assert.equal(last.next, null)
   assert.deepEqual(await read(part), last)
-  const entry = (await peerPage(row, undefined, read))?.entries[0]
+  const complete = await peerPage(row, undefined, read)
+  assert.equal(complete?.roster?.length, 1)
+  const entry = complete?.entries[0]
   assert.ok(entry?.type === "text" && entry.text === "x".repeat(600_000))
+})
+
+test("passive heads keep published routes and standing without the owner's requests, reports or questions", async () => {
+  const row = listed()
+  const [visible, hidden] = finAgents([listed(), listed()])
+  const source = snapshot(row, 5)
+  source.requests = [{ id: randomUUID(), status: "completed", text: "private prompt", attachments: [] }]
+  source.nativeAgents = { limited: false, agents: [hidden, { ...visible, detail: "private report",
+    child: { ...visible.child, name: "Reviewer", path: "private path", state: { kind: "blocked", on: "person", question: "private question" } } }] }
+  const owner = new LiveHistoryReader()
+  const publication = { threads: new Set([row.thread, visible.child.thread]), conversations: new Set([row.conversation]),
+    sessions: new Set([row.session]), natives: new Map<string, string>(), review: false }
+  const head = await peerPage(row, undefined, async input => {
+    const frame = await owner.read(row.conversation, input, async () => source, undefined, undefined, publication)
+    assert.doesNotMatch(frame.data, /private/)
+    assert.ok(!frame.data.includes(hidden.child.thread))
+    return frame
+  })
+  assert.equal(head?.entries.length, 5)
+  assert.equal(head?.roster?.length, 1)
+  assert.equal(head?.roster?.[0].agent.busy, true)
+  assert.deepEqual(head?.roster?.[0].display, { name: "Reviewer", state: { kind: "blocked", on: "person" } })
+  const local = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, input => owner.read(row.conversation, input, async () => source))
+  assert.deepEqual(local.nativeAgents, source.nativeAgents)
+  assert.deepEqual(local.requests, source.requests)
+})
+
+test("a giant entry can prove a complete roster but cannot replace a readable page or offer files", async t => {
+  const row = listed()
+  const agents = finAgents([listed()])
+  let source: LiveSnapshot = { ...snapshot(row), revision: 2, blocks: [{ type: "text", text: "界".repeat(710_000) }],
+    nativeAgents: { limited: false, agents } }
+  let offers = 0
+  const owner = new LiveHistoryReader()
+  const read = (input: LiveHistoryRead) => owner.read(row.conversation, input, async () => source, undefined,
+    async () => { offers++; return [] })
+  const proof = await peerPage(row, undefined, read, true)
+  assert.ok(proof?.rosterOnly)
+  assert.equal(offers, 0)
+  assert.equal(proof.roster?.length, 1)
+  assert.equal(proof.next, undefined)
+  const store = new PeerReadingStore(folder(t))
+  t.after(() => store.close())
+  const id = readingId(row)
+  const prior = peerSnapshot(row, owner.capture(snapshot(row)))!
+  assert.ok(store.save(id, row, prior, Date.now()))
+  const held = store.head(id)
+  assert.equal(store.save(id, row, proof, Date.now()), undefined)
+  assert.deepEqual(store.head(id), held)
+  assert.equal(await peerPage({ ...row, session: randomUUID() }, undefined, read), undefined)
+  assert.equal(await peerPage({ ...row, live: { epoch: "first", revision: 3 } }, undefined, read), undefined)
+  source = { ...source, revision: 3, nativeAgents: { limited: true, agents } }
+  assert.equal(await peerPage(row, undefined, read), undefined)
+  source = { ...source, revision: 4, nativeAgents: { limited: false, agents: [...agents, ...agents] } }
+  assert.equal(await peerPage(row, undefined, read), undefined)
 })
 
 test("a passive earlier page obeys both limits, releases its last part and cannot cross conversations", async () => {
