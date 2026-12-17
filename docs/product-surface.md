@@ -677,6 +677,10 @@ A Thread's workflow status (Backlog, In progress, In review, Done) and Mark as u
 (`thread_marks`, `contracts/thread-marks.ts`, `mako:thread-mark`, replayed by its operation id), told to windows as
 `thread-marks` and to other devices on the Sessions a host reports (`workStatus`, `markedUnread`, link version 29;
 a link negotiated at 28 drops them in `rowsForLink`, and the marks stay on the Mac).
+A closed Session on another device keeps its row in By project while the account lists it. Reading its history
+doesn't reopen it, move its last message or reset the Thread's Done age. A local closed Session still relies on
+the local catalog. Archive and withdrawal take rows out of the active list as usual.
+
 A merged pull request of a Thread's worktree marks it Done once per pull request (`markPullMerged`), as its linked
 issues all closing do once per closing (`issueRead`), and a Done
 Thread folds into its project's "N done" after three days. Work that starts in a Done Thread ends its Done

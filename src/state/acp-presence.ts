@@ -24,7 +24,7 @@ export interface AcpPresence {
   /** What Mako is starting this Thread for, before the host has recorded it. */
   purpose?: ThreadPurposeKind
   /** `background`: the turn ended and the provider still runs work it will wake on. */
-  status: "starting" | "ready" | "running" | "background" | "needs-permission" | "failed"
+  status: "starting" | "ready" | "running" | "background" | "needs-permission" | "failed" | "closed"
   /** What the session waits on while `background`. */
   background?: number
   /** Where it runs when not on this Mac, in words ("Studio", "a cloud machine"). */
@@ -59,7 +59,7 @@ export interface AcpPresence {
   forkOf?: string
 }
 
-/** One conversation as the rail lists it, or null for a closed one: read from it and its Thread's Fins as they stand (`threadChildren`). */
+/** Read a rail row from the conversation and its Thread's Fins as they stand (`threadChildren`). */
 function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence | null {
   if (conversation.kind === "starting") {
     const presence: AcpPresence = {
@@ -77,7 +77,10 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
     if (conversation.purpose) presence.purpose = conversation.purpose
     return presence
   }
-  if (conversation.session.status === "closed") return null
+  // A local closed Session has a catalog row. For a remote Session the account listing
+  // is that row. Reading its ended journal does not withdraw it or reopen the harness.
+  const closed = conversation.session.status === "closed"
+  if (closed && !(conversation.accountListed && conversation.elsewhere && conversation.threadId && conversation.sessionId)) return null
   // Listed from another device and not opened here: the account's list says what its ended turn waits on.
   const listedBackground = conversation.session.connection === "hibernated" ? conversation.rail?.background : undefined
   const work = conversationWork(state, conversation) ?? (listedBackground ? { count: listedBackground } : null)
@@ -98,6 +101,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
     // row, not a failed one: the send is seconds away. Work paused on a
     // sign-out waits on the person, as a question does.
     status:
+      closed ? "closed" :
       (conversation.permission && conversation.session.status !== "failed") ||
       // Waiting on a person on the device it runs on: they're needed here too.
       Boolean(conversation.waitingOn) ||
@@ -122,7 +126,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
   if (conversation.elsewhereKind) presence.elsewhereKind = conversation.elsewhereKind
   if (conversation.placedOn) presence.placedOn = conversation.placedOn
   if (conversation.via) presence.via = conversation.via
-  if (conversation.waitingOn) presence.waitingOn = conversation.waitingOn
+  if (!closed && conversation.waitingOn) presence.waitingOn = conversation.waitingOn
   if (conversation.threadTitle) presence.threadTitle = conversation.threadTitle
   if (conversation.quietSince !== undefined) presence.quietSince = conversation.quietSince
   if (conversation.quietWhy !== undefined) presence.quietWhy = conversation.quietWhy
@@ -141,7 +145,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
 const read = new WeakMap<AcpConversation, { children: readonly NativeAgent[]; presence: AcpPresence | null }>()
 
 /**
- * Every open conversation as the rail lists it, newest first. Kept while no conversation's rail facts move
+ * Every conversation with a rail row, newest first. Kept while no conversation's rail facts move
  * (`railDerived`), and built again one conversation at a time: each presence is the object it was while its fields
  * stand, and the list the same array while every one of them does, so a row whose conversation didn't change isn't
  * drawn again.
