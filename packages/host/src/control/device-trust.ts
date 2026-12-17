@@ -853,8 +853,8 @@ export class DeviceTrustHost {
     if (!facts || facts.account !== account || facts.device !== device || this.#listProblem || (!project && !this.#trust)) return
     const key = await this.#key(facts)
     const id = key.id
-    const checked = () => this.#checkedKey?.account === account && this.#checkedKey.device === device && this.#checkedKey.id === id
-    const listed = () => checked() && !this.#listProblem && this.#live.get(id)?.device === device
+    const checked = () => this.#checkedKey?.env === facts.env && this.#checkedKey.account === account && this.#checkedKey.device === device && this.#checkedKey.id === id
+    const listed = () => this.#listed(facts, key)
     if (listed()) return signDesktopGit(scope, facts.env, key, this.#now())
     if (!project) return
     const unlisted = () => !this.#listProblem && (!this.#checkedKey || checked()) &&

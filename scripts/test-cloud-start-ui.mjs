@@ -576,11 +576,12 @@ async function checkWindow() {
 
   await open("&app=synced-project", false)
   await newStore()
-  const { PROJECT_SIGNER_UNLISTED } = await import("@mako/host/contracts/synced-project")
+  const { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_SIGNER_UNLISTED } = await import("@mako/host/contracts/synced-project")
   await evaluate(`(() => {
     const { projectHere, deviceTrust } = window.mako
+    const failures = ${JSON.stringify([PROJECT_SIGNER_UNLISTED, PROJECT_GITHUB_VERIFICATION_REQUIRED])}
     window.mako.projectHere = (request, approved) => {
-      if (approved) throw new Error("Error invoking remote method 'mako:project-here': Error: " + ${JSON.stringify(PROJECT_SIGNER_UNLISTED)})
+      if (approved) throw new Error("Error invoking remote method 'mako:project-here': Error: " + failures.shift())
       return projectHere(request)
     }
     window.mako.deviceTrust = async () => {
@@ -595,6 +596,11 @@ async function checkWindow() {
   await until(`document.querySelector('[data-place-picker]')?.innerText.includes('Open here')`)
   await checkout("Open here")
   await until(`document.querySelector('[data-place-picker]')?.innerText.includes('Review trusted devices')`)
+  assert.doesNotMatch(await text("[data-place-picker]"), /sign in to Mako/)
+  await checkout("Start here…")
+  await until(`document.querySelector('[data-place-picker]')?.innerText.includes('Open here')`)
+  await checkout("Open here")
+  await until(`document.querySelector('[data-place-picker]')?.innerText.includes('sign in to Mako with GitHub')`)
   await capture("project-verification", ["[data-place-picker]"])
   await checkout("Review trusted devices")
   const verification = '[data-setting-row="trusted-devices"][data-device-key="unlisted"]'
