@@ -86,68 +86,6 @@ If the Thread moves, reopen it from the sidebar. An older owner needs an update 
 the optional `host.peer-workspace` read. The operation name is additive on the existing host link.
 Unknown calls fail closed. The viewer never retries against a default folder.
 
-### Recent worktree copies
-
-The worktree owner and viewer use the later of the listed activity and prompt times. They include
-the exact seven-day boundary and tolerate future times only within the signed request clock allowance.
-A paired desktop can prepare a read-only snapshot of a published Thread worktree during the rolling
-168 hours since activity. Listing and trust changes drive a single queue, newest first. An unchanged
-listing needs no Git or transfer work. A quiet owner stays asleep. Both desktops must allow device
-access and have live keys. Only a signed, unexpired files grant for this Thread serves the read.
-A missing grant skips the work without asking. A shared place, a move, an unpublished journal or a
-project excluded on its owner cannot supply a snapshot.
-
-The optional inner operation `mako:peer-worktree-snapshot-v1` uses the existing signed
-`host.peer-workspace` JSON envelope. Older readers reject the unknown inner operation. No host
-method or required wire field changes. The owner checks placement, registered slots, origins and
-worktree links, and compares two whole captures. A mismatch defers the revision. HEAD, index and
-working file versions remain separate, including deletions and eligible untracked text. Ignored files
-are excluded. The copy counts withheld paths without sending their names or bytes. Secret screening
-uses the checkpoint rules and held values. Unsupported links, sparse entries and ambiguous paths defer
-the copy. At most eight repositories share a budget of 1,000 transferred paths, 256 KiB per file,
-1 MiB of distinct content and 1 MiB of manifest per revision.
-
-With a verified local link the owner first proposes each exact HEAD as a base. A Git inventory
-uses the optional inner phase `git:<mask>` and the matching second request appends its digest.
-An older peer can refuse this phase. Each set bit asks the owner to try the common ancestor
-of the Thread and its original checkout in that slot. The viewer cannot choose an arbitrary commit.
-A missing base falls back to a bounded full inventory. Every negotiation checks the same HEAD,
-slot, origin and live edits. Only changed paths count against the transfer budget with a base,
-including unpublished changes and tombstones for committed deletions. Any screened-out edit
-defers that revision so a reader cannot mistake older base content for the withheld change.
-
-Git checks its index and working metadata on first use. This includes an untracked-file search
-and a bounded 16 MiB index listing. The host opens only the paths Git reports changed. For up
-to 16 recent placements, the existing filesystem history can prove that a repository is still quiet.
-The host also compares HEAD, the base, origin, index, settings and exclude files. Lost events,
-unknown coverage or changed metadata require another Git scan. At most 64 changed names per
-slot can be reused this way. Every capture still reads and screens those edits.
-
-The destination verifies every hash before one SQLite transaction publishes the revision. Identical
-content occupies one row. A linked project can contribute objects from its approved local repository slots. Both endpoints
-check their project settings. Only the project's exact saved receipt and current destination origins
-can choose a repository for reuse. A remap or settings change invalidates outstanding reads. The first capture sends
-an inventory of eligible Git blob IDs and SHA-256 digests. The receiver verifies every slot and origin,
-then checks the requested blobs in those object databases with lazy fetching and transports disabled.
-The exact commit can be absent locally. Identical blobs can still serve a new branch or an unpublished
-commit. Local edits, the index and branch refs stay untouched. Only hashes from the authorized
-placement or matching verified local objects go back to that owner. The second capture must match
-the inventory before the owner sends missing content. Without a linked project, both captures run
-on the owner in a single request.
-
-The cache keeps up to 16 snapshots with a 16 MiB content budget and a 128 MiB free-space
-floor. Each process admits at most 16 preparations per hour. The next listing after
-the budget renews admits deferred work without repeating failed requests.
-Readers pin the version and recheck
-access on each read. A move, changed identity, revoked grant or expired window blocks use. An
-incomplete response cannot replace a verified snapshot. Reopening offline requires current local
-account, grant and placement evidence. When a member has a base, its paths list only the edits. The asynchronous readFile(slot, path, layer) checks the overlay first and
-reads unchanged eligible text from the exact local commit. The synchronous read handles only
-listed paths. A null version means deletion. A missing object, denied path or revoked lease fails
-the read. The base remains a dependency on local Git objects and does not guarantee a full
-offline checkout. A caller must close the reader and report withheld counts or unavailable files. The host's savedWorktree reader is separate from live Files
-and Changes. Preparing files never creates a checkout, moves a Thread or runs a second Session.
-
 A definite refusal keeps the first message editable for that account, device and project. If the reply was
 lost, the desktop checks the original receipt, including after restart, before offering another send.
 

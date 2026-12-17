@@ -503,16 +503,7 @@ try {
       const carried = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "device-call", digest: await digest() })
       return mac.trust.check({ via: "desktop:linux", thread: local.thread, label: local.label, carried, action: "device-call", digest, needs: undefined, deviceTool: true })
     }
-    const passive = async () => {
-      const digest = () => remoteCallDigest(local, { action: "mako:peer-workspace" })
-      const action = "mako:peer-workspace"
-      const carried = await linux.trust.callerAuth(mac.id, { thread: local.thread, action, digest: await digest() })
-      return mac.trust.check({ via: "desktop:linux", thread: local.thread, label: local.label, carried, action, digest, needs: "files", existingOnly: true })
-    }
     const beforeTool = prompts.length
-    assert.equal((await passive()).run, false)
-    assert.equal(prompts.length, beforeTool, "a missing grant never prompts for a background copy")
-    assert.equal(linux.trust.workspaceGrant(ACCOUNT, linux.id, mac.id, local.thread), undefined)
     assert.deepEqual(await checkTool(), { run: true, trust: "free" }, "only the signature is checked, no command grant is requested")
     assert.equal(prompts.length, beforeTool)
     // The exact same signed source still needs permission to run a command, and a denial also blocks MCP.
@@ -532,11 +523,6 @@ try {
     await linux.trust.refresh()
     const second = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "observe", digest: await remoteCallDigest(local, command) })
     assert.equal(second?.hybrid?.grant?.scope.kind, "thread")
-    assert.equal(linux.trust.workspaceGrant(ACCOUNT, linux.id, mac.id, local.thread)?.id, second.hybrid.grant.id)
-    assert.equal(linux.trust.workspaceGrant(ACCOUNT, mac.id, mac.id, local.thread), undefined)
-    assert.equal(linux.trust.workspaceGrant(ACCOUNT, linux.id, mac.id, "another"), undefined)
-    const checked = await passive()
-    assert.ok(checked.run && checked.trust === "granted")
     const sender = second?.hybrid?.cert.issuer
     assert.ok(sender?.kind === "device" && mac.trust.deviceToolCaller(linux.id, sender.key, local.thread))
     assert.equal(mac.trust.deviceToolCaller("other", sender.key, local.thread), undefined)

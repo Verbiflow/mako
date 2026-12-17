@@ -16,11 +16,9 @@ import type { ThreadStore } from "../threads/index.js"
 import { confinedRoots, openConfined, secretPath, verifyReturningWorktree, type ConversationFiles } from "../workspaces/index.js"
 import type { PeerHistoryAccess } from "./peer-history-access.js"
 import { withPublishedProject } from "./synced-project.js"
-import { captureSnapshot, snapshotArgs, snapshotChannel, type SnapshotCheck, type SnapshotPermit } from "./worktree-snapshot.js"
 
 export { workspaceChanged }
-const capturing = new WeakSet<Git>()
-export type WorkspacePermission = (device: string, thread: string, digest: string, proof?: CarriedAuth, snapshot?: SnapshotPermit) => Promise<SnapshotCheck>
+export type WorkspacePermission = (device: string, thread: string, digest: string, proof?: CarriedAuth) => Promise<() => Promise<boolean>>
 
 export function workspaceDigest({ source, folder, cwd, root, channel, args }: PeerWorkspaceRead) {
   return callDigest([source.account, source.device, source.thread, source.session, source.conversation, source.generation,
@@ -123,40 +121,18 @@ async function checkout(cwd: string) {
 export async function readPeerWorkspace(request: PeerWorkspaceRead, proof: JsonValue | undefined, owner: WorkspaceOwner) {
   const { channel, source, cwd, root } = request
   const caller = hostClient()
-  if (!caller.startsWith("gateway:desktop:") || (channel !== snapshotChannel && !peerWorkspaceRead(channel)) || !linkableLocalFolder(cwd, onWindows()))
+  if (!caller.startsWith("gateway:desktop:") || !peerWorkspaceRead(channel) || !linkableLocalFolder(cwd, onWindows()))
     throw changed("request")
   if (!await owner.current()) throw changed("listing")
   const device = caller.slice("gateway:desktop:".length)
   if (!device || device === source.device) throw new Error(PEER_FILES_DENIED)
   return withPublishedProject(owner.access, owner.store, request, async (actual, place) => {
     if (cwd !== actual) throw changed("session folder")
-    const passive = channel === snapshotChannel ? snapshotArgs.parse(request.args) : undefined
-    const allowed = await owner.permission(device, source.thread, await workspaceDigest(request), proof === undefined ? undefined : CarriedAuthSchema.parse(proof),
-      passive && { request, grant: passive[0], branch: passive[1], activity: passive[2] })
+    const allowed = await owner.permission(device, source.thread, await workspaceDigest(request), proof === undefined ? undefined : CarriedAuthSchema.parse(proof))
     if (!await allowed() || !await owner.current()) throw new Error(PEER_FILES_DENIED)
     const before = await checkout(cwd)
     const members = () => owner.store.worktrees().filter(row => pathInside(cwd, row.path))
     const registered = members()
-    if (channel === snapshotChannel) {
-      if (root !== undefined || place !== source.thread || !registered.length || registered.length > 8) throw new Error(workspaceChanged)
-      const paths = registered.map(row => row.path)
-      const check = async () => {
-        owner.store.assertMovePlace(source.thread, paths)
-        return registered.every(row => row.thread === place && linkableLocalFolder(row.repoRoot, onWindows()) && linkableLocalFolder(row.path, onWindows())) &&
-          JSON.stringify(members()) === JSON.stringify(registered) && await checkout(cwd) === before && await owner.current() && await allowed()
-      }
-      if (!await check()) throw new Error(PEER_FILES_DENIED)
-      if (capturing.has(owner.git)) throw new Error(workspaceChanged)
-      capturing.add(owner.git)
-      try {
-        const reply = await captureSnapshot(owner.git, device, request, registered, Object.assign(check, { holds: allowed.holds, history: allowed.history }))
-          .catch(() => { throw new Error(workspaceChanged) })
-        if (!await check()) throw new Error(PEER_FILES_DENIED)
-        return reply
-      } finally {
-        capturing.delete(owner.git)
-      }
-    }
     for (const row of registered) {
       if (row.thread !== place || !pathInside(checkoutOf(row), cwd) ||
           !linkableLocalFolder(row.path, onWindows()) || !linkableLocalFolder(row.repoRoot, onWindows())) throw changed("worktree placement")

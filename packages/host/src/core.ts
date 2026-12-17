@@ -1,4 +1,3 @@
-import { recentWorktree, worktreeActivity } from "./contracts/sync-window.js"
 import type { JsonValue } from "./contracts/json.js"
 import type { PeerAgent } from "./transport/index.js"
 import { ApiRunStarts, RunLogs, RunLogStore, boundTreeOf, cloudFinLimits, declareApiRunMethods, turnKey, type AccountApex, type ListedJournal } from "./conversations/index.js"
@@ -482,10 +481,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       const desktop = control.current()?.desktop
       return desktop?.answers("device-grant-request") ? desktop.ask("device-grant-request", prompt).catch(() => undefined) : Promise.resolve(undefined)
     },
-    changed: () => {
-      emit({ type: "device-trust-changed" })
-      late.cloudConversations?.refreshWorktrees()
-    },
+    changed: () => emit({ type: "device-trust-changed" }),
   }) : undefined
   /** On a cloud machine: the key its calls to the person's devices are signed with, and its Thread's grants (`MachineRunner`). */
   const machineRunner = config.machineAgentFd === undefined ? undefined : new MachineRunner(() => machineLink)
@@ -1763,10 +1759,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const cloudConversations: CloudConversations | undefined = fixtureDesk || config.machineAgentFd !== undefined
     ? undefined
     : new CloudConversations({
-        holdsWorktreeValue: bytes => (variableValues.redaction()?.mask(bytes) ?? bytes) !== bytes,
-        workspaceKnown: (account, local) => !!late.conversations && deviceTrust?.trust.workspaceKnown(account, local) === true,
-        workspaceGrant: (source, local) => deviceTrust?.access.elsewhere()
-          ? deviceTrust.trust.workspaceGrant(source.account, local, source.device, source.thread) : undefined,
         signWorkspace: async (device, call) => deviceTrust?.trust.callerAuth(device, call),
         staged,
         account: () => late.cloud,
@@ -1901,7 +1893,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     if (snapshot) emit({ type: "thread-archives", snapshot })
   }
   late.cloudConversations = cloudConversations
-  if (cloudConversations && deviceTrust) void deviceTrust.access.setting().then(() => cloudConversations.refreshWorktrees())
   // The repositories a cloud folder's board named: a pull request opened from it is read on its machine.
   const cloudBoards = new ElsewhereBoards()
   const remoteTerminals = cloudConversations && new RemoteTerminals({
@@ -2208,7 +2199,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   trace("conversations opened")
   late.conversations = opened
-  cloudConversations?.registerWorktreeProjects(git, opened.projectLinks)
   // An account's limit has room again (a reading shows it, or a turn ran on it): what waits on it goes now, not at its reset.
   providerHost.accounts.cooldowns.onRoom((harness, account, model) => opened.live.roomBack(harness, account, model))
   // A limit that would hold work for hours spends the account's reset by itself, while the person leaves that on.
@@ -4485,7 +4475,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     toolRefusals,
     ...late.projectSync && { projectSync: late.projectSync },
     ...deviceInventory && { peerHistory },
-    workspacePermission: async (device, thread, digest, proof, snapshot) => {
+    workspacePermission: async (device, thread, digest, proof) => {
       const denied = PEER_FILES_DENIED
       if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) throw new Error(denied)
       for (const signed of [proof?.auth, proof?.hybrid]) {
@@ -4493,26 +4483,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       }
       const result = await deviceTrust.trust.check({
         via: "desktop:" + device, thread, action: "mako:peer-workspace", label: "Read this Thread’s files",
-        needs: "files", carried: proof, digest: async () => digest, existingOnly: !!snapshot,
+        needs: "files", carried: proof, digest: async () => digest,
       })
       if (!result.run || result.refusal === "grant-revoked") throw new Error(denied)
       const grant = result.trust === "granted" || result.trust === "issued" ? result.grant : undefined
-      if (snapshot) {
-        const { request: { source, folder }, grant: id, branch, activity } = snapshot
-        if (result.trust !== "granted" || !grant || grant.id !== id || grant.account !== source.account ||
-            grant.device !== source.device || grant.scope.kind !== "thread" || grant.scope.thread !== thread) throw new Error(denied)
-        const enabled = await cloudConversations?.worktreePermission(snapshot.request)
-        const caller = (proof?.hybrid ?? proof?.auth)?.cert.issuer
-        if (caller?.kind !== "device") throw new Error(denied)
-        const allowed = async () => {
-          if (!enabled?.() || await cloudHandOffs?.checkpointsOff(folder) || !deviceTrust.trust.deviceToolCaller(device, caller.key, thread)) return false
-          const now = Date.now()
-          return recentWorktree(activity, now) && deviceTrust.access.elsewhere() &&
-            deviceTrust.trust.operationAllowed(grant) && sessions.listed()?.some(row =>
-              row.session === source.session && row.worktree?.branch === branch && worktreeActivity(row) === activity) === true
-        }
-        return Object.assign(allowed, { history: late.checkpointHistory, holds: (bytes: Buffer) => (variableValues.redaction()?.mask(bytes) ?? bytes) !== bytes })
-      }
       return async () => (await deviceTrust.access.setting()).elsewhere &&
         (grant ? deviceTrust.trust.operationAllowed(grant) : await deviceTrust.access.protection() !== "enforce")
     },

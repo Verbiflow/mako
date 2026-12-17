@@ -24,59 +24,11 @@ const receipt = z.lazy(() => z.object({ opened: z.string().length(64), from: z.s
 const mapping = z.lazy(() => z.object({ local: z.string(), approved: z.string() }))
 const pausedKeys = z.lazy(() => z.array(z.string().length(64)))
 
-type PreparedWorktreeProject = Pick<ProjectPreview, "repositories"> & { folder: string }
-type WorktreeProjectLookup = (
-  request: ProjectRequest, current: () => boolean, signal: AbortSignal,
-) => Promise<PreparedWorktreeProject | undefined>
-
-type LinkChange = (matches: (request: ProjectRequest) => boolean) => void
-
-/** Heading matches and verified receipts have separate readers. */
+/** Only a heading. A match never substitutes a checkout in a request or authorizes a read. */
 export class ProjectLinks {
   private readonly userRoot: string
   constructor(userRoot: string) {
     this.userRoot = userRoot
-  }
-
-  private readonly readers = new Set<LinkChange>()
-  private readonly changing = new Set<string>()
-
-  watchWorktrees(reader: LinkChange) {
-    this.readers.add(reader)
-    return () => { this.readers.delete(reader) }
-  }
-
-  worktreeProject(git: Git, device: string): WorktreeProjectLookup {
-    return async (request, current, caller) => {
-      const signal = AbortSignal.any([caller, this.signal()])
-      const { source, folder } = request
-      const from = key(source.account, source.device, folder)
-      const check = (ok = true) => {
-        if (!ok || signal.aborted || !current()) throw new Error("Project sync stopped.")
-      }
-      const enabled = async (owner: string, root: string) => {
-        check()
-        check(await this.enabled(source.account, device, owner, root))
-      }
-      await enabled(source.device, folder)
-      check(!this.changing.has(from))
-      const held = await this.saved(request, device)
-      check()
-      if (!held) return
-      const local = held.local
-      await enabled(device, local)
-      const first = await this.opening(local)
-      check(!!first.opened && first.from === from)
-      check(worktreePathKey(await realpath(local)) === worktreePathKey(local))
-      const repositories = await projectOrigins(git, local, "destination", signal)
-      check(first.opened === digest([key(source.account, device, local), from, digest(repositories)]))
-      await enabled(source.device, folder)
-      await enabled(device, local)
-      check((await this.saved(request, device))?.local === local)
-      const last = await this.opening(local)
-      check(!this.changing.has(from) && last.from === from && last.opened === first.opened)
-      return { folder: local, repositories }
-    }
   }
 
   private saving = Promise.resolve()
@@ -193,24 +145,10 @@ export class ProjectLinks {
     const prior = await this.saved(request, preview.device)
     const approved = preview.github && githubId ? digest([githubId, preview.repositories]) :
       githubId === undefined && prior ? prior.approved : ""
-    const previous = await this.opening(local)
-    if (prior?.local === local && prior.approved === approved && previous.opened === opened && previous.from === from) return
-    // A remap invalidates both sides, including a reader pinned to the prior mapping.
-    const affected = new Set([from, ...previous.from ? [previous.from] : []])
-    const notify = () => {
-      for (const reader of this.readers) reader(row => affected.has(key(row.source.account, row.source.device, row.folder)))
-    }
-    for (const id of affected) if (this.changing.has(id)) throw new Error("The project link changed.")
-    for (const id of affected) this.changing.add(id)
-    try {
-      notify()
-      await mkdir(directory, { recursive: true })
-      await writeFileAtomically(this.file(local), JSON.stringify({ opened, from }), { mode: 0o600 })
-      await writeFileAtomically(join(directory, from), JSON.stringify({ local, approved }), { mode: 0o600 })
-    } finally {
-      for (const id of affected) this.changing.delete(id)
-      notify()
-    }
+    if (prior?.local === local && prior.approved === approved && (await this.opening(local)).opened === opened) return
+    await mkdir(directory, { recursive: true })
+    await writeFileAtomically(this.file(local), JSON.stringify({ opened, from }), { mode: 0o600 })
+    await writeFileAtomically(join(directory, from), JSON.stringify({ local, approved }), { mode: 0o600 })
   }
 
   private async opening(folder: string) {
