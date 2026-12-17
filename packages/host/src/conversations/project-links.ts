@@ -57,7 +57,7 @@ export class ProjectLinks {
   }
 
   /** A checkout or worktree captures this before its first permission check. */
-  signal() {
+  signal(): AbortSignal {
     return this.policyLifetime.signal
   }
 
