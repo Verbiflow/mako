@@ -24,7 +24,8 @@ const LOOKUP_LIMIT = 3
 const BACKGROUND_CANDIDATES = 1_024
 
 type DesktopRead = Omit<Parameters<NonNullable<CloudAccount["desktopGitRead"]>>[0], "account" | "device">
-export type ClonePermission = false | "public" | "github"
+/** A missing sign-in ID needs a fresh linked identity before the first private read. */
+export type ClonePermission = false | "public" | { githubId: string | null }
 
 interface Preparation {
   signal?: AbortSignal
@@ -171,7 +172,9 @@ export class PlacedCheckouts {
         return this.deps.desktop?.() === desktop && !preparation.signal?.aborted
       }
       if (!await current()) return { refused: "The project changed. Reopen it and check its repositories." }
-      const grant = github && preparation.canClone === "github" ? this.explicit(repositories.map(row => row.remote), async id => id === preview.device && await current()) : undefined
+      const permission = preparation.canClone
+      const grant = github && permission && permission !== "public"
+        ? this.explicit(repositories.map(row => row.remote), async id => id === preview.device && await current()) : undefined
       const access = { ...grant, current: grant?.current ?? current, preparation }
       const first = repositories[0]!
       const result = await (first.path ? this.findProject(name, repositories, access) : this.find(first.remote, access))
@@ -382,6 +385,11 @@ export class PlacedCheckouts {
       const privateDir = await mkdtemp(join(this.deps.projects, ".cloning-"))
       const making = join(privateDir, "project")
       try {
+        // A separately linked account can be absent from the cached sign-in. Pin the
+        // first verified identity across all private members of this checkout.
+        const permission = preparation?.canClone
+        let githubId = permission && permission !== "public" ? permission.githubId : null
+        const confirm = (id: string) => (githubId ??= id) === id
         // Keep approved reads serial. For independent clones mapLimit drains both writers before cleanup.
         await mapLimit(members, access ? 1 : 2, async ({ path: relative, remote }) => {
           const path = join(making, relative)
@@ -409,7 +417,7 @@ export class PlacedCheckouts {
             if (local || checkoutFailure(errorMessage({ error }))) throw error
             await check()
             await rm(path, { recursive: true, force: true })
-            if (await access?.read?.({ operation: "clone", remote, folder: path, ...signal && { signal } })) return
+            if (await access?.read?.({ operation: "clone", remote, folder: path, ...signal && { signal }, ...preparation && { confirm } })) return
             if (!peer) throw error
             await check()
             // Only a move has a verified peer bundle to populate an initially unborn repository.
@@ -437,7 +445,7 @@ export class PlacedCheckouts {
         for (let n = 2; await lstat(folder).then(() => true, missing); n += 1) folder = join(this.deps.projects, `${base}-${n}`)
         await check()
         await rename(making, folder)
-        hostLog("agents", "cloned a project", { repositories: members.length, folder, ms: Math.round(performance.now() - began) })
+        hostLog("agents", "cloned a project", { repositories: members.length, ...!signal && { folder }, ms: Math.round(performance.now() - began) })
         return { folder }
       } finally {
         await rm(privateDir, { recursive: true, force: true })

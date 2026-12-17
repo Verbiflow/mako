@@ -79,6 +79,11 @@ exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/s
   assert.equal(asks, 0)
   assert.equal(await desktopGitRead(input, { ...access, identity: async () => undefined }), false)
   assert.equal(await desktopGitRead(input, { ...access, sign: async () => undefined }), false)
+  let signed = false
+  assert.equal(await desktopGitRead({ ...input, confirm: id => id === "1002" }, {
+    ...access, sign: async () => { signed = true; return undefined },
+  }), false)
+  assert.equal(signed, false, "a stale project identity stops before signing")
   let spent = false
   assert.equal(await desktopGitRead(input, {
     ...access,

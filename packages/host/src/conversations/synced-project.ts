@@ -142,7 +142,7 @@ async function place(git: Git, checkouts: PlacedCheckouts, request: ProjectReque
   if (repositories[0]!.path && !portable(name)) throw new Error(unavailable)
   const canClone = await approved(preview)
   const current = async () => !signal?.aborted && await destination() === device &&
-    (!canClone || await approved(preview) === canClone) && !signal?.aborted
+    (!canClone || isDeepStrictEqual(await approved(preview), canClone)) && !signal?.aborted
   const verify = async (folder: string) => {
     if (!isDeepStrictEqual(await projectOrigins(git, folder, "destination", signal), repositories)) throw new Error(changed)
   }
@@ -174,9 +174,9 @@ export async function prepareSyncedProject(git: Git, checkouts: PlacedCheckouts,
 }
 
 export async function projectHere(git: Git, checkouts: PlacedCheckouts, request: ProjectRequest, approved: ProjectPreview | undefined,
-  destination: Destination, read: Read): Promise<ProjectHere> {
+  destination: Destination, read: Read, githubId: string | null = null): Promise<ProjectHere> {
   const preview = await inspect(checkouts, request, destination, read)
   if (!approved) return { preview }
   if (!isDeepStrictEqual(approved, preview)) throw new Error(changed)
-  return place(git, checkouts, request, preview, destination, read, async () => preview.github ? "github" : "public")
+  return place(git, checkouts, request, preview, destination, read, async () => preview.github ? { githubId } : "public")
 }
