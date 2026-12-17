@@ -7,7 +7,7 @@ import { dirname, join } from "node:path"
 import { zstdDecompressSync } from "node:zlib"
 import { SessionCatalog } from "../dist/catalog.js"
 import { ClaudeProvider } from "../dist/providers/claude.js"
-import { carriedFiles, noteCarried, withCarried } from "../dist/record-carried.js"
+import { carriedFiles, carriedFolders, noteCarried, withCarried } from "../dist/record-carried.js"
 import { withStreams } from "../dist/record-streams.js"
 import { encodeChunkPack, RecordConflictError, planRecordImport } from "@mako/protocol/records"
 import { NativeStores } from "../dist/read-only-sqlite.js"
@@ -163,13 +163,14 @@ try {
       assert.equal(new Set(names).size, 2)
       await rm(outside, { recursive: true })
       await rm(home, { recursive: true })
+      let remote = legacy
       globalThis.fetch = async (url, init) => {
         const at = new URL(url)
         if (at.pathname.endsWith("/sessions/pull"))
-          return Response.json(await legacy.pull(session.harness, session.nativeId, Number(at.searchParams.get("after"))))
+          return Response.json(await remote.pull(session.harness, session.nativeId, Number(at.searchParams.get("after"))))
         assert.ok(at.pathname.endsWith("/chunks/read"))
         const body = typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body)
-        return new Response(encodeChunkPack(await legacy.readChunks(JSON.parse(body).hashes)))
+        return new Response(encodeChunkPack(await remote.readChunks(JSON.parse(body).hashes)))
       }
       const [received] = await catalog.receiveRecords({ id: legacy.id, base: "https://gateway.test/records", authorization: "fixture" }, [session])
       assert.equal(received.restored.kind, "restored", JSON.stringify(received.restored))
@@ -180,14 +181,19 @@ try {
       await catalog.scan()
       assert.equal((await catalog.open(here)).entries.at(-1).text, message)
       assert.equal(await readFile(join(area, "streams", "claude", session.nativeId + "@one.jsonl"), "utf8"), '{"ended":true}\n')
+      const folders = await carriedFolders(area, session.harness, session.nativeId)
+      assert.equal(folders.length, names.length)
       for (const [n, name] of names.entries()) {
-        const folder = join(area, "carried-files", name, "abcd")
+        const folder = folders.find(path => dirname(path) === join(area, "carried-files", name))
+        assert.equal(folder, join(area, "carried-files", name, "abcd"))
         assert.equal(await readFile(join(folder, "transcript.md"), "utf8"), "Transcript " + n)
         assert.equal(await readFile(join(folder, "payloads", "call.txt"), "utf8"), "Payload " + n)
       }
       assert.equal(existsSync(join(target, ".mako")), false)
       assert.equal(existsSync(outside), false)
       assert.equal(existsSync(home), false)
+      // An unrelated file next to a restored transcript is not a new unit.
+      await writeFile(join(folders[0], "unrelated"), "not part of this session")
       assert.ok(await catalog.hold(here))
       await catalog.stop()
       catalog = undefined
@@ -196,10 +202,38 @@ try {
         const back = reopened.exportSession(session.harness, session.nativeId)
         assert.equal(back.units.length, 6)
         assert.ok(back.units.every(unit => unit.versions.at(-1).kind !== "delete"))
+        for (const name of names) assert.equal(back.layout.roots[name], join(area, "carried-files", name))
         assert.deepEqual(await reopened.verify(), [])
+        remote = new MemoryRemote("resaved", { pageVersions: 1 })
+        await new RecordSync(reopened, remote).push(session.harness, session.nativeId)
+        assert.deepEqual(await remote.holdings(session.harness, session.nativeId), await legacy.holdings(session.harness, session.nativeId))
       } finally {
         await reopened.close()
       }
+
+      // Only the re-export is left. The next home has a different
+      // private records area. Nothing may reopen the old process folders.
+      await rm(area, { recursive: true })
+      await rm(target, { recursive: true })
+      const next = join(root, "another-home")
+      const privateArea = join(root, "another-process", "records")
+      catalog = new SessionCatalog([new ClaudeProvider(next)], { recordsHome: next, recordsPath: privateArea, readBack: { stores, readers: [] } })
+      const [relayed] = await catalog.receiveRecords({ id: remote.id, base: "https://gateway.test/records", authorization: "fixture" }, [session])
+      assert.equal(relayed.restored.kind, "restored")
+      assert.equal((await catalog.open(relayed.restored.path)).entries.at(-1).text, message)
+      const restoredFolders = await carriedFolders(privateArea, session.harness, session.nativeId)
+      assert.equal(restoredFolders.length, 2)
+      for (const [n, name] of names.entries()) {
+        const folder = join(privateArea, "carried-files", name, "abcd")
+        assert.ok(restoredFolders.includes(folder))
+        assert.equal(await readFile(join(folder, "transcript.md"), "utf8"), "Transcript " + n)
+        assert.equal(await readFile(join(folder, "payloads", "call.txt"), "utf8"), "Payload " + n)
+        assert.equal(existsSync(join(folder, "unrelated")), false)
+      }
+      assert.equal(existsSync(area), false)
+      assert.equal(existsSync(target), false)
+      await catalog.stop()
+      remote = legacy
 
       // Returning to the origin, an exact local note still identifies
       // its folder even though the remote layout lost that placement.
