@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 42
     },
-    "sha256": "42db425513bd9c742e6d74a73d468e48969e432f35538cfed8c86ebff2fc09a4",
+    "sha256": "4a1e466c758db136850b29cbdd502cdf585b923c6b9fc38e4ee87d7937fa6a4e",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -396,8 +396,10 @@
       "credential:SUBPROTOCOL": "5a936bae1567c8ca",
       "desktop-git:DESKTOP_GIT_GRANT_MS": "d55d01d0341ed0ba",
       "desktop-git:DESKTOP_GIT_READ": "050f78f8a623427f",
+      "desktop-git:DESKTOP_PROJECT_READ": "0f03c908acc61515",
       "desktop-git:DesktopGitGrantSchema": "23cef8b3393127dc",
       "desktop-git:DesktopGitReadSchema": "04e246e4ad770034",
+      "desktop-git:DesktopProjectRequestSchema": "577dc2cb5430778a",
       "device-checkpoints:CHECKPOINT_SAFEGUARDS": "6b86b273ff34fce1",
       "device-checkpoints:CHECKPOINT_UNTRACKED_FOLDER_MAX": "81a83544cf93c245",
       "device-checkpoints:CheckpointPolicySchema": "0e9f92d18ef3788c",
