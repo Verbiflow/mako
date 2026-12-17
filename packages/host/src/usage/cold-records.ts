@@ -1,10 +1,11 @@
 import type { ColdOutcome, HeldQuery } from "@mako/sessions/scoped-uploads"
-import { ColdBatch } from "../base/cold-batch.js"
 import { hostLog } from "../base/host-log.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 
 /** How many Threads one of Mako's own passes takes: each Session is asked of the account, by hash, before it goes. */
 const PASS_THREADS = 3
+const CHECK_THREADS = 24
+const ROUND_MS = 60 * 60_000
 const DAY_MS = 86_400_000
 /** Cold records' items, beside the cold tier's worktrees under the same store (`MakoStorage` routes by `owns`). */
 const PREFIX = "cold-records:"
@@ -28,6 +29,7 @@ export interface ColdRecordsDeps {
   hotDays(): Promise<number>
   /** Every catalogued Session, placed in its Thread. */
   sessions(): readonly ColdSession[]
+  installed?(harness: string): HeldQuery["installed"]
   /**
    * When the Thread's own conversations in Mako settled (`scratchQuietSince`); undefined while one works or its state
    * is unknown; null for a Thread with none of Mako's (a harness's own Session), quiet since its harness last wrote it.
@@ -44,16 +46,15 @@ export interface ColdRecordsDeps {
 }
 
 /**
- * The cold tier's records (docs/storage.md), on the cloud plan: a Thread quiet past the hot days, not leading open
- * Fins, gives back Mako's own copy of its Sessions' records once the account holds each whole, verified by hash just
- * before (`SessionCatalog.evictCold`). Its harness keeps its own files, which the catalog reads as ever, so nothing the
- * person sees changes; the harness pruning them brings the records back from the account. A Session kept only by its
- * records never goes. Hourly, a few Threads at a time, and from Settings › Maintenance.
+ * A quiet Thread can give up verified records only under its current account. Native
+ * cleanup requires a provider that also proves it can reconstruct the same Session.
+ * Keep only Thread IDs between slices. They never authorize removal.
  */
 export class ColdRecords {
   readonly store = "cold"
   readonly #deps: ColdRecordsDeps
-  readonly #batch = new ColdBatch()
+  readonly #remaining = new Set<string>()
+  #lastRound?: number
   #pass: Promise<number> | undefined
 
   constructor(deps: ColdRecordsDeps) { this.#deps = deps }
@@ -65,36 +66,65 @@ export class ColdRecords {
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
   /** The Threads past the hot days, each with its Sessions that may go: harness, native session and where it's listed. */
-  async #cold(): Promise<Map<string, { quietAt: number; sessions: ColdSession[] }>> {
+  async #cold(only?: ReadonlySet<string>, background = false) {
     const days = await this.#deps.hotDays()
+    const beforeMs = this.#now() - days * DAY_MS
     const byThread = new Map<string, ColdSession[]>()
     for (const session of this.#deps.sessions()) {
-      if (!session.thread || !session.nativeId) continue
-      byThread.set(session.thread, [...byThread.get(session.thread) ?? [], session])
+      if (!session.thread || !session.nativeId || (only && !only.has(session.thread))) continue
+      const group = byThread.get(session.thread)
+      if (group) group.push(session)
+      else byThread.set(session.thread, [session])
     }
     const cold = new Map<string, { quietAt: number; sessions: ColdSession[] }>()
+    if (!Number.isSafeInteger(beforeMs) || beforeMs <= 0 || !Number.isSafeInteger(days) || days < 1) return { cold, days, beforeMs }
+    // Bound journal lookups and account checks separately from the cheap in-memory catalog walk.
+    const candidates = new Map<string, number>()
     for (const [thread, sessions] of byThread) {
+      if (sessions.every(session => session.archived)) continue
+      const written = sessions.reduce((last, session) => Math.max(last, Date.parse(session.updatedAt ?? "") || 0), 0)
+      if (written < beforeMs) candidates.set(thread, written)
+    }
+    if (background) {
+      for (const id of this.#remaining) if (!candidates.has(id)) this.#remaining.delete(id)
+      if (!this.#remaining.size) {
+        this.#lastRound = this.#now()
+        for (const [id] of [...candidates].sort((a, b) => a[1] - b[1])) this.#remaining.add(id)
+      }
+    }
+    let checked = 0
+    for (const thread of background ? this.#remaining : candidates.keys()) {
+      if (background && checked++ >= CHECK_THREADS) break
+      const sessions = byThread.get(thread)!
+      const written = candidates.get(thread)!
       const own = this.#deps.quietAt(thread)
       if (own === undefined || this.#deps.leadsOpenFins(thread) || sessions.some((session) => this.#deps.running(session.path))) continue
       // Quiet since its conversations settled, and its harness last wrote any of its Sessions.
-      const written = Math.max(0, ...sessions.map((session) => Date.parse(session.updatedAt ?? "") || 0))
       const quietAt = Math.max(own ?? 0, written)
-      if (!quietAt || this.#now() - quietAt < days * DAY_MS) continue
-      const candidates = sessions.filter((session) => !session.archived)
-      if (candidates.length) cold.set(thread, { quietAt, sessions: candidates })
+      if (!Number.isFinite(quietAt) || quietAt <= 0 || quietAt >= beforeMs) continue
+      cold.set(thread, { quietAt, sessions: sessions.filter(session => !session.archived) })
     }
-    return cold
+    return { cold, days, beforeMs }
+  }
+
+  #queries(sessions: ColdSession[], beforeMs: number, background = false): HeldQuery[] {
+    const installed = new Map<string, HeldQuery["installed"]>()
+    return sessions.map(session => {
+      if (!installed.has(session.harness)) installed.set(session.harness, this.#deps.installed?.(session.harness) ?? null)
+      return { ...queryOf(session), beforeMs, installed: installed.get(session.harness), ...background && { background: true as const } }
+    })
   }
 
   /** Settings › Maintenance's rows: each cold Thread with Sessions whose records may go now, by the bytes they take here. */
   async items(): Promise<ReclaimItem[]> {
-    // Without the cloud plan there's no cold tier at all, rather than a row of things it can't do.
     if (await this.#deps.unavailable()) return []
-    const cold = await this.#cold()
-    const asked = [...cold.values()].flatMap((thread) => thread.sessions.map((session) => queryOf(session)))
+    return this.#ready(await this.#cold())
+  }
+
+  async #ready({ cold, days, beforeMs }: { cold: Map<string, { quietAt: number; sessions: ColdSession[] }>; days: number; beforeMs: number }) {
+    const asked = this.#queries([...cold.values()].flatMap(thread => thread.sessions), beforeMs)
     if (!asked.length) return []
     const ready = new Map((await this.#deps.evict(asked, false)).filter((outcome) => outcome.state === "ready").map((outcome) => [keyOf(outcome), outcome]))
-    const days = await this.#deps.hotDays()
     const items: ReclaimItem[] = []
     for (const [thread, { quietAt, sessions }] of cold) {
       const going = sessions.filter((session) => ready.has(keyOf(queryOf(session))))
@@ -104,26 +134,31 @@ export class ColdRecords {
       items.push({
         id: `${PREFIX}${thread}`, store: "cold", path: first.path, thread, label: this.#deps.title(thread) ?? `Thread ${thread.slice(0, 8)}`,
         bytes, usedAt: quietAt, class: "now",
-        reason: `Quiet for ${days} days: Mako's copy of its records is in your Mako cloud, checked by hash before it goes here. Its harness keeps its own.`,
+        reason: `Quiet for over ${days} days. Mako checks Cloud recovery before removing eligible local records, including supported app-managed originals.`,
       })
     }
     return items
   }
 
   /** The cold Threads asked for: each looked at again, and its Sessions' records gone where the account holds them whole. */
-  async reclaim(items: readonly ReclaimItem[]): Promise<Map<string, true | string>> {
+  reclaim(items: readonly ReclaimItem[]): Promise<Map<string, true | string>> {
+    return this.#reclaim(items, false)
+  }
+
+  async #reclaim(items: readonly ReclaimItem[], background: boolean): Promise<Map<string, true | string>> {
     const outcome = new Map<string, true | string>()
     const unavailable = await this.#deps.unavailable()
-    const cold = unavailable ? new Map() : await this.#cold()
+    if (!items.length) return outcome
+    const plan = unavailable ? undefined : await this.#cold(new Set(items.map(item => item.id.slice(PREFIX.length))))
     for (const item of items) {
       const thread = item.id.slice(PREFIX.length)
-      const sessions = cold.get(thread)?.sessions
-      if (unavailable || !sessions) {
+      const sessions = plan?.cold.get(thread)?.sessions
+      if (!plan || !sessions) {
         outcome.set(item.id, unavailable ?? "Its Thread was worked in since; its records stay.")
         continue
       }
       try {
-        const results = await this.#deps.evict(sessions.map(queryOf), true)
+        const results = await this.#deps.evict(this.#queries(sessions, plan.beforeMs, background), true)
         const went = results.filter((each) => each.state === "evicted")
         if (went.length) {
           outcome.set(item.id, true)
@@ -136,16 +171,34 @@ export class ColdRecords {
     return outcome
   }
 
-  /** Mako's own pass: a few cold Threads at a time, the longest quiet first. How many gave records back. */
+  /** A short slice while a backlog remains, at most one new round per hour. */
+  due(): boolean {
+    const now = this.#now()
+    return !!this.#remaining.size || this.#lastRound === undefined || now < this.#lastRound || now - this.#lastRound >= ROUND_MS
+  }
+
+  /** Verify a few candidates at a time. The next slice reaches past any failed verifications. */
   run(): Promise<number> {
     this.#pass ??= this.#run().finally(() => { this.#pass = undefined })
     return this.#pass
   }
 
   async #run(): Promise<number> {
-    const ready = this.#batch.take(await this.items(), PASS_THREADS)
+    if (await this.#deps.unavailable()) {
+      this.#remaining.clear()
+      return 0
+    }
+    const plan = await this.#cold(undefined, true)
+    const candidates = (await this.#ready(plan)).sort((a, b) => (a.usedAt ?? 0) - (b.usedAt ?? 0))
+    const ready = candidates.slice(0, PASS_THREADS)
+    const deferred = new Set(candidates.slice(PASS_THREADS).map(item => item.id.slice(PREFIX.length)))
+    let checked = 0
+    for (const thread of this.#remaining) {
+      if (checked++ >= CHECK_THREADS) break
+      if (!deferred.has(thread)) this.#remaining.delete(thread)
+    }
     let went = 0
-    for (const [id, result] of await this.reclaim(ready)) {
+    for (const [id, result] of await this.#reclaim(ready, true)) {
       if (result === true) went += 1
       else hostLog("storage", "a cold Thread's records stayed", { id, why: result })
     }

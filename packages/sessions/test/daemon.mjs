@@ -100,12 +100,17 @@ const catalog = {
   onEvent: () => () => {},
   stop: () => {},
   foreignWrites: async (path) => (path === thread.ref.path ? { after: 1_796_115_602_000, last: 1_796_119_200_000, evidence: { source: "log", versions: ["1.0.110"], why: "its log", at: 1_796_119_300_000 } } : null),
+  evictCold: async (sessions, evict) => {
+    cleanup = { sessions, evict }
+    return sessions.map(({ harness, nativeId }) => ({ harness, nativeId, state: "kept", bytes: 0 }))
+  },
   scopeSync: (scope) => {
     syncScoped = scope
   },
   syncStatus: async () => ({ paused: false, tiers: { now: tierCount(1), day: tierCount(2), week: tierCount(3) }, stale: 0, copies: null, originals: null }),
 }
 let syncScoped
+let cleanup
 const tierCount = (sessions) => ({ sessions, threads: sessions, readable: sessions, held: sessions, whole: sessions, inCloud: sessions, threadsInCloud: sessions })
 
 await writeFile(`${socketPath}.lock`, "99999999")
@@ -253,7 +258,12 @@ assert.deepEqual(parseDaemonRequest(JSON.stringify({ id: 3, op: "follow", path: 
     }
   }
   const session = (tier) => ({ harness: "codex", nativeId: `n-${tier}`, path: `/s/${tier}`, thread: `t-${tier}`, busy: false, tier })
-  await client.scopeSync({ sessions: [session("now"), session("week")], paused: false })
+  const inventory = { enrollment: "fixture", originals: "originals", copies: "copies", history: "on", keys: ["codex\nn-week"] }
+  await client.scopeSync({ sessions: [session("now"), session("week")], paused: false, inventory })
+  assert.deepEqual(syncScoped.inventory, inventory)
+  const check = { harness: "codex", nativeId: "n-week", beforeMs: Date.now() - 7 * 86_400_000, installed: { version: "1.0.0" }, background: true }
+  assert.equal((await client.evictCold([check], true))[0].state, "kept")
+  assert.deepEqual(cleanup, { sessions: [check], evict: true }, "the reader sees the cleanup cutoff, runtime evidence and scheduling priority")
   assert.deepEqual(syncScoped.sessions.map((each) => each.tier), ["now", "week"], "this build's scope reaches the catalog")
   assert.deepEqual(await ask({ id: 90, op: "sync-scope", scope: { sessions: [session("day"), session("month")], paused: true } }), { id: 90, ok: true, result: null })
   assert.deepEqual(syncScoped.sessions.map((each) => each.tier), ["day", "week"], "an earlier build's month is read as the week, the oldest tier this one keeps")

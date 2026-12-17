@@ -634,6 +634,29 @@ try {
     }
   }
 
+  // Retention sees placed rows beyond the sidebar and never creates a placement to qualify one.
+  {
+    const store = new ThreadStore(join(root, "retention-window.sqlite"))
+    const older = { harness: "fixture", nativeId: "old", path: "/fixture/old", updatedAt: "2026-01-01T00:00:00Z" }
+    const placed = store.place(older, { kind: "service", name: "catalog" })
+    const recent = Array.from({ length: 601 }, (_, i) => ({ harness: "fixture", nativeId: String(i), path: "/fixture/" + i, updatedAt: "2026-12-01T00:00:00Z" }))
+    const service = threadCatalog({ ...deps, threadStore: store })
+    state.list = deferred()
+    service.start()
+    await tick()
+    try {
+      assert.deepEqual(service.retentionRows(), [])
+      state.list.resolve([...recent, older])
+      await tick()
+      const prior = store.placedAlready(recent).size
+      const found = service.retentionRows().find(row => row.path === older.path)
+      assert.equal(found?.threadId, placed.thread)
+      assert.equal(found?.sessionId, placed.session)
+      assert.equal(store.placedAlready(recent).size, prior)
+      assert.equal(service.list().some(row => row.path === older.path), false)
+    } finally { service.stop(); store.close(); state.list = null }
+  }
+
   // A journal can become recent without writing its older native siblings or Fin.
   {
     const store = new ThreadStore(join(root, "report-window.sqlite"))

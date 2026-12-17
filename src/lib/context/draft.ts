@@ -6,7 +6,8 @@ import type { Attachment } from "../attachments"
 import { tokenize } from "../mentions"
 import { proposedPlanTitle } from "../proposed-plan"
 import { mediaTypeForPath } from "../transcript-media"
-import { writeReference, type PreparedThreadReference } from "@mako/sessions/thread-references"
+import type { PreparedReference } from "../thread-references"
+import { writeReference } from "@mako/sessions/thread-references"
 import {
   writeDetail,
   writeFile,
@@ -64,7 +65,7 @@ export interface DraftMessage {
   /** The draft's records, staged. */
   records: readonly Attachment[]
   /** What each conversation token stands for (`prepareThreadReferences`). */
-  conversations?: ReadonlyMap<string, PreparedThreadReference>
+  conversations?: ReadonlyMap<string, PreparedReference>
   plans?: readonly ProposedPlan[]
   skills?: readonly SkillItem[]
   /**
@@ -103,6 +104,11 @@ export function writeDraft({ draft, records, conversations = new Map(), plans = 
     else if (segment.kind === "thread") {
       const prepared = conversations.get(segment.raw)
       const written = writeReference(segment, prepared)
+      if (prepared?.savedTitle) {
+        written.label = prepared.savedTitle
+        written.attrs.title = prepared.savedTitle
+        written.body = "Use thread_history with this exact reference to read the saved message text. It may be partial."
+      }
       body += add(`thread:${prepared?.ref ?? segment.raw}`, written)
     } else if (segment.kind === "context") {
       const record = byId.get(segment.id)

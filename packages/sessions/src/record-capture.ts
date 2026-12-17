@@ -170,7 +170,7 @@ export class RecordCapture {
     }
     state.again = false
     state.failures = 0
-    await this.run(state)
+    await this.run(state, { paced: true, requested: true })
     return state.failures === 0 && this.store.holdsSession(ref.harness, ref.nativeId)
   }
 
@@ -336,7 +336,7 @@ export class RecordCapture {
    * and retries a refusal; a backfill's reports its outcome, and the next
    * pass asks again.
    */
-  private run(state: Pending, { stamp, paced }: { stamp?: string | null; paced: boolean } = { paced: true }): Promise<BackfillOutcome> {
+  private run(state: Pending, { stamp, paced, requested }: { stamp?: string | null; paced: boolean; requested?: boolean } = { paced: true }): Promise<BackfillOutcome> {
     const ref = state.ref
     if (paced) this.live += 1
     const running = (async (): Promise<BackfillOutcome> => {
@@ -348,6 +348,10 @@ export class RecordCapture {
       try {
         // Taken before the records are read, so a write landing during the capture leaves the stamp behind, and the next pass looks again.
         const held = stamp === undefined ? await this.stamp(ref) : stamp
+        // A watch can repeat an unchanged discovery after restart. Only an explicit hold
+        // or a new write should take an intentionally retired native file again.
+        if (paced && !requested && held && (this.store.retiredAt(ref.path) ?? this.store.coldMark(ref.harness, ref.nativeId))?.fingerprint === held)
+          return { kind: "held" }
         const own = await this.recordsOf(ref)
         if (!own) return { kind: "gone" }
         const streamed = this.streams ? withStreams(own, this.streams.root, await this.streams.of(ref.harness, ref.nativeId)) : own

@@ -6,7 +6,7 @@ import { HISTORY_READ_EXPIRED } from "../contracts/history-pages.js"
 import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
 import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
-import { PeerReadingStore, readingId, readingRevision } from "./peer-reading-store.js"
+import { PeerReadingStore, ReadingBusy, readingId, readingRevision } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
@@ -99,6 +99,8 @@ export class PeerReadingWindow {
   #headsRead = 0
   #expiry = Infinity
   #prune = Infinity
+  #blocked = 0
+  #resume = 0
   #timer?: ReturnType<typeof setTimeout>
   #due = Infinity
 
@@ -425,7 +427,15 @@ export class PeerReadingWindow {
     this.#timer = setTimeout(() => {
       this.#due = Infinity
       try { this.#tick() }
-      catch {
+      catch (error) {
+        if (ReadingBusy.safeParse(error).success) {
+          // Only retry local maintenance. After a sustained lock, wait for new cache work.
+          if (this.#blocked < 5) {
+            this.#resume = Date.now() + PAGE_INTERVAL * 2 ** this.#blocked++
+            this.#schedule(this.#resume)
+          }
+          return
+        }
         // Never log a database error that might include conversation text.
         hostWarn("peer-reading", "Disabled the local reading cache after a maintenance failure.")
         this.close()
@@ -452,14 +462,16 @@ export class PeerReadingWindow {
 
   #tick(): void {
     const now = Date.now()
+    if (now < this.#resume) return this.#schedule(this.#resume)
+    if (this.#store.recover()) return this.#schedule()
     if (this.#activity.size) {
       const batch = new Map<string, number>()
       for (const [id, activity] of this.#activity) {
         batch.set(id, activity)
-        this.#activity.delete(id)
         if (batch.size === 64) break
       }
       this.#store.touch(batch)
+      for (const id of batch.keys()) this.#activity.delete(id)
       if (this.#activity.size) this.#schedule()
     }
     if (now >= this.#expiry) {
@@ -476,6 +488,7 @@ export class PeerReadingWindow {
       const first = this.#store.prune(now - SYNC_WINDOW_MS, this.#held, this.#working)
       this.#prune = first === undefined ? Infinity : first === 0 ? 0 : expiresAt(first)
     }
+    this.#blocked = 0
     this.#schedule(Math.min(this.#expiry, this.#prune))
     const observed = this.#foreground.keys().next().value
     if (observed) {

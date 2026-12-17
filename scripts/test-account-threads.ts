@@ -3227,6 +3227,26 @@ test("a partial inventory withdraws known expired rows after reconnect, without 
   publisher.close()
 })
 
+test("a new enrollment replaces the archive scope even with unchanged folders and upload destinations", async () => {
+  const rows: ReportedSession[] = []
+  const natives = new Map([["codex\nnative", "thread"]])
+  const scopes: SyncScope[] = []
+  let enrollment = "first"
+  const link = { id: "fixture", base: "https://example.com", authorization: randomUUID() }
+  const uploads = new SessionUploads({
+    rows: () => rows, path: () => undefined, scopeVersion: () => "same", enrollment: () => enrollment, natives: () => natives,
+    links: async () => ({ state: "on", copies: link, originals: link }),
+    power: async () => ({ onBattery: false, lowPower: false, percent: 100 }),
+    scope: async scope => { scopes.push(scope) }, copies: async () => {}, originals: async () => {},
+    status: async () => null, backfill: async () => undefined, now: () => NOW,
+  })
+  await uploads.tick()
+  await uploads.tick()
+  enrollment = "second"
+  await uploads.tick()
+  assert.deepEqual(scopes.map(scope => scope.inventory?.enrollment), ["first", "second"])
+})
+
 test("an unchanged power object cannot keep a cached upload scope past a tier change", async () => {
   const power = { onBattery: false, percent: 100, lowPower: false }
   const rows = [{ ...row(1), nativeId: "native" }]

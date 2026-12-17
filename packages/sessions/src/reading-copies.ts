@@ -228,6 +228,14 @@ export class ReadingCopies {
     this.#look()
   }
 
+  /** Pin the exact destination for the duration of a cold check. A renewal keeps its identity. */
+  verification(harness: string, nativeId: string) {
+    const link = this.#link
+    if (!link) return null
+    const current = () => link === this.#link && !this.#drawing.has(keyOf({ harness, nativeId })) && !this.#uploads?.pushing(harness, nativeId)
+    return { remote: this.#remote(link), base: link.current.base, current }
+  }
+
   /** How the copies' uploads go; null without a link. */
   status(): UploadsStatus | null {
     return this.#uploads?.status() ?? null

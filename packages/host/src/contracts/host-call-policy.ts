@@ -79,6 +79,7 @@ const reads = [
   "mako:pull-branches",
   /** Lists of projects' pull requests or issues, conditional GETs kept a minute; changes nothing on GitHub. */
   "mako:project-board",
+  "mako:saved-worktree",
   "mako:project-hints",
   "mako:project-link",
   "mako:project-source",

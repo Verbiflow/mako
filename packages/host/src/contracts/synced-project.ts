@@ -32,3 +32,36 @@ export interface ProjectSyncScope {
   device: string
   roots: Array<{ device: string; folder: string }>
 }
+
+/** Only the local desk may ask for a saved view. A file selection belongs to one catalog. */
+export interface SavedWorktreeRequest extends ProjectRequest {
+  id: string
+  branch: string
+  file?: { revision: string; slot: string; path: string; layer: "head" | "index" | "work" }
+}
+
+export interface SavedWorktreeCatalog {
+  kind: "catalog"
+  revision: string
+  expires: number
+  members: Array<{
+    slot: string
+    head: string
+    base?: string
+    withheld: number
+    files: Array<{
+      path: string
+      staged: boolean
+      unstaged: boolean
+      untracked: boolean
+      deleted: boolean
+    }>
+  }>
+}
+
+export type SavedWorktreeReply = SavedWorktreeCatalog | {
+  kind: "file"
+  from: "base" | "snapshot"
+  text: string | null
+  mode?: string
+}

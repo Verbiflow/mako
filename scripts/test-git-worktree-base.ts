@@ -71,9 +71,9 @@ try {
   }
   const check = Object.assign(async () => true, { history })
   let network = true, bytes = 0, payload = 0, calls = 0
-  let held = false
+  let held = false, notifications = 0
   const start = () => {
-    const result = new WorktreeCopies({ folder: cache, now: () => now, allowed: () => true, holds: () => held,
+    const result = new WorktreeCopies({ folder: cache, now: () => now, allowed: () => true, holds: () => held, changed: () => { notifications++ },
       fetch: async input => {
         assert.ok(network)
         const reply = snapshotReply.parse(await captureSnapshot(owner, local, input, members, check))
@@ -89,7 +89,9 @@ try {
   const measure = async (step: string) => {
     bytes = payload = calls = owner.calls = viewer.calls = owner.outputBytes = owner.blobReads = 0
     const cpu = process.cpuUsage(), before = performance.now()
-    await copies!.listed([target], true, () => network)
+    const work = copies!.listed([target], true, () => network)
+    if (!network) assert.equal(copies!.open(target, true), undefined, "the receipt is still being verified")
+    await work
     const elapsed = performance.now() - before
     const usage = process.cpuUsage(cpu)
     const view = copies!.open(target)
@@ -183,11 +185,26 @@ try {
   copies = start()
   const offline = await measure("offline")
   assert.equal(calls + owner.calls, 0)
+  assert.equal(notifications, 1)
+  const visible = copies.open(target, true)
+  assert.ok(visible)
+  visible.close()
+  const before = viewer.calls
+  const catalog = offline.catalog()
+  assert.equal(viewer.calls, before, "a saved catalog never consults Git")
+  assert.equal(catalog.flatMap(member => member.files).length, 3)
+  assert.ok(catalog[0]?.files.find(file => file.path === path(1))?.deleted)
+  assert.ok(catalog[0]?.files.find(file => file.path === path(0))?.unstaged)
+  assert.ok(catalog[0]?.files.find(file => file.path === "new")?.untracked)
+  held = true
+  assert.throws(() => offline.catalog())
+  held = false
   assert.equal((await offline.readFile("repo-0", path(7), "work"))?.bytes.toString(), "export const sample = 7\n")
   assert.equal(offline.read("repo-0", path(0), "work")?.bytes.toString(), "work")
   await policy.remember({ ...request, folder: join(root, "another") },
     { device: local, github: false, repositories: await projectOrigins(viewer, nearby, "destination") }, nearby)
   await assert.rejects(offline.readFile("repo-0", path(7), "work"))
+  assert.equal(notifications, 2, "a remap clears an open preview")
   offline.close()
   assert.equal(localGit(destination, "show-ref"), refs)
   assert.equal(await readFile(join(destination, "mine"), "utf8"), "untouched")

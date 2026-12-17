@@ -90,7 +90,7 @@ export function daemonSocketPath(): string {
  * without it forever. Clients that see an older daemon retire it and let a
  * fresh one take the socket.
  */
-export const PROTOCOL_VERSION = 36
+export const PROTOCOL_VERSION = 37
 /**
  * The resident memory past which a host retires its sync daemon: a daemon whose own guard (`MemoryGuard`, which sheds
  * its uploads first and retires itself at a lower mark only once they've drained) couldn't bring it down.

@@ -64,6 +64,7 @@ export type UploadSources = {
 }
 
 type Inventory = {
+  enrollment?: string
   natives: ReadonlyMap<string, string>
   copies: string
   originals: string
@@ -153,7 +154,7 @@ export function uploadScope(
   // A claimed original can outlive its catalog row. Keep it after dated work without inventing a reading path.
   for (const key of inventory.natives.keys()) keys.add(key)
   // Older readers must never see an unrestricted history request.
-  return { sessions, paused, inventory: { copies: inventory.copies, originals: inventory.originals, keys: [...keys], history, readings } }
+  return { sessions, paused, inventory: { ...inventory.enrollment && { enrollment: inventory.enrollment }, copies: inventory.copies, originals: inventory.originals, keys: [...keys], history, readings } }
 }
 
 /**
@@ -248,7 +249,7 @@ export class SessionUploads {
     // to take in time once kept every renewed token from it, and its pushes went with an expired one.
     if (this.#scopeKey !== undefined) await this.#give(links)
     if (!current()) return
-    const scope = await this.#scope(rows, links, current)
+    const scope = await this.#scope(rows, links, enrollment, current)
     if (!scope || !current()) return
     this.#enrollment = enrollment
     await this.#give(links)
@@ -262,7 +263,7 @@ export class SessionUploads {
    * The scope, worked out again only when something it's made from moved. It's all known here: the rows, the power,
    * read afresh each minute, the next tier change and `scopeVersion` for the rest.
    */
-  async #scope(rows: readonly ReportedSession[], links: Extract<UploadLinks, { state: "on" }>, current: () => boolean): Promise<SyncScope | undefined> {
+  async #scope(rows: readonly ReportedSession[], links: Extract<UploadLinks, { state: "on" }>, enrollment: string | undefined, current: () => boolean): Promise<SyncScope | undefined> {
     const power = await this.#reading()
     if (!current()) return
     const version = this.#sources.scopeVersion?.()
@@ -271,9 +272,9 @@ export class SessionUploads {
     const natives = this.#sources.natives?.()
     if (looked && now >= looked.at && now < looked.until && version !== undefined && looked.rows === rows &&
         looked.power === power && looked.version === version && looked.natives === natives &&
-        (!natives || (looked.scope.inventory?.copies === links.copies.id && looked.scope.inventory.originals === links.originals.id))) return looked.scope
+        (!natives || (looked.scope.inventory?.enrollment === enrollment && looked.scope.inventory?.copies === links.copies.id && looked.scope.inventory.originals === links.originals.id))) return looked.scope
     const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), now, this.#sources.agents?.(), this.#sources.fins?.(),
-      natives && { natives, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive: this.#sources.archive?.() })
+      natives && { natives, enrollment, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive: this.#sources.archive?.() })
     const scopeKey = JSON.stringify(scope)
     if (scopeKey !== this.#scopeKey) {
       await this.#sources.scope(scope)

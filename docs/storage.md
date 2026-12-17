@@ -68,7 +68,8 @@ workspace protects its parents and children on every platform.
 
 Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
 
-Each hour Mako checks up to four eligible worktrees and three Threads' records, oldest first.
+Each hour Mako checks up to four eligible worktrees. Records have a separate queue.
+Each background slice checks up to 24 Threads and takes up to three for verification.
 If a backup or verification fails, Mako keeps that copy locally and gives the rest of the
 list a turn before retrying. Every pass checks activity again. A restart begins a fresh
 round with the oldest eligible items.
@@ -88,7 +89,7 @@ Measured on staging (2026-12-01; a test account with the cloud, a device joined 
 | 20 MB of new files | 21 MB | 3.3–4.4 s | 1.4–1.6 s |
 | 80 MB of new files | 84 MB | 8.7–8.9 s | 3.9–4.2 s |
 
-Conversation journals stay on the Mac for now; opening a cold Thread reads them as before.
+Conversation journals stay on the original computer. See [the journal recovery requirements](cold-journal-safety.md).
 
 **Which Sessions follow an account.** A fresh local launch records the service origin and signed-in account alongside the journal, Session and Thread. The owner survives a restart, working offline and signing back in on a new enrollment. A fork requires a proven parent. A native ID must come from a journal binding with consistent ownership. Discovery, opening an older transcript, matching a folder or seeing a previous upload cannot establish ownership.
 
@@ -287,12 +288,35 @@ that the account holds its original files.
 
 Without the cloud plan nothing is cold: Mako never deletes the only copy of history.
 
-**Cold records (built).** `usage/cold-records.ts` asks the catalog (`evictCold`) for a cold Thread's sessions, hourly, three Threads at a time:
+### Cleaning up quiet Sessions
 
-- A session goes only while its harness's own files are here and the catalog reads it from them, so nothing the person sees changes. One kept only by its records never goes.
-- The store keeps a cold mark (`cold` table: the capture, the native files' stamp, its paths) as it forgets the units; the next repack frees the packs. Its reading copy and restored home go too.
-- The backfill passes a cold session while its stamp is unchanged. A changed file is the Thread at work: it's captured whole and the mark goes.
-- Its harness pruning the files pulls the records back from the device's originals and makes it a finished capture again, listed and restored (`restoreKept`) as before. Without the cloud it stays cold, its mark kept.
+The desktop host considers every known placement, including those beyond the
+sidebar limit. The default cutoff is seven elapsed days. Activity exactly at the
+cutoff stays local. Open Fins, live work, unknown activity and changed bindings
+can keep a Thread local longer. An enrolled desktop checks every two minutes
+while a round has more candidates. A new round starts at most once per hour
+while the host stays up. Automatic checks pause on battery or in low power mode.
+
+The [sync daemon](daemons.md) verifies the enrolled account's original records
+and reading copy again before retirement. It checks versions and downloads the
+chunks to verify their contents. An upload receipt alone cannot authorize
+removal. A pending recovery record commits before any provider changes. The
+same transaction that drops Mako's records confirms that their recovery record
+and path index survive. Repacking later frees unused space in the packs.
+
+A provider can remove its own original only if it supports restoring the same
+Session. The Cursor SDK path checks the installed runtime against recorded
+writer evidence and compares an isolated reconstruction with the live store
+under locks. Busy, ambiguous or unsupported stores stay in place. Shared Devin
+databases and Mako's own conversation journals stay local. Verification can
+defer a Session above 4,096 versions or 2,048 chunk references to bound the
+final database write.
+
+The local listing keeps the Session identity after cleanup. Reading a saved
+Session can pull verified records on demand. Continuing it first restores the
+native Session when required. If the account, authorization, contents or runtime
+cannot be verified, continuation waits. An uncertain write keeps its recovery
+record so another pass cannot repeat it blindly.
 
 ## Safety
 

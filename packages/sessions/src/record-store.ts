@@ -1,3 +1,4 @@
+import { ColdManifest } from "./cold-recovery.js"
 import { createHash } from "node:crypto"
 import { createReadStream, existsSync, mkdirSync } from "node:fs"
 import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises"
@@ -84,9 +85,9 @@ const READS_VERSION = 2
 /** The first format Mako released: a store from before it is moved aside. */
 const RELEASED_SCHEMA = 2
 /** Every table of the store, each guarded against an older build's writes once the format is raised (`guardStoreWrites`). */
-const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "session_changes", "remote_whole", "session_unit_changes", "meta"] as const
+const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "retired", "retired_paths", "session_changes", "remote_whole", "session_unit_changes", "meta"] as const
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
-const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "remote-whole", "unit-changes"]
+const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "retired", "remote-whole", "unit-changes"]
 /** Captures a store reads through to find a session's while they aren't indexed (`capturesFound`): a few milliseconds. */
 const UNINDEXED_CAPTURES = 20_000
 const LastCaptureSchema = z.lazy(() => z.object({ last: z.number().nullable() }))
@@ -126,6 +127,7 @@ const UnitShiftsSchema = z.lazy(() => z.object({ key: z.string(), shift: z.numbe
 const UnitShiftSchema = z.lazy(() => z.object({ shift: z.number() }).optional())
 /** One side of a version where two copies part: what a conflict names. */
 const VersionSideSchema = z.lazy(() => z.object({ seq: z.number(), kind: z.string(), size: z.number(), chunks: z.instanceof(Uint8Array) }).optional())
+const ColdVersionSchema = ExportUnitSchema.omit({ held: true }).extend(EXPORT_VERSION_COLUMNS)
 const ExportRowSchema = ExportUnitSchema.extend({ ...EXPORT_VERSION_COLUMNS, shift: z.number(), held: z.number() })
 /** A unit's current version as `RecordStore.heldContentSteps` reads it, its head in the remote's numbers. */
 const HeldContentRowSchema = z.lazy(() => z.object({ id: z.number(), key: z.string(), head: z.number(), kind: z.enum(["append", "replace", "delete"]), chunks: z.instanceof(Uint8Array) }))
@@ -134,14 +136,22 @@ type DroppedSession = { units: number; versions: number }
 /** A cold mark's row (`RecordStore.evictCold`). */
 const ColdRowSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), capture: z.number(), fingerprint: z.string(), paths: z.string(), children: z.string(), bytes: z.number(), at: z.number() }))
 const PathListSchema = z.lazy(() => z.array(z.string()))
-const CaptureHeadSchema = z.lazy(() => z.object({ capture: z.number(), bytes: z.number() }))
+const PushedCaptureSchema = z.lazy(() => z.object({ capture: z.number().int().positive() }).optional())
+const CaptureHeadSchema = z.lazy(() => z.object({ capture: z.number(), bytes: z.number(), at: z.number() }))
 const VersionCountSchema = z.lazy(() => z.object({ versions: z.number() }))
 /**
  * A session whose records went from the store once the account held them whole (`RecordStore.evictCold`): the
  * capture they stood at, the stamp of its harness's files then, where it was read and its children were, and the bytes
  * its captures stored.
  */
-export type ColdMark = { harness: string; nativeId: string; capture: number; fingerprint: string; paths: string[]; children: string[]; bytes: number; at: number }
+const RetiredRowSchema = z.lazy(() => z.object({ mark: z.string() }).optional())
+const RetiredSchema = z.lazy(() => z.object({
+  harness: z.string(), nativeId: z.string(), capture: z.number(), fingerprint: z.string(), paths: PathListSchema,
+  children: PathListSchema, bytes: z.number(), at: z.number(),
+  stub: z.object({ listing: z.string(), owner: z.string(), digest: z.string(), writers: SessionWritersSchema.nullable(), native: z.boolean() }),
+}))
+export type RetiredSession = z.infer<typeof RetiredSchema>
+export type ColdMark = Omit<RetiredSession, "stub"> & Partial<Pick<RetiredSession, "stub">>
 const coldMarkOf = (row: z.infer<typeof ColdRowSchema>): ColdMark => ({ ...row, paths: PathListSchema.parse(JSON.parse(row.paths)), children: PathListSchema.parse(JSON.parse(row.children)) })
 /** A capture's stored bytes and its session (`RecordStore.capturedBytes`). */
 const CapturedBytesRowSchema = z.lazy(() => z.object({ id: z.number(), harness: z.string(), nativeId: z.string(), bytes: z.number() }))
@@ -347,7 +357,7 @@ export interface RestoreInput {
    * sessions back only into its private homes restores into a harness's own
    * store, for the harness to resume a session it deleted, with the host's.
    */
-  stores?: NativeStores
+  stores?: Pick<NativeStores, "openForWriting">
   /**
    * The version of the harness installed where the session goes. Records go
    * only into the same version or a newer one (`restoreGate`): when this is
@@ -1080,7 +1090,7 @@ export class RecordStore {
   private restoring: HeldRedaction | null = null
 
   /** How the restore running opens its destination's databases (`RestoreInput.stores`). */
-  private writer: NativeStores
+  private writer: Pick<NativeStores, "openForWriting">
   /**
    * `read` for a store a newer Mako's format holds that this build can read
    * but not write (`SCHEMA_VERSION`): it lists and restores what it holds,
@@ -1370,7 +1380,11 @@ export class RecordStore {
 
   /** Every session's kept row (`CaptureInput.listing`), in one read: what the catalog lists once a harness deletes a session. */
   listings(): string[] {
-    return FingerprintSchema.array().parse(this.prepared("SELECT fingerprint FROM marks WHERE name = ?").all(LISTING)).map((row) => row.fingerprint)
+    const rows = FingerprintSchema.array().parse(this.prepared(this.access === "read" ? "SELECT fingerprint FROM marks WHERE name = ?" :
+      `SELECT m.fingerprint FROM marks m JOIN sessions s ON s.id = m.session WHERE m.name = ?
+       AND NOT EXISTS (SELECT 1 FROM retired r WHERE r.harness = s.harness AND r.native_id = s.native_id AND r.state = 'cold')
+       UNION ALL SELECT json_extract(mark, '$.stub.listing') AS fingerprint FROM retired WHERE state = 'cold'`).all(LISTING))
+    return rows.map((row) => row.fingerprint)
   }
 
   /**
@@ -1472,10 +1486,10 @@ export class RecordStore {
     await this.capturing.get(`${harness}\n${nativeId}`)?.catch(() => undefined)
     return this.serially(async () => {
       const session = this.sessionId(harness, nativeId, false)
-      if (session === null) return { units: 0, versions: 0 }
       await beginWriting(this.db, STORE_WRITE_WAIT_MS)
       try {
-        const dropped = this.dropSession(session)
+        this.clearCold(harness, nativeId)
+        const dropped = session === null ? { units: 0, versions: 0 } : this.dropSession(session)
         this.db.exec("COMMIT")
         return dropped
       } catch (error) {
@@ -1508,58 +1522,170 @@ export class RecordStore {
     return { units, versions }
   }
 
-  /**
-   * The session's records go from this store, the account holding them whole (`SessionCatalog.evictCold`): its cold
-   * mark kept in the same transaction, with the capture they stood at, the stamp of its harness's files then
-   * (`fingerprint`, the held stamp), the paths it was read at, its children's, and the bytes its captures stored, so a
-   * pull brings it back as it was (`restoredCold`). Only while nothing moved since the caller looked: false, with
-   * nothing changed, once a capture landed or the stamp differs. The chunks go at the next repack.
-   */
-  async evictCold(input: { harness: string; nativeId: string; capture: number; fingerprint: string; at: number }): Promise<boolean> {
-    this.writable()
-    const { harness, nativeId } = input
-    await this.capturing.get(`${harness}\n${nativeId}`)?.catch(() => undefined)
-    return this.serially(async () => {
-      const session = this.sessionId(harness, nativeId, false)
-      if (session === null) return false
-      await beginWriting(this.db, STORE_WRITE_WAIT_MS)
-      try {
-        const head = CaptureHeadSchema.parse(this.prepared("SELECT coalesce(max(id), 0) AS capture, coalesce(sum(stored_bytes), 0) AS bytes FROM captures WHERE session = ?").get(session))
-        if (head.capture !== input.capture || this.mark(session, HELD_STAMP) !== input.fingerprint) {
-          this.rollback()
-          return false
+  /** Only this session's units, in one committed snapshot. A gap cannot be replayed by a fresh store. */
+  *coldDigest(harness: string, nativeId: string, retiring = false): Steps<string> {
+    const found = SessionRowSchema.optional().parse(this.committedRead("SELECT id, layout FROM sessions WHERE harness = ? AND native_id = ?").get(harness, nativeId))
+    if (!found?.layout) throw new Error("There is no session layout.")
+    const head = this.sessionHead(found.id, harness, nativeId, found.layout)
+    const rows = this.committedConnection().db.prepare(`SELECT u.id, u.key, u.role, u.head, u.seen_path, u.places,
+      v.seq, v.kind, v.at, v.size, v.digest, v.tail, v.chunks, v.detail, v.writer, v.writer_source
+      FROM session_units su CROSS JOIN units u ON u.id = su.unit LEFT JOIN versions v ON v.unit = u.id
+      WHERE su.session = ? ORDER BY su.unit, v.seq`)
+    const manifest = new ColdManifest()
+    try {
+      let previous = 0
+      let next = 0
+      let end = 0
+      let count = 0
+      let hashes = 0
+      for (const raw of rows.iterate(found.id)) {
+        const row = ColdVersionSchema.parse(raw)
+        // Deleting rows and scheduling orphan hashes is one synchronous SQLite commit.
+        // Defer larger retirements until those writes can be paged. Never limit a recovery.
+        hashes += row.chunks.length / HASH_BYTES
+        if (retiring && (count >= 4096 || hashes > 2048)) throw new Error("Too many versions or chunks to retire in one turn.")
+        if (row.id !== previous) {
+          if (next !== end) throw new Error("A unit is incomplete.")
+          previous = row.id
+          next = 0
+          end = row.head + 1
         }
-        const paths = PathRowSchema.array().parse(this.prepared("SELECT path FROM session_paths WHERE session = ? ORDER BY path").all(session)).map((row) => row.path)
-        const children = PathRowSchema.array().parse(this.prepared("SELECT path FROM child_paths WHERE session = ? ORDER BY path").all(session)).map((row) => row.path)
-        this.prepared(`INSERT INTO cold (harness, native_id, capture, fingerprint, paths, children, bytes, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (harness, native_id) DO UPDATE SET capture = excluded.capture, fingerprint = excluded.fingerprint, paths = excluded.paths, children = excluded.children, bytes = excluded.bytes, at = excluded.at`)
-          .run(harness, nativeId, input.capture, input.fingerprint, JSON.stringify(paths), JSON.stringify(children), head.bytes, input.at)
-        this.dropSession(session)
-        this.db.exec("COMMIT")
-        return true
-      } catch (error) {
-        this.rollback()
-        throw error
+        if (row.seq !== next++) throw new Error("A version is missing.")
+        manifest.add({ key: row.key, role: row.role, path: row.seen_path, places: row.places }, exportedVersion(row))
+        if (++count % 128 === 0) yield
       }
-    })
+      if (next !== end) throw new Error("A unit is incomplete.")
+      return yield* manifest.digest(head)
+    } finally {
+      manifest.close()
+    }
   }
 
-  /** The session's cold mark (`evictCold`), or null: one whose records are here (an older build captured it since) isn't cold. */
+  /** Committed before the provider gets its turn. A crash during that turn must never replay it. */
+  prepareCold(mark: RetiredSession, current: () => boolean): Promise<boolean> {
+    this.writable()
+    return this.serially(() => this.written(() => {
+      const { harness, nativeId } = mark
+      if (!current() || this.pendingCold(harness, nativeId) || this.restoringCold(harness, nativeId)) return false
+      this.clearCold(harness, nativeId)
+      this.prepared("INSERT INTO retired VALUES (?, ?, ?, 'pending')").run(harness, nativeId, JSON.stringify(RetiredSchema.parse(mark)))
+      const add = this.prepared("INSERT INTO retired_paths VALUES (?, ?, ?)")
+      for (const path of new Set([...mark.paths, ...mark.children])) add.run(path, harness, nativeId)
+      return true
+    }))
+  }
+
+  /** A partial provider transfer may leave a file without the index needed to resume it. */
+  interruptedPaths(): Set<string> {
+    const paths = new Set<string>()
+    for (const row of this.prepared(`SELECT p.path FROM retired r JOIN retired_paths p ON p.harness = r.harness AND p.native_id = r.native_id
+      WHERE r.state IN ('pending', 'warming') AND json_extract(r.mark, '$.stub.native')`).iterate())
+      paths.add(PathRowSchema.parse(row).path)
+    return paths
+  }
+
+  pendingCold(harness: string, nativeId: string): boolean {
+    return !!this.prepared("SELECT 1 FROM retired WHERE harness = ? AND native_id = ? AND state = 'pending'").get(harness, nativeId)
+  }
+
+  restoringCold(harness: string, nativeId: string): boolean {
+    return !!this.prepared("SELECT 1 FROM retired WHERE harness = ? AND native_id = ? AND state = 'warming'").get(harness, nativeId)
+  }
+
+  /** Read back after commit, and inside the transaction which lets the capture go. */
+  preparedCold(mark: RetiredSession): boolean {
+    const { harness, nativeId } = mark
+    const row = this.prepared("SELECT mark FROM retired WHERE harness = ? AND native_id = ? AND state = 'pending'").get(harness, nativeId)
+    if (row?.mark !== JSON.stringify(RetiredSchema.parse(mark))) return false
+    return this.pathsReady(mark)
+  }
+
+  private pathsReady(mark: RetiredSession): boolean {
+    const { harness, nativeId } = mark
+    const expected = new Set([...mark.paths, ...mark.children])
+    for (const row of this.prepared("SELECT path FROM retired_paths WHERE harness = ? AND native_id = ?").iterate(harness, nativeId))
+      if (!expected.delete(PathRowSchema.parse(row).path)) return false
+    return expected.size === 0
+  }
+
+  /** A definite refusal can be tried later. Unknown outcomes keep their pending mark and local records. */
+  cancelCold(mark: RetiredSession, previous: RetiredSession | null): Promise<void> {
+    this.writable()
+    return this.serially(() => this.written(() => {
+      if (!this.preparedCold(mark)) return
+      if (previous) this.prepared("UPDATE retired SET state = 'read', mark = ? WHERE harness = ? AND native_id = ?")
+        .run(JSON.stringify(previous), mark.harness, mark.nativeId)
+      else this.clearCold(mark.harness, mark.nativeId)
+    }))
+  }
+
+  /** The committed stub and its lookup paths must survive in the very transaction that drops the records. */
+  async evictCold(mark: RetiredSession, current: () => boolean): Promise<boolean> {
+    this.writable()
+    const { harness, nativeId } = mark
+    await this.capturing.get(`${harness}\n${nativeId}`)?.catch(() => undefined)
+    return this.serially(() => this.written(() => {
+      const session = this.sessionId(harness, nativeId, false)
+      if (session === null || !this.preparedCold(mark) || !current()) return false
+      this.prepared("UPDATE retired SET state = 'cold' WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+      this.dropSession(session)
+      if (JSON.stringify(this.coldMark(harness, nativeId)) !== JSON.stringify(RetiredSchema.parse(mark)) || !this.pathsReady(mark)) throw new Error("The recovery mark could not be saved.")
+      return true
+    }))
+  }
+
+  private clearCold(harness: string, nativeId: string): void {
+    this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+    this.prepared("DELETE FROM retired_paths WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+    this.prepared("DELETE FROM retired WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+  }
+
+  /** Read only the small index, never the version or capture tables, while building a sync scope. */
+  retiredKeys(): Set<string> {
+    const keys = new Set<string>()
+    for (const raw of this.prepared("SELECT harness, native_id AS nativeId FROM retired").iterate()) {
+      const { harness, nativeId } = SessionAtSchema.parse(raw)
+      keys.add(`${harness}\n${nativeId}`)
+    }
+    return keys
+  }
+
   coldMark(harness: string, nativeId: string): ColdMark | null {
+    const stub = this.prepared("SELECT mark FROM retired WHERE harness = ? AND native_id = ? AND state = 'cold'").get(harness, nativeId)
+    const saved = RetiredRowSchema.parse(stub)
+    if (saved) return RetiredSchema.parse(JSON.parse(saved.mark))
     const row = ColdRowSchema.optional().parse(this.prepared("SELECT harness, native_id AS nativeId, capture, fingerprint, paths, children, bytes, at FROM cold WHERE harness = ? AND native_id = ?").get(harness, nativeId))
-    if (!row || this.captured(harness, nativeId)) return null
-    return coldMarkOf(row)
+    return row && !this.captured(harness, nativeId) ? coldMarkOf(row) : null
   }
 
-  /** Every cold mark, but those of sessions whose records are here again. */
-  coldMarks(): ColdMark[] {
+  /** The recovery owner is still checked between a history read and a later launch. */
+  retiredAt(path: string): RetiredSession | null {
+    const row = this.prepared(`SELECT r.mark FROM retired_paths p JOIN retired r ON r.harness = p.harness AND r.native_id = p.native_id
+      WHERE p.path = ?`).get(path)
+    const saved = RetiredRowSchema.parse(row)
+    return saved ? RetiredSchema.parse(JSON.parse(saved.mark)) : null
+  }
+
+  /** Persist the attempt before touching a provider index. Only a known refusal can reset it. */
+  warming(mark: RetiredSession, start: boolean, pending: boolean): Promise<boolean> {
+    this.writable()
+    return this.serially(() => this.written(() => {
+      const previous = pending ? "pending" : "read"
+      const result = this.prepared("UPDATE retired SET state = ? WHERE harness = ? AND native_id = ? AND mark = ? AND state = ?")
+        .run(start ? "warming" : previous, mark.harness, mark.nativeId, JSON.stringify(mark), start ? previous : "warming")
+      return result.changes === 1
+    }))
+  }
+
+  /** Only legacy marks lack path indexes and need automatic recovery after native pruning. */
+  legacyCold(): ColdMark[] {
     const rows = ColdRowSchema.array().parse(this.prepared("SELECT c.harness, c.native_id AS nativeId, c.capture, c.fingerprint, c.paths, c.children, c.bytes, c.at FROM cold c WHERE NOT EXISTS (SELECT 1 FROM sessions s JOIN captures k ON k.session = s.id WHERE s.harness = c.harness AND s.native_id = c.native_id)").all())
     return rows.map(coldMarkOf)
   }
 
   /** The session's newest capture that took something (`captureHeads`), and the bytes all its captures stored; zeros for one the store doesn't hold. */
-  captureHead(harness: string, nativeId: string): { capture: number; bytes: number } {
-    return CaptureHeadSchema.parse(this.prepared("SELECT coalesce(max(c.id), 0) AS capture, coalesce(sum(c.stored_bytes), 0) AS bytes FROM captures c JOIN sessions s ON s.id = c.session WHERE s.harness = ? AND s.native_id = ?").get(harness, nativeId))
+  captureHead(harness: string, nativeId: string): { capture: number; bytes: number; at: number } {
+    return CaptureHeadSchema.parse(this.prepared("SELECT coalesce(max(c.id), 0) AS capture, coalesce(sum(c.stored_bytes), 0) AS bytes, coalesce(max(c.at), 0) AS at FROM captures c JOIN sessions s ON s.id = c.session WHERE s.harness = ? AND s.native_id = ?").get(harness, nativeId))
   }
 
   /**
@@ -1567,27 +1693,26 @@ export class RecordStore {
    * found at the paths and children it was read at, and listed as its records keep it, its mark gone in the same
    * transaction. False, the mark kept, when the store holds none of it.
    */
-  restoredCold(harness: string, nativeId: string, at: number): Promise<boolean> {
+  restoredCold(mark: ColdMark, current: () => boolean): Promise<boolean> {
     this.writable()
-    return this.serially(async () => {
+    const { harness, nativeId, paths, children, bytes, stub } = mark
+    return this.serially(() => this.written(() => {
       const session = this.sessionId(harness, nativeId, false)
-      const mark = ColdRowSchema.optional().parse(this.prepared("SELECT harness, native_id AS nativeId, capture, fingerprint, paths, children, bytes, at FROM cold WHERE harness = ? AND native_id = ?").get(harness, nativeId))
-      if (session === null || !mark) return false
-      const { paths, children, bytes } = coldMarkOf(mark)
-      await beginWriting(this.db, STORE_WRITE_WAIT_MS)
-      try {
-        const versions = VersionCountSchema.parse(this.prepared("SELECT count(*) AS versions FROM session_units su JOIN versions v ON v.unit = su.unit WHERE su.session = ?").get(session)).versions
-        this.prepared("INSERT INTO captures (session, at, versions, new_bytes, stored_bytes, ms, waited_ms, reads, longest_read_ms, rows_read, rows_matched) VALUES (?, ?, ?, 0, ?, 0, 0, 0, 0, 0, 0)").run(session, at, versions, bytes)
-        for (const path of paths) this.prepared("INSERT INTO session_paths (path, session) VALUES (?, ?) ON CONFLICT (path) DO UPDATE SET session = excluded.session").run(path, session)
-        for (const path of children) this.prepared("INSERT INTO child_paths (path, session) VALUES (?, ?) ON CONFLICT (path) DO NOTHING").run(path, session)
-        this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
-        this.db.exec("COMMIT")
-        return true
-      } catch (error) {
-        this.rollback()
-        throw error
-      }
-    })
+      if (session === null || !current() || this.captured(harness, nativeId) ||
+          JSON.stringify(this.coldMark(harness, nativeId)) !== JSON.stringify(mark)) return false
+      const versions = VersionCountSchema.parse(this.prepared("SELECT count(*) AS versions FROM session_units su JOIN versions v ON v.unit = su.unit WHERE su.session = ?").get(session)).versions
+      if (!versions) return false
+      this.prepared("INSERT INTO captures (session, at, versions, new_bytes, stored_bytes, ms, waited_ms, reads, longest_read_ms, rows_read, rows_matched) VALUES (?, ?, ?, 0, ?, 0, 0, 0, 0, 0, 0)").run(session, Date.now(), versions, bytes)
+      for (const path of paths) this.prepared("INSERT INTO session_paths (path, session) VALUES (?, ?)").run(path, session)
+      for (const path of children) this.prepared("INSERT INTO child_paths (path, session) VALUES (?, ?)").run(path, session)
+      if (stub) {
+        this.setMark(session, LISTING, stub.listing)
+        this.setMark(session, HELD_STAMP, mark.fingerprint)
+        if (stub.writers) this.setMark(session, WRITERS, JSON.stringify(stub.writers))
+        this.prepared("UPDATE retired SET state = 'read' WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+      } else this.clearCold(harness, nativeId)
+      return true
+    }))
   }
 
   /** The session the catalog last read at `path`, by a capture that named it. */
@@ -1920,6 +2045,19 @@ export class RecordStore {
         harness TEXT NOT NULL, native_id TEXT NOT NULL, capture INTEGER NOT NULL, fingerprint TEXT NOT NULL,
         paths TEXT NOT NULL, children TEXT NOT NULL, bytes INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (harness, native_id)
       ) WITHOUT ROWID;
+    `)
+    // A separate index keeps new recoveries independent of the old cold table. Older builds
+    // would eagerly pull a mark there. A pending retirement still has all its local records.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS retired (
+        harness TEXT NOT NULL, native_id TEXT NOT NULL, mark TEXT NOT NULL, state TEXT NOT NULL,
+        PRIMARY KEY (harness, native_id)
+      ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS retired_paths (
+        path TEXT PRIMARY KEY, harness TEXT NOT NULL, native_id TEXT NOT NULL
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS interrupted_retirements ON retired (state) WHERE state IN ('pending', 'warming');
+      CREATE INDEX IF NOT EXISTS retired_by_session ON retired_paths (harness, native_id);
     `)
     if (!TableColumnsSchema.parse(this.db.prepare("PRAGMA table_info(chunks)").all()).some((column) => column.name === "intent"))
       this.db.exec("ALTER TABLE chunks ADD COLUMN intent INTEGER")
@@ -2476,6 +2614,14 @@ export class RecordStore {
     }
   }
 
+  /** Cleanup looks at a handful of Sessions. Only read their own receipts. */
+  pushedCapture(remote: string, harness: string, nativeId: string): number | undefined {
+    const row = this.prepared(`
+      SELECT p.capture FROM sessions s JOIN remote_pushed p ON p.session = s.id
+      WHERE s.harness = ? AND s.native_id = ? AND p.remote = ?`).get(harness, nativeId, remote)
+    return PushedCaptureSchema.parse(row)?.capture
+  }
+
   /** What `remote` holds whole of each session, by the capture its last whole push took (`notePushed`), and when. */
   pushed(remote: string): Map<string, { capture: number; at: number }> {
     const rows = z.object({ harness: z.string(), nativeId: z.string(), capture: z.number(), at: z.number() }).array()
@@ -3006,7 +3152,7 @@ export class RecordStore {
       if (row !== null) this.setMark(session, LISTING, row)
       if (records.children) this.setMark(session, CHILDREN_LINKED, "1")
       // Captured whole from its harness's files: the session is this store's again, no longer cold.
-      this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+      this.clearCold(harness, nativeId)
       // Every chunk it stored is named now, with the stamp: the intent goes in the same transaction.
       if (intent.id !== null) this.prepared("DELETE FROM intents WHERE id = ?").run(intent.id)
       if (this.step) await this.step("stamped")

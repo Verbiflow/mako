@@ -1260,9 +1260,9 @@
   },
   "syncd": {
     "versions": {
-      "PROTOCOL_VERSION": 36
+      "PROTOCOL_VERSION": 37
     },
-    "sha256": "40527ae013126ac8d56aebc6ec4ea39a0b7e23f063bbfe5996a2f1c3c3341cc9",
+    "sha256": "5e29a1d209c46b1493d0843e3f9aaf65b1596f045a993a5f283281412e768f22",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
@@ -1277,7 +1277,7 @@
       "daemon-wire:frames.answers.ReceivedRecordsList": "1feb71ebff8b0ccf",
       "daemon-wire:frames.answers.SentRecordsList": "6d378fc48d9be8c7",
       "daemon-wire:frames.answers.StagedRecordsList": "2dd8ac970ae7eaf8",
-      "daemon-wire:frames.answers.ThreadRefSchema": "26157e180e159199",
+      "daemon-wire:frames.answers.ThreadRefSchema": "e11dc3c3304efb5b",
       "daemon-wire:frames.answers.UnreadRecordList": "5c89c68cd306bb9d",
       "daemon-wire:frames.events.LinkFormSchema": "c2d69d0c5283d6de",
       "daemon-wire:frames.limits.HELD_QUERY_MOST": "40510175845988f1",
@@ -1306,7 +1306,7 @@
       "daemon-wire:frames.ops[7]": "9cddc6a0fc516556",
       "daemon-wire:frames.ops[8]": "dcb452a982945e5e",
       "daemon-wire:frames.ops[9]": "35ff74aeea25311f",
-      "daemon-wire:frames.requests.cold-records": "2e29857bc7f0b746",
+      "daemon-wire:frames.requests.cold-records": "b84e598f09b73c14",
       "daemon-wire:frames.requests.copies": "5bbcb8c9abbd8970",
       "daemon-wire:frames.requests.copy-page": "c406ffc4f83c9b74",
       "daemon-wire:frames.requests.originals": "5bbcb8c9abbd8970",
@@ -1314,15 +1314,10 @@
       "daemon-wire:frames.requests.records": "5bbcb8c9abbd8970",
       "daemon-wire:frames.requests.send-records": "dfdc52cd607af5d8",
       "daemon-wire:frames.requests.stage-records": "4b4429c2053f6f3b",
-      "daemon-wire:frames.requests.sync-scope": "f352637183db7c12",
-      "daemon-wire:frames.requests.verify-held": "33ec15c822fe369f"
+      "daemon-wire:frames.requests.sync-scope": "1b1164abbf0cce27",
+      "daemon-wire:frames.requests.verify-held": "7cdbd1638c2db98a"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "40527ae013126ac8d56aebc6ec4ea39a0b7e23f063bbfe5996a2f1c3c3341cc9",
-        "reason": "The optional inventory.readings paths are ignored by older daemons. Without them, only window copies go. packages/sessions/test/reading-copies.mjs checks both sync-scope frames and the window-only default."
-      }
-    ]
+    "compatibleChanges": []
   },
   "terminal": {
     "versions": {

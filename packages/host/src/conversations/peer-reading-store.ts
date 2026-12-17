@@ -1,6 +1,6 @@
 import { journalId } from "../contracts/placed-view.js"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -39,6 +39,15 @@ const PAGE_BYTES = MIB / 2
 const COPY_BYTES = 4 * MIB
 const COPY_PAGES = 64
 const FILE_BYTES = 512 * MIB
+
+class PinnedLog extends Error {}
+
+// SQLite puts the primary result in the low byte of extended result codes.
+export const ReadingBusy = z.lazy(() => z.union([
+  z.instanceof(PinnedLog),
+  z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int().refine(code => (code & 255) === 5) }),
+]))
+
 const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }))
 const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
 const Head = z.lazy(() => z.object({
@@ -69,6 +78,7 @@ export function readingRevision(row: PeerReadingRow): string {
  */
 export class PeerReadingStore {
   readonly #db: DatabaseSync
+  readonly #wal: string
   #floor = 0
   // Only a successful commit can acknowledge a show. A lost reply or a fresh installation
   // sends no hint. Limit this to two recent digests for the same personal device.
@@ -88,13 +98,23 @@ export class PeerReadingStore {
 
   constructor(folder: string) {
     mkdirSync(folder, { recursive: true, mode: 0o700 })
-    this.#db = new DatabaseSync(join(folder, "peer-reading.db"))
+    const path = join(folder, "peer-reading.db")
+    this.#wal = path + "-wal"
+    this.#db = new DatabaseSync(path)
+    if (this.#db.prepare("PRAGMA page_count").get()?.page_count === 0)
+      this.#db.exec("PRAGMA page_size=4096; PRAGMA auto_vacuum=FULL")
+    // A query-only reader must not prevent a withdrawal. A reader already holding
+    // the old rollback journal can prevent the mode switch until the next open.
+    try { this.#db.exec("PRAGMA journal_mode=WAL") }
+    catch (error) { if (!ReadingBusy.safeParse(error).success) throw error }
+    this.#db.prepare("ATTACH ? AS access").run(join(folder, "peer-withdrawals.db"))
     this.#db.exec(`
-      PRAGMA page_size=4096;
       PRAGMA max_page_count=${FILE_BYTES / 4096};
-      PRAGMA auto_vacuum=FULL;
       PRAGMA secure_delete=ON;
-      PRAGMA journal_mode=DELETE;
+      PRAGMA main.journal_size_limit=${4 * MIB};
+      CREATE TABLE IF NOT EXISTS access.pending (
+        id TEXT PRIMARY KEY, account TEXT, device TEXT, reason TEXT
+      ) WITHOUT ROWID;
       PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS refusals (
         id TEXT PRIMARY KEY, account TEXT NOT NULL, device TEXT NOT NULL, reason TEXT NOT NULL
@@ -129,6 +149,8 @@ export class PeerReadingStore {
           AND NOT EXISTS (SELECT 1 FROM outputs WHERE account=OLD.account AND sha=OLD.sha);
       END;
     `)
+    this.#db.exec(`CREATE TEMP VIEW readable AS SELECT * FROM copies
+      WHERE retired=0 AND NOT EXISTS (SELECT 1 FROM access.pending p WHERE p.id=copies.id)`)
     // Older stores called the last permitted page complete even with an owner cursor.
     if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='bounded'").get()) {
       this.#write(() => this.#db.exec(`
@@ -167,6 +189,7 @@ export class PeerReadingStore {
   // A local hit may fill a free protected slot. It must never evict a different open file
   // or renew the original grant. When all slots are full the reference stays passive.
   #promote(id: string, name: string) {
+    this.#checkLog()
     const result = this.#db.prepare(`DELETE FROM passive WHERE id=? AND name=? AND
         (SELECT count(*) FROM outputs) - (SELECT count(*) FROM passive) < ${OUTPUTS}`).run(id, name)
     if (result.changes) this.#floor = 0
@@ -196,6 +219,7 @@ export class PeerReadingStore {
       const producer = child && by?.session === child.session && by.thread === child.thread ? readingId(child) : null
       const bytes = file && outputBytes(file)
       if (!file || (by && (!producer || !valid(routes.producer(producer)))) || !bytes || bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.generatedSha256) {
+        this.#checkLog()
         if (this.#db.prepare("DELETE FROM outputs WHERE id=? AND name=?").run(id, name).changes) this.#resetOffers()
         return
       }
@@ -231,71 +255,129 @@ export class PeerReadingStore {
       ...mime && { mimeType: mime, media: mime === "application/pdf" ? "pdf" : "image", previewUrl: `data:${mime};base64,${bytes.toString("base64")}` } }
   }
 
-  // Retire first. Even if the process exits before reclamation, these pages cannot be read again.
-  account(account?: string): void {
+  // Only blocked withdrawals go to this separate file. Each key has one final disposition.
+  // No display data, plaintext identity or grant belongs here. A pending key cannot be read
+  // or overwritten, even after restart, until the retirement commits in the body store.
+  #withdraw(apply: () => void, defer: () => void): void {
     this.#resetOffers()
-    this.#db.prepare("DELETE FROM refusals WHERE account<>?").run(account ? digest(account) : "")
-    this.#db.prepare("UPDATE copies SET retired=1 WHERE account<>?").run(account ? digest(account) : "")
+    if (!this.#pending()) {
+      try { return this.#write(apply) }
+      catch (error) { if (!ReadingBusy.safeParse(error).success) throw error }
+    }
+    defer()
+  }
+
+  #pending(): boolean {
+    return !!this.#db.prepare("SELECT 1 FROM access.pending LIMIT 1").get()
+  }
+
+  /** Finish a bounded batch. Clear the fence only after the main commit, so a crash
+   * between the two commits can only repeat an idempotent retirement. */
+  recover(): boolean {
+    if (!this.#pending()) return false
+    this.#db.exec("CREATE TEMP TABLE retiring AS SELECT * FROM access.pending ORDER BY id LIMIT 64")
+    try {
+      this.#write(() => this.#db.exec(`
+        UPDATE copies SET retired=1 WHERE id IN (SELECT id FROM retiring);
+        DELETE FROM refusals WHERE id IN (SELECT id FROM retiring);
+        INSERT INTO refusals SELECT * FROM retiring WHERE reason IS NOT NULL;
+      `))
+      this.#db.exec(`DELETE FROM access.pending WHERE id IN (SELECT id FROM retiring)
+        AND EXISTS (SELECT 1 FROM retiring r WHERE r.id=pending.id AND r.reason IS pending.reason)`)
+    } finally { this.#db.exec("DROP TABLE retiring") }
+    return this.#pending()
+  }
+
+  account(account?: string): void {
+    this.#withdrawScope("account<>?", account ? digest(account) : "")
   }
 
   revoke(device: string): void {
-    this.#resetOffers()
-    this.#db.prepare("DELETE FROM refusals WHERE device=?").run(digest(device))
-    this.#db.prepare("UPDATE copies SET retired=1 WHERE device=?").run(digest(device))
+    this.#withdrawScope("device=?", digest(device))
+  }
+
+  #withdrawScope(where: "account<>?" | "device=?", hash: string): void {
+    this.#withdraw(() => {
+      this.#db.prepare(`DELETE FROM refusals WHERE ${where}`).run(hash)
+      this.#db.prepare(`UPDATE copies SET retired=1 WHERE ${where}`).run(hash)
+    }, () => {
+      this.#db.prepare(`INSERT OR REPLACE INTO access.pending(id)
+        SELECT id FROM copies WHERE retired=0 AND ${where}
+        UNION SELECT id FROM refusals WHERE ${where}
+        UNION SELECT id FROM access.pending WHERE ${where}`).run(hash, hash, hash)
+    })
   }
 
   /** A stale listing can outlive a refusal and still offer a queue even without a single page. */
   refuse(key: PeerReadingKey, reason: PeerRefusal): boolean {
     if (this.refusal(key) === reason) return false
     const id = readingId(key)
-    this.#write(() => {
-      this.retire(id)
-      this.#db.prepare("INSERT OR REPLACE INTO refusals VALUES (?,?,?,?)").run(id, digest(key.account), digest(key.device), reason)
-    })
+    const account = digest(key.account)
+    const device = digest(key.device)
+    this.#withdraw(() => {
+      this.#retire(id)
+      this.#db.prepare("INSERT OR REPLACE INTO refusals VALUES (?,?,?,?)").run(id, account, device, reason)
+    }, () => this.#db.prepare("INSERT OR REPLACE INTO access.pending VALUES (?,?,?,?)").run(id, account, device, reason))
     return true
   }
 
   refusal(key: PeerReadingKey): PeerRefusal | undefined {
-    const row = this.#db.prepare("SELECT reason FROM refusals WHERE id=?").get(readingId(key))
-    if (row) return row.reason === "sharing" ? "sharing" : "placement"
+    const id = readingId(key)
+    const row = this.#db.prepare(`SELECT reason FROM access.pending WHERE id=?
+      UNION ALL SELECT reason FROM refusals WHERE id=? LIMIT 1`).get(id, id)
+    if (row?.reason) return row.reason === "sharing" ? "sharing" : "placement"
   }
 
   confirmed(id: string): boolean {
-    return this.#db.prepare("DELETE FROM refusals WHERE id=?").run(id).changes !== 0
+    if (this.#db.prepare("SELECT 1 FROM access.pending WHERE id=?").get(id))
+      return this.#db.prepare("UPDATE access.pending SET reason=NULL WHERE id=? AND reason IS NOT NULL").run(id).changes !== 0
+    try {
+      if (!this.#db.isTransaction) this.#checkLog()
+      return this.#db.prepare("DELETE FROM refusals WHERE id=?").run(id).changes !== 0
+    } catch (error) {
+      if (!ReadingBusy.safeParse(error).success || this.#db.isTransaction) throw error
+      return this.#db.prepare("INSERT INTO access.pending(id) SELECT id FROM refusals WHERE id=?").run(id).changes !== 0
+    }
   }
 
   remove(id: string): void {
-    this.confirmed(id)
-    this.retire(id)
+    this.#withdraw(() => {
+      this.confirmed(id)
+      this.#retire(id)
+    }, () => this.#db.prepare("INSERT OR REPLACE INTO access.pending(id) VALUES (?)").run(id))
+  }
+
+  #retire(id: string): void {
+    this.#db.prepare("UPDATE copies SET retired=1 WHERE id=?").run(id)
   }
 
   /** A narrower reading scope drops the body without lifting an owner's refusal. */
   retire(id: string): void {
-    this.#resetOffers()
-    this.#db.prepare("UPDATE copies SET retired=1 WHERE id=?").run(id)
+    this.#withdraw(() => this.#retire(id), () => this.#db.prepare(`INSERT OR IGNORE INTO access.pending
+      SELECT ?,account,device,reason FROM (SELECT 1) LEFT JOIN refusals ON id=?`).run(id, id))
   }
 
-  /** Bound the temporary index by the copies on disk, even for a much larger owner listing. */
+  /** Stage the complete restore once. An interrupted iterator must leave no withdrawals. */
   retain(ids: Iterable<string>): void {
-    this.#resetOffers()
-    this.#write(() => {
+    this.#db.exec("CREATE TEMP TABLE missing (id TEXT PRIMARY KEY) WITHOUT ROWID")
+    try {
       this.#db.exec(`
-        CREATE TEMP TABLE missing (id TEXT PRIMARY KEY) WITHOUT ROWID;
         INSERT INTO missing SELECT id FROM copies WHERE retired=0;
         INSERT OR IGNORE INTO missing SELECT id FROM refusals;
+        INSERT OR IGNORE INTO missing SELECT id FROM access.pending;
       `)
       const keep = this.#db.prepare("DELETE FROM missing WHERE id=?")
       for (const id of ids) keep.run(id)
-      this.#db.exec(`
+      this.#withdraw(() => this.#db.exec(`
         UPDATE copies SET retired=1 WHERE id IN (SELECT id FROM missing);
         DELETE FROM refusals WHERE id IN (SELECT id FROM missing);
-        DROP TABLE missing;
-      `)
-    })
+      `), () => this.#db.exec("INSERT OR REPLACE INTO access.pending(id) SELECT id FROM missing"))
+    } finally { this.#db.exec("DROP TABLE missing") }
   }
 
   /** Drain at most one copy per turn. Work and open readers delay expiry. Withdrawal never waits. */
   prune(cutoff: number, held: ReadonlySet<string>, working: ReadonlySet<string>): number | undefined {
+    this.#checkLog()
     const retired = this.#db.prepare("SELECT id FROM copies WHERE retired=1 LIMIT 1").get()
     if (retired) {
       this.#resetOffers()
@@ -326,7 +408,7 @@ export class PeerReadingStore {
   }
 
   head(id: string): Head | undefined {
-    const row = this.#db.prepare("SELECT * FROM copies WHERE id=? AND retired=0").get(id)
+    const row = this.#db.prepare("SELECT * FROM readable WHERE id=?").get(id)
     return row && Head.parse(row)
   }
 
@@ -337,7 +419,7 @@ export class PeerReadingStore {
   }
 
   save(id: string, row: PeerReadingRow, page: PeerPage, now: number, stamp?: string, enrollment?: string): { stamp: string; next?: Earlier } | undefined {
-    if (page.rosterOnly) return
+    if (page.rosterOnly || this.#db.prepare("SELECT 1 FROM access.pending WHERE id=?").get(id)) return
     const held = this.head(id)
     const { identity } = page
     if (identity?.epoch && held?.epoch === identity.epoch && identity.revision < held.version) return
@@ -354,7 +436,10 @@ export class PeerReadingStore {
     const pages = (previous?.pages ?? 0) + 1
     if (!reuse && (bytes > PAGE_BYTES || size > COPY_BYTES || pages > COPY_PAGES)) {
       // A per-copy limit won't improve on reconnect. Disk pressure, by contrast, can clear.
-      if (previous) this.#db.prepare("UPDATE copies SET bounded=1 WHERE id=? AND stamp=?").run(id, previous.stamp)
+      if (previous) {
+        this.#checkLog()
+        this.#db.prepare("UPDATE copies SET bounded=1 WHERE id=? AND stamp=?").run(id, previous.stamp)
+      }
       return
     }
     if (!reuse && !this.room(!!previous)) return
@@ -413,7 +498,7 @@ export class PeerReadingStore {
           reuse && this.#db.prepare("SELECT 1 FROM outputs WHERE id=? AND name=?").get(reuse, name)) continue
       const sha = output.sha256
       const bytes = output.bytes ?? files.find(file => file.sha === sha)?.bytes ?? this.#db.prepare(`SELECT content FROM output_bytes JOIN outputs USING(account,sha)
-        JOIN copies ON copies.id=outputs.id WHERE outputs.account=? AND sha=? AND device=? AND retired=0 AND outputs.at>=? LIMIT 1`)
+        JOIN readable ON readable.id=outputs.id WHERE outputs.account=? AND sha=? AND device=? AND outputs.at>=? LIMIT 1`)
         .get(account, sha, digest(row.device), Date.now() - SYNC_WINDOW_MS)?.content
       if (!(bytes instanceof Uint8Array) || bytes.length !== output.size || createHash("sha256").update(bytes).digest("hex") !== sha) continue
       files.push({ name, account, sha, bytes, mime: output.mime ?? null, show: output.kind === "show" })
@@ -424,8 +509,8 @@ export class PeerReadingStore {
   page(id: string, key: PeerReadingKey, head: Head, before: number, limit: number): CopyPage | null {
     if (before <= 0 || before > head.total || limit <= 0) return null
     const offset = head.total - before
-    const row = this.#db.prepare(`SELECT body,tail FROM pages JOIN copies USING (id)
-      WHERE id=? AND stamp=? AND retired=0 AND tail<=? ORDER BY tail DESC LIMIT 1`).get(id, head.stamp, offset)
+    const row = this.#db.prepare(`SELECT body,tail FROM pages JOIN readable USING (id)
+      WHERE id=? AND stamp=? AND tail<=? ORDER BY tail DESC LIMIT 1`).get(id, head.stamp, offset)
     if (!row) return null
     const { body, tail } = Stored.parse(row)
     const all = Entries.parse(JSON.parse(body))
@@ -439,8 +524,18 @@ export class PeerReadingStore {
     }
   }
 
+  #checkLog(): void {
+    // An old snapshot can pin WAL frames indefinitely. Stop admitting batches at
+    // the high water mark until SQLite can recycle the log without waiting.
+    if ((statSync(this.#wal, { throwIfNoEntry: false })?.size ?? 0) >= 16 * MIB &&
+        this.#db.prepare("PRAGMA main.wal_checkpoint(TRUNCATE)").get()?.busy)
+      throw new PinnedLog()
+  }
+
   #write(action: () => void): void {
-    this.#db.exec("BEGIN IMMEDIATE")
+    this.#checkLog()
+    // Reserve only the file we write. A body writer must leave withdrawals available.
+    this.#db.exec("BEGIN")
     try {
       action()
       this.#db.exec("COMMIT")

@@ -3,6 +3,7 @@ import type { ProjectPreview } from "@mako/host/contracts/synced-project"
 import { availableProject, listedProject, prepareRecentProjects, refreshProjectLinks, type ProjectDevice } from "./synced-project"
 import { windowRoutesStore } from "@/state/window-routes"
 import { cloudHold, holdCloud } from "./cloud-recovery"
+import { invalidateSavedWorktree } from "./saved-worktree"
 import { deviceTrust } from "@/state/device-trust"
 import { finDefaultsStore } from "./fin-defaults"
 import { followWindowShown, type WindowShownFollower } from "@/state/window-hidden"
@@ -299,6 +300,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "thread-archives") {
+    search.closeHistory()
     applyThreadArchives(event.snapshot)
     return
   }
@@ -538,6 +540,9 @@ function apply(event: HostEvent) {
     finDefaultsStore.set({ reading: event.reading, failed: false })
     return
   }
+  if (event.type === "saved-worktree-changed") return invalidateSavedWorktree()
+  if (event.type === "device-trust-changed" ||
+      (event.type === "cloud-account-event" && event.event.type === "device-removed")) invalidateSavedWorktree()
   if (event.type === "project-sync-changed") return refreshProjectLinks(event.conversation)
   if (event.type === "cloud-history-invalidated") {
     search.closeHistory()
@@ -771,6 +776,7 @@ function applyToActive(event: HostEvent) {
       acp.bindThreads([event.ref])
       break
     case "thread-removed":
+      search.closeHistory()
       applyThreadRemoved(event.path)
       acp.bindThreads(threadsStore.get().threads)
       break
@@ -1574,6 +1580,12 @@ export const actions = {
   },
 
   async refreshGit(reason?: "focus") {
+    if (reason === "focus") {
+      // A saved transcript leaves the previous tab's checkout bound. It has no live Git panel to refresh.
+      const live = activeLiveAcp(acpStore.get())
+      const viewing = threadsStore.get().opening?.ref ?? threadsStore.get().viewing?.ref
+      if (live?.rail?.source && (live.copy || live.readRefusal) && (!viewing || viewing.path === live.threadPath)) return
+    }
     const owner = store.get().elsewhere
     if (owner && (cloudHold(owner) || transcriptOwner(owner).generation !== store.get().workspaceOwner)) return
     const failure = store.get().gitFailure

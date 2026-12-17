@@ -1,6 +1,6 @@
 import { copyRefusals } from "../contracts/copy-history.js"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
-import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
+import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
 import type { ProjectSync } from "./project-sync.js"
 export { ProjectSync } from "./project-sync.js"
 import { ProjectLinks } from "./project-links.js"
@@ -1087,6 +1087,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 
 export interface ConversationMethodsDeps {
   workspacePermission?: WorkspacePermission
+  savedWorktree?(request: SavedWorktreeRequest): Promise<SavedWorktreeReply | null>
   projectSync?: ProjectSync
   /** The current account's publication on a personal device. */
   peerHistory?(): PeerHistoryAccess | undefined
@@ -1610,6 +1611,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return members
   })
   const desktopOnly = () => !hostClient().startsWith("gateway:") && !hostSocketCall()?.sessionProof
+  methods.handle("mako:saved-worktree", async (request: SavedWorktreeRequest) =>
+    desktopOnly() && deps.savedWorktree ? deps.savedWorktree(request) : null)
   methods.handle("mako:project-hints", async (scope: ProjectSyncScope) => {
     if (!sync || !desktopOnly()) return []
     sync.check(scope)
@@ -1774,3 +1777,4 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.agents?.stopWaiting(conversation, wait) ?? false)
 }
 export { MachineTool, declareMachineToolMethods } from "./machine-tool.js"
+export { historyAccess } from "./history-access.js"

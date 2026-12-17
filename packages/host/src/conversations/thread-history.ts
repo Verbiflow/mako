@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util"
+import { savedReference, type HistoryLine } from "../contracts/cloud-history.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { exceeds, opensTurn, PAYLOAD_LIMITS, previewLines, PROSE_LIMITS, steeredMessages, steersShown, type Thread, type ThreadPage, type ThreadRef } from "@mako/sessions"
@@ -11,7 +13,7 @@ import type { ThreadCatalog, ThreadStore } from "../threads/index.js"
 import { resumed } from "./resumed-history.js"
 import { heldReferences, rootThread, treeEdges, type HeldReference } from "./thread-tree.js"
 import { parseThreadToken, threadReferenceId } from "@mako/sessions/thread-references"
-import { sameNativeSession } from "../contracts/thread-list.js"
+import { coldHistoryRow, sameNativeSession } from "../contracts/thread-list.js"
 import { readMessage } from "@mako/sessions/context-wire"
 import { matchesDispatch, type DispatchCaller } from "./dispatch-origin.js"
 import { access } from "./history-pages.js"
@@ -79,6 +81,7 @@ type Action = (typeof ACTIONS)[number]
 type DispatchMatch = "peer" | "here" | undefined
 
 export interface ThreadHistoryDeps {
+  saved?(id: string, harness: string): Promise<{ title: string; lines: HistoryLine[]; earlier: boolean } | undefined>
   project?: ProjectReads
   /** Every conversation this host keeps, loaded or not, with the Thread and Session it belongs to. */
   conversations(): readonly LiveSummary[]
@@ -350,6 +353,11 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
   /** A native session whole, read again only once its catalog row moved. */
   function open(path: string): Promise<Thread | null> {
     const row = deps.catalog.ref(path)
+    if (row && coldHistoryRow(row)) {
+      // Never serve a cached transcript or restore a provider store for a broad history search.
+      opened.delete(path)
+      return Promise.resolve(null)
+    }
     if (!row) return deps.catalog.open(path)
     const stamp = JSON.stringify([row.harness, row.nativeId, row.identity, row.sessionId, row.threadId, row.bytes, row.updatedAt, row.revision, row.title])
     const held = opened.get(path)
@@ -520,6 +528,8 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
 
   async function nativePart(row: ThreadRef, session: number): Promise<Part> {
     const { path, harness } = row
+    if (coldHistoryRow(row)) return { session, harness, sessionId: row.sessionId, entries: [], turns: [], baseLength: 0, inherited: 0,
+      missing: "only a saved copy is available here. Read it through an exact saved reference" }
     if (!sameRecord(row, deps.catalog.ref(path))) throw missingReference()
     const thread = await open(path)
     if (!sameRecord(row, deps.catalog.ref(path)) || (thread && !sameRecord(row, thread.ref))) throw missingReference()
@@ -684,11 +694,25 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
   }
 
   async function scoped(conversationId: string, thread: string | undefined, search?: SearchRead): Promise<View> {
+    const ref = thread?.trim().replace(/^@/, "") ?? ""
+    const token = parseThreadToken(ref)
+    const savedToken = token && savedReference(token.id) ? token : undefined
+    const before = savedToken && deps.dispatchCaller?.(conversationId)
     // Another Thread's search reads the caller's own only for what it references: none of its history is searched.
     const own = await view(ownScope(conversationId), conversationId, search && thread ? { budget: { left: 0 } } : search)
     if (!thread) return own
-    const ref = thread.trim().replace(/^@/, "")
     const known = own.references.find((reference) => reference.ref === ref)
+    if (savedToken) {
+      // An exact message grant is required even within a project or Shiver. Never fall back to a native ID.
+      if (!before || !known || known.harness !== savedToken.harness || deps.archived?.(conversationId) ||
+          !isDeepStrictEqual(before, deps.dispatchCaller?.(conversationId))) throw missingReference()
+      const saved = await deps.saved?.(savedToken.id, savedToken.harness)
+      if (!saved?.lines.length || deps.archived?.(conversationId) || !isDeepStrictEqual(before, deps.dispatchCaller?.(conversationId)))
+        throw missingReference()
+      const part: Part = { session: 1, harness: savedToken.harness, entries: saved.lines, turns: [], baseLength: 0, inherited: 0 }
+      part.turns = turnsOf(part)
+      return { parts: [part], home: part, title: saved.title, references: [] }
+    }
     const tree = kin(conversationId)
     const name = ref.replace(/^fin:/, "")
     const named = tree?.edges.filter((edge) => edge.name === name) ?? []
@@ -824,6 +848,14 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
         if (input.action !== "search") throw new Error(`thread: "${whole}" is for search; read one Thread by its ID${whole === WHOLE_TREE ? " or a Fin's name" : ""}.`)
         return whole === WHOLE_TREE ? searchTree(conversationId, input) : searchProject(conversationId, input)
       }
+      const token = whole && parseThreadToken(whole.replace(/^@/, ""))
+      if (token && savedReference(token.id)) {
+        if (input.action === "payload" || input.action === "export") throw new Error("A saved reference offers only message text. Use turns, read or search.")
+        const page = await scoped(conversationId, whole)
+        const result = input.action === "turns" ? index(page, input) : input.action === "search" ? await search(page, input) :
+          await readTurns(page, input, async () => undefined)
+        return "Saved message text only. This may be partial. Turn numbers refer to this slice.\n" + result
+      }
       // A search reads what no host holds in memory cold, at most `SEARCH_CHARS` of it, newest first.
       const read = await scoped(conversationId, input.thread, input.action === "search" ? { budget: { left: SEARCH_CHARS }, ...searchedTurns(input.turns) } : undefined)
       switch (input.action) {
@@ -878,7 +910,7 @@ function missingReference(): Error {
 
 /** A raw catalog row or decoder may lack placement, but cannot contradict the selected identity. */
 function sameRecord(expected: ThreadRef, actual: ThreadRef | undefined): boolean {
-  return Boolean(actual && actual.path === expected.path && actual.harness === expected.harness &&
+  return Boolean(actual && !coldHistoryRow(actual) && actual.path === expected.path && actual.harness === expected.harness &&
     actual.nativeId === expected.nativeId && actual.identity === expected.identity &&
     (!actual.sessionId || !expected.sessionId || actual.sessionId === expected.sessionId) &&
     (!actual.threadId || !expected.threadId || actual.threadId === expected.threadId))

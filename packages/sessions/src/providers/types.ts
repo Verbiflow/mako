@@ -13,7 +13,7 @@ import type { RecordWriterRule, WriterEvidence } from "../record-writers.js"
 import type { WriterEvidenceLookups } from "../record-evidence.js"
 import type { Entry, Harness, Thread, ThreadRef, ThreadTail } from "../format.js"
 import type { FollowStart, ResumePoint } from "../jsonl.js"
-import type { RecordFork, RecordRoot, SessionRecords } from "../harness-records.js"
+import type { ColdProof, WarmProof, RecordFork, RecordRoot, SessionRecords } from "../harness-records.js"
 import type { ChildTranscript } from "../children.js"
 
 /**
@@ -192,6 +192,10 @@ export interface SessionProvider {
    * no session of this store.
    */
   records(path: string): Promise<SessionRecords | null>
+  /** True only once the provider has safely removed the verified records. Throw on an unknown outcome. */
+  retireCold?(proof: ColdProof): Promise<boolean>
+  /** Restore providers that must recreate their own indexes before discovery. */
+  warmCold?(proof: WarmProof): Promise<boolean>
 
   /**
    * Where this reader keeps each root its `records` name, by that name,

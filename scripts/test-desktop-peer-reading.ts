@@ -743,7 +743,7 @@ for (const reason of ["denied", "moved"] as const) test(`a ${reason} ancestor re
   assert.equal(d.router.has(leaf.conversation), false)
 })
 
-test("an independently listed ancestor retires open descendants and their saved routes", async t => {
+test("an independently listed ancestor retires open descendants and saved routes under a pinned reader", async t => {
   const d = await pair(t, 1, { smallTree: true })
   await d.filled(6)
   await d.offline()
@@ -757,8 +757,12 @@ test("an independently listed ancestor retires open descendants and their saved 
   const collision: ListedSession = { ...d.row, session: randomUUID(), thread: randomUUID(),
     conversation: middle.conversation, fins: undefined, runsOn: { kind: "device", deviceId: randomUUID() } }
   d.state.rows = [...d.state.rows, collision]
-  d.change({ type: "sessions-listed", sessions: [collision] })
-  assert.equal(d.router.has(leaf.conversation), false)
+  const reader = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
+  try {
+    reader.exec("PRAGMA query_only=ON; BEGIN; SELECT * FROM copies LIMIT 1")
+    d.change({ type: "sessions-listed", sessions: [collision] })
+    assert.equal(d.router.has(leaf.conversation), false)
+  } finally { reader.close() }
   assert.ok(!d.saved().some(body => body.includes(leaf.conversation)))
   assert.equal(await d.bridge.remoteFin(direct.conversation, middle.thread), null)
   await d.restart()
@@ -3109,6 +3113,10 @@ test("a signed Git inventory reopens offline against the exact local receipt", a
   await ready()
   const reads = () => d.operations.filter(op => op.op === "host.peer-workspace")
   assert.deepEqual(reads(), Array.from({ length: 2 }, () => ({ op: "host.peer-workspace", passive: true })))
+  await d.filled()
+  const viewRequest = { ...project, id: d.row.conversation, branch: "owner" }
+  const catalog = () => d.router.readSavedWorktree(viewRequest)
+  assert.equal(await catalog(), null, "a connected owner always takes precedence")
   const allowed = await d.home.worktreePermission(project)
   assert.ok(allowed())
   const pause = ownerLinks.sync({ account: "a", device: d.mac, roots: [{ device: d.mac, folder: project.folder }] }, false)
@@ -3119,6 +3127,33 @@ test("a signed Git inventory reopens offline against the exact local receipt", a
   assert.ok(!allowed(), "re-enabling cannot revive the earlier permission")
   await d.offline()
   await ready()
+  const transcript = await d.bridge.liveSnapshot(viewRequest.id)
+  assert.ok(transcript?.copy)
+  assert.equal(transcript.threadId, project.source.thread)
+  assert.equal(transcript.sessionId, project.source.session)
+  const summary = d.router.summaries().find(item => item.session.id === viewRequest.id)
+  assert.deepEqual(summary?.rail?.source, project.source)
+  assert.equal(summary?.rail?.worktree?.branch, viewRequest.branch)
+  const listed = await catalog()
+  assert.ok(listed?.kind === "catalog")
+  assert.ok(listed.members[0]?.base)
+  assert.deepEqual(listed.members[0]?.files, [
+    { path: "new", staged: false, unstaged: false, untracked: true, deleted: false },
+    { path: "work", staged: true, unstaged: true, untracked: false, deleted: false },
+  ])
+  const file = (path: string, layer: "head" | "index" | "work" = "work", revision = listed.revision) =>
+    d.router.readSavedWorktree({ ...viewRequest, file: { path, slot: "", layer, revision } })
+  const source = project.source
+  for (const change of [{ account: "other" }, { device: "other" }, { thread: "other" }, { session: "other" }, { conversation: "other" }, { generation: source.generation + 1 }])
+    assert.equal(await d.router.readSavedWorktree({ ...viewRequest, source: { ...source, ...change } }), null)
+  assert.equal(await d.router.readSavedWorktree({ ...viewRequest, branch: "other" }), null)
+  assert.equal(await d.router.readSavedWorktree({ ...viewRequest, folder: "other" }), null)
+  assert.equal(await file("work", "work", "outdated"), null)
+  for (const path of ["../unchanged", ".git/config", ".env", "unknown"]) assert.equal(await file(path), null)
+  assert.deepEqual(await file("unchanged"), { kind: "file", from: "base", text: "shared", mode: "100644" })
+  assert.deepEqual(await file("work"), { kind: "file", from: "snapshot", text: "dirty", mode: "100644" })
+  assert.deepEqual(await file("work", "index"), { kind: "file", from: "snapshot", text: "staged", mode: "100644" })
+  assert.deepEqual(await file("new", "head"), { kind: "file", from: "snapshot", text: null, mode: undefined })
   const view = open()!
   assert.equal((await view.readFile("", "unchanged", "work"))?.bytes.toString(), "shared")
   assert.equal(view.read("", "work", "index")?.bytes.toString(), "staged")
@@ -3126,6 +3161,8 @@ test("a signed Git inventory reopens offline against the exact local receipt", a
   assert.equal(await readFile(join(destination, "unchanged"), "utf8"), "local edits")
   assert.equal(reads().length, 2)
   const disabled = links.sync({ account: "a", device: d.windows, roots: [{ device: d.windows, folder: destination }] }, false)
+  assert.equal(await file("work"), null)
+  assert.equal(await catalog(), null)
   await assert.rejects(view.readFile("", "unchanged", "work"))
   view.close()
   await disabled

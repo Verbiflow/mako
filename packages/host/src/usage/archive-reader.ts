@@ -23,7 +23,7 @@ export function readArchive(cloud: ArchiveAccount, { account, device }: Pick<Arc
   const permitted = async () => {
     if (!current() || await cloud.deviceId() !== device || !current()) return false
     const answer = await cloud.archivePage({ account, device, session: item.session })
-    return current() && answer?.rows.length === 1 && isDeepStrictEqual(answer.rows[0], item)
+    return current() && answer?.rows.length === 1 && !answer.partial && isDeepStrictEqual(answer.rows[0], item)
   }
   async function read(cursor?: CopyScan): Promise<ArchiveSlice | null> {
     if (!await permitted()) return null

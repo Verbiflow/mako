@@ -1,3 +1,4 @@
+import type { HistoryRow } from "@mako/host/contracts/cloud-history"
 import { historyBrowser } from "@/state/cloud-history"
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -101,7 +102,16 @@ export const search = {
     void historyBrowser.start(folder)
   },
 
+  saved(row: HistoryRow, origin: "rail" | "search" | "history", folder?: string) {
+    clearTimeout(timer)
+    generation++
+    viewer.showAgent()
+    searchStore.set({ open: true, history: true, running: false })
+    void historyBrowser.pick(row, origin, folder)
+  },
+
   closeHistory() {
+    historyBrowser.invalidate()
     if (searchStore.get().history) search.close()
   },
 

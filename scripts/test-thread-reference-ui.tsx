@@ -217,8 +217,15 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   const alsoRefused = Promise.withResolvers<{ thread: string; title: string }>()
   const slow = Promise.withResolvers<{ thread: string; title: string }>()
   const fast = Promise.withResolvers<{ thread: string; title: string }>()
+  let savedChecks = 0
+  const savedId = "saved-v1:" + crypto.randomUUID() + ":" + "a".repeat(64)
   const writes = [first, second, refused, alsoRefused, slow, fast]
   Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
+    cloudHistory: async ({ id }: { id: string }) => {
+      savedChecks++
+      if (id === threadReferenceId(target)) return { kind: "reference", title: "Renamed saved Thread", id: savedId }
+      return id === savedId ? { kind: "reference", title: "Renamed saved Thread" } : { kind: "changed" }
+    },
     renameThread: () => writes.shift()!.promise,
     threadTitles: async () => [{ thread, title: "Before restart" }, { thread: duplicate.threadId, title }],
     threadContexts: async (requested: string[]) => {
@@ -329,6 +336,24 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   prefetchThreadReferences(selected, catalog)
   applyThreadTitles([{ thread, title: "Other window" }])
   const sentAgain = await prepareThreadReferences(selected, catalog, referenceName)
+  const savedToken = threadToken(target.harness, savedId)
+  prefetchThreadReferences(savedToken, catalog)
+  assert.equal(savedChecks, 0, "an unsubmitted draft does not read an archive")
+  const savedDraft = savedToken + " " + savedToken
+  const conversations = await prepareThreadReferences(savedDraft, catalog)
+  assert.equal(savedChecks, 1)
+  const savedMessage = writeDraft({ draft: savedDraft, records: [], conversations })
+  assert.match(savedMessage.text, /Renamed saved Thread/)
+  assert.match(savedMessage.text, /thread_history/)
+  assert.doesNotMatch(savedMessage.text, /bundle is unavailable/)
+  assert.deepEqual(savedMessage.files, [])
+  const cold = { ...target, sessionId: crypto.randomUUID(), copyOnly: undefined, archived: true, cold: true as const }
+  prefetchThreadReferences(selected, [cold])
+  assert.equal(savedChecks, 1)
+  const resolved = await prepareThreadReferences(selected, [cold])
+  assert.equal(resolved.get(selected)?.ref, savedToken.slice(1))
+  const short = threadToken(target.harness, "chats:")
+  assert.equal((await prepareThreadReferences(short, [cold])).get(short)?.unavailable, true)
   assert.deepEqual(paths, [target.path], "only the picked transcript was read, once")
   assert.equal(sentAgain.get(selected)?.context?.title, "Other window")
   assert.deepEqual(search("Other window"), [original, target])
