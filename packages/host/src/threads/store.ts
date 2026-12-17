@@ -64,6 +64,7 @@ import { AskAsideSchema, FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, R
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
 import { handTree, isApex, keepPlaceSources, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreadId, splitThreads, type Statements } from "./thread-split.js"
+import { reviewForks, type ForkPair } from "./review-forks.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 
 /**
@@ -340,12 +341,14 @@ const EMPTY_RESERVATIONS = `SELECT r.session
 
 const ReviewCandidateSchema = z.lazy(() => z.object({
   thread: ThreadIdSchema, session: SessionIdSchema, conversation: z.string(),
-  origin: z.enum(["started", "new"]), revision: z.number(), title: z.string().nullable(),
+  origin: z.enum(["started", "new", "fork"]), revision: z.number(), title: z.string().nullable(),
 }))
 const ReviewRecordSchema = z.lazy(() => z.object({
   harness: z.string().min(1), native: z.string().min(1), path: z.string().min(1),
 }))
 type ReviewCandidate = z.infer<typeof ReviewCandidateSchema> & {
+  pairing?: ForkPair
+  forkSource?: ReviewCandidate
   source?: ThreadId
   records: z.infer<typeof ReviewRecordSchema>[]
   split?: { source: ThreadId; sibling: SessionId; siblingJournal?: string; operation: string; at: number; position: number; splitAt: number }
@@ -1513,6 +1516,8 @@ export class ThreadStore {
   /** On request only. Review one local launch at a time, even when it started Fins. */
   reviewCandidates(owner: string): ReviewCandidate[] {
     if (!this.writable || !owner) return []
+    const pairs = this.self.kind === "device" ? reviewForks(this.prepared, this.person(), owner) : []
+    const originals = JSON.stringify(pairs.map(pair => pair.original))
     // Start with a binding and seek its locator by Session. A device-first plan
     // compared each locator against every undisputed identity in the catalog.
     const rows = this.sql(`SELECT j.conversation_id AS conversation, s.id AS session, t.id AS thread, s.origin, t.revision, t.title,
@@ -1529,10 +1534,10 @@ export class ThreadStore {
       ) b ON b.session_id=s.id AND b.harness=n.harness AND b.native_id=n.native
       CROSS JOIN locators l INDEXED BY locators_session ON l.session_id=b.session_id AND l.harness=b.harness AND l.native_id=b.native_id
       LEFT JOIN thread_splits x ON x.thread_id=t.id
-      WHERE b.claims=1 AND s.parent_session IS NULL AND l.device_id=?
+      WHERE b.claims=1 AND (s.parent_session IS NULL OR s.id IN (SELECT value FROM json_each(?))) AND l.device_id=?
         AND ((x.thread_id IS NULL AND b.identities=1 AND s.origin='new'
             AND t.id IN (SELECT thread_id FROM thread_places WHERE why='new'))
-          OR (((x.thread_id IS NULL AND s.origin='started') OR (x.session_id=s.id AND s.origin='new'))
+          OR (((x.thread_id IS NULL AND s.origin='started') OR (x.session_id=s.id AND s.origin IN ('new','fork')))
             AND l.origin='journal'
             AND EXISTS (SELECT 1 FROM sources WHERE session_id=s.id AND device_id=l.device_id AND harness=n.harness AND key=n.native)
             AND NOT EXISTS (SELECT 1 FROM sources WHERE session_id=s.id AND device_id<>l.device_id)
@@ -1540,7 +1545,7 @@ export class ThreadStore {
         AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id=t.id)
         AND s.merged_into IS NULL AND t.merged_into IS NULL AND t.owner_id=?
         AND s.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
-        AND s.id NOT IN (SELECT parent_session FROM sessions WHERE parent_session IS NOT NULL)
+        AND (s.id NOT IN (SELECT parent_session FROM sessions WHERE parent_session IS NOT NULL) OR s.id IN (SELECT value FROM json_each(?)))
         AND t.id NOT IN (SELECT merged_into FROM threads WHERE merged_into IS NOT NULL)
         AND s.id NOT IN (SELECT session FROM session_reservations)
         AND t.id NOT IN (SELECT thread_id FROM memberships GROUP BY thread_id HAVING count(*)>1)
@@ -1548,9 +1553,9 @@ export class ThreadStore {
         AND (SELECT count(*) FROM locators WHERE session_id=s.id)=b.identities
         AND (SELECT count(*) FROM journal_natives WHERE conversation=j.conversation_id)=b.identities
         AND (n.harness,n.native) NOT IN (SELECT harness,native FROM journal_natives GROUP BY harness,native HAVING count(*)>1)
-        AND n.conversation NOT IN (SELECT conversation FROM journal_accounts)
-        AND s.id NOT IN (SELECT session FROM journal_accounts) AND t.id NOT IN (SELECT thread FROM journal_accounts)
-      ORDER BY s.id,n.harness,n.native`).all(this.deviceId, this.localPrincipal)
+        AND (s.id IN (SELECT value FROM json_each(?)) OR (n.conversation NOT IN (SELECT conversation FROM journal_accounts)
+          AND s.id NOT IN (SELECT session FROM journal_accounts) AND t.id NOT IN (SELECT thread FROM journal_accounts)))
+      ORDER BY s.id,n.harness,n.native`).all(JSON.stringify(pairs.map(pair => pair.session)), this.deviceId, this.localPrincipal, originals, originals)
     if (!rows.length) return []
     const grouped = new Map<SessionId, typeof rows>()
     for (const row of rows) {
@@ -1628,6 +1633,8 @@ export class ThreadStore {
     for (const parent of parents) needed.add(parent)
     if (splits) for (const split of splits.values()) needed.add(split.sibling)
     const executions = this.executionsOf(needed)
+    const paired = new Set<string>(pairs.flatMap(pair => [pair.original, pair.session]))
+    const launches = new Map<string, ReviewCandidate>()
     const candidates: ReviewCandidate[] = []
     for (const entries of grouped.values()) {
       const first = entries[0]!
@@ -1640,6 +1647,12 @@ export class ThreadStore {
       if (execution?.state !== "here" || execution.generation !== 1) continue
       const edge = edges.of(row.thread)
       if (edge && (ownedParents.get(edge.parentSession) !== edge.parent || executions.get(edge.parentSession)?.state !== "here")) continue
+      if (paired.has(row.session)) {
+        if (!edge && !blocked.has(row.thread))
+          launches.set(row.session, { ...row, records, relations: relations.get(row.thread) ?? [] })
+        continue
+      }
+      if (row.origin === "fork") continue
       let source: ThreadId | undefined
       const split = first.split ? splits?.get(row.session) : undefined
       if (first.split) {
@@ -1656,6 +1669,14 @@ export class ThreadStore {
       }
       candidates.push({ ...row, records, source, split, relations: relations.get(row.thread) ?? [],
         ...edge && { parent: { thread: edge.parent, session: edge.parentSession } } })
+    }
+    for (const pairing of pairs) {
+      const original = launches.get(pairing.original)
+      const fork = launches.get(pairing.session)
+      if (!original || !fork || original.conversation !== pairing.sourceJournal || fork.conversation !== pairing.conversation) continue
+      if (!pairing.owned) candidates.push({ ...original, pairing })
+      else if (allowed.conversations.has(original.conversation) && allowed.sessions.has(original.session))
+        candidates.push({ ...fork, pairing, source: pairing.source, forkSource: { ...original, pairing } })
     }
     return candidates
   }
