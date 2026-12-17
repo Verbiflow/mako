@@ -72,8 +72,7 @@ export class PeerReadingWindow {
   readonly #options: PeerReadingOptions
   readonly #store: PeerReadingStore
   readonly #jobs = new Map<string, Job>()
-  #heads = new Set<Job>()
-  #rankHeads = false
+  readonly #heads = new Set<Job>()
   readonly #older = new Set<Job>()
   readonly #foreground = new Map<Job, Observation>()
   readonly #held = new Set<string>()
@@ -166,13 +165,12 @@ export class PeerReadingWindow {
       job.running.abort()
     job.reopened = false
     job.pendingHeads = undefined
-    const previous = job.row
     job.row = row
     job.earlier = undefined
     this.#jobs.set(id, job)
     this.#older.delete(job)
     this.#foreground.delete(job)
-    if (row.online) this.#queueHead(job, previous)
+    if (row.online) this.#heads.add(job)
     else {
       this.#heads.delete(job)
       job.running?.abort()
@@ -223,7 +221,7 @@ export class PeerReadingWindow {
       // Keep existing work. Only an idle copy needs a replacement for the missed observation.
       if (!dropped.running && !this.#older.has(dropped) && !this.#heads.has(dropped)) {
         dropped.recheck = true
-        this.#queueHead(dropped)
+        this.#heads.add(dropped)
       }
     }
     this.#schedule()
@@ -240,7 +238,7 @@ export class PeerReadingWindow {
         job.running?.abort()
         job.earlier = undefined
         this.#older.delete(job)
-        this.#queueHead(job)
+        this.#heads.add(job)
       }
     }
     this.#schedule()
@@ -392,12 +390,6 @@ export class PeerReadingWindow {
     this.#timer.unref()
   }
 
-  #queueHead(job: Job, previous?: PeerReadingRow): void {
-    if (!previous || !this.#heads.has(job) || previous.activity !== job.row.activity || previous.busy !== job.row.busy)
-      this.#rankHeads = true
-    this.#heads.add(job)
-  }
-
   #tick(): void {
     const now = Date.now()
     if (this.#activity.size) {
@@ -432,13 +424,6 @@ export class PeerReadingWindow {
     }
     if (this.#busy.size >= 2) return
     if (this.#next > now) return this.#schedule(this.#next)
-    // Listing order can reflect an old restore. Rank once per dispatch after a batch of
-    // changes, keeping equal priorities in their existing order and older cursors fair.
-    if (this.#rankHeads) {
-      if (this.#heads.size > 1) this.#heads = new Set([...this.#heads].sort((a, b) =>
-        Number(!!b.row.busy) - Number(!!a.row.busy) || b.row.activity - a.row.activity))
-      this.#rankHeads = false
-    }
     // Each turn examines only a slice of a restored backlog, even when every revision is already on disk.
     let examined = 0
     // Even a constantly changing list eventually lets a pinned older cursor advance.
@@ -526,7 +511,7 @@ export class PeerReadingWindow {
         else if (earlier && !job.reopened && error instanceof Error && isHistoryExpired(error)) {
           job.reopened = true
           job.earlier = undefined
-          this.#queueHead(job)
+          this.#heads.add(job)
         }
       }
     } finally {

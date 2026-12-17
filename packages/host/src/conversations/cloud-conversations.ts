@@ -578,6 +578,8 @@ export class CloudConversations {
   readonly #startedOn = new Map<string, number>()
   /** The windows' reads of copies, answered as every client answers them (`CopyHistory`). */
   readonly #copyHistory = new CopyHistory()
+  // A sibling's live traffic cannot supersede this Session's interrupted read.
+  readonly #historyAnswers = new WeakMap<ReadingKey, number>()
   /** Never broadcast passive access changes for rows no window has opened. */
   readonly #openedHistory = new WeakSet<Entry>()
   /** Whether this Mac heard its account since it was last away; it was, until it reads the list at its start. */
@@ -837,8 +839,7 @@ export class CloudConversations {
     const row = viewer && peer && reading ? this.#reading?.current(id) : undefined
     const newest = row && snapshotRead(channel, args)
     if (newest) this.#openedHistory.add(entry)
-    const answers = row && this.#reading?.answers(row)
-    const previous = answers?.count
+    const previous = row && this.#historyAnswers.get(row)
     if (writing && this.#reading?.recovering(id, hostClient()))
       throw new AdmissionRefusedError("Refresh this Thread before sending or changing messages.")
     if (writing) this.#reading?.checkRefusal(id)
@@ -896,15 +897,14 @@ export class CloudConversations {
     } catch (error) {
       // A transport failure says nothing about sleep or delivery. Read a permitted local head
       // only for this window. A refusal or a changed placement must never reveal a prior copy.
-      if (answers?.count !== previous && error instanceof Error && peerReadRefusal(error.message))
+      if (row && this.#historyAnswers.get(row) !== previous && error instanceof Error && peerReadRefusal(error.message))
         throw new RuntimeDisconnectedError(false, id)
-      if (row && runtime && peer && answers?.count === previous && this.#entries.get(id) === entry && this.#peers.get(runtime) === peer &&
-          peer.path === path && peer.direct !== "removed" && this.#reading?.authorized(row)) {
-        const current = this.#reading.current(id)
+      if (row && runtime && peer && this.#historyAnswers.get(row) === previous && this.#entries.get(id) === entry && this.#peers.get(runtime) === peer &&
+          peer.path === path && peer.direct !== "removed" && this.#reading?.current(id) === row && this.#reading.authorized(row)) {
         const refusal = error instanceof Error && peerReadRefusal(error.message)
-        if ((channel === "mako:live-read" || channel === "mako:live-snapshot") && refusal && current && this.#reading.answers(current) === answers)
-          this.#reading.refused(current, hostClient(), refusal)
-        else if (current === row && newest && !entry.readerClosed && !peer.off &&
+        if ((channel === "mako:live-read" || channel === "mako:live-snapshot") && refusal)
+          this.#reading.refused(row, hostClient(), refusal)
+        else if (newest && !entry.readerClosed && !peer.off &&
             (error instanceof HostCallTimeoutError || (error instanceof RuntimeDisconnectedError && !(error instanceof OwnerUnavailableError))))
           return { handled: true, value: await this.#offCall(entry, channel, args, error) }
       }
@@ -2683,7 +2683,7 @@ export class CloudConversations {
         if (!purpose) reading?.output(row, path, value)
       }
       head?.observe(value)
-      if (row && reading && snapshotRead(channel, args)) reading.answers(row).count++
+      if (row && snapshotRead(channel, args)) this.#historyAnswers.set(row, (this.#historyAnswers.get(row) ?? 0) + 1)
       // A move could have changed owners. A deferred close can be answered by the gateway itself.
       if (runtime && peer && peer.direct !== "removed" && peer.path === path && peer.off === off &&
           this.#session === connection && this.#entries.get(conversationId) === entry &&

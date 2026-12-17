@@ -347,25 +347,6 @@ async function checkWindow() {
     await until(`!${row}`, "gone from the rail")
     await until(`document.body.innerText.includes('That conversation left the cloud')`, "the one on screen says it left")
     await both("unlisted", ["[data-sonner-toast]", "[data-thread-row]"])
-    // A status frame can reach a new reader before its first owner reply. Even with a local
-    // harness update pending, the visible action has to explain why there is no transcript.
-    const cold = { ...listed("ready"), elsewhere: "Studio", accountListed: true, threadId: crypto.randomUUID(), sessionId: crypto.randomUUID() }
-    await hostEvent({ type: "live-listed", summaries: [cold] })
-    await evaluate(`(async () => {
-      const previous = window.mako.liveSnapshot
-      window.mako.liveSnapshot = async id => {
-        if (id !== ${JSON.stringify(ID)}) return previous(id)
-        window.mako.liveSnapshot = previous
-        await Promise.resolve()
-        window.makoMockHost.emit({ type: "live-batch", batch: { id, revision: 1, epoch: "studio", updates: [] } })
-        throw new Error("This conversation is no longer shared by this device.")
-      }
-      return (await import('/src/state/acp.ts')).acp.open(${JSON.stringify(ID)})
-    })()`)
-    await until(`document.querySelector('[data-read-refusal]')?.innerText.includes('Refresh')`, "Refresh after an early status frame")
-    await settle()
-    assert.ok(await evaluate(`!document.querySelector('[data-read-refusal]').closest('[data-notice-list]')`))
-    await capture("studio-cold-refusal")
     console.log("Account Threads UI: another device's cloud conversation is listed in the rail at once, unopened, changes as the list does, and leaves it, saying so on screen")
   }
 

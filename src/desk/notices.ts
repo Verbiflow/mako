@@ -33,14 +33,13 @@ import { registerNotice } from "@/extend/notices"
 export function installComposerNotices(): Array<() => void> {
   return [
     registerNotice("element-pick", useElementPickNotice),
-    registerNotice("stop-status", useStopNotice, -13),
-    registerNotice("stale-send", useStaleSendNotice, -12),
-    // An access refusal explains the missing history before local harness setup can help.
-    registerNotice("device-copy", useCopyNotice, -11),
+    registerNotice("stop-status", useStopNotice, -12),
+    registerNotice("stale-send", useStaleSendNotice, -11),
     registerNotice("harness-install", useHarnessInstallNotice, -10),
     registerNotice("runtime-version", useRuntimeVersionNotice, -10),
     registerNotice("restore-version", useRestoreVersionNotice, -9),
     registerNotice("newer-ledger", useLedgerNotice, -8),
+    registerNotice("device-copy", useCopyNotice),
     registerNotice("cloud-continue", useContinueNotice, -1),
     registerNotice("provider-connection", useProviderConnectionNotice, -7),
     registerNotice("sign-in-recovery", useSignInRecoveryNotice, -6),

@@ -559,9 +559,8 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
       const refusal = peerReadRefusal(description)
       const current = acpStore.get().conversations[id]
       if (refusal && current?.kind === "live" && current.elsewhere) {
-        // A buffered batch can move the stream before the first page arrives. It cannot prove
-        // access. A new listing supersedes the read above and a newer page wins here.
-        if (!read.moved || !current.hydrated) refuseTranscript(id, current, refusal)
+        // Another window's approval or a subsequent placement can overtake this refusal.
+        if (!read.moved) refuseTranscript(id, current, refusal)
         return false
       }
       const previous = failures.get().byId.get(id)

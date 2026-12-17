@@ -36,7 +36,6 @@ export class DesktopPeerReading {
   readonly #options: DesktopOptions
   readonly #window: PeerReadingWindow
   readonly #rows = new Map<string, PeerReadingRow>()
-  readonly #answers = new WeakMap<PeerReadingRow, { count: number }>()
   readonly #readers = new Map<string, Viewers>()
   readonly #pending = new Map<string, Pending>()
   #devices = new Set<string>()
@@ -57,9 +56,7 @@ export class DesktopPeerReading {
       authorized: key => this.authorized(key),
       roster: options.roster,
       accessChanged: (key, refusal) => {
-        const row = this.current(key.conversation)
         if (refusal) this.#closeViews(key.conversation)
-        else if (row) this.answers(row).count++
         options.accessChanged(key.conversation, refusal)
       },
       read: async (key, input, signal) => {
@@ -233,25 +230,12 @@ export class DesktopPeerReading {
     return this.#gap ? { ...row, revision: row.revision + this.#gap } : row
   }
 
-  /** Only a history answer can supersede another window's refusal. Share the counter across
-   * stream frames, never across a relist, repaired gap or a change of owner. */
-  answers(row: PeerReadingRow) {
-    const previous = this.#answers.get(row)
-    if (previous) return previous
-    const answers = { count: 0 }
-    this.#answers.set(row, answers)
-    return answers
-  }
-
   live(id: string, epoch: string | undefined, revision: number): void {
     const row = this.#rows.get(id)
     if (!row || !epoch) return
     const live = { epoch, revision }
     if (row.live && olderLiveVersion(row.live, live) === false) return
-    const next = { ...row, live }
-    const answers = this.#answers.get(row)
-    if (answers && (!row.live || row.live.epoch === epoch)) this.#answers.set(next, answers)
-    this.#publish(next)
+    this.#publish({ ...row, live })
   }
 
   gap(id?: string): void {
