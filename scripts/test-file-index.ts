@@ -41,6 +41,41 @@ for (const path of ["/projects/shop", "C:\\Projects\\shop"]) {
   assert.equal(model.rows(new Set()).some(row => row.kind === "file"), false)
 }
 
+// A remote model's reads go through the currently selected tab. Never let an
+// unmounted model issue a queued refresh through the next tab, even at the same path.
+{
+  const models = new FileTreeModels()
+  const source = workspaceFiles("/same", "live:one:1")
+  const model = models.of(source)
+  let calls = 0
+  const hold = Promise.withResolvers<void>()
+  source.folders = async paths => {
+    calls++
+    await hold.promise
+    return new FileIndexCore(["private.ts"]).folders(paths)
+  }
+  const close = model.subscribe(() => {})
+  model.refresh()
+  model.refresh()
+  close()
+  hold.resolve()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(calls, 1, "no queued read in a different workspace")
+  const next = models.of(source)
+  assert.notEqual(next, model, "another visit cannot draw the preceding visit's folders")
+  source.folders = async () => {
+    calls++
+    throw new Error("This conversation is no longer shared by this device.")
+  }
+  const stop = next.subscribe(() => {})
+  next.refresh()
+  next.refresh()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(next.state.status, "failed")
+  assert.equal(calls, 2, "a refusal retires queued refreshes")
+  stop()
+}
+
 const core = new FileIndexCore([
   "README.md",
   "package.json",

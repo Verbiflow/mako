@@ -12,7 +12,7 @@ import { getMako } from "@/lib/bridge"
  */
 
 export interface FilesSource {
-  /** Which files: a workspace's folder, or a conversation. A model is kept per key. */
+  /** Which files: a workspace's folder, or a conversation. Local models are kept per key. */
   key: string
   remote?: boolean
   folders(paths: string[], options?: FileFoldersOptions): Promise<FileFolders>
@@ -110,7 +110,12 @@ export class FileTreeModel {
 
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener)
-    return () => this.#listeners.delete(listener)
+    return () => {
+      this.#listeners.delete(listener)
+      // The host routes through the active tab. A queued refresh from an old
+      // view would otherwise ask the next Thread for these folders.
+      if (this.source.remote && !this.#listeners.size) this.#again = false
+    }
   }
 
   /** The rows for these open folders; asks for any open folder not held yet. */
@@ -140,7 +145,9 @@ export class FileTreeModel {
     if (missing.length) {
       for (const path of missing) this.#wanted.add(path)
       // Drawing a failed tree reads nothing: it says it failed until it's retried or told something changed.
-      if (this.#state.status !== "failed") queueMicrotask(() => this.refresh())
+      if (this.#state.status !== "failed") queueMicrotask(() => {
+        if (!this.source.remote || this.#listeners.size) this.refresh()
+      })
     } else {
       for (const path of open) this.#wanted.add(path)
     }
@@ -170,7 +177,7 @@ export class FileTreeModel {
     }
     this.#reading = this.#read().finally(() => {
       this.#reading = undefined
-      if (this.#again) {
+      if (this.#again && (!this.source.remote || this.#listeners.size)) {
         this.#again = false
         this.refresh()
       }
@@ -225,7 +232,10 @@ export class FileTreeModel {
       this.#state = { epoch: answeredBy, version, total, status: "ready" }
       this.#publish()
     } catch (error) {
-      if (this.source.remote) this.#listings.clear()
+      if (this.source.remote) {
+        this.#listings.clear()
+        this.#again = false
+      }
       const message = error instanceof Error ? error.message : String(error)
       this.#state = { ...this.#state, status: this.#listings.size ? "ready" : "failed",
         error: this.source.remote && peerReadRefusal(message) ? "Check access on the computer running this Thread." : message }
@@ -244,11 +254,13 @@ export class FileTreeModel {
   }
 }
 
-/** Models by source, so a pane that comes back finds what it had. */
+/** Local panes can reuse their last listing on a return visit. */
 export class FileTreeModels {
   readonly #models = new Map<string, FileTreeModel>()
 
   of(source: FilesSource): FileTreeModel {
+    // Each mounted remote view needs a fresh authorization even on a return to the same path.
+    if (source.remote) return new FileTreeModel(source)
     const held = this.#models.get(source.key)
     if (held) return held
     const model = new FileTreeModel(source)

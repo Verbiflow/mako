@@ -56,6 +56,7 @@ async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
   checkout?: string
+  members?: string[]
   harness?: string
   olderRoster?: boolean
   largeTree?: boolean
@@ -348,7 +349,9 @@ async function pair(t: TestContext, count = 1, options: {
         assert.equal(request.source.thread, listing.thread)
         assert.equal(request.cwd, listing.folder)
         await state.before(channel)
-        return encodeRuntimeValue({ cwd: listing.folder, ahead: 0, behind: 0, files: [] })
+        const repositories = options.members?.map(root => ({ root }))
+        return encodeRuntimeValue({ cwd: listing.folder, ahead: 0, behind: 0, files: [],
+          ...repositories && { repositories, root: request.root ?? repositories[0]!.root } })
       }
       if (channel === "mako:live-edit-queued") {
         if (hidden.has(threadArchiveKey({ kind: "live", id }))) throw new AdmissionRefusedError(PEER_REFUSALS.sharing)
@@ -1266,6 +1269,72 @@ test("a cold reader keeps only authorized pages on a broken link and rejoins sev
   assert.equal(returned().length, selected.length)
   assert.ok(d.operations.every(op => op.op === "host.live-read"))
   assert.deepEqual(d.state.waiting, [message])
+})
+
+test("concurrent peer status reads agree on the first member and respect explicit selection", async t => {
+  const cwd = "/home/example/project"
+  const members = [cwd + "/api", cwd + "/web"]
+  const d = await pair(t, 0, { checkout: cwd, members })
+  await d.filled()
+  const workspace = await d.router.folder(d.row.conversation, cwd)
+  assert.ok(workspace)
+  const status = () => workspace.call("mako:git-status", [])
+  const count = () => d.calls.filter(call => call === "mako:peer-workspace").length
+  const sent = Promise.withResolvers<void>()
+  const reply = Promise.withResolvers<void>()
+  d.state.before = async channel => {
+    if (channel !== "mako:peer-workspace" || count() !== 1) return
+    sent.resolve()
+    await reply.promise
+  }
+  const first = withHostClient("window", status)
+  await sent.promise
+  const burst = Promise.allSettled([first, ...Array.from({ length: 11 }, (_, i) => i % 2 ? withHostClient("window", status) : status())])
+  await new Promise<void>(resolve => setImmediate(resolve))
+  reply.resolve()
+  const answers = await burst
+  const failures = answers.filter(answer => answer.status === "rejected")
+  console.log("Concurrent first status", { calls: count(), failures: failures.length })
+  assert.equal(failures.length, 0, failures[0]?.reason?.message)
+  assert.equal(count(), 2, "window and host keep independent grants, concurrent calls within one scope join")
+  await status()
+  assert.equal(count(), 3, "settled results are never reused")
+
+  const tab = new AgentHost("viewer", () => {}, {
+    git: new Git(), previews: new ArtifactPreviews(() => []), watch: childBackend(), attachments: d.root,
+  })
+  t.after(() => tab.dispose())
+  await tab.setCwd(cwd, workspace)
+  for (const change of ["activity", "select", "reopen"]) {
+    const before = count()
+    const held = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    d.state.before = async channel => {
+      if (channel !== "mako:peer-workspace" || count() !== before + 1) return
+      held.resolve()
+      await release.promise
+    }
+    const late = status()
+    await held.promise
+    for (let n = 0; n < 100; n++) tab.elsewhereChanged(d.row.conversation)
+    if (change === "select") {
+      const chosen = await workspace.call("mako:git-select-repository", [cwd, members[1]])
+      assert.ok(chosen !== "here")
+      assert.partialDeepStrictEqual(decodeRuntimeValue(chosen.value), { root: members[1] })
+    }
+    if (change === "reopen") {
+      const next = await d.router.folder(d.row.conversation, cwd)
+      assert.ok(next)
+      await tab.setCwd(cwd, next)
+      await tab.pushGit()
+    }
+    release.resolve()
+    if (change === "select") await assert.rejects(late, /workspace changed/)
+    else await late
+    if (change === "activity") await t.waitFor(() => assert.equal(count(), before + 2))
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.equal(count(), before + 2, change)
+  }
 })
 
 test("a confirmed peer head rebinds a workspace opened under a persisted refusal", async t => {
