@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -12,7 +12,7 @@ import type { ListedSession } from "@mako/protocol/thread-listing"
 import { PeerFinIndex, SavedFinRoutes } from "@mako/host/conversations/peer-fin-index"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { peerPage, peerSnapshot, type PeerReadingRow } from "@mako/host/conversations/peer-reading-page"
-import { PeerReadingStore, readingId } from "@mako/host/conversations/peer-reading-store"
+import { PeerReadingStore, ReadingBusy, readingId } from "@mako/host/conversations/peer-reading-store"
 import { setImmediate as turn } from "node:timers/promises"
 import { PeerReadingWindow, type PeerReadingOptions } from "@mako/host/conversations/peer-reading-window"
 import { CopyHistory, type CopyCapture } from "@mako/host/contracts/copy-history"
@@ -462,6 +462,165 @@ function open(t: TestContext, folder: string, options: Omit<PeerReadingOptions, 
 function capture(cache: PeerReadingWindow, row: PeerReadingRow): Promise<CopyCapture | null> {
   return cache.capture(row, { conversationId: row.conversation, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0 })
 }
+
+for (const start of ["before removal", "between statements"]) test(`a query-only reader ${start} cannot hold a withdrawn copy open`, async t => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = listed()
+  const other = listed()
+  const owner = new LiveHistoryReader()
+  const options = { authorized: () => true, read: async () => undefined }
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.observe(row, owner.capture(snapshot(row)), cache.beginRead())
+  await advance()
+  const held = await capture(cache, row)
+  assert.ok(held)
+  const reader = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
+  t.after(() => reader.close())
+  const pin = () => reader.exec("PRAGMA query_only=ON; BEGIN; SELECT * FROM copies LIMIT 1")
+  if (start === "before removal") pin()
+  else {
+    const confirmed = PeerReadingStore.prototype.confirmed
+    t.mock.method(PeerReadingStore.prototype, "confirmed", function(this: PeerReadingStore, id: string) {
+      const changed = confirmed.call(this, id)
+      if (!reader.isTransaction) pin()
+      return changed
+    })
+  }
+  cache.remove(row)
+  assert.ok(reader.isTransaction)
+  assert.equal(await held.source.page(undefined, 1), null)
+  cache.update({ ...row, online: false })
+  assert.equal(await capture(cache, row), null)
+  cache.update(other)
+  cache.observe(other, owner.capture(snapshot(other)), cache.beginRead())
+  await advance()
+  assert.ok(await capture(cache, other))
+  cache.close()
+  const again = open(t, path, options)
+  for (const key of [row, other]) again.update({ ...key, online: false })
+  assert.equal(await capture(again, row), null)
+  assert.ok(await capture(again, other))
+  reader.exec("COMMIT")
+  assert.equal(reader.prepare("SELECT count(*) AS n FROM copies WHERE retired=0").get()?.n, 1)
+})
+
+for (const lock of ["old reader", "writer"]) test(`a blocked retirement survives a restart with a pinned ${lock}`, async t => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = { ...listed(), online: false }
+  const other = { ...listed(), online: false }
+  const owner = new LiveHistoryReader()
+  const store = new PeerReadingStore(path)
+  for (const key of [row, other]) store.save(readingId(key), key, peerSnapshot(key, owner.capture(snapshot(key)))!, Date.now())
+  store.close()
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  t.after(() => db.close())
+  if (lock === "old reader") db.exec("PRAGMA journal_mode=DELETE; PRAGMA query_only=ON; BEGIN; SELECT * FROM copies")
+  const options = { authorized: () => true, read: async () => undefined }
+  const cache = open(t, path, options)
+  cache.update(row)
+  cache.update(other)
+  const held = await capture(cache, row)
+  assert.ok(held)
+  if (lock === "writer") db.exec("BEGIN IMMEDIATE")
+  cache.remove(row)
+  cache.update(row)
+  assert.equal(await held.source.page(undefined, 1), null)
+  assert.equal(await capture(cache, row), null)
+  assert.ok(await capture(cache, other))
+  cache.close()
+  const attempts = t.mock.method(PeerReadingStore.prototype, "recover")
+  const restarted = open(t, path, options)
+  restarted.update(row)
+  restarted.update(other)
+  await advance()
+  if (lock === "writer") {
+    for (let i = 0; i < 8; i++) await advance(10_000)
+    assert.equal(attempts.mock.callCount(), 6)
+  }
+  assert.equal(await capture(restarted, row), null)
+  assert.ok(await capture(restarted, other))
+  assert.equal(db.prepare("SELECT retired FROM copies WHERE id=?").get(readingId(row))?.retired, 0)
+  db.exec("COMMIT")
+  if (lock === "writer") restarted.reconnect()
+  await advance(1000)
+  assert.equal(await capture(restarted, row), null)
+  assert.ok(await capture(restarted, other))
+  assert.equal(db.prepare("SELECT count(*) AS n FROM copies WHERE retired=0").get()?.n, 1)
+  restarted.update({ ...row, online: true })
+  restarted.observe(row, owner.capture({ ...snapshot(row, 2), revision: 2 }), restarted.beginRead())
+  await advance()
+  assert.equal((await capture(restarted, row))?.snapshot.base?.entries.length, 2)
+})
+
+test("a competing writer cannot lose a scope withdrawal, denial or reconciliation batch", t => {
+  const path = folder(t)
+  const store = new PeerReadingStore(path)
+  t.after(() => store.close())
+  const owner = new LiveHistoryReader()
+  const kept = listed()
+  const denied = listed()
+  const narrowed = listed()
+  const gone = { ...listed(), device: "gone" }
+  const account = { ...listed(), account: "previous" }
+  const missing = Array.from({ length: 70 }, listed)
+  for (const key of [kept, denied, narrowed, gone, account, ...missing])
+    store.save(readingId(key), key, peerSnapshot(key, owner.capture(snapshot(key)))!, Date.now())
+  const disk = new DatabaseSync(join(path, "peer-reading.db"))
+  t.after(() => disk.close())
+  disk.exec("BEGIN IMMEDIATE")
+  store.retire(readingId(narrowed))
+  store.refuse(denied, "sharing")
+  store.retire(readingId(denied))
+  store.revoke(gone.device)
+  store.account(kept.account)
+  store.retain([kept, denied, narrowed, gone, account].map(readingId))
+  for (const key of [denied, narrowed, gone, account, ...missing]) assert.equal(store.head(readingId(key)), undefined)
+  assert.equal(store.refusal(denied), "sharing")
+  assert.ok(store.head(readingId(kept)))
+  disk.exec("COMMIT")
+  assert.equal(store.recover(), true)
+  assert.equal(disk.prepare("SELECT count(*) AS n FROM copies WHERE retired=1").get()?.n, 64)
+  assert.equal(store.recover(), false)
+  assert.equal(store.refusal(denied), "sharing")
+  assert.equal(disk.prepare("SELECT count(*) AS n FROM copies WHERE retired=0").get()?.n, 1)
+  assert.ok(store.head(readingId(kept)))
+})
+
+test("a pinned log stops cache writes at the high water mark and still fences withdrawals", t => {
+  const path = folder(t)
+  const store = new PeerReadingStore(path)
+  t.after(() => store.close())
+  const db = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
+  t.after(() => db.close())
+  const row = listed()
+  const owner = new LiveHistoryReader()
+  const page = peerSnapshot(row, owner.capture(snapshot(row)))!
+  page.entries = [{ type: "text", text: "x".repeat(400_000) }]
+  const id = readingId(row)
+  store.save(id, row, page, Date.now())
+  db.exec("BEGIN; SELECT * FROM copies")
+  const bytes = () => statSync(join(path, "peer-reading.db-wal")).size
+  let writes = 0
+  while (bytes() < 16 * 1024 * 1024 && writes < 60) {
+    const key = listed()
+    store.save(readingId(key), key, page, Date.now())
+    writes++
+  }
+  const pinned = bytes()
+  assert.ok(pinned >= 16 * 1024 * 1024 && pinned < 17 * 1024 * 1024)
+  store.remove(id)
+  assert.equal(store.head(id), undefined)
+  assert.throws(() => store.recover(), error => ReadingBusy.safeParse(error).success)
+  assert.equal(bytes(), pinned)
+  db.exec("COMMIT")
+  assert.equal(store.recover(), false)
+  assert.ok(bytes() < pinned)
+  assert.equal(store.head(id), undefined)
+  t.diagnostic(JSON.stringify({ writes, pinned, recovered: bytes() }))
+})
 
 test("an expired multipart head reopens once through the normal scheduler", async t => {
   const advance = clock(t)

@@ -743,7 +743,7 @@ for (const reason of ["denied", "moved"] as const) test(`a ${reason} ancestor re
   assert.equal(d.router.has(leaf.conversation), false)
 })
 
-test("an independently listed ancestor retires open descendants and their saved routes", async t => {
+test("an independently listed ancestor retires open descendants and saved routes under a pinned reader", async t => {
   const d = await pair(t, 1, { smallTree: true })
   await d.filled(6)
   await d.offline()
@@ -757,8 +757,12 @@ test("an independently listed ancestor retires open descendants and their saved 
   const collision: ListedSession = { ...d.row, session: randomUUID(), thread: randomUUID(),
     conversation: middle.conversation, fins: undefined, runsOn: { kind: "device", deviceId: randomUUID() } }
   d.state.rows = [...d.state.rows, collision]
-  d.change({ type: "sessions-listed", sessions: [collision] })
-  assert.equal(d.router.has(leaf.conversation), false)
+  const reader = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
+  try {
+    reader.exec("PRAGMA query_only=ON; BEGIN; SELECT * FROM copies LIMIT 1")
+    d.change({ type: "sessions-listed", sessions: [collision] })
+    assert.equal(d.router.has(leaf.conversation), false)
+  } finally { reader.close() }
   assert.ok(!d.saved().some(body => body.includes(leaf.conversation)))
   assert.equal(await d.bridge.remoteFin(direct.conversation, middle.thread), null)
   await d.restart()

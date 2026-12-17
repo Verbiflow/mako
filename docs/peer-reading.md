@@ -100,15 +100,29 @@ keeping the newest answer, the bounded replay cache favors those missing parts o
 already served. Passive pages share history views with windows but never count toward the
 four conversations kept resident because a window recently read them.
 
-The separate SQLite file is capped at 512 MiB, plus SQLite's temporary rollback journal. Older
-reads stop at half capacity to reserve room for newest pages. A copy holds at most 64 pages and
-4 MiB of display data, with 512 KiB per page. A copy is complete only when the owner has
-no earlier page. If a limit stops the read, the saved suffix stays readable and marked partial.
+The separate SQLite file is capped at 512 MiB. It uses a write-ahead log so an independent
+reader can hold a snapshot without blocking withdrawal. If that reader pins the log, the
+cache stops admitting write batches at 16 MiB until SQLite can recycle the log without waiting.
+The last batch can take it over that threshold. Older reads stop at half capacity to reserve
+room for newest pages. A copy holds at most 64 pages and 4 MiB of display data, with 512 KiB
+per page. A copy is complete only when the owner has no earlier page. If a limit stops the read,
+the saved suffix stays readable and marked partial.
 Restarting or reconnecting does not retry the same copy at its limit. A new revision can
 start a new copy. No unexpired copy is evicted to make space. The store retains message text,
 plans and display markers.
 Original records, raw tool inputs and outputs, attachments, queued requests, controls and
 routing proofs stay out of display pages. Pruning reclaims at most one copy per event loop turn.
+
+Removing a copy clears its refusal and retires its pages in one transaction. A competing
+writer can prevent that commit. A reader already holding an older database open can also
+prevent the switch to a write-ahead log. In either case, a separate SQLite file records
+pending withdrawals by hashed identity, including any owner refusal. It holds no pages
+or grants. The desktop checks it even on existing page handles and after restart. Rejoining
+with the same identity cannot bring back the old copy.
+
+The cache retires up to 64 pending identities per turn and clears each batch only after
+the retirement commits. A persistent lock gets five spaced maintenance retries, then
+recovery waits for another cache event or restart. This never repeats an owner request.
 
 Run `npx tsx scripts/test-peer-reading-window.ts` for the synthetic history reader, scheduler,
 disk restart and offline paging checks.
