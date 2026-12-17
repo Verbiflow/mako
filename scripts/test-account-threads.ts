@@ -2312,6 +2312,7 @@ test("review confirms exactly the selected local launches for one enrollment, on
     const snapshot = auditSnapshot(0, facts.harness)
     snapshot.createdAt = NOW
     snapshot.session = row.session
+    snapshot.requests = [{ id: facts.conversationId, text: "Test", attachments: [], status: "completed", actor: store.person() }]
     snapshot.threadPath = row.threadPath = path
     snapshot.control = { session, activeBindingId: facts.conversationId, transfers: [], merges: [], bindings: [{
       id: facts.conversationId, provider: facts.harness, nativeId, path, includesBase: true, coveredBlocks: 0,
@@ -2550,13 +2551,39 @@ test("review confirms exactly the selected local launches for one enrollment, on
     })
     await t.test("a desktop batch signs each rollout, independent of unrelated index writes", async () => {
       const metadata = codexIndex(root)
-      const transport = await reviewTransport(sources)
+      const batch = Array.from({ length: 12 }, (_, i) => {
+        const entry = launch("Idle " + i)
+        metadata.add(entry.ref.nativeId, entry.ref.path)
+        return entry
+      })
+      const ids = new Set(batch.map(entry => entry.facts.conversationId))
+      const firstId = batch[0]!.facts.conversationId
+      let waiting = false
+      const runtime = new LiveConversations({ root, appPath: root, driver: () => undefined, history: async () => null,
+        emit() {}, agents: () => ({ roster: () => [], stopChild: async () => false, settled: () => {},
+          leadsFins: () => true, frontDoor: () => [], ruleLines: () => ({}),
+          turnWaitLine: id => id === firstId && waiting ? { wait: "fixture", description: "Waiting", items: [], returnWhen: "all" } : undefined }) })
+      let duringCheck: (() => void) | undefined
+      let busy = false
+      let moveDuringRead = false
+      const transport = await reviewTransport({ ...sources,
+        summaries: () => runtime.summaries(ids),
+        native: () => {
+          if (moveDuringRead) queueMicrotask(metadata.other)
+          moveDuringRead = false
+          return native
+        },
+        waitForReview: id => {
+          if (busy) metadata.other()
+          return runtime.waitForReview(id)
+        },
+        reviewRevision: summary => {
+          duringCheck?.()
+          if (busy) metadata.other()
+          return runtime.reviewRevision(summary)
+        },
+      })
       try {
-        const batch = Array.from({ length: 12 }, (_, i) => {
-          const entry = launch("Idle " + i)
-          metadata.add(entry.ref.nativeId, entry.ref.path)
-          return entry
-        })
         const target = batch[0]!
         const id = target.ref.nativeId
         const choices = async () => {
@@ -2594,17 +2621,44 @@ test("review confirms exactly the selected local launches for one enrollment, on
         await unavailable()
         await refresh()
         assert.equal(await transport.confirm(changed), false)
+        assert.ok(runtime.snapshot(firstId))
         const current = await choices()
+        assert.ok(runtime.offerSuggestion(firstId, { text: "Next step", after: firstId, by: "utility" }))
+        assert.ok((await choices()).every(choice => current.includes(choice)), "an unsent composer suggestion changes no journal content")
+        const beforeWait = runtime.snapshot(firstId)!.revision
+        waiting = true
+        runtime.waitChanged(firstId)
+        assert.ok(runtime.snapshot(firstId)!.revision > beforeWait)
+        assert.ok((await choices()).every(choice => current.includes(choice)), "an idle wait line is not a change to the saved work")
+        assert.ok(runtime.letGo(firstId))
+        assert.ok((await choices()).every(choice => current.includes(choice)), "unloading preserves the reviewed revision")
+        assert.ok(runtime.snapshot(firstId))
+        assert.ok((await choices()).every(choice => current.includes(choice)), "reloading restores the same wait line")
+        duringCheck = () => {
+          duringCheck = undefined
+          metadata.db.prepare("UPDATE threads SET updated_at_ms=updated_at_ms+1 WHERE id=?").run(id)
+        }
+        assert.equal(await transport.confirm(current), false)
+        assert.equal(transport.mismatch(), "shared")
+        assert.ok(batch.every(entry => !store.publication(owner()).sessions.has(entry.session)))
+        busy = true
+        const stable = await choices()
         state.device.lastSeenAt = "2"
         native.reverse()
-        live.reverse()
         metadata.other()
         metadata.db.exec("PRAGMA wal_checkpoint(PASSIVE)")
-        assert.equal(await transport.confirm(current.reverse()), true, "different order and a shared checkpoint preserve all 12 choices")
+        waiting = false
+        runtime.waitChanged(firstId)
+        const writes = () => Number(metadata.db.prepare("SELECT updated_at_ms FROM threads WHERE id='other'").get()?.updated_at_ms)
+        moveDuringRead = true
+        const checkpoint = writes()
+        assert.equal(await transport.confirm(stable.reverse()), true, "unrelated commits during reads and final checks preserve all 12 choices")
+        assert.equal(writes() - checkpoint, 25, "one during peek, twelve after the reads and twelve inside the write transaction")
         assert.ok(batch.every(entry => store.publication(owner()).sessions.has(entry.session)))
       } finally {
-        metadata.db.close()
         transport.close()
+        await runtime.stop()
+        metadata.db.close()
       }
     })
   } finally {
@@ -2687,9 +2741,13 @@ test("only the person can assign a split local launch across verified transfers,
       hasSessionQuestions: true, threadId: placed.thread, sessionId: tab.session }
     const hidden = new Set<string>()
     let duringRead: (() => void) | undefined
+    let duringCheck: (() => void) | undefined
     const sources: Parameters<typeof declareSessionReview>[1] = { journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => "here",
       account: () => ({ cloud: "example.com", state }), summaries: () => live?.summaries() ?? [line],
-      waitForReview: id => live?.waitForReview(id), reviewRevision: summary => live ? live.reviewRevision(summary) : summary.revision,
+      waitForReview: id => live?.waitForReview(id), reviewRevision: summary => {
+        duringCheck?.()
+        return live ? live.reviewRevision(summary) : summary.revision
+      },
       native: () => {
         if (duringRead) queueMicrotask(duringRead)
         duringRead = undefined
@@ -2814,6 +2872,9 @@ test("only the person can assign a split local launch across verified transfers,
 
       const current = await choice()
       const revision = progress()
+      // Let the roster writer finish so it cannot repair the stale revision we inject.
+      await parent.waitForReview(id)
+      assert.equal(journalRows.prepare("SELECT revision FROM progress WHERE id=1").get()?.revision, revision)
       const write = journalRows.prepare("UPDATE progress SET revision=? WHERE id=1")
       write.run(revision - 1)
       assert.equal(await confirm([current]), false, "the writer still has to reach the exact current revision")
@@ -2855,17 +2916,52 @@ test("only the person can assign a split local launch across verified transfers,
       index.prepare("UPDATE threads SET revision=revision+1 WHERE id=?").run(placed.thread)
       assert.equal(await save(before), false, "a Thread revision alone invalidates a choice")
       assert.equal(transport.mismatch(), "threadRevision")
-      const selected = await review()
+      const reviewed = await review()
       state.account.email = "another@example.com"
-      assert.equal(await save(selected), false)
+      assert.equal(await save(reviewed), false)
       assert.equal(transport.mismatch(), "account")
       state.account.email = "a@example.com"
+      const refusal = async (category: string) => {
+        assert.equal(await save(reviewed), false)
+        assert.equal(transport.mismatch(), category)
+        assert.equal(store.publication(owner()).sessions.has(tab.session), false)
+      }
+      duringRead = () => { index.prepare("INSERT INTO journal_accounts VALUES (?,?,?,?)").run(randomUUID(), attached.session, attached.thread, "other") }
+      await refusal("candidate")
+      index.prepare("DELETE FROM journal_accounts WHERE session=?").run(attached.session)
+      duringRead = () => { hidden.add(threadArchiveKey({ kind: "file", path: first.path })) }
+      await refusal("eligibility")
+      hidden.clear()
+      duringRead = () => { native[0]!.active = true }
+      await refusal("eligibility")
+      delete native[0]!.active
+      const dirty = new DatabaseSync(join(root, id + ".sqlite"))
+      try {
+        const original = dirty.prepare("SELECT revision FROM progress WHERE id=1").get()!.revision
+        duringCheck = () => { dirty.exec("UPDATE progress SET revision=revision+1 WHERE id=1") }
+        await refusal("launch")
+        dirty.prepare("UPDATE progress SET revision=? WHERE id=1").run(original)
+      } finally { dirty.close() }
+      duringCheck = undefined
+      metadata.db.prepare("UPDATE threads SET archived=1 WHERE id=?").run(rollout)
+      await refusal("provider")
+      metadata.db.prepare("UPDATE threads SET archived=0 WHERE id=?").run(rollout)
+      duringRead = () => { metadata.db.prepare("UPDATE threads SET updated_at_ms=2 WHERE id=?").run(rollout) }
+      await refusal("shared")
+      metadata.db.prepare("UPDATE threads SET updated_at_ms=1 WHERE id=?").run(rollout)
+      duringCheck = () => { utimesSync(first.path, NOW / 1000, NOW / 1000) }
+      await refusal("primary")
+      duringCheck = () => { assert.ok(parent.recordNote(id, "Parent", "New content during the final check")) }
+      await refusal("revision")
+      duringCheck = undefined
+      assert.ok(parent.snapshot(id))
+      const selected = await review()
       duringRead = metadata.other
-      assert.equal(await save(selected), false, "the WAL must still be stable during proof collection")
+      duringCheck = metadata.other
       metadata.other()
       assert.ok(await review() === selected, "unrelated state database writes leave the selected rollout unchanged")
       let advanced = false
-      duringRead = () => { progress(); advanced = true }
+      duringRead = () => { metadata.other(); progress(); advanced = true }
       assert.equal(await save(selected), true)
       assert.ok(advanced, "Fin progress during confirmation cannot invalidate the selection")
     } finally {
