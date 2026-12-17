@@ -45,6 +45,7 @@ import {
   turnRequest,
   type Exchange as ExchangeData,
 } from "@/lib/exchanges"
+import type { PromptAuthors } from "@/state/person-prompts"
 import type { CarriedHistory, MakoPrompt, TurnStop } from "@/state/prompt-delivery"
 import { cn } from "@/lib/utils"
 import { ArrowDownIcon } from "lucide-react"
@@ -621,6 +622,7 @@ export function ConversationTimeline({
   interruptedId,
   interruptedRequests,
   makoPrompts,
+  promptAuthors,
   carriedHistories,
   askedAt,
   sentId,
@@ -643,6 +645,7 @@ export function ConversationTimeline({
   interruptedRequests?: ReadonlyMap<string, TurnStop>
   /** Prompts Mako sent itself, by request id, shown as Mako's line. */
   makoPrompts?: ReadonlyMap<string, MakoPrompt>
+  promptAuthors?: PromptAuthors
   /** The history each request carried to a new session (`carriedHistories`), drawn above its words. */
   carriedHistories?: ReadonlyMap<string, CarriedHistory>
   /** When each request was sent, by request id: a live prompt's time, which its blocks don't carry. */
@@ -672,7 +675,7 @@ export function ConversationTimeline({
    * was cut short, failed or ends on its failure row stands as itself, as does a prompt Mako sent for something else
    * (a goal's step, a review). The list is the one given while it holds no run, and a run is the same object while
    * its turns are (`runsBefore`), so a streamed token is a look-up a turn here and no row drawn again. Everything
-   * below reads this list: a run is windowed, measured, keyed and named in the navigator as any turn is.
+   * below reads this list: a run is windowed, measured and keyed as any turn is.
    */
   const failedRequests = useContext(FailedRequestsContext)
   const runsBefore = useRef<ExchangeData[]>([])
@@ -2382,23 +2385,21 @@ export function ConversationTimeline({
     requestAnimationFrame(settle)
   }, [exchanges, hidden, mountedKeys, endSeek, owned, holdReader])
 
+  const navigation = useNavigatorPrompts(exchanges, promptAuthors)
   // Registered once: a stream renders the transcript every batch, and registering again each time sets every
   // command's reader (the palette) to work through the whole list.
-  const moving = useRef({ activeTurn, exchanges, jump })
-  moving.current = { activeTurn, exchanges, jump }
+  const moving = useRef({ activeTurn, navigation, jump })
+  moving.current = { activeTurn, navigation, jump }
   // The navigator's jump, the same function for the transcript's life: `jump` changes with every streamed batch, and the
   // navigator, memoized on its props, would otherwise draw again for each.
   const jumpTo = useCallback((id: string) => moving.current.jump(id), [])
   // What `show` versioned by name: each turn is read once (`shownVersions`), and only a named show reads this.
   const versions = useMemo(() => ({ versions: shownVersions(exchanges), jump: jumpTo }), [exchanges, jumpTo])
   useEffect(() => {
-    const move = (offset: number) => {
-      const { activeTurn, exchanges, jump } = moving.current
-      if (!exchanges.length) return
-      const at = exchanges.findIndex((exchange) => exchange.id === activeTurn)
-      const from = at < 0 ? exchanges.length - 1 : at
-      const next = Math.min(exchanges.length - 1, Math.max(0, from + offset))
-      jump(exchanges[next]!.id)
+    const move = (direction: -1 | 1) => {
+      const { activeTurn, navigation, jump } = moving.current
+      const id = navigation.adjacent(activeTurn, direction)
+      if (id) jump(id)
     }
     return registerCommands([
       {
@@ -2418,8 +2419,7 @@ export function ConversationTimeline({
     ])
   }, [])
 
-  const showNavigator = navigates && !isEmpty && exchanges.length >= 3
-  const navigatorPrompts = useNavigatorPrompts(exchanges)
+  const showNavigator = navigates && navigation.prompts.length >= 3
   // The same object for a turn that woke the same way: the turns change with every paced frame of a stream, and a new
   // object for each made every turn that followed a day's rest draw again with them.
   const wokeBefore = useRef<ReadonlyMap<string, WokeAfterRest>>(NO_WOKE)
@@ -2584,8 +2584,8 @@ export function ConversationTimeline({
         </div>
         {showNavigator ? (
           <TurnNavigator
-            exchanges={navigatorPrompts}
-            activeId={activeTurn}
+            prompts={navigation.prompts}
+            activeId={navigation.active(activeTurn)}
             onJump={jumpTo}
             paneRef={pane}
           />
