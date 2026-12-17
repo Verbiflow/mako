@@ -1,5 +1,4 @@
 import { FileIndexCore, FOLDER_LISTING_LIMIT, type FileFindResults, type FileFolder, type FileFolders, type FileFoldersOptions, type FileGrepOptions, type FileGrepResults } from "@mako/host/contracts/file-index"
-import { peerReadRefusal } from "@mako/host/contracts/host-connection"
 import { getMako } from "@/lib/bridge"
 
 /**
@@ -226,9 +225,7 @@ export class FileTreeModel {
       this.#publish()
     } catch (error) {
       if (this.source.remote) this.#listings.clear()
-      const message = error instanceof Error ? error.message : String(error)
-      this.#state = { ...this.#state, status: this.#listings.size ? "ready" : "failed",
-        error: this.source.remote && peerReadRefusal(message) ? "Check access on the computer running this Thread." : message }
+      this.#state = { ...this.#state, status: this.#listings.size ? "ready" : "failed", error: error instanceof Error ? error.message : String(error) }
       this.#publish()
     }
   }

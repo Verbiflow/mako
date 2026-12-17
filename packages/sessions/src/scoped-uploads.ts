@@ -369,7 +369,7 @@ export class ScopedUploads {
   #checked = 0
   readonly #resume = () => this.#pump()
   /** The scope's Sessions, by key: the whole history is every other. */
-  #window = new Map<string, Wanted>()
+  #scopeKeys = new Set<string>()
   /** The whole history's Sessions, in the owner's order; worked out again once a capture or the scope moved. */
   #historyOrder: string[] | null = null
   #historyWaiting: { why: NonNullable<HistoryProgress["waiting"]>; until?: number } | undefined
@@ -389,7 +389,7 @@ export class ScopedUploads {
   /** A live push gets the first request. Catch-up can run beside it once it has reached the remote. */
   readonly #opening = new Set<string>()
   /** Pushes under way, by Session: `busy` for a Session at work, `history` for the whole history's. */
-  readonly #flights = new Map<string, { busy: boolean; history: boolean; path: string | undefined; done: Promise<void>; controller: AbortController }>()
+  readonly #flights = new Map<string, { busy: boolean; history: boolean; done: Promise<void>; controller: AbortController }>()
   /**
    * Pushes ended, counted, and the count at each Session's last: a comparison passes over one whose push ended after it
    * asked the account its list, which the list may not hold while the store believes it pushed.
@@ -463,6 +463,7 @@ export class ScopedUploads {
   /** The Sessions to keep in step, most wanted first; said again as they change. */
   scope(scope: SyncScope): void {
     const inventory = scope.inventory
+    const prior = this.#readings
     if (this.#prepare) this.#readings = new Map(inventory?.readings?.map(({ key, path }) => [key, path]))
     for (const key of this.#stale) if (!this.#readings.has(key)) this.#stale.delete(key)
     if (inventory) {
@@ -474,22 +475,13 @@ export class ScopedUploads {
       this.#allowed = undefined
       this.#scope = this.#prepare ? { ...scope, history: undefined } : scope
     }
-    this.#window = new Map(this.#scope.sessions.map(session => [keyOf(session), session]))
+    this.#scopeKeys = new Set(this.#scope.sessions.map(keyOf))
     this.#historyOrder = null
     for (const [key, flight] of this.#flights) {
-      const current = this.#window.get(key)
-      // A promoted history read can finish on the same path. A changed path or revoked claim stops the old read.
-      if (current) {
-        if (flight.path && flight.path !== current.path) flight.controller.abort()
-      } else if (!flight.history || !this.#canSendHistory(key) || flight.path !== this.#readings.get(key)) flight.controller.abort()
+      if (this.#scopeKeys.has(key)) continue
+      if (!flight.history || !this.#canSendHistory(key) || prior.get(key) !== this.#readings.get(key)) flight.controller.abort()
     }
     this.look()
-  }
-
-  /** A window copy uses the same destination and account check as its upload. */
-  wanted(key: string): Wanted | undefined {
-    const session = this.#window.get(key)
-    return this.#scope.paused && !session?.busy ? undefined : session
   }
 
   /** A Session can age out before its last change was copied. Check a bounded part of the held copies per look. */
@@ -605,7 +597,7 @@ export class ScopedUploads {
       if (this.#stopped) return
       const key = keyOf(session)
       const stillDue = () => !this.#stopped && !this.#flights.has(key) && (this.#landed.get(key) ?? 0) <= asked &&
-        (this.#window.has(key) || this.#canSendHistory(key))
+        (this.#scopeKeys.has(key) || this.#canSendHistory(key))
       if (!stillDue()) continue
       const thought = this.#store.remoteVersionCount(this.#remote.id, session.harness, session.nativeId)
       const holds = listed.get(key) ?? 0
@@ -729,9 +721,10 @@ export class ScopedUploads {
     // Said only once lasting, and kept while behind: a Session the next try heals never shows, one failing stays until it
     // goes. One whose last try got no answer is never said as its own: the account not answering is said once, below.
     const now = this.#now()
+    const inScope = new Set(this.#scope.sessions.map(keyOf))
     let retrying = 0
     for (const [key, failure] of this.#failures) {
-      if (!this.#window.has(key) || !this.#behind(key)) continue
+      if (!inScope.has(key) || !this.#behind(key)) continue
       const retry = this.#retries.get(key)
       // Records that went on in two places wait for something new, tried once: lasting by their time alone.
       const tried = retry !== undefined && (retry.failures >= LASTING_TRIES || retry.conflictAt !== undefined)
@@ -847,11 +840,8 @@ export class ScopedUploads {
     // A Session of the scope, not at work, behind and due or on its way: the whole history waits for it.
     let windowWaits = false
     let repeated: Wanted | undefined
-    // Count active window pushes once per pass, even when thousands of captures are waiting.
-    const flying = [...this.#flights.values()].filter(each => !each.history)
-    let active = flying.length
-    let catchingUp = flying.some(each => !each.busy)
-    for (const [key, session] of this.#window) {
+    for (const session of this.#scope.sessions) {
+      const key = keyOf(session)
       const flight = this.#flights.get(key)
       if (flight) {
         if (!flight.busy && !flight.history) windowWaits = true
@@ -869,15 +859,16 @@ export class ScopedUploads {
         continue
       }
       if (!session.busy) windowWaits = true
-      if (active >= FLIGHTS) continue
+      // The whole history's push is beside these, never counted among them.
+      const flying = [...this.#flights.values()].filter((each) => !each.history)
+      if (flying.length >= FLIGHTS) continue
+      const catchingUp = flying.some((each) => !each.busy)
       if (!session.busy && (this.#scope.paused || catchingUp || this.#opening.size)) continue
       this.#start(session, key)
-      active++
-      if (!session.busy) catchingUp = true
     }
     if (!windowWaits && !this.#opening.size) {
       this.#windowRound = this.#landings
-      if (repeated && !this.#scope.paused && active < FLIGHTS)
+      if (repeated && !this.#scope.paused && [...this.#flights.values()].filter(each => !each.history).length < FLIGHTS)
         this.#start(repeated, keyOf(repeated))
     }
     nextRetry = Math.min(nextRetry, this.#pumpHistory(now, windowWaits || this.#opening.size > 0))
@@ -967,7 +958,7 @@ export class ScopedUploads {
   #historyKeys(): string[] {
     if (this.#historyOrder) return this.#historyOrder
     const ordered = this.#allowed ?? [...(this.#heads ?? [])].sort((a, b) => b[1] - a[1]).map(([key]) => key)
-    this.#historyOrder = [...ordered].filter(key => !this.#window.has(key) &&
+    this.#historyOrder = [...ordered].filter(key => !this.#scopeKeys.has(key) &&
       (this.#prepare ? this.#readings.has(key) : (this.#heads?.get(key) ?? 0) > 0))
     return this.#historyOrder
   }
@@ -989,8 +980,7 @@ export class ScopedUploads {
       if (history) this.#history?.lane.finish()
       this.#pump()
     })
-    const path = history ? this.#readings.get(key) : this.#prepare && this.#window.get(key)?.path
-    this.#flights.set(key, { busy: session.busy, history, path, done, controller })
+    this.#flights.set(key, { busy: session.busy, history, done, controller })
   }
 
   async #push(session: Pushing, key: string, head: number, history: boolean, signal: AbortSignal): Promise<void> {

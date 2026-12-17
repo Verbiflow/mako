@@ -50,8 +50,6 @@ export function workspaceFocusOf({
     : live
       ? `live:${live.id}`
       : `workspace:${sessionCwd ?? "none"}`
-  // An unlisted or closed remote Thread cannot donate its last path to a local workspace.
-  if (!viewing && !live && sessionElsewhere) return { identity, title, elsewhere: sessionElsewhere, ready: false }
   // The starting folder may only exist on the other device. Wait for its actual checkout and owner.
   if (!viewingOwnsFocus && live?.startingOnDevice) return { identity, title, ready: false }
   const elsewhere = !viewingOwnsFocus && live?.elsewhere ? live.id : undefined

@@ -480,7 +480,7 @@ interface Crossing {
 
 type Live = Pick<
   LiveConversations,
-  "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "strandedRequest" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
+  "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
 > & Partial<Pick<LiveConversations, "waitChanged" | "expect" | "idleChanged">>
 
 /** What a start placed elsewhere says beside its answer: the harness the cloud took in place of the one it inherited. */
@@ -1464,7 +1464,8 @@ export class Agents implements AgentOperations, ConversationChildren {
         return !(reading.source === "followed" && reading.working)
       }
       const conversation = this.conversationOf(report.child)
-      return conversation !== undefined && this.deps.live.strandedRequest(conversation) === cut
+      const snapshot = conversation ? this.deps.live.snapshot(conversation) : undefined
+      return snapshot ? strandedTurn(snapshot.requests)?.id === cut : false
     }
     // Nor that it waits on an ask it no longer does: answered by the person, say, while its Apex's turn ran on.
     if (report.implicit && report.status === "blocked") {
@@ -8656,11 +8657,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       // Its device answered that it won't: there's nothing to keep.
       if (answer.refused !== "place-unavailable" && answer.refused !== "unavailable") return { refused: answer.refused, why: answer.why }
       const name = edge.placed ? placeName(edge.placed.target) : "its device"
-      // A retry while the owner is away must not rewrite the same edge and invalidate the Session inventory.
-      if (!edge.placed?.stop) {
-        store.keepPlaced(edge.child, { stop: { at: this.now(), why: why.slice(0, 2_000) } })
-        hostLog("agents", "stop kept", { op: edge.op, child: edge.child, place: edge.asked.place ?? "", refused: answer.refused })
-      }
+      store.keepPlaced(edge.child, { stop: edge.placed?.stop ?? { at: this.now(), why: why.slice(0, 2_000) } })
+      hostLog("agents", "stop kept", { op: edge.op, child: edge.child, place: edge.asked.place ?? "", refused: answer.refused })
       return { pending: `${name} can't be reached now, so ${edge.name} isn't stopped yet and may be at work there. The stop is kept: it goes once ${name} answers. ${answer.why}` }
     }
     const shut = edge.closedAt === undefined ? store.keepEdge({ ...edge, closedAt: this.now(), closedReason: stopReason(why) }) : edge

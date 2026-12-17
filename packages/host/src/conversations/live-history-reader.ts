@@ -6,7 +6,7 @@ import type { SessionPublication } from "../threads/index.js"
 import { publishedWork } from "./fin-window.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
-import { HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
+import { HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type HistoryBlocks, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
 import { nativeHistoryRevision } from "./native-history.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
@@ -14,7 +14,6 @@ import { inSlices } from "@mako/sessions/slices"
 import { ContentWeights } from "../contracts/residency.js"
 import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
-import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import { hostLog } from "../base/host-log.js"
 import { pagedOf, pagedWeight } from "./paged-entries.js"
 
@@ -204,17 +203,8 @@ export class LiveHistoryReader {
   }
 
   async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication): Promise<LiveHistoryChunk> {
-    try {
-      const { frame, value } = await this.records.read(id, input, hostClient().startsWith(GATEWAY_CLIENT),
-        request => this.readValue(id, request, snapshot, coldOpen, published))
-      if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length && frame.data.length <= 128 * 1024 &&
-          value && "session" in value && "blocks" in value) {
-        // Optional copies can never turn a successful history read into an error.
-        const outputs = await offer(value, input.outputs === true ? [] : input.outputs).catch(() => undefined)
-        if (outputs?.length) return { ...frame, outputs }
-      }
-      return frame
-    } catch (error) {
+    try { return await this.readValue(id, input, snapshot, coldOpen, offer, published) }
+    catch (error) {
       if (error instanceof HistoryCursorError) hostLog("history", "a read named a cursor outside its retained view", {
         conversation: id, kind: input.kind, ...error.facts,
       })
@@ -222,9 +212,13 @@ export class LiveHistoryReader {
     }
   }
 
-  private async readValue(id: string, input: HistoryRequest, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, published?: SessionPublication): Promise<HistoryValue> {
+  private async readValue(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication): Promise<LiveHistoryChunk> {
     if (this.pruneDue) this.prunePending()
     else if (Date.now() - this.pruned > PRUNE_MS) this.pruneViews()
+    this.records.prune()
+    if (input.kind === "part") return this.records.part(id, input.record, input.offset)
+    if (this.records.busy())
+      throw new Error("Other history reads are still finishing. Try this read again shortly.")
     let value: HistoryValue | undefined
     if (input.kind === "snapshot") {
       // One nothing holds in memory is read where its journal lies, and isn't read in for a window to look at it.
@@ -297,7 +291,14 @@ export class LiveHistoryReader {
     // Filter after capture. Local and remote readers can hold the same pinned view.
     if (published && input.kind === "snapshot" && value && "session" in value && "blocks" in value)
       value = publishedWork(value, published)
-    return value
+    const frame = this.records.open(id, value, input.kind === "snapshot" && input.wide)
+    if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length <= 128 * 1024 &&
+        value && "session" in value && "blocks" in value) {
+      // Optional copies can never turn a successful history read into an error.
+      const outputs = await offer(value, input.outputs === true ? [] : input.outputs).catch(() => undefined)
+      if (outputs?.length) return { ...frame, outputs }
+    }
+    return frame
   }
 
   /**

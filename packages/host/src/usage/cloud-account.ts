@@ -1,7 +1,7 @@
 import { RETAINED_HISTORY_PATH, RetainedAnswerSchema, type RetainedRequest } from "@mako/protocol/retained-history"
 import { DESKTOP_GIT_READ, DesktopGitReadSchema } from "@mako/protocol/desktop-git"
 import { desktopGitRead, type DesktopGitInput, type DesktopGitSigner } from "./desktop-git.js"
-import { HISTORY_DESKTOP_HEADER, HISTORY_DESKTOP_PATH, ArchiveResultsSchema, type ArchiveQuery, SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
+import { SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRunBoundAnswerSchema, ApiRunBoundAskSchema, ApiRunHandedAnswerSchema, ApiRunHandedSchema, type ApiRunBoundAnswer, type ApiRunBoundAsk, type ApiRunHanded, type ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import { DEVICE_TRUST_PATH, DeviceTrustSchema, TrustPostAnswerSchema, type DeviceTrust, type TrustPostAnswer } from "@mako/protocol/device-trust"
@@ -824,15 +824,9 @@ export class CloudAccounts {
     return response.status === 404 ? undefined : RetainedAnswerSchema.parse(await response.json())
   }
 
-  async archivePage(query: ArchiveQuery) {
-    const response = await this.#call("sessions.list", "POST", HISTORY_DESKTOP_PATH, query, false, [404])
-    return response.status === 404 ? undefined : ArchiveResultsSchema.parse(await response.json())
-  }
-
-  async historyHeads(check: HistoryHeads) {
+  async historyHeads(check: HistoryHeads): Promise<HistoryReceipt | undefined> {
     const response = await this.#call("sessions.list", "POST", SESSION_HISTORY_PATH + "/heads", check, false, [404])
-    if (response.status === 404) return
-    return { ...HistoryReceiptSchema.parse(await response.json()), desktop: response.headers.get(HISTORY_DESKTOP_HEADER) === "1" }
+    return response.status === 404 ? undefined : HistoryReceiptSchema.parse(await response.json())
   }
 
   async publishHistory(page: HistoryWrite): Promise<HistoryReceipt> {

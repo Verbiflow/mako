@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
-import { mock } from "node:test"
 import { once } from "node:events"
 import { createConnection, createServer } from "node:net"
 import { tmpdir } from "node:os"
@@ -115,27 +114,6 @@ await assert.rejects(
   serveCatalog(catalog, socketPath),
   /already (?:running|starting)/
 )
-// The shared reader is probed quickly. During an ordinary burst its reply can arrive after the probe deadline.
-{
-  const shared = await connectDaemon(socketPath, undefined, { probeMs: 500 })
-  const given = []
-  catalog.syncCopies = () => given.push("copies")
-  catalog.syncOriginals = () => given.push("originals")
-  mock.timers.enable({ apis: ["setTimeout"] })
-  try {
-    const requests = Promise.all([shared.syncStatus(), shared.syncCopies(null), shared.syncOriginals(null)])
-    mock.timers.tick(501)
-    const [status] = await requests
-    assert.equal(status.stale, 0)
-    assert.deepEqual(given, ["copies", "originals"])
-    const silent = assert.rejects(shared.syncStatus(), /timed out/)
-    mock.timers.tick(3000)
-    await silent
-  } finally {
-    mock.timers.reset()
-    shared.close()
-  }
-}
 const client = await connectDaemon(socketPath, 100)
 const refreshed = await client.refresh()
 assert.equal(refreshed.pid, process.pid)

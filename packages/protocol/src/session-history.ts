@@ -15,16 +15,6 @@ export const QuietSessionSchema = z.lazy(() => z.strictObject({
 }))
 export type QuietSession = z.infer<typeof QuietSessionSchema>
 
-/** Desktops can browse their own account outside a repository. A Fin names its exact local parent. */
-const Parent = z.lazy(() => z.strictObject({ thread: z.uuid(), session: z.uuid() }))
-export const ArchiveSessionSchema = z.lazy(() => QuietSessionSchema.unwrap().extend({
-  project: ProjectKeySchema.optional(), parent: Parent.optional(),
-  kind: z.enum(["journal", "native"]).optional(),
-}))
-export type ArchiveSession = z.infer<typeof ArchiveSessionSchema>
-export const HISTORY_DESKTOP_PATH = SESSION_HISTORY_PATH + "/desktop"
-export const HISTORY_DESKTOP_HEADER = "mako-history-desktop"
-
 /** A device can check only its own backup heads. An empty check reads the current revision. */
 const Owner = z.strictObject({ account: z.string().min(1).max(160), device: z.uuid() })
 export const HistoryHeadsSchema = z.lazy(() => Owner.extend({
@@ -39,7 +29,7 @@ export type HistoryReceipt = z.infer<typeof HistoryReceiptSchema>
 /** The startup inventory replaces the previous one. Later edits withdraw only the named Sessions. */
 export const HistoryWriteSchema = z.lazy(() => Owner.extend({
   revision: z.int().nonnegative(), first: z.boolean(), last: z.boolean(),
-  rows: z.array(ArchiveSessionSchema).max(HISTORY_WRITE_ROWS),
+  rows: z.array(QuietSessionSchema).max(HISTORY_WRITE_ROWS),
   withdrawn: z.array(z.uuid()).max(HISTORY_WRITE_ROWS).optional(),
 }).refine(page => !page.withdrawn || (page.first && page.last && page.withdrawn.length + page.rows.length <= HISTORY_WRITE_ROWS)))
 export type HistoryWrite = z.infer<typeof HistoryWriteSchema>
@@ -57,18 +47,3 @@ export const HistoryResultsSchema = z.lazy(() => z.strictObject({
   next: Position.optional(), partial: z.boolean(), through: z.int().nonnegative(),
 }))
 export type HistoryResults = z.infer<typeof HistoryResultsSchema>
-
-/** Only the connected desktop can ask. An exact lookup rechecks a selection before releasing a copy page. */
-export const ArchiveQuerySchema = z.lazy(() => Owner.extend({
-  parent: Parent.optional(), before: Position.optional(), session: z.uuid().optional(),
-}).refine(query => !query.session || (!query.parent && !query.before)))
-export type ArchiveQuery = z.infer<typeof ArchiveQuerySchema>
-export const ArchiveItemSchema = z.lazy(() => ArchiveSessionSchema.unwrap().extend({
-  device: z.uuid(), revision: z.int().positive(), through: z.int().positive(),
-}))
-export type ArchiveItem = z.infer<typeof ArchiveItemSchema>
-export const ArchiveResultsSchema = z.lazy(() => z.strictObject({
-  rows: z.array(ArchiveItemSchema).max(HISTORY_READ_ROWS),
-  next: Position.optional(), partial: z.boolean(), through: z.int().nonnegative(),
-}))
-export type ArchiveResults = z.infer<typeof ArchiveResultsSchema>

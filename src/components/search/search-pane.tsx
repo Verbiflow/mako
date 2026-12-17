@@ -1,5 +1,3 @@
-import { CloudHistoryPane } from "./cloud-history"
-import { useCloudHistory } from "@/state/cloud-account"
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { Action, Blank, IconAction, Keys } from "@/components/ui/kit"
 import { useThreadTitle } from "@/state/thread-titles"
@@ -43,12 +41,6 @@ const HEADER_HEIGHT = 26
  * it stays on its line while results come back for the same query.
  */
 export function SearchPane() {
-  const history = useSearch(state => state.history)
-  return history ? <CloudHistoryPane /> : <ProjectSearch />
-}
-
-function ProjectSearch() {
-  const cloud = useCloudHistory()
   const open = useSearch((state) => state.open)
   const query = useSearch((state) => state.query)
   const options = useSearch((state) => state.options)
@@ -140,7 +132,6 @@ function ProjectSearch() {
             className="h-8 min-w-0 flex-1 bg-transparent text-ui placeholder:text-faint focus:outline-none"
           />
         </div>
-        {cloud ? <Action onClick={() => search.history()}>Cloud history</Action> : null}
         <Toggle
           label="Match case"
           on={Boolean(options.caseSensitive)}

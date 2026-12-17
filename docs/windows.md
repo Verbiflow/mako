@@ -77,9 +77,6 @@ and trust exchange. It cannot establish real sign-in, cross-device consent or ha
 
 ## The taskbar
 
-Only a desk created with the Windows caption overlay listens for theme changes
-to its caption buttons. Hidden agent views have no caption overlay.
-
 The Windows desktop build makes `dist-electron/Mako.ico` from the current
 `public/icons/app-icon.png`. The installed app shares `dev.mako.app` with its
 Start shortcut and uses the fin embedded in `Mako.exe`.

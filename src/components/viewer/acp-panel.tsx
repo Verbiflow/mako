@@ -143,7 +143,7 @@ function RefreshConversation({ id }: { id: string }) {
   const held = useCloudHold(id)
   if (held || !connected) return null
   if (!failed) return reading ? (
-    <p role="status" className="py-2 text-center text-label text-faint">Loading history from {reading}…</p>
+    <p role="status" className="py-2 text-center text-label text-faint">Reading this Thread from {reading}…</p>
   ) : null
   if (device && failed.description.includes(copyRefusals.none(device)))
     return <MendLine className="justify-center py-2" mend={{

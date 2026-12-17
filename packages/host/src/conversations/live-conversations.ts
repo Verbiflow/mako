@@ -346,7 +346,6 @@ export class LiveConversations {
       loadSliced: (id) => this.records.loadSliced(id),
       request: (id, requestId) => this.records.request(id, requestId),
       add: (resident) => this.records.add(resident),
-      restoreBase: (resident, base) => this.displayChange(resident, { base }),
       control: conversationControl,
       flush: (resident, committed) => this.flush(resident, committed),
       noteWork: (resident) => this.noteWork(resident),
@@ -926,7 +925,7 @@ export class LiveConversations {
    * waits, so one only on disk waits on nothing, and isn't read back in to find out.
    */
   waitingOn(id: string): Waiting | undefined {
-    const resident = this.records.get(id)
+    const resident = this.records.has(id) ? this.records.load(id) : undefined
     // An open approval, question or agent's ask keeps a conversation in memory (`LiveRecords.pinned`).
     if (!resident) return undefined
     const permission = resident.snapshot.permissions[0]
@@ -934,18 +933,17 @@ export class LiveConversations {
     if (permission) return requestWaiting(permission, bareCommand)
     const question = latestPendingQuestion(conversationControl(resident), resident.snapshot.requests)
     const asked = question?.native.questions.find((item) => !question.answered?.includes(item.id))
-    return asked ? questionWaiting(asked.question) : askedWaiting(resident.snapshot.control?.asks)
+    return asked ? questionWaiting(asked.question) : this.askWaiting(id)
   }
 
-  /** The listing keeps a saved ask across a restart. Only answering it needs the journal. */
+  /** What its agent asked the person through Mako's tools, as its row says it. */
   askWaiting(id: string): Waiting | undefined {
-    const summary = this.records.summary(id)
-    return summary?.waitingFor && summary.waitingOn !== undefined ? { for: summary.waitingFor, line: summary.waitingOn } : undefined
+    return askedWaiting(this.asks.open(id))
   }
 
   /** What `waitingOn` names, whole, so an answer can reach it through `permission`. */
   pendingAsk(id: string): PendingAsk | undefined {
-    const resident = this.records.get(id)
+    const resident = this.records.has(id) ? this.records.load(id) : undefined
     if (!resident) return undefined
     const permission = resident.snapshot.permissions[0]
     if (permission)
@@ -959,8 +957,7 @@ export class LiveConversations {
       }
     const question = latestPendingQuestion(conversationControl(resident), resident.snapshot.requests)
     const open = question?.native.questions.filter((item) => !question.answered?.includes(item.id)) ?? []
-    if (question && open.length) return { request: question.id, kind: "question", options: [], questions: open }
-    return resident.snapshot.control?.asks?.length ? this.asks.pending(id) : undefined
+    return question && open.length ? { request: question.id, kind: "question", options: [], questions: open } : this.asks.pending(id)
   }
 
   /** Only recorded work moves a conversation. A revision can change for a suggestion or a restored roster. */
@@ -2418,11 +2415,6 @@ export class LiveConversations {
     return this.records.turnCut(id)
   }
 
-  /** The turn a Fin still needs help continuing, without opening its transcript. */
-  strandedRequest(id: string): string | undefined {
-    return this.records.strandedRequest(id)
-  }
-
   /** Whether the host before this one left a message of `id` waiting, paused or running: an exit pauses them, a crash cuts the turn. */
   leftUnsettled(id: string): boolean {
     return this.records.leftUnsettled(id)
@@ -2884,9 +2876,9 @@ export class LiveConversations {
     return true
   }
 
-  /** Only extend an unbroken chain from a saved snapshot for a change the journal omits. */
-  private displayChange(resident: Resident, change:
-    Pick<LiveSnapshot, "turnWait" | "suggestion" | "nativeAgents"> | { base: NonNullable<LiveSnapshot["base"]> }): void {
+  /** An unsent suggestion, wait line and Fin roster are absent from the
+   * journal. Only extend an unbroken chain from a saved snapshot. */
+  private displayChange(resident: Resident, change: Pick<LiveSnapshot, "turnWait" | "suggestion" | "nativeAgents">): void {
     const previous = resident.snapshot
     const next = { ...previous, ...change }
     const revision = this.reviewRevisions.get(previous) ?? (previous === resident.journalSnapshot ? previous.revision : undefined)

@@ -1,4 +1,3 @@
-import { copyRefusals } from "../contracts/copy-history.js"
 import type { Json } from "@mako/protocol"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
 import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
@@ -157,7 +156,7 @@ export { CloudStartPlans } from "./cloud-start-plan.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
 export { QuietSessions, historyProject } from "./quiet-sessions.js"
-export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type ArchiveSource, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
+export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
@@ -1352,8 +1351,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       live.releaseAttachments(parsed.id)
     }
   })
-  methods.handle("mako:live-edit-queued", async (id: string, input: QueuedPromptEdit, intent?: "queue") => {
-    if (intent === "queue") throw new Error(copyRefusals.returned)
+  methods.handle("mako:live-edit-queued", async (id: string, input: QueuedPromptEdit) => {
     if (input.change.kind !== "edit" || !input.change.attachments?.length) return live.editQueued(id, input)
     // An edit can attach a new file. Keep its bytes under their hash just as a newly admitted prompt does.
     const key = randomUUID()
@@ -1448,10 +1446,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   // `options.actor`: Mako's own words a move carries (a wait the move ended), drawn and read as Mako's, never the
   // person's. A host that answers `mako:move-ready` with `promptActor` takes it; the device sends none to one that doesn't.
-  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
+  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
-    if (options === "queue") throw new Error(copyRefusals.returned)
     deps.used?.(session.harness, tuning)
     // The settings and the attachments' files are readied together; the message is admitted in one turn after both.
     const held = live.holdAttachments(requestId, attachments)

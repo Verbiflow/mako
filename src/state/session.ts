@@ -1,4 +1,3 @@
-import { search } from "@/state/search"
 import type { ProjectPreview } from "@mako/host/contracts/synced-project"
 import { availableProject, listedProject, prepareRecentProjects, type ProjectDevice } from "./synced-project"
 import { windowRoutesStore } from "@/state/window-routes"
@@ -44,7 +43,7 @@ import { receiveControlActivity } from "@/state/control-preview"
 import { receiveControlPointer } from "@/state/control-pointer"
 import { hostConnectionStore, hostDisconnected } from "@/state/host-connection"
 import { hostWords, mend, type Mend } from "@/lib/mend"
-import { isHostReconnectingError, PEER_FILES_DENIED, peerReadRefusal } from "@mako/host/contracts/host-connection"
+import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
 import { bootMachine } from "@mako/host/contracts/desktop-boot"
 import { localProjectPath } from "@mako/host/contracts/local-folder"
@@ -142,7 +141,7 @@ export interface SessionStore {
   stream: ChatMessage | null
   tree: TreeNode[]
   git?: GitStatus
-  gitFailure?: Mend & { transient: boolean; workspace?: boolean }
+  gitFailure?: Mend & { transient: boolean }
   /** The cloud conversation whose folder the workspace is, read on its machine; none for a folder on this Mac. */
   elsewhere?: string
   workspaceOwner?: number
@@ -165,10 +164,9 @@ function beginGitRead() {
   const tab = tabsStore.get().activeId
   const generation = ++gitRefreshGeneration
   const workspace = workspaceGeneration
-  const { meta, elsewhere, workspaceOwner } = store.get()
+  const { meta, elsewhere } = store.get()
   return () => generation === gitRefreshGeneration && workspace === workspaceGeneration &&
-    tabsStore.get().activeId === tab && store.get().meta?.cwd === meta?.cwd && store.get().elsewhere === elsewhere &&
-    (!elsewhere || transcriptOwner(elsewhere).generation === workspaceOwner)
+    tabsStore.get().activeId === tab && store.get().meta?.cwd === meta?.cwd && store.get().elsewhere === elsewhere
 }
 
 export const store = createStore<SessionStore>({
@@ -536,22 +534,12 @@ function apply(event: HostEvent) {
     finDefaultsStore.set({ reading: event.reading, failed: false })
     return
   }
-  if (event.type === "cloud-history-invalidated") {
-    search.closeHistory()
-    return
-  }
   if (event.type === "cloud-account") {
-    const before = cloudAccountStore.get().account?.state
-    const after = event.account.state
-    if (after.status !== "signed-in" || after.connection !== "connected" || !after.account.entitlements.includes("cloud") ||
-        before?.status !== "signed-in" || before.account.id !== after.account.id || before.device.id !== after.device.id)
-      search.closeHistory()
     cloudAccountStore.set({ account: event.account })
     offerCloudProjects(event.account)
     return
   }
   if (event.type === "cloud-account-event") {
-    if (event.event.type === "device-removed") search.closeHistory()
     heardAccountEvent(event)
     return
   }
@@ -580,7 +568,6 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "device-trust-changed") {
-    search.closeHistory()
     deviceTrust.changed()
     return
   }
@@ -639,7 +626,7 @@ function absorb(id: string, event: HostEvent) {
       writeCache(id, { tree: event.tree })
       break
     case "git":
-      if (event.elsewhere || entry.elsewhere || entry.meta?.cwd !== event.git.cwd) return
+      if (event.elsewhere || entry.meta?.cwd !== event.git.cwd) return
       writeCache(id, { git: event.git })
       break
     case "capabilities":
@@ -718,9 +705,7 @@ function applyToActive(event: HostEvent) {
       store.set({ tree: event.tree })
       break
     case "git":
-      if (store.get().meta?.cwd !== event.git.cwd || store.get().elsewhere !== event.elsewhere ||
-          workspaceTransitionStore.get().kind !== "ready" ||
-          event.elsewhere && transcriptOwner(event.elsewhere).generation !== store.get().workspaceOwner) return
+      if (store.get().meta?.cwd !== event.git.cwd || store.get().elsewhere !== event.elsewhere) return
       if (readingGit?.()) gitRefreshGeneration++
       store.set({ git: event.git, gitFailure: undefined })
       // The agent just wrote something. If it wrote the file you happen to be
@@ -893,13 +878,6 @@ function adoptState(next: SessionState) {
   }
 }
 
-/** Keep the device identity, never a remote Git result that can outlive its grant. */
-function cacheActiveTab() {
-  const { activeId } = tabsStore.get()
-  const { meta, messages, stream, tree, git, capabilities, elsewhere } = store.get()
-  if (activeId) writeCache(activeId, { meta, messages, stream, tree, git: elsewhere ? undefined : git, capabilities, elsewhere })
-}
-
 function adoptSnapshot(next: TabSnapshot, elsewhere?: string, workspaceOwner?: number) {
   store.set({
     elsewhere, workspaceOwner,
@@ -911,7 +889,6 @@ function adoptSnapshot(next: TabSnapshot, elsewhere?: string, workspaceOwner?: n
     capabilities: next.capabilities,
   })
   writeCache(next.id, {
-    elsewhere,
     meta: next.session.meta,
     messages: next.session.messages,
     tree: next.session.tree,
@@ -1165,7 +1142,17 @@ export const actions = {
     if (id === activeId) return
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
-    cacheActiveTab()
+    const current = store.get()
+    if (activeId) {
+      writeCache(activeId, {
+        meta: current.meta,
+        messages: current.messages,
+        stream: current.stream,
+        tree: current.tree,
+        git: current.git,
+        capabilities: current.capabilities,
+      })
+    }
     const next = cacheOf(id)
     threads.closeViewer()
     if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile }))
@@ -1174,8 +1161,6 @@ export const actions = {
     tabsStore.set({ activeId: id })
     patchTab(id, { unread: false })
     store.set({
-      elsewhere: next.elsewhere,
-      workspaceOwner: undefined,
       meta: next.meta,
       messages: next.messages,
       stream: next.stream,
@@ -1194,7 +1179,18 @@ export const actions = {
     const currentOpen = inboxView.beginOpen()
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
-    cacheActiveTab()
+    const current = store.get()
+    const { activeId } = tabsStore.get()
+    if (activeId) {
+      writeCache(activeId, {
+        meta: current.meta,
+        messages: current.messages,
+        stream: current.stream,
+        tree: current.tree,
+        git: current.git,
+        capabilities: current.capabilities,
+      })
+    }
     const tab = await guard(() => getMako().openTab(options))
     if (!tab || !currentOpen()) return false
     threads.closeViewer()
@@ -1208,7 +1204,6 @@ export const actions = {
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
     store.set({
       elsewhere: undefined,
-      workspaceOwner: undefined,
       meta: tab.session.meta,
       messages: tab.session.messages,
       stream: null,
@@ -1233,9 +1228,7 @@ export const actions = {
     if (!wasActive) return
     threads.closeViewer()
     const opened = result.opened?.id === result.activeId ? result.opened : null
-    workspaceGeneration += 1
-    workspaceTransitionStore.set({ kind: "ready" })
-    const next: TabCache = opened
+    const next = opened
       ? {
           meta: opened.session.meta,
           messages: opened.session.messages,
@@ -1248,8 +1241,6 @@ export const actions = {
     if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile }))
       acp.deactivate()
     store.set({
-      elsewhere: next.elsewhere,
-      workspaceOwner: undefined,
       meta: next.meta,
       messages: next.messages,
       stream: next.stream,
@@ -1447,7 +1438,6 @@ export const actions = {
   async openWorkspace(folder: string, elsewhere?: string) {
     const mine = ++workspaceGeneration
     const owner = elsewhere ? transcriptOwner(elsewhere).generation : undefined
-    const current = () => mine === workspaceGeneration && (!elsewhere || transcriptOwner(elsewhere).generation === owner)
     const remote = elsewhere || store.get().elsewhere
     if (remote) viewer.close()
     workspaceTransitionStore.set({ kind: "loading", cwd: folder })
@@ -1456,10 +1446,10 @@ export const actions = {
     try {
       next = await getMako().setCwd(folder, elsewhere)
     } catch (error) {
-      if (current()) workspaceTransitionStore.set({ kind: "failed", cwd: folder, message: error instanceof Error ? error.message : "The project could not be opened." })
+      if (mine === workspaceGeneration) workspaceTransitionStore.set({ kind: "failed", cwd: folder, message: error instanceof Error ? error.message : "The project could not be opened." })
       return
     }
-    if (!current()) return
+    if (mine !== workspaceGeneration) return
     if (!remote) viewer.close()
     adoptSnapshot(next, elsewhere, owner)
     workspaceTransitionStore.set({ kind: "ready" })
@@ -1477,15 +1467,23 @@ export const actions = {
    * the one thing the feature exists to avoid.
    */
   async fork(entryId: string, position: "before" | "at" = "before") {
-    cacheActiveTab()
+    const current = store.get()
+    const { activeId } = tabsStore.get()
+    if (activeId) {
+      writeCache(activeId, {
+        meta: current.meta,
+        messages: current.messages,
+        stream: current.stream,
+        tree: current.tree,
+        git: current.git,
+        capabilities: current.capabilities,
+      })
+    }
     const result = await guard(() => getMako().fork(entryId, position))
     if (!result || result.cancelled) return
     showTabPlace(result.tab.id)
     addTab(result.tab)
     store.set({
-      elsewhere: undefined,
-      workspaceOwner: undefined,
-      gitFailure: undefined,
       meta: result.tab.session.meta,
       messages: result.tab.session.messages,
       stream: null,
@@ -1548,8 +1546,8 @@ export const actions = {
 
   async refreshGit(reason?: "focus") {
     const owner = store.get().elsewhere
-    if (owner && (cloudHold(owner) || transcriptOwner(owner).generation !== store.get().workspaceOwner)) return
-    if (workspaceTransitionStore.get().kind !== "ready" || (reason === "focus" && (readingGit?.() || store.get().gitFailure?.workspace))) return
+    if (owner && cloudHold(owner)) return
+    if (workspaceTransitionStore.get().kind !== "ready" || (reason === "focus" && readingGit?.())) return
     const current = beginGitRead()
     readingGit = current
     store.set({ gitFailure: undefined })
@@ -1560,19 +1558,11 @@ export const actions = {
     } catch (error) {
       if (!current() || (owner && holdCloud(owner, { error }))) return
       const transient = error instanceof Error && (isHostReadTimeout(error) || isHostReconnectingError(error))
-      const words = hostWords(error)
-      const folder = store.get().meta?.cwd
-      const sharing = !!owner && !!folder && !!peerReadRefusal(words)
-      const workspace = sharing || (!!owner && words.endsWith(PEER_FILES_DENIED))
-      const line = sharing ? "Check access to this Thread’s workspace." : workspace ? PEER_FILES_DENIED : transient ? "Couldn’t refresh changes." : words
-      const retry = mend(line, error, sharing ? "Refresh Thread" : workspace ? "Check access" : "Refresh changes", async () => {
-        if (!current()) return
-        if (!sharing) return actions.refreshGit()
-        if (acpStore.get().activeKey !== owner || !await hydrateLive(owner)) return
-        // A confirmation notice may already have rebound every panel.
-        if (current() && acpStore.get().activeKey === owner) await actions.openWorkspace(folder, owner)
+      const line = transient ? "Couldn’t refresh changes." : hostWords(error)
+      const retry = mend(line, error, "Refresh changes", () => {
+        if (current()) void actions.refreshGit()
       })
-      store.set({ ...(owner && !transient && { git: undefined }), gitFailure: { ...retry, transient, workspace } })
+      store.set({ ...(owner && !transient && { git: undefined }), gitFailure: { ...retry, transient } })
     } finally {
       if (readingGit === current) readingGit = undefined
     }

@@ -67,11 +67,8 @@ Only a listing supplies a source for another project start. Equal folder names a
 
 A paired desktop reads Files and Changes on the Session’s current computer, including on Free.
 The owner checks the published project, Session generation, journal, worktree and device file access.
-A transcript or a saved page alone grants no workspace access. If the viewer remembered an earlier
-refusal, a fresh confirmation from the same owner reopens Files and Changes even at the same revision.
-The owner checks file access again. **Refresh Thread** checks the selected Thread if access is still in doubt.
-While access is refused, stream activity and window focus do not retry Git.
-The viewer asks for one folder listing at a time. Selecting a repository affects only this view. Make edits and Git changes on the owner.
+A transcript or a saved page alone grants no workspace access. The viewer asks for one folder listing
+at a time. Selecting a repository affects only this view. Make edits and Git changes on the owner.
 Worktree diffs use a checked file handle. On Windows, repository selections and previews use the
 same path separators as the owner's folder list, even when Git prints forward slashes.
 Open large patches and linked files on the owner too.

@@ -7,7 +7,7 @@ import { mediaFacts } from "@mako/sessions/turn-media"
 import type { JsonObject, JsonValue } from "./json.js"
 import type { ContextManifest } from "./conversation-control.js"
 import type { LiveSnapshot } from "./live-conversations.js"
-import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot } from "./live-history.js"
+import { HISTORY_PARTS_IN_FLIGHT, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot } from "./live-history.js"
 
 /**
  * How a view of a conversation's history goes to a window, whichever reader holds the view: a host's of its own
@@ -22,8 +22,6 @@ const TOOL_PREVIEW = 2048
 const INPUT_STRING_PREVIEW = 256
 const MAX_RECORDS = 8
 const MAX_ACTIVE_READS = 32
-// Keep room for the four conversations a desk can show, including with older remote readers.
-const LOCAL_READS = 4
 const IDLE_MS = 10 * 60_000
 
 /** A version for each large call a view serves, so a window knows the whole it reads is the one its preview was cut from. */
@@ -391,8 +389,6 @@ export function* historyJsonChunks<Value>(value: Value, size: number): Generator
   if (pending) yield pending
 }
 
-/** Only a new request can capture a value. Parts address that same answer. */
-export type HistoryRequest = Exclude<LiveHistoryRead, { kind: "part" }>
 /** What a history read answers: a snapshot, a page, an entry whole, or the record an entry was read from. */
 export type HistoryValue = LiveHistorySnapshot | LiveHistoryPage | Entry | EntryOriginal
 
@@ -403,8 +399,6 @@ interface HistoryRecord {
   reader: Generator<string>
   next: IteratorResult<string>
   offset: number
-  /** Rereading a part moves the cursor without reopening a completed record. */
-  completed?: number
   recent: Map<number, LiveHistoryChunk>
   used: number
 }
@@ -415,65 +409,14 @@ interface HistoryRecord {
  */
 export class HistoryRecords {
   readonly #records = new Map<string, HistoryRecord>()
-  // A passive reader asks in order, never speculatively. Only the bounded, already serialized
-  // remainder can outlive a call. A lost reply cannot pin a generator or its source snapshot.
-  readonly #pages = new Map<string, { id: string; parts: LiveHistoryChunk[]; used: number }>()
-  #opening = 0
 
   holds(id: string, key: string): boolean {
-    return this.#records.get(key)?.id === id || this.#pages.get(key)?.id === id
+    return this.#records.get(key)?.id === id
   }
 
-  /** Reserve before awaiting a journal or native page. Parts already admitted always get through. */
-  async read(id: string, input: LiveHistoryRead, remote: boolean, load: (request: HistoryRequest) => Promise<HistoryValue>): Promise<{ frame: LiveHistoryChunk; value?: HistoryValue }> {
-    this.prune()
-    if (input.kind === "part") return { frame: this.part(id, input.record, input.offset) }
-    const passive = input.kind === "snapshot" || input.kind === "earlier" ? input.passive : undefined
-    const limit = remote || passive ? MAX_ACTIVE_READS - LOCAL_READS : MAX_ACTIVE_READS
-    const active = this.#opening + [...this.#records.values()].filter(record => record.completed === undefined).length
-    if (active >= limit) throw new Error("Other history reads are still finishing. Try this read again shortly.")
-    // Completed passive frames can use spare capacity only. They never displace an active window.
-    while (this.#pages.size + active >= MAX_ACTIVE_READS) this.#pages.delete(this.#pages.keys().next().value!)
-    this.#opening++
-    try {
-      const value = await load(input)
-      const wide = input.kind === "snapshot" && input.wide
-      const frame = passive ? this.#page(id, value, passive, wide) : this.open(id, value, wide)
-      return { frame, value }
-    } finally {
-      this.#opening--
-    }
-  }
-
-  #page(id: string, value: HistoryValue, kind: "peer" | "project", wide = false): LiveHistoryChunk {
-    const record = crypto.randomUUID()
-    const stride = wide && kind === "peer" ? SNAPSHOT_CHUNK_CHARS : LIVE_HISTORY_CHUNK_CHARS
-    const limit = kind === "peer" ? PEER_PAGE_FRAMES : PROJECT_PAGE_FRAMES
-    const parts: LiveHistoryChunk[] = []
-    let bytes = 0
-    let offset = 0
-    let last: LiveHistoryChunk | undefined
-    for (const data of historyJsonChunks(value, stride)) {
-      // A single frame always fits, even at three UTF-8 bytes per code unit.
-      if (kind === "peer" && last) {
-        if (!bytes) bytes = new TextEncoder().encode(last.data).byteLength
-        bytes += new TextEncoder().encode(data).byteLength
-      }
-      // An empty end frame means there is no complete page in the requested bounds.
-      if (parts.length === limit || bytes > PEER_PAGE_BYTES) return { record, offset: 0, data: "", total: 0, next: null }
-      last = { record, offset, data, next: offset + data.length }
-      parts.push(last)
-      offset += data.length
-    }
-    if (!last) throw new Error("Missing history frame.")
-    last.next = null
-    last.total = offset
-    const first = parts.shift()!
-    if (parts.length) {
-      this.#pages.set(record, { id, parts, used: Date.now() })
-      this.prune()
-    }
-    return first
+  /** Whether as many reads as may run at once are still being read. */
+  busy(): boolean {
+    return [...this.#records.values()].filter(record => !record.next.done).length >= MAX_ACTIVE_READS
   }
 
   /** A read's answer for conversation `id`, held: its first part. */
@@ -482,42 +425,29 @@ export class HistoryRecords {
     const stride = wide ? SNAPSHOT_CHUNK_CHARS : LIVE_HISTORY_CHUNK_CHARS
     const reader = historyJsonChunks(value, stride)
     const held: HistoryRecord = { id, value, stride, reader, next: reader.next(), offset: 0, recent: new Map(), used: Date.now() }
-    const first = this.#part(key, held, 0)
     this.#records.set(key, held)
     this.prune()
-    return first
+    return this.#part(key, held, 0)
   }
 
   /** The part at `offset` of answer `key`, which conversation `id` was read for. */
   part(id: string, key: string, offset: number): LiveHistoryChunk {
-    const page = this.#pages.get(key)
-    if (page?.id === id) {
-      const frame = page.parts[0]
-      if (frame?.offset !== offset) throw new Error("Invalid history read position")
-      page.parts.shift()
-      this.#pages.delete(key)
-      if (page.parts.length) this.#pages.set(key, { ...page, used: Date.now() })
-      return frame
-    }
     const record = this.#records.get(key)
     if (!record || record.id !== id) throw new Error("This history read expired. Open the conversation again to refresh it.")
     return this.#part(key, record, offset)
   }
 
   released(id: string): void {
-    for (const [key, page] of this.#pages) if (page.id === id) this.#pages.delete(key)
     for (const [key, record] of this.#records) if (record.id === id) this.#records.delete(key)
   }
 
-  private prune(): void {
+  prune(): void {
     const now = Date.now()
-    for (const [key, page] of this.#pages) if (now - page.used > IDLE_MS) this.#pages.delete(key)
-    while (this.#pages.size > MAX_RECORDS) this.#pages.delete(this.#pages.keys().next().value!)
     for (const [key, value] of this.#records) if (now - value.used > IDLE_MS) this.#records.delete(key)
-    const completed = [...this.#records].filter(([, value]) => value.completed !== undefined).sort((a, b) => a[1].used - b[1].used)
+    const completed = [...this.#records].filter(([, value]) => value.next.done).sort((a, b) => a[1].used - b[1].used)
     let bytes = 0
     for (const [index, [key, record]] of completed.reverse().entries()) {
-      const weight = record.completed! * 2
+      const weight = record.offset * 2
       if (index > 0 && (index >= MAX_RECORDS || bytes + weight > 32 * 1024 * 1024)) this.#records.delete(key)
       else bytes += weight
     }
@@ -535,7 +465,8 @@ export class HistoryRecords {
     // Past the end: the answer was shorter than the window guessed. It reads this empty last part and drops it.
     if (record.next.done && offset >= record.offset) return { record: key, offset, data: "", total: record.offset, next: null }
     if (offset !== record.offset) {
-      // Re-read from the pinned answer. The completion and weight of the original stand.
+      // Re-reading an older part is harmless. Rebuild its stream from the
+      // pinned value with bounded memory, never from a newer journal snapshot.
       record.reader = historyJsonChunks(record.value, record.stride)
       record.next = record.reader.next()
       record.offset = 0
@@ -554,13 +485,7 @@ export class HistoryRecords {
     const offset = record.offset
     const data = record.next.value
     record.offset += data.length
-    try { record.next = record.reader.next() }
-    catch (error) {
-      // A failed serializer cannot produce any more parts.
-      this.#records.delete(key)
-      throw error
-    }
-    if (record.next.done) record.completed = record.offset
+    record.next = record.reader.next()
     // A short next part is the last. Say so now to spare the reader calls past the end.
     const total = record.next.done ? record.offset
       : record.next.value.length < record.stride ? record.offset + record.next.value.length : undefined

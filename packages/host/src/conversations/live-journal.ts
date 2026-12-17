@@ -532,15 +532,6 @@ export function* journalRowSteps(db: DatabaseSync, withLog: boolean): Steps<Jour
     return { block: row.block_id, value: AppendValueSchema.parse(JSON.parse(row.value)) }
   })
   const base = yield* baseRowSteps(db)
-  const { requests, order } = yield* requestRowSteps(db)
-  const harnessTurns = db.prepare("SELECT value FROM harness_turns ORDER BY rowid").all()
-    .map((row) => HarnessTurnSchema.parse(JSON.parse(RowSchema.parse(row).value)))
-  const logBegun = Boolean(db.prepare("SELECT 1 AS found FROM log LIMIT 1").get())
-  const log = withLog ? yield* makoLogRowSteps(db) : undefined
-  return { metadata, revision, blocks, appends, base, requests, order, harnessTurns, log, logBegun }
-}
-
-function* requestRowSteps(db: DatabaseSync): Steps<Pick<JournalRows, "requests" | "order">> {
   const requests: LiveRequest[] = []
   const requestRows = db.prepare("SELECT rowid AS at, value FROM requests WHERE rowid > ? ORDER BY rowid LIMIT ?")
   for (let last = -1; ;) {
@@ -555,7 +546,11 @@ function* requestRowSteps(db: DatabaseSync): Steps<Pick<JournalRows, "requests" 
   }
   const orderRow = db.prepare("SELECT keys FROM request_order WHERE id=1").get()
   const order = orderRow ? KeyListSchema.safeParse(JSON.parse(RowKeysSchema.parse(orderRow).keys)).data : undefined
-  return { requests, order }
+  const harnessTurns = db.prepare("SELECT value FROM harness_turns ORDER BY rowid").all()
+    .map((row) => HarnessTurnSchema.parse(JSON.parse(RowSchema.parse(row).value)))
+  const logBegun = Boolean(db.prepare("SELECT 1 AS found FROM log LIMIT 1").get())
+  const log = withLog ? yield* makoLogRowSteps(db) : undefined
+  return { metadata, revision, blocks, appends, base, requests, order, harnessTurns, log, logBegun }
 }
 
 function* makoLogRowSteps(db: DatabaseSync): Steps<MakoLogEntry[]> {
@@ -2262,24 +2257,6 @@ export function storedRequest(root: string, id: string, requestId: string): Live
   }
 }
 
-/** A saved cut report needs the request order and recovery state, even when the transcript has a native base. */
-export function storedQueue(root: string, id: string): Pick<LiveSnapshot, "requests" | "control"> | undefined {
-  const path = join(root, `${id}.sqlite`)
-  if (!existsSync(path)) return undefined
-  const db = new DatabaseSync(path, { readOnly: true })
-  try {
-    db.exec("BEGIN")
-    const metadata = metadataRow(db)
-    if (!metadata) return undefined
-    const { control } = MetadataSchema.parse(JSON.parse(metadata))
-    const { requests, order } = atOnce(requestRowSteps(db))
-    if (order) inOrder(requests, order)
-    return { requests, control }
-  } finally {
-    db.close()
-  }
-}
-
 /**
  * The first message sent in journal `id` that wasn't taken back, read without loading the conversation: a Thread a split
  * made is named from it (`ThreadTitler.retitleDerived`). In the order the conversation keeps its requests, else as they
@@ -2644,7 +2621,20 @@ export class ColdJournal {
         ColdJournal.#end(db)
         return undefined
       }
-      const { requests, order } = yield* requestRowSteps(db)
+      const requests: LiveRequest[] = []
+      const requestRows = db.prepare("SELECT rowid AS at, value FROM requests WHERE rowid > ? ORDER BY rowid LIMIT ?")
+      for (let last = -1; ;) {
+        const rows = requestRows.all(last, ROWS_PER_STEP)
+        for (const row of rows) {
+          const request = RowAtSchema.parse(row)
+          requests.push(StoredRequestSchema.parse(JSON.parse(request.value)))
+          last = request.at
+        }
+        if (rows.length < ROWS_PER_STEP) break
+        yield
+      }
+      const orderRow = db.prepare("SELECT keys FROM request_order WHERE id=1").get()
+      const order = orderRow ? KeyListSchema.safeParse(JSON.parse(RowKeysSchema.parse(orderRow).keys)).data : undefined
       if (order) inOrder(requests, order)
       const harnessTurns = db.prepare("SELECT value FROM harness_turns ORDER BY rowid").all()
         .map((row) => HarnessTurnSchema.parse(JSON.parse(RowSchema.parse(row).value)))

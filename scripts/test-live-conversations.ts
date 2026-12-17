@@ -1,4 +1,3 @@
-import { DISPLAY_REVISION_VERSION } from "@mako/protocol"
 import { ConversationControlSchema, compactionPending, compareNativeCheckpoint } from "@mako/host/contracts/conversation-control"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { Git } from "@mako/git"
@@ -39,17 +38,7 @@ import { continueTurnPrompt, crashedChildTurn, savedContinuation } from "@mako/h
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 import { namedWork } from "@mako/host/base/event-loop"
 import { BULK_LOADS } from "@mako/host/conversations/live-records"
-import { createFakeGateway } from "@mako/protocol/fake-gateway"
-import { LISTED_FINS, type SessionsReport } from "@mako/protocol/thread-listing"
-import { HostJobs } from "@mako/host/base/host-jobs"
-import { listedUnderApex } from "@mako/host/contracts/agents"
-import { backgroundWork } from "@mako/host/contracts/background-work"
-import { withChildren } from "@mako/host/contracts/native-agents"
-import { Agents } from "@mako/host/conversations/agents"
-import { checkpointThreads } from "@mako/host/conversations/cloud-checkpoints"
-import { finActivity } from "@mako/host/conversations/fin-window"
-import { fakeCatalog } from "./lib/agents-world.ts"
-import { finAsking, ownedSessions, REPORT_WORK, SessionPublisher, sessionOrderIn } from "@mako/host/conversations/session-report"
+import { ownedSessions } from "@mako/host/conversations/session-report"
 import { ThreadArchives } from "@mako/host/threads/archives"
 import { ThreadLifecycle } from "@mako/host/threads/lifecycle"
 import { OlderRequestSchema } from "./fixtures/older-request-schema.ts"
@@ -164,146 +153,6 @@ function fixture(options: { autoContinueDelayMs?: number } = {}) {
       await owner.stop()
       rmSync(root, { recursive: true, force: true })
     },
-  }
-}
-
-/** A desktop's full report and the background reads of those same rows, after a cold start. */
-async function coldAccountReport() {
-  const f = fixture()
-  const store = new ThreadStore(join(f.root, "threads.sqlite"), { oneConversation: true })
-  const account = JSON.stringify(["https://example.com", "owner"])
-  let owner: string | undefined = account
-  const work = namedWork()
-  const driver: ProviderLiveDriver = {
-    ...f.dependencies.driver(),
-    start: async (cwd, { conversationId }) => ({ ...f.state, cwd, id: conversationId, nativeId: conversationId }),
-  }
-  const deps = { ...f.dependencies, root: join(f.root, "journals"), driver: () => driver, threads: store, publicationOwner: () => owner, work }
-  const top = Array.from({ length: 32 }, () => randomUUID())
-  const parent = top[0]!
-  const ask = { id: randomUUID(), at: Date.now(), want: { kind: "move" as const, move: randomUUID(), handsOff: true } }
-  const count = LISTED_FINS * 2 + 1
-  const jobs = new HostJobs()
-  let agents: Agents | undefined
-  let live = new LiveConversations(deps)
-  try {
-    for (const conversationId of top) {
-      await live.start(driver.provider, f.root, { conversationId })
-      await live.opened(conversationId)
-    }
-    const placed = store.journalPlacement(parent)!
-    const children: string[] = []
-    for (let i = 0; i < count; i++) {
-      const name = `fin-${i}`
-      const op = `start:${placed.session}:${name}`
-      const conversationId = namedUuid(op)
-      await live.start(driver.provider, f.root, { conversationId, parent: {
-        parent: placed.thread, parentSession: placed.session, name, role: "worker", origin: "started",
-        asked: { brief: { objective: name } }, op, startedBy: { kind: "agent", session: placed.session },
-      } })
-      await live.opened(conversationId)
-      children.push(conversationId)
-    }
-    live.asks.raise(parent, ask)
-    owner = undefined
-    const offline = randomUUID()
-    await live.start(driver.provider, f.root, { conversationId: offline })
-    await live.opened(offline)
-    owner = account
-    await live.stop()
-
-    // Both Fins reported a cut. Only the first still needs help after restart.
-    const cut = randomUUID()
-    const first = children[0]!
-    for (const id of children.slice(0, 2)) {
-      const child = store.journalPlacement(id)!.thread
-      const request = id === first ? cut : randomUUID()
-      const journal = new LiveJournal(deps.root, id)
-      try {
-        const saved = journal.read()!
-        const requests = [{ id: request, text: "work", attachments: [], status: "interrupted" as const,
-          interruption: { reason: "connection-lost" as const, at: Date.now(), autoContinue: { at: Date.now() } } }]
-        journal.commit({ ...saved, revision: saved.revision + 1, requests: id === first ? requests : [...requests, {
-          id: randomUUID(), text: "continue", attachments: [], status: "canceled", continues: { requestId: request, reason: "connection-lost", auto: true },
-        }] }, saved)
-      } finally {
-        journal.close()
-      }
-      store.keepReport({ id: `report:${child}:cut:${request}`, child, status: "blocked", implicit: true,
-        summary: "Turn cut short", question: "Continue?", ownerGeneration: 1, at: Date.now() })
-    }
-    live = new LiveConversations({ ...deps, agents: () => agents })
-    agents = new Agents({
-      store: () => store, catalog: fakeCatalog().catalog, jobs, live,
-      continueOn: async () => assert.fail(), startLive: async () => assert.fail(),
-      harnesses: () => [driver.provider], runs: () => false, harnessLabel: id => id, modes: () => undefined,
-    })
-    const publication = () => store.publication(account)
-    const rows = () => ownedSessions({
-      publication: publication(), summaries: () => live.summaries(), native: () => [], activity: () => undefined,
-      work: () => live.lifecycleWork(), waitingOn: id => live.waitingOn(id), hidden: () => new Set(),
-      lastMoved: id => live.lastMoved(id), placement: id => store.journalPlacement(id),
-      sessionOrder: p => sessionOrderIn(store.thread(p.thread)?.sessions, p.session),
-      childThread: thread => listedUnderApex(store.edges().of(thread)),
-      executions: ids => store.executionsOf(ids), titles: ids => store.titlesOf(ids),
-      marks: ids => store.marksOf(ids), forks: ids => store.forksOf(ids),
-      background: id => {
-        const held = live.held(id)
-        return held && backgroundWork(held.session, withChildren(held.nativeAgents, agents!.roster(id)))?.count
-      },
-      asking: id => finAsking(agents!.personAsk(id)), asked: id => live.askWaiting(id),
-      roster: id => agents!.roster(id), now: Date.now,
-    })
-    const sent: SessionsReport[] = []
-    const publisher = new SessionPublisher({ publication, enrollment: () => "device", rows, work })
-    const link = await createFakeGateway().connectRuntime()
-    const report = () => publisher.report({ link, served: { version: DISPLAY_REVISION_VERSION, sessions: frame => (sent.push(frame), true), ephemeral: () => false, live: () => true } })
-    const memory = () => {
-      const { loaded, bytes, loads } = live.residency().memory
-      return { loaded, bytes, loads }
-    }
-    const cold = { loaded: 0, bytes: 0, loads: [] }
-    assert.deepEqual(memory(), cold)
-    assert.equal(publication().sessions.size, top.length + count)
-    assert.equal(agents.roster(parent).length, count)
-    assert.equal(live.summaries().length, top.length + count + 1)
-    assert.equal(live.strandedRequest(first), cut)
-    assert.equal(live.strandedRequest(children[1]!), undefined)
-    assert.deepEqual(memory(), cold, "walking the roster leaves the journals cold")
-    const revision = live.listedOne(parent)?.revision
-    work.run(REPORT_WORK, report)
-    const listed = sent.flatMap(frame => frame.listed)
-    const row = listed.find(each => each.conversation === parent)
-    assert.equal(listed.length, top.length)
-    assert.deepEqual(new Set(listed.map(each => each.conversation)), new Set(top))
-    assert.equal(row?.fins?.length, LISTED_FINS)
-    assert.equal(row?.waitingOn, "Wants to move this Thread to the cloud")
-    assert.equal(row?.waitingFor, "needs-you")
-    assert.equal(row?.state, "waiting")
-    assert.equal(finActivity(publisher.listed()!.find(each => each.conversation === parent)!)?.length, count)
-    assert.equal(row?.displayRevision, revision)
-    assert.deepEqual(row?.fins?.filter(fin => fin.state.kind === "blocked").map(fin => fin.thread), [store.journalPlacement(first)!.thread])
-    assert.deepEqual(memory(), cold, "publication reads the ask from the listing")
-    checkpointThreads(rows(), id => live.activeRequest(id))
-    assert.deepEqual(memory(), cold, "the background reader uses the same cold rows")
-    publisher.close()
-
-    // The answer still needs the real journal. Every subsequent row must reflect the new control.
-    assert.deepEqual(live.asks.settle(parent, ask.id), ask)
-    assert.equal(rows().find(each => each.conversation === parent)?.waitingOn, undefined)
-    assert.equal(live.residency().memory.loaded, 1)
-    assert.ok(live.snapshot(first))
-    assert.equal(live.strandedRequest(first), cut)
-    assert.ok(live.letGo(first))
-    assert.equal(live.strandedRequest(first), cut)
-    assert.equal(live.loaded(first), false)
-    console.log("PASS: a desktop publishes every eligible Session and keeps the full Fin roster without loading cold journals")
-  } finally {
-    agents?.dispose()
-    jobs.stop()
-    await live.stop()
-    store.close()
-    await f.cleanup()
   }
 }
 
@@ -3649,7 +3498,6 @@ async function approvalOfAGoneProcess() {
   }
 }
 
-await coldAccountReport()
 await finCreationAccount()
 await activityThroughIdle()
 await workChecksLeaveBatchingAlone()

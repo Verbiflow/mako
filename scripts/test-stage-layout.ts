@@ -337,8 +337,6 @@ assert.deepEqual(
   { identity: "live:pending", title: "Retry", ready: false },
   "a device start never opens its listed path here, even if the local path is identical",
 )
-assert.equal(workspaceFocusOf({ sessionCwd: CLONE, sessionElsewhere: "peer" }).cwd, undefined,
-  "deselecting the peer never opens its last path as a local checkout")
 const peer = { sessionCwd: CLONE, sessionElsewhere: "peer", sessionOwner: 1, live: { id: "peer", cwd: CLONE, elsewhere: true, owner: 2 } }
 assert.equal(workspaceFocusOf(peer).ready, false, "a new owner or connection must bind the same path again")
 assert.equal(workspaceFocusOf({ ...peer, sessionOwner: 2 }).ready, true)

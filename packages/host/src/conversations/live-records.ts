@@ -20,9 +20,9 @@ import { inSlices, StepsStopped } from "@mako/sessions/slices"
 import { closeCutOffCalls, recordCutOffCalls } from "./interrupted-turn.js"
 import { clearAutoContinue } from "./live-auto-continue.js"
 import { JournalReaders } from "./journal-readers.js"
-import { cutLast, strandedTurn } from "../contracts/turn-continuation.js"
+import { cutLast } from "../contracts/turn-continuation.js"
 import { JournalWriter } from "./journal-writer.js"
-import { ColdJournal, LiveJournal, askedListing, bindingMetadata, journalIds, listJournal, storedFirstRequest, storedQueue, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
+import { ColdJournal, LiveJournal, askedListing, bindingMetadata, journalIds, listJournal, storedFirstRequest, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
 import { backfillMemory } from "./live-ledger.js"
 import { conversationControl, residentOf, type Dependencies, type Resident } from "./live-runtime.js"
 import { interruptRequests, requestTurnEnd } from "./live-settlement.js"
@@ -173,8 +173,6 @@ export class LiveRecords {
    * for (`Agents.watchCut`), from each journal's summary and kept as each is let go, so starting reads none in for it.
    */
   private readonly cutAtRest = new Set<string>()
-  /** The exact request a cut report still describes. A cold line lasts only until its next load. */
-  private readonly stranded = new WeakMap<LiveSummary, string | null>()
   /** Conversations `sweep` let go this host life; `load` puts each back as it was. */
   private readonly unloaded = new Map<string, Unloaded>()
   /** Residents `unload` let go, so a continuation still holding one cannot write through it. */
@@ -402,21 +400,6 @@ export class LiveRecords {
   turnCut(id: string): boolean {
     const resident = this.residents.get(id)
     return resident ? cutLast(resident.snapshot.requests) : this.cutAtRest.has(id)
-  }
-
-  /** A cut alone is insufficient. A continuation, a queued message or a sign-in hold can supersede the report. */
-  strandedRequest(id: string): string | undefined {
-    const resident = this.residents.get(id)
-    if (resident) return strandedTurn(resident.snapshot.requests)?.id
-    const summary = this.recovered.get(id)
-    if (!summary || (!this.cutAtRest.has(id) && !this.unsettled.has(id))) return undefined
-    // Only a previous host's cut or unfinished queue needs a first reading. Apply the same recovery as a full open.
-    if (!this.stranded.has(summary)) {
-      const saved = storedQueue(this.dependencies.root, id)
-      if (!saved) return undefined
-      this.stranded.set(summary, strandedTurn(restartedQueue(saved).requests)?.id ?? null)
-    }
-    return this.stranded.get(summary) ?? undefined
   }
 
   unsettledIds(): readonly string[] {
@@ -897,9 +880,7 @@ export class LiveRecords {
     if (this.pinned(resident)) return false
     const { snapshot } = resident
     const id = snapshot.session.id
-    const summary = this.summaryOf(resident)
-    this.recover(id, bindingMetadata(snapshot).pin, resident.journal.lastMoved, summary)
-    this.stranded.set(summary, strandedTurn(snapshot.requests)?.id ?? null)
+    this.recover(id, bindingMetadata(snapshot).pin, resident.journal.lastMoved, this.summaryOf(resident))
     if (cutLast(snapshot.requests)) this.cutAtRest.add(id)
     else this.cutAtRest.delete(id)
     const reviewed = this.hooks.reviewed?.(snapshot)
@@ -991,7 +972,17 @@ function onlyOpening(journal: ColdJournal, covered: number): boolean {
   return true
 }
 
-function restartedQueue(previous: Pick<LiveSnapshot, "control" | "requests">) {
+/**
+ * A journal no host is writing, as this host takes it on: whatever was in
+ * flight when the last one ended is settled, and nothing it was doing goes
+ * on by itself.
+ */
+function afterRestart(previous: LiveSnapshot, root: string, endsWithTurn: (provider: string) => boolean): LiveSnapshot {
+  const healed = endedTurnsOnRead(previous, endsWithTurn)
+  if (healed !== previous.nativeAgents) {
+    const ended = healed?.agents.filter((agent, index) => agent !== previous.nativeAgents?.agents[index]).length ?? 0
+    hostLog("residency", "roster entries a build before saved at work or lost ended with their turns", { conversation: previous.session.id, harness: previous.session.harness, ended })
+  }
   const strandedTransfers = new Set(
     previous.control?.transfers
       .filter(
@@ -1007,45 +998,6 @@ function restartedQueue(previous: Pick<LiveSnapshot, "control" | "requests">) {
   )
   const restartError =
     "The host restarted before the provider switch was activated. Submit a new switch to retry."
-  // A request still dispatching in a journal no host is writing was cut
-  // short by a host that never reached `stop()`: it died, or was killed.
-  // A continuation that host had scheduled died with it.
-  const requests = clearAutoContinue(
-    interruptRequests(
-      previous.requests,
-      "host-crashed",
-      "Mako closed unexpectedly while this turn was running; whether the provider finished it is unknown"
-    ).map((request) =>
-      strandedTransfers.has(request.id) &&
-      request.status === "queued"
-        ? {
-            ...request,
-            status: "failed" as const,
-            error: restartError,
-            failure: "resume-failed" as const,
-          }
-        // Messages still waiting are paused, as a quit pauses them (`closeForExit`): the queue says so and offers
-        // Resume. Left queued behind a turn the restart cut short, nothing would ever send them and nothing said why.
-        : request.status === "queued" && !compactionPending(previous.control?.compactionRecovery)
-          ? { ...request, status: "held" as const }
-          : request
-    )
-  )
-  return { requests, strandedTransfers, restartError }
-}
-
-/**
- * A journal no host is writing, as this host takes it on: whatever was in
- * flight when the last one ended is settled, and nothing it was doing goes
- * on by itself.
- */
-function afterRestart(previous: LiveSnapshot, root: string, endsWithTurn: (provider: string) => boolean): LiveSnapshot {
-  const healed = endedTurnsOnRead(previous, endsWithTurn)
-  if (healed !== previous.nativeAgents) {
-    const ended = healed?.agents.filter((agent, index) => agent !== previous.nativeAgents?.agents[index]).length ?? 0
-    hostLog("residency", "roster entries a build before saved at work or lost ended with their turns", { conversation: previous.session.id, harness: previous.session.harness, ended })
-  }
-  const { requests, strandedTransfers, restartError } = restartedQueue(previous)
   const snapshot: LiveSnapshot = {
     ...previous,
     nativeAgents: disconnectNativeAgents(healed),
@@ -1117,7 +1069,30 @@ function afterRestart(previous: LiveSnapshot, root: string, endsWithTurn: (provi
           : undefined,
     },
     permissions: [],
-    requests,
+    // A request still dispatching in a journal no host is writing was cut
+    // short by a host that never reached `stop()`: it died, or was killed.
+    // A continuation that host had scheduled died with it.
+    requests: clearAutoContinue(
+      interruptRequests(
+        previous.requests,
+        "host-crashed",
+        "Mako closed unexpectedly while this turn was running; whether the provider finished it is unknown"
+      ).map((request) =>
+        strandedTransfers.has(request.id) &&
+        request.status === "queued"
+          ? {
+              ...request,
+              status: "failed" as const,
+              error: restartError,
+              failure: "resume-failed" as const,
+            }
+          // Messages still waiting are paused, as a quit pauses them (`closeForExit`): the queue says so and offers
+          // Resume. Left queued behind a turn the restart cut short, nothing would ever send them and nothing said why.
+          : request.status === "queued" && !compactionPending(previous.control?.compactionRecovery)
+            ? { ...request, status: "held" as const }
+            : request
+      )
+    ),
   }
   const crashed = previous.requests.find((request) => request.status === "dispatching")
   const interruption = snapshot.requests.find((request) => request.id === crashed?.id)?.interruption

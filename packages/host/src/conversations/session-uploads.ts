@@ -11,7 +11,7 @@ import type { MethodTable } from "../base/methods.js"
 import type { PowerReading } from "../base/power.js"
 import type { SyncStatus } from "../contracts/sync-status.js"
 import { finActivity, hasOwnerRoster, type FinActivity } from "./fin-window.js"
-import { busyRow, nextSyncChange, threadActivity, type ArchiveSource } from "./session-report.js"
+import { busyRow, nextSyncChange, threadActivity } from "./session-report.js"
 import { syncTier } from "./sync-window.js"
 
 /** Catching up waits below this battery percentage, and in Low Power Mode; a Session at work goes up as it's written regardless. */
@@ -29,7 +29,6 @@ export type UploadSources = {
   /** The Sessions the account lists of this host (`SessionPublisher.listed`); undefined until they're known. */
   rows(): readonly ReportedSession[] | undefined
   unlisted?(): readonly ReportedSession[]
-  archive?(): readonly ArchiveSource[]
   enrollment?(): string | undefined
   natives?(): ReadonlyMap<string, string>
   /** Where the catalog reads a native session, by its harness and ID; undefined for one it doesn't list. */
@@ -68,7 +67,6 @@ type Inventory = {
   copies: string
   originals: string
   unlisted: readonly ReportedSession[]
-  archive?: readonly ArchiveSource[]
 }
 
 /** The owner ranks work before trimming the window. A Fin belongs under its parent but has its own clock. */
@@ -117,22 +115,6 @@ export function uploadScope(
       const tier = syncTier(at, fin?.busy ?? false, now)
       const path = finOf ? ref?.path : pathOf(harness, nativeId)
       ranked.push({ key, harness, nativeId, path, thread, tier, at, moved: at })
-    }
-  }
-  // A nested Fin may have no parent in the rail. The owner can still supply a
-  // reading copy after checking today's placement and the exact published Session.
-  if (inventory?.archive?.length) {
-    const known = new Set(ranked.map(row => row.key))
-    for (const { session, harness, nativeId, thread, activityAt, parent } of inventory.archive) {
-      if (!nativeId) continue
-      const key = `${harness}\n${nativeId}`
-      if (known.has(key) || inventory.natives.get(key) !== session) continue
-      const fin = parent && finOf?.(parent.thread, harness, nativeId)
-      if (parent && (fin?.threadId !== thread || fin.sessionId !== session)) continue
-      const path = parent ? fin?.path : pathOf(harness, nativeId)
-      const at = Date.parse(activityAt)
-      if (!path || !Number.isFinite(at)) continue
-      ranked.push({ key, harness, nativeId, thread, path, at, moved: at })
     }
   }
   const priority = (tier?: SyncTier) => tier ? SYNC_TIERS.indexOf(tier) : SYNC_TIERS.length
@@ -273,7 +255,7 @@ export class SessionUploads {
         looked.power === power && looked.version === version && looked.natives === natives &&
         (!natives || (looked.scope.inventory?.copies === links.copies.id && looked.scope.inventory.originals === links.originals.id))) return looked.scope
     const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), now, this.#sources.agents?.(), this.#sources.fins?.(),
-      natives && { natives, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive: this.#sources.archive?.() })
+      natives && { natives, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [] })
     const scopeKey = JSON.stringify(scope)
     if (scopeKey !== this.#scopeKey) {
       await this.#sources.scope(scope)

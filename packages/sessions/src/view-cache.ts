@@ -114,8 +114,6 @@ export interface ViewPage {
 }
 
 export interface SessionView {
-  /** Keep this snapshot open across asynchronous reads. Whole threads need no handle. */
-  retain?(): () => void
   readonly ref: Thread["ref"]
   readonly checkpoint?: number
   readonly unread?: Thread["unread"]
@@ -213,10 +211,6 @@ class WholeView extends ThreadView {
  */
 export class View implements SessionView {
   private statements = new Map<string, StatementSync>()
-  private readers = 0
-  private retired = false
-
-  get closed() { return this.retired }
 
   constructor(readonly meta: ViewMeta, private readonly db: DatabaseSync) {}
 
@@ -301,17 +295,7 @@ export class View implements SessionView {
     return thread
   }
 
-  /** Eviction unlists the snapshot immediately. Only the readers already using it delay closing SQLite. */
-  retain(): () => void {
-    this.readers++
-    return () => {
-      if (--this.readers === 0 && this.retired) this.close()
-    }
-  }
-
   close(): void {
-    this.retired = true
-    if (this.readers) return
     this.statements.clear()
     if (this.db.isOpen) this.db.close()
   }
@@ -552,9 +536,7 @@ export class ViewCache {
     if (!sameStamp(view.meta, stamp) || (current && view.meta.translator !== this.translator(view.meta.ref.harness))) return null
     if (this.folder) {
       const now = new Date()
-      // An unrelated read can evict this view while the access time is being written.
       await utimes(this.file(path), now, now).catch(() => undefined)
-      if (view instanceof View && view.closed) return null
     } else {
       const held = this.memory.get(path)
       if (held) {
@@ -607,7 +589,7 @@ export class ViewCache {
     if (!previous || !from || previous.meta.translator !== this.translator(previous.meta.ref.harness) || stamp.bytes < previous.meta.bytes || sameStamp(previous.meta, stamp)) return null
     const started = performance.now()
     const tail = await read(from, from.entry > 0 ? previous.at(from.entry - 1)?.id : undefined)
-    if (!tail || (previous instanceof View && previous.closed) || previous.holdsBefore(tail.entries, from.entry)) return null
+    if (!tail || previous.holdsBefore(tail.entries, from.entry)) return null
     const ms = performance.now() - started
     const meta: Omit<ViewMeta, "total" | "chars"> = {
       format: FORMAT, path, bytes: stamp.bytes, mtimeMs: stamp.mtimeMs, translator: previous.meta.translator, decodeMs: previous.meta.decodeMs, at: Date.now(), ref: tail.ref,

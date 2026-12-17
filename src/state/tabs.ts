@@ -53,7 +53,6 @@ interface TabsState {
 
 /** Everything needed to draw a tab the instant it is selected. */
 export interface TabCache {
-  elsewhere?: string
   meta?: SessionMeta
   messages: ChatMessage[]
   stream: ChatMessage | null

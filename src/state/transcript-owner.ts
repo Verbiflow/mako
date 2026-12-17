@@ -39,16 +39,11 @@ hostConnectionStore.subscribe(() => owners.clear())
 export function transcriptOwner(liveId?: string): TranscriptOwner {
   const live = liveId ? acpConversations.get(liveId) : undefined
   // The account's movedAt follows activity, even when the same device is still serving the same open file.
-  const refused = live?.kind === "live" && live.readRefusal
-  const key = JSON.stringify([
-    live?.threadId, live?.sessionId, live?.rail?.source, live?.rail?.project?.folder, live?.rail?.worktree?.branch,
-    live?.kind === "live" && live.workspaceProof, refused, live?.epoch, live?.control?.activeBindingId,
-    live?.elsewhere, live?.accountListed, live?.copy?.at, live?.quietSince, live?.cwd,
-  ])
+  const key = JSON.stringify([live?.sessionId, live?.rail?.source, live?.kind === "live" && live.readRefusal, live?.epoch, live?.control?.activeBindingId, live?.elsewhere, live?.accountListed, live?.copy?.at, live?.quietSince, live?.cwd])
   const previous = owners.get(liveId ?? "")
   if (previous?.key === key) return previous.owner
   const remote = !!liveId && (!live || live.elsewhere !== undefined || !!live.copy || !!live.accountListed)
-  const unavailable = hostConnectionStore.get().kind !== "connected" || (!!liveId && !live) || !!refused || !!live?.copy || live?.quietSince !== undefined
+  const unavailable = hostConnectionStore.get().kind !== "connected" || (!!liveId && !live) || !!live?.copy || live?.quietSince !== undefined
   const owner = { generation: ++generation, remote, unavailable }
   owners.set(liveId ?? "", { key, owner })
   if (owners.size > 2_000) owners.delete(owners.keys().next().value!)

@@ -2,7 +2,6 @@ import type { SessionPublication, ThreadCatalog, ThreadStore } from "../threads/
 import type { RemoteAppHint } from "../contracts/remote-app.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { LISTED_ASK_OPTIONS, LISTED_LINEAGE, LISTED_PER_FRAME, LISTED_PER_OWNER, ReportedSessionSchema, rowsForLink, sameApex, sameHead, type ListedAsking, type ListedHead, type ListedMove, type ListedState, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
-import type { ArchiveSession } from "@mako/protocol/session-history"
 import type { ThreadRef } from "@mako/sessions"
 import { listedUnderApex } from "../contracts/agents.js"
 import { finAskWaiting } from "../contracts/children.js"
@@ -45,10 +44,6 @@ export type ReportSources = {
   publication?: SessionPublication
   /** The owner keeps the remainder for uploads, including Fins and Sessions without a project. */
   unlisted?(rows: ReportedSession[]): void
-  archive?: {
-    native(missing: ReadonlySet<string>): readonly NativeRow[]
-    parent(thread: ThreadId): ArchiveSession["parent"]
-  }
   /** Every conversation this host has, loaded or not (`LiveConversations.summaries`). */
   summaries(): readonly LiveSummary[]
   /**
@@ -266,64 +261,6 @@ export function nextSyncChange(rows: readonly ReportedSession[], now: number, ti
   return at
 }
 
-export type ArchiveSource = Pick<ReportedSession, "session" | "thread" | "conversation" | "harness" | "nativeId" | "activityAt" | "generation" | "project"> &
-  Pick<ArchiveSession, "parent" | "kind">
-
-interface PlacedConversation {
-  summary: LiveSummary
-  placed: ThreadPlacement
-}
-
-/** The recent rail omits local children and cold standalone records. Never add those rows to the feed. */
-function archiveSources(sources: ReportSources, rows: ReportedSession[], children: PlacedConversation[], opened: Set<string>, hidden: ReadonlySet<string>) {
-  const { archive, publication } = sources
-  if (!archive || !publication) return
-  const result: ArchiveSource[] = []
-  const seen = new Set<string>()
-  for (const row of rows) {
-    seen.add(row.session)
-    if (row.nativeId && !row.move && row.state !== "moving") result.push({ ...row, kind: row.capture ? "native" : "journal" })
-  }
-  const extra = new Map<SessionId, Omit<ArchiveSource, "generation">>()
-  for (const { summary, placed } of children) {
-    const { id, harness, nativeId } = summary.session
-    if (!publication.conversations.has(id) || seen.has(placed.session)) continue
-    seen.add(placed.session)
-    if (!nativeId || publication.natives.get(`${harness}\n${nativeId}`) !== placed.session ||
-      sources.moving?.(placed.thread)) continue
-    const parent = archive.parent(placed.thread)
-    if (!parent || !publication.sessions.has(parent.session) || !publication.threads.has(parent.thread)) continue
-    extra.set(placed.session, { session: placed.session, thread: placed.thread, conversation: id, harness, nativeId, parent,
-      kind: "journal", activityAt: iso(Math.max(summary.createdAt, sources.lastMoved(id) ?? 0)) })
-  }
-  // The common case has a journal for every authorized native identity. Only consult the existing
-  // catalog beyond the rail when it can contribute an otherwise missing Session.
-  const missing = new Set<string>()
-  for (const [key, session] of publication.natives) if (!seen.has(session)) missing.add(key)
-  if (missing.size) {
-    for (const ref of archive.native(missing)) {
-      const { harness, nativeId, path, updatedAt } = ref
-      if (!ref.sessionId || seen.has(ref.sessionId) || publication.natives.get(`${harness}\n${nativeId}`) !== ref.sessionId ||
-        !updatedAt || opened.has(path) || ref.archived || ref.copyOnly || ref.nativeArchived || !listedAsThread(ref) ||
-        hiddenNative(hidden, harness, nativeId, path)) continue
-      const session = SessionIdSchema.safeParse(ref.sessionId)
-      const thread = ThreadIdSchema.safeParse(ref.threadId)
-      if (!session.success || !thread.success || sources.moving?.(thread.data) || sources.childThread?.(thread.data)) continue
-      extra.set(session.data, { session: session.data, thread: thread.data, conversation: nativeConversation(session.data),
-        harness, nativeId, kind: "native", activityAt: updatedAt })
-    }
-  }
-  if (extra.size) {
-    const executions = sources.executions([...extra.keys()])
-    for (const [session, row] of extra) {
-      const execution = executions.get(session)
-      if (execution?.state !== "here" || !publication.sessions.has(session) || !publication.threads.has(row.thread)) continue
-      result.push({ ...row, generation: execution.generation })
-    }
-  }
-  return result
-}
-
 /**
  * The Sessions this host owns, as the account's list shows them, one row each: its conversations, closed ones
  * included, and the sessions its harnesses keep that Mako hasn't opened (a terminal's Claude Code, Cursor's editor,
@@ -333,7 +270,7 @@ function archiveSources(sources: ReportSources, rows: ReportedSession[], childre
  * A Session that runs elsewhere is the other owner's to say; an archived conversation isn't listed, nor is a session
  * its harness deleted or archived.
  */
-export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSession[], archive?: ArchiveSource[]) => void): ReportedSession[] {
+export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSession[]) => void): ReportedSession[] {
   const work = new Map(sources.work().map((item) => [item.id, item.status]))
   const now = sources.now()
   // Every path a conversation of this host reads, closed ones included: its session is that conversation's to list.
@@ -346,17 +283,14 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   const hidden = sources.hidden()
   // The rows that may be listed, each placed in its Thread and Session; what the store says of those is read for all
   // of them at once below.
-  const conversations: PlacedConversation[] = []
-  const children: PlacedConversation[] = []
+  const conversations: { summary: LiveSummary; placed: ThreadPlacement }[] = []
   for (const summary of summaries) {
     // A closed conversation is the person's still: another device's message reopens it (`reopenClosed`). An archived one
     // is read off the listing, never by loading the journal: this is a pure function of what the host already holds.
     if (archivedByKeys(liveArchiveKeys(summary), hidden, undefined)) continue
     const placed = sources.placement(summary.session.id)
-    if (!placed) continue
-    if (sources.childThread?.(placed.thread)) {
-      if (quiet && sources.archive) children.push({ summary, placed })
-    } else conversations.push({ summary, placed })
+    if (!placed || sources.childThread?.(placed.thread)) continue
+    conversations.push({ summary, placed })
   }
   const natives: { ref: NativeRow; session: SessionId; thread: ThreadId }[] = []
   for (const ref of sources.native()) {
@@ -530,7 +464,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     const listed = new Set(recent.map(row => row.session))
     const rest = rows.filter(row => !listed.has(row.session) && !row.move && row.state !== "moving")
     sources.unlisted?.(rest)
-    quiet?.(rest.filter(row => !!row.nativeId && !!row.project), archiveSources(sources, rows, children, opened, hidden))
+    quiet?.(rest.filter(row => !!row.nativeId && !!row.project))
   }
   return recent
 }
@@ -772,15 +706,6 @@ export class ReportWindow {
     const ref = this.native(harness, nativeId)
     if (!ref) return this.#olderPaths?.get(`${harness}\n${nativeId}`)
     return ref.archived || ref.nativeArchived || ref.copyOnly || internalReviewSession(ref) ? undefined : ref.path
-  }
-
-  olderPaths(missing: ReadonlySet<string>): Set<string> {
-    const paths = new Set<string>()
-    for (const key of missing) {
-      const path = this.#olderPaths?.get(key)
-      if (path && !this.#natives.has(key)) paths.add(path)
-    }
-    return paths
   }
 
   hasPath(path: string): boolean {

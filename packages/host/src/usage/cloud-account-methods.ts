@@ -1,8 +1,7 @@
 import type { RetainedRequest, RetainedAnswer } from "@mako/protocol/retained-history"
 import type { GitHubDisconnect } from "../contracts/github-sign-in.js"
 import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
-import { readArchive, type ArchiveSlice } from "./archive-reader.js"
-import type { ArchiveItem, ArchiveQuery, ArchiveResults, HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
+import type { HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
 import type { WakeFacts } from "@mako/protocol/wake"
 import type { ShareAudience } from "@mako/protocol/shares"
 import type { ApiKeyCreate } from "@mako/protocol/public-api"
@@ -235,9 +234,7 @@ export interface CloudAccount {
   /** The account's Sessions as every device lists them (`GET /v1/sessions`), and the account stream's number then. */
   sessionListings?(): Promise<SessionListings>
   retainedHistory?(request: RetainedRequest): Promise<RetainedAnswer | undefined>
-  readArchive?(scope: Pick<ArchiveQuery, "account" | "device">, item: ArchiveItem): Promise<ArchiveSlice | null>
-  archivePage?(query: ArchiveQuery): Promise<ArchiveResults | undefined>
-  historyHeads?(check: HistoryHeads): Promise<(HistoryReceipt & { desktop?: boolean }) | undefined>
+  historyHeads?(check: HistoryHeads): Promise<HistoryReceipt | undefined>
   publishHistory?(page: HistoryWrite): Promise<HistoryReceipt>
   historyPage?(query: HistoryQuery): Promise<HistoryResults | undefined>
   /** Tells the account's list what changed of this host's Sessions (`SessionPublisher`); called on a tick. */
@@ -849,8 +846,6 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     threadTaking: (threadId) => cloud.threadTaking(threadId),
     sessionListings: () => cloud.sessionListings(),
     retainedHistory: request => cloud.retainedHistory(request),
-    readArchive: (scope, item) => readArchive(cloud, scope, item),
-    archivePage: query => cloud.archivePage(query),
     historyHeads: (check) => cloud.historyHeads(check),
     publishHistory: (page) => cloud.publishHistory(page),
     historyPage: (query) => cloud.historyPage(query),

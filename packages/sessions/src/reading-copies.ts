@@ -37,9 +37,8 @@ import { LinkCredential } from "./link-credential.js"
 export { COPY_FORMAT, CopyHeaderSchema, CopyPageSchema, parseCopy, type CopyHeader, type CopyPage, type ReadCopy } from "./copy-reader.js"
 
 /** How the catalog reads a Session as Mako draws it, decoding only when its view is out of date: what a copy reads of it. */
-type CopySource = { view: Pick<SessionView, "total" | "translator" | "json">; ref: ThreadRef; release?: (() => void) | undefined }
 export type CopyViews = {
-  view(path: string): Promise<CopySource | null>
+  view(path: string): Promise<{ view: Pick<SessionView, "total" | "translator" | "json">; ref: ThreadRef } | null>
   stamp(path: string): string | null
   /** Each harness's `translatorBuild`. */
   translator(harness: string): string
@@ -134,19 +133,19 @@ export class ReadingCopies {
   #uploads: ScopedUploads | null = null
   #link: LinkCredential | null = null
   #scope: SyncScope | null = null
+  /** The scope's Sessions by `<harness>\n<native id>`, which a capture names. */
+  #inScope = new Map<string, Wanted>()
   /** What each Session's copy was last written from, by `<harness>\n<native id>`; read from the files after a restart. */
   readonly #copied = new Map<string, Copied>()
   /** The one look under way: every other waits for it, merged into the next. */
   #looking: Promise<void> | undefined
-  /** A Session can move from history to the window during a draw. Both use the same file and capture. */
-  readonly #drawing = new Map<string, Promise<void>>()
   /** A look over the whole scope is wanted next. */
   #all = false
   /** Sessions captured since the look under way began, looked at once it ends: a burst of captures is one look. */
   readonly #captured = new Map<string, Wanted>()
   #timer: ReturnType<typeof setInterval> | undefined
   /** Sessions changed before their turn came, by `<harness>\n<native id>`, with when it comes (`#arm`). */
-  readonly #waiting = new Map<string, number>()
+  readonly #waiting = new Map<string, { session: Wanted; at: number }>()
   #wake: { timer: ReturnType<typeof setTimeout> } | undefined
   /** Names each copy while it's written, for the watch on the process's loop. */
   readonly #work: WorkUnderWay | undefined
@@ -181,6 +180,7 @@ export class ReadingCopies {
   scope(scope: SyncScope): void {
     this.#scope = scope
     this.#windowReady = false
+    this.#inScope = new Map(scope.sessions.map((session) => [keyOf(session), session]))
     this.#uploads?.scope(scope)
     this.#look()
   }
@@ -308,7 +308,7 @@ export class ReadingCopies {
    */
   changed(harness: string, nativeId: string): void {
     const key = keyOf({ harness, nativeId })
-    const session = this.#uploads?.wanted(key)
+    const session = this.#inScope.get(key)
     if (!session) return
     this.#captured.set(key, session)
     this.#next()
@@ -355,11 +355,11 @@ export class ReadingCopies {
     const atWork: Promise<void>[] = []
     for (const session of only ?? scope.sessions) {
       if (this.#stopped || !this.#uploads || this.#scope !== scope) return
-      const key = keyOf(session)
-      if (this.#uploads.wanted(key)?.path !== session.path) continue
+      if (scope.paused && !session.busy) continue
       const records = this.#views.stamp(session.path)
       if (!records) continue
       const stamp = `${records}\n${this.#views.translator(session.harness)}`
+      const key = keyOf(session)
       const file = copyFile(this.#folder, session.harness, session.nativeId)
       const copied = this.#copied.get(key) ?? (await this.#fromFile(key, file))
       if (copied?.stamp === stamp) continue
@@ -369,7 +369,7 @@ export class ReadingCopies {
       const every = Math.max(session.busy || session.tier === "day" ? BUSY_EVERY_MS : REST_EVERY_MS, ((copied?.bytes ?? 0) / (1024 * 1024)) * MS_PER_MIB)
       if (copied && now - copied.at < every) {
         // Changed before its turn: it goes once its turn comes, not at the next look over the scope.
-        this.#waiting.set(key, copied.at + every)
+        this.#waiting.set(key, { session, at: copied.at + every })
         continue
       }
       this.#waiting.delete(key)
@@ -402,15 +402,14 @@ export class ReadingCopies {
     if (this.#wake) clearTimeout(this.#wake.timer)
     this.#wake = undefined
     if (!this.#waiting.size || this.#stopped) return
-    const at = Math.min(...this.#waiting.values())
+    const at = Math.min(...[...this.#waiting.values()].map((each) => each.at))
     const timer = setTimeout(() => {
       this.#wake = undefined
       const now = this.#now()
-      for (const [key, due] of this.#waiting) {
+      for (const [key, { session, at: due }] of this.#waiting) {
         if (due > now) continue
         this.#waiting.delete(key)
-        const session = this.#uploads?.wanted(key)
-        if (session) this.#captured.set(key, session)
+        if (this.#inScope.has(key)) this.#captured.set(key, this.#inScope.get(key) ?? session)
       }
       this.#next()
       this.#arm()
@@ -432,29 +431,12 @@ export class ReadingCopies {
   }
 
   async #copy(session: Pick<Wanted, "harness" | "nativeId" | "path">, key: string, file: string, stamp: string, signal?: AbortSignal): Promise<void> {
-    const uploads = this.#uploads
-    const stopped = () => this.#stopped || !uploads || this.#uploads !== uploads ||
-      (signal ? signal.aborted : uploads.wanted(key)?.path !== session.path)
-    while (this.#drawing.has(key)) await this.#drawing.get(key)
-    if (stopped() || this.#copied.get(key)?.stamp === stamp) return
-    const draw = async () => {
-      await mkdir(dirname(file), { recursive: true })
-      if (stopped()) return
-      const served = await this.#views.view(session.path)
-      if (!served) return
-      try {
-        if (!stopped()) await this.#write(session, key, file, stamp, served, stopped)
-      } finally {
-        served.release?.()
-      }
-    }
-    const drawing = draw().finally(() => this.#drawing.delete(key))
-    this.#drawing.set(key, drawing)
-    await drawing
-    if (!signal && !stopped() && this.#copied.get(key)?.stamp === stamp) uploads?.look()
-  }
-
-  async #write(session: Pick<Wanted, "harness" | "nativeId">, key: string, file: string, stamp: string, { view, ref }: CopySource, stopped: () => boolean): Promise<void> {
+    const stopped = () => this.#stopped || (signal ? signal.aborted : !this.#uploads || !this.#inScope.has(key))
+    if (stopped()) return
+    await mkdir(dirname(file), { recursive: true })
+    const served = await this.#views.view(session.path)
+    if (!served || stopped()) return
+    const { view, ref } = served
     if (ref.harness !== session.harness || ref.nativeId !== session.nativeId || ref.archived || ref.nativeArchived || ref.copyOnly) return
     const header: CopyHeader = { copy: COPY_FORMAT, harness: session.harness, nativeId: session.nativeId, translator: view.translator, total: view.total, stamp, at: this.#now() }
     if (ref.title) header.title = ref.title
@@ -463,7 +445,8 @@ export class ReadingCopies {
     // Its own name, streamed into and then placed (`writeCopy`, `placeCopy`): two copies at once shared `<file>.<pid>.tmp`.
     const temporary = `${file}.${randomUUID()}.${process.pid}.tmp`
     // A slice of entries at a time, as the view keeps them, the thread free between slices: a 146 MB copy written in
-    // one go held it 1 to 7 s. The source stays open through the last slice even if a newer view replaces it.
+    // one go held it 1 to 7 s. A view written again meanwhile is closed under the copy, which then waits for the next
+    // look, whose stamp is the new one's. What the copy before already holds isn't written again (`writeCopy`).
     const frames = this.#frames
     const slices = async function* () {
       for (let start = 0; start < view.total; start += COPY_SLICE_ENTRIES) {
@@ -481,7 +464,7 @@ export class ReadingCopies {
       written = await writeCopy(file, temporary, JSON.stringify(header), slices())
     } catch (error) {
       await rm(temporary, { force: true })
-      if (stopped()) return
+      if (this.#stopped) return
       this.#log("info", "a copy was left for the next look", { harness: session.harness, nativeId: session.nativeId, error: error instanceof Error ? error.message : String(error) })
       return
     }
@@ -493,10 +476,10 @@ export class ReadingCopies {
     const root = join(this.#folder, "files")
     const is = written.kept ? await statRecord(file) : null
     const rewritten = written.kept && is ? { path: file, ...written.kept, is } : undefined
-    if (stopped()) return
     await this.#open().capture({ harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
     await rm(uncaptured, { force: true })
     this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes })
+    if (!signal) this.#uploads?.look()
   }
 }
 

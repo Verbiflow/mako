@@ -290,7 +290,7 @@ export interface ThreadCatalog {
   readerHistory(): SessionReaderHistory
   list(filter?: { cwd?: string; harness?: string }): ThreadRef[]
   /** Account review sees duplicates beyond the rail cap, without placing anything on disk. */
-  reviewRows(paths?: ReadonlySet<string>): ThreadRef[]
+  reviewRows(): ThreadRef[]
   /** A reference needs every exact match, even a conflicting row past the rail's cap. */
   referenceRows(harness: string, id: string): ThreadRef[]
   /**
@@ -1976,12 +1976,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     daemonStatus,
     readerHistory,
     list: listThreads,
-    reviewRows(paths) {
-      // Discovery already indexed the older paths. Resolving a few archive entries must
-      // not sort the entire catalog and annotate every workspace on each report.
-      const refs = !paths ? catalogRefs({}) : daemon
-        ? [...paths].flatMap(path => mirror.get(path) ?? [])
-        : (catalog?.list() ?? []).filter(row => paths.has(row.path))
+    reviewRows() {
+      const refs = catalogRefs({})
       const placed = threadStore?.placedAlready(refs)
       const edges = threadEdges()
       return refs.map(ref => {

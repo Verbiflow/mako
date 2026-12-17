@@ -6,7 +6,7 @@ import { recordsOverHttp } from "@mako/protocol/records-http"
 import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
 import { CopyReader, type CopyScan } from "@mako/sessions/copy-reader"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
-import { LIVE_HISTORY_CHUNK_CHARS, PROJECT_PAGE_FRAMES, LiveHistoryCursorSchema, type LiveHistoryCursor, type LiveHistoryRead, type LiveHistoryChunk } from "../contracts/live-history.js"
+import { LIVE_HISTORY_CHUNK_CHARS, LiveHistoryCursorSchema, type LiveHistoryCursor, type LiveHistoryRead, type LiveHistoryChunk } from "../contracts/live-history.js"
 import { OwnerUnavailableError } from "../contracts/host-connection.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
 import type { CloudAccount } from "../usage/index.js"
@@ -104,12 +104,12 @@ const Page = z.lazy(() => z.object({
 
 /** A snapshot includes controls. Read only its page and refuse an oversized response. */
 async function readView(row: HistorySession, read: (input: LiveHistoryRead) => Promise<LiveHistoryChunk>, cursor?: Extract<HistoryPosition, { kind: "view" }>) {
-  let frame = await read(cursor ? { kind: "earlier", passive: "project", token: cursor.token, before: cursor.before } : { kind: "snapshot", passive: "project" })
-  if (frame.offset !== 0 || !frame.data.length) throw new Error("Missing history frame.")
+  let frame = await read(cursor ? { kind: "earlier", token: cursor.token, before: cursor.before } : { kind: "snapshot" })
+  if (frame.offset !== 0) throw new Error("Missing history frame.")
   let text = frame.data
   for (let part = 1; frame.next !== null; part++) {
     const { record, next: offset } = frame
-    if (part >= PROJECT_PAGE_FRAMES || offset !== text.length) throw new Error("History page too large or incomplete.")
+    if (part >= 4 || offset !== text.length) throw new Error("History page too large or incomplete.")
     frame = await read({ kind: "part", record, offset })
     if (frame.record !== record || frame.offset !== offset) throw new Error("History changed.")
     text += frame.data

@@ -2,7 +2,6 @@ import { lstat, stat } from "node:fs/promises"
 import { isAbsolute, join, sep } from "node:path"
 import type { Git, PreviewReader } from "@mako/git"
 import { callDigest, CarriedAuthSchema, type CarriedAuth } from "@mako/protocol/device-trust"
-import { PEER_FILES_DENIED } from "../contracts/host-connection.js"
 import { hostClient } from "../base/host-client.js"
 import { onWindows } from "../base/platform.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
@@ -17,6 +16,7 @@ import type { PeerHistoryAccess } from "./peer-history-access.js"
 import { withPublishedProject } from "./synced-project.js"
 
 export const workspaceChanged = "The remote workspace changed. Reopen the Thread from the sidebar."
+const workspaceDenied = "Check file access in Settings → Devices on the computer running this Thread."
 export type WorkspacePermission = (device: string, thread: string, digest: string, proof?: CarriedAuth) => Promise<() => Promise<boolean>>
 
 export function workspaceDigest({ source, folder, cwd, root, channel, args }: PeerWorkspaceRead) {
@@ -117,11 +117,11 @@ export async function readPeerWorkspace(request: PeerWorkspaceRead, proof: JsonV
   if (!caller.startsWith("gateway:desktop:") || !peerWorkspaceRead(channel) || !linkableLocalFolder(cwd, onWindows()) || !await owner.current())
     throw new Error(workspaceChanged)
   const device = caller.slice("gateway:desktop:".length)
-  if (!device || device === source.device) throw new Error(PEER_FILES_DENIED)
+  if (!device || device === source.device) throw new Error(workspaceDenied)
   return withPublishedProject(owner.access, owner.store, request, async (actual, place) => {
     if (cwd !== actual) throw new Error(workspaceChanged)
     const allowed = await owner.permission(device, source.thread, await workspaceDigest(request), proof === undefined ? undefined : CarriedAuthSchema.parse(proof))
-    if (!await allowed() || !await owner.current()) throw new Error(PEER_FILES_DENIED)
+    if (!await allowed() || !await owner.current()) throw new Error(workspaceDenied)
     const before = await checkout(cwd)
     const members = () => owner.store.worktrees().filter(row => pathInside(cwd, row.path))
     const registered = members()
@@ -146,7 +146,7 @@ export async function readPeerWorkspace(request: PeerWorkspaceRead, proof: JsonV
     if (root && selected?.root !== root) throw new Error(workspaceChanged)
     const answer = selected && (selecting || channel === "mako:git-status") ? selected : await reads[channel](request, git, owner.files)
     if (channel.startsWith("mako:git-") && git.target !== cwd && !registeredRoot(git.target)) throw new Error(workspaceChanged)
-    if (JSON.stringify(members()) !== JSON.stringify(registered) || await checkout(cwd) !== before || !await owner.current() || !await allowed()) throw new Error(PEER_FILES_DENIED)
+    if (JSON.stringify(members()) !== JSON.stringify(registered) || await checkout(cwd) !== before || !await owner.current() || !await allowed()) throw new Error(workspaceDenied)
     return answer
   })
 }

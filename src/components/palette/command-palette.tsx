@@ -1,4 +1,3 @@
-import { useCloudHistory } from "@/state/cloud-account"
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { BotIcon, ChevronRightIcon, FolderIcon, GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestIcon, InboxIcon, PlusIcon, SearchIcon, SettingsIcon, SlashIcon, SparklesIcon, TimerIcon, XIcon, ZapIcon } from "lucide-react"
@@ -382,7 +381,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
               ))
             )}
           </div>
-          <PaletteFooter row={active} scope={scope} onHistory={() => { close(true); search.history() }} />
+          <PaletteFooter row={active} scope={scope} />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
@@ -390,8 +389,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
 }
 
 /** The keys that do something for the row under the cursor, said along the bottom. */
-function PaletteFooter({ row, scope, onHistory }: { onHistory: () => void; row: PaletteRow | undefined; scope: PaletteScope | undefined }) {
-  const cloud = useCloudHistory()
+function PaletteFooter({ row, scope }: { row: PaletteRow | undefined; scope: PaletteScope | undefined }) {
   const item = row?.item
   return (
     <div data-palette-footer className="flex h-9 shrink-0 pointer-coarse:hidden items-center gap-4 bg-shell/60 px-4 text-label text-faint">
@@ -399,7 +397,6 @@ function PaletteFooter({ row, scope, onHistory }: { onHistory: () => void; row: 
       {item?.alternate ? <Hint keys={["⌘", "↩"]} label={item.alternate.label} /> : null}
       {item?.scope?.kind === "project" ? <Hint keys={["⇥"]} label={`In ${item.scope.name}`} /> : null}
       <span className="flex-1" />
-      {cloud && !scope ? <button type="button" className="text-muted-foreground hover:text-foreground" onClick={onHistory}>Cloud history</button> : null}
       {scope ? <Hint keys={["Esc"]} label="Back" /> : <Hint keys={["←", "→"]} label="Tabs" />}
     </div>
   )

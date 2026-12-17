@@ -1,4 +1,3 @@
-import { copyRefusals } from "@mako/host/contracts/copy-history"
 import { separatePromptFiles } from "@mako/host/contracts/prompt-attachments"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { CloudRecoveryError, hostInterruption, recoveryHold } from "@mako/host/contracts/host-connection"
@@ -18,7 +17,6 @@ import type { LiveActionInput, PromptAttachment } from "@/lib/types"
 import { readLiveSnapshot } from "@/state/live-history"
 import {
   acpStore,
-  refreshingCopy,
   updateAcpConversation,
   type LiveAcpConversation,
 } from "@/state/acp-state"
@@ -28,7 +26,7 @@ import { hostConnectionStore } from "@/state/host-connection"
 import { interruptSendingDraft } from "./send-recovery"
 import { modeSettled, refusedNarrowing } from "@/state/live-mode"
 import { DeliveryWaitError, WAITING_FOR_MAKO, quietTimer, waitsFor, withinPatience } from "@/state/delivery-policy"
-import { beginDelivery, commandId, deliveryState, durableAttachments, hasMessageReceipt, messageRequestId, pendingMessages, refusedDelivery, retryRefusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
+import { beginDelivery, commandId, deliveryState, durableAttachments, hasMessageReceipt, messageRequestId, pendingMessages, refusedDelivery, saveMessage, settleMessage, type OutboxCommand } from "@/state/message-outbox"
 
 /** A conversation ID alone cannot authorize an unsent message after another sign-in or a change of owner. */
 export function remoteDestination(id: string): string | undefined {
@@ -171,18 +169,16 @@ function holdsBack(id: string, requestId: string): string | undefined {
  */
 export function sendTo(
   id: string, text: string, attachments: PromptAttachment[] = [],
-  requestId: string = messageRequestId(attachments), bindingId?: string, intent?: "queue" | "live"
+  requestId: string = messageRequestId(attachments), bindingId?: string
 ): Promise<boolean> {
   if (cloudHold(id)) return Promise.resolve(false)
   const existing = deliveries.get(requestId)
   if (existing) return existing
   if (dispatched.has(requestId) || deliveryState(requestId) === "checking") return Promise.resolve(true)
   const current = acpStore.get().conversations[id]
-  if (current?.kind === "live" && refreshingCopy(current)) return Promise.resolve(false)
   if (current?.kind === "live") stagePrompt(id, { id: requestId, text, attachments: durableAttachments(attachments), bindingId })
   const destination = remoteDestination(id)
-  const queueOnly = (intent ? intent === "queue" : current?.kind === "live" && !!current.copy) || undefined
-  const delivery = inLane(id, () => attemptSend(id, text, attachments, requestId, bindingId, destination, queueOnly))
+  const delivery = inLane(id, () => attemptSend(id, text, attachments, requestId, bindingId, destination))
     .finally(() => deliveries.delete(requestId))
   deliveries.set(requestId, delivery)
   return delivery
@@ -194,8 +190,7 @@ async function attemptSend(
   attachments: PromptAttachment[],
   requestId: string,
   bindingId: string | undefined,
-  destination: string | undefined,
-  queueOnly?: true
+  destination: string | undefined
 ): Promise<boolean> {
   const current = acpStore.get().conversations[id]
   if (!current || current.kind !== "live" || !hasBridge()) return false
@@ -218,8 +213,7 @@ async function attemptSend(
       pendingPrompts: conversation.pendingPrompts?.map((prompt) => prompt.id === requestId ? { ...prompt, delivery: { tuning } } : prompt),
     }))
     if (destination !== remoteDestination(id)) throw new Error(CHANGED_DESTINATION)
-    if (queueOnly && bindingId) throw new Error(CHANGED_DESTINATION)
-    saveMessage({ kind: "prompt", destination, queueOnly, conversationId: id, requestId, text, attachments, bindingId, tuning })
+    saveMessage({ kind: "prompt", destination, conversationId: id, requestId, text, attachments, bindingId, tuning })
     const held = holdsBack(id, requestId)
     if (held) {
       markWaiting(id, requestId, held)
@@ -230,7 +224,7 @@ async function attemptSend(
     if (refusal) throw new Error(refusal)
     await dispatch(id, requestId, "prompt", destination, attachments, async prepared => {
       if (bindingId) await getMako().liveContinue(id, bindingId, requestId, text, prepared, tuning)
-      else await getMako().livePrompt(id, requestId, text, prepared, tuning, queueOnly ? "queue" : undefined)
+      else await getMako().livePrompt(id, requestId, text, prepared, tuning)
       settleMessage(requestId)
       updateAcpConversation(id, (conversation) => ({ ...conversation, pendingPrompts: conversation.pendingPrompts?.map((prompt) =>
         prompt.id === requestId ? { ...prompt, unconfirmed: false, checking: false, waiting: undefined } : prompt) }))
@@ -465,11 +459,8 @@ export async function resumeMessage(command: Extract<OutboxCommand, { kind: "ste
     await sendTo(id, text, attachments, requestId, current.replyBindingId)
   } else if (delivery === "checking" || action?.state.kind === "dispatching") {
     markWaiting(id, requestId, "Delivery hasn’t been confirmed")
-  } else if (!steer && command.queueOnly && !current.copy) {
-    refusedDelivery(requestId, "prompt", true)
-    markWaiting(id, requestId, copyRefusals.returned)
   } else if (steer) await steerTo(id, text, attachments, requestId)
-  else await sendTo(id, text, attachments, requestId, command.bindingId, command.queueOnly ? "queue" : "live")
+  else await sendTo(id, text, attachments, requestId, command.bindingId)
 }
 
 /** Read each conversation once. Only messages known to be unsent can leave the outbox. */
@@ -502,10 +493,9 @@ export async function recoverPendingPrompts(ids?: string[], hydrated: ReadonlySe
 export function sendWaitingNow(conversation: string, requestId?: string): Promise<void> {
   if (cloudHold(conversation)) return Promise.resolve()
   if (requestId && deliveryState(requestId) === "refused") {
-    const current = acpStore.get().conversations[conversation]
-    if (current?.kind !== "live" || refreshingCopy(current) || current.readRefusal) return Promise.resolve()
-    if (current.pendingPrompts?.some(each => each.id === requestId && each.refused)) {
-      retryRefusedDelivery(requestId, !!current.copy)
+    const prompt = acpStore.get().conversations[conversation]?.pendingPrompts?.find(each => each.id === requestId)
+    if (prompt?.refused) {
+      refusedDelivery(requestId, prompt.steering ? "steer" : "prompt")
       markWaiting(conversation, requestId, WAITING_FOR_MAKO)
     }
   }
@@ -584,8 +574,7 @@ export type QueueTarget =
 export async function editQueuedPrompt(
   target: QueueTarget,
   request: Pick<PendingPrompt, "id" | "text">,
-  change: QueuedPromptEdit["change"],
-  waiting?: true
+  change: QueuedPromptEdit["change"]
 ): Promise<void> {
   const input = { requestId: request.id, expectedText: request.text, change }
   if (target.kind === "native") {
@@ -594,9 +583,6 @@ export async function editQueuedPrompt(
     if (threadsStore.get().nativeRequests === previous)
       threadsStore.set({ nativeRequests: updated })
   } else {
-    const current = acpStore.get().conversations[target.id]
-    const copy = current?.kind === "live" && current.copy
-    if (waiting && !copy) throw new Error(copyRefusals.returned)
-    await readLive(target.id, () => getMako().liveEditQueued(target.id, input, copy ? "queue" : undefined))
+    await readLive(target.id, () => getMako().liveEditQueued(target.id, input))
   }
 }

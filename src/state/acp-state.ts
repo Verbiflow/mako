@@ -164,8 +164,6 @@ export function stopLabel(live?: LiveAcpConversation | null): string | undefined
 }
 
 export interface LiveAcpConversation extends AcpConversationBase {
-  /** A previously refused workspace can become readable without a new transcript revision. */
-  workspaceProof?: number
   /** An explicit owner refusal closes the transcript until a fresh authorized read. */
   readRefusal?: import("@mako/host/contracts/host-connection").PeerRefusal
   kind: "live"

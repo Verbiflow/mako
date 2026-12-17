@@ -164,7 +164,6 @@ export const HOST_CHANNELS = [
   "mako:cloud-devices",
   "mako:cloud-global-instructions",
   "mako:cloud-global-instructions-decide",
-  "mako:cloud-history",
   "mako:cloud-keep-awake",
   "mako:cloud-machine-time",
   "mako:cloud-offer-projects",

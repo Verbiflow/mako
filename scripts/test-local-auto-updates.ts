@@ -135,30 +135,6 @@ function make(builder: AutoUpdateBuilder, hooks: AutoUpdateLifecycle, file: stri
 }
 
 try {
-  {
-    const revision = "a".repeat(40)
-    const builder = fakeBuilder(revision, () => false)
-    const { lifecycle, hooks } = fakeLifecycle()
-    const { auto, machine } = make(builder, hooks, join(root, "closing/auto.json"))
-    await auto.start()
-    await auto.look()
-    builder.set({ kind: "ready", build: built(revision), changes: null, from: "upstream", automatic: true })
-    auto.builderChanged()
-    advance(timing.quietMs + 1)
-    let closed = false
-    hooks.working = () => {
-      assert.equal(closed, false, "a late idle result cannot read the closed work store")
-      return false
-    }
-    Object.defineProperty(machine, "idle", { get() {
-      closed = true
-      void auto.stop()
-      return 600
-    } })
-    await auto.tick()
-    assert.ok(closed)
-    assert.equal(lifecycle.installs, 0)
-  }
   // ── The scheduler ─────────────────────────────────────────────────────────
   {
     const upstream = "1".repeat(40)

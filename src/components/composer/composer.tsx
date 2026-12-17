@@ -979,7 +979,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       if (!deliver && awayLive?.elsewhere) {
         const selected = activeLiveAcp(acpStore.get())
         if (selected?.key !== awayLive.key || destination !== remoteDestination(selected.key) ||
-            selected.replyBindingId !== awayLive.replyBindingId || (awayLive.copy && !selected.copy) || draftOnlyCopy(selected)) return
+            selected.replyBindingId !== awayLive.replyBindingId || draftOnlyCopy(selected)) return
       }
       if (feedback || staged.some(item => item.feedback) || attachments.current().some(item => item.feedback)) {
         const here = currentOnScreen()

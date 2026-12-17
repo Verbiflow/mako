@@ -71,7 +71,7 @@ export interface SettledBases {
 type SourcesAccess = Pick<LiveAccess,
   "dependencies" | "admission" | "load" | "loadSliced" | "require" | "resident" | "residents" | "add" | "actor" | "register" |
   "stamp" | "snapshot" | "summaries" | "sameSession" | "flush" | "pending" | "reconcileQuestions" | "scheduleHibernation" |
-  "release" | "hasActiveWork" | "isWorking" | "restoreBase">
+  "release" | "hasActiveWork" | "isWorking">
 
 /**
  * Where each conversation's history comes from and where its native session
@@ -381,19 +381,10 @@ export class LiveSources {
           return
         }
         this.pagesRead.delete(resident)
-        // A memory sweep drops this page. Restoring it advances the window's revision.
-        // Review still verifies the underlying native record and the journal independently.
-        const inheritedChanged = recordStart !== undefined && snapshot.baseSupplied !== merged.supplied
-        if (!stale && !inheritedChanged && baseUnread(now) && !now.historyFailure && !source.span &&
-          now.control?.bindings.length === 1 && page.ref.path === source.path && !page.unread?.length &&
-          page.entries.length === page.total && baseKeptBecause({ ...now, base: merged.base }) === null) {
-          this.access.restoreBase(resident, merged.base)
-          break
-        }
         resident.snapshot = {
           ...now, base: merged.base, historyFailure: undefined,
           // Read again, the inherited turns hold what the parent's history gives them now, or nothing when it gives none.
-          ...inheritedChanged && {
+          ...recordStart !== undefined && snapshot.baseSupplied !== merged.supplied && {
             baseLiveStart: merged.liveStart ?? recordStart, baseSupplied: merged.supplied ?? (snapshot.baseSupplied === undefined ? undefined : 0),
           },
         }

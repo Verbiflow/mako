@@ -267,10 +267,6 @@ names each and fails when one arrives or leaves.
 
 ### Building and installing by itself
 
-Shutdown stops both the lifecycle timer and automatic update checks before the
-work store closes. A late idle reading cannot start an install. The menu bar can
-close while recovering from a lost host, so its last refresh leaves the tray alone.
-
 A locally signed install keeps itself current with no step of the person's (approved 2026-12-09:
 "auto build + install when idle"). `application/local-auto-updates.ts` drives Settings' own builder
 (`LocalUpdates`) and the lifecycle; Settings › Maintenance shows it under "Builds and installs itself when

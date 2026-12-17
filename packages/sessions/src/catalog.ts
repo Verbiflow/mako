@@ -2186,14 +2186,7 @@ export class SessionCatalog {
       // What a copy holds goes to the account: the values held here are hidden in it, as in what the host reads.
       view: async (path) => {
         const served = await this.served(path, true)
-        if (!served) return null
-        const release = served.view.retain?.()
-        try {
-          return { ref: served.ref, view: hiddenView(served.view, (await this.held?.current()) ?? null), release }
-        } catch (error) {
-          release?.()
-          throw error
-        }
+        return served && { ...served, view: hiddenView(served.view, (await this.held?.current()) ?? null) }
       },
       stamp: (path) => this.stampOf(path),
       translator: (harness) => this.translators(harness),

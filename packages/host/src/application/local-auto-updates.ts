@@ -224,7 +224,6 @@ export class LocalAutoUpdates {
       if (error.code !== "ENOENT") hostWarn("updates", "the automatic update's saved state couldn't be read; it starts on", { error: error.message })
       return null
     }).catch(() => null)
-    if (this.#stopped) return
     this.#on = saved?.on ?? true
     this.#failed = saved?.failed ?? null
     await this.#readInstall(saved?.install ?? null)
@@ -405,13 +404,13 @@ export class LocalAutoUpdates {
       hostLog("updates", "the Mac's memory is under pressure; the automatic update builds later", { memory: machine.memory, revision: commit.slice(0, 12) })
       return this.#timing.busyRetryMs
     }
-    if (this.#stopped || !this.#on || builder.building) return this.#interval()
+    if (builder.building) return this.#interval()
     const waiting = builder.snapshot().local
     if (waiting.kind === "ready") {
       if (!waiting.automatic || await builder.readyHas(commit)) return this.#interval()
       // Read again after every wait above: an install asked meanwhile, or the person's own build, keeps the one waiting.
       const now = builder.snapshot().local
-      if (this.#stopped || !this.#on || this.#step.kind !== "waiting" || lifecycle.pending() || builder.building || now.kind !== "ready" || !now.automatic) return this.#interval()
+      if (this.#step.kind !== "waiting" || lifecycle.pending() || builder.building || now.kind !== "ready" || !now.automatic) return this.#interval()
       hostLog("updates", "the upstream moved past the automatic update waiting to install; building the newest in its place", { waiting: this.#step.revision.slice(0, 12), revision: commit.slice(0, 12) })
     } else hostLog("updates", "the upstream has a commit the running build lacks; building it by itself", { revision: commit.slice(0, 12), upstream: reading.upstream.name })
     this.#step = { kind: "building", revision: commit }
@@ -435,7 +434,6 @@ export class LocalAutoUpdates {
       if (step.kind === "building") this.#working()
       if (!this.#on || step.kind !== "waiting") return
       const verdict = await this.#waitingFor(step)
-      if (this.#stopped || !this.#on || this.#step !== step) return
       if ("wait" in verdict) {
         if (verdict.wait !== step.for) this.#step = { ...step, for: verdict.wait }
         return
@@ -445,7 +443,6 @@ export class LocalAutoUpdates {
       this.#options.changed()
       this.#install = { revision: step.revision, at: new Date(this.#now()).toISOString(), handedOff }
       await this.#save()
-      if (this.#stopped || !this.#on) return
       if (handedOff) hostLog("updates", "agents kept working past the safe point and nobody is at the Mac; installing the automatic update, their turns going on after it", { revision: step.revision.slice(0, 12), turns: handedOff })
       else hostLog("updates", "agents are quiet and nobody is at the Mac; installing the automatic update", { revision: step.revision.slice(0, 12) })
       const { lifecycle } = this.#options
@@ -458,7 +455,7 @@ export class LocalAutoUpdates {
       if (this.#step.kind === "installing") this.#step = { ...step, for: "turns" }
     } finally {
       this.#ticking = false
-      if (!this.#stopped && JSON.stringify(this.#step) !== before) this.#options.changed()
+      if (JSON.stringify(this.#step) !== before) this.#options.changed()
       if (this.#step.kind === "waiting" || this.#step.kind === "building") this.#tickSoon()
     }
   }
@@ -479,7 +476,6 @@ export class LocalAutoUpdates {
     if (local.kind === "ready" && local.performance) return { wait: "performance" }
     if (!this.#options.harnessBuildsReady()) return { wait: "harness-builds" }
     const idle = await this.#options.idleSeconds().catch(() => undefined)
-    if (this.#stopped || !this.#on || this.#step !== step) return { wait: "pending" }
     if (idle !== undefined && idle < this.#timing.awaySeconds) return { wait: "person" }
     // Read last: the person may have started a turn while the Mac was read.
     if (quiet && !this.#working()) return { install: "quiet" }

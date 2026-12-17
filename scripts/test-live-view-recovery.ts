@@ -6,7 +6,6 @@ import { mock } from "node:test"
 import { setImmediate as tick, setTimeout as sleep } from "node:timers/promises"
 import { toast } from "sonner"
 import { finsAsChildren, listedFins, rollup } from "@mako/host/contracts/children"
-import { peerPage } from "@mako/host/conversations/peer-reading-page"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
@@ -25,7 +24,7 @@ const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLiv
 const { loadLiveHistoryDetail } = await import("../src/state/live-history")
 const { transcriptOwner, resolveBatches } = await import("../src/state/transcript-owner")
 installMockBridge()
-const errors = mock.method(toast, "error", () => "fixture")
+mock.method(toast, "error", () => "fixture")
 mock.method(console, "warn", () => {})
 
 function conversation(n: number, turns: number): LiveSnapshot {
@@ -39,36 +38,6 @@ const window = (id: string) => {
   const held = acpStore.get().conversations[id]
   assert.ok(held?.kind === "live" && held.history)
   return held
-}
-
-{
-  // The background reader stops at its own byte limit even when the owner has more parts.
-  const reader = new LiveHistoryReader()
-  const owner = conversation(99, 1)
-  const id = owner.session.id
-  const text = "x".repeat(3 * 1024 * 1024)
-  let frames = 0
-  for (let i = 0; i < 40; i++) {
-    const source = conversation(100 + i, 0)
-    source.blocks = [{ type: "text", text }]
-    const row = { conversation: source.session.id, thread: auditId(i), session: auditId(i + 1), account: "account",
-      device: "peer", generation: 1, harness: source.session.harness, activity: Date.now(), revision: "one", online: true }
-    assert.equal(await peerPage(row, undefined, input => {
-      frames++
-      return reader.read(row.conversation, input, async () => source)
-    }), undefined)
-  }
-  mock.method(getMako(), "liveRead", (asked: string, input: LiveHistoryRead) =>
-    reader.read(asked, input, async () => owner))
-  listLive([owner])
-  acpStore.set({ activeKey: id })
-  assert.equal(frames, 40, "oversized peer pages stop at the owner")
-  assert.ok(await hydrateLive(id))
-  assert.equal(window(id).revision, owner.revision)
-  assert.equal(errors.mock.callCount(), 0)
-  console.log("PASS: 40 oversized reading copies leave the selected window available without a refresh error")
-  acpStore.set({ activeKey: null })
-  unlistLive([id])
 }
 
 {

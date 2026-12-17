@@ -2391,25 +2391,6 @@ const inputs = {
   "mako:cloud-devices": () => z.tuple([]),
   "mako:cloud-global-instructions": () => z.tuple([]),
   "mako:cloud-global-instructions-decide": () => z.tuple([z.boolean()]),
-  "mako:cloud-history": () =>
-    z.tuple([
-      z.union([
-        z.object({ kind: z.literal("start"), folder: z.string().optional() }),
-        z.object({ kind: z.literal("more"), cursor: z.string() }),
-        z.object({ kind: z.literal("fins"), id: z.string() }),
-        z.object({
-          kind: z.literal("open"),
-          id: z.string(),
-          cached: z.string().optional(),
-        }),
-        z.object({
-          kind: z.literal("earlier"),
-          id: z.string(),
-          cursor: z.string(),
-        }),
-        z.object({ kind: z.literal("close") }),
-      ]),
-    ]),
   "mako:cloud-keep-awake": () =>
     z.tuple([z.string(), z.union([z.null(), z.number()]).optional()]),
   "mako:cloud-machine-time": () => z.tuple([]),
@@ -3297,8 +3278,7 @@ const inputs = {
     ]),
   "mako:live-continue-with-history": () => z.tuple([z.string(), z.string()]),
   "mako:live-earlier": () => z.tuple([z.string()]),
-  "mako:live-edit-queued": () =>
-    z.tuple([z.string(), sharedInput7(), z.literal("queue").optional()]),
+  "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput7()]),
   "mako:live-files-find": () =>
     z.tuple([z.string(), z.string(), z.number().optional()]),
   "mako:live-files-folders": () =>
@@ -3421,17 +3401,14 @@ const inputs = {
         })
         .optional(),
       z
-        .union([
-          z.literal("queue"),
-          z.object({
-            actor: z
-              .object({
-                kind: z.literal("service"),
-                name: z.literal("turn-wait"),
-              })
-              .optional(),
-          }),
-        ])
+        .object({
+          actor: z
+            .object({
+              kind: z.literal("service"),
+              name: z.literal("turn-wait"),
+            })
+            .optional(),
+        })
         .optional(),
       z
         .object({
@@ -3457,9 +3434,6 @@ const inputs = {
         z.object({
           kind: z.literal("snapshot"),
           wide: z.literal(true).optional(),
-          passive: z
-            .union([z.literal("project"), z.literal("peer")])
-            .optional(),
           opening: z.literal(true).optional(),
           outputs: z.union([z.literal(true), z.array(z.string())]).optional(),
           from: z.object({ blocks: z.number(), base: z.number() }).optional(),
@@ -3472,9 +3446,6 @@ const inputs = {
           kind: z.literal("earlier"),
           token: z.string(),
           before: z.object({ blocks: z.number(), base: z.number() }),
-          passive: z
-            .union([z.literal("project"), z.literal("peer")])
-            .optional(),
         }),
         z.object({
           kind: z.literal("range"),
@@ -6236,7 +6207,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-devices", "usage"],
   ["mako:cloud-global-instructions", "workspaces"],
   ["mako:cloud-global-instructions-decide", "workspaces"],
-  ["mako:cloud-history", "usage"],
   ["mako:cloud-keep-awake", "conversations"],
   ["mako:cloud-machine-time", "conversations"],
   ["mako:cloud-offer-projects", "conversations"],

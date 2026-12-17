@@ -24,15 +24,14 @@ interface DesktopOptions {
   connected(): Promise<{ deviceId: string; session: ClientSession }>
   authorized(key: PeerReadingKey): boolean
   roster: NonNullable<PeerReadingOptions["roster"]>
-  released(id: string, resumed: boolean): void
+  released(id: string): void
   accessChanged(id: string, refusal: PeerRefusal | null): void
 }
 
 type Viewers = Map<string, "offline" | "recovering" | "preview">
 type Grant = { current: string; devices: readonly { id: string; kind?: string }[] }
-type Head = { row: PeerReadingRow; read: number; current?: () => boolean; prior?: Confirmed; restored?: () => boolean }
+type Head = { row: PeerReadingRow; read: number; current?: () => boolean; prior?: Confirmed }
 type Confirmed = { token: string; epoch: string; revision: number; current(): boolean }
-const OwnerPage = z.lazy(() => z.object({ copy: z.never().optional(), blocks: z.array(z.unknown()), requests: z.array(z.unknown()) }))
 const WatchedPage = z.lazy(() => z.object({ history: z.object({ token: z.uuid() }) }))
 const Unchanged = z.lazy(() => z.object({
   kind: z.literal("unchanged"), token: z.uuid(), epoch: z.string(), revision: z.int().nonnegative(),
@@ -45,9 +44,10 @@ export class DesktopPeerReading {
   readonly #options: DesktopOptions
   readonly #window: PeerReadingWindow
   readonly #rows = new Map<string, PeerReadingRow>()
-  readonly #answers = new WeakMap<PeerReadingRow, { count: number; issued?: number }>()
+  readonly #answers = new WeakMap<PeerReadingRow, { count: number }>()
   readonly #readers = new Map<string, Viewers>()
   readonly #confirmed = new WeakMap<PeerReadingRow, Confirmed>()
+  readonly #issued = new WeakMap<PeerReadingRow, number>()
   readonly #pending = new Map<string, Pending>()
   #devices = new Set<string>()
   #members?: Set<string>
@@ -263,7 +263,7 @@ export class DesktopPeerReading {
   answers(row: PeerReadingRow) {
     const previous = this.#answers.get(row)
     if (previous) return previous
-    const answers = { count: 0, issued: undefined }
+    const answers = { count: 0 }
     this.#answers.set(row, answers)
     return answers
   }
@@ -409,7 +409,7 @@ export class DesktopPeerReading {
   #release(id: string, live = false): void {
     if (!live) for (const [record, head] of this.#pending) if (head.row.conversation === id) this.#pending.delete(record)
     this.#readers.delete(id)
-    this.#options.released(id, live)
+    this.#options.released(id)
     const row = this.#rows.get(id)
     if (row) this.#window.release(row)
   }
@@ -417,17 +417,16 @@ export class DesktopPeerReading {
   /** A returning owner may still be streaming a multipart answer. Release only the old copy. */
   resumed(id: string, client: string, channel: string, value: EncodedValue): void {
     const readers = this.#readers.get(id)
-    if (!readers || !this.recovering(id, client)) return
-    // A listed Session can return no page. Its saved display is still draft-only.
-    if (!value || value === "null") return
-    if (channel === "mako:live-read") {
-      const first = LiveHistoryChunkSchema.safeParse(decodeRuntimeValue(value)).data
-      if (!first?.data || first.data === "null") return
-    }
-    if (readers.get(client) === "preview") {
+    if (readers?.get(client) === "preview") {
+      // A listed Session can return no page. Its saved display is still draft-only.
+      if (!value || value === "null") return
+      if (channel === "mako:live-read") {
+        const first = LiveHistoryChunkSchema.safeParse(decodeRuntimeValue(value)).data
+        if (!first?.data || first.data === "null") return
+      }
       readers.delete(client)
       if (!readers.size) this.#readers.delete(id)
-    } else if (readers.delete(client) && !readers.size) this.#release(id, true)
+    } else if (readers?.get(client) === "recovering" && readers.delete(client) && !readers.size) this.#release(id, true)
   }
 
   release(id: string, client?: string): void {
@@ -468,26 +467,22 @@ export class DesktopPeerReading {
   }
 
   /** Called inside the shared request, once per actual newest read, before any network work. */
-  foreground(id: string, channel: string, args: readonly unknown[], current?: () => boolean, restored?: () => boolean) {
+  foreground(id: string, channel: string, args: readonly unknown[], current?: () => boolean) {
     const row = this.#rows.get(id)
-    if (!row || (!row.online && !restored) || !this.authorized(row)) return
+    if (!row?.online || !this.authorized(row)) return
     const input = channel === "mako:live-read" ? LiveHistoryReadSchema.parse(args[1]) : undefined
     if (channel !== "mako:live-snapshot" && input?.kind !== "snapshot" && input?.kind !== "part") return
     // A new subscription cannot reuse this answer on its own. An owner response
     // confirming the exact token can bind it to the new subscription again.
     const prior = input?.kind === "snapshot" && input.ifCurrent ? this.#confirmed.get(row) : undefined
-    const head = input?.kind === "part" ? this.#pending.get(input.record) : { row, read: this.#window.beginRead(), current, prior, restored }
+    const head = input?.kind === "part" ? this.#pending.get(input.record) : { row, read: this.#window.beginRead(), current, prior }
     if (head && input?.kind !== "part") {
-      this.answers(row).issued = head.read
+      this.#issued.set(row, head.read)
       this.#confirmed.delete(row)
     }
-    if (!head) return
+    if (!head || head.row !== row) return
     const observe = (value: EncodedValue) => {
-      const latest = this.#rows.get(id)
-      if (!value || value.length > 2 * 1024 * 1024 || !latest || !this.authorized(latest)) return
-      // A stream frame can reach us before its page. Only a read for the same
-      // listing can still prove delivery, and the page must cover that frame.
-      if (latest !== head.row && (!head.restored || this.answers(head.row) !== this.answers(latest))) return
+      if (!value || value.length > 2 * 1024 * 1024 || this.#rows.get(id) !== row || !this.authorized(row)) return
       try {
         if (!input) return this.#observe(head, value)
         const chunk = LiveHistoryChunkSchema.parse(decodeRuntimeValue(value))
@@ -531,18 +526,9 @@ export class DesktopPeerReading {
     const { row, read, current } = head
     if (Buffer.byteLength(text) > 2 * 1024 * 1024) return
     const snapshot = decodeRuntimeValue(text)
-    // A quiet listing pauses cache work. Only a complete, current owner page can
-    // override that notice, even if the passive check succeeded for a sibling.
-    if (head.restored) {
-      const latest = this.current(row.conversation)
-      if (!latest || this.answers(row).issued !== read || !OwnerPage.safeParse(snapshot).success ||
-          !peerIdentity(latest, snapshot)?.epoch || !head.restored()) return
-      if (this.#window.refusal(latest)) this.#window.confirmAccess(latest)
-      return
-    }
     const same = head.prior && Unchanged.safeParse(snapshot).data
     if (!same) this.#window.observe(this.#effective(row), snapshot, read)
-    if (!current?.() || this.answers(row).issued !== read || !this.#eligible(row)) return
+    if (!current?.() || this.#issued.get(row) !== read || !this.#eligible(row)) return
     if (same && head.prior) {
       if (same.token === head.prior.token && same.revision === head.prior.revision && same.epoch === head.prior.epoch &&
           (row.displayRevision === undefined || row.displayRevision === same.revision) &&
