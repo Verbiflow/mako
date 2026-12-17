@@ -1,4 +1,4 @@
-import { assetDigest } from "../contracts/retained-image.js"
+import { PEER_FILES_DENIED } from "../contracts/host-connection.js"
 import { openStaged, REATTACH } from "../base/staged-attachments.js"
 import type { Git } from "@mako/git"
 import { confinedRoots, openConfined, type KeptFile } from "./confined-read.js"
@@ -47,7 +47,7 @@ type ConversationDataDir = () => Promise<string | string[] | undefined>
  * else comes back `withheld`, so an answer's `![](~/.ssh/id_rsa)` stays a
  * link rather than a key on screen.
  */
-type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; preview?: boolean; confined?: boolean; kept?: KeptFile; generated?: GeneratedFile }
+type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; preview?: boolean; confined?: boolean | "transcript"; kept?: KeptFile; generated?: GeneratedFile }
 
 /**
  * Said of a file another device asked for that resolves, after its symlinks, outside the Thread's folders (its folder,
@@ -174,27 +174,19 @@ export class WorkspaceFiles {
    * applied — a truncated file that does not say so is a lie about the code.
    */
   async read(requested: string, options?: FileReadOptions): Promise<FileContents> {
-    // Check a retained tool image before a cold prompt lookup walks the request rows.
-    const image = options?.confined && assetDigest(requested) ? options.generated : undefined
-    if (image) {
-      const retained = await image()
-      if (retained) return retained
-    }
-    // An absolute link may outlive the original. Ask only for that exact output, even on a miss.
-    const located = options?.confined && options.generated && isAbsolute(requested)
-      ? { path: requested, absolute: requested }
-      : await this.locate(requested, options)
-    const { path } = located
-    // Another device's read is opened once, verified, and read only through that descriptor (`openConfined`).
-    const confined = options?.confined
-      ? await openConfined(located.absolute, await confinedRoots([this.cwdValue, await this.git.root().catch(() => null), await options.dataDir?.()].flat()), options.kept)
-      : undefined
-    if (options?.confined && !confined) {
-      const withheld = options.preview && options.generated ? "Open this link to check for a saved copy." : OUTSIDE_THREAD_WORDS
-      return (image ? undefined : await options.generated?.()) ?? { path, contents: "", size: 0, binary: false, truncated: false, withheld }
-    }
+    // Transcript readers get no workspace roots, suffix search, or clues about which names exist.
+    const transcript = options?.confined === "transcript"
+    const output = transcript && await options.generated?.()
+    if (output) return output
+    const { path, absolute } = transcript ? { path: requested, absolute: requested } : await this.locate(requested, options)
+    // Every remote read goes through the descriptor the owner verified.
+    const roots = options?.confined && !transcript
+      ? await confinedRoots([this.cwdValue, await this.git.root().catch(() => null), await options.dataDir?.()].flat()) : []
+    const confined = options?.confined && isAbsolute(absolute) ? await openConfined(absolute, roots, options.kept) : undefined
+    if (options?.confined && !confined)
+      return { path, contents: "", size: 0, binary: false, truncated: false, withheld: transcript ? PEER_FILES_DENIED : OUTSIDE_THREAD_WORDS }
     try {
-      return await this.readAt(path, confined?.real ?? located.absolute, options, confined?.handle, confined?.bytes)
+      return await this.readAt(path, confined?.real ?? absolute, options, confined?.handle, confined?.bytes)
     } finally {
       await confined?.handle.close()
     }
@@ -220,10 +212,10 @@ export class WorkspaceFiles {
     } finally {
       if (!held) await prefixFile.close()
     }
-    const mimeType = await fileContentType(path, prefix)
+    const mimeType = await fileContentType(options?.confined === "transcript" ? absolute : path, prefix)
     const media = mediaForContentType(mimeType)
     const page = mimeType === "text/html"
-    if (options?.preview && !(media && media.media !== "spreadsheet") && !page && !(await this.inside(absolute, options.dataDir)))
+    if (options?.preview && !(media && media.media !== "spreadsheet") && !page && (options.confined === "transcript" || !(await this.inside(absolute, options.dataDir))))
       return { path, contents: "", size: info.size, binary: false, truncated: false, mimeType, withheld: "It's outside this Thread's folders, so it isn't previewed. Open it to read it." }
     const identity = fileIdentity(info)
     const diagnostic = diagnosticFormat(path)
@@ -303,8 +295,10 @@ export class WorkspaceFiles {
         binary: false,
         truncated: info.size > FILE_VIEW_LIMIT,
         artifactPreview,
-        // A page is shown by URL, so it loads the styles, scripts and pictures beside it.
-        ...(page && { mimeType, previewUrl: filePreviewUrl(absolute, identity, { folder: true, root: await this.rootOf(absolute, options?.dataDir) }) }),
+        // A retained gallery page has a dedicated folder of assets. A verified prompt attachment shares
+        // storage with other conversations and may grant only its own bytes.
+        ...(page && { mimeType, previewUrl: filePreviewUrl(absolute, identity, options?.confined === "transcript"
+          ? { folder: !verified } : { folder: true, root: await this.rootOf(absolute, options?.dataDir) }) }),
       }
     } finally {
       if (!held) await handle.close()
@@ -453,9 +447,8 @@ export class ConversationFiles {
     this.watch = watch
   }
 
-  /** `confined`: the caller is another device, through the gateway, which reads only the Thread's folders. */
-  /** `kept`: whether a resolved path outside the Thread's folders is one of its conversation's kept media copies. */
-  read(cwd: string, path: string, dataDir?: ConversationDataDir, purpose?: FileReadPurpose, confined = false, kept?: KeptFile, generated?: GeneratedFile): Promise<FileContents> {
+  /** A confined workspace read accepts the Thread's roots. A transcript read accepts only retained copies and verified outputs. */
+  read(cwd: string, path: string, dataDir?: ConversationDataDir, purpose?: FileReadPurpose, confined: boolean | "transcript" = false, kept?: KeptFile, generated?: GeneratedFile): Promise<FileContents> {
     const key = resolve(cwd)
     const now = Date.now()
     for (const [folder, held] of this.held)

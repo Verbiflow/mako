@@ -372,7 +372,7 @@ test("another device's conversation keeps where it runs through its live batches
   for (const device of [box, studio]) {
     const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
       runtimeId: `d-${device}`, build: "test",
-      invoke: async (channel, args) => JSON.stringify(channel === "mako:resolve-file-references" || channel === "mako:live-turn-media"
+      invoke: async (channel, args) => JSON.stringify(channel === "mako:live-turn-media"
         ? { device, args }
         : channel === "mako:thread-app"
         ? { ...app, project: device, address: { host: "app.thread.localhost", port: 20000 } }
@@ -417,14 +417,13 @@ test("another device's conversation keeps where it runs through its live batches
   }
   // Enrich the answer on the device that owns it, even with another conversation in front.
   const spellings = ["tracker.ts", "src/notes.md:9", `${folder}/shot.png`]
-  for (const [channel, args] of [
-    ["mako:resolve-file-references", [{ liveId: onStudio, asOf: 123 }, spellings]],
-    ["mako:live-turn-media", [onStudio, [{ path: spellings[2], callId: "show", evidence: "shown" }]]],
-  ] as const) {
-    const reply = await router.route(channel, new HostCallInputs().of(channel).parse(args))
-    assert.ok(reply.handled, channel)
-    assert.deepEqual(decodeRuntimeValue(reply.value), { device: studio, args })
-  }
+  const checks = [onStudio, [{ path: spellings[2], callId: "show", evidence: "shown" }]]
+  const media = await router.route("mako:live-turn-media", new HostCallInputs().of("mako:live-turn-media").parse(checks))
+  assert.ok(media.handled)
+  assert.deepEqual(decodeRuntimeValue(media.value), { device: studio, args: checks })
+  const references = await router.route("mako:resolve-file-references", [{ liveId: onStudio, asOf: 123 }, spellings])
+  assert.ok(references.handled)
+  assert.equal(decodeRuntimeValue(references.value), null, "rendering a peer transcript never searches the owner's journal")
   assert.equal((await router.route("mako:resolve-file-references", [{ threadPath: folder }, spellings])).handled, false)
   assert.equal((await router.route("mako:choose-file-reference", [{ liveId: onStudio }, "tracker.ts", folder])).handled, false)
   // Another window opens after the batches: its first list still says the machine and the Mac, with their kinds.

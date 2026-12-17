@@ -1,3 +1,5 @@
+import { absolutePath, insideOf } from "../base/path-style.js"
+import { pathInside, plainPath } from "../contracts/worktree-paths.js"
 import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
 import { placedView, journalId, VIEW_PREFIX } from "../contracts/placed-view.js"
 import { PlacedViews, viewAddress } from "./placed-views.js"
@@ -427,6 +429,12 @@ function desktopLookup(channel: string, runtime?: string): boolean {
 
 // Only reads of the same immutable answer can share it. Watches renew a lease, and calls that change work never join.
 const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state", "mako:live-prompt-versions"])
+
+const liveIndexes = new Map([
+  ["mako:live-files-folders", "mako:files-folders"],
+  ["mako:live-files-find", "mako:files-find"],
+  ["mako:live-files-grep", "mako:files-grep"],
+])
 
 function peerRead(channel: string): boolean {
   return channel === "mako:live-read" || channel === "mako:live-snapshot" || channel === "mako:read-live-file"
@@ -1087,6 +1095,12 @@ export class CloudConversations {
       if (!member) throw new Error("Waiting for the account’s device list. Reopen this Thread once connected.")
     }
     const viewer = !hostClient().startsWith(GATEWAY_CLIENT)
+    if (viewer && peer) {
+      // Rendering a transcript must never ask for access to the owner's journal or workspace.
+      if (channel === "mako:resolve-file-references") return { handled: true, value: encodeRuntimeValue(null) }
+      const index = liveIndexes.get(channel)
+      if (index) return this.#liveWorkspace(entry, index, args.slice(1))
+    }
     const row = viewer && peer && (reading || writing) ? this.#reading?.current(id) : undefined
     // A local reading copy can outlive a reconnect. Its opaque image references never leave this desktop.
     if (channel === "mako:read-live-file" && this.#inputs.of(channel).parse(args)[1].startsWith(PEER_IMAGE)) {
@@ -1178,6 +1192,16 @@ export class CloudConversations {
         heard = peer.heard
         path = peer.path
         value = await this.#call(entry, channel, args)
+      }
+      // Ask for an exact transcript copy first. Only an intentional open may request desktop file access.
+      if (viewer && peer && channel === "mako:read-live-file" && entry.summary?.rail?.source &&
+          LooseObjectSchema.safeParse(decodeRuntimeValue(value)).data?.withheld === PEER_FILES_DENIED) {
+        const [, path, purpose] = this.#inputs.of(channel).parse(args)
+        const cwd = entry.summary.session.cwd
+        if (!purpose && cwd && !assetDigest(path) && (!absolutePath(path) || pathInside(cwd, path))) {
+          const relative = absolutePath(path) ? insideOf(plainPath(cwd), plainPath(path)) : path
+          return this.#liveWorkspace(entry, "mako:read-file", [relative])
+        }
       }
       if (newest) this.#reading?.resumed(id, hostClient(), channel, value)
       return { handled: true, value }
@@ -2897,6 +2921,14 @@ export class CloudConversations {
    */
   callThread(threadId: string, channel: string, args: readonly unknown[], conversationId?: string, options: { refuseUnstarted?: boolean } = {}): Promise<EncodedValue> {
     return this.#callThread(threadId, channel, args, { ...conversationId && { conversationId }, ...options })
+  }
+
+  async #liveWorkspace(entry: Entry, channel: string, args: unknown[]): Promise<ConversationRoutingResult> {
+    const folder = await this.folder(entry.conversationId)
+    if (!folder || this.#entries.get(entry.conversationId) !== entry || !entry.runtime) throw new Error(workspaceChanged)
+    const result = await folder.call(channel, args)
+    if (result === "here") throw new Error(workspaceChanged)
+    return { handled: true, value: result.value }
   }
 
   /** A window can keep the folder across a move. Each call resolves the current owner again. */

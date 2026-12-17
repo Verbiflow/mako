@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import sharp from "sharp"
 import { createHash, randomUUID } from "node:crypto"
-import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
 import { LINK_VERSION, Payload, PROTOCOL_VERSION, problem } from "@mako/protocol"
@@ -14,6 +14,7 @@ import { LISTED_PER_OWNER, mayReplace, sameListed, SessionsReportSchema, type Li
 import { finsAsChildren } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
 import { withHostClient } from "@mako/host/base/host-client"
 import { compactLiveBatch, isCompactBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveHistoryReadSchema, readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
@@ -249,13 +250,16 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const home = await launch(mac)
   let readOutput: (id: string, path: string, purpose?: "preview") => ReturnType<ConversationFiles["read"]> = unexpected
+  // Register before the pair's cleanup, even when the test opens the media database later.
+  let outputMedia: TurnMedia | undefined
+  t.after(() => outputMedia?.close())
   const output = async (beforeSnapshot?: () => Promise<void>) => {
     const cwd = join(root, "project")
     const data = (thread: string) => join(root, "evidence", thread)
     await mkdir(cwd)
     let at = Date.now()
     const media = new TurnMedia(join(root, "media"), () => at++)
-    t.after(() => media.close())
+    outputMedia = media
     const files = new ConversationFiles(new Git(), new ArtifactPreviews(() => []))
     const snapshot = page(row)
     snapshot.nativeAgents = { agents: [...agents], limited: false }
@@ -283,7 +287,7 @@ async function pair(t: TestContext, count = 1, options: {
       data, hide: value => value.replaceAll("private marker", "masked"), snapshot: async id => { await beforeSnapshot?.(); return id === parent ? snapshot : undefined },
     })
     const read = async (id: string, path: string, purpose?: "preview") =>
-      files.read(cwd, path, undefined, purpose, true, undefined, artifacts.lookup(id, path, purpose))
+      files.read(cwd, path, undefined, purpose, "transcript", undefined, artifacts.lookup(id, path, purpose))
     readOutput = read
     return { snapshot, media, data, read, root, artifacts, checked }
   }
@@ -799,6 +803,22 @@ test("a previously paged tool image rechecks one old journal row, never treating
   }
 })
 
+// Keep the exact recorded path and bytes. Windows allows a directory junction without Developer Mode.
+async function withLinkedEvidence(path: string, check: () => Promise<void>) {
+  const windows = process.platform === "win32"
+  const original = windows ? dirname(path) : path
+  const saved = original + "-saved"
+  await rename(original, saved)
+  await symlink(saved, original, windows ? "junction" : "file")
+  try {
+    assert.notEqual(await realpath(path), path)
+    await check()
+  } finally {
+    await unlink(original)
+    await rename(saved, original)
+  }
+}
+
 test("only verified inline tool results can leave their conversation", async t => {
   const d = await pair(t)
   const { root, snapshot, read, artifacts } = await d.output()
@@ -831,10 +851,8 @@ test("only verified inline tool results can leave their conversation", async t =
   const other = join(root, "unrelated")
   await link(path, other)
   assert.ok((await lookup()).withheld)
-  await rm(path)
-  await symlink(other, path)
-  assert.ok((await lookup()).withheld)
-  await rm(path)
+  await unlink(other)
+  await withLinkedEvidence(path, async () => assert.ok((await lookup()).withheld))
   await writeFile(path, Buffer.concat([bytes, bytes]))
   assert.ok((await lookup()).withheld)
   await writeFile(path, bytes)
@@ -1513,6 +1531,45 @@ test("a cold reader keeps only authorized pages on a broken link and rejoins sev
   assert.equal(returned().length, selected.length)
   assert.ok(d.operations.every(op => op.op === "host.live-read"))
   assert.deepEqual(d.state.waiting, [message])
+})
+
+test("live desktop files use signed reads only after transcript evidence falls short", async t => {
+  const d = await pair(t, 1, { snapshot: true })
+  const { snapshot } = d
+  assert.ok(snapshot)
+  await d.filled()
+  const output = await d.output()
+  const id = d.row.conversation
+  const path = join(d.row.folder!, "work")
+  const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
+  const unsigned = { ...snapshot.project, cwd: d.row.folder!, channel: "mako:read-file", args: ["work"] }
+  await withHostClient("gateway:desktop:" + d.windows, () => assert.rejects(snapshot.read(unsigned), /File access denied/))
+  await withHostClient("gateway:desktop:", () => assert.rejects(snapshot.read(unsigned), /Check file access/))
+  const before = reads()
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).withheld, PEER_FILES_DENIED)
+  const shown = join(d.row.folder!, "shown.png")
+  await writeFile(shown, await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).png().toBuffer())
+  await output.media.show(shown, { conversation: id })
+  await rm(shown)
+  assert.ok((await d.bridge.readLiveFile(id, shown)).previewUrl)
+  assert.equal(reads(), before, "no file access prompt for a preview or a retained gallery image")
+  assert.equal((await d.bridge.readLiveFile(id, path)).contents, "dirty")
+  assert.equal((await d.bridge.readLiveFile(id, "work")).contents, "dirty")
+  assert.match(JSON.stringify(await d.bridge.liveFilesFolders(id, [""])), /work/)
+  assert.match(JSON.stringify(await d.bridge.liveFilesFind(id, "work")), /work/)
+  assert.ok((await d.bridge.liveFilesGrep(id, "dirty")).total)
+  assert.equal(reads(), before + 5)
+  // Folders returns while Git is still reading this checkout. The full list waits for status and untracked files.
+  const workspace = await d.router.folder(id, d.row.folder!)
+  assert.ok(workspace)
+  const listing = await workspace.call("mako:list-files", [])
+  assert.ok(listing !== "here")
+  assert.deepEqual(decodeRuntimeValue(listing.value), [{ path: "new", changed: true }, { path: "work", changed: true }])
+  assert.equal(reads(), before + 6)
+  snapshot.unpair()
+  await assert.rejects(d.bridge.readLiveFile(id, path), /File access denied/)
+  await assert.rejects(d.bridge.liveFilesFind(id, "work"), /File access denied/)
+  assert.ok((await d.bridge.readLiveFile(id, shown)).previewUrl, "the shared gallery survives unpairing")
 })
 
 test("concurrent peer status reads agree on the first member and respect explicit selection", async t => {
@@ -2934,8 +2991,10 @@ test("a reported document requires the exact local Fin, both grants, its data ro
   })
   assert.ok((await d.bridge.readLiveFile(id, picture)).previewUrl?.endsWith(bytes.toString("base64")))
   const nested = join(data(child.thread), "nested")
-  await symlink(root, nested, "dir")
-  await writeFile(join(root, "report.md"), "first")
+  const outside = join(root, "outside")
+  await mkdir(outside)
+  await symlink(outside, nested, process.platform === "win32" ? "junction" : "dir")
+  await writeFile(join(outside, "report.md"), "first")
   artifact.ref = join(nested, "report.md")
   assert.ok((await d.bridge.readLiveFile(id, artifact.ref)).withheld)
   artifact.ref = path
@@ -2949,14 +3008,11 @@ test("a reported document requires the exact local Fin, both grants, its data ro
   assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
   const target = join(root, "other.md")
   await writeFile(target, "first")
-  await rm(path)
-  await symlink(target, path)
-  assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
+  await writeFile(path, "first")
+  await withLinkedEvidence(path, async () => assert.ok((await d.bridge.readLiveFile(id, path)).withheld))
   artifact.ref = target
   assert.ok((await d.bridge.readLiveFile(id, target)).withheld)
   artifact.ref = path
-  await rm(path)
-  await writeFile(path, "first")
   assert.equal((await d.bridge.readLiveFile(id, path)).contents, "first")
   await d.offline()
   assert.equal((await d.bridge.readLiveFile(id, path)).contents, "first")
@@ -3351,6 +3407,7 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
   const local = join(d.root, "viewer-links", "projects")
   let clones = 0
   let privateReads = 0
+  let listed = false
   // A linked desktop can have a live installation grant without a GitHub sign-in ID.
   const desktop = {
     deviceId: async () => d.windows, accountId: () => "a",
@@ -3358,6 +3415,7 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
       assert.equal(remote, "https://github.com/example/engine")
       assert.ok(confirm?.("123"))
       assert.ok(await current())
+      if (!listed) throw new UnlistedProjectSigner("123", () => listed)
       privateReads++
       localGit(d.root, "clone", "-q", fixture.main, folder)
       localGit(folder, "remote", "set-url", "origin", remote)
@@ -3429,9 +3487,20 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
     t.mock.timers.tick(500)
   }
   await t.waitFor(() => assert.equal(completed, 3), { timeout: 4000 })
+  if (!stored) {
+    assert.equal(changed, 0)
+    assert.equal(privateReads, 0)
+    for (let i = 0; i < 20; i++) first.recent.signerChanged()
+    t.mock.timers.tick(300_000)
+    assert.equal(clones, 1, "neither time nor unrelated trust refreshes retry Git")
+    listed = true
+    for (let i = 0; i < 20; i++) first.recent.signerChanged()
+    t.mock.timers.tick(500)
+    await t.waitFor(() => assert.equal(changed, 1), { timeout: 2000 })
+  }
   assert.equal(privateReads, stored ? 0 : 1)
   assert.equal(changed, 1)
-  assert.equal(clones, 1)
+  assert.equal(clones, stored ? 1 : 2)
   const found = () => links.resolve(git, "", project, destination, send, () => [])
   assert.equal(await found(), join(local, "engine"))
   const receipts = join(d.root, "viewer-links", "project-links")
@@ -3443,17 +3512,17 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
   const restarted = start()
   t.mock.timers.tick(1)
   if (!stored) {
-    await t.waitFor(() => assert.equal(completed, 4))
+    await t.waitFor(() => assert.equal(completed, 5))
     t.mock.timers.tick(500)
   }
   await t.waitFor(() => assert.equal(changed, 2))
   assert.equal(await found(), join(local, "engine"))
-  assert.equal(clones, 1)
+  assert.equal(clones, stored ? 1 : 2)
   assert.deepEqual(await stamps(), before, "restart revalidates without rewriting the receipt")
   assert.equal(privateReads, stored ? 0 : 1)
   assert.deepEqual(await restarted.source(denied), project)
   assert.deepEqual(await restarted.here(denied), { folder: join(local, "engine") })
-  assert.equal(clones, 1)
+  assert.equal(clones, stored ? 1 : 2)
   if (stored) {
     await assert.rejects(d.router.projectDevice(denied), /no longer shared/, "the refused Thread remains refused")
   }

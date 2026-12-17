@@ -1,3 +1,6 @@
+import { declareDevicePermissions, type PermissionTrust } from "./device-permissions.js"
+import { SlotsSettingSchema } from "./device-slots.js"
+import { decodeRuntimeValue } from "../contracts/runtime-value.js"
 import type { RetainedRequest, RetainedAnswer } from "@mako/protocol/retained-history"
 import type { GitHubDisconnect } from "../contracts/github-sign-in.js"
 import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
@@ -411,6 +414,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   signedIn,
   signedOut,
   finLimitsChanged,
+  projectReadChanged,
   request,
   harnessSignIns,
   sessions,
@@ -442,7 +446,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   watchNetwork?: CloudAccountOptions["watchNetwork"]
   environment: Pick<HostEnvironment, "dataRoot" | "version" | "build">
   /** Device grants here (`DeviceTrustHost`): the account's word that its trust changed, a gap, or a new link. */
-  deviceTrust?: () => { heard(revision?: number): void; desktopGit?: DesktopGitSigner } | undefined
+  deviceTrust?: () => (PermissionTrust & { heard(revision?: number): void; desktopGit?: DesktopGitSigner }) | undefined
   secrets: DomainSecrets
   machine: MachineCapability
   emit: (event: HostEvent) => void
@@ -457,6 +461,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   signedIn?: () => void
   signedOut?: () => void
   finLimitsChanged?: () => void
+  projectReadChanged?: () => void
   request?: (call: DiagnosticEvents["cloud.request"]) => void
   /** Shares this Mac's harness sign-ins with the account's cloud machines; a fixture desk shares none. */
   harnessSignIns?: (options: { dataRoot: string; store: HarnessSignInStore; onChange: (signIns: CloudSignInsState) => void }) => HarnessSignInSharing
@@ -667,6 +672,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       for (const listener of runtimeListeners) listener()
     },
     onFinLimitsChanged: () => finLimitsChanged?.(),
+    onProjectReadChanged: projectReadChanged,
     onRequest: request,
     sessions,
     ...(lending && { lending }),
@@ -718,7 +724,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   })
   methods.handle("mako:cloud-sign-in-holders", () => cloud.signInHolders())
   methods.handle("mako:cloud-sign-in-take-back", (harness: string, deviceId: string) => cloud.takeSignInBack(CloudSignInHarnessSchema.parse(harness), deviceId))
-  methods.handle("mako:device-api-runs-set", (id: string, accept: boolean) => cloud.setDeviceApiRuns(id, accept))
+  declareDevicePermissions(methods, cloud, () => deviceTrust?.(), async (on) =>
+    SlotsSettingSchema.nullable().parse(decodeRuntimeValue(await methods.invoke("mako:machine-slots-set", [on]))))
   methods.handle("mako:cloud-device-remove", async (id: string) => {
     const account = await cloud.removeDevice(id)
     peerRemoved?.(id)
@@ -783,7 +790,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       keep: (home) => cloud.keepHomeInstructions(home),
       drop: () => cloud.dropHomeInstructions(),
     },
-    desktopGitRead: (input, allowed) => cloud.desktopGitRead(input, (scope) => deviceTrust?.()?.desktopGit?.(scope) ?? Promise.resolve(undefined), allowed),
+    desktopGitRead: (input, allowed) => cloud.desktopGitRead(input, (scope, project) => deviceTrust?.()?.desktopGit?.(scope, project) ?? Promise.resolve(undefined), allowed),
     githubTokenForDevice: () => cloud.takeGitHubToken(),
     connectGitHub: (token: string) => cloud.connectGitHub(token),
     githubAuthorship: () => cloud.githubAuthorship(),

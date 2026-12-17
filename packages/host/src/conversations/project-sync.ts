@@ -11,7 +11,7 @@ import type { CloudAccount } from "../contracts/cloud-account.js"
 import type { ProjectPreview, ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
 import type { PlacedCheckouts } from "./placed-checkouts.js"
 import type { ProjectLinks } from "./project-links.js"
-import { RecentProjects } from "./recent-projects.js"
+import { RecentProjects, type SignerWait } from "./recent-projects.js"
 import { prepareSyncedProject, projectHere, readProjectSource, withPublishedProject } from "./synced-project.js"
 
 type Preflight = "publication" | "connection" | "foreground" | "withheld"
@@ -75,9 +75,11 @@ export class ProjectSync {
     this.links = links
     this.checkouts = checkouts
     this.recent = new RecentProjects({
-      prepare: async (request, current, signal) => {
-        let pending: "retry" | "withheld" | undefined
-        const folder = await this.prepare(request, { current, signal, retry(reason) {
+      prepare: async (request, current, signal, resume) => {
+        let pending: "retry" | "withheld" | SignerWait | undefined
+        const folder = await this.prepare(request, { current, signal, resume, wait(missing) {
+          pending = missing
+        }, retry(reason) {
           pending = reason === "withheld" ? "withheld" : "retry"
           hostLog("project-sync", "Project preflight deferred", { reason })
         } }).catch(() => {
@@ -184,7 +186,13 @@ export class ProjectSync {
     }
   }
 
-  async prepare(request: ProjectRequest, recent?: { current(): boolean; signal: AbortSignal; retry?(reason: Preflight): void }) {
+  async prepare(request: ProjectRequest, recent?: {
+    current(): boolean
+    signal: AbortSignal
+    retry?(reason: Preflight): void
+    resume?: SignerWait
+    wait?(missing: SignerWait): void
+  }) {
     const { source, folder } = request
     const { desktop, links } = this
     const policy = links.signal()
@@ -194,7 +202,7 @@ export class ProjectSync {
     const device = state.device.id
     const valid = () => {
       const now = desktop.account()
-      return !active.aborted && (!recent || recent.current()) && now?.status === "signed-in" && now.connection === "connected" &&
+      return !active.aborted && (!recent?.resume || recent.resume.eligible()) && (!recent || recent.current()) && now?.status === "signed-in" && now.connection === "connected" &&
         now.account.id === source.account && now.device.id === device && now.account.githubId === state.account.githubId
     }
     const destination = async () => {
@@ -235,7 +243,7 @@ export class ProjectSync {
           } else if (error instanceof Error && withheld(error)) defer("withheld")
           return
         }
-      }, preview => links.approved(request, preview, state.account.githubId, recent ? "recent" : "preview"), active)
+      }, preview => links.approved(request, preview, state.account.githubId, recent ? "recent" : "preview"), active, recent)
     if (!result || !await links.enabled(source.account, device, device, result.folder) ||
         !await links.automatic(request, device, result.folder, result.repositories, state.account.githubId)) {
       if (recent && stage !== "deferred" && !active.aborted) hostLog("project-sync", "Project preparation stopped", { stage: result ? "mapping" : stage })

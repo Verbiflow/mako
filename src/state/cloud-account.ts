@@ -151,7 +151,7 @@ export const cloudAccount = {
       await cloudAccount.loadDevices()
     }),
 
-  /** "Accept API runs" on one of the account's devices that runs Mako's host: said to the account, then the list read again. */
+  /** "Accept API runs" is set by the receiving host, then read back from the account. */
   setDeviceApiRuns: (id: string, accept: boolean) =>
     run(`api-runs:${id}`, async () => {
       await getMako().deviceApiRunsSet(id, accept)

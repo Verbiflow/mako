@@ -9,6 +9,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
 import { z } from "zod"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { SessionMemory } from "@mako/host/threads/session-memory"
+import { withHostClient } from "@mako/host/base/host-client"
 import { SharedConversations } from "@mako/host/conversations/shared-conversations"
 import { startWebHost } from "@mako/host/transport/server"
 import { invokeRuntime, subscribeRuntime, probeRuntime } from "@mako/host/transport/connection"
@@ -145,6 +146,8 @@ try {
     await until(() => owner.snapshot(id)?.session.connection === "connected", `${provider} connects`)
     assert.equal(owner.connectedSession(provider, `${provider}-native`), id)
     assert.equal((await router.resolve(provider, `${provider}-native`)).kind, "attached")
+    assert.deepEqual(await withHostClient("gateway:web:phone", () => router.route("mako:read-live-file", [id, "notes.md"])),
+      { handled: false }, "a remote request cannot reach the owner as a local socket read")
     const [a, b] = await Promise.all([attach(router, provider, `${provider}-native`), attach(router, provider, `${provider}-native`)])
     assert.equal(wireSnapshot.parse(a).session.id, id)
     assert.equal(wireSnapshot.parse(b).session.id, id, "two windows attach to the same conversation")

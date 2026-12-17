@@ -224,6 +224,50 @@ test("continuous arrivals cannot starve a waiting project", async t => {
   assert.equal(starts[7], "/waiting")
 })
 
+test("only the same eligible placement resumes once, even if the key arrives during cleanup", async t => {
+  const tick = clock(t)
+  const original = row("/shared", 3)
+  const other = row("/shared", 1)
+  const calls: string[] = []
+  const release = Promise.withResolvers<void>()
+  let listed = false
+  const missing = { preview: { device: local, github: true, repositories: [] }, githubId: "123", eligible: () => listed }
+  const recent = new RecentProjects({ prepare: async ({ source }, _current, _signal, resume) => {
+    calls.push(source.session)
+    if (resume) assert.equal(resume, missing)
+    await release.promise
+    return missing
+  } })
+  t.after(() => recent.close())
+  recent.update([original], account, local)
+  await tick()
+  recent.update([other, original], account, local)
+  listed = true
+  recent.signerChanged()
+  release.resolve()
+  await turn()
+  await tick(500)
+  recent.signerChanged()
+  await tick(120_000)
+  assert.deepEqual(calls, [original.session, original.session], "no sibling, polling or second retry")
+
+  for (const stop of ["withdrawn", "removed", "account", "device", "expired"]) {
+    listed = false
+    const candidate = row("/" + stop, SYNC_WINDOW_MS - 1_000)
+    recent.update([candidate], account, local)
+    await tick(500)
+    const before = calls.length
+    assert.equal(calls.at(-1), candidate.session)
+    if (stop === "expired") await tick(1_001)
+    else recent.update(stop === "removed" ? [] : [candidate], stop === "account" ? "other" : account,
+      stop === "device" ? "other" : local, undefined, () => false)
+    listed = true
+    recent.signerChanged()
+    await tick(500)
+    assert.equal(calls.length, before, stop)
+  }
+})
+
 test("the verified desktop roster schedules before any click and cancels on a list gap, quiet device or removal", async t => {
   const folder = await mkdtemp(join(tmpdir(), "mako-recent-roster-"))
   const listed = row("/project", hour)

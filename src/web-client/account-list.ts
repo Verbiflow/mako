@@ -250,16 +250,6 @@ export class AccountList {
     if (phase === "live" || phase === "reconnecting") this.#publish(phase)
   }
 
-  /** "Accept API runs" on one of the account's devices that runs Mako's host, as the person sets it from any client. */
-  async setApiRuns(id: string, accept: boolean): Promise<void> {
-    await this.#gateway.rest("PUT", `/v1/devices/${encodeURIComponent(id)}/api-runs`, { accept })
-    if (this.#stopped) return
-    const devices = new Map(accountListStore.get().devices)
-    const device = devices.get(id)
-    if (device) devices.set(id, { ...device, apiRuns: accept })
-    accountListStore.set({ devices })
-  }
-
   /** Drop this device from the picker immediately. The account stream removes its Sessions. */
   async removeDevice(id: string): Promise<void> {
     await this.#gateway.rest("DELETE", `/v1/devices/${encodeURIComponent(id)}`)
