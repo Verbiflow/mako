@@ -47,7 +47,7 @@ import { continueNoticeChoice } from "../src/state/cloud-continues"
 import { overviewChildren } from "../src/state/apex-overview"
 import { apexViewStore, openFinInApex } from "../src/state/apex-fins"
 import { apexOnScreen, overviewSource } from "../src/state/agents-offered"
-import { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, refreshOnOpen, listLive, unlistLive } from "../src/state/live-recovery"
+import { applyLiveBatch, applyLiveSnapshot, hydrateLive, hydrateLiveSummaries, refreshOnOpen, listLive, unlistLive, unloadLive } from "../src/state/live-recovery"
 import { registeredHarnessIds } from "./registered-harnesses"
 
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
@@ -1451,6 +1451,44 @@ test("an explicit owner refusal closes one saved view until fresh authority retu
   await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("approved"))))
   await d.offline()
   assert.ok(JSON.stringify((await d.bridge.liveSnapshot(id))?.base).includes("approved"))
+})
+
+test("reopening an unloaded peer shows its saved page before the owner answers", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  const requested = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    release.resolve()
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+    unlistLive([id, d.sibling.conversation])
+  })
+  acpStore.set({ activeKey: null })
+  listLive(d.router.summaries())
+  assert.ok(await hydrateLive(id))
+  assert.ok(unloadLive(id))
+  const unloaded = acpStore.get().conversations[id]
+  assert.ok(unloaded?.kind === "live" && unloaded.epoch && !unloaded.history)
+  d.state.before = async key => {
+    if (key !== id) return
+    requested.resolve()
+    await release.promise
+  }
+  acpStore.set({ activeKey: id })
+  refreshOnOpen(id)
+  const confirmed = hydrateLive(id)
+  await requested.promise
+  const shown = acpStore.get().conversations[id]
+  release.resolve()
+  assert.ok(await confirmed)
+  assert.ok(shown?.kind === "live" && shown.copy?.preview && !shown.hydrated)
+  assert.ok(JSON.stringify(shown.base?.entries).includes("first" + id))
+  const live = acpStore.get().conversations[id]
+  assert.ok(live?.kind === "live" && live.hydrated && !live.copy)
 })
 
 test("only an uninterrupted owner view can answer repeated desktop selections locally", async t => {

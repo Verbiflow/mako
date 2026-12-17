@@ -212,6 +212,8 @@ has no readable page, Try again asks its owner for history. A status update alon
 not unlock the composer. An explicit refusal still closes the view.
 
 On an online first open the desktop can show a matching local page while the owner answers.
+The same applies after the desktop releases the transcript to save memory. It keeps the
+owner's epoch to order updates, but needs a new first page because it has no view to resume.
 The page must fit in one history part and match the current placement and published version.
 The composer identifies the saved copy and keeps the draft on this desktop. The copy never
 advances the live cursor or grants permission to send. After a restart the first open still
