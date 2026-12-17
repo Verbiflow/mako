@@ -88,6 +88,7 @@ export class OwnerUnavailableError extends RuntimeDisconnectedError {
 /** A business rule rejected this particular input before admission. An unexpected handler error cannot say that. */
 export class AdmissionRefusedError extends Error {}
 
+export const PEER_WORKSPACE_CHANGED = "The remote workspace changed. Reopen the Thread from the sidebar."
 export const PEER_FILES_DENIED = "Check file access in Settings → Devices on the computer running this Thread."
 
 /** Older owners and Electron return just the refusal sentence. Never infer a loss of sharing from a timeout. */

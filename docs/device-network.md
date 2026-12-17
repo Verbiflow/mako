@@ -71,6 +71,10 @@ A transcript or a saved page alone grants no workspace access. If the viewer rem
 refusal, a fresh confirmation from the same owner reopens Files and Changes even at the same revision.
 The owner checks file access again. **Refresh Thread** checks the selected Thread if access is still in doubt.
 While access is refused, stream activity and window focus do not retry Git.
+If the owner reports a changed workspace, activity stops requesting status for that opening.
+A failed window read also waits through focus changes. **Refresh changes** reopens the selected
+Thread’s folder so a stale repository selection cannot carry over. A successful explicit status
+or repository selection also restores automatic reads. Each call still checks the owner and grant.
 Overlapping status reads in one view share the pending answer for the same grant and repository.
 Activity during a read schedules one fresh check after it finishes. The viewer drops queued folder
 reads when the pane closes. Even a quick return to the same path rechecks the selected owner.
@@ -155,7 +159,10 @@ The optional listed source stays on the requesting desktop and is removed from t
 
 Opening the rail menu for a Thread on another device reads its controls from the owner. The account
 list keeps supplying status and attention for an unopened Session. Opening the conversation starts
-its live stream. Switching away releases the focus lease used for Fin results while the stream keeps
+its live stream. While that stream is active, the host marks sidebar updates so changes to a
+Thread’s title or list of Fins leave the confirmed transcript in place. Repeated listings can
+still indicate new queued messages. The open view checks those in the background, combining
+changes during a read into one follow-up. A reconnect or a change of owner requires a fresh read. Switching away releases the focus lease used for Fin results while the stream keeps
 delivering background updates.
 
 After a move, a desktop can still ask the previous owner for history or prompt versions. The previous

@@ -1075,10 +1075,11 @@ export function unlistLive(ids: readonly string[]): void {
  * changed: in the rail, unopened. Never selected: one arriving while the person reads something else stays a row.
  */
 export function listLive(summaries: LiveListing[], ownerBack = false): void {
-  admitLiveSummaries(summaries, ownerBack ? "reconnect" : "listing")
+  const refresh = admitLiveSummaries(summaries, ownerBack ? "reconnect" : "listing")
   const { activeKey, conversations } = acpStore.get()
   const active = activeKey && conversations[activeKey]
-  if (active && !active.hydrated && (ownerBack || active.kind !== "live" || !active.readRefusal) &&
+  if (active && active.kind === "live" && !active.readRefusal && active.hydrated && active.key === refresh) rereadLive(active.key)
+  else if (active && !active.hydrated && (ownerBack || active.kind !== "live" || !active.readRefusal) &&
       summaries.some(summary => summary.session.id === activeKey && summary.readRefusal === undefined))
     void hydrateLive(active.key)
 }
@@ -1137,7 +1138,8 @@ type ListingMode = "boot" | "reconnect" | "listing"
  * The host's summaries, each listed as a conversation this window holds: new ones unopened, ones it held updated, a
  * reconnect's read again. Boot and a reconnect select and open after; a listing selects nothing.
  */
-function admitLiveSummaries(summaries: LiveListing[], mode: ListingMode): void {
+function admitLiveSummaries(summaries: LiveListing[], mode: ListingMode) {
+  let refresh: string | undefined
   // Quarantine an old bare draft without moving or erasing it. A late collision can
   // arrive by itself while the local composer is already mounted.
   const split = new Set<string>()
@@ -1154,7 +1156,7 @@ function admitLiveSummaries(summaries: LiveListing[], mode: ListingMode): void {
         continue
       }
       const said: Received = { from: "said", revision: summary.revision, ...(summary.epoch && { epoch: summary.epoch }) }
-      receiveLive(summary.session.id, said, () => admitSummary(summary, mode))
+      if (receiveLive(summary.session.id, said, () => admitSummary(summary, mode)) === "refresh") refresh = summary.session.id
     }
     for (const id of split) {
       const local = acpStore.get().conversations[id]
@@ -1165,34 +1167,40 @@ function admitLiveSummaries(summaries: LiveListing[], mode: ListingMode): void {
       }
     }
   }))
+  return refresh
 }
 
-function sameRosterOwner(held: LiveAcpConversation, summary: LiveSummary): boolean {
+function sameRosterOwner(held: LiveAcpConversation, summary: LiveListing): boolean {
+  // A followed host can still have only an account row before the first batch.
+  // Its sidebar hint is meaningful only for the exact listed placement.
+  const rail = summary.railOnly && !summary.epoch && held.rail?.source && sameListedFolder(held.rail, summary.rail)
   return held.elsewhere === summary.elsewhere && held.threadId === summary.threadId && held.sessionId === summary.sessionId &&
     held.session.harness === summary.session.harness && held.accountListed === summary.accountListed &&
-    summary.quietSince === undefined && held.epoch === summary.epoch
+    summary.quietSince === undefined && (held.epoch === summary.epoch || !!rail)
 }
 
-/**
- * A followed owner's account roster can catch up without a history read. Its stream stamp must
- * still be current and the list must actually change. An unchanged listing can mean the device
- * came back or its waiting messages changed, both of which require the usual refresh.
- */
-function rosterOnly(held: LiveAcpConversation, summary: LiveSummary): boolean {
+/** A roster alone can catch up with a stream. Even an identical listing may signal
+ * a queue change, so check it without discarding an active, confirmed view. */
+function followedListing(held: LiveAcpConversation, summary: LiveListing) {
   const id = summary.session.id
   if ((!held.hydrated && !fetching.has(id)) || !held.accountListed || !held.elsewhere || !held.threadId || !held.sessionId ||
       held.readRefusal || !sameListedFolder(held.rail, summary.rail) ||
-      !sameRosterOwner(held, summary) || !held.epoch || held.revision !== summary.revision) return false
+      !sameRosterOwner(held, summary) || !held.epoch) return
+  if (summary.railOnly && held.rail?.source && !held.copy && !summary.copy && held.quietSince === undefined) return "roster"
   if (held.copy || summary.copy || held.quietSince !== undefined || held.cloudContinue || summary.cloudContinue || summary.attention ||
       held.session.connection === "disconnected" || held.session.connection !== summary.session.connection || held.session.status !== summary.session.status ||
       held.waitingFor !== summary.waitingFor || held.waitingOn !== summary.waitingOn ||
-      held.historyFailure || pending.has(id) || failures.get().byId.has(id)) return false
-  return !sameFins(held.fins?.length ? held.fins : undefined, summary.fins?.length ? summary.fins : undefined)
+      held.historyFailure || pending.has(id) || failures.get().byId.has(id)) return
+  if (held.revision === summary.revision &&
+      !sameFins(held.fins?.length ? held.fins : undefined, summary.fins?.length ? summary.fins : undefined)) return "roster"
+  if (held.hydrated && held.history && !held.permission && held.cwd === summary.session.cwd &&
+      held.session.nativeId === summary.session.nativeId &&
+      acpStore.get().activeKey === id) return "refresh"
 }
 
 /** A compact relist with the same members cannot overwrite their live details. Retire the old
  * roster when the owner changes or withdraws a Fin, including the last one. */
-function relistedRoster(previous: LiveAcpConversation, summary: LiveSummary) {
+function relistedRoster(previous: LiveAcpConversation, summary: LiveListing) {
   const { children } = summary
   const { nativeAgents } = previous
   if (summary.elsewhere === undefined) return { children, fins: summary.fins, nativeAgents }
@@ -1210,14 +1218,14 @@ function relistedRoster(previous: LiveAcpConversation, summary: LiveSummary) {
 }
 
 /** One summary of the host's, listed (`admitLiveSummaries`). */
-function admitSummary(summary: LiveSummary, mode: ListingMode): void {
+function admitSummary(summary: LiveListing, mode: ListingMode) {
   const previous = acpStore.get().conversations[summary.session.id]
   // A busy parent can publish a new Fin roster faster than its first page arrives.
   // Keep the read in flight without treating the roster itself as a live answer.
-  const roster = mode === "listing" && previous?.kind === "live" && rosterOnly(previous, summary)
+  const follow = mode === "listing" && previous?.kind === "live" && followedListing(previous, summary)
   const keep = mode === "boot" && previous?.hydrated &&
     (summary.elsewhere === undefined || (previous.elsewhere === summary.elsewhere && sameEpoch(previous, summary)))
-  if (roster || keep) {
+  if (follow || keep) {
     // Opening it doesn't move the project or its Fins onto the live stream. Keep taking those from the owner's list.
     if (previous.kind === "live" && summary.elsewhere !== undefined &&
         (previous.accountListed !== summary.accountListed || previous.fins !== summary.fins || previous.children !== summary.children ||
@@ -1228,7 +1236,7 @@ function admitSummary(summary: LiveSummary, mode: ListingMode): void {
         order: summary.order ?? previous.order, ...relistedRoster(previous, summary),
       })
     }
-    return
+    return follow === "refresh" ? "refresh" : undefined
   }
   if (mode !== "boot" && previous?.kind === "live") {
     supersedeHydration(summary.session.id)

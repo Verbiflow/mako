@@ -1,4 +1,5 @@
 import type { Git } from "@mako/git"
+import { PEER_WORKSPACE_CHANGED } from "../contracts/host-connection.js"
 import { hostWarn } from "../base/host-log.js"
 import type { GitRemoteInput, GitRemoteResult, FileContents, GitCommitEntry, GitDiff, GitFile, GitCommitFile, GitStatus, SearchOptions, SearchResults, StagedFile, WorkspaceFile } from "../contracts/git-workspace-search.js"
 import { homedir } from "node:os"
@@ -49,6 +50,30 @@ export interface TabServices {
 
 /** Another host's `mako:git-status`, from this same contract: checked for the fields a window reads it by. */
 const ElsewhereGitStatusSchema = z.custom<GitStatus>((value) => z.object({ cwd: z.string(), ahead: z.number(), behind: z.number(), files: z.array(z.unknown()) }).loose().safeParse(value).success)
+
+// The window calls the folder directly, while stream activity calls it through pushGit.
+// Both must stop scheduling status on a stale opening. An explicit read or selection
+// still goes to the owner and only the latest answer can change that decision.
+function watchGit(folder: ElsewhereFolder): ElsewhereFolder {
+  let changed = false
+  let version = 0
+  return {
+    ...folder,
+    gitRefused: () => changed || !!folder.gitRefused?.(),
+    async call(channel, args, how) {
+      if (channel !== "mako:git-status" && channel !== "mako:git-select-repository") return folder.call(channel, args, how)
+      const read = ++version
+      try {
+        const answer = await folder.call(channel, args, how)
+        if (read === version) changed = false
+        return answer
+      } catch (error) {
+        if (read === version && error instanceof Error && error.message.endsWith(PEER_WORKSPACE_CHANGED)) changed = true
+        throw error
+      }
+    },
+  }
+}
 
 export class AgentHost implements GitTab {
   readonly id: string
@@ -246,7 +271,7 @@ export class AgentHost implements GitTab {
   /** `elsewhere`: the folder is a conversation's on another host, read and changed there. */
   async setCwd(cwd: string, elsewhere?: ElsewhereFolder): Promise<void> {
     this.gitPushGeneration += 1
-    this.elsewhereFolder = elsewhere
+    this.elsewhereFolder = elsewhere && watchGit(elsewhere)
     await this.setWorkspace(cwd)
     this.pushState()
     // The window reads status when setCwd answers. A second call here would wake the same machine twice.

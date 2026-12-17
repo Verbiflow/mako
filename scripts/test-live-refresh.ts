@@ -228,6 +228,22 @@ try {
   applyLiveSnapshot(peer)
   acpStore.set({ activeKey: peer.session.id })
   bind(peer.session.id)
+  const invalid = mock.method(getMako(), "gitStatus", async () => {
+    throw new Error("Error invoking remote method 'mako:git-status': Error: The remote workspace changed. Reopen the Thread from the sidebar.")
+  })
+  await actions.refreshGit()
+  const reopen = store.get().gitFailure
+  assert.match(reopen!.line, /remote workspace changed/)
+  await actions.refreshGit("focus")
+  assert.equal(invalid.mock.callCount(), 1)
+  invalid.mock.restore()
+  const rebind = mock.method(getMako(), "setCwd")
+  reopen!.run()
+  await tick()
+  assert.deepEqual(rebind.mock.calls.map(call => call.arguments), [[status.cwd, peer.session.id]])
+  assert.equal(store.get().git?.cwd, status.cwd)
+  rebind.mock.restore()
+
   const accessRefused = mock.method(getMako(), "gitStatus", async () => {
     throw new Error("This conversation is no longer shared by this device.")
   })
