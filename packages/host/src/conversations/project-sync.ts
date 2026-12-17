@@ -1,18 +1,25 @@
 import type { Git } from "@mako/git"
 import type { Json } from "@mako/protocol"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
-import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
-import { hostLog } from "../base/host-log.js"
+import { AdmissionRefusedError, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import { hostClient } from "../base/host-client.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { PeerHistoryAccess } from "./peer-history-access.js"
 import { isJsonObject } from "../base/json-values.js"
 import type { CloudAccount } from "../contracts/cloud-account.js"
-import type { ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
+import type { ProjectPreview, ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
 import type { PlacedCheckouts } from "./placed-checkouts.js"
 import type { ProjectLinks } from "./project-links.js"
 import { RecentProjects } from "./recent-projects.js"
-import { prepareSyncedProject, readProjectSource, withPublishedProject } from "./synced-project.js"
+import { prepareSyncedProject, projectHere, readProjectSource, withPublishedProject } from "./synced-project.js"
+
+const unavailable = "The project is no longer available."
+
+function withheld(error: Error) {
+  if (error instanceof RuntimeDisconnectedError) return false
+  return peerReadRefusal(error.message) === "sharing" || error.message === unavailable
+}
 
 export interface ProjectDesktop {
   git: Git
@@ -44,7 +51,7 @@ export async function desktopProjectSource(project: Pick<ProjectDesktop, "curren
     if (!await enabled()) return null
     if (current === undefined) return { publicationPending: true }
   }
-  if (!current) throw new Error("The project is no longer available.")
+  if (!current) throw new Error(unavailable)
   const members = mode && mode !== "sync"
     ? await withPublishedProject(access, store, request, () => links.identity(project.git, folder, mode === "candidate"))
     : await readProjectSource(project.git, access, store, request)
@@ -67,12 +74,12 @@ export class ProjectSync {
     this.checkouts = checkouts
     this.recent = new RecentProjects({
       prepare: async (request, current, signal) => {
-        let pending = false
+        let pending: "retry" | "withheld" | undefined
         const folder = await this.prepare(request, { current, signal, retry(reason) {
-          pending = true
+          pending = reason === "withheld" ? "withheld" : "retry"
           hostLog("project-sync", "Project preflight deferred", { reason })
         } })
-        return pending ? "retry" : !!folder
+        return pending ?? !!folder
       },
     })
   }
@@ -113,7 +120,67 @@ export class ProjectSync {
     }
   }
 
-  async prepare(request: ProjectRequest, recent?: { current(): boolean; signal: AbortSignal; retry?(reason: "publication" | "connection" | "foreground"): void }) {
+  /** A passive refusal is deliberately invisible on an unopened row. Validate the
+   * selected placement first. Only a sharing refusal can leave another Session
+   * eligible to describe the same project. Never use this for a Thread operation. */
+  async source(request: ProjectRequest) {
+    try {
+      await this.desktop.destination(request)
+    } catch (error) {
+      if (!(error instanceof AdmissionRefusedError) || peerReadRefusal(error.message) !== "sharing") throw error
+      const other = this.recent.alternative(request)
+      if (!other) throw error
+      return other
+    }
+    return this.recent.preferred(request)
+  }
+
+  async here(selected: ProjectRequest, approved?: ProjectPreview) {
+    const release = this.recent.foreground()
+    try {
+      const project = this.desktop
+      const start = project.account()
+      const github = start?.status === "signed-in" ? start.account.githubId : null
+      let request = await this.source(selected)
+      if (!approved) {
+        const local = await this.prepare(request).catch(() => undefined)
+        if (local) return { folder: local }
+      }
+      // Resolve the proof before handing it to checkout. Approval still has to match
+      // this destination and the entire fresh repository set, including every slot.
+      const inspect = async (proof: ProjectRequest) => {
+        await project.destination(proof)
+        return project.read(proof)
+      }
+      let repositories: Json | undefined
+      try {
+        repositories = await inspect(request)
+      } catch (error) {
+        const other = error instanceof Error && withheld(error) && this.recent.alternative(request)
+        if (!other) throw error
+        request = other
+        repositories = await inspect(request)
+      }
+      let initial = true
+      const result = await projectHere(project.git, this.checkouts, request, approved, () => project.destination(request), async () => {
+        if (!initial) return project.read(request)
+        initial = false
+        return repositories
+      })
+      if (approved && "folder" in result) {
+        const now = project.account()
+        const identity = github && now?.status === "signed-in" && now.account.githubId === github ? github : null
+        await this.links.remember(request, approved, result.folder, identity).catch(() =>
+          hostWarn("threads", "The project opened but its sidebar grouping could not be saved."))
+        project.changed(request.source.conversation)
+      }
+      return result
+    } finally {
+      release()
+    }
+  }
+
+  async prepare(request: ProjectRequest, recent?: { current(): boolean; signal: AbortSignal; retry?(reason: "publication" | "connection" | "foreground" | "withheld"): void }) {
     const { source, folder } = request
     const { desktop, links } = this
     const policy = links.signal()
@@ -151,7 +218,10 @@ export class ProjectSync {
           }
           return reply.sync
         } catch (error) {
-          if (preflight && valid() && error instanceof RuntimeDisconnectedError && !error.unconfirmed) recent?.retry?.("connection")
+          if (!preflight || !recent || !valid()) return
+          if (error instanceof RuntimeDisconnectedError) {
+            if (!error.unconfirmed) recent.retry?.("connection")
+          } else if (error instanceof Error && withheld(error)) recent.retry?.("withheld")
           return
         }
       }, preview => links.approved(request, preview, state.account.githubId, recent ? "recent" : "preview"), active)

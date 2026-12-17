@@ -3309,12 +3309,24 @@ for (const change of ["clock", "display revision"]) test(`a new listing ${change
   assert.deepEqual((await d.bridge.liveSnapshot(id))?.copy, before.copy)
 })
 
-test("paired project preparation survives the owner's first empty publication window", async t => {
+for (const stored of [true, false]) test(`paired project setup skips a ${stored ? "remembered" : "new"} refusal and waits for publication`, async t => {
   let publisher: SessionPublisher | undefined
   const d = await pair(t, 0, { snapshot: true, busy: true, projectPublisher: () => publisher })
   const fixture = d.snapshot!
   await d.filled()
   const { project, links, git } = fixture
+  // The newest row is still listed, but its owner has withheld that journal.
+  const newest = { ...d.sibling, thread: ThreadIdSchema.parse(randomUUID()), folder: d.row.folder, project: d.row.project, worktree: d.row.worktree,
+    activityAt: new Date(d.now).toISOString(), changedAt: new Date(d.now).toISOString() }
+  const denied = { folder: project.folder, source: { ...project.source, thread: newest.thread, conversation: newest.conversation, session: newest.session } }
+  d.state.rows = [newest, d.row]
+  d.change({ type: "sessions-listed", sessions: [newest] })
+  if (stored) {
+    d.hidden.add(threadArchiveKey({ kind: "live", id: newest.conversation }))
+    await assert.rejects(d.bridge.liveRead(newest.conversation, { kind: "snapshot" }), /no longer shared/)
+    await d.restart()
+    await assert.rejects(d.router.projectDevice(denied), /no longer shared/)
+  }
   publisher = new SessionPublisher({
     enrollment: () => d.mac,
     rows: () => [d.row],
@@ -3327,8 +3339,8 @@ test("paired project preparation survives the owner's first empty publication wi
   assert.equal(publishedProject(project, "a", d.mac, [{ ...d.row, generation: project.source.generation + 1 }]), false)
   const channel = placeLink(() => d.account(d.windows))
   t.after(() => channel.close())
-  const send = (mode?: "candidate" | "paired" | "sync") =>
-    channel.call({ kind: "device", device: d.mac, name: "Owner" }, "mako:project-source", deviceCallArgs([project, mode]))
+  const send = (mode?: "candidate" | "paired" | "sync", request = project) =>
+    channel.call({ kind: "device", device: d.mac, name: "Owner" }, "mako:project-source", deviceCallArgs(mode ? [request, mode] : [request]))
   const local = join(d.root, "viewer-links", "projects")
   let clones = 0
   const run = git.run.bind(git)
@@ -3348,13 +3360,13 @@ test("paired project preparation survives the owner's first empty publication wi
   const destination = () => d.router.projectDevice(project)
   const start = () => {
     const sync = new ProjectSync({
-      git, destination, current: async () => false, folders: () => [],
+      git, destination: request => d.router.projectDevice(request), current: async () => false, folders: () => [],
       // SAFETY: only the enrolled desktop fields consumed during project preparation.
       account: () => ({ status: "signed-in", connection: "connected", account: { id: "a" }, device: { id: d.windows } }) as never,
       watch: recent => d.router.watchRecentProjects(recent),
       read: async (request, mode) => {
-        assert.deepEqual(request, project)
-        return send(mode)
+        assert.deepEqual(request, stored || request.source.session === project.source.session ? project : denied)
+        return send(mode, request)
       },
       changed: id => { assert.equal(id, project.source.conversation); changed++ },
     }, links, new PlacedCheckouts({ git, projects: local, known: () => [] }))
@@ -3378,7 +3390,22 @@ test("paired project preparation survives the owner's first empty publication wi
     version: LINK_VERSION, live: () => true, ephemeral: () => true, sessions: () => true,
   } })
   assert.equal(publisher.listed()?.length, 1)
+  if (stored) {
+    const preview = await first.here(denied)
+    assert.ok("preview" in preview)
+    assert.deepEqual(preview.preview.repositories, [{ path: "", remote: "https://github.com/example/engine" }])
+    assert.equal(clones, 0, "Start here checked a different published Session without preparing the checkout")
+    await assert.rejects(first.here({ ...denied, folder: "/other" }), /changed/)
+    await assert.rejects(first.here({ ...denied, source: { ...denied.source, generation: denied.source.generation + 1 } }), /changed/)
+    await assert.rejects(first.here(denied, { ...preview.preview, repositories: [] }), /project changed/)
+    assert.equal(clones, 0)
+  }
   t.mock.timers.tick(30_000)
+  if (!stored) {
+    // No foreground action or existing mapping can help this first automatic checkout.
+    await t.waitFor(() => assert.equal(completed, 2))
+    t.mock.timers.tick(500)
+  }
   await t.waitFor(() => assert.equal(changed, 1), { timeout: 4000 })
   assert.equal(clones, 1)
   const found = () => links.resolve(git, "", project, destination, send, () => [])
@@ -3389,12 +3416,22 @@ test("paired project preparation survives the owner's first empty publication wi
   const before = await stamps()
   assert.ok(before.length)
   first.close()
-  start()
+  const restarted = start()
   t.mock.timers.tick(1)
+  if (!stored) {
+    await t.waitFor(() => assert.equal(completed, 4))
+    t.mock.timers.tick(500)
+  }
   await t.waitFor(() => assert.equal(changed, 2))
   assert.equal(await found(), join(local, "engine"))
   assert.equal(clones, 1)
   assert.deepEqual(await stamps(), before, "restart revalidates without rewriting the receipt")
+  assert.deepEqual(await restarted.source(denied), project)
+  assert.deepEqual(await restarted.here(denied), { folder: join(local, "engine") })
+  assert.equal(clones, 1)
+  if (stored) {
+    await assert.rejects(d.router.projectDevice(denied), /no longer shared/, "the refused Thread remains refused")
+  }
 })
 
 test("a paired desktop prepares a signed worktree before opening and can read it after the owner goes offline", async t => {

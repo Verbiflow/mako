@@ -402,3 +402,35 @@ test("a changed grant or a second recent Session can supply fresh proof for the 
   await tick(500)
   assert.deepEqual(starts, [first.session, next.session])
 })
+
+test("a withheld source can yield only to another current Session of the same project", async t => {
+  const tick = clock(t)
+  const attempts: ProjectRequest[] = []
+  const recent = new RecentProjects({ prepare: async request => {
+    attempts.push(request)
+    return "withheld"
+  } })
+  t.after(() => recent.close())
+  const first = row("/shared", 0)
+  const old = row("/shared", SYNC_WINDOW_MS + 1)
+  const other = row("/shared", 20, { runsOn: { kind: "device", deviceId: randomUUID() } })
+  const unrelated = row("/another/shared", 30)
+  const denied = row("/shared", 40)
+  const ready = row("/shared", 50, { folder: "/worktrees/thread", worktree: { branch: "design" } })
+  const many = Array.from({ length: 24 }, (_, i) => row("/shared", 100 + i))
+  const rows = [first, old, other, unrelated, denied, ready, ...many]
+  const listed = () => recent.update(rows, account, local, undefined, r => r.source.session !== denied.session)
+  listed()
+  await tick()
+  const selected = attempts[0]!
+  assert.equal(recent.alternative(selected)?.source.session, ready.session)
+  assert.equal(recent.alternative({ ...selected, source: { ...selected.source, account: "other" } }), undefined)
+  for (let i = 0; i < 12; i++) {
+    listed()
+    await tick(500)
+  }
+  assert.deepEqual(attempts.filter(r => r.source.device === owner && r.folder === first.folder).map(r => r.source.session),
+    [first.session, ready.session, many[0]!.session], "bound fresh owner probes even across repeated listings")
+  recent.clear()
+  assert.equal(recent.alternative(selected), undefined)
+})
