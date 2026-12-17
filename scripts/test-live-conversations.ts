@@ -184,8 +184,11 @@ async function finCreationAccount() {
     return { ...threads.journalPlacement(conversationId)!, conversationId }
   }
   try {
-    const parent = threads.registerJournal({ conversationId: randomUUID(), createdAt: Date.now(), harness: driver.provider,
-      bindings: [{ provider: driver.provider, nativeId: randomUUID(), path: join(f.root, "parent.jsonl") }] }, threads.person())
+    const record = { harness: driver.provider, nativeId: randomUUID(), path: join(f.root, "parent.jsonl") }
+    const parent = threads.registerJournal({ conversationId: randomUUID(), createdAt: Date.now(), harness: record.harness,
+      bindings: [{ provider: record.harness, nativeId: record.nativeId, path: record.path }] }, threads.person())
+    assert.equal(threads.reviewCandidates(account).length, 0, "a journal alone cannot prove the local catalog source")
+    assert.deepEqual(threads.place(record, threads.person()), parent)
     const child = await start(parent, "first")
     const nested = await start(child, "second")
     signedIn = undefined
