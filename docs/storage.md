@@ -174,7 +174,17 @@ enrollment, account scope and local revisions. The host checks every choice agai
 A catalog alias must still resolve to the recorded path when confirmed.
 A lost answer is never replayed. Reopen Review to see which Sessions remain eligible.
 
-**Whole history to the account.** On the cloud plan every eligible captured Session goes to the device's originals, including those outside the 7-day window. The window goes first. The rest follows at 2 MiB/s and 20 sessions a minute, one push at a time. It waits on battery, in Low Power Mode, while other work keeps the cores busy, and for as long as the account's Retry-After asks. It resumes after a restart. Settings › Maintenance shows its progress while it runs.
+**Whole history to the account.** On the cloud plan every eligible captured Session goes to the device's originals.
+The owner also requests a reading copy for each eligible Session it can still locate, including older work.
+Both forms require the same native Session claim and the matching destination. An original without a
+readable path can still go. Settings › Maintenance shows progress for originals.
+
+Live work goes first, then the rest of the window. Older work follows in activity order, newest first.
+Capturing an old transcript today leaves its place unchanged. Originals without activity evidence follow
+dated work. A new capture during a background push lets the rest of that pass go before it goes again.
+Both forms share one background slot, 2 MiB/s and 20 starts a minute. They wait on battery, in Low Power
+Mode, during a decode or heavy CPU use and for the account's Retry-After. Each form resumes from its own
+confirmed captures after a restart.
 
 **Cursor SDK, on every plan.** Each agent keeps only its newest saved conversation (`cursor-sdk-collect.ts`). The space that frees stays in the agent's file for its next steps; once the agent has been idle a day, the file is compacted. An ended Thread's agent goes once Mako's records hold it, read back identically, and comes back with the next message (`restoreKept`).
 
@@ -226,8 +236,7 @@ history import, restore or revision change alone leaves the time alone. For
 older journals the owner looks back from the log tail for a host work event.
 Output without a recorded time cannot be dated retrospectively.
 
-The cloud plan also keeps reading copies for the sync window. A local Fin
-working now or active this week qualifies even if its parent is older or
+A local Fin working now or active this week qualifies for the sync window even if its parent is older or
 lacks a readable path. The owner checks the whole roster before selecting
 up to 100 entries to show. Details supporting a queued state stay with the
 owner. It uses the Fin's own start, journal activity,
@@ -235,7 +244,7 @@ observed work and recorded result, leaving the parent's own time unchanged.
 A pending decision for the person keeps the parent listed. That decision alone
 does not qualify a copy. A Fin whose parent runs elsewhere has its own row.
 The device still checks catalog paths, archives and account ownership.
-Older originals catch up separately while plugged in and out of Low Power Mode.
+Working in the parent alone never gives a quiet Fin live priority. Its reading copy follows its own activity.
 A Thread about to go cold is pushed first, whatever its age.
 
 **Resuming a cold Thread:**

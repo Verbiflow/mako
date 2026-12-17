@@ -158,9 +158,19 @@ Until the owner returns history, a first open keeps the draft here. If a listed 
 has no readable page, Try again asks its owner for history. A status update alone does
 not unlock the composer. An explicit refusal still closes the view.
 
-An online first open asks the owner for the newest page. A hydrated window keeps its text on
-screen while the owner checks the revision and view token. Live batches advance the view as
-they arrive. A missed range triggers a fresh read. The desktop compares restarts of the same
+On an online first open the desktop can show a matching local page while the owner answers.
+The page must fit in one history part and match the current placement and published version.
+The composer identifies the saved copy and keeps the draft on this desktop. The copy never
+advances the live cursor or grants permission to send. After a restart the first open still
+checks with the owner, even if a matching page was prefetched.
+
+Returning to a loaded Thread can skip that check when its live view token, epoch and revision
+match a confirmed answer on the same uninterrupted numbered subscription. A Fin also needs
+its original parent and roster evidence. This is a desktop selection hint, stripped before
+forwarding. Older desks and unversioned listings keep the ordinary owner read. A change to
+membership, placement, listing, stream, connection or access ends reuse. Explicit refresh
+still asks the owner. Live batches advance the view as they arrive. A missed range triggers
+a fresh read. The desktop compares restarts of the same
 owner data root by generation before comparing revisions, so a restart can replace an older
 copy even if the new revision number is lower.
 

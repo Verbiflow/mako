@@ -8,7 +8,8 @@ import { GatewayHttpError, gatewayCalls } from "@mako/protocol/gateway-http"
 import { CHUNK_HEADER_BYTES, planRecordImport } from "@mako/protocol/records"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { RecordStore } from "../dist/record-store.js"
-import { ScopedUploads } from "../dist/scoped-uploads.js"
+import { ReadingCopies } from "../dist/reading-copies.js"
+import { HistoryLane, ScopedUploads } from "../dist/scoped-uploads.js"
 
 /**
  * With the cloud plan, every Session the record store holds goes to the account's originals, not only the week's: on
@@ -385,6 +386,183 @@ test("a replacement account cannot inherit the old upload scope or backfill unow
     assert.equal(uploads.status().history.sessions, 1)
     uploads.stop()
   } finally {
+    await at.close()
+  }
+})
+
+test("a backfill captured in reverse activity order resumes behind live work without repeating a send", async () => {
+  const at = await scratch(["live", "fin", "week", "eight-days", "month", "unassigned"])
+  const remote = new Remote("originals")
+  const inventory = {
+    originals: remote.id, copies: "copies", history: "on",
+    keys: ["live", "fin", "week", "eight-days", "month"].map(id => "synthetic\n" + id),
+  }
+  const scope = { sessions: [window("live", true), window("fin"), window("week")], paused: false, inventory }
+  let uploads = new ScopedUploads(at.store, remote, () => {}, { history: { ...FAST, sessions: 1 } })
+  try {
+    uploads.scope(scope)
+    await uploads.reconciled()
+    const attempts = () => remote.requests.map(request => request.nativeId)
+    assert.deepEqual(attempts(), ["live", "fin", "week", "eight-days"])
+    uploads.stop()
+    uploads = new ScopedUploads(await at.reopen(), remote, () => {}, { history: FAST })
+    uploads.scope(scope)
+    await uploads.reconciled()
+    assert.deepEqual(attempts(), ["live", "fin", "week", "eight-days", "month"])
+    assert.equal(uploads.status().history.whole, 5)
+    console.log("originals, including restart", attempts())
+  } finally {
+    uploads.stop()
+    await at.close()
+  }
+})
+
+test("a removed claim cancels the queued send even when the store finishes after revocation", async () => {
+  const at = await scratch(["first", "next"])
+  const remote = new Remote("originals")
+  const uploads = new ScopedUploads(at.store, remote, () => {}, { history: FAST })
+  const scope = names => ({
+    sessions: [], paused: false, inventory: { originals: remote.id, copies: "copies", history: "on", keys: names.map(id => "synthetic\n" + id) },
+  })
+  const writing = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const durable = at.store.durable.bind(at.store)
+  at.store.durable = async () => {
+    writing.resolve()
+    await resume.promise
+    await durable()
+  }
+  try {
+    uploads.scope(scope(["first", "next"]))
+    await writing.promise
+    uploads.scope(scope(["next"]))
+    resume.resolve()
+    await uploads.reconciled()
+    assert.deepEqual(remote.requests.map(request => request.nativeId), ["next"])
+    assert.equal(uploads.status().failed, 0)
+  } finally {
+    resume.resolve()
+    uploads.stop()
+    await at.close()
+  }
+})
+
+test("a fresh capture in flight cannot starve the other eligible Sessions", async () => {
+  for (const recent of [true, false]) {
+    const at = await scratch(["first", "next", "old"])
+    const remote = new Remote("originals")
+    const uploads = new ScopedUploads(at.store, remote, () => {}, { history: FAST })
+    const started = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const push = remote.pushWith.bind(remote)
+    remote.pushWith = async (bundle, pack) => {
+      if (bundle.nativeId === "first") {
+        started.resolve()
+        await release.promise
+      }
+      return push(bundle, pack)
+    }
+    try {
+      const names = ["first", "next", "old"]
+      uploads.scope({
+        sessions: recent ? names.slice(0, 2).map(name => window(name)) : [], paused: false,
+        inventory: { originals: remote.id, copies: "copies", history: "on", keys: names.map(name => "synthetic\n" + name) },
+      })
+      await started.promise
+      await at.capture("first")
+      uploads.look()
+      release.resolve()
+      await uploads.reconciled()
+      const requests = remote.requests.map(request => request.nativeId)
+      assert.deepEqual(requests.slice(0, 2), ["first", "next"])
+      assert.deepEqual(requests.slice(2).sort(), ["first", "old"])
+      assert.equal(uploads.status().history.whole, names.length)
+    } finally {
+      release.resolve()
+      uploads.stop()
+      await at.close()
+    }
+  }
+})
+
+async function pairedUploads(nativeId) {
+  const at = await scratch(["old", "live"])
+  const originals = new Remote("originals")
+  const readings = new Remote("copies")
+  const lane = new HistoryLane({ ...FAST, sessions: 2 })
+  const uploads = new ScopedUploads(at.store, originals, () => {}, { history: lane })
+  const drawing = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const copies = new ReadingCopies(join(at.root, "copies"), {
+    stamp: () => "stamp",
+    translator: () => "translator",
+    view: async path => {
+      drawing.resolve()
+      await release.promise
+      return {
+        ref: { harness: "synthetic", nativeId, path },
+        view: { total: 1, translator: "translator", json: async () => [Buffer.from(JSON.stringify({ type: "text", text: path }))] },
+      }
+    },
+  }, () => {}, { remote: () => readings, history: lane })
+  return { at, originals, readings, lane, uploads, drawing, release, copies }
+}
+
+test("a revoked copy stops at the view, the original waits for its slot, and live work can still go", async () => {
+  const { at, originals, readings, lane, uploads, drawing, release, copies } = await pairedUploads("revoked")
+  const scope = names => ({
+    paused: false,
+    sessions: names.includes("live") ? [window("live", true)] : [],
+    inventory: {
+      originals: originals.id, copies: readings.id, history: "on",
+      keys: names.map(name => "synthetic\n" + name),
+      readings: [{ key: "synthetic\nrevoked", path: "revoked" }],
+    },
+  })
+  try {
+    copies.scope(scope(["revoked"]))
+    copies.link({ id: readings.id, base: "https://example.com", authorization: "fixture" })
+    await drawing.promise
+    uploads.scope(scope(["live", "old"]))
+    await uploads.settled()
+    assert.deepEqual(originals.order(), ["live"])
+    copies.scope(scope([]))
+    release.resolve()
+    await copies.settled()
+    await uploads.reconciled()
+    assert.deepEqual(readings.requests, [])
+    assert.deepEqual(originals.order(), ["live", "old"])
+    assert.equal(lane.starts.length, 2, "a canceled start still costs one place in the shared interval")
+  } finally {
+    release.resolve()
+    copies.stop()
+    uploads.stop()
+    await at.close()
+  }
+})
+
+test("the window's reading copies get their turn before older originals even when the views take longer", async () => {
+  const { at, originals, readings, uploads, drawing, release, copies } = await pairedUploads("recent")
+  const scope = {
+    paused: false, sessions: [window("recent")],
+    inventory: { originals: originals.id, copies: readings.id, history: "on", keys: ["synthetic\nrecent", "synthetic\nold"], readings: [] },
+  }
+  try {
+    copies.scope(scope)
+    copies.link({ id: readings.id, base: "https://example.com", authorization: "fixture" })
+    await drawing.promise
+    uploads.scope(scope)
+    await uploads.settled()
+    assert.deepEqual(originals.requests, [])
+    release.resolve()
+    await copies.settled()
+    await uploads.reconciled()
+    assert.deepEqual(readings.order(), ["recent"])
+    assert.deepEqual(originals.order(), ["old"])
+  } finally {
+    release.resolve()
+    copies.stop()
+    uploads.stop()
     await at.close()
   }
 })

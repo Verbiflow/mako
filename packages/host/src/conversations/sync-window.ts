@@ -8,7 +8,7 @@ import type { SyncTier } from "@mako/sessions/scoped-uploads"
  * week. A Session that ages out stays in the account; it goes up again once its Thread is worked in. Seven days is
  * what another device reaches for: what was worked on this week, newest first, whole; a month's worth made the first
  * sync of a busy Mac a backlog of hundreds of Sessions ahead of the one wanted. The rest of the history's records
- * follow the window's, paced, plugged in (`SyncScope.history`); its reading copies stay the window's.
+ * and eligible reading copies follow the window's, paced and plugged in (`SyncScope.inventory`).
  */
 export { SYNC_WINDOW_MS }
 const DAY_MS = 24 * 60 * 60_000

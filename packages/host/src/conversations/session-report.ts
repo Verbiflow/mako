@@ -42,6 +42,8 @@ function hiddenNative(hidden: ReadonlySet<string>, harness: string, nativeId: st
 /** What the report reads of this host: its conversations, their work, the sessions its harnesses keep, and its Thread store. */
 export type ReportSources = {
   publication?: SessionPublication
+  /** The owner keeps the remainder for uploads, including Fins and Sessions without a project. */
+  unlisted?(rows: ReportedSession[]): void
   /** Every conversation this host has, loaded or not (`LiveConversations.summaries`). */
   summaries(): readonly LiveSummary[]
   /**
@@ -457,10 +459,12 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   for (const row of rows) if (!retained.has(row.thread) && keepsParent(row, now)) retained.add(row.thread)
   const tiered = rows.filter((row) => retained.has(row.thread) || syncTier(Date.parse(threads.get(row.thread) ?? row.activityAt), busyRow(row), now) !== undefined)
   const recent = tiered.sort((left, right) => syncOrder(left, right, threads)).slice(0, LISTED_PER_OWNER)
-  if (quiet) {
+  if (quiet || sources.unlisted) {
     // The cut can split a Thread. A backed-up Session below it still belongs in project history.
     const listed = new Set(recent.map(row => row.session))
-    quiet(rows.filter(row => !listed.has(row.session) && !row.move && row.state !== "moving" && !!row.nativeId && !!row.project))
+    const rest = rows.filter(row => !listed.has(row.session) && !row.move && row.state !== "moving")
+    sources.unlisted?.(rest)
+    quiet?.(rest.filter(row => !!row.nativeId && !!row.project))
   }
   return recent
 }
@@ -719,7 +723,7 @@ export class ReportWindow {
       const ref = this.native(harness, nativeId)
       if (!ref?.threadId || localParent(ref.threadId) !== parent || ref.archived || ref.copyOnly || ref.nativeArchived || internalReviewSession(ref)) return undefined
       if (hiddenNative(hidden, harness, nativeId, ref.path)) return undefined
-      return { threadId: ref.threadId, path: ref.path }
+      return { threadId: ref.threadId, sessionId: ref.sessionId, path: ref.path }
     }
   }
 
@@ -1212,8 +1216,8 @@ export class SessionPublisher {
     }, now)
     if (!reports.length) {
       this.#scheduleQuietReport()
-      // A Fin's copy can expire while the Apex or another Fin keeps the very same row visible.
-      if (expiry) this.#rowsSent?.()
+      // An edit or expiry outside the compact roster can change uploads without changing the wire row.
+      if (expiry || changed) this.#rowsSent?.()
       return
     }
     // Without a complete, attributable inventory an owned set would erase the previous device listing.
