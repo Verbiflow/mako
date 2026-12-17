@@ -12,7 +12,9 @@ immediately. A saved rail row cannot restart it.
 
 The scheduler groups active listings by owner and exact project folder within
 this enrollment. It takes the newest eligible activity or prompt in the last
-168 hours, including the boundary. A new listing time, branch change or title
+168 hours, including the boundary. The owner’s clock can be ahead by up to the device
+request clock tolerance. The receiver ranks the original activity times and
+rejects timestamps further ahead. A new listing time, branch change or title
 edit cannot make a project recent. A Thread in a worktree names its original
 project. The scheduler never copies that Thread's worktree or uncommitted files.
 

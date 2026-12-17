@@ -1,3 +1,4 @@
+import { REQUEST_SKEW_MS } from "@mako/protocol/device-trust"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { absolutePath } from "../base/path-style.js"
 import type { ProjectRequest } from "../contracts/synced-project.js"
@@ -30,6 +31,12 @@ interface Running {
 
 const RETRIES = [30_000, 120_000]
 const INTERVAL_MS = 500
+
+// A desktop can hear a prompt before its own clock reaches the owner's timestamp.
+// Keep the original time for ranking and expiry. A relist never extends the week.
+function recentActivity(activity: number, now: number): boolean {
+  return activity >= now - SYNC_WINDOW_MS && activity <= now + REQUEST_SKEW_MS
+}
 
 function samePlacement(a: ProjectRequest, b: ProjectRequest): boolean {
   return a.folder === b.folder && a.source.account === b.source.account && a.source.device === b.source.device &&
@@ -96,7 +103,7 @@ export class RecentProjects {
       if (runsOn.kind !== "device" || runsOn.deviceId === device || !listed || row.move ||
           row.capture || row.state === "moving" || !absolutePath(listed.folder)) continue
       const activity = Math.max(Date.parse(row.activityAt), row.promptedAt ? Date.parse(row.promptedAt) : 0)
-      if (!Number.isFinite(activity) || activity > now || now - activity > SYNC_WINDOW_MS) continue
+      if (!recentActivity(activity, now)) continue
       const folder = listed.folder
       const key = runsOn.deviceId + "\n" + folder
       let project = this.#projects.get(key)
@@ -168,8 +175,7 @@ export class RecentProjects {
     if (this.#projects.get(project.key) !== project) return
     const held = project.rows.get(row.request.source.session)
     if (!held || !samePlacement(held.request, row.request)) return
-    const age = Date.now() - held.activity
-    return age >= 0 && age <= SYNC_WINDOW_MS ? held : undefined
+    return recentActivity(held.activity, Date.now()) ? held : undefined
   }
 
   #alarm(at?: number): void {

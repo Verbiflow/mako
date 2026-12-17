@@ -60,6 +60,31 @@ test("activity orders exact owner projects, including a worktree's project, with
   assert.ok(requests.every(request => request.source.account === account))
 })
 
+test("an owner clock just ahead cannot lose the only listing or restart an active checkout", async t => {
+  const tick = clock(t)
+  const started: string[] = []
+  const held = Promise.withResolvers<void>()
+  const recent = new RecentProjects({ prepare: async ({ folder }, current) => {
+    started.push(folder)
+    await held.promise
+    return current()
+  } })
+  t.after(() => recent.close())
+  const first = row("/first", -1_700)
+  const second = row("/second", -1_600)
+  const far = row("/future", -hour)
+  recent.update([second, first, far], account, local)
+  await tick()
+  assert.deepEqual(started, ["/first"])
+  const next = { ...first, promptedAt: iso(Date.now() + 1_800) }
+  recent.update([next], account, local, new Set([first.conversation]))
+  held.resolve()
+  await turn()
+  await tick(500)
+  await tick(2_000)
+  assert.deepEqual(started, ["/first", "/second"])
+})
+
 test("foreground work preempts immediately, but the next project waits for cancellation to settle", async t => {
   const tick = clock(t)
   const running = Promise.withResolvers<void>()
