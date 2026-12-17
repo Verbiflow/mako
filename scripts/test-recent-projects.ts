@@ -228,6 +228,7 @@ test("the verified desktop roster schedules before any click and cancels on a li
   const folder = await mkdtemp(join(tmpdir(), "mako-recent-roster-"))
   const listed = row("/project", hour)
   const state = { seq: 1, enrolled: true, sessions: [listed], members: true }
+  let skip = false
   let notice: (message: AccountListNotice) => void = () => assert.fail("no roster listener")
   const unexpected = async () => assert.fail("unexpected write or move")
   const cloud: CloudAccount = {
@@ -241,7 +242,13 @@ test("the verified desktop roster schedules before any click and cancels on a li
       if (!state.members) throw new Error("No membership proof")
       return { devices: [{ id: owner, name: "Owner", kind: "desktop" }, { id: local, name: "Here", kind: "desktop" }], current: local }
     },
-    sessionListings: async () => ({ sessions: state.sessions, seq: state.seq }),
+    sessionListings: async () => {
+      const snapshot = { sessions: state.sessions, seq: state.seq }
+      // An unrelated account change can overtake both the startup and reconnect reads.
+      if (skip) state.seq++
+      notice({ seq: ++state.seq, event: { type: "messages-waiting", session: listed.session, messages: [] } })
+      return snapshot
+    },
     onThreadListings: listener => { notice = listener; return () => {} },
     createThread: unexpected, askBases: unexpected, sendCheckpoint: unexpected, handOverMove: unexpected,
     refuseMove: unexpected, moveAnswer: unexpected, threadRecords: unexpected, deviceRecords: unexpected, deviceOriginals: unexpected,
@@ -279,9 +286,16 @@ test("the verified desktop roster schedules before any click and cancels on a li
     await tick(1_000)
     assert.equal(signals.length, 2, "a list without membership cannot reauthorize the project")
     state.members = true
+    skip = true
     notice("linked")
     await turn()
     await tick(1_000)
+    assert.equal(signals.length, 2, "an uncovered range cannot resume project preparation")
+    skip = false
+    notice("linked")
+    await turn()
+    await tick(1_000)
+    assert.equal(signals.length, 3, "a contiguous change after the reconnect snapshot resumes preparation")
     const next = row("/next", 1)
     notice({ seq: ++state.seq, event: { type: "sessions-listed", sessions: [next] } })
     notice({ seq: ++state.seq, event: { type: "sessions-unlisted", sessions: [listed.session] } })

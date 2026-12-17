@@ -201,7 +201,9 @@ A move can use a grant for a fresh clone. If an existing checkout lacks a commit
 the sending device supplies the missing history.
 
 Project sync starts on for paired desktops, including on Free. The desktop host checks recent
-published projects in the background without waiting for the sidebar to open. It can reuse a
+published projects in the background without waiting for the sidebar to open. On startup and
+reconnect, changes arriving during the list read count only if they cover the entire interval
+after the snapshot. Missing membership or a gap keeps preparation paused. The desktop can reuse a
 verified checkout or prepare a new managed folder after a fresh reply from a synced owner.
 A private repository needs the linked account’s read access. A prior **Open here** approval applies only to the same account, linked GitHub
 identity, source project, computers and repository set. An existing checkout keeps its branch and
