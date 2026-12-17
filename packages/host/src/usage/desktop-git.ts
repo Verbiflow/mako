@@ -2,7 +2,8 @@ import type { DesktopGitRead, DesktopGitGrant, DesktopGitScope } from "@mako/pro
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import { checkoutFailure, projectClone } from "../base/project-clone.js"
+import { checkoutFailure, isolatedProjectGit, populateProjectClone, projectClone } from "../base/project-clone.js"
+import { belowAgents } from "../base/background-priority.js"
 import { resolveExecutable } from "../base/executable.js"
 import { Git } from "@mako/git"
 import { hostSpawn, closeHostChild } from "../base/host-command.js"
@@ -14,6 +15,8 @@ export type DesktopGitInput = {
   folder: string
   operation: "clone" | "fetch"
   commit?: string
+  /** Only the headless project preparation path supplies a cancellation signal. */
+  signal?: AbortSignal
 }
 export type DesktopGitSigner = (scope: DesktopGitScope) => Promise<DesktopGitGrant | undefined>
 
@@ -53,7 +56,7 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
       read.nonce !== grant.nonce || read.repository !== repository || Date.parse(read.expiresAt) <= Date.now()) return false
     try {
       if (!await access.current()) return false
-      await clone(git, folder, repository, read.token)
+      await clone(git, folder, repository, read.token, input.signal)
     } finally {
       // Each clone gets its own installation token. GitHub's expiry bounds it if the network has gone away.
       await fetch("https://api.github.com/installation/token", {
@@ -74,27 +77,25 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
   return false
 }
 
-async function clone(binary: string, folder: string, repository: string, token: string): Promise<void> {
+async function clone(binary: string, folder: string, repository: string, token: string, signal?: AbortSignal): Promise<void> {
   const home = await mkdtemp(join(tmpdir(), "mako-git-"))
   // Use Git directly. The shared helper and its trace must never see an authorization header.
-  const git = new Git({ resolveExecutable: () => binary, processes: { spawn: hostSpawn, close: closeHostChild } })
+  const git = new Git({ background: belowAgents, resolveExecutable: () => binary, processes: { spawn: hostSpawn, close: closeHostChild } })
   try {
     // Start outside the project with no inherited Git configuration. Only this process gets the header.
     const url = `https://github.com/${repository}.git`
     await git.run({
       args: [
         "-c", "credential.helper=", "-c", "http.followRedirects=false", `--config-env=http.${url}.extraHeader=MAKO_GIT_HEADER`,
-        ...projectClone, "--template=", "--", url, folder,
+        ...projectClone, "--template=", ...signal ? ["--no-checkout"] : [], "--", url, folder,
       ],
-      cwd: home, timeoutMs: 15 * 60_000,
+      cwd: home, signal, background: !!signal, timeoutMs: 15 * 60_000,
       env: {
-        ...Object.fromEntries(Object.keys(git.environment()).map((name) => [name, undefined])),
-        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: home, TMP: home,
-        HOME: home, USERPROFILE: home, GIT_CEILING_DIRECTORIES: tmpdir(), GIT_CONFIG_NOSYSTEM: "1",
-        GIT_ALLOW_PROTOCOL: "https", GIT_TERMINAL_PROMPT: "0",
+        ...isolatedProjectGit(git, home, "https"),
         MAKO_GIT_HEADER: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
       },
     })
+    if (signal) await populateProjectClone(git, folder, home, signal)
   } finally {
     await git.close()
     await rm(home, { recursive: true, force: true })

@@ -407,9 +407,26 @@ address nor a remote URL authorizes a clone.
 For an explicit project sync, start or move, the destination can use
 `CloudAccount.desktopGitRead` after its own Git cannot clone a selected repository.
 The desktop signs a single request for that repository. This works on Free.
-Listing and opening Threads, background checks and agent placements have no such
-permission. A missing identity, a revoked device, an older service or an existing
+Listing and opening Threads and placing agents grant no such permission. A missing identity, a revoked device, an older service or an existing
 checkout leaves the caller free to copy from a trusted peer instead.
+
+For recent paired projects, `prepareSyncedProject` uses the same source preview and destination
+checks as **Open here**. An existing exact project can be reused as it stands. A background clone
+requires a current approval for this account, source, destination and complete repository list.
+The caller supplies the approval and cancels work when the selection changes. The host checks it
+again between repositories and before publishing. A receipt allows the host to ask for the same
+read again. Each authenticated read still needs a fresh grant.
+
+Background lookup checks up to 1,024 candidates in order. It defers a longer search to the person.
+Only a matching main checkout can supply a slot. A linked source project uses its verified common
+repository. A new multi-repository folder can use Git objects from matching slots of one incomplete
+project. It never fills a gap inside an existing folder. Local edits stay in their original checkout.
+
+Clones run serially in a private folder without inherited Git settings or interactive credentials.
+The remote cannot quote its pack size. The host checks for 1 GiB of headroom before cloning, then
+weighs the files in HEAD before writing them. It discards its staging directory on failure or
+cancellation. Reopening a complete project checks local origins and commits without fetching.
+Work in progress and branch changes travel separately through Move.
 
 The host runs the clone in a new private folder through a dedicated `@mako/git`
 runner so neither the Git helper nor its trace receives the temporary read
