@@ -1,9 +1,7 @@
 import { HarnessIcon } from "@/components/ui/provider-icon"
-import { activeAcp, useAcp } from "@/state/acp"
+import { useLocalHarness } from "./use-local-harness"
 import { connectionFor, providerConnections, useProviderConnections } from "@/state/provider-connections"
-import { useThreads } from "@/state/threads"
 import type { ComposerNotice } from "@/extend/notices"
-import { useRunPlace } from "@/state/run-place"
 import { openSettings } from "@/lib/open-settings"
 
 /**
@@ -18,14 +16,7 @@ import { openSettings } from "@/lib/open-settings"
  * then the composer's own choice for a new thread.
  */
 export function useProviderConnectionNotice(): ComposerNotice | null {
-  const liveHarness = useAcp((state) => activeAcp(state)?.harness ?? null)
-  const routedHarness = useThreads(
-    (state) => state.opening?.ref.harness ?? state.viewing?.ref.harness ?? null
-  )
-  const newHarness = useThreads((state) => state.composerHarness)
-  // A new Thread to start on another device signs in there: whether it can is the place's line to say.
-  const onDevice = useRunPlace((state) => state.device !== undefined)
-  const harness = liveHarness ?? routedHarness ?? (onDevice ? null : newHarness)
+  const harness = useLocalHarness()
   const connection = useProviderConnections((state) => connectionFor(state, harness))
   const busy = useProviderConnections((state) => state.busy)
   const failure = useProviderConnections((state) =>

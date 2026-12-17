@@ -4,7 +4,7 @@ import { copyAge } from "@/lib/format"
 import { quietLine } from "@/lib/quiet-device"
 import { useWake, wakingWords } from "@/lib/wake-state"
 import { refreshOnOpen } from "@/state/live-recovery"
-import { refreshingCopy, type LiveAcpConversation } from "@/state/acp-state"
+import { awaitingPeerHistory, refreshingCopy, type LiveAcpConversation } from "@/state/acp-state"
 import { activeAcp, useAcp } from "@/state/acp"
 import { shallowEqual } from "@/state/store"
 
@@ -13,18 +13,18 @@ export const WAITING_PLACEHOLDER = "Queue a message for when it reconnects"
 
 /** A returning owner must confirm the Session before another send. A roster alone has no account queue. */
 export function draftOnlyCopy(live: LiveAcpConversation): boolean {
-  return Boolean(live.readRefusal || (live.copy && (refreshingCopy(live) || !live.sessionId || (live.parent && !live.accountListed))))
+  if (live.readRefusal || awaitingPeerHistory(live)) return true
+  return Boolean(live.copy && (refreshingCopy(live) || !live.sessionId || (live.parent && !live.accountListed)))
 }
 
 /**
- * The device whose copy the conversation on screen is read from, that device being off; null while it's live. A message
- * to it waits in the account as its words alone, so every composer (the desk's and the phone's dock) offers only that:
- * nothing to attach, and no model, effort or access to choose, since nothing runs it until the device is back.
+ * Without a live page, offer text alone. Only a confirmed offline Session can queue that text.
+ * A first read, a refusal or a reconnect keeps it as a draft.
  */
 export function useReadingCopy(): string | null {
   return useAcp((state) => {
     const active = activeAcp(state)
-    return active?.kind === "live" && (active.copy || active.readRefusal) ? (active.elsewhere ?? "Its computer") : null
+    return active?.kind === "live" && (active.copy || draftOnlyCopy(active)) ? (active.elsewhere ?? "Its computer") : null
   })
 }
 
