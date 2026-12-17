@@ -2349,7 +2349,9 @@ test("a new listing clock suspends open overflow Fins until one matching parent 
   assert.ok(d.saved().some(body => body.includes(id)))
   await d.online()
   await t.waitFor(() => assert.equal(d.ids.length, count + 1))
-  await t.waitFor(async () => assert.ok((await d.routes()).includes(next.listedAt)))
+  // The router coalesces writes for a full second, exactly the default waitFor deadline.
+  // Allow the atomic write to finish before checking the persisted proof.
+  await t.waitFor(async () => assert.ok((await d.routes()).includes(next.listedAt)), { timeout: 3000 })
   // Keep the owner online past the refresh interval. A later head on this same device
   // cannot finish until the scheduler has examined both reactivated Fins.
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
