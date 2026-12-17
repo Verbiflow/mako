@@ -109,10 +109,8 @@ export interface SessionProvider {
 
   /** When a standalone file has shared auxiliary files, identify all their
    * evidence for this record alone. Undefined keeps the full file stamps.
-   * Called before asynchronous reads and again with the observed file at
-   * the final check. Use a fresh indexed lookup independent of reader caches
-   * or open connections. Throw on conflicting evidence. */
-  reviewSidecarRevision?(ref: ThreadRef, file?: NativeFile): string | undefined
+   * Throw if the record conflicts with the auxiliary store. */
+  reviewSidecarRevision?(ref: ThreadRef, file: NativeFile): string | undefined
 
   /**
    * True when `updatedAt` comes from what the provider reads — the newest

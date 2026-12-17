@@ -12,7 +12,6 @@ import type { ThreadStore } from "../threads/index.js"
 import { reviewLaunch } from "./live-journal.js"
 import { reviewReaders, standaloneRecord, type RecordProof } from "./native-review.js"
 
-type Failure = "candidate" | "eligibility" | "revision" | "launch" | "provider" | "primary" | "shared"
 type Candidate = ReturnType<ThreadStore["reviewCandidates"]>[number]
 
 interface ReviewSources {
@@ -84,24 +83,15 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
       if (!active || (summary.threadPath && summary.threadPath !== active.ref.path)) return
       return { originals, summary, session, createdAt }
     }
-    const checked = (candidate: Candidate, proofs?: RecordProof[], failed?: Set<string>) => {
-      const reject = (category: Failure) => {
-        failed?.add(category)
-        return undefined
-      }
+    const checked = (candidate: Candidate, proofs?: RecordProof[]) => {
       const current = row(candidate)
-      if (!current) return reject("eligibility")
-      if (!proofs || proofs.length !== current.originals.length) return reject("provider")
+      if (!current || !proofs || proofs.length !== current.originals.length) return
       const { originals, summary, session, createdAt } = current
       const revision = sources.reviewRevision(summary)
-      if (revision === undefined) return reject("revision")
+      if (revision === undefined) return
       const launch = reviewLaunch(sources.journalRoot, summary, candidate.session, candidate.origin === "new",
         originals.map(({ ref }) => ref), Boolean(candidate.split), revision)
-      if (!launch) return reject("launch")
-      for (const [i, { ref, locator }] of originals.entries()) {
-        const failure = proofs[i]!.mismatch(ref, locator)
-        if (failure) return reject(failure)
-      }
+      if (!launch || originals.some(({ ref, locator }, i) => !proofs[i]?.current(ref, locator))) return
       const evidence = originals.map(({ ref }, i) => [proofs[i]!.evidence, ref.path, ref.updatedAt, ref.revision, ref.bytes, ref.title, ref.cwd])
       const fields = { session: candidate.session, title: candidate.title || session.title || "Untitled Session",
         folder: session.cwd, harness: session.harness, createdAt }
@@ -120,7 +110,7 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
 
   // Provider reads can yield. Rebuild every local check afterward and verify file stamps inside the write lock.
   // The Session prefix narrows the reads only. The MAC still covers every field and the exact account.
-  const prepare = async (choices?: string[], failed?: Set<string>) => {
+  const prepare = async (choices?: string[]) => {
     const initial = review()
     if (!initial) return
     const selected = choices && new Set(choices.map(choice => choice.split(".", 1)[0]))
@@ -130,12 +120,9 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
     const journals: string[] = []
     try {
       for (const candidate of initial.store.reviewCandidates(initial.owner)) {
-        if (selected && !selected.delete(candidate.session)) continue
+        if (selected && !selected.has(candidate.session)) continue
         const row = initial.row(candidate)
-        if (!row) {
-          failed?.add("eligibility")
-          continue
-        }
+        if (!row) continue
         const checked: RecordProof[] = []
         for (const { ref, locator } of row.originals) {
           const proof = await readers.check(ref, locator)
@@ -145,9 +132,8 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
         if (checked.length === row.originals.length) {
           proofs.set(candidate.session, checked)
           journals.push(candidate.conversation)
-        } else failed?.add("provider")
+        }
       }
-      if (selected?.size) failed?.add("candidate")
     } finally {
       readers.close()
     }
@@ -159,8 +145,7 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
   const recheck = (prepared: Awaited<ReturnType<typeof prepare>>) => {
     const current = prepared && review()
     if (!current || prepared.scope !== current.scope || prepared.store !== current.store) return
-    return { ...current, checked: (candidate: Candidate, failed?: Set<string>) =>
-      current.checked(candidate, prepared.proofs.get(candidate.session), failed) }
+    return { ...current, checked: (candidate: Candidate) => current.checked(candidate, prepared.proofs.get(candidate.session)) }
   }
   methods.handle("mako:review-sessions", async (): Promise<SessionReview | null> => {
     const current = recheck(await prepare())
@@ -183,7 +168,7 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
       hostLog("sessions", "local review needs a fresh selection", { reason, ...(changed.size && { changed: [...changed].sort().join(",") }) })
       return false
     }
-    const prepared = await prepare(choices, changed)
+    const prepared = await prepare(choices)
     if (!prepared) return refuse("review unavailable or selection invalid")
     const current = recheck(prepared)
     if (!current) return refuse("account, enrollment or store changed during review")
@@ -191,20 +176,17 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
     const submitted = new Map(choices.map(choice => [choice.split(".", 1)[0], choice]))
     let verified = 0
     const saved = current.store.confirmSessions(current.owner, choices, candidate => {
-      const choice = submitted.get(candidate.session)
-      if (!choice) return
-      submitted.delete(candidate.session)
-      const checked = current.checked(candidate, changed)
+      const checked = current.checked(candidate)
       if (!checked) return
       verified++
-      if (checked.item.choice !== choice) {
+      const choice = submitted.get(candidate.session)
+      if (choice && checked.item.choice !== choice) {
         const prior = recent.get(digest(choice))
         if (prior) for (const [key, value] of Object.entries(checked.parts))
           if (prior.get(key) !== digest(JSON.stringify([key, value]))) changed.add(key)
       }
       return checked.item.choice
     })
-    if (submitted.size) changed.add("candidate")
     if (!saved) return refuse(verified === choices.length ? "selection changed since review" : "final Session check failed")
     sources.changed()
     return true

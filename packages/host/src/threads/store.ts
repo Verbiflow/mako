@@ -348,7 +348,7 @@ const ReviewRecordSchema = z.lazy(() => z.object({
 type ReviewCandidate = z.infer<typeof ReviewCandidateSchema> & {
   source?: ThreadId
   records: z.infer<typeof ReviewRecordSchema>[]
-  split?: { source: ThreadId; sibling: SessionId; siblingJournal?: string; operation: string; at: number; position: number; splitAt: number }
+  split?: { source: ThreadId; sibling: SessionId; operation: string; at: number; position: number; splitAt: number }
   parent?: { thread: ThreadId; session: SessionId }
   relations: string[]
 }
@@ -1401,11 +1401,10 @@ export class ThreadStore {
   }
 
   /** A legacy tab was allocated before it had a Thread of its own. Its receipt names the old
-   * container, not a right to read the original Session that stayed there. A worktree can
+   * container, not a right to read the imported Session that stayed there. A worktree can
    * legitimately replace thread_places. Only the migration and original operation prove lineage. */
   private splitLaunch(session: SessionId, thread: ThreadId, owner: string) {
     const found = this.sql(`SELECT x.from_thread AS source, sibling.id AS sibling, o.id AS operation,
-        CASE WHEN sibling.origin='started' THEN (SELECT conversation_id FROM journals WHERE session_id=sibling.id) END AS siblingJournal,
         o.at, x.position, x.split_at AS splitAt, o.digest
       FROM thread_splits x JOIN threads t ON t.id=x.thread_id JOIN threads old ON old.id=x.from_thread
       JOIN memberships m ON m.thread_id=x.thread_id AND m.session_id=x.session_id
@@ -1414,9 +1413,7 @@ export class ThreadStore {
       JOIN operations o ON o.kind='create-session' AND json_extract(o.result,'$.session')=s.id
       WHERE x.thread_id=? AND x.session_id=? AND x.position>0 AND m.position=0
         AND old.owner_id=t.owner_id AND old.merged_into IS NULL AND t.created_at=s.created_at
-        AND (sibling.origin='imported' OR (sibling.origin='started' AND
-          (SELECT count(*) FROM journals WHERE session_id=sibling.id)=1))
-        AND sibling.merged_into IS NULL AND sibling.parent_session IS NULL
+        AND sibling.origin='imported' AND sibling.merged_into IS NULL AND sibling.parent_session IS NULL
         AND kept.position=0 AND (SELECT count(*) FROM memberships WHERE thread_id=old.id)=1
         AND t.created_by=? AND o.actor=? AND s.created_by=o.actor AND m.added_by=o.actor
         AND s.created_at<=o.at AND m.added_at<=o.at AND o.at<=j.created_at AND j.registered_at<=x.split_at
@@ -1440,42 +1437,7 @@ export class ThreadStore {
     const execution = this.executionState(sibling)
     if (execution.state !== "here" || execution.generation !== 1 || splitThreadId(source, session) !== thread ||
       found.digest !== operationDigest("create-session", { thread: source }, this.person())) return
-    return { source, sibling, siblingJournal: found.siblingJournal === null ? undefined : String(found.siblingJournal),
-      operation: String(found.operation), at: Number(found.at), position: Number(found.position), splitAt: Number(found.splitAt) }
-  }
-
-  /** A finished shell discovery can be independent of its parent. Require the local
-   * catalog identity AgentRuns adopted and no journal, delegation or owner of its own. */
-  private separateDiscovery(edge: ThreadParent): boolean {
-    const { run } = edge
-    if (edge.origin !== "discovered" || edge.remote || edge.placed || edge.closedAt === undefined ||
-      !run?.nativeId || !run.ended || run.ended.kind === "unknown" || run.stopping || run.device !== this.deviceId ||
-      edge.startedBy.kind !== "agent" || edge.startedBy.session !== edge.parentSession ||
-      edge.op !== `discovered:${run.harness}:${run.nativeId}` || this.self.kind !== "device") return false
-    return Boolean(this.sql(`SELECT 1 FROM thread_parents p
-      JOIN threads t ON t.id=p.child_thread
-      JOIN memberships m ON m.thread_id=t.id AND m.position=0 JOIN sessions s ON s.id=m.session_id
-      JOIN executions e ON e.session_id=s.id
-      JOIN locators l ON l.session_id=s.id AND l.harness=p.run_harness AND l.native_id=p.run_native_id
-      JOIN sources src ON src.session_id=s.id AND src.device_id=l.device_id AND src.harness=l.harness AND src.key=l.native_id
-      WHERE p.child_thread=? AND p.op=? AND p.created_at=? AND p.closed_at=? AND p.run_harness=? AND p.run_native_id=?
-        AND t.owner_id=? AND t.merged_into IS NULL AND s.origin='imported' AND s.merged_into IS NULL AND s.parent_session IS NULL
-        AND l.origin='catalog' AND l.device_id=? AND e.owner_kind='device' AND e.owner_id=? AND e.generation=1 AND e.move_id IS NULL
-        AND (SELECT count(*) FROM memberships WHERE thread_id=t.id)=1
-        AND (SELECT count(*) FROM locators WHERE session_id=s.id)=1
-        AND (SELECT count(*) FROM sources WHERE session_id=s.id)=1
-        AND NOT EXISTS (SELECT 1 FROM native_claims WHERE session_id=s.id OR (harness=l.harness AND native_id=l.native_id))
-        AND NOT EXISTS (SELECT 1 FROM locators WHERE harness=l.harness AND native_id=l.native_id AND session_id<>s.id)
-        AND NOT EXISTS (SELECT 1 FROM sources WHERE harness=l.harness AND key=l.native_id AND session_id<>s.id)
-        AND NOT EXISTS (SELECT 1 FROM journals WHERE session_id=s.id)
-        AND NOT EXISTS (SELECT 1 FROM journal_natives WHERE harness=l.harness AND native=l.native_id)
-        AND NOT EXISTS (SELECT 1 FROM journal_accounts WHERE thread=t.id OR session=s.id)
-        AND NOT EXISTS (SELECT 1 FROM session_reservations WHERE thread=t.id OR session=s.id)
-        AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id=t.id)
-        AND NOT EXISTS (SELECT 1 FROM thread_parents WHERE parent_thread=t.id)
-        AND NOT EXISTS (SELECT 1 FROM sessions WHERE merged_into=s.id OR parent_session=s.id)
-        AND NOT EXISTS (SELECT 1 FROM threads WHERE merged_into=t.id)`)
-      .get(edge.child, edge.op, edge.createdAt, edge.closedAt, run.harness, run.nativeId, this.localPrincipal, this.deviceId, this.self.device))
+    return { source, sibling, operation: String(found.operation), at: Number(found.at), position: Number(found.position), splitAt: Number(found.splitAt) }
   }
 
   /** On request only. Review one local launch at a time, even when it started Fins. */
@@ -1497,14 +1459,12 @@ export class ThreadStore {
       JOIN locators l ON l.session_id=s.id AND l.harness=n.harness AND l.native_id=n.native
       LEFT JOIN thread_splits x ON x.thread_id=t.id
       WHERE b.claims=1 AND s.parent_session IS NULL AND l.device_id=?
-        AND ((x.thread_id IS NULL AND b.identities=1 AND s.origin='new'
-            AND t.id IN (SELECT thread_id FROM thread_places WHERE why='new'))
-          OR (((x.thread_id IS NULL AND s.origin='started') OR (x.session_id=s.id AND s.origin='new'))
-            AND l.origin='journal'
+        AND ((x.thread_id IS NULL AND b.identities=1 AND (s.origin='started' OR
+          (s.origin='new' AND t.id IN (SELECT thread_id FROM thread_places WHERE why='new'))))
+          OR (x.session_id=s.id AND s.origin='new' AND l.origin='journal'
             AND EXISTS (SELECT 1 FROM sources WHERE session_id=s.id AND device_id=l.device_id AND harness=n.harness AND key=n.native)
             AND NOT EXISTS (SELECT 1 FROM sources WHERE session_id=s.id AND device_id<>l.device_id)
             AND NOT EXISTS (SELECT 1 FROM native_claims WHERE session_id=s.id AND device_id<>l.device_id)))
-        AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id=t.id)
         AND s.merged_into IS NULL AND t.merged_into IS NULL AND t.owner_id=?
         AND s.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
         AND s.id NOT IN (SELECT parent_session FROM sessions WHERE parent_session IS NOT NULL)
@@ -1544,20 +1504,18 @@ export class ThreadStore {
       WHERE NOT EXISTS (SELECT 1 FROM memberships WHERE thread_id=p.child_thread)
         AND NOT EXISTS (SELECT 1 FROM journal_accounts WHERE thread=p.child_thread)
         AND NOT EXISTS (SELECT 1 FROM session_reservations WHERE thread=p.child_thread)`).all().map(row => String(row.child_thread)))
-    for (const row of this.sql(`SELECT child_thread, parent_thread, p.run_harness, p.run_native_id, x.session_id AS splitSession,
+    for (const row of this.sql(`SELECT child_thread, parent_thread, x.session_id AS splitSession,
         (SELECT session_id FROM memberships WHERE thread_id=p.parent_thread AND position=0) AS originalSession
       FROM thread_parents p LEFT JOIN thread_splits x ON x.thread_id=p.parent_thread ORDER BY child_thread`).all()) {
       const child = String(row.child_thread)
       const parent = String(row.parent_thread)
       const edge = edges.of(child)
-      const discovery = edge && !row.splitSession && edge.parentSession === row.originalSession && this.separateDiscovery(edge)
-      const start = edge?.origin === "started" && !edge.remote && !edge.run && row.run_harness === null && row.run_native_id === null
-      if (!edge || edge.parent !== parent || (!discovery && !start) ||
+      if (!edge || edge.parent !== parent || edge.origin !== "started" || edge.remote || edge.run ||
         (row.splitSession && edge.parentSession !== row.splitSession) || (edge.placed && !shadows.has(child))) {
         blocked.add(child)
         blocked.add(parent)
         splitBlocked.add(child)
-        // An attachment to the original Session stays with that Session. It cannot
+        // An attachment to the imported Session stays with that Session. It cannot
         // affect a separate tab's review. Keep all account conflicts collected above.
         const siblingAttachment = !row.splitSession && edge?.origin === "attached" && edge.parent === parent &&
           edge.parentSession === row.originalSession && !edge.remote && !edge.run && !edge.placed
@@ -1571,8 +1529,7 @@ export class ThreadStore {
       }
       for (const thread of [child, parent]) {
         const keys = relations.get(thread) ?? []
-        keys.push(JSON.stringify([edge.child, edge.parent, edge.parentSession, edge.op, edge.placed?.target,
-          discovery && [edge.createdAt, edge.closedAt, edge.run?.ended?.at, edge.run?.ended?.kind]]))
+        keys.push(JSON.stringify([edge.child, edge.parent, edge.parentSession, edge.op, edge.placed?.target]))
         relations.set(thread, keys)
       }
     }

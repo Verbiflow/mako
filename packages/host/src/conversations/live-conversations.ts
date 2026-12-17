@@ -206,9 +206,9 @@ export class LiveConversations {
   private readonly assets: LiveAssets
   private readonly threads: LiveThreads
   private readonly records: LiveRecords
-  // Only a known display change can carry the last reviewed revision.
-  // A new snapshot for any other reason starts a new chain.
-  private readonly reviewRevisions = new WeakMap<LiveSnapshot, number>()
+  // Only takeChildren can begin a run of roster changes. Replacing a snapshot for
+  // any other reason loses the proof, as does unloading it or restarting the host.
+  private readonly rosterRevisions = new WeakMap<LiveSnapshot, number>()
   private readonly checkpoints: LiveCheckpoints
   private readonly counts: LiveTurnChanges
   private readonly turnReview: LiveTurnReview
@@ -283,9 +283,7 @@ export class LiveConversations {
       },
       flush: (resident) => this.flush(resident),
       storageFailed: (resident, boundary) => this.storageFailed(resident, boundary),
-      reviewed: snapshot => this.reviewRevisions.get(snapshot),
-      loaded: (resident, reviewed) => {
-        if (reviewed !== undefined) this.reviewRevisions.set(resident.snapshot, reviewed)
+      loaded: (resident) => {
         // Read once nothing the person waits on reads a history: what reads it in for its own work rarely shows it.
         this.sources.readBaseLater(resident)
         this.counts.loaded(resident)
@@ -2862,7 +2860,7 @@ export class LiveConversations {
     const resident = this.records.get(id)
     if (!resident || this.records.isReleased(resident) || suggestionTurn(resident.snapshot) !== suggestion.after) return false
     if (resident.snapshot.suggestion?.text === suggestion.text && resident.snapshot.suggestion.after === suggestion.after) return true
-    this.displayChange(resident, { suggestion })
+    resident.snapshot = { ...resident.snapshot, suggestion }
     this.keep(resident)
     return true
   }
@@ -2872,18 +2870,8 @@ export class LiveConversations {
     const turnWait = this.dependencies.agents?.()?.turnWaitLine?.(resident.snapshot.session.id)
     if (turnWait === resident.snapshot.turnWait) return false
     if (turnWait && resident.snapshot.turnWait && JSON.stringify(turnWait) === JSON.stringify(resident.snapshot.turnWait)) return false
-    this.displayChange(resident, { turnWait })
+    resident.snapshot = { ...resident.snapshot, turnWait }
     return true
-  }
-
-  /** An unsent suggestion, wait line and Fin roster are absent from the
-   * journal. Only extend an unbroken chain from a saved snapshot. */
-  private displayChange(resident: Resident, change: Pick<LiveSnapshot, "turnWait" | "suggestion" | "nativeAgents">): void {
-    const previous = resident.snapshot
-    const next = { ...previous, ...change }
-    const revision = this.reviewRevisions.get(previous) ?? (previous === resident.journalSnapshot ? previous.revision : undefined)
-    if (revision !== undefined) this.reviewRevisions.set(next, revision)
-    resident.snapshot = next
   }
 
   /** Only resident conversations can have pending writes. Never load one for review. */
@@ -2896,11 +2884,11 @@ export class LiveConversations {
   reviewRevision(summary: LiveSummary): number | undefined {
     if (summary.epoch !== this.epoch) return
     const resident = this.records.get(summary.session.id)
-    if (!resident) return this.records.unloadedReview(summary.session.id, summary.revision) ?? summary.revision
+    if (!resident) return summary.revision
     const { snapshot, journalSnapshot, storageFault, updates } = resident
     if (storageFault || updates.length || !journalSnapshot || journalSnapshot.revision !== summary.revision ||
       snapshot.revision !== summary.revision || this.records.isReleased(resident)) return
-    const revision = this.reviewRevisions.get(snapshot)
+    const revision = this.rosterRevisions.get(snapshot)
     return snapshot === journalSnapshot ? revision ?? summary.revision : revision
   }
 
@@ -2910,9 +2898,12 @@ export class LiveConversations {
     if (!agents) return false
     const nativeAgents = withChildren(resident.snapshot.nativeAgents, agents)
     if (nativeAgents === resident.snapshot.nativeAgents) return false
+    const previous = resident.snapshot
+    resident.snapshot = { ...previous, nativeAgents }
+    const revision = this.rosterRevisions.get(previous) ?? (previous === resident.journalSnapshot ? previous.revision : undefined)
     // A full roster can displace provider work. That changes the saved parent.
-    if (sameProviderWork(resident.snapshot.nativeAgents, nativeAgents)) this.displayChange(resident, { nativeAgents })
-    else resident.snapshot = { ...resident.snapshot, nativeAgents }
+    if (revision !== undefined && sameProviderWork(previous.nativeAgents, nativeAgents))
+      this.rosterRevisions.set(resident.snapshot, revision)
     return true
   }
 
@@ -3235,10 +3226,10 @@ export class LiveConversations {
     resident.journal.commit(snapshot, previous, previous.blocks === resident.snapshot.blocks ? delivery.grown : undefined)
     // Streaming updates are applied outside the snapshot. Never carry review
     // evidence across a coalesced delta, a missed revision or a failed write.
-    const reviewed = this.reviewRevisions.get(resident.snapshot)
+    const reviewed = this.rosterRevisions.get(resident.snapshot)
     if (reviewed !== undefined && !recoveringStorage && !resident.updates.length && snapshot.blocks === previous.blocks &&
       snapshot.activityAt === previous.activityAt && snapshot.revision === previous.revision + 1)
-      this.reviewRevisions.set(snapshot, reviewed)
+      this.rosterRevisions.set(snapshot, reviewed)
     if (snapshot.requests !== previous.requests || snapshot.control !== previous.control) this.armWakes(sooner(wakeAt(snapshot.requests), transferDue(snapshot.control)))
     if (snapshot.requests !== previous.requests) this.folderHolds.sync(resident)
     resident.flushedAt = performance.now()

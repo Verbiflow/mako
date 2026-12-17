@@ -108,30 +108,21 @@ belonging to different accounts withholds the group from both accounts.
 Work from before ownership was recorded, work started signed out, conflicting identities and unverified imports stay on disk pending review. The host sends only attributable changes while evidence is incomplete. It withholds replacement lists that could remove earlier entries from other devices. This does not assign old work to anyone or remove existing backups. There is no automatic import.
 
 On a connected desktop, Settings › Devices & sync › Local Sessions opens a local review. Nothing starts selected.
-An inactive local launch needs one journal and no existing owner. A Thread or Fin started here needs
-an undisputed local catalog identity and journal path for each native record. Review follows accepted
-transfers in order from the original launch to the active binding, including reconnects and returns.
-Some switches queue their own transcript for the next turn. A consumed merge marker on a local
-start must match that transfer's request, source and complete manifest. Pending or unrelated merges
-stay local. A separate Thread started with `+` can qualify once its original Thread belongs to this
+An inactive local launch needs one journal and no existing owner. Ordinarily it needs one undisputed
+native record. A separate Thread started with `+` can qualify once its original Thread belongs to this
 account. Adding the original leaves earlier tabs for separate review.
 
-Older builds kept tabs together before splitting them into Threads. A fresh tab beside an imported
-Session or a local start with one journal can have its own receipt even when the original Session
-has no account. Review verifies the person's original allocation, the migration's exact source and
-resulting Thread, and the first launch.
-A local Fin attached to the original Session stays with it and does not block review of the separate
+Older builds kept tabs together before splitting them into Threads. A fresh tab beside an imported Session
+can have a local creation receipt even when the imported Session has no account. Review verifies the
+person's original allocation, the migration's exact source and resulting Thread, and the first launch.
+A local Fin attached to the imported Session stays with it and does not block review of the separate
 tab. An attachment that names the wrong Session or a conflicting account still blocks review.
 Taking a worktree of its own can remove a tab's shared place. The split record still identifies it.
 Every additional native record must match a distinct binding reached by an accepted transfer in the
 same journal. A resume from another source, incomplete handoff, unanswered or secret question blocks
 review. Dismissing a question alone is insufficient. The journal must record its retirement or all answers.
 
-An ended run discovered in a shell can stay separate from its parent's review. It must be closed,
-identify the exact local parent Session and have its own matching catalog record with no journal,
-owner, move or children. The run stays unshared.
-
-Confirmation permanently assigns only the selected Session to the displayed account. The original Session
+Confirmation permanently assigns only the selected Session to the displayed account. The imported Session
 and all Fins keep their own permissions. A placed Fin without a local Session cannot supply ownership
 or receive it from its parent. Peer history omits unshared Fins and retired questions. Review an eligible
 older local Fin separately after its exact parent Session belongs to this account. A change to a direct
@@ -140,29 +131,23 @@ Grouped Sessions, forks, linked or remote Fins, moved, archived, imported, incom
 local. Review checks the existing catalog beyond the rail limit, the Thread store and the journal metadata.
 It asks the harness reader for the current record when review opens and again for the selected records
 on confirmation. A database entry needs its own identity and revision. Review also checks the physical files
-the reader follows, including write logs. A missing or ambiguous record stays local.
+the reader follows, including write logs. A missing or ambiguous record stays local. Each read needs
+stable files through its final check. Between review and confirmation, Codex can update another
+Session in its shared index. When the index uniquely names the selected rollout, review compares
+the whole selected row, the identities of the index and write log and the full rollout file stamp.
+A changed row, replacement file or conflicting path invalidates the selection. Without a matching
+row, or when the database itself holds the conversation, the full file stamps must still match.
+One stale choice cancels the whole batch. Closing review before confirmation changes nothing.
 
-Codex can update other Sessions in its shared index while the reader checks a rollout. When the
-primary key identifies one row naming that rollout, review reads the whole row before the provider
-reads the file and again at the final check. The rollout stamp, index and write log identities and
-selected row must all match. The shared files must stay stable across the final indexed lookup.
-Without a matching row, or when the database itself holds the conversation, the full file stamps
-must still match. One stale choice cancels the whole batch. Closing review before confirmation
-changes nothing.
-
-A Fin reporting progress, a wait indicator or an unsent suggestion can advance an idle Session's
-revision. The host remembers the revision before an uninterrupted run of those display changes
-while provider work stays unchanged. If it frees memory, it carries that information only across
-the exact journal revision it released. Restarting the host clears it. Loading a journal that needs
-recovery can change its saved state and require a fresh review.
-
-Before taking the write lock, review waits for revisions already queued on the journal writer.
-The journal must still be current with the live summary. A parent edit, even a queued message
-or streaming update before its next flush, invalidates the selection. No permission or exception
-is stored on disk. If confirmation fails, reopen Review and check the selection again.
-The host log distinguishes a missing candidate, eligibility, revision, launch, provider, primary
-file and shared file failures. For up to five minutes it can also identify which signed checks
-changed, such as the window, journal or native record. This comparison keeps only
+A Fin reporting progress can advance its parent's journal revision while the parent is idle.
+For local review the live host remembers the revision before a continuous run of changes to the
+Fin roster alone. It can reuse that revision only for the same in-memory snapshots and unchanged
+provider work. Before taking the write lock, review waits for the writer to finish revisions
+already queued for the selected journals. The journal must still be current with the live summary. A parent edit, even a
+queued message or a streaming update before its next flush, invalidates the selection. No permission
+or exception is stored on disk. If confirmation fails, reopen Review and check the selection again.
+The host log records the stage that refused it. For up to five minutes the host can also say
+which checks changed, such as the window, journal or native record. This comparison keeps only
 keyed digests for at most 256 choices in memory. It grants no access. Neither the digests nor
 the account or Session details enter the log.
 

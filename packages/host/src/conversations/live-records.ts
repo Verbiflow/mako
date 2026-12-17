@@ -78,7 +78,6 @@ const HELD_SHOWN = 12
 
 /** What an unloaded conversation keeps that its journal does not. */
 interface Unloaded {
-  review?: { from: number; through: number }
   generation: number
   commands: LiveSnapshot["session"]["commands"]
   activityAt?: number
@@ -92,8 +91,7 @@ export interface RecordHooks {
   flush(resident: Resident): void
   storageFailed(resident: Resident, boundary: FailureBoundary): void
   /** A journal was read in; what it names but doesn't keep is read now (`LiveSources.readBase`). */
-  loaded(resident: Resident, reviewed?: number): void
-  reviewed?(snapshot: LiveSnapshot): number | undefined
+  loaded(resident: Resident): void
   /** Preserve recovery intent before healing a crash's journal; queued inputs still have their original provenance here. */
   recovered?(previous: LiveSnapshot, snapshot: LiveSnapshot): void
   /** Entries of the conversation were paged: whatever still holds them warm (a window's view) may hold the paged ones instead. */
@@ -621,13 +619,6 @@ export class LiveRecords {
     } }
   }
 
-  /** Only the very revision this host unloaded can carry display-only work
-   * across a memory sweep. A different disk revision starts afresh. */
-  unloadedReview(id: string, revision: number): number | undefined {
-    const review = this.unloaded.get(id)?.review
-    return review?.through === revision ? review.from : undefined
-  }
-
   /** Lets go of a conversation now when nothing is using it, as the memory budget would. */
   release(id: string): boolean {
     const resident = this.residents.get(id)
@@ -653,11 +644,10 @@ export class LiveRecords {
     })
     this.add(resident)
     this.recovered.delete(id)
-    const reviewed = this.unloadedReview(id, saved.revision)
     this.unloaded.delete(id)
     this.ownBindings(resident)
     this.scheduleSweep()
-    this.hooks.loaded(resident, reviewed)
+    this.hooks.loaded(resident)
     return resident
   }
 
@@ -883,9 +873,7 @@ export class LiveRecords {
     this.recover(id, bindingMetadata(snapshot).pin, resident.journal.lastMoved, this.summaryOf(resident))
     if (cutLast(snapshot.requests)) this.cutAtRest.add(id)
     else this.cutAtRest.delete(id)
-    const reviewed = this.hooks.reviewed?.(snapshot)
     this.unloaded.set(id, {
-      review: reviewed === undefined ? undefined : { from: reviewed, through: snapshot.revision },
       generation: resident.generation,
       commands: snapshot.session.commands,
       activityAt: snapshot.activityAt,

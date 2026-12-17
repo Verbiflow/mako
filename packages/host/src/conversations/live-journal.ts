@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util"
 import { FolderHoldSchema } from "../contracts/folder-hold.js"
 import { askedWaiting, type AgentAsk } from "../contracts/agent-asks.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
@@ -719,48 +718,35 @@ export function bindingMetadata({ session, control }: Pick<LiveSnapshot, "sessio
 /** Every additional binding must be an accepted handoff in this journal. A return to
  * a previous binding is valid, as is a reconnect on the first binding. */
 function reviewedBindings(control: NonNullable<LiveSnapshot["control"]>, summary: LiveSummary,
-  records: readonly { harness: string; nativeId: string; path: string }[], tab: boolean, split: boolean) {
-  const { bindings, transfers, questions, merges } = control
+  records: readonly { harness: string; nativeId: string; path: string }[], split: boolean) {
+  const { bindings, transfers, questions } = control
   const original = bindings[0]
-  if (!original || original.id !== summary.session.id || !original.includesBase || bindings.length !== records.length ||
-    (!split && questions?.length) || (tab && (merges.length || (!split && transfers.length))) ||
+  if (!original || original.id !== summary.session.id || !original.includesBase ||
+    bindings.length !== records.length || (!split && (transfers.length || questions?.length)) ||
     new Set(bindings.map(binding => binding.id)).size !== bindings.length ||
     new Set(bindings.map(binding => binding.path)).size !== bindings.length) return
   for (const [index, binding] of bindings.entries()) {
     const listed = summary.nativeIds?.[index]
-    if (!binding.nativeId || !binding.path || binding.resumed || binding.seeded || binding.lost || binding.accountFrom !== undefined ||
+    if (!binding.nativeId || !binding.path || binding.resumed || binding.seeded || binding.lost || binding.accountFrom ||
       listed?.provider !== binding.provider || listed.nativeId !== binding.nativeId ||
       summary.nativePaths?.[index] !== binding.path || !records.some(record => record.harness === binding.provider &&
         record.nativeId === binding.nativeId && record.path === binding.path)) return
   }
   const seen = new Set([original.id])
   const requests = new Set<string>()
-  let carried = 0
   let active = original
   for (const transfer of transfers) {
     const { input, state } = transfer
-    if (state.kind !== "accepted" || state.carried === "native" || state.nativeForkDeclined !== undefined || transfer.first !== undefined ||
-      requests.has(input.id) || (input.bindingId && (input.bindingId !== state.bindingId || !seen.has(input.bindingId)))) return
+    if (state.kind !== "accepted" || state.carried === "native" || state.nativeForkDeclined || transfer.first ||
+      requests.has(input.id) || (input.bindingId && input.bindingId !== state.bindingId)) return
     const target = bindings.find(binding => binding.id === state.bindingId)
-    if (!target || target.provider !== input.provider || !target.includesBase ||
-      (!seen.has(target.id) && (bindings[seen.size] !== target || !state.manifest.includesBase))) return
-    if (transfer.compaction && transfer.compaction.bindingId !== active.id) return
-    // LiveTransfers can queue its own transcript for the next request. Only that exact
-    // consumed carry belongs to this launch. An external merge never proves a switch.
-    const merge = merges[carried]
-    if (merge?.id === input.id) {
-      if (merge.status !== "consumed" || merge.sourceId !== input.id || merge.sourceRevision !== 0 ||
-        state.carried !== "transcript" || !(state.manifest.includesBase || state.manifest.toBlock > state.manifest.fromBlock) ||
-        !isDeepStrictEqual(merge.manifest, state.manifest)) return
-      carried++
-    }
+    if (!target || target.provider !== input.provider || (!seen.has(target.id) && bindings[seen.size] !== target)) return
     requests.add(input.id)
     seen.add(target.id)
     active = target
   }
-  if (carried !== merges.length || seen.size !== bindings.length || active.id !== control.activeBindingId ||
-    active.provider !== summary.session.harness || active.nativeId !== summary.session.nativeId ||
-    (summary.threadPath && active.path !== summary.threadPath)) return
+  if (seen.size !== bindings.length || active.id !== control.activeBindingId || active.provider !== summary.session.harness ||
+    active.nativeId !== summary.session.nativeId || (summary.threadPath && active.path !== summary.threadPath)) return
   // Dismissal by itself proves nothing. An independently retired question can no longer be answered.
   for (const question of questions ?? []) {
     const binding = bindings.find(item => item.id === question.bindingId)
@@ -787,13 +773,13 @@ export function reviewLaunch(root: string, summary: LiveSummary, session: string
       const { control, baseSource } = saved
       const progress = database.prepare("SELECT revision FROM progress WHERE id=1").get()
       if (reviewRevision > summary.revision || (reviewRevision !== summary.revision && progress?.revision !== summary.revision) ||
-        !control || control.ancestry || control.asks?.length ||
+        !control || control.ancestry || control.merges.length || control.asks?.length ||
         saved.permissions.length || saved.baseSupplied !== undefined || saved.createdAt !== summary.createdAt ||
         saved.session.id !== id || saved.session.harness !== harness || saved.session.nativeId !== nativeId ||
         saved.session.status === "running" || saved.session.status === "starting" ||
         saved.threadPath !== summary.threadPath || Math.max(saved.revision, Number(progress?.revision ?? 0)) !== summary.revision ||
         ((tab || control.session !== undefined) && control.session !== session)) return
-      const original = reviewedBindings(control, summary, records, tab, split)
+      const original = reviewedBindings(control, summary, records, split)
       if (!original || (baseSource && (baseSource.path !== original.path || baseSource.nativeId !== original.nativeId ||
         baseSource.harness !== original.provider))) return
       const base = database.prepare(`SELECT json_extract(value,'$.ref.harness') AS harness,
