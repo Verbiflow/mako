@@ -31,7 +31,7 @@ const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 
 /** `off`: why this Mac keeps none, as core asks it of the hand-off settings; on unless given. */
-function world(off: () => Promise<string | undefined> = async () => undefined) {
+function world(off: () => Promise<string | undefined> = async () => undefined, hourlyBytes?: number) {
   const dir = mkdtempSync(join(tmpdir(), "mako-device-checkpoints-"))
   const remote = join(dir, "remote.git")
   const work = join(dir, "work")
@@ -84,7 +84,7 @@ function world(off: () => Promise<string | undefined> = async () => undefined) {
     power: async () => power,
     network: async () => network,
     now: () => clock.now,
-    afterWriteMs: 5,
+    afterWriteMs: 5, hourlyBytes,
     changed: () => void told.changed++,
   })
   return { dir, work, account, sent, records, dropped, clock, power, network, optedOut, thread, checkpoints, told, done: () => rmSync(dir, { recursive: true, force: true }) }
@@ -118,6 +118,92 @@ test("sweeps retain actual activity order across clock ticks and make room for u
     listed = rows.slice(1, 4).map((row, i) => ({ ...row, activityAt: w.clock.now - week - Math.floor(i / 2) }))
     await queue.sweep()
     assert.deepEqual(order, [1, 2], "ties are stable and the seven-day boundary is inclusive")
+  } finally {
+    w.done()
+  }
+})
+
+test("a bundle must fit the remaining hourly allowance, but a turn end can still send", async () => {
+  const w = world(undefined, 1)
+  try {
+    writeFileSync(join(w.work, "new.txt"), "local")
+    await w.checkpoints.sweep()
+    assert.equal(w.sent.length, 0)
+    w.checkpoints.ended(w.thread.conversation)
+    await w.checkpoints.sweep()
+    assert.equal(w.records.length, 1)
+    w.clock.now += spacing(0) + 1
+    writeFileSync(join(w.work, "new.txt"), "more")
+    await w.checkpoints.sweep()
+    assert.equal(w.sent.length, 1)
+  } finally {
+    w.done()
+  }
+})
+
+test("a missing bundle preserves the previous checkpoint until another capture is acknowledged", async () => {
+  const w = world()
+  try {
+    writeFileSync(join(w.work, "new.txt"), "local")
+    await w.checkpoints.sweep()
+    w.clock.now += spacing(0) + 1
+    const keep = w.account.keepCloudCheckpoint
+    w.account.keepCloudCheckpoint = async record => ({ kept: false, missing: [record.checkpoint.sha256] })
+    writeFileSync(join(w.work, "new.txt"), "more")
+    await w.checkpoints.sweep()
+    assert.ok(await w.checkpoints.anyKept())
+    assert.deepEqual(w.dropped, [])
+    w.account.keepCloudCheckpoint = keep
+    const send = mock.method(w.account, "sendCloudCheckpointBundle")
+    writeFileSync(join(w.work, "new.txt"), "local")
+    await w.checkpoints.sweep()
+    assert.equal(send.mock.callCount(), 1)
+    assert.equal(w.records.length, 2)
+  } finally {
+    w.done()
+  }
+})
+
+test("shared repositories require stable per-Thread attribution even when their Git heads stay put", async () => {
+  if (process.platform === "win32") return
+  const w = world()
+  try {
+    const project = join(w.dir, "planned")
+    const roots = [w.work, join(w.dir, "other")]
+    sh(w.dir, "clone", join(w.dir, "remote.git"), roots[1]!)
+    sh(w.work, "commit", "--allow-empty", "-m", "local")
+    const repositories = roots.map((root, i) => ({
+      root, folder: join(project, String(i)), branch: "topic", url: "https://github.com/example/repo" + i,
+    }))
+    const head = (root: string) => sh(root, "rev-parse", "HEAD")
+    let revision = 0
+    let changed = false
+    const checkpoints = new CloudCheckpoints({
+      git, now: () => w.clock.now, account: () => w.account, off: async () => undefined, file: join(w.dir, "planned.json"), scratch: join(w.dir, "scratch"),
+      threads: () => [w.thread], threadOf: () => w.thread.thread,
+      plan: async () => ({ thread: w.thread.thread, planned: true, project, repositories, folder: repositories[0]!.folder,
+        repository: { url: repositories[0]!.url }, paths: [], harness: "codex" }),
+      ledger: () => ({
+        heard: async () => true, settled: async () => {}, track: async () => {}, head,
+        fingerprint: async (root, thread) => {
+          assert.equal(thread, w.thread.thread)
+          return root === w.work ? String(revision) : "stable"
+        },
+        partition: (checkout, thread) => {
+          if (checkout !== w.work && !changed) {
+            revision++
+            changed = true
+          }
+          return { checkout, thread, roots: [], files: [], whole: [], uncertain: [], unattributed: [], ms: 0 }
+        },
+      }),
+    })
+    await checkpoints.sweep()
+    assert.ok(changed)
+    assert.equal(w.sent.length, 0)
+    await checkpoints.sweep()
+    assert.equal(w.records.length, 1)
+    assert.equal(w.records[0]?.unpushed, 1)
   } finally {
     w.done()
   }

@@ -611,6 +611,7 @@ async function checkpointProject() {
   let excluded: string | undefined = web.repoRoot
   const records: DeviceCheckpoint[] = []
   const sent: string[] = []
+  let now = Date.now(), generation = 1
   let withdraw = true
   const account: CheckpointAccount = {
     sendCloudCheckpointBundle: async ({ sha256 }, file) => {
@@ -625,16 +626,17 @@ async function checkpointProject() {
     },
     dropCloudCheckpoint: async () => undefined,
   }
-  const checkpoints = new CloudCheckpoints({
-    git, account: () => account, off: async () => undefined, file: join(s.folder, "saved.json"), scratch: join(s.folder, "scratch"),
+  const uploader = (hourlyBytes?: number) => new CloudCheckpoints({
+    git, hourlyBytes, now: () => now, account: () => account, off: async () => undefined, file: join(s.folder, "saved.json"), scratch: join(s.folder, "scratch"),
     optedOut: folder => folder === excluded,
     threads: () => checkpointThreads([{
-      thread, conversation: s.conversation, session: s.session, generation: 1, harness: "codex", nativeId: "n-1", state: "idle",
+      thread, conversation: s.conversation, session: s.session, generation, harness: "codex", nativeId: "n-1", state: "idle",
       project: { folder: source }, folder: web.path, repository: { url: web.url },
       createdAt: new Date().toISOString(), activityAt: new Date().toISOString(),
     }], () => null),
     threadOf: () => s.thread, plan: id => s.moves.readyPlan(id),
   })
+  const checkpoints = uploader()
   const plan = await s.moves.readyPlan(s.conversation)
   assert.equal(plan.folder, api.path)
   await assert.rejects(s.moves.goAway(s.conversation, randomUUID(), { why: "sleep" }), /all its worktrees/)
@@ -711,6 +713,77 @@ async function checkpointProject() {
   assert.equal(existsSync(join(target, ".env.local")), false)
   assert.equal(sh(web.path, "show", ":a.txt"), "staged")
   assert.equal(readFileSync(join(web.repoRoot, "a.txt"), "utf8"), "one\n")
+
+  const run = git.run.bind(git)
+  let packs = 0
+  let intervene: (() => void) | undefined
+  const packing = mock.method(git, "run", async (input: Parameters<Git["run"]>[0]) => {
+    const result = await run(input)
+    if (input.args.includes("bundle") && input.args.includes("create")) {
+      packs++
+      const change = intervene
+      intervene = undefined
+      change?.()
+    }
+    return result
+  })
+  const sweep = async (using = checkpoints) => {
+    now += 3_600_000
+    sent.length = 0
+    packs = 0
+    await using.sweep()
+    assert.equal(intervene, undefined)
+  }
+  try {
+    const first = join(api.path, "a.txt"), second = join(web.path, "a.txt")
+    const restarted = uploader()
+    await sweep(restarted)
+    assert.equal(sent.length, 0)
+    await sweep(restarted)
+    assert.equal(packs, 0, "a byte-identical capture recovers the cache after a restart")
+    writeFileSync(first, "prior")
+    writeFileSync(second, "prior")
+    await sweep(uploader(record.checkpoint.bytes))
+    assert.equal(sent.length, 0, "reserve the whole group before sending its first bundle")
+    assert.equal(records.length, 1)
+    intervene = () => {
+      writeFileSync(first, "later")
+      writeFileSync(second, "later")
+    }
+    await sweep()
+    assert.equal(records.length, 1, "the old first file and the new second file never existed together")
+    assert.equal(sent.length, 0)
+    assert.ok(await checkpoints.anyKept())
+    await sweep()
+    assert.equal(records.length, 2, "the next quiet capture succeeds")
+    await sweep()
+    assert.equal(packs, 0, "neither unchanged slot is repacked")
+    assert.equal(sent.length, 0)
+    writeFileSync(second, "third")
+    intervene = () => sh(api.path, "add", "a.txt")
+    await sweep()
+    assert.equal(records.length, 2, "a staged change in the first member stops the second")
+    assert.equal(sh(api.path, "show", ":a.txt"), "later")
+    await sweep()
+    assert.equal(records.length, 3)
+    writeFileSync(second, "final")
+    await sweep()
+    assert.equal(packs, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(records[3]?.checkpoint.sha256, records[2]?.checkpoint.sha256)
+    assert.notEqual(records[3]?.others?.[0]?.checkpoint.sha256, records[2]?.others?.[0]?.checkpoint.sha256)
+    writeFileSync(second, "again")
+    intervene = () => writeFileSync(join(api.path, "late.txt"), "concurrent")
+    await sweep()
+    assert.equal(records.length, 4, "a new untracked file invalidates a previously captured member")
+    assert.equal(readFileSync(join(api.path, "late.txt"), "utf8"), "concurrent")
+    intervene = () => { generation++ }
+    await sweep()
+    assert.equal(sent.length, 0, "a moved Session cannot publish a stale group")
+    assert.equal(records.length, 4)
+  } finally {
+    packing.mock.restore()
+  }
 }
 
 /** A Fin's parent is itself a linked project. Neither marker alone proves which repositories it belongs to. */
