@@ -5,6 +5,7 @@ import { CursorSdkMessageSchema, type CursorSdkModelSelection, type CursorSdkRun
 import { cursorToolResults, parseBlobDataRow, parseRoot, parseRootContext, type CursorRootContext, type CursorToolResult } from "./cursor-records.js"
 import { cursorSdkIndexPath, cursorSdkStorePath } from "./cursor-sdk-paths.js"
 import { READ_BUSY_TIMEOUT_MS } from "./sqlite-busy.js"
+import type { RecordDatabase } from "../harness-records.js"
 import type { NativeStores } from "../read-only-sqlite.js"
 import { atOnce, type Steps } from "../slices.js"
 
@@ -575,6 +576,23 @@ export function newestCursorSdkAgentId(stores: NativeStores, indexPath: string):
   }
 }
 
+/** The shared index rows that travel with one SDK store. */
+export function cursorSdkIndexRecords(path: string, agentId: string): RecordDatabase {
+  return { path, tables: [
+    { table: "agents", where: "agent_id = ?", params: [agentId] },
+    { table: "runs", where: "agent_id = ?", params: [agentId] },
+    // The SDK appends a run's events under the next `seq` and deletes them only with the run, never rewriting one. `scripts/test-source-retention.ts` checks this.
+    { table: "run_events", where: "run_id IN (SELECT run_id FROM runs WHERE agent_id = ?)", params: [agentId], immutable: true },
+  ] }
+}
+
+/** Caller holds the write transaction. No other agent's events go with these runs. */
+export function deleteCursorSdkRows(database: DatabaseSync, agentId: string): boolean {
+  database.prepare("DELETE FROM run_events WHERE run_id IN (SELECT run_id FROM runs WHERE agent_id = ?)").run(agentId)
+  database.prepare("DELETE FROM runs WHERE agent_id = ?").run(agentId)
+  return database.prepare("DELETE FROM agents WHERE agent_id = ?").run(agentId).changes === 1
+}
+
 /**
  * Forget an agent in the index: its row, its runs and their events. The
  * agent's directory is named by the SHA-256 of its id, so a store that can no
@@ -622,11 +640,9 @@ export function removeCursorSdkAgent(stores: NativeStores, indexPath: string, ma
         database.exec("ROLLBACK")
         return null
       }
-      database.prepare("DELETE FROM run_events WHERE run_id IN (SELECT run_id FROM runs WHERE agent_id = ?)").run(agentId)
-      database.prepare("DELETE FROM runs WHERE agent_id = ?").run(agentId)
-      const removed = database.prepare("DELETE FROM agents WHERE agent_id = ?").run(agentId)
+      const removed = deleteCursorSdkRows(database, agentId)
       database.exec("COMMIT")
-      return removed.changes > 0 ? agentId : null
+      return removed ? agentId : null
     } catch (error) {
       database.exec("ROLLBACK")
       throw error

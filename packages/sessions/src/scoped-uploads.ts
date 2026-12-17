@@ -1,3 +1,4 @@
+import { InstalledReadingSchema } from "./record-writers.js"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { setTimeout as delay } from "node:timers/promises"
 import { recordsOverHttp } from "@mako/protocol/records-http"
@@ -42,6 +43,8 @@ export const SyncScopeSchema = z.object({
   history: z.enum(["on", "paused"]).optional(),
   /** Only these exact native sessions may go to these two destinations, including background captures. */
   inventory: z.object({
+    /** Older hosts omit the enrollment. They can still upload, but cannot retire local content. */
+    enrollment: z.string().min(1).optional(),
     copies: z.string(), originals: z.string(), history: z.enum(["on", "paused"]),
     /** The owner's activity order. A late backfill says nothing about when the person worked. */
     keys: z.array(z.string()),
@@ -76,7 +79,7 @@ export const HistoryProgressSchema = z.lazy(() => z.object({
 export type HistoryProgress = z.infer<typeof HistoryProgressSchema>
 
 /** A Session to check the account for (`ScopedUploads.verify`). */
-export const HeldQuerySchema = z.lazy(() => z.object({ harness: z.string().min(1), nativeId: z.string().min(1) }))
+export const HeldQuerySchema = z.lazy(() => z.object({ harness: z.string().min(1), nativeId: z.string().min(1), beforeMs: z.number().int().positive().optional(), background: z.literal(true).optional(), installed: z.union([z.string(), InstalledReadingSchema]).nullable().optional() }))
 export type HeldQuery = z.infer<typeof HeldQuerySchema>
 /** At most this many Sessions in one check. */
 export const HELD_QUERY_MOST = 1_000
@@ -271,6 +274,11 @@ export class HistoryLane {
   readonly #window = new Set<() => void>()
 
   constructor(readonly pace: HistoryPace) {}
+
+  /** Foreground copies and a running history upload take priority over automatic cleanup. */
+  get busy(): boolean {
+    return this.running || this.#window.size > 0 || !!this.pace.busy?.()
+  }
 
   /** Older originals also wait for the window's copies, which may still be drawing their first transcript. */
   window(resume: () => void, pending: boolean): boolean {

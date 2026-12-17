@@ -4096,15 +4096,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // While another device shows the account's usage, what this host reads reaches the account within seconds, and a
   // round read for its look at once.
   digestFollowsReadings(usageDigest, { onChange: (listener) => providerHost.accounts.usage.onChange(listener), onShownRound: (listener) => providerHost.accounts.onShownRound(listener) }, harnesses.usageViewers)
-  // The cold tier's records, on a device with the cloud plan: Mako's own copy of a quiet Thread's Sessions goes once the
-  // account holds it whole, its harness keeping its own files (`ColdRecords`). A cloud machine or fixture desk keeps all.
+  // Only an enrolled desktop can verify its quiet Sessions for local cleanup.
   const coldRecords = fixtureDesk || config.machineAgentFd !== undefined ? null : new ColdRecords({
     unavailable: async () => {
       const blocked = late.cloud?.cloudBlocked ? await late.cloud.cloudBlocked().catch(() => "signed-out" as const) : "signed-out"
       return blocked === "no-cloud" ? "Cold Threads' records go to your Mako cloud on the cloud plan." : blocked ? localWords("This Mac isn't signed in to the Mako cloud.") : undefined
     },
     hotDays: async () => (await workspaces.retention?.settings().catch(() => undefined))?.days ?? DEFAULT_WORKTREE_RETENTION.days,
-    sessions: () => catalog.list().map((ref) => ({ harness: ref.harness, path: ref.path, ...ref.threadId !== undefined && { thread: ref.threadId }, ...ref.nativeId !== undefined && { nativeId: ref.nativeId }, ...ref.updatedAt !== undefined && { updatedAt: ref.updatedAt }, ...ref.archived && { archived: true } })),
+    sessions: () => catalog.retentionRows().map(ref => ({
+      harness: ref.harness, path: ref.path, thread: ref.threadId, nativeId: ref.nativeId, updatedAt: ref.updatedAt,
+      archived: !!((ref.archived && !ref.cold) || ref.copyOnly || ref.nativeArchived),
+    })),
     quietAt: (thread) => {
       const id = ThreadIdSchema.safeParse(thread)
       if (!id.success || !store) return undefined
@@ -4116,10 +4118,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // Another app working it or waiting on its person; one merely open holds nothing back.
     running: (path) => { const status = catalog.activity()[path]?.status; return status === "active" || status === "needs-input" },
     title: (thread) => { const id = ThreadIdSchema.safeParse(thread); return id.success ? store?.thread(id.data)?.title : undefined },
+    installed: harness => installedReading(harnesses.updates.restoreRuntime(harness)),
     evict: (sessions, evict) => catalog.evictCold(sessions, evict),
   })
-  // Hourly, a few Threads at a time; nothing goes without the cloud plan.
-  if (coldRecords) shell.jobs.every("take cold Threads' records to the account", 60 * 60_000, async () => { await coldRecords.run() }, { firstAfterMs: 30 * 60_000 })
+  // Spread recovery checks over time. Avoid large reads on battery or during a power-saving session.
+  if (coldRecords) shell.jobs.every("take cold Threads' records to the account", 2 * 60_000, async () => {
+    if (!coldRecords.due() || !catalog.ready() || !enrollment()) return
+    const power = await readPower()
+    if (!power.lowPower && !power.onBattery) await coldRecords.run()
+  }, { firstAfterMs: 2 * 60_000 })
   const storageRoots = [environment.userRoot, environment.dataRoot]
   const makoCollectors = [new RecordRepacks(records), new LeftoverFiles(storageRoots), new UpdateBuildCopies((idleMs) => appUpdates.pruneIdleCopies(idleMs))]
   /**

@@ -32,6 +32,14 @@ Store the resolved settings on each queued request. A later composer edit must n
 
 Native `ThreadRef.settings` holds the latest bounded observation. An empty snapshot explicitly means the native store did not establish current settings, even when historical `model` metadata exists.
 
+## Retiring local records
+
+The host selects eligible sessions and supplies `beforeMs`, the installed runtime reading and the current sync inventory. Its `enrollment` identifies one account and device enrollment across credential renewals. The inventory must keep the exact native identity and both destinations while the session is cold. A preview uses local information only. Retirement checks every original version and chunk against the account and reads the current reading copy before releasing local records. Sessions over 4,096 versions or 2,048 chunk references stay local to bound the final SQLite transaction.
+
+Providers that remove native files implement both `retireCold` and `warmCold`. Verify the native store against an isolated restore and check `proof.current()` under the provider's lock just before writing. Return true for confirmed success, false when nothing changed, and throw if the result is unknown. A pending retirement retains the capture. An unconfirmed provider write is never automatically repeated.
+
+An archived `ThreadRef` with `cold: true` retains its original identity and placement. Keep it discoverable and call `restoreKept` before continuing it, even when a native file remains. Opening history pulls missing records on demand. The catalog restores the path bindings and writer evidence before handing the capture to `warmCold`.
+
 ## Verification
 
 Run `npm test --workspace @mako/sessions` from the repository root. Desktop integration regressions run with `npm run test:tuning` and `npm run test:live`.

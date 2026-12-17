@@ -124,7 +124,11 @@ function outdatedVerdict(binding: ProviderBinding, label: string, installed: Ins
 export function restoringResume(deps: KeptResumeDeps): (binding: ProviderBinding) => Promise<ResumeVerdict> {
   return async (binding) => {
     const ref = binding.path ? deps.ref(binding.path) : undefined
-    if (!ref || ref.harness !== binding.provider || ref.nativeId !== binding.nativeId) return deps.assess(binding)
+    if (!ref || ref.harness !== binding.provider || ref.nativeId !== binding.nativeId) {
+      if (ref?.cold) return { kind: "unavailable", reason: "This saved session changed. Reopen the Thread before replying." }
+      return deps.assess(binding)
+    }
+    if (ref.cold && !keptByRecords(ref)) return { kind: "unavailable", reason: "Reopen the Thread to check its saved session." }
     if (!keptByRecords(ref)) {
       // Records the runtime imports rather than resumes in place go through the same gate.
       const writers = deps.writers(ref.path)
@@ -135,7 +139,10 @@ export function restoringResume(deps: KeptResumeDeps): (binding: ProviderBinding
       return newer ? outdatedVerdict(binding, deps.label(binding.provider), installed, newer, "a session another build wrote may be newer than Mako's own, so it goes on from Mako's transcript") : deps.assess(binding)
     }
     const before = await deps.assess(binding)
-    if (before.kind !== "unavailable") return before
+    // A provider may accept a native ID before it checks the actual files. A cold row
+    // requires a verified local restore even if that first probe says it could resume.
+    if (before.kind === "held" || (before.kind === "unavailable" && before.retry)) return before
+    if (!ref.cold && before.kind !== "unavailable") return before
     const holder = deps.heldElsewhere(binding.provider, binding.nativeId)
     if (holder) return { kind: "held", by: holder }
     const label = deps.label(binding.provider)
@@ -146,6 +153,22 @@ export function restoringResume(deps: KeptResumeDeps): (binding: ProviderBinding
       failure = error.message
       return { kind: "refused", reason: `Mako couldn't put this session back into ${label}'s store here.` }
     })
+    if (ref.cold) {
+      if (restored.kind === "outdated") return { kind: "unavailable", reason: `Update ${label} to restore this session before replying.` }
+      if (restored.kind === "restored" || restored.kind === "present") {
+        const verdict = await deps.assess(binding)
+        const current = deps.ref(restored.path)
+        if (restored.path !== ref.path || current?.harness !== binding.provider || current.nativeId !== binding.nativeId) {
+          return { kind: "unavailable", reason: "The restored session changed. Reopen the Thread before replying." }
+        }
+        const held = deps.heldElsewhere(binding.provider, binding.nativeId)
+        if (held) return { kind: "held", by: held }
+        // A lost or closed verdict would start a new session via reconnect.
+        if (verdict.kind === "closed" || verdict.kind === "unavailable" && verdict.lost)
+          return { kind: "unavailable", reason: verdict.reason }
+        return verdict
+      }
+    }
     switch (restored.kind) {
       case "restored":
         hostLog("records", "a session its harness deleted was restored for it to resume", { harness: binding.provider, nativeId: binding.nativeId, files: restored.files, rows: restored.rows, ms: restored.ms })

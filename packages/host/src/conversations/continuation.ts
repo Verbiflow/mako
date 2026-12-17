@@ -58,6 +58,7 @@ export function createContinuationPlanner<Snapshot>(
       // A conversation here that isn't running wakes by resuming its session; the same rule decides what a reply does.
       const refusal = owner.running === false ? dependencies.resumeRefusal?.() : null
       if (!refusal) return attached
+      if (ref.cold) return { transport: "unavailable", reason: refusal }
       const reply = ledgerReply(owner.provider, refusal, dependencies.live(owner.provider))
       return { ...attached, reason: reply.reason, makoUpdate: true, notice: reply.notice }
     }
@@ -65,12 +66,15 @@ export function createContinuationPlanner<Snapshot>(
     const live = dependencies.live(ref.harness)
     // Decided before the resume is assessed: a kept session's assessment would restore it, and resuming needs the hold this host can't take.
     const refusal = dependencies.resumeRefusal?.()
+    if (ref.cold && refusal) return { transport: "unavailable", reason: refusal }
     if (refusal) return resumeLedger(owner?.kind === "unowned" ? { ...ref, heldBy: undefined } : ref, refusal, live)
     const running = dependencies.running(path)
     const assessment = (!ref.archived || kept) && !ref.resumeUnavailable && (live?.canResume || dependencies.nativeInstalled(ref.harness)) && !running
       ? await dependencies.assessResume?.(ref) ?? { kind: "unavailable" as const, reason: "Native session recovery evidence is unavailable. Reconnect the host before replying." } : undefined
     if (assessment?.kind === "held") return { transport: "refused", reason: `This session is open in ${assessment.by}. Wait for it to finish before replying.` }
     if (assessment?.kind === "unavailable") return { transport: "unavailable", reason: assessment.reason }
+    if (ref.cold && assessment?.kind !== "resumable")
+      return { transport: "unavailable", reason: assessment?.reason ?? "Reopen this Thread to restore the original session before replying." }
     if (assessment?.kind === "closed") return { transport: "handoff", provider: ref.harness, reason: assessment.reason, ...assessment.outdated && { outdated: assessment.outdated } }
     const owned = owner?.kind === "unowned" ? { ...ref, heldBy: undefined } : ref
     // Restored, the session is its harness's own again.
@@ -81,6 +85,7 @@ export function createContinuationPlanner<Snapshot>(
       running,
       external: assessment?.kind === "resumable" ? null : await dependencies.external(path),
     })
+    if (ref.cold && plan.transport === "handoff") return { transport: "unavailable", reason: plan.reason }
     return plan
   }
   const plan = async (path: string): Promise<ContinuationPlan> => {

@@ -22,6 +22,16 @@ SIGTERM if it stays (`retireForeignDaemon`); `scripts/test-daemon-vintage.ts`
 starts a daemon of another protocol, one that leaves and one that doesn't, and
 shows this build's daemon then takes the links the other refused.
 
+The desktop host schedules cleanup because it knows which Threads have active
+work or open Fins. The sync reader does the record checks, account transfers and
+cleanup. A login reader alone cannot authorize a new retirement while the host
+is closed. Two reader builds can have separate sockets for the same record
+store. A nonblocking kernel lock in that store lets only one cleanup run at a
+time. Foreground reads can continue. No database transaction spans a network
+request. Automatic verification yields between requests for restores, recent
+uploads, decoding, high machine load and memory pressure. A provider that has
+already begun the local change finishes its recovery bookkeeping.
+
 The host starts its session reader while it loads the saved account and opens
 conversation journals. When it starts a shared on-demand reader, the rail can
 show recent native rows from that reader’s existing cache while it connects.

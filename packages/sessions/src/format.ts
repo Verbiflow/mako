@@ -113,6 +113,8 @@ export interface ThreadRef {
    * continues it from its transcript in a new session.
    */
   archived?: boolean
+  /** A verified retirement keeps this path listed until the session is native again. */
+  cold?: true
   /**
    * All that's left is Mako's copy of the session as an earlier build read
    * it (the archive): the harness deleted its records before Mako kept them.

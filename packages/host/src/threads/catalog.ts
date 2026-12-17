@@ -291,6 +291,8 @@ export interface ThreadCatalog {
   list(filter?: { cwd?: string; harness?: string }): ThreadRef[]
   /** Account review sees duplicates beyond the rail cap, without placing anything on disk. */
   reviewRows(paths?: ReadonlySet<string>): ThreadRef[]
+  /** Already placed native Sessions, without the sidebar limit or any new placements. */
+  retentionRows(): ThreadRef[]
   /** A reference needs every exact match, even a conflicting row past the rail's cap. */
   referenceRows(harness: string, id: string): ThreadRef[]
   /**
@@ -1976,6 +1978,17 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     daemonStatus,
     readerHistory,
     list: listThreads,
+    retentionRows() {
+      if (!threadsReady() || !threadStore) return []
+      const refs = daemon ? [...mirror.values()] : catalog?.list() ?? []
+      const placed = threadStore.placedAlready(refs)
+      const rows: ThreadRef[] = []
+      for (const ref of refs) {
+        const found = placed.get(ref.path)
+        if (found) rows.push({ ...ref, threadId: found.thread, sessionId: found.session })
+      }
+      return rows
+    },
     reviewRows(paths) {
       // Discovery already indexed the older paths. Resolving a few archive entries must
       // not sort the entire catalog and annotate every workspace on each report.

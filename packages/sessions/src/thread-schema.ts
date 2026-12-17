@@ -119,6 +119,7 @@ export const ThreadRefSchema = z.object({
   active: z.boolean().optional(),
   clientCopy: z.literal(true).optional(),
   archived: z.boolean().optional(),
+  cold: z.literal(true).optional(),
   copyOnly: z.literal(true).optional(),
   nativeArchived: z.boolean().optional(),
   nativeArchiveStamp: z.string().regex(/^\d+$/).optional(),
