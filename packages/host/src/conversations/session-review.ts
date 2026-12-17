@@ -22,6 +22,7 @@ interface ReviewSources {
   enrollment(): string | undefined
   store(): ThreadStore | null
   summaries(): LiveSummary[]
+  waitForReview(id: string): Promise<void> | undefined
   reviewRevision(summary: LiveSummary): number | undefined
   native(): readonly ThreadRef[]
   hidden(): ReadonlySet<string>
@@ -32,6 +33,11 @@ interface ReviewSources {
 /** The desk asks once on opening and once on confirmation. Keep no second inventory or reusable approval. */
 export function declareSessionReview(methods: MethodTable, sources: ReviewSources): void {
   const lifetime = randomUUID()
+  // A short-lived comparison explains a refusal on this host. It cannot
+  // validate a choice. Keep only keyed digests, separate from the signing key.
+  const diagnosticKey = randomUUID()
+  const digest = (value: string) => createHmac("sha256", diagnosticKey).update(value).digest("hex")
+  const recent = new Map<string, Map<string, string>>()
   const review = () => {
     const client = hostClient()
     if (client.startsWith(GATEWAY_CLIENT) || hostSocketCall()?.sessionProof) return
@@ -91,7 +97,13 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
         folder: session.cwd, harness: session.harness, createdAt }
       const choice = candidate.session + "." + createHmac("sha256", lifetime).update(JSON.stringify([scope, candidate, fields, session.title, launch, evidence,
         summary.epoch, revision, summary.threadPath, summary.nativePaths, summary.nativeIds])).digest("hex")
-      return { ...fields, choice }
+      const { revision: threadRevision, relations, ...placement } = candidate
+      return { item: { ...fields, choice }, parts: {
+        client, account: [owner, enrollment, destination, device.createdAt, account.entitlements],
+        placement, threadRevision, relations, display: [fields, session.title], launch,
+        native: proofs.map(proof => proof.evidence), catalog: evidence.map(entry => entry.slice(1)),
+        epoch: summary.epoch, revision, bindings: [summary.threadPath, summary.nativePaths, summary.nativeIds],
+      } }
     }
     return { store, destination, owner, row, scope, checked }
   }
@@ -105,6 +117,7 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
     if (selected && (!selected.size || selected.size !== choices?.length)) return
     const readers = reviewReaders(sources.place)
     const proofs = new Map<string, RecordProof[]>()
+    const journals: string[] = []
     try {
       for (const candidate of initial.store.reviewCandidates(initial.owner)) {
         if (selected && !selected.has(candidate.session)) continue
@@ -116,11 +129,17 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
           if (!proof) break
           checked.push(proof)
         }
-        if (checked.length === row.originals.length) proofs.set(candidate.session, checked)
+        if (checked.length === row.originals.length) {
+          proofs.set(candidate.session, checked)
+          journals.push(candidate.conversation)
+        }
       }
     } finally {
       readers.close()
     }
+    // Even idle parents post roster revisions off-thread. Let outstanding
+    // commits finish before rechecking every input and taking the write lock.
+    await Promise.all(journals.map(id => sources.waitForReview(id)))
     return { store: initial.store, scope: initial.scope, proofs }
   }
   const recheck = (prepared: Awaited<ReturnType<typeof prepare>>) => {
@@ -131,14 +150,22 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
   methods.handle("mako:review-sessions", async (): Promise<SessionReview | null> => {
     const current = recheck(await prepare())
     if (!current) return null
-    const sessions = current.store.reviewCandidates(current.owner).flatMap(candidate =>
-      current.checked(candidate) ?? [])
+    const sessions = current.store.reviewCandidates(current.owner).flatMap(candidate => {
+      const result = current.checked(candidate)
+      if (!result) return []
+      if (!recent.size) setTimeout(() => recent.clear(), 5 * 60_000).unref()
+      if (recent.size >= 256) recent.delete(recent.keys().next().value!)
+      recent.set(digest(result.item.choice), new Map(Object.entries(result.parts).map(([key, value]) =>
+        [key, digest(JSON.stringify([key, value]))])))
+      return result.item
+    })
     return { ...current.destination, sessions: sessions.sort((a, b) => b.createdAt - a.createdAt) }
   })
   methods.handle("mako:confirm-sessions", async (choices: string[]) => {
     // Keep the refusal stage local. Never log a choice, Session or account identifier.
+    const changed = new Set<string>()
     const refuse = (reason: string) => {
-      hostLog("sessions", "local review needs a fresh selection", { reason })
+      hostLog("sessions", "local review needs a fresh selection", { reason, ...(changed.size && { changed: [...changed].sort().join(",") }) })
       return false
     }
     const prepared = await prepare(choices)
@@ -146,11 +173,19 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
     const current = recheck(prepared)
     if (!current) return refuse("account, enrollment or store changed during review")
     if (prepared.proofs.size !== choices.length) return refuse("selected Session or native record unavailable")
+    const submitted = new Map(choices.map(choice => [choice.split(".", 1)[0], choice]))
     let verified = 0
     const saved = current.store.confirmSessions(current.owner, choices, candidate => {
       const checked = current.checked(candidate)
-      if (checked) verified++
-      return checked?.choice
+      if (!checked) return
+      verified++
+      const choice = submitted.get(candidate.session)
+      if (choice && checked.item.choice !== choice) {
+        const prior = recent.get(digest(choice))
+        if (prior) for (const [key, value] of Object.entries(checked.parts))
+          if (prior.get(key) !== digest(JSON.stringify([key, value]))) changed.add(key)
+      }
+      return checked.item.choice
     })
     if (!saved) return refuse(verified === choices.length ? "selection changed since review" : "final Session check failed")
     sources.changed()

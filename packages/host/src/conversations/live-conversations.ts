@@ -357,7 +357,6 @@ export class LiveConversations {
       register: (snapshot, actor, creator, registeredThread) => this.threads.register(snapshot, actor, creator, registeredThread),
       markPurpose: (conversationId, purpose, options) => this.threads.markPurpose(conversationId, purpose, options),
       markTitle: (conversationId, title) => this.threads.markTitle(conversationId, title),
-      markParent: (conversationId, parent) => this.threads.markParent(conversationId, parent),
       markApex: (conversationId, apex) => this.threads.markApex(conversationId, apex),
       markApiRun: (conversationId, bound) => this.threads.markApiRun(conversationId, bound),
       startingSession: (session) => this.threads.startingSession(session),
@@ -2873,6 +2872,11 @@ export class LiveConversations {
     if (turnWait && resident.snapshot.turnWait && JSON.stringify(turnWait) === JSON.stringify(resident.snapshot.turnWait)) return false
     resident.snapshot = { ...resident.snapshot, turnWait }
     return true
+  }
+
+  /** Only resident conversations can have pending writes. Never load one for review. */
+  waitForReview(id: string): Promise<void> | undefined {
+    return this.records.get(id)?.journal.waitForWrites()
   }
 
   /** The revision a local review can bind to. A pending edit might not yet have

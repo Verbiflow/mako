@@ -84,6 +84,17 @@ Conversation journals stay on the Mac for now; opening a cold Thread reads them 
 
 **Which Sessions follow an account.** A fresh local launch records the service origin and signed-in account alongside the journal, Session and Thread. The owner survives a restart, working offline and signing back in on a new enrollment. A fork requires a proven parent. A native ID must come from a journal binding with consistent ownership. Discovery, opening an older transcript, matching a folder or seeing a previous upload cannot establish ownership.
 
+A new local Fin started while signed in can have a parent that has no account yet. The device
+keeps the account, service origin, local device, launch operation, journal and exact child and
+parent identities together. The Fin stays local until that parent Session belongs to the same
+account. The host checks each link again when deciding what can sync. Only that new Fin qualifies,
+with its original local relationship, a single unmerged journal and no disputed native identities.
+A nested Fin needs its own launch evidence at every step. A move, replacement parent Session or
+loss of the parent's eligibility withholds the affected branch, including its native records.
+The pending record survives a restart and working offline while signed in. Older builds see a
+reserved journal they cannot publish or reassign. Signing in later, replaying a start and reviewing
+the parent cannot supply missing creation evidence for an older or signed-out Fin.
+
 A desktop `+` tab reserves an empty Session before the first send. Mako records the account at reservation
 only when the source Thread already belongs to it and runs here. The reservation survives a restart. The first
 fresh launch must still use that account and the same empty local Session in its original Thread. A replay,
@@ -113,24 +124,32 @@ review. Dismissing a question alone is insufficient. The journal must record its
 
 Confirmation permanently assigns only the selected Session to the displayed account. The imported Session
 and all Fins keep their own permissions. A placed Fin without a local Session cannot supply ownership
-or receive it from its parent. Peer history omits unshared Fins and retired questions. Add an eligible
-local Fin separately after its exact parent Session belongs to this account. A change to a direct
+or receive it from its parent. Peer history omits unshared Fins and retired questions. Review an eligible
+older local Fin separately after its exact parent Session belongs to this account. A change to a direct
 relationship invalidates the selection.
 Grouped Sessions, forks, linked or remote Fins, moved, archived, imported, incomplete and conflicting work stay
 local. Review checks the existing catalog beyond the rail limit, the Thread store and the journal metadata.
 It asks the harness reader for the current record when review opens and again for the selected records
 on confirmation. A database entry needs its own identity and revision. Review also checks the physical files
-the reader follows, including write logs. A missing or ambiguous record stays local. If an observed file
-changes, even for another Session in a shared database, reopen review before confirming. Closing review
-before confirmation changes nothing.
+the reader follows, including write logs. A missing or ambiguous record stays local. Each read needs
+stable files through its final check. Between review and confirmation, Codex can update another
+Session in its shared index. When the index uniquely names the selected rollout, review compares
+the whole selected row, the identities of the index and write log and the full rollout file stamp.
+A changed row, replacement file or conflicting path invalidates the selection. Without a matching
+row, or when the database itself holds the conversation, the full file stamps must still match.
+One stale choice cancels the whole batch. Closing review before confirmation changes nothing.
 
 A Fin reporting progress can advance its parent's journal revision while the parent is idle.
 For local review the live host remembers the revision before a continuous run of changes to the
 Fin roster alone. It can reuse that revision only for the same in-memory snapshots and unchanged
-provider work. The journal must still be current with the live summary. A parent edit, even a
+provider work. Before taking the write lock, review waits for the writer to finish revisions
+already queued for the selected journals. The journal must still be current with the live summary. A parent edit, even a
 queued message or a streaming update before its next flush, invalidates the selection. No permission
 or exception is stored on disk. If confirmation fails, reopen Review and check the selection again.
-The host log records the stage that refused it without naming the account or Session.
+The host log records the stage that refused it. For up to five minutes the host can also say
+which checks changed, such as the window, journal or native record. This comparison keeps only
+keyed digests for at most 256 choices in memory. It grants no access. Neither the digests nor
+the account or Session details enter the log.
 
 The person confirms the selected Sessions for the named account, including future updates. This permanently
 attributes them on this computer. The normal account and sync checks still govern metadata, reading copies,

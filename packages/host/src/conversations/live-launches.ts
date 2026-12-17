@@ -1,3 +1,5 @@
+import { ChildStartSchema, type ThreadParent } from "../contracts/agents.js"
+import { namedUuid } from "./cloud-moves.js"
 import { failureEvidenceOf } from "../contracts/provider-failure.js"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
@@ -21,7 +23,7 @@ import { updateBinding } from "./live-sources.js"
 import { captureNativeHistory } from "./native-history.js"
 
 type LaunchAccess = Pick<LiveAccess,
-  "dependencies" | "admission" | "load" | "add" | "bindingOwners" | "startingSession" | "register" | "markPurpose" | "markTitle" | "markParent" | "markApex" | "markApiRun" |
+  "dependencies" | "admission" | "load" | "add" | "bindingOwners" | "startingSession" | "register" | "markPurpose" | "markTitle" | "markApex" | "markApiRun" |
   "actor" | "retainAttachments" | "holdAttachments" | "moves" | "flush" | "noteWork" | "drain" | "scheduleHibernation" | "failedStart" | "driverEvents" | "remakeWorktree">
 
 /** New conversations, from their journal's first write to their provider's first native session. */
@@ -223,6 +225,7 @@ export class LiveLaunches {
       displayPrompt: snapshot.requests[0]?.displayText ?? options.displayPrompt,
     })
     let registeredThread: string | undefined
+    let edge: ThreadParent | undefined
     let held = false
     try {
       // The ledger hold is taken after every fallible history read but before
@@ -237,7 +240,14 @@ export class LiveLaunches {
         held = true
       }
       if (source && session) registeredThread = dependencies.threads!.startBeside(source, facts, creator, () => resident.journal.commit(snapshot))
-      else resident.journal.commit(snapshot)
+      else if (options.parent && !options.resume) {
+        const store = dependencies.threads
+        if (!store?.writable) throw new Error("A child Thread needs the Thread store, which can't be written.")
+        const parent = ChildStartSchema.parse(options.parent)
+        const owner = creator && creator === dependencies.publicationOwner?.() && id === namedUuid(parent.op) ? creator : undefined
+        edge = store.startFin(facts, actor ?? store.person(), parent, owner, () => resident.journal.commit(snapshot))
+        registeredThread = edge.child
+      } else resident.journal.commit(snapshot)
     } catch (error) {
       resident.journal.close()
       if (held && options.resume)
@@ -247,11 +257,12 @@ export class LiveLaunches {
     if (options.initialRequest && liveStages.heard) liveStages.publish({ stage: "admitted", conversation: id, request: options.initialRequest.id })
     this.access.add(resident)
     this.access.bindingOwners.set(id, id)
-    const parent = options.parent?.parent
-    const owner = !registeredThread && creator && creator === dependencies.publicationOwner?.() &&
-      (!parent || dependencies.threads?.publication(creator).threads.has(parent)) ? creator : undefined
+    const owner = !registeredThread && creator && creator === dependencies.publicationOwner?.() ? creator : undefined
     this.access.register(snapshot, this.access.actor(actor), owner, registeredThread)
-    if (options.parent && !options.resume) this.access.markParent(id, options.parent)
+    if (edge) {
+      hostLog("agents", "edge written", { op: edge.op, child: edge.child, parent: edge.parent, name: edge.name })
+      dependencies.agents?.()?.edgeWritten?.(edge.op)
+    }
     if (options.apex && !options.resume && !options.parent) this.access.markApex(id, options.apex)
     if (options.apiRun && !options.resume && options.session === undefined) this.access.markApiRun(id, options.apiRun)
     if (purpose) this.access.markPurpose(id, purpose, options)
