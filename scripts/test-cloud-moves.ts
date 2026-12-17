@@ -12,7 +12,7 @@ import { finAdmissionFailure } from "./lib/fin-admission-failure.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -23,6 +23,12 @@ import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest } from "@mako/prot
 import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
 import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { DeviceCheckpointSchema, type DeviceCheckpoint } from "@mako/protocol/device-checkpoints"
+import { checkpointThreads, CloudCheckpoints, type CheckpointAccount } from "@mako/host/conversations/cloud-checkpoints"
+import { folderRepository } from "@mako/host/conversations/cloud-conversations"
+import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
+import { applyArrivalCheckout, readyForMove } from "@mako/host/conversations/move-arrival"
+import { memberPath, projectMembers } from "@mako/host/conversations/placed-checkouts"
 import type { TakenReady } from "@mako/host/conversations/cloud-readiness"
 import { HarnessSkewLog, skewText } from "@mako/host/conversations/harness-skew"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
@@ -553,7 +559,161 @@ async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindin
   }
 }
 
+/** Use the same selector as the desktop. Only the second linked checkout has work the remote lacks. */
+async function checkpointProject() {
+  for (const [base, api, web] of [
+    ["/work/repo", "/work/repo/packages/api", "/work/repo/packages/web"],
+    ["D:\\work\\repo", "d:/work/repo/packages/api", "D:\\work\\repo\\packages\\web"],
+  ] as const) {
+    const slots = (second: string) => projectMembers(base, [{ path: api, url: "a" }, { path: second, url: "b" }])
+    assert.deepEqual(slots(web).map(row => row.path), [join("packages", "api"), join("packages", "web")])
+    assert.throws(() => slots(api + "/nested"))
+    assert.throws(() => slots(api.replace("api", "API")))
+    assert.throws(() => slots(base + "/../elsewhere"))
+  }
+  // The quiet-project wire takes absolute POSIX paths.
+  if (process.platform === "win32") return
+  const project = join(root, "linked")
+  const source = join(root, "sources")
+  const members = ["api", "web"].map(name => ({
+    path: join(project, "packages", name), repoRoot: join(source, "packages", name), url: "https://github.com/example/" + name,
+  }))
+  const [api, web] = members
+  assert.ok(api && web)
+  let service: ThreadWorktreeService
+  const s = setup("checkpoint-project", { make: base => ({
+    ...base,
+    checkout: id => service.threadCheckout(id),
+    session: id => {
+      const session = base.session(id)
+      return session && { ...session, cwd: web.path }
+    },
+    repositoryOf: path => folderRepository(git, path),
+    repositoryIsPublic: async () => true,
+  }) })
+  const remote = join(s.folder, "remote.git")
+  for (const member of members) {
+    sh(root, "clone", "-q", remote, member.repoRoot)
+    sh(member.repoRoot, "remote", "set-url", "origin", member.url)
+    sh(member.repoRoot, "worktree", "add", "-q", "-b", "topic", member.path)
+  }
+  service = new ThreadWorktreeService(git, join(s.folder, "worktrees"), s.threads)
+  const thread = s.threads.journalPlacement(s.conversation)!.thread
+  const base = sh(api.path, "rev-parse", "HEAD")
+  s.threads.attachWorktree({ thread, path: project, repoRoot: source, project: source, base, branch: "topic" },
+    [...members].reverse().map(({ path, repoRoot }) => ({ path, repoRoot, base })))
+  writeFileSync(join(web.path, "a.txt"), "staged")
+  sh(web.path, "add", "a.txt")
+  writeFileSync(join(web.path, "a.txt"), "working")
+  writeFileSync(join(web.path, "new.txt"), "untracked")
+  writeFileSync(join(web.path, ".env.local"), "excluded")
+  let excluded: string | undefined = web.repoRoot
+  const records: DeviceCheckpoint[] = []
+  const sent: string[] = []
+  let withdraw = true
+  const account: CheckpointAccount = {
+    sendCloudCheckpointBundle: async ({ sha256 }, file) => {
+      sent.push(sha256)
+      if (withdraw) excluded = api.repoRoot
+      copyFileSync(file, join(s.folder, sha256))
+      return { sent: true }
+    },
+    keepCloudCheckpoint: async record => {
+      records.push(DeviceCheckpointSchema.parse(record))
+      return { kept: true }
+    },
+    dropCloudCheckpoint: async () => undefined,
+  }
+  const checkpoints = new CloudCheckpoints({
+    git, account: () => account, off: async () => undefined, file: join(s.folder, "saved.json"), scratch: join(s.folder, "scratch"),
+    optedOut: folder => folder === excluded,
+    threads: () => checkpointThreads([{
+      thread, conversation: s.conversation, session: s.session, generation: 1, harness: "codex", nativeId: "n-1", state: "idle",
+      project: { folder: source }, folder: web.path, repository: { url: web.url },
+      createdAt: new Date().toISOString(), activityAt: new Date().toISOString(),
+    }], () => null),
+    threadOf: () => s.thread, plan: id => s.moves.readyPlan(id),
+  })
+  const plan = await s.moves.readyPlan(s.conversation)
+  assert.equal(plan.folder, api.path)
+  await assert.rejects(s.moves.goAway(s.conversation, randomUUID(), { why: "sleep" }), /all its worktrees/)
+  await checkpoints.sweep()
+  assert.deepEqual(sent, [], "a sibling opted out")
+  excluded = undefined
+  const alternate = join(root, "alternate")
+  sh(web.repoRoot, "worktree", "add", "-q", "-b", "other", alternate)
+  const saved = join(root, "saved")
+  renameSync(web.path, saved)
+  renameSync(alternate, web.path)
+  writeFileSync(join(web.path, "wrong.txt"), "another worktree")
+  await checkpoints.sweep()
+  assert.deepEqual(sent, [], "a sibling from another linked checkout cannot stand in")
+  renameSync(web.path, alternate)
+  renameSync(saved, web.path)
+  sh(web.repoRoot, "remote", "remove", "origin")
+  await checkpoints.sweep()
+  assert.deepEqual(sent, [], "a sibling has no origin")
+  sh(web.repoRoot, "remote", "add", "origin", web.url)
+  sh(web.repoRoot, "update-ref", "refs/remotes/origin/main", base)
+  await checkpoints.sweep()
+  assert.equal(sent.length, 1, "an opt-out between uploads stops the second")
+  assert.equal(records.length, 0, "the first bundle alone cannot be published")
+  withdraw = false
+  excluded = undefined
+  sent.length = 0
+  await checkpoints.sweep()
+  const record = records[0]
+  assert.ok(record, "the second repository alone needs a checkpoint")
+  assert.deepEqual(sent, [record.checkpoint.sha256, record.others?.[0]?.checkpoint.sha256])
+  assert.equal(record.changed, 2)
+  assert.ok(record.left?.some(row => row.path === join(web.path, ".env.local")))
+  assert.equal(record.project, project)
+  assert.equal(record.projectFrom, project)
+  assert.deepEqual(record.others?.map(row => [row.path, row.url]), [[web.path, web.url]])
+  const here = (path: string) => join(s.folder, "machine", memberPath(project, path))
+  const folder = here(api.path)
+  const target = here(web.path)
+  const clone = async ({ path, url }: { path: string; url: string }) => {
+    sh(root, "clone", "-q", remote, path)
+    sh(path, "remote", "set-url", "origin", url)
+  }
+  await clone({ path: folder, url: api.url })
+  const deps = {
+    git, scratch: join(s.folder, "restore"), bundle: (hash: string) => join(s.folder, hash),
+    workspaceSettled: async () => ({ path: folder }), warm: async () => {}, clone,
+  }
+  const others = record.others!.map(row => ({ ...row, path: here(row.path) }))
+  const input = { move: move(), folder, checkpoint: record.checkpoint, others }
+  const restore = (rows = others) => applyArrivalCheckout(deps, { ...input, others: rows }, { id: "fixture", base: "https://example.com", authorization: "fixture" })
+  await assert.rejects(restore(), /prepared project/)
+  await readyForMove(deps, { folder, repositories: others.map(({ path, url, branch }) => ({ path, url, branch })) })
+  await assert.rejects(restore([]), /prepared project/)
+  await assert.rejects(restore([...others, ...others]), /prepared project/)
+  const broken = others.map(row => ({ ...row, checkpoint: { ...row.checkpoint, sha256: "0".repeat(64) } }))
+  await assert.rejects(restore(broken), /couldn't be prepared/)
+  sh(target, "remote", "set-url", "origin", api.url)
+  await assert.rejects(restore(), /original worktree/)
+  sh(target, "remote", "set-url", "origin", web.url)
+  writeFileSync(join(target, "a.txt"), "local")
+  await assert.rejects(restore(), /local changes/)
+  assert.equal(readFileSync(join(target, "a.txt"), "utf8"), "local")
+  assert.equal(sh(folder, "branch", "--show-current"), "main", "an incomplete project changes no branch")
+  writeFileSync(join(target, "a.txt"), "one\n")
+  await restore()
+  await assert.rejects(restore(broken), /different checkout/)
+  assert.equal((await restore()).checkout, "arrived")
+  assert.equal(sh(folder, "branch", "--show-current"), "topic")
+  assert.equal(sh(target, "show", ":a.txt"), "staged")
+  assert.equal(readFileSync(join(target, "a.txt"), "utf8"), "working")
+  assert.equal(readFileSync(join(target, "new.txt"), "utf8"), "untracked")
+  assert.equal(sh(target, "branch", "--show-current"), "topic")
+  assert.equal(existsSync(join(target, ".env.local")), false)
+  assert.equal(sh(web.path, "show", ":a.txt"), "staged")
+  assert.equal(readFileSync(join(web.repoRoot, "a.txt"), "utf8"), "one\n")
+}
+
 try {
+  await checkpointProject()
   for (const scenario of [...admissionFailures, "default", "missing-default", "named", "mixed", "missing-name", "wrong-name", "wrong-harness", "expired", "changed",
     "all", "four", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in", "stage-failed", "slow-stage"] as const) {
     const world = new AgentsWorld({ root: join(root, "group-world-" + scenario), noRoomWatch: true, script: () => "Done." })
