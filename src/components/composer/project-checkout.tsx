@@ -1,6 +1,7 @@
 import { peerReadRefusal } from "@mako/host/contracts/host-connection"
 import { hostWords } from "@/lib/mend"
-import { PROJECT_PATH_TOO_LONG, PROJECT_SPACE_NEEDED, type ProjectPreview } from "@mako/host/contracts/synced-project"
+import { PROJECT_PATH_TOO_LONG, PROJECT_SIGNER_UNLISTED, PROJECT_SPACE_NEEDED, type ProjectPreview } from "@mako/host/contracts/synced-project"
+import { openSettings } from "@/lib/open-settings"
 import { useState } from "react"
 import { FolderOpenIcon } from "lucide-react"
 import { Action } from "@/components/ui/kit"
@@ -26,7 +27,8 @@ export function ProjectCheckout({ choice }: { choice?: ProjectDevice | undefined
       const words = hostWords(error)
       const refusal = peerReadRefusal(words)
       const local = [PROJECT_PATH_TOO_LONG, PROJECT_SPACE_NEEDED].find(message => words.endsWith(message))
-      if (local) explain(local)
+      if (preview?.github && words === PROJECT_SIGNER_UNLISTED) explain(PROJECT_SIGNER_UNLISTED)
+      else if (local) explain(local)
       else if (refusal === "sharing") explain(`Check that this Thread is shared on ${choice.name}, then reopen the project.`)
       else if (refusal === "placement") explain("Reopen the project to check which device runs this Thread.")
       else explain(preview ? "Couldn’t open all repositories. Check Git access or choose a local folder." :
@@ -39,7 +41,12 @@ export function ProjectCheckout({ choice }: { choice?: ProjectDevice | undefined
     <div className="border-t p-2 text-ui">
       {choice && !preview && <Action disabled={busy} onClick={() => void here()}>Start here…</Action>}
       {!preview && <Action disabled={busy} onClick={() => void actions.startHere()}><FolderOpenIcon />Choose a local folder…</Action>}
-      {problem && <p role="alert" className="mt-3 text-ui">{problem}</p>}
+      {problem === PROJECT_SIGNER_UNLISTED ? (
+        <div className="mt-3 space-y-2">
+          <p role="alert">GitHub access for this project hasn’t been verified on this computer. You can also pair it with a trusted device.</p>
+          <Action size="xs" onClick={() => openSettings("account#trusted-devices")}>Review trusted devices</Action>
+        </div>
+      ) : problem && <p role="alert" className="mt-3 text-ui">{problem}</p>}
       {choice && preview && account?.status === "signed-in" && preview.device === account.device.id && (
         <div className="mt-4 space-y-3 text-ui">
           <p>Use the existing checkout on {account.device.name} as it is, or clone the default branch if none matches. This starts a new Thread. Unpushed commits and edits stay on {choice.name}.</p>
