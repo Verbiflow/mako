@@ -17,6 +17,6 @@ export const CLAUDE_VERSIONS: HarnessVersions = {
   feed: { npm: "@anthropic-ai/claude-agent-sdk" },
   checked: {
     on: "2026-12-16",
-    how: "SDK 0.3.348 bundles Claude Code 2.1.348. Checked its init and self-report, tools in six modes, 26 scripted session pairs on Linux and macOS and 2.1.346 reopening the shared home.",
+    how: "SDK 0.3.351 bundles Claude Code 2.1.351. Checked its types, init, self-report, tools in six modes and 26 scripted session pairs. Five call-started records across four pairs match the saved tool calls.",
   },
 }
