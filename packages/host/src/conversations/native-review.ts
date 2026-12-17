@@ -57,14 +57,8 @@ export function reviewReaders(place: ReaderPlace) {
         if (!found || found.path !== path || found.harness !== ref.harness || found.nativeId !== ref.nativeId ||
           !standaloneRecord(found) || (ref.cwd && found.cwd && ref.cwd !== found.cwd)) return
         const observed = JSON.stringify(before)
-        // Between reviews a shared index can move for another Session. Keep
-        // the primary stamp and every file identity. Within either review
-        // the entire observation, including the write log, must stay still.
-        const revision = reader.reviewSidecarRevision?.(found, file)
-        const evidence = revision === undefined ? observed :
-          [before[0], before.slice(1).map(part => part?.slice(0, 3)), revision]
         return {
-          evidence: [evidence, file, found.startedAt, found.updatedAt, found.cwd, found.title],
+          evidence: [observed, file, found.startedAt, found.updatedAt, found.cwd, found.title],
           current(now: ThreadRef, stored: string) {
             if (stored !== locator || now.path !== path || now.nativeId !== found.nativeId || now.harness !== found.harness) return false
             try { return JSON.stringify(stamp(paths)) === observed } catch { return false }

@@ -136,7 +136,7 @@ const PLACE_BATCH = 500
 export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "neither">(Object.entries({
   thread_parents: "edges", native_claims: "edges", sources: "edges",
   memberships: "both", threads: "both", sessions: "both",
-  journals: "threads", journal_accounts: "neither", fin_launches: "neither", session_reservations: "neither", journal_natives: "neither",
+  journals: "threads", journal_accounts: "neither", session_reservations: "neither", journal_natives: "neither",
   agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
@@ -310,20 +310,6 @@ export interface SessionPublication {
   threads: ReadonlySet<string>
   natives: ReadonlyMap<string, string>
   review: boolean
-}
-
-// An older host must neither publish a pending launch nor offer it for reassignment.
-// Real account keys are pairs of service origin and account ID.
-const PENDING_FIN = "pending-fin"
-
-function freshBindings(facts: JournalFacts): boolean {
-  return !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path)
-}
-
-function localFinLaunch(edge: ThreadParent): boolean {
-  return edge.origin === "started" && !edge.remote && !edge.placed && !edge.run &&
-    edge.startedBy.kind === "agent" && edge.startedBy.session === edge.parentSession &&
-    edge.op.startsWith(`start:${edge.parentSession}:`)
 }
 
 // Only the original account can ignore a draft when publishing siblings or use it for a first send.
@@ -1365,7 +1351,7 @@ export class ThreadStore {
   registerJournal(facts: JournalFacts, actor: Actor, creator?: string): ThreadPlacement {
     return this.write(() => {
       // Only a new launch can attest to its creator. Discovery, reopening and migration cannot.
-      const fresh = creator && freshBindings(facts) &&
+      const fresh = creator && !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path) &&
         (!facts.session || this.sql(`${EMPTY_RESERVATIONS} AND r.session=?`).get(creator, ...ownerColumns(this.self), facts.session)) &&
         !this.sql("SELECT 1 FROM journals WHERE conversation_id = ?").get(facts.conversationId) ? creator : undefined
       const placed = this.placeSession(this.registerOne(facts, actor))
@@ -1374,29 +1360,6 @@ export class ThreadStore {
         if (facts.session) this.sql("DELETE FROM session_reservations WHERE session=?").run(facts.session)
       }
       return placed
-    })
-  }
-
-  /** Keep the journal, its first edge and its creation evidence together. A failed commit releases all three. */
-  startFin(facts: JournalFacts, actor: Actor, parent: Omit<ThreadParent, "child" | "createdAt">, creator: string | undefined, commit: () => void): ThreadParent {
-    return this.write(() => {
-      if (this.sql("SELECT 1 FROM journals WHERE conversation_id=?").get(facts.conversationId))
-        throw new Error("That conversation already has a journal.")
-      const placed = this.registerJournal(facts, actor)
-      const edge = this.keepEdge({ ...parent, child: placed.thread, createdAt: this.now() })
-      if (edge.child !== placed.thread || edge.op !== parent.op) throw new Error("That start already belongs to another Thread.")
-      if (creator && this.self.kind === "device" && !facts.session && !facts.ancestry && freshBindings(facts) &&
-        localFinLaunch(edge) && actor.kind === "agent" && actor.session === edge.parentSession &&
-        this.sessionPlacement(edge.parentSession)?.thread === edge.parent && this.executionState(edge.parentSession).state === "here") {
-        // A nested Fin cannot outlive a condition on its own parent's publication.
-        const pending = !this.publication(creator).sessions.has(edge.parentSession) ||
-          this.sql("SELECT 1 FROM fin_launches WHERE session=?").get(edge.parentSession)
-        this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, pending ? PENDING_FIN : creator)
-        if (pending) this.sql("INSERT INTO fin_launches VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-          .run(facts.conversationId, placed.session, placed.thread, creator, this.deviceId, edge.parent, edge.parentSession, edge.op, edge.createdAt, facts.createdAt)
-      }
-      commit()
-      return edge
     })
   }
 
@@ -1488,10 +1451,8 @@ export class ThreadStore {
     // An edge is never consent. Only a local start can be reviewed, after the exact parent belongs to this account.
     const edges = this.edges()
     const allowed = this.publication(owner)
-    const blocked = new Set(this.sql(`SELECT a.thread FROM journal_accounts a
-      LEFT JOIN fin_launches f ON a.owner=? AND f.conversation=a.conversation AND f.session=a.session AND f.thread=a.thread
-      WHERE coalesce(f.owner,a.owner)<>? UNION SELECT thread FROM session_reservations WHERE owner<>?`)
-      .all(PENDING_FIN, owner, owner).map(row => String(row.thread)))
+    const blocked = new Set(this.sql("SELECT thread FROM journal_accounts WHERE owner<>? UNION SELECT thread FROM session_reservations WHERE owner<>?")
+      .all(owner, owner).map(row => String(row.thread)))
     const relations = new Map<string, string[]>()
     // A differently owned descendant remains a conflict. A descendant's unrelated history
     // (a linked grandchild, for example) cannot vouch for or disqualify an independent split launch.
@@ -1592,34 +1553,6 @@ export class ThreadStore {
     })
   }
 
-  /** Only the original singleton launch on this device can follow its exact local parent. */
-  private pendingFins(owner: string) {
-    const pending = new Map<string, { thread: string; session: string; parentSession: string; keys: string[] }>()
-    if (this.self.kind !== "device") return pending
-    for (const row of this.sql(`SELECT f.*, p.record FROM fin_launches f
-      JOIN journal_accounts a ON a.conversation=f.conversation AND a.session=f.session AND a.thread=f.thread
-      JOIN journals j ON j.conversation_id=f.conversation AND j.session_id=f.session AND j.created_at=f.started_at
-      JOIN memberships m ON m.session_id=f.session AND m.thread_id=f.thread
-      JOIN memberships parent ON parent.session_id=f.parent_session AND parent.thread_id=f.parent
-      JOIN thread_parents p ON p.child_thread=f.thread AND p.parent_thread=f.parent AND p.op=f.op AND p.created_at=f.edge_at
-      JOIN sessions s ON s.id=f.session JOIN threads t ON t.id=f.thread
-      JOIN executions child ON child.session_id=f.session JOIN executions lead ON lead.session_id=f.parent_session
-      WHERE a.owner=? AND f.owner=? AND f.device=? AND t.owner_id=? AND t.merged_into IS NULL
-        AND child.owner_kind='device' AND child.owner_id=? AND child.generation=1 AND child.move_id IS NULL
-        AND lead.owner_kind='device' AND lead.owner_id=child.owner_id AND lead.generation=1 AND lead.move_id IS NULL
-        AND s.origin='started' AND s.parent_session IS NULL AND s.merged_into IS NULL
-        AND f.session NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM memberships WHERE thread_id=f.thread AND session_id<>f.session)
-        AND NOT EXISTS (SELECT 1 FROM journals WHERE session_id=f.session AND conversation_id<>f.conversation)`)
-      .all(PENDING_FIN, owner, this.deviceId, this.localPrincipal, this.self.device)) {
-      const edge = ThreadParentSchema.safeParse(JSON.parse(RecordRowSchema.parse(row).record)).data
-      if (!edge || edge.child !== row.thread || edge.parent !== row.parent || edge.parentSession !== row.parent_session ||
-        edge.op !== row.op || edge.createdAt !== row.edge_at || !localFinLaunch(edge)) continue
-      pending.set(String(row.conversation), { thread: edge.child, session: String(row.session), parentSession: edge.parentSession, keys: [] })
-    }
-    return pending
-  }
-
   /** Every journal in a Session must agree. Neither a merged Session nor a reused native ID carries ownership across. */
   publication(owner: string): SessionPublication {
     this.syncVersion()
@@ -1630,15 +1563,14 @@ export class ThreadStore {
     const natives = new Map<string, string>()
     let review = !this.writable
     if (this.writable) {
-      const pending = this.pendingFins(owner)
       const withheld = new Set<string>()
       const rows = this.sql(`SELECT m.thread_id AS thread, m.session_id AS session, j.conversation_id AS conversation, a.owner
         FROM memberships m LEFT JOIN journals j ON j.session_id=m.session_id
         LEFT JOIN journal_accounts a ON a.conversation=j.conversation_id AND a.session=m.session_id AND a.thread=m.thread_id
         WHERE m.session_id NOT IN (${EMPTY_RESERVATIONS})`).all(owner, ...ownerColumns(this.self))
       for (const row of rows) {
-        if (!row.owner || (row.owner === PENDING_FIN && !pending.has(String(row.conversation)))) review = true
-        if (row.owner === PENDING_FIN || row.owner !== owner) withheld.add(String(row.thread))
+        if (!row.owner) review = true
+        if (row.owner !== owner) withheld.add(String(row.thread))
       }
       for (const row of rows) {
         if (withheld.has(String(row.thread))) {
@@ -1653,9 +1585,7 @@ export class ThreadStore {
       for (const row of this.sql(`SELECT n.harness, n.native, n.conversation, a.session
         FROM journal_natives n LEFT JOIN journal_accounts a ON n.conversation=a.conversation`).all()) {
         const key = `${row.harness}\n${row.native}`
-        const fin = pending.get(String(row.conversation))
-        fin?.keys.push(key)
-        if ((!fin && !conversations.has(String(row.conversation))) || (natives.has(key) && natives.get(key) !== row.session)) disputed.add(key)
+        if (!conversations.has(String(row.conversation)) || (natives.has(key) && natives.get(key) !== row.session)) disputed.add(key)
         else natives.set(key, String(row.session))
       }
       for (const key of disputed) if (natives.delete(key)) review = true
@@ -1664,27 +1594,6 @@ export class ThreadStore {
         UNION ALL SELECT harness, key AS native_id, session_id FROM sources`).all()) {
         const key = `${row.harness}\n${row.native_id}`
         if (natives.get(key) !== row.session_id && natives.delete(key)) review = true
-      }
-      // Walk outwards from independently owned Sessions. A missing link or a cycle grants nothing.
-      const children = new Map<string, string[]>()
-      for (const [conversation, fin] of pending) {
-        const group = children.get(fin.parentSession) ?? []
-        group.push(conversation)
-        children.set(fin.parentSession, group)
-      }
-      for (const parent of sessions) {
-        for (const conversation of children.get(parent) ?? []) {
-          const fin = pending.get(conversation)!
-          if (fin.keys.some(key => natives.get(key) !== fin.session)) continue
-          conversations.add(conversation)
-          sessions.add(fin.session)
-          threads.add(fin.thread)
-        }
-      }
-      for (const [conversation, fin] of pending) {
-        if (conversations.has(conversation)) continue
-        review = true
-        for (const key of fin.keys) natives.delete(key)
       }
     }
     const value = { conversations, sessions, threads, natives, review }
@@ -5334,9 +5243,6 @@ export class ThreadStore {
   private migrate(self: ExecutionOwner | undefined): void {
     this.db.exec(`CREATE TABLE IF NOT EXISTS journal_accounts (
       conversation TEXT PRIMARY KEY, session TEXT NOT NULL, thread TEXT NOT NULL, owner TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS fin_launches (
-        conversation TEXT PRIMARY KEY, session TEXT UNIQUE NOT NULL, thread TEXT NOT NULL, owner TEXT NOT NULL, device TEXT NOT NULL,
-        parent TEXT NOT NULL, parent_session TEXT NOT NULL, op TEXT UNIQUE NOT NULL, edge_at INTEGER NOT NULL, started_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS session_reservations (
         session TEXT PRIMARY KEY, thread TEXT NOT NULL, owner TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS journal_natives (
@@ -5588,7 +5494,7 @@ export class ThreadStore {
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
       if (writesExecutions(text)) this.executionWrites.add(text)
-      if (/^(journal_accounts|fin_launches|thread_parents|threads|journal_natives|journals|memberships|locators|sources|native_claims|session_reservations|sessions|executions)$/.test(TABLE_WRITE.exec(text)?.[1] ?? "")) this.publicationWrites.add(text)
+      if (/^(journal_accounts|journal_natives|journals|memberships|locators|sources|native_claims|session_reservations|sessions|executions)$/.test(TABLE_WRITE.exec(text)?.[1] ?? "")) this.publicationWrites.add(text)
     }
     // Asked for to be run: what the edges are read from is about to change.
     if (this.publicationWrites.has(text)) this.published = undefined
@@ -5733,7 +5639,6 @@ export class ThreadStore {
       return result
     } catch (error) {
       this.db.exec("ROLLBACK")
-      this.published = undefined
       this.forgetPlacements()
       this.executions.clear()
       this.edgesEpoch += 1

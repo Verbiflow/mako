@@ -1306,7 +1306,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     enrollment,
     store: () => deviceInventory && catalog.ready() ? threads.store : null,
     native: () => catalog.reviewRows(),
-    waitForReview: id => late.conversations?.live.waitForReview(id),
     reviewRevision: summary => late.conversations?.live.reviewRevision(summary),
     summaries: () => late.conversations?.live.summaries() ?? [],
     hidden: () => threads.archives.hidden(),

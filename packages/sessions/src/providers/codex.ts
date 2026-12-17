@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto"
-import { existsSync, realpathSync, statSync, type Stats } from "node:fs"
+import { existsSync, statSync, type Stats } from "node:fs"
 import { z } from "zod"
 import { compactionEvent, type Compaction, type TranscriptEvent } from "../events.js"
 import type { ProposedPlan } from "../content.js"
@@ -18,13 +17,12 @@ import type { SessionSettings } from "../settings.js"
  */
 
 import { homedir } from "node:os"
-import { dirname, isAbsolute, join } from "node:path"
+import { dirname, join } from "node:path"
 import { ownedRows, type RecordPlace, type RecordRoot, type SessionRecords } from "../harness-records.js"
 import type { ChildTranscript } from "../children.js"
 import { CodexChildren } from "./codex-children.js"
 import { stat, rm } from "node:fs/promises"
 import type { SQLOutputValue } from "node:sqlite"
-import { encodeRow } from "../record-rows.js"
 import type { NativeStores } from "../read-only-sqlite.js"
 import { titleFrom, type DecodedBlock, type Thread, type DecodedEntry, type ThreadRef, type ThreadTail, type TurnUsage } from "../format.js"
 import {
@@ -37,7 +35,7 @@ import {
   type FollowStart,
   type ResumePoint,
 } from "../jsonl.js"
-import { PlainSizes, encodedRecordPath, recordEncoding, statRecord } from "../record-files.js"
+import { PlainSizes, recordEncoding, statRecord } from "../record-files.js"
 import { fieldScan, statedVersion, type RecordWriterRule } from "../record-writers.js"
 import type { NativeFile, SessionProvider } from "./types.js"
 import { followCurrentCwd } from "./current-cwd.js"
@@ -288,32 +286,6 @@ export class CodexProvider implements SessionProvider {
       // Unnamed is the safe reading: the rollout's own stat still decides.
     }
     return names
-  }
-
-  /** Other sessions append to the same database and WAL. Only a unique row
-   * naming this exact rollout can stand in for their changing timestamps.
-   * Read it afresh, including columns this build does not display. */
-  reviewSidecarRevision(ref: ThreadRef, file: NativeFile): string | undefined {
-    if (!existsSync(this.metadataPath)) return
-    const db = this.stores.open(this.metadataPath)
-    try {
-      const query = db.prepare("SELECT * FROM threads WHERE id = ? LIMIT 2")
-      query.setReadBigInts(true)
-      const rows = query.all(ref.nativeId)
-      const row = rows[0]
-      if (!row) return
-      const name = sqliteText(row.name)
-      const named = sqliteText(row.rollout_path)
-      if (!named || !isAbsolute(named)) throw new Error("Missing rollout path")
-      // Codex keeps the plain path when compressing a rollout. A competing
-      // plain file is ambiguous even when the names otherwise agree.
-      const current = existsSync(named) ? named : encodedRecordPath(named, recordEncoding(file.path))
-      if (rows.length !== 1 || row.id !== ref.nativeId || rolloutThread(file.path) !== ref.nativeId ||
-        realpathSync.native(current) !== realpathSync.native(file.path) ||
-        row.thread_source === "subagent" || row.archived || row.archived_at ||
-        file.revision !== (name ? `name:${name}` : undefined)) throw new Error("The rollout and its index disagree")
-      return createHash("sha256").update(encodeRow(row)).digest("hex")
-    } finally { db.close() }
   }
 
   observationPaths(path: string): string[] {

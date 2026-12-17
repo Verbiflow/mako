@@ -652,6 +652,7 @@ export interface LiveAccess {
   markPurpose(conversationId: string, purpose: StartPurpose, options: LiveStartOptions): void
   /** The name a new Thread was started under, kept as its own (`LiveThreads.markTitle`). */
   markTitle(conversationId: string, title: string): void
+  markParent(conversationId: string, parent: import("../contracts/agents.js").ChildStart): void
   markApex(conversationId: string, apex: import("../contracts/apexes.js").ApexStart): void
   markApiRun(conversationId: string, bound: import("@mako/protocol/device-runs").ApiRunBound): void
   startingSession(session: string): string

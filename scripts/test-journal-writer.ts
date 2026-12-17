@@ -120,12 +120,6 @@ try {
     const rest = theirs.snapshot()
     assert.equal(theirs.journal["streamed"]({ ...rest, revision: rest.revision + 1, blocks: [...rest.blocks, { type: "text", id: "later", text: "more" }] }, rest, undefined), false, "a turn at rest commits what it keeps on its own connection")
     assert.equal(theirs.journal["streamed"]({ ...rest, revision: rest.revision + 5 }, rest, undefined), true, "a flush that changes nothing kept hands its revision to the writer")
-    await theirs.journal.waitForWrites()
-    const reader = new DatabaseSync(join(root, "writer", theirs.id + ".sqlite"), { readOnly: true })
-    try {
-      assert.equal(reader.prepare("SELECT revision FROM progress WHERE id=1").get()?.revision, rest.revision + 5,
-        "a separate review connection sees the posted roster revision")
-    } finally { reader.close() }
     assert.equal(theirs.journal.summary()?.revision, rest.revision + 5, "and a read of the journal follows it")
     assert.deepEqual(theirs.journal.read(), mine.journal.read() && { ...mine.journal.read()!, session: theirs.journal.read()!.session, revision: rest.revision + 5 })
     await Promise.all([mine.journal.close(), theirs.journal.close()])

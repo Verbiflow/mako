@@ -1,12 +1,7 @@
 import { journalActivity } from "@mako/host/conversations/last-moved"
-import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import { CodexProvider, homePlace, type ThreadRef } from "@mako/sessions"
+import { homePlace, type ThreadRef } from "@mako/sessions"
 import type { CloudAccountState } from "@mako/host/contracts/cloud-account"
 import type { SessionReview } from "@mako/host/contracts/sync-status"
-import { HostMethods } from "@mako/host/transport/methods"
-import { unwatchedWork } from "@mako/host/base/event-loop"
-import { startWebHost } from "@mako/host/transport/server"
-import { invokeRuntimeEncoded } from "@mako/host/transport/connection"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallSchema, type HostArguments } from "@mako/host/contracts/host-call-inputs"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
@@ -59,7 +54,7 @@ import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { auditSnapshot } from "./performance-audit-fixtures.js"
 import { DeviceIdSchema, MoveIdSchema, RuntimeIdSchema, type SessionExecution } from "@mako/host/contracts/thread-execution"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
-import { decodeRuntimeValue, encodeRuntimeEvent, splitRuntimeEventLine } from "@mako/host/contracts/runtime-value"
+import { encodeRuntimeEvent, splitRuntimeEventLine } from "@mako/host/contracts/runtime-value"
 import { traceOf } from "@mako/host/contracts/live-conversations"
 import { SyncRecorder, describeFollow, describeList, describeOwner } from "@mako/host/contracts/sync-readings"
 
@@ -2244,45 +2239,6 @@ function reviewDesk(sources: Parameters<typeof declareSessionReview>[1]) {
   return { read, confirm }
 }
 
-const ReviewChoicesSchema = z.lazy(() => z.object({ sessions: z.array(z.object({ session: z.string(), choice: z.string() })) }))
-
-async function reviewTransport(sources: Parameters<typeof declareSessionReview>[1]) {
-  const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value,
-    breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareSessionReview(methods, sources)
-  const socket = join(tmpdir(), randomUUID().slice(0, 8))
-  const host = await startWebHost(socket, methods.invoke.bind(methods), async () => new Response("fixture"))
-  const window = randomUUID()
-  let mismatch: unknown
-  const unsubscribe = followHostLog(line => {
-    if (line.scope === "sessions") mismatch = line.fields?.["changed"]
-  })
-  const invoke = async (channel: string, args: unknown[], client: string = window) => decodeRuntimeValue(
-    await invokeRuntimeEncoded(socket, client, channel, args, 1, { history: true, correlationId: randomUUID() }))
-  return {
-    read: async () => {
-      const result = await invoke("mako:review-sessions", [])
-      return ReviewChoicesSchema.parse(result).sessions
-    },
-    confirm: (choices: string[], client?: string) => invoke("mako:confirm-sessions", [choices], client),
-    mismatch: () => mismatch,
-    close: () => { unsubscribe(); host.close() },
-  }
-}
-
-function codexIndex(root: string) {
-  const db = new DatabaseSync(join(root, ".codex", "state_5.sqlite"))
-  db.exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
-    CREATE TABLE threads(id TEXT PRIMARY KEY, name TEXT, title TEXT, cwd TEXT, updated_at_ms INTEGER,
-      thread_source TEXT, rollout_path TEXT, archived INTEGER DEFAULT 0);
-    INSERT INTO threads(id,title,updated_at_ms) VALUES ('other','Another Session',1)`)
-  return {
-    db,
-    add: (id: string, path: string) => db.prepare("INSERT INTO threads(id,title,updated_at_ms,rollout_path) VALUES (?,'Test',1,?)").run(id, path),
-    other: () => db.exec("UPDATE threads SET updated_at_ms=updated_at_ms+1 WHERE id='other'"),
-  }
-}
-
 test("review confirms exactly the selected local launches for one enrollment, once", async t => {
   const root = mkdtempSync(join(tmpdir(), "mako-review-"))
   const directory = join(root, ".codex", "sessions")
@@ -2327,12 +2283,11 @@ test("review confirms exactly the selected local launches for one enrollment, on
   let enrollment: string | undefined = "first"
   let moved = false
   let changed = 0
-  const sources: Parameters<typeof declareSessionReview>[1] = {
+  const desk = () => reviewDesk({
     journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => enrollment, account: () => ({ cloud: "example.com", state }),
-    waitForReview: () => undefined, reviewRevision: summary => summary.revision,
+    reviewRevision: summary => summary.revision,
     summaries: () => live, hidden: () => new Set(), native: () => native, moving: () => moved, changed: () => { changed++ },
-  }
-  const desk = () => reviewDesk(sources)
+  })
   try {
     const a = owner()
     const first = launch("First")
@@ -2548,65 +2503,6 @@ test("review confirms exactly the selected local launches for one enrollment, on
         db.close()
       }
     })
-    await t.test("a desktop batch signs each rollout, independent of unrelated index writes", async () => {
-      const metadata = codexIndex(root)
-      const transport = await reviewTransport(sources)
-      try {
-        const batch = Array.from({ length: 12 }, (_, i) => {
-          const entry = launch("Idle " + i)
-          metadata.add(entry.ref.nativeId, entry.ref.path)
-          return entry
-        })
-        const target = batch[0]!
-        const id = target.ref.nativeId
-        const choices = async () => {
-          const rows = await transport.read()
-          assert.deepEqual(rows.map(row => row.session).sort(), batch.map(entry => entry.session).sort())
-          return rows.map(row => row.choice)
-        }
-        const reader = new CodexProvider(new NativeStores(true), root)
-        const refresh = async () => {
-          const file = await reader.stat(target.ref.path)
-          assert.ok(file)
-          const ref = await reader.peek(file)
-          assert.ok(ref)
-          Object.assign(target.ref, ref, { revision: file.revision })
-        }
-        await refresh()
-        const before = await choices()
-        metadata.other()
-        await refresh()
-        assert.ok((await choices()).every(choice => before.includes(choice)), "another Session's WAL commit leaves the batch stable")
-        metadata.db.prepare("UPDATE threads SET updated_at_ms=2 WHERE id=?").run(id)
-        assert.equal(await transport.confirm(before), false, "even a timestamp change hidden by the newer rollout mtime counts")
-        assert.equal(transport.mismatch(), "native")
-        assert.ok(batch.every(entry => !store.publication(owner()).sessions.has(entry.session)))
-        const changed = await choices()
-        assert.equal(before.filter(choice => !changed.includes(choice)).length, 1)
-        const unavailable = async () => assert.ok(!(await transport.read()).some(row => row.session === target.session))
-        metadata.db.prepare("UPDATE threads SET rollout_path=? WHERE id=?").run(batch[1]!.ref.path, id)
-        await unavailable()
-        metadata.db.prepare("UPDATE threads SET rollout_path=?, archived=1 WHERE id=?").run(target.ref.path, id)
-        await unavailable()
-        metadata.db.prepare("UPDATE threads SET archived=0, name='Old' WHERE id=?").run(id)
-        await refresh()
-        metadata.db.prepare("UPDATE threads SET name='Renamed' WHERE id=?").run(id)
-        await unavailable()
-        await refresh()
-        assert.equal(await transport.confirm(changed), false)
-        const current = await choices()
-        state.device.lastSeenAt = "2"
-        native.reverse()
-        live.reverse()
-        metadata.other()
-        metadata.db.exec("PRAGMA wal_checkpoint(PASSIVE)")
-        assert.equal(await transport.confirm(current.reverse()), true, "different order and a shared checkpoint preserve all 12 choices")
-        assert.ok(batch.every(entry => store.publication(owner()).sessions.has(entry.session)))
-      } finally {
-        metadata.db.close()
-        transport.close()
-      }
-    })
   } finally {
     store.close()
     rmSync(root, { recursive: true, force: true })
@@ -2645,8 +2541,7 @@ test("only the person can assign a split local launch across verified transfers,
     const operationId = randomUUID()
     const tab = store.createSession({ thread: source.thread, actor, operationId })
     const id = randomUUID()
-    const rollout = randomUUID()
-    const first = { id, nativeId: rollout, provider: "codex", path: join(directory, `rollout-2026-01-01T00-00-00-${rollout}.jsonl`), coveredBlocks: 0, includesBase: true }
+    const first = { id, nativeId: randomUUID(), provider: "codex", path: join(directory, "first.jsonl"), coveredBlocks: 0, includesBase: true }
     const last = { ...first, id: randomUUID(), provider: "opencode", nativeId: "ses_tab", path: database + "#ses_tab" }
     const file = (nativeId: string) => writeFileSync(first.path, JSON.stringify({ type: "session_meta", payload: { id: nativeId, cwd: root } }) + "\n")
     file(first.nativeId)
@@ -2686,17 +2581,10 @@ test("only the person can assign a split local launch across verified transfers,
       nativeIds: bindings.map(({ provider, nativeId }) => ({ provider, nativeId })), nativePaths: bindings.map(binding => binding.path),
       hasSessionQuestions: true, threadId: placed.thread, sessionId: tab.session }
     const hidden = new Set<string>()
-    let duringRead: (() => void) | undefined
-    const sources: Parameters<typeof declareSessionReview>[1] = { journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => "here",
-      account: () => ({ cloud: "example.com", state }), summaries: () => live?.summaries() ?? [line],
-      waitForReview: id => live?.waitForReview(id), reviewRevision: summary => live ? live.reviewRevision(summary) : summary.revision,
-      native: () => {
-        if (duringRead) queueMicrotask(duringRead)
-        duringRead = undefined
-        return native
-      }, hidden: () => hidden,
-      moving: () => false, changed: () => {} }
-    const desk = () => reviewDesk(sources)
+    const desk = () => reviewDesk({ journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => "here",
+      account: () => ({ cloud: "example.com", state }), summaries: () => live?.summaries() ?? [line], reviewRevision: summary => live ? live.reviewRevision(summary) : summary.revision,
+      native: () => native, hidden: () => hidden,
+      moving: () => false, changed: () => {} })
     const { read, confirm } = desk()
     const choice = async () => {
       const choices = (await read())!.sessions
@@ -2781,9 +2669,7 @@ test("only the person can assign a split local launch across verified transfers,
       emit() {}, agents: () => ({ roster: () => [moving], stopChild: async () => false, settled: () => {},
         leadsFins: () => true, frontDoor: () => [], ruleLines: () => ({}) }) })
     live = parent
-    const cold = await choice()
     assert.ok(parent.snapshot(id))
-    assert.equal(await confirm([cold]), false, "a first load that rewrites the connection and journal requires a new review")
     const progress = () => {
       moving = { ...moving, observedAt: moving.observedAt + 1 }
       parent.childrenChanged(id, true)
@@ -2821,8 +2707,6 @@ test("only the person can assign a split local launch across verified transfers,
       assert.equal(await confirm([current]), false, "no tolerance for a journal without current writer evidence")
       journalRows.prepare("INSERT INTO progress VALUES (1,?)").run(revision)
       assert.equal(await choice(), current)
-      journalRows.exec("UPDATE metadata SET value=json_set(value,'$.revision',1) WHERE id=1")
-      assert.equal(await confirm([current]), false, "even with roster normalization the exact journal metadata is signed")
     } finally { journalRows.close() }
     const start = progress()
     const listed = parent.summaries().find(row => row.session.id === id)!
@@ -2836,42 +2720,9 @@ test("only the person can assign a split local launch across verified transfers,
     progress()
     assert.equal(await changedScope, false)
     state.device.createdAt = "1"
-    const transport = await reviewTransport(sources)
-    const metadata = codexIndex(root)
-    try {
-      metadata.add(first.nativeId, first.path)
-      const review = async () => {
-        const sessions = await transport.read()
-        assert.deepEqual(sessions.map(row => row.session), [tab.session])
-        return sessions[0]!.choice
-      }
-      const save = (selected: string, client?: string) => transport.confirm([selected], client)
-      const before = await review()
-      progress()
-      native.reverse()
-      assert.ok(await review() === before, "the same desktop window remains stable across calls and catalog order")
-      assert.equal(await save(before, randomUUID()), false, "the review belongs to one window")
-      assert.equal(transport.mismatch(), "client")
-      index.prepare("UPDATE threads SET revision=revision+1 WHERE id=?").run(placed.thread)
-      assert.equal(await save(before), false, "a Thread revision alone invalidates a choice")
-      assert.equal(transport.mismatch(), "threadRevision")
-      const selected = await review()
-      state.account.email = "another@example.com"
-      assert.equal(await save(selected), false)
-      assert.equal(transport.mismatch(), "account")
-      state.account.email = "a@example.com"
-      duringRead = metadata.other
-      assert.equal(await save(selected), false, "the WAL must still be stable during proof collection")
-      metadata.other()
-      assert.ok(await review() === selected, "unrelated state database writes leave the selected rollout unchanged")
-      let advanced = false
-      duringRead = () => { progress(); advanced = true }
-      assert.equal(await save(selected), true)
-      assert.ok(advanced, "Fin progress during confirmation cannot invalidate the selection")
-    } finally {
-      metadata.db.close()
-      transport.close()
-    }
+    const saving = confirm([idle])
+    progress()
+    assert.equal(await saving, true, "another Fin update during provider reads cannot invalidate the selection")
     store.close()
     store = open(true)
     const allowed = store.publication(owner())

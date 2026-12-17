@@ -17,9 +17,6 @@ import { createHash, randomUUID } from "node:crypto"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { JournalWriteError, LiveJournal } from "@mako/host/conversations/live-journal"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
-import { ThreadStore } from "@mako/host/threads/store"
-import { namedUuid } from "@mako/host/conversations/cloud-moves"
-import type { ThreadPlacement } from "@mako/host/contracts/thread-identity"
 import { SessionMemory } from "@mako/host/threads/session-memory"
 import { WorkspaceSnapshots } from "@mako/host/workspaces/snapshots"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
@@ -153,127 +150,6 @@ function fixture(options: { autoContinueDelayMs?: number } = {}) {
       await owner.stop()
       rmSync(root, { recursive: true, force: true })
     },
-  }
-}
-
-async function finCreationAccount() {
-  const f = fixture()
-  const path = join(f.root, "threads.sqlite")
-  const open = () => new ThreadStore(path, { oneConversation: true, realPath: value => value })
-  let threads = open()
-  const account = JSON.stringify(["https://example.com", "first"])
-  const other = JSON.stringify(["https://example.com", "second"])
-  let signedIn: string | undefined = account
-  const driver: ProviderLiveDriver = {
-    ...f.dependencies.driver(),
-    start: async (cwd, { conversationId }) => ({ ...f.state, cwd, id: conversationId, nativeId: conversationId }),
-  }
-  let switchDuringStart = false
-  const live = new LiveConversations({
-    ...f.dependencies, driver: () => driver, threads, publicationOwner: () => signedIn,
-    restoreWorktree: async () => { if (switchDuringStart) signedIn = other },
-  })
-  const start = async (source: ThreadPlacement, name: string) => {
-    const op = `start:${source.session}:${name}`
-    const conversationId = namedUuid(op)
-    await live.start(driver.provider, f.root, { conversationId, parent: {
-      parent: source.thread, parentSession: source.session, name, role: "worker", origin: "started",
-      asked: { brief: { objective: name } }, op, startedBy: { kind: "agent", session: source.session },
-    } })
-    await live.opened(conversationId)
-    return { ...threads.journalPlacement(conversationId)!, conversationId }
-  }
-  try {
-    const parent = threads.registerJournal({ conversationId: randomUUID(), createdAt: Date.now(), harness: driver.provider,
-      bindings: [{ provider: driver.provider, nativeId: randomUUID(), path: join(f.root, "parent.jsonl") }] }, threads.person())
-    const child = await start(parent, "first")
-    const nested = await start(child, "second")
-    signedIn = undefined
-    const offline = await start(parent, "offline")
-    signedIn = account
-    switchDuringStart = true
-    const changed = await start(parent, "changed")
-    assert.equal(signedIn, other)
-    assert.deepEqual(await start(parent, "first"), child, "replay cannot replace the creator")
-    await start(parent, "offline")
-    assert.equal(threads.publication(account).natives.size, 0)
-    assert.equal(threads.publication(account).sessions.size, 0)
-    assert.equal(threads.publication(account).review, true)
-    await live.stop()
-    threads.close()
-    threads = open()
-    const confirm = (owner: string) => threads.confirmSessions(owner, [parent.session], row => row.session)
-    assert.equal(confirm(other), false, "another account cannot assign a parent over conflicting creation evidence")
-    assert.equal(confirm(JSON.stringify(["https://other.example.com", "first"])), false)
-    assert.ok(confirm(account))
-    assert.deepEqual(threads.publication(account).sessions, new Set([parent.session, child.session, nested.session]),
-      "only fresh signed-in Fins follow their exact parent through restart")
-    assert.ok(!threads.publication(account).conversations.has(offline.conversationId))
-    assert.ok(!threads.publication(account).conversations.has(changed.conversationId))
-    assert.equal(threads.publication(other).sessions.size, 0)
-    const key = `${driver.provider}\n${child.conversationId}`
-    assert.equal(threads.publication(account).natives.get(key), child.session)
-
-    const unrelated = threads.registerJournal({ conversationId: randomUUID(), createdAt: Date.now(), harness: driver.provider,
-      bindings: [] }, threads.person(), account)
-    const edge = threads.edges().of(child.thread)!
-    const db = new DatabaseSync(path)
-    try {
-      const withheld = () => {
-        const publication = threads.publication(account)
-        assert.ok(publication.review)
-        assert.ok(publication.sessions.has(unrelated.session))
-        assert.ok(!publication.threads.has(child.thread))
-        assert.ok(!publication.conversations.has(nested.conversationId))
-        assert.ok(!publication.natives.has(key))
-      }
-      const assign = db.prepare("UPDATE journal_accounts SET owner=? WHERE session=?")
-      assign.run(other, parent.session)
-      withheld()
-      assert.deepEqual(threads.publication(other).sessions, new Set([parent.session]))
-      assign.run(account, parent.session)
-      assert.ok(threads.publication(account).sessions.has(nested.session))
-      const rewrite = db.prepare("UPDATE thread_parents SET record=? WHERE child_thread=?")
-      for (const change of [{ parentSession: unrelated.session }, { op: "different" }, { origin: "attached" },
-        { remote: { device: randomUUID(), access: "full" } }]) {
-        rewrite.run(JSON.stringify({ ...edge, ...change }), child.thread)
-        withheld()
-      }
-      rewrite.run(JSON.stringify(edge), child.thread)
-      const move = db.prepare("UPDATE executions SET generation=? WHERE session_id=?")
-      for (const session of [child.session, parent.session]) {
-        move.run(2, session)
-        withheld()
-        move.run(1, session)
-      }
-      const device = db.prepare("UPDATE fin_launches SET device=? WHERE session=?")
-      device.run(randomUUID(), child.session)
-      withheld()
-      device.run(threads.deviceId, child.session)
-      assert.ok(threads.publication(account).sessions.has(nested.session))
-      // The launch sees its own tentative ownership. A rollback must clear that cached view too.
-      const op = `start:${parent.session}:rollback`
-      const conversationId = namedUuid(op)
-      const facts = { conversationId, createdAt: Date.now(), harness: driver.provider, bindings: [] }
-      const failed = () => threads.startFin(facts, edge.startedBy, { ...edge, op, name: "rollback" }, account, () => {
-        assert.ok(threads.publication(account).conversations.has(conversationId))
-        throw new Error("journal unavailable")
-      })
-      assert.throws(failed, /journal unavailable/)
-      assert.equal(threads.journalPlacement(conversationId), undefined)
-      assert.equal(threads.edges().byOp(op), undefined)
-      assert.ok(!threads.publication(account).conversations.has(conversationId))
-      assert.equal(threads.publication(other).conversations.has(conversationId), false)
-      threads.registerJournal({ ...facts, bindings: [{ provider: driver.provider, nativeId: child.conversationId,
-        path: join(f.root, "other.jsonl") }] }, threads.person())
-      withheld()
-    } finally {
-      db.close()
-    }
-  } finally {
-    await live.stop()
-    threads.close()
-    await f.cleanup()
   }
 }
 
@@ -3495,7 +3371,6 @@ async function approvalOfAGoneProcess() {
   }
 }
 
-await finCreationAccount()
 await activityThroughIdle()
 await workChecksLeaveBatchingAlone()
 await refusedStartup()

@@ -1112,12 +1112,6 @@ export class LiveJournal implements Sleeper {
     this.writer = writer
   }
 
-  /** A separate read-only connection must not outrun this journal's writer.
-   * This only waits. The reader still has to verify the actual revision. */
-  waitForWrites(): Promise<void> | undefined {
-    return this.writes?.pending() ? this.writes.throughCurrent() : undefined
-  }
-
   /**
    * Waits for the writer to have written what it was given. A write that failed there is made good here, at once: each
    * block the writer was given since this connection last wrote is written whole from what memory holds, so the rows

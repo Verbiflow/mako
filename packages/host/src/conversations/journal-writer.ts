@@ -15,8 +15,6 @@ export interface JournalWrites {
   write(revision: number, ops: readonly JournalWriteOp[], indexed: boolean): void
   /** Whether any of them isn't written yet. */
   pending(): boolean
-  /** Await the writes already given, without blocking the host or following later progress. */
-  throughCurrent(): Promise<void>
   /** Whether these writes were closed, here or by the writer for every journal at once (`closeAll`): rows given now go nowhere. */
   closed(): boolean
   /**
@@ -119,7 +117,6 @@ export class JournalWriter {
         if (Atomics.load(handle.cell, 0) >= handle.posted) this.send(handle)
       },
       pending: () => handle.next !== undefined || Atomics.load(handle.cell, 0) < handle.posted,
-      throughCurrent: () => this.reached(handle, handle.posted + (handle.next ? 1 : 0)),
       closed: () => handle.closed,
       settle,
       close: () => {
@@ -202,9 +199,9 @@ export class JournalWriter {
   }
 
   /** Once the writer has answered everything `handle` was posted, or is lost, or hasn't answered in `SETTLE_MS`. */
-  private async reached(handle: Handle, through?: number): Promise<void> {
+  private async reached(handle: Handle): Promise<void> {
     const until = performance.now() + SETTLE_MS
-    while (Atomics.load(handle.cell, 0) < (through ?? handle.posted) && this.dead === undefined && performance.now() < until) {
+    while (Atomics.load(handle.cell, 0) < handle.posted && this.dead === undefined && performance.now() < until) {
       // The writer answers each message it has done; any answer, its loss, or the wait's end looks again.
       await new Promise<void>((resolve) => {
         const timer = setTimeout(() => {

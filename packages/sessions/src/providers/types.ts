@@ -107,11 +107,6 @@ export interface SessionProvider {
    * or transcript reads are needed when these files are unchanged. */
   observationPaths?(path: string): string[]
 
-  /** When a standalone file has shared auxiliary files, identify all their
-   * evidence for this record alone. Undefined keeps the full file stamps.
-   * Throw if the record conflicts with the auxiliary store. */
-  reviewSidecarRevision?(ref: ThreadRef, file: NativeFile): string | undefined
-
   /**
    * True when `updatedAt` comes from what the provider reads — the newest
    * message's own timestamp — never from the file's mtime. Claude Code appends
