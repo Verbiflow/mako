@@ -5,16 +5,12 @@ import { pathToFileURL } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 import { parentPort, Worker, workerData } from "node:worker_threads"
 import { z } from "zod"
+import { SLICE_MS } from "../slices.js"
 import type { SessionRecords } from "../harness-records.js"
 import type { NativeStores } from "../read-only-sqlite.js"
 import { cursorSdkIndexRecords, deleteCursorSdkRows } from "./cursor-sdk-index.js"
 import { cursorSdkIndexPath, cursorSdkStorePath } from "./cursor-sdk-paths.js"
 import { checkCursorRecovery, checkCursorSchema, matchCursorRows, requireCursor, restoreCursorRows, UnsafeCursorRecovery } from "./cursor-sdk-recovery.js"
-
-// The final index transaction and its durability barrier must stay in the same turn as
-// the live proof. An 18 MiB event log held that turn for over 100 ms. Bound only the
-// retiring agent's recovered index, never its checkpoints, its neighbors or a return.
-const RETIRE_INDEX_BYTES = 8n * 1024n * 1024n
 
 export interface CursorSdkRecovery {
   stateRoot: string
@@ -33,7 +29,7 @@ export interface CursorSdkRecovery {
 export interface CursorSdkCooling extends CursorSdkRecovery {
   /** The exclusive activity cutoff in UTC epoch milliseconds. */
   beforeMs: number
-  /** Refresh native child membership after the worker finishes and before the write locks. */
+  /** Refresh native child membership after comparison and before the checkpoint lock. */
   records(): Promise<SessionRecords | null>
 }
 
@@ -50,9 +46,9 @@ function checkScope({ stateRoot, path, agentId }: CursorSdkCooling, records: Ses
     isDeepStrictEqual(index, cursorSdkIndexRecords(cursorSdkIndexPath(stateRoot), agentId)), "Incomplete or shared agent records")
 }
 
-function file(path: string, allowEmpty = false) {
+function file(path: string, allowEmpty = false, links = 1n) {
   const info = lstatSync(path, { bigint: true })
-  requireCursor(info.isFile() && info.nlink === 1n && (allowEmpty || info.size > 0n), "Unsafe database path")
+  requireCursor(info.isFile() && info.nlink === links && (allowEmpty || info.size > 0n), "Unsafe database path")
   return { dev: info.dev, ino: info.ino, size: info.size, changed: info.ctimeNs, written: info.mtimeNs }
 }
 
@@ -140,142 +136,265 @@ async function transfer(request: { cooling: true; input: CursorSdkCooling } | { 
     // Warm publishes with a no-replace hard link. A stage on a different device cannot do that.
     requireCursor(staged.dev === lstatSync(join(stateRoot, "agents"), { bigint: true }).dev, "Recovery crosses devices")
     const source = closedIndex(recovered)
-    if (cooling) requireCursor(source.size <= RETIRE_INDEX_BYTES, "Large agent index")
     const original = file(index)
     sidecars(index)
     requireCursor(original.dev !== source.dev || original.ino !== source.ino, "Shared index")
     const native = exists(path) ? closedStore(path, true) : undefined
     if (cooling) requireCursor(native !== undefined && Number(native.written) / 1e6 < cooling.beforeMs, "Missing or recent store")
-    const db = stores.openForWriting(index)
-    let checkpoint: DatabaseSync | undefined
+    // Watch commits made before the worker opens its snapshot, including a write
+    // that restores the same values. The worker holds both read snapshots
+    // when this reader closes. Only those snapshots may become writers.
+    const watcher = stores.open(index, { timeout: 0 })
     try {
-      db.exec("PRAGMA trusted_schema = OFF; PRAGMA busy_timeout = 0; PRAGMA main.secure_delete = ON; PRAGMA main.synchronous = FULL")
-      attach(db, recovered, "recovered")
-      if (native) {
-        checkpoint = new DatabaseSync(":memory:", { timeout: 0 })
-        checkpoint.exec("PRAGMA trusted_schema = OFF")
-        attach(checkpoint, path, "native", true)
-        checkpoint.exec("BEGIN")
-        checkCursorSchema(checkpoint, "native")
-      }
-      // Pin both snapshots before the worker opens its readers. A rollback journal prevents a
-      // concurrent commit. In WAL mode a commit to either store makes its upgrade fail with
-      // SQLITE_BUSY_SNAPSHOT, even if that writer put the same values back.
-      db.exec("BEGIN")
-      checkCursorSchema(db, "main")
-      const present = !!db.prepare("SELECT 1 FROM main.agents WHERE agent_id = ?").get(agentId)
+      watcher.exec("PRAGMA trusted_schema = OFF")
+      const version = dataVersion(watcher, "main")
+      if (native) attach(watcher, path, "native")
+      const nativeVersion = native && dataVersion(watcher, "native")
+      checkCursorSchema(watcher, "main")
+      const present = !!watcher.prepare("SELECT 1 FROM agents WHERE agent_id = ?").get(agentId)
       requireCursor(!present || !!native, "Missing native checkpoints")
       requireCursor(present || !cooling, "Missing or conflicting index rows")
-      await compare({ index, recovered, proof, path: native ? path : null, agentId, present, beforeMs: cooling?.beforeMs })
-      if (cooling) checkScope(cooling, await cooling.records())
-      // Upgrade the snapshots only after comparison. A writer that got there first forces a busy rollback.
-      db.exec("UPDATE main.agents SET status = status WHERE 0")
-      if (checkpoint) {
-        // A restored checkpoint can still be in rollback-journal mode. Its read lock only
-        // becomes exclusive at COMMIT. Finish a no-op transaction on its own connection so
-        // busy readers veto the index write. Exclusive mode retains the lock until close.
-        const mode = checkpoint.prepare("PRAGMA native.locking_mode = EXCLUSIVE").get()
-        requireCursor(mode?.["locking_mode"] === "exclusive", "Busy checkpoint store")
-        checkpoint.exec("UPDATE native.meta SET value = value WHERE 0; COMMIT")
+      const checkFiles = () => {
+        const live = file(index)
+        requireCursor(live.dev === original.dev && live.ino === original.ino &&
+          isDeepStrictEqual(closedIndex(recovered), source) && isDeepStrictEqual(closedStore(proof), staged) &&
+          (!native || isDeepStrictEqual(closedStore(path, true), native)), "Recovery changed")
       }
-      requireCursor(verify() === true && isDeepStrictEqual(file(index), original) && isDeepStrictEqual(closedIndex(recovered), source) &&
-        isDeepStrictEqual(closedStore(proof), staged) && (!native || isDeepStrictEqual(closedStore(path, true), native)), "Recovery changed")
-      if (cooling) {
-        requireCursor(deleteCursorSdkRows(db, agentId), "Missing index rows")
-      } else {
-        if (present) return { outcome: "present", bytes: 0 }
-        restoreCursorRows(db)
-        if (!native) {
-          publish(proof, path)
+      const checkPublished = () => {
+        const linked = file(path, false, 2n)
+        requireCursor(linked.dev === staged.dev && linked.ino === staged.ino && linked.size === staged.size &&
+          linked.written === staged.written && isDeepStrictEqual(readdirSync(dirname(path)), ["store.db"]), "Published store changed")
+      }
+      await transact({ index, recovered, proof, path, native: !!native, agentId, present, beforeMs: cooling?.beforeMs }, {
+        async scope() {
+          if (cooling) checkScope(cooling, await cooling.records())
+          requireCursor(version === dataVersion(watcher, "main") && isDeepStrictEqual(file(index), original) &&
+            (!native || nativeVersion === dataVersion(watcher, "native")), "SDK changed")
+          watcher.close()
+        },
+        locked() {
+          requireCursor(verify() === true, "Recovery changed")
+          checkFiles()
+        },
+        commit(grant) {
+          if (!native) {
+            requireCursor(verify() === true, "Recovery changed before publication")
+            checkFiles()
+            publish(proof, path)
+            uncertain = true
+          }
+          requireCursor(verify() === true, "Recovery changed before commit")
+          if (native) checkFiles()
+          else checkPublished()
+          grant()
           uncertain = true
-        }
-      }
-      requireCursor(verify() === true && (!native || isDeepStrictEqual(closedStore(path, true), native)), "Recovery changed before commit")
-      uncertain = true
-      db.exec("COMMIT")
+        },
+        committed() {
+          // A hold acquired during durability must still prevent checkpoint removal.
+          const live = file(index)
+          requireCursor(live.dev === original.dev && live.ino === original.ino && verify() === true, "Recovery changed after commit")
+          if (native) checkFiles()
+          else checkPublished()
+        },
+      })
+      if (cooling && native) return { outcome: "removed", bytes: Number(native.size) }
+      return { outcome: present ? "present" : "restored", bytes: native ? 0 : Number(staged.size) }
     } finally {
-      // Closing rolls back an unfinished transaction and releases SQLite's file handles before unlink on Windows.
-      try {
-        db.close()
-      } finally {
-        checkpoint?.close()
-      }
+      if (watcher.isOpen) watcher.close()
     }
-    if (!cooling) return { outcome: "restored", bytes: native ? 0 : Number(staged.size) }
-    requireCursor(native !== undefined && isDeepStrictEqual(closedStore(path), native), "Store changed after retiring index rows")
-    unlinkSync(path)
-    rmdirSync(dirname(path))
-    return { outcome: "removed", bytes: Number(native.size) }
   } catch (error) {
     if (uncertain) throw new Error("Cursor recovery interrupted. Reconcile both stores before continuing.")
     return { outcome: "kept", reason: error instanceof UnsafeCursorRecovery ? error.message : "Busy or unreadable SDK records" }
   }
 }
 
-const Comparison = z.lazy(() => z.object({
-  index: z.string(), recovered: z.string(), proof: z.string(), path: z.string().nullable(),
+function dataVersion(db: DatabaseSync, name: "main" | "native") {
+  const version = db.prepare(`PRAGMA ${name}.data_version`).get()?.["data_version"]
+  requireCursor(version !== undefined, "Missing index version")
+  return version
+}
+
+const Transaction = z.lazy(() => z.object({
+  index: z.string(), recovered: z.string(), proof: z.string(), path: z.string(), native: z.boolean(),
   agentId: z.string(), present: z.boolean(), beforeMs: z.number().optional(),
 }))
-type Comparison = z.infer<typeof Comparison>
-const ComparisonReply = z.lazy(() => z.union([z.literal(true), z.string()]))
+type Transaction = z.infer<typeof Transaction>
+const Reply = z.lazy(() => z.union([
+  z.object({ step: z.enum(["scope", "locked", "commit", "committed"]), cell: z.instanceof(SharedArrayBuffer) }),
+  z.object({ error: z.string() }),
+  z.literal("done"),
+]))
 
-/** Only the owning thread can promote the snapshots, check the live proof and publish or remove anything. */
-function compare(input: Comparison): Promise<void> {
+interface Guards {
+  scope(): Promise<void>
+  locked(): void
+  commit(grant: () => void): void
+  committed(): void
+}
+
+const WAITING = 0
+const GRANTED = 1
+const CLAIMED = 2
+const DENIED = -1
+
+function signal(cell: Int32Array, value: number): void {
+  Atomics.store(cell, 0, value)
+  Atomics.notify(cell, 0)
+}
+
+/**
+ * No turn of the daemon may run between the live check and the worker claiming
+ * COMMIT or removal. Only wait for the claim, never for SQLite or the disk. If the worker is
+ * descheduled for a full slice, revoke an unclaimed grant before yielding.
+ */
+function grantNow(cell: Int32Array): void {
+  signal(cell, GRANTED)
+  Atomics.wait(cell, 0, GRANTED, SLICE_MS)
+  requireCursor(Atomics.compareExchange(cell, 0, GRANTED, DENIED) === CLAIMED, "Authorization was not claimed")
+}
+
+function transact(input: Transaction, guards: Guards): Promise<void> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./cursor-sdk-cold.js", import.meta.url), {
-      workerData: { cursorComparison: input },
+      workerData: { cursorIndexTransaction: input },
       resourceLimits: { maxOldGenerationSizeMb: 96 },
     })
-    let result: true | string | undefined
-    worker.once("message", value => {
-      const reply = ComparisonReply.safeParse(value)
-      if (reply.success) result = reply.data
+    let failure: Error | undefined
+    let done = false
+    let handling = Promise.resolve()
+    worker.on("message", value => {
+      handling = handling.then(async () => {
+        const reply = Reply.parse(value)
+        if (reply === "done") {
+          done = true
+          return
+        }
+        if ("error" in reply) {
+          failure ??= new UnsafeCursorRecovery(reply.error)
+          return
+        }
+        const cell = new Int32Array(reply.cell)
+        try {
+          if (reply.step === "commit") {
+            guards.commit(() => grantNow(cell))
+            return
+          }
+          if (reply.step === "committed") {
+            guards.committed()
+            grantNow(cell)
+            return
+          }
+          if (reply.step === "scope") await guards.scope()
+          else guards.locked()
+          signal(cell, GRANTED)
+        } catch (error) {
+          failure = error instanceof Error ? error : new Error("Guard failed")
+          signal(cell, DENIED)
+        }
+      }).catch(() => {
+        failure = new Error("Invalid transaction reply")
+        void worker.terminate()
+      })
     })
-    worker.once("error", () => { result = "Could not verify SDK records" })
-    // Join even on failure. No reader can still hold the native file or the private stage.
+    worker.once("error", error => { failure = error })
+    // Join on every path. A lost success reply after publication or commit is
+    // uncertain. Never retry a write or dispose of a stage still in use.
     worker.once("exit", code => {
-      if (code === 0 && result === true) resolve()
-      else reject(new UnsafeCursorRecovery(result && result !== true ? result : "Could not verify SDK records"))
+      void handling.then(() => {
+        if (code === 0 && done && !failure) resolve()
+        else reject(failure ?? new Error("Cursor transaction interrupted"))
+      })
     })
   })
 }
 
-function compareRows({ index, recovered, proof, path, agentId, present, beforeMs }: Comparison): void {
-  const db = new DatabaseSync(index, { readOnly: true, timeout: 0 })
+function authorize(step: "scope" | "locked" | "commit" | "committed"): void {
+  const cell = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+  parentPort?.postMessage({ step, cell: cell.buffer })
+  Atomics.wait(cell, 0, WAITING)
+  requireCursor(Atomics.compareExchange(cell, 0, GRANTED, CLAIMED) === GRANTED, "Recovery refused")
+  Atomics.notify(cell, 0)
+}
+
+function writeIndex({ index, recovered, proof, path, native, agentId, present, beforeMs }: Transaction): void {
+  const original = native ? closedStore(path, true) : undefined
+  const url = pathToFileURL(index)
+  url.searchParams.set("mode", "rw")
+  const db = new DatabaseSync(url, { timeout: 0 })
+  let checkpoint: DatabaseSync | undefined
   try {
-    db.exec("PRAGMA trusted_schema = OFF")
+    db.exec("PRAGMA trusted_schema = OFF; PRAGMA main.secure_delete = ON; PRAGMA main.synchronous = FULL")
     attach(db, recovered, "recovered")
     attach(db, proof, "proof")
-    if (path) attach(db, path, "native")
     db.exec("BEGIN")
+    checkCursorSchema(db, "main")
     checkCursorRecovery(db, agentId, beforeMs ?? Infinity)
-    if (path) matchCursorRows(db, agentId, false)
+    if (!native) {
+      requireCursor(!present && beforeMs === undefined, "Missing native checkpoints")
+      const descriptor = openSync(proof, "r+")
+      try {
+        fsyncSync(descriptor)
+      } finally {
+        closeSync(descriptor)
+      }
+    }
+    checkpoint = new DatabaseSync(":memory:", { timeout: 0 })
+    checkpoint.exec("PRAGMA trusted_schema = OFF")
+    attach(checkpoint, native ? path : proof, "native", true)
+    if (native) attach(checkpoint, proof, "proof")
+    checkpoint.exec("BEGIN")
+    checkCursorSchema(checkpoint, "native")
+    if (native) matchCursorRows(checkpoint, agentId, false)
     if (present) matchCursorRows(db, agentId, true)
     else requireCursor(!db.prepare("SELECT 1 FROM main.runs WHERE agent_id = ? OR run_id IN (SELECT run_id FROM recovered.runs) LIMIT 1").get(agentId)
       && !db.prepare("SELECT 1 FROM main.run_events WHERE run_id IN (SELECT run_id FROM recovered.runs) LIMIT 1").get(), "Missing or conflicting index rows")
     requireCursor(!db.prepare("SELECT 1 FROM main.agents WHERE active_run_id IN (SELECT run_id FROM recovered.runs) OR (agent_id != ? AND instr(metadata_json, ?) > 0) LIMIT 1").get(agentId, agentId), "Shared agent or run")
+    // Upgrade both read snapshots after the owner's last child scan. A competing
+    // WAL commit makes an upgrade fail even if the writer put the same bytes back.
+    authorize("scope")
+    db.exec("UPDATE main.agents SET status = status WHERE 0")
+    // A rollback-journal checkpoint only takes its exclusive lock at COMMIT.
+    // This no-op transaction holds it through publication and durable index commit.
+    const mode = checkpoint.prepare("PRAGMA native.locking_mode = EXCLUSIVE").get()
+    requireCursor(mode?.["locking_mode"] === "exclusive", "Busy checkpoint store")
+    checkpoint.exec("UPDATE native.meta SET value = value WHERE 0; COMMIT")
+    authorize("locked")
+    if (beforeMs !== undefined) requireCursor(deleteCursorSdkRows(db, agentId), "Missing index rows")
+    else if (!present) restoreCursorRows(db)
+    else return
+    const version = dataVersion(db, "main")
+    const commit = db.prepare("COMMIT")
+    authorize("commit")
+    commit.run()
+    // COMMIT drops the index write lock. Reacquire it and exclude an intervening
+    // writer before the final live check. Only this lock holder can remove the file.
+    db.exec("BEGIN IMMEDIATE")
+    requireCursor(dataVersion(db, "main") === version, "Index changed after commit")
+    authorize("committed")
+    if (beforeMs !== undefined) {
+      checkpoint.close()
+      checkpoint = undefined
+      requireCursor(original !== undefined && isDeepStrictEqual(closedStore(path), original), "Store changed after retiring index rows")
+      unlinkSync(path)
+      rmdirSync(dirname(path))
+    }
   } finally {
-    db.close()
-  }
-  if (!path) {
-    // Flush the verified file before the owner publishes its link.
-    const descriptor = openSync(proof, "r+")
     try {
-      fsyncSync(descriptor)
+      checkpoint?.close()
     } finally {
-      closeSync(descriptor)
+      db.close()
     }
   }
 }
 
 if (parentPort) {
-  const job = z.object({ cursorComparison: Comparison }).safeParse(workerData)
+  const job = z.object({ cursorIndexTransaction: Transaction }).safeParse(workerData)
   if (job.success) {
     try {
-      compareRows(job.data.cursorComparison)
-      parentPort.postMessage(true)
+      writeIndex(job.data.cursorIndexTransaction)
+      parentPort.postMessage("done")
     } catch (error) {
-      parentPort.postMessage(error instanceof UnsafeCursorRecovery ? error.message : "Busy or unreadable SDK records")
+      parentPort.postMessage({ error: error instanceof UnsafeCursorRecovery ? error.message : "Busy or unreadable SDK records" })
     }
   }
 }

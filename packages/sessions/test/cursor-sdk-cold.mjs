@@ -66,7 +66,7 @@ async function seed(sdk, id, size) {
     latest = { rootBlobId, schemaVersion: 1 }
     await sdk.runs.create({ run: { agentId: id, runId, turnNumber, status: "finished", createdAt: old, startedAt: old, endedAt: old, updatedAt: old, startCheckpointRef, latestCheckpointRef: latest } })
     const events = large && id === agentId ? 2048 : 3
-    const payload = events > 3 ? "e".repeat(768) : ""
+    const payload = events > 3 ? "A generated line of a tool result.\n".repeat(1024) : ""
     for (let seq = 1; seq <= events; seq++)
       await sdk.runEvents.append({ runId, eventType: "run_stream_event", payload: { type: "sdk_message", message: { type: "assistant", text: "step " + seq + payload } } })
   }
@@ -76,16 +76,19 @@ async function seed(sdk, id, size) {
 
 // Hash every value, including metadata, without printing any of it in a failing assertion.
 function snapshot(id) {
-  const rows = database(index, (db) => [
-    db.prepare("SELECT * FROM agents WHERE agent_id = ?").all(id),
-    db.prepare("SELECT * FROM runs WHERE agent_id = ? ORDER BY turn_number").all(id),
-    db.prepare("SELECT * FROM run_events WHERE run_id IN (SELECT run_id FROM runs WHERE agent_id = ?) ORDER BY run_id, seq").all(id),
-  ])
-  const blobs = database(cursorSdkStorePath(stateRoot, id), (db) => {
-    rows.push(db.prepare("SELECT * FROM meta ORDER BY key").all())
-    return Array.from(db.prepare("SELECT * FROM blobs ORDER BY id").iterate(), ({ id, data }) => [id, hash(data)])
+  const digest = createHash("sha256")
+  database(index, db => {
+    for (const query of [
+      "SELECT * FROM agents WHERE agent_id = ?",
+      "SELECT * FROM runs WHERE agent_id = ? ORDER BY turn_number",
+      "SELECT * FROM run_events WHERE run_id IN (SELECT run_id FROM runs WHERE agent_id = ?) ORDER BY run_id, seq",
+    ]) for (const row of db.prepare(query).iterate(id)) digest.update(JSON.stringify(row))
   })
-  return hash(JSON.stringify([rows, blobs]))
+  database(cursorSdkStorePath(stateRoot, id), db => {
+    for (const row of db.prepare("SELECT * FROM meta ORDER BY key").iterate()) digest.update(JSON.stringify(row))
+    for (const { id, data } of db.prepare("SELECT * FROM blobs ORDER BY id").iterate()) digest.update(id).update(hash(data))
+  })
+  return digest.digest("hex")
 }
 
 async function measure(label, run) {
@@ -197,10 +200,37 @@ async function exercise() {
   if (large) {
     const nativeBytes = statSync(path).size
     assert.ok(nativeBytes > 160 * 1024 * 1024)
-    console.log({ nativeBytes, indexBytes: statSync(index).size })
+    const eventBytes = database(index, db => db.prepare("SELECT sum(length(payload_json)) AS bytes FROM run_events WHERE run_id IN (SELECT run_id FROM runs WHERE agent_id = ?)").get(agentId).bytes)
+    assert.ok(eventBytes >= 128 * 1024 * 1024)
+    console.log({ nativeBytes, eventBytes, indexBytes: statSync(index).size })
+    // Withdraw during the streamed write, then inspect both the lock and the view
+    // another SDK connection sees at the final guard, before the transaction rolls back.
+    const revoke = async (run, expected) => {
+      let checks = 0
+      let current = true
+      let locked = false
+      let visible
+      const result = await run({ ...input, verify() {
+        if (++checks === 2) setImmediate(() => { current = false })
+        if (checks === 3) database(index, db => {
+          visible = db.prepare("SELECT count(*) AS n FROM run_events WHERE run_id IN (SELECT run_id FROM runs WHERE agent_id = ?)").get(agentId).n
+          try { db.exec("BEGIN IMMEDIATE") } catch (error) { locked = error.errcode === 5 }
+        })
+        return current
+      } })
+      assert.equal(result.outcome, "kept")
+      assert.equal(checks, 3)
+      assert.ok(locked)
+      assert.equal(visible, expected)
+      assert.equal(snapshot(other), sibling)
+    }
+    await revoke(coolCursorSdkAgent, 4096)
+    assert.equal(snapshot(agentId), original)
     assert.deepEqual(await measure("retire", cool), { outcome: "removed", bytes: nativeBytes })
     assert.equal(existsSync(path), false)
     assert.equal(snapshot(other), sibling)
+    await revoke(warmCursorSdkAgent, 0)
+    assert.equal(existsSync(path), false)
     assert.equal((await measure("warm", () => warmCursorSdkAgent(input))).outcome, "restored")
     rmSync(recoveredRoot, { recursive: true })
     assert.equal(snapshot(agentId), original)
@@ -222,6 +252,17 @@ async function exercise() {
     return outcome.reason
   }
   await kept({ verify: () => false })
+  // Interrupt the actual worker with both snapshots open. Its exit cannot count as
+  // success and all its locks must be gone before another attempt can start.
+  let comparing
+  process.once("worker", worker => { comparing = worker })
+  let stopped = false
+  await kept({ records: async () => {
+    await comparing.terminate()
+    stopped = true
+    return records
+  } })
+  assert.ok(stopped)
   let calls = 0
   assert.equal(await kept({ verify: () => ++calls === 1 }), "Recovery changed", "the final proof is mandatory")
   assert.equal(calls, 2)
@@ -304,7 +345,6 @@ async function exercise() {
       renameSync(originalFile, file)
     }
   }
-  await change(recovered, "UPDATE run_events SET payload_json = hex(zeroblob(800000))", "Large agent index")
   await change(recovered, "DELETE FROM run_events WHERE seq = 2", "Incomplete run events")
   await change(recovered, "UPDATE run_events SET payload_json = '{}' WHERE seq = 2", "The recovered rows differ")
   await change(recovered, "UPDATE run_events SET payload_ref = 'outside'", "Incomplete run events")
@@ -336,6 +376,15 @@ async function exercise() {
   assert.equal(snapshot(agentId), original)
   quiet()
 
+  // Lose permission while the durable index commit finishes. No checkpoint
+  // may be unlinked, and a fresh warm must repair the unlisted store.
+  calls = 0
+  await assert.rejects(() => cool({ verify: () => ++calls < 4 }), /interrupted/)
+  assert.equal(existsSync(path), true)
+  database(index, db => assert.equal(db.prepare("SELECT 1 FROM agents WHERE agent_id = ?").get(agentId), undefined))
+  assert.deepEqual(await warm(), { outcome: "restored", bytes: 0 })
+  assert.equal(snapshot(agentId), original)
+  quiet()
   const nativeBytes = statSync(path).size
   const started = performance.now()
   const removed = await cool()
@@ -356,7 +405,7 @@ async function exercise() {
   database(index, (db) => db.prepare("DELETE FROM run_events WHERE run_id = ? AND seq = 99").run(agentId + "-1"))
   // A failure after publishing the checkpoint file but before committing the index is uncertain.
   calls = 0
-  await assert.rejects(() => warm({ verify: () => ++calls < 3 }), /interrupted/)
+  await assert.rejects(() => warm({ verify: () => ++calls < 4 }), /interrupted/)
   assert.equal(existsSync(path), true)
   database(index, (db) => assert.equal(db.prepare("SELECT 1 FROM agents WHERE agent_id = ?").get(agentId), undefined))
   assert.deepEqual(await warm(), { outcome: "restored", bytes: 0 })
