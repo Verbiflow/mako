@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.5.1"
+    "version": "2.6.0"
   },
   "about": "Read notes.md and tell me the release day. Don't run commands. / Which day does QA sign off? Answer without reading anything. / /rewind / Without reading anything, how many lines does notes.md have? Two turns, a rewind to before the second, then a turn that replaces it.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_d9ddd7033ffegXILA2JDlBRFcZ",
+      "path": ".local/share/opencode/opencode.db#v2:ses_d7cbcba71ffe2Kh0alTFn1VwV1",
       "known": []
     }
   ]

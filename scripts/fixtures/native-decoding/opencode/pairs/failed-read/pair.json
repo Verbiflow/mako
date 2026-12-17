@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.5.1"
+    "version": "2.6.0"
   },
   "about": "Read missing.md and tell me what it says. Don't look for it anywhere else. A read of a file that does not exist fails, and the answer says so.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_d9ddf0f2affebSXHyARFbHS2GS",
+      "path": ".local/share/opencode/opencode.db#v2:ses_d7cbe7cbeffeYnTQJHnvScuayg",
       "known": []
     }
   ]
