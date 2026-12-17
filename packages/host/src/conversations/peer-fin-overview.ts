@@ -13,9 +13,9 @@ const standing = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("blocked"), on: z.enum(["lead", "person", "approval"]) }),
   z.object({ kind: z.literal("ended"), outcome: z.enum(["done", "failed", "stopped"]), unfinished: z.literal(true).optional() }),
 ]))
-const display = z.lazy(() => z.object({ name: z.string().min(1).max(200), state: standing }))
+export const FinStanding = z.lazy(() => z.object({ name: z.string().min(1).max(200), state: standing }))
 export const OverflowProof = z.lazy(() => z.object({
-  listing: z.string().length(64).optional(), compact: z.string().length(64), total: z.int().positive().max(NATIVE_AGENT_LIMIT), display: display.optional(),
+  listing: z.string().length(64).optional(), compact: z.string().length(64), total: z.int().positive().max(NATIVE_AGENT_LIMIT), display: FinStanding.optional(),
 }))
 
 // Older owners can prove the route even when they have no name or no standing to display.

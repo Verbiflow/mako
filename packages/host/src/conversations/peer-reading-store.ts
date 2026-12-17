@@ -55,7 +55,8 @@ function digest(value: string | (string | number | undefined)[]): string {
 
 export function readingId(key: PeerReadingKey): string {
   const { account, device, generation, thread, session, conversation, harness, nativeId, parent } = key
-  return digest([account, device, generation, thread, session, journalId(conversation), harness, nativeId, parent?.thread, parent?.session, parent?.conversation])
+  return digest([account, device, generation, thread, session, journalId(conversation), harness, nativeId, parent?.thread, parent?.session, parent?.conversation,
+    ...key.finPath ? [JSON.stringify(key.finPath)] : []])
 }
 
 export function readingRevision(row: PeerReadingRow): string {

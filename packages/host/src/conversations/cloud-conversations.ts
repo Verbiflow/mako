@@ -55,7 +55,7 @@ import type { ConversationRoutingResult } from "./shared-conversations.js"
 import { olderLiveVersion, SNAPSHOT_CHUNK_CHARS, type LiveHistorySnapshot, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "../contracts/live-history.js"
 import { CHILDREN_BINDING } from "../contracts/native-agents.js"
 import { DesktopPeerReading } from "./desktop-peer-reading.js"
-import { PeerFinIndex, SavedFinRoutes, readingOwner, sameReading, type FinWindow, type ReadingKey } from "./peer-fin-index.js"
+import { PeerFinIndex, SavedFinRoutes, nestedFin, readingOwner, sameReading, type FinWindow, type ReadingKey } from "./peer-fin-index.js"
 import { finLocation, FinLocationSchema, LegacyFinPage } from "./fin-location.js"
 import { COPY_PAGE, CopyHistory, copyRefusals, queueOnly, copySnapshot, copyThreadPage, type CopyCall, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
@@ -620,6 +620,13 @@ export class CloudConversations {
       },
       roster: (key, locations, stamp) => this.finRoster(key, locations, stamp),
       accessChanged: (id, readRefusal) => {
+        if (readRefusal) {
+          // A denied hop may be any ancestor. Drop the affected chain without
+          // interpreting the refusal as evidence about unrelated direct Fins.
+          const path = this.#reading?.current(id)?.finPath
+          if (path && path.length > 2) this.#finIndex.forget(path[0].conversation, path[1].thread)
+          else this.#finIndex.descendants(id)
+        }
         const entry = this.#entries.get(id)
         if (!entry) return
         const workspace = this.#workspaceReads.has(entry)
@@ -856,6 +863,7 @@ export class CloudConversations {
         await this.start()
         const entry = await this.#current(id)
         if (!entry) return { handled: false }
+        if (entry.finOf?.finOf && entry.runtime) throw new AdmissionRefusedError(PEER_REFUSALS.sharing)
         if (entry.runtime && (this.#peers.get(entry.runtime)?.off?.until ?? 0) > Date.now()) throw new OwnerUnavailableError(false, id)
         const how = { conversationId: id, runtime: entry.runtime, signal: controller.signal, entry }
         return { handled: true, value: await this.#callThread(entry.threadId, channel, args, how) }
@@ -880,6 +888,14 @@ export class CloudConversations {
       throw new AdmissionRefusedError(PEER_REFUSALS.placement)
     // A focus heartbeat is a lease renewal, never a reason to capture a Session, open a stream or wake a machine.
     if (channel === "mako:live-close" || (channel === "mako:thread-watched" && !args[1])) this.#reading?.release(id, hostClient())
+    // Descendants discovered through a verified chain are local display copies only.
+    // Never subscribe to their runtime or turn this route into a send, queue or file grant.
+    if (entry.runtime && entry.finOf?.finOf) {
+      if (channel === "mako:thread-watched" || channel === "mako:live-close") return { handled: true, value: undefined }
+      if (hostClient().startsWith(GATEWAY_CLIENT) || channel !== "mako:live-read" && channel !== "mako:live-snapshot")
+        throw new AdmissionRefusedError(PEER_REFUSALS.sharing)
+      return { handled: true, value: await this.#offCall(entry, channel, args) }
+    }
     if (channel === "mako:thread-watched") {
       if (!entry.capture && !(entry.runtime && (this.#peers.get(entry.runtime)?.off?.until ?? 0) > Date.now()))
         await this.#call(entry, channel, args, true)
@@ -1030,7 +1046,7 @@ export class CloudConversations {
   /** A copy may only use the exact route confirmed by the parent in this account and generation. */
   finAuthorized(key: ReadingKey): boolean {
     if (!key.parent || this.#closed || key.account !== this.#accountId || this.#independent(key, `d-${key.device}`)) return false
-    const row = this.#finParent(key.parent.conversation)
+    const row = this.#finRoot(key)
     const saved = row && this.#finIndex.get(key.account, row, key.thread)
     return !!saved && sameReading(saved, key)
   }
@@ -1039,11 +1055,23 @@ export class CloudConversations {
     const entry = this.#entries.get(id)
     const thread = entry?.summary?.threadId
     if (!entry?.finOf || !thread || !this.#accountId) return
-    const row = this.#finParent(entry.finOf.conversationId)
+    const route = this.#reading?.current(id)
+    const row = route?.parent ? this.#finRoot(route) : this.#finParent(entry.finOf.conversationId)
     const key = row && this.#finIndex.get(this.#accountId, row, thread)
-    if (key && key.conversation === id && key.session === entry.summary?.sessionId &&
+    if (key && key.parent?.conversation === entry.finOf.conversationId && key.conversation === id && key.session === entry.summary?.sessionId &&
         key.nativeId === entry.nativeId && key.harness === entry.harness && !this.#independent(key, entry.runtime)) return key
     return undefined
+  }
+
+  #finRoot(key: ReadingKey) {
+    if (!key.parent) return
+    if (!nestedFin(key)) return this.#finParent(key.parent.conversation)
+    const via = key.finPath!
+    for (const [index, hop] of via.entries()) {
+      if (index && (this.#independent(hop, "d-" + key.device) || this.#options.threads?.()?.journalPlacement(hop.conversation))) return
+      if (index < via.length - 1 && this.#reading?.denied(hop.conversation)) return
+    }
+    return this.#finParent(via[0].conversation)
   }
 
   #finParent(id: string): ListedSession | undefined {
@@ -1064,7 +1092,17 @@ export class CloudConversations {
 
   /** An authenticated, complete parent snapshot. Register no conversations and follow no streams here. */
   finRoster(key: ReadingKey, locations: readonly z.infer<typeof FinLocationSchema>[], stamp: RosterStamp): void {
-    if (this.#closed || key.parent || key.account !== this.#accountId) return
+    if (this.#closed || key.account !== this.#accountId) return
+    if (key.parent) {
+      if (!key.branch || !key.finPath || !this.#reading?.authorized(key) || this.#reading.denied(key.conversation)) return
+      const root = this.#finRoot(key)
+      const through = root && this.#finIndex.get(key.account, root, key.thread)
+      if (!root || !through || !sameReading(through, key)) return
+      this.#finIndex.record(key.account, root, locations.filter(({ agent }) =>
+        agent.child && !this.#independent(agent.child, "d-" + key.device) &&
+        !this.#options.threads?.()?.journalPlacement(agent.child.conversation!)), !this.#list.quietSince(key.device), undefined, through)
+      return
+    }
     const row = this.#finParent(key.conversation)
     const scope = row && readingOwner(key.account, row)
     const entry = this.#entries.get(key.conversation)
@@ -1088,7 +1126,7 @@ export class CloudConversations {
     if (this.#accountId && this.#reading && !this.#reading.known) return
     this.#finIndex.reconcile(this.#accountId, key => {
       if (!key.parent || this.#independent(key, "d-" + key.device)) return
-      if (!this.#pendingCatalog.has(key.parent.conversation)) return this.#finParent(key.parent.conversation)
+      if (nestedFin(key) || !this.#pendingCatalog.has(key.parent.conversation)) return this.#finRoot(key)
       const row = this.#list.sessions().get(key.parent.session)
       return row && this.#sharedParent(row)
     }, device => !this.#list.quietSince(device), this.#pendingCatalog)
@@ -1102,6 +1140,20 @@ export class CloudConversations {
     if (!account) return null
     const runtime = parent.runtime
     const peer = runtime ? this.#peer(runtime) : undefined
+    if (runtime && parent.finOf) {
+      if (hostClient().startsWith(GATEWAY_CLIENT) || !parent.summary) return null
+      const through = this.finKey(id)
+      const root = through && this.#finRoot(through)
+      const child = root && this.#finIndex.get(account, root, thread)
+      if (!through?.branch || !child?.parent || !nestedFin(child) || child.parent.conversation !== id ||
+          child.parent.thread !== through.thread || child.parent.session !== through.session ||
+          !this.#reading?.authorized(child) || this.#reading.denied(child.conversation)) return null
+      return this.#registerFin(parent, parent.summary, thread, {
+        parent: { thread: through.thread, session: through.session },
+        agent: { bindingId: CHILDREN_BINDING, provider: child.harness, title: "Fin",
+          child: { thread, conversation: child.conversation, session: child.session, nativeId: child.nativeId } },
+      })?.summary ?? null
+    }
     const row = runtime ? this.#finParent(id) : undefined
     if (runtime && (!row || row.move)) return null
     const heard = peer?.heard
@@ -1130,7 +1182,7 @@ export class CloudConversations {
       if (!runtime || !peer || !current()) return null
       const latest = this.#finParent(id)
       const key = latest && this.#finIndex.get(account, latest, thread)
-      if (!key?.parent || this.#independent(key, runtime)) {
+      if (!key?.parent || key.parent.conversation !== id || this.#independent(key, runtime)) {
         // The parent is the only known conversation. The existing device recovery check can relist it.
         if (!peer.off) this.#deviceOff(parent, peer, path)
         peer.off?.readers.add(parent)
@@ -1543,12 +1595,18 @@ export class CloudConversations {
     if (row) {
       if (!this.#reading?.authorized(row))
         throw new Error("This Session has changed. Open it again from its Thread.")
+      if (row.branch && conversation.listed) {
+        const reading = this.#reading
+        const roster = this.#finIndex.children(row, child => reading.authorized(child) && !reading.denied(child.conversation))
+        conversation.listed = { ...conversation.listed, ...roster }
+      }
       const captured = await this.#reading.capture(row, conversation, hostClient(), !!interrupted)
       if (this.#reading.current(entry.conversationId) !== row || !this.#reading.authorized(row))
         throw new Error("This Session has changed. Open it again from its Thread.")
       if (captured) return captured
     }
     if (interrupted) throw interrupted
+    if (entry.finOf?.finOf && !row?.rosterOnly) throw new Error(copyRefusals.none(entry.summary?.elsewhere ?? "Its computer"))
     const device = entry.runtime.slice("d-".length)
     const { nativeId, harness } = entry
     const source: CopySource = { page: async (before, limit) => {
