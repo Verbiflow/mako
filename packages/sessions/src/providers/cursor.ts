@@ -944,7 +944,7 @@ export class CursorProvider implements SessionProvider {
           : undefined
       const agent = this.isSdkStore(file.path) ? this.sdkAgentOf(file.path, meta) : null
       const nativeId =
-        agent?.agentId ?? meta.agentId ?? dirname(file.path).split("/").pop() ?? ""
+        agent?.agentId ?? meta.agentId ?? basename(dirname(file.path))
       const ref: ThreadRef = {
         harness: this.harness,
         nativeId,

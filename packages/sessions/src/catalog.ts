@@ -74,7 +74,7 @@ import { FAILURES_SAID, HISTORY_PACE, HistoryLane, LASTING_MS, ScopedUploads, up
 import { otherWorkBusy } from "./machine-busy.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { onLinux } from "./platform.js"
-import { underRoots } from "./linked-paths.js"
+import { sessionPathBelow, underRoots } from "./linked-paths.js"
 import { UploadBudget } from "./upload-budget.js"
 import { moveRecords, MOVE_RECORD_BASE } from "./move-records.js"
 import { RecordPushes, RecordSync, RecordsLinkRefusedError, type LinkForm, type PushStatus, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords, type SyncReport } from "./record-sync.js"
@@ -2648,7 +2648,7 @@ export class SessionCatalog {
       if (
         provider
           .roots()
-          .some((root) => path.startsWith(`${root}/`) || path === root)
+          .some((root) => sessionPathBelow(root, path) !== undefined || path === root)
       ) {
         return provider
       }

@@ -43,6 +43,11 @@ Live [device connections](device-network.md) and provider resume need separate c
 
 ## Session files
 
+Mako keeps the native Windows path when it watches, captures or opens a Session.
+The part below a known store root uses forward slashes for matching and for saved
+record keys. A restore reads paths in the source system's format and places them
+under the destination's own roots. A similarly named folder is a separate store.
+
 Before sending Session originals or reading copies, Mako flushes the record store’s SQLite write-ahead log.
 Windows requires write access for that flush. Mako opens the existing log without truncating it and stops the
 push if the flush fails.
