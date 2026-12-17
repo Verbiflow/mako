@@ -7,7 +7,7 @@ import { acknowledgeComposerSettings } from "@/state/composer-settings"
 import { playFeedback } from "@/state/feedback"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { ContinuationResolution, LiveAction, LiveBatch, LiveSnapshot, LiveSummary } from "@/lib/types"
-import { acpStore, admitAcpConversations, carriedFailureSeen, removeAcpConversation, replaceAcpConversation, updateAcpConversation, type AcpConversation, type LiveAcpConversation } from "@/state/acp-state"
+import { acpStore, admitAcpConversations, awaitingPeerHistory, carriedFailureSeen, removeAcpConversation, replaceAcpConversation, updateAcpConversation, type AcpConversation, type LiveAcpConversation } from "@/state/acp-state"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { noteFinAsks, noteListedOutcome, syncThreadStatus } from "@/state/acp-live"
 import { threadsStore } from "@/state/thread-store"
@@ -545,7 +545,11 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false):
       else if (snapshot) applyLiveSnapshot(snapshot, undefined, covers, fresh && !read.moved)
       else {
         pending.delete(id)
-        restoredLive(id)
+        // A listed Session can outlive a readable journal. Its status alone cannot
+        // satisfy the first read or justify another request on every stream frame.
+        if (awaitingPeerHistory(acpStore.get().conversations[id]))
+          failures.set({ byId: new Map(failures.get().byId).set(id, { description: "No history returned", transient: false }) })
+        else restoredLive(id)
       }
       return snapshot !== null && (!checkHold || !("kind" in snapshot) && snapshot.session.id === id)
     })

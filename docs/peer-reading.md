@@ -151,6 +151,13 @@ needed. A matching revision stops the checks. A gap or missing authority cannot 
 a repair. First publication, removal and older links still have the usual full report on
 a new owner link or the hourly resend.
 
+Reading another device's Thread needs no local harness, model or provider login. Its
+history comes from the owner or an authorized saved page. A matching path or native ID
+in the viewer's catalog cannot bind that Thread. Setup notices apply to local work.
+Until the owner returns history, a first open keeps the draft here. If a listed Session
+has no readable page, Try again asks its owner for history. A status update alone does
+not unlock the composer. An explicit refusal still closes the view.
+
 An online first open asks the owner for the newest page. A hydrated window keeps its text on
 screen while the owner checks the revision and view token. Live batches advance the view as
 they arrive. A missed range triggers a fresh read. The desktop compares restarts of the same

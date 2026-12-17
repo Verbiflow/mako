@@ -43,12 +43,14 @@ import { overviewChildren } from "../src/state/apex-overview"
 import { apexViewStore, openFinInApex } from "../src/state/apex-fins"
 import { apexOnScreen, overviewSource } from "../src/state/agents-offered"
 import { applyLiveBatch, applyLiveSnapshot, hydrateLive, listLive, unlistLive } from "../src/state/live-recovery"
+import { registeredHarnessIds } from "./registered-harnesses"
 
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
 async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
+  harness?: string
   olderRoster?: boolean
   includeChildren?: boolean
   publishOutputs?: (media: TurnMedia, row: ListedSession, root: string, blocks: LiveSnapshot["blocks"]) => Promise<void>
@@ -77,7 +79,7 @@ async function pair(t: TestContext, count = 1, options: {
   const sessions = new Map<string, SessionId>([parent, older].map(id => [id, SessionIdSchema.parse(randomUUID())]))
   const owned = (clock: number, working: boolean | "waiting" = false, activity = last, revision = 1) => ownedSessions({
     summaries: () => [parent, older].map(id => ({
-      session: { id, ...options.native && id === parent && { nativeId: "listed-parent" }, status: id === parent && working ? "running" : "ready", harness: "codex", cwd: "",
+      session: { id, ...options.native && id === parent && { nativeId: "listed-parent" }, status: id === parent && working ? "running" : "ready", harness: options.harness ?? "codex", cwd: "",
         connection: "connected", modes: [], currentMode: null, configOptions: [] },
       createdAt: created, revision: id === parent ? revision : 1,
     })),
@@ -720,6 +722,26 @@ function accessNotices(events: RuntimeEvent[]) {
         .filter(summary => "readRefusal" in summary)
     : [])
 }
+
+for (const harness of registeredHarnessIds()) test(`reading ${harness} online and from disk needs no harness on the viewing desktop`, async t => {
+  const d = await pair(t, 0, { harness })
+  const { conversation: id, session, thread } = d.row
+  const read = () => readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  await d.filled()
+  for (const offline of [false, true]) {
+    if (offline) await d.offline()
+    const listed = d.router.summaries().find(summary => summary.session.id === id)
+    assert.ok(listed?.elsewhere && listed.accountListed)
+    assert.deepEqual([listed.session.harness, listed.sessionId, listed.threadId], [harness, session, thread])
+    const before = d.operations.length
+    const opened = await read()
+    assert.equal(opened.session.harness, harness)
+    assert.equal(!!opened.copy, offline)
+    assert.ok(JSON.stringify(offline ? opened.base?.entries : opened.blocks).includes("first" + id))
+    assert.deepEqual(d.operations.slice(before).map(call => call.op), offline ? [] : ["host.live-read"])
+  }
+  assert.deepEqual(d.state.waiting, [])
+})
 
 for (const unpublished of ["cold", "known"] as const) test(`a status frame before the first desktop history answer cannot hide a sharing refusal (${unpublished})`, async t => {
   const d = await pair(t, 100, { unpublished })
