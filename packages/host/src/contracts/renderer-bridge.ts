@@ -576,8 +576,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<LiveSnapshot>("mako:live-capture", id, path),
     liveTransfer: (id: string, input: TransferInput) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-transfer", id, input),
-    liveEditQueued: (id: string, input: QueuedPromptEdit) =>
-      invokeTrustedHost<LiveSnapshot>("mako:live-edit-queued", id, input),
+    liveEditQueued: (id: string, input: QueuedPromptEdit, intent?: "queue") =>
+      invokeTrustedHost<LiveSnapshot>("mako:live-edit-queued", id, input, ...intent ? [intent] : []),
     liveClearQueue: (id: string) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-clear-queue", id),
     liveSignInReadiness: (id: string) =>
@@ -622,16 +622,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       requestId: string,
       text: string,
       attachments?: PromptAttachment[],
-      tuning?: SessionSettings
+      tuning?: SessionSettings,
+      intent?: "queue"
     ) =>
-      invokeTrustedHost<LiveRequest>(
-        "mako:live-prompt",
-        id,
-        requestId,
-        text,
-        attachments,
-        tuning
-      ),
+      invokeTrustedHost<LiveRequest>("mako:live-prompt", id, requestId, text, attachments, tuning, ...intent ? [intent] : []),
     /** A message whose history its provider refused goes on in a new session on the same harness and account, the conversation handed over; null when it can't now. */
     liveContinueWithHistory: (id: string, requestId: string) => invokeTrustedHost<LiveSnapshot | null>("mako:live-continue-with-history", id, requestId),
     liveHoldUntil: (id: string, requestId: string, input: { after: string; at: number }) =>

@@ -576,7 +576,7 @@ async function checkWindow() {
       await evaluate(`${match}.click()`)
       await settle()
       if (mode === "missing") {
-        await until(`${transcript}?.includes("Reading this Thread from Studio") && !!peer.release`, "first read despite an early status")
+        await until(`${transcript}?.includes("Loading history from Studio") && !!peer.release`, "first read despite an early status")
         await evaluate("peer.release()")
       }
       assert.equal(await evaluate(`document.querySelector('[data-harness-install], [data-provider-connection], [data-runtime-version-notice]') === null`), true, harness)

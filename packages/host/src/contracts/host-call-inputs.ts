@@ -3297,7 +3297,8 @@ const inputs = {
     ]),
   "mako:live-continue-with-history": () => z.tuple([z.string(), z.string()]),
   "mako:live-earlier": () => z.tuple([z.string()]),
-  "mako:live-edit-queued": () => z.tuple([z.string(), sharedInput7()]),
+  "mako:live-edit-queued": () =>
+    z.tuple([z.string(), sharedInput7(), z.literal("queue").optional()]),
   "mako:live-files-find": () =>
     z.tuple([z.string(), z.string(), z.number().optional()]),
   "mako:live-files-folders": () =>
@@ -3420,14 +3421,17 @@ const inputs = {
         })
         .optional(),
       z
-        .object({
-          actor: z
-            .object({
-              kind: z.literal("service"),
-              name: z.literal("turn-wait"),
-            })
-            .optional(),
-        })
+        .union([
+          z.literal("queue"),
+          z.object({
+            actor: z
+              .object({
+                kind: z.literal("service"),
+                name: z.literal("turn-wait"),
+              })
+              .optional(),
+          }),
+        ])
         .optional(),
       z
         .object({

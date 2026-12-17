@@ -23,8 +23,14 @@ const COPY_VIEWS = 8
 const COPY_READS = new Set(["mako:live-snapshot", "mako:live-read"])
 const COPY_WAITS = new Set(["mako:live-prompt", "mako:live-edit-queued"])
 
+/** A local choice made while reading a copy. Neither call may be forwarded to a live owner. */
+export function queueOnly(channel: string, args: readonly unknown[]): boolean {
+  return (channel === "mako:live-prompt" && args[5] === "queue") || (channel === "mako:live-edit-queued" && args[2] === "queue")
+}
+
 /** What a device that's off can't do, said the same everywhere: `where` names it ("Studio"). */
 export const copyRefusals = {
+  returned: "This Thread reconnected. Review your message before sending it.",
   changes: (where: string) => `${where} is off, so this conversation can't be changed from here until it's back.`,
   files: (where: string) => `${where} is off. A message with files can't wait for it: send it once ${where} is back, or without them.`,
   none: (where: string) => `${where} is off, and the account has no copy of this conversation yet.`,
@@ -262,7 +268,7 @@ export class CopyHistory {
     if (channel === "mako:live-prompt") {
       const [, requestId, text, attachments, , origin, carried] = this.#inputs.of("mako:live-prompt").parse(args)
       // A service continuation or a carried request would become a new, ordinary turn if it waited as plain text.
-      if (origin || carried) throw new Error(copyRefusals.changes(where))
+      if ((origin && origin !== "queue") || carried) throw new Error(copyRefusals.changes(where))
       if (text.length > WAITING_TEXT_CHARS) throw new Error(`Shorten this message to ${WAITING_TEXT_CHARS} characters to queue it.`)
       if (attachments?.length) throw new Error(copyRefusals.files(where))
       await waiting.wait(requestId, text)

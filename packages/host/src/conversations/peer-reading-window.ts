@@ -206,8 +206,7 @@ export class PeerReadingWindow {
       // An expired or over-budget Session can still be read live. A new foreground head
       // proves access independently of whether we can keep the body.
       if (read && row.online && !this.#closed && this.#account === row.account && this.#options.authorized(row) &&
-          this.#store.refusal(row) && peerSnapshot(row, snapshot)?.identity && this.#store.confirmed(id))
-        this.#options.accessChanged?.(row, null)
+          this.#store.refusal(row) && peerSnapshot(row, snapshot)?.identity) this.confirmAccess(row)
       return
     }
     if (!job.row.online || job.row.rosterOnly !== row.rosterOnly || job.row.busy !== row.busy || readingRevision(row) !== readingRevision(job.row)) return
@@ -244,6 +243,11 @@ export class PeerReadingWindow {
       }
     }
     this.#schedule()
+  }
+
+  /** An authorized head can restore access even when the quiet listing pauses cache work. */
+  confirmAccess(row: PeerReadingRow): void {
+    if (this.#store.confirmed(readingId(row))) this.#options.accessChanged?.(row, null)
   }
 
   refusal(key: PeerReadingKey) {
@@ -574,7 +578,7 @@ export class PeerReadingWindow {
       // equal answer cannot replace a withdrawal, even when it arrives last.
       if (job.latest && job.latest.epoch === epoch && job.latest.revision === revision &&
           (read === undefined || job.latest.read === undefined || read <= job.latest.read)) return
-      if (this.#store.confirmed(id)) this.#options.accessChanged?.(row, null)
+      this.confirmAccess(row)
       job.latest = { epoch, revision, read }
       if (foreground) {
         job.recheck = false

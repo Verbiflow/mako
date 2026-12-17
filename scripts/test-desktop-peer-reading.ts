@@ -30,7 +30,8 @@ import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import { AdmissionRefusedError, PEER_FILES_DENIED } from "@mako/host/contracts/host-connection"
+import { AdmissionRefusedError, PEER_FILES_DENIED, PEER_REFUSALS } from "@mako/host/contracts/host-connection"
+import { QueuedPromptEditSchema } from "@mako/host/contracts/live-queue"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { ACTIVITY_REPORT_MS, ownedSessions, SessionPublisher, withThreadNames, type SessionLink } from "@mako/host/conversations/session-report"
@@ -127,9 +128,10 @@ async function pair(t: TestContext, count = 1, options: {
   const events: RuntimeEvent[] = []
   const operations: { op: string; passive: boolean }[] = []
   const eventsFor = new Map<string, (notice: AccountListNotice) => void>()
+  const queued: LiveSnapshot["requests"] = []
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
-    epoch: state.epoch, revision: state.revision, requests: [], permissions: [], base: null,
+    epoch: state.epoch, revision: state.revision, requests: queued, permissions: [], base: null,
     blocks: options.long && listed.conversation === parent
       ? Array.from({ length: 161 }, (_, index) => ({ type: "text", text: "part-" + index, id: "reply-" + index }))
       : [{ type: "text", text: state.text + listed.conversation, id: "answer" }],
@@ -303,6 +305,14 @@ async function pair(t: TestContext, count = 1, options: {
         await state.before(channel)
         return encodeRuntimeValue({ cwd: listing.folder, ahead: 0, behind: 0, files: [] })
       }
+      if (channel === "mako:live-edit-queued") {
+        if (hidden.has(threadArchiveKey({ kind: "live", id }))) throw new AdmissionRefusedError(PEER_REFUSALS.sharing)
+        const edit = QueuedPromptEditSchema.parse(args[1])
+        const request = queued.find(item => item.id === edit.requestId)
+        assert.ok(request && request.text === edit.expectedText && edit.change.kind === "edit")
+        request.text = edit.change.text
+        return encodeRuntimeValue(value)
+      }
       if (channel === "mako:live-prompt") {
         prompts.push(args)
         return encodeRuntimeValue(undefined)
@@ -374,7 +384,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { home, prompts, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { home, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -1419,15 +1429,76 @@ test("a verified owner read replaces a selected copy while the account still say
   const restored = d.events.slice(cursor).flatMap(event => event.type === "live-listed" ?
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
   assert.deepEqual(restored.map(row => [row.session.id, row.quietSince, row.quietWhy]), [[id, undefined, undefined]])
+  // A status frame at the same revision can arrive while the first page is still on the wire.
+  d.state.before = async () => {
+    await t.waitFor(() => assert.ok(d.watched.has(id)))
+    d.batch(d.state.epoch, true)
+    await t.waitFor(() => assert.ok(d.events.slice(cursor).some(event => event.type === "live-batch")))
+  }
   const read = await d.bridge.liveRead(id, { kind: "snapshot", epoch: copy.epoch })
   assert.ok(read.data.includes("returned"))
   assert.ok(!read.data.includes('"copy":'))
-  await t.waitFor(() => assert.ok(d.watched.has(id)))
+  const request = randomUUID()
+  await d.bridge.livePrompt(id, request, "New live message", [])
+  assert.deepEqual(d.prompts.map(args => args[1]), [request])
   assert.deepEqual(d.state.waiting, [])
   d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
   const before = d.operations.length
   assert.ok((await d.bridge.liveSnapshot(id))?.copy)
   assert.equal(d.operations.length, before, "a later sleep retires the proof")
+})
+
+test("an active copy follows a returning owner across another reconnect without upgrading queued text", async t => {
+  const d = await pair(t, 0, { queue: true })
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+    unlistLive([id, d.sibling.conversation])
+  })
+  listLive(d.router.summaries())
+  acpStore.set({ activeKey: id })
+  assert.ok(await hydrateLive(id))
+  const copy = acpStore.get().conversations[id]
+  assert.ok(copy?.kind === "live" && copy.copy)
+  await d.online(false)
+  for (const text of ["rejoined", "still here"]) {
+    d.state.text = text
+    d.state.revision++
+    const cursor = d.events.length
+    d.notice("linked")
+    await t.waitFor(() => assert.deepEqual(returnedReaders(d.events.slice(cursor)), [id]))
+    for (const event of d.events.slice(cursor)) if (event.type === "live-listed") {
+      const listing = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload)
+      listLive(listing.summaries, listing.ownerBack)
+    }
+    await t.waitFor(() => {
+      const current = acpStore.get().conversations[id]
+      assert.ok(current?.kind === "live" && current.hydrated && !current.copy && !current.readRefusal)
+      assert.equal(current.quietSince, undefined)
+      assert.ok(JSON.stringify(current.blocks).includes(text))
+    })
+    assert.equal(d.router.summaries().find(row => row.session.id === id)?.quietSince, undefined)
+    assert.ok(d.router.summaries().find(row => row.session.id === d.sibling.conversation)?.quietSince)
+  }
+  const waiting = randomUUID()
+  await withHostClient("other", () => d.bridge.livePrompt(id, waiting, "Wait", [], undefined, "queue"))
+  const edit = await withHostClient("other", () => d.bridge.liveEditQueued(id,
+    { requestId: waiting, expectedText: "Wait", change: { kind: "edit", text: "Still waiting" } }, "queue"))
+  assert.equal(edit.requests[0]?.text, "Still waiting")
+  assert.notEqual(edit.requests[0]?.id, waiting)
+  assert.ok(!d.calls.includes("mako:live-edit-queued"))
+  const live = randomUUID()
+  await d.bridge.livePrompt(id, live, "Send", [])
+  assert.deepEqual(d.state.waiting.map(item => item.id), [edit.requests[0]?.id])
+  assert.deepEqual(d.prompts.map(args => args[1]), [live])
+  d.change({ type: "device-quiet", deviceId: d.mac, since: null })
+  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Late", [], undefined, "queue"), /reconnected/)
+  assert.equal(d.prompts.length, 1)
 })
 
 test("a passive proof while still listed as quiet never turns a queue request into a live send", async t => {
@@ -1446,6 +1517,25 @@ test("a passive proof while still listed as quiet never turns a queue request in
   assert.equal(receipt.status, "queued")
   assert.deepEqual(d.state.waiting.map(item => item.id), [requestId])
   assert.equal(d.operations.length, before)
+  const queued = randomUUID()
+  d.queued.push({ id: queued, text: "Original", attachments: [], status: "queued" })
+  await d.bridge.liveRead(id, { kind: "snapshot" })
+  const change = (text: string) => d.bridge.liveEditQueued(id, { requestId: queued, expectedText: "Original", change: { kind: "edit", text } })
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(change("Denied"), /no longer shared/)
+  await assert.rejects(withHostClient("other", () => change("Second window")), /no longer shared/)
+  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /refresh|no longer shared/i)
+  assert.equal(d.queued[0]?.text, "Original")
+  assert.equal(d.calls.filter(channel => channel === "mako:live-edit-queued").length, 1)
+  d.hidden.clear()
+  const page = await d.bridge.liveRead(id, { kind: "snapshot" })
+  assert.ok(page.data.includes("first"))
+  const live = randomUUID()
+  assert.equal((await change("Revised")).requests[0]?.text, "Revised")
+  assert.equal(d.calls.filter(channel => channel === "mako:live-edit-queued").length, 2)
+  await d.bridge.livePrompt(id, live, "Shared again", [])
+  assert.deepEqual(d.prompts.map(args => args[1]), [live])
+  assert.deepEqual(d.state.waiting.map(item => item.id), [requestId])
 })
 
 test("a later sleep announcement wins over an in-flight owner check", async t => {

@@ -195,10 +195,17 @@ An offline open shows the last saved page and may trail the last text seen live.
 that never overlap online cannot exchange new text through this local cache.
 
 A device can answer before the account clears its quiet notice. One passive Session check per
-unreachable owner can resume reads for that connection and that notice. A newer quiet event or
-a route change retires the answer. It gives no permission to send or repeat a message. Focus
-renewals alone cannot prove the owner is back. Desktops refuse focus and history lookups that
-come back to their sender when their listings disagree.
+unreachable owner can resume reads for that connection and that notice. Only a fresh foreground
+page from the authorized owner restores live delivery for the Session it identifies. A sibling,
+a focus renewal or the check alone cannot do that. A new link checks open readers again even
+when the listing did not change. A newer quiet notice or a route change retires the answer.
+Desktops refuse focus and history lookups that come back to their sender when their listings disagree.
+
+Text composed for the account queue keeps that intent through the outbox and the local host
+call. Edits to a waiting message also stay with the account. A refresh in another window
+cannot turn either into a live request. When the queue is no longer available, an unsent
+message waits for the person to choose Send now. A missing reply still requires a receipt.
+The queue intent stays local and never goes to the owner.
 
 Leaving the window releases its copy handles. Returning to a copy reads the selected Session
 once. While the owner is back but its transcript has yet to arrive, Refresh retries the read

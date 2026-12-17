@@ -219,6 +219,22 @@ if (!reloaded) {
     assert.equal(deliveryState(waitingId), "refused")
     assert.ok(discardWaiting(conversation, waitingId))
     listed(original)
+    // A queued draft can outlast the outage. Its intent survives the desk reconnecting.
+    updateAcpConversation(conversation, current => ({ ...current, copy: { at: Date.now() } }))
+    hostConnectionStore.set({ kind: "disconnected", message: "Reconnecting", since: Date.now(), stage: "quiet" })
+    const offline = crypto.randomUUID()
+    assert.ok(await sendTo(conversation, "Only queue this", [], offline))
+    const queuedDraft = pendingMessages().find(command => command.kind === "prompt" && command.requestId === offline)
+    assert.ok(queuedDraft?.kind === "prompt" && queuedDraft.queueOnly)
+    updateAcpConversation(conversation, current => ({ ...current, copy: undefined }))
+    hostConnectionStore.set({ kind: "connected" })
+    await resumeMessage(queuedDraft)
+    assert.equal(host.asked, 0)
+    assert.equal(deliveryState(offline), "refused")
+    await sendWaitingNow(conversation, offline)
+    assert.deepEqual(host.took.map(item => item.id), [offline])
+    assert.equal(deliveryState(offline), undefined)
+    host.asked = 0
     const uncertain = crypto.randomUUID()
     const old = { ...saved, requestId: uncertain }
     saveMessage(old)
