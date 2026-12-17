@@ -4,12 +4,9 @@ import { absolutePath } from "../base/path-style.js"
 import type { ProjectRequest } from "../contracts/synced-project.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 
-type Preparation = boolean | "retry" | "withheld"
-
 interface Options {
-  /** Only the initial, read-only lookup can report "retry" (temporary) or "withheld"
-   * (this journal cannot speak for the project). Uncertain outcomes always stop. */
-  prepare(request: ProjectRequest, current: () => boolean, signal: AbortSignal): Promise<Preparation>
+  /** Only a failed read before any writes may return "retry". Refusals and uncertain outcomes stop here. */
+  prepare(request: ProjectRequest, current: () => boolean, signal: AbortSignal): Promise<boolean | "retry">
 }
 
 interface Candidate {
@@ -23,7 +20,6 @@ interface Project {
   rows: Map<string, Candidate>
   newest?: Candidate
   attempted?: Candidate
-  withheld?: Map<string, ProjectRequest>
   failures: number
   since: number
 }
@@ -35,7 +31,6 @@ interface Running {
 
 const RETRIES = [30_000, 120_000]
 const INTERVAL_MS = 500
-const MAX_WITHHELD = 3
 
 // A desktop can hear a prompt before its own clock reaches the owner's timestamp.
 // Keep the original time for ranking and expiry. A relist never extends the week.
@@ -125,10 +120,6 @@ export class RecentProjects {
       changed.add(project)
     }
     for (const project of changed) {
-      if (project.withheld) for (const [session, refused] of project.withheld) {
-        const row = project.rows.get(session)
-        if (!row || !samePlacement(row.request, refused)) project.withheld.delete(session)
-      }
       const previous = project.newest
       project.newest = newest(project.rows.values())
       if (previous?.activity !== project.newest?.activity && this.#pending.has(project)) this.#ranked = undefined
@@ -146,34 +137,6 @@ export class RecentProjects {
       }
     }
     this.#schedule()
-  }
-
-  preferred(request: ProjectRequest): ProjectRequest {
-    const { source, folder } = request
-    const held = this.#projects.get(source.device + "\n" + folder)?.withheld?.get(source.session)
-    return held && samePlacement(request, held) ? this.alternative(request) ?? request : request
-  }
-
-  // A declined journal grants nothing. A different Session can prove this same project
-  // independently, never another folder or another device. Only consult refusal storage
-  // at dispatch, and stop at the first usable proof.
-  alternative({ source, folder }: ProjectRequest): ProjectRequest | undefined {
-    if (this.#account !== source.account) return
-    const project = this.#projects.get(source.device + "\n" + folder)
-    if (!project) return
-    const others = [...project.rows.values()].filter(row => row.request.source.session !== source.session &&
-      row.request.source.conversation !== source.conversation && this.#current(row))
-    others.sort((a, b) => b.activity - a.activity)
-    return others.find(row => this.#eligible(row))?.request
-  }
-
-  #eligible(row: Candidate) {
-    if (row.project.withheld?.has(row.request.source.session)) return false
-    try {
-      return this.#allowed?.(row.request) ?? true
-    } catch {
-      return false
-    }
   }
 
   /** Interactive work never waits for background Git. Resume only after the last foreground operation ends. */
@@ -256,17 +219,8 @@ export class RecentProjects {
     while (this.#pending.size) {
       if (!dispatch || now < this.#after) return this.#alarm(this.#after)
       const project = this.#next()
-      let row = project.newest
-      if (!row || !this.#current(row) || (project.withheld?.size ?? 0) >= MAX_WITHHELD) continue
-      if (!this.#eligible(row)) {
-        const other = this.alternative(row.request)
-        if (!other) {
-          // Rejection can also touch disk. Yield between projects on a stale inventory.
-          this.#after = Date.now() + INTERVAL_MS
-          continue
-        }
-        row = project.rows.get(other.source.session)!
-      }
+      const row = project.newest
+      if (!row || !this.#current(row)) continue
       const job = { row, controller: new AbortController() }
       project.attempted = row
       this.#running = job
@@ -294,8 +248,12 @@ export class RecentProjects {
   async #run({ row, controller }: Running): Promise<void> {
     const { project } = row
     const current = () => !controller.signal.aborted && !!this.#current(row) && (this.#allowed?.(row.request) ?? true)
-    let result: Preparation | undefined
+    let result: boolean | "retry" | undefined
     try {
+      if (!current()) {
+        project.attempted = undefined
+        return
+      }
       result = await this.#options.prepare(row.request, current, controller.signal)
     } catch {
       // An unknown outcome is never a request to repeat a checkout.
@@ -304,14 +262,7 @@ export class RecentProjects {
       this.#after = Date.now() + INTERVAL_MS
       if (this.#current(row) && project.attempted === row) {
         // Foreground interruption alone cannot tell us whether the checkout already wrote files.
-        if (result === "withheld") {
-          // Only a definitive refusal of the initial read, before Git. Keep the same
-          // placement out of later attempts, even when the owner repeats its list.
-          project.withheld ??= new Map()
-          project.withheld.set(row.request.source.session, row.request)
-          project.failures = 0
-        }
-        if (result === "withheld" || (controller.signal.aborted && result === "retry")) {
+        if (controller.signal.aborted && result === "retry") {
           project.attempted = undefined
           this.#pending.add(project)
           this.#ranked = undefined

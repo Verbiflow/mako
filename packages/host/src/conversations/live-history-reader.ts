@@ -9,14 +9,14 @@ import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, ty
 import { HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
 import { nativeHistoryRevision } from "./native-history.js"
-import { coveredAttachments, cutOffRequests, IMAGE_ROWS, mergedBaseSteps } from "./stream-merging.js"
+import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
 import { inSlices } from "@mako/sessions/slices"
 import { ContentWeights } from "../contracts/residency.js"
 import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
 import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import { hostLog } from "../base/host-log.js"
-import { retainedPreview, toolImages } from "./tool-images.js"
+import { toolImages } from "./tool-images.js"
 import { pagedOf, pagedWeight } from "./paged-entries.js"
 
 /** A conversation's newest views: the one its windows hold, and ones a read still in flight names. */
@@ -27,6 +27,8 @@ const VIEW_BYTES = 128 * 1024 * 1024
 const PRUNE_MS = 30_000
 /** Views let go, remembered by token so a read naming one says why. */
 const GONE_KEPT = 256
+/** Only recent peer pages need positions for older tool results. */
+const IMAGE_ROWS = 512
 const IDLE_MS = 10 * 60_000
 /** A conversation a window read this recently is on screen (`shown`), of the few read last. */
 const SHOWN_MS = 10 * 60_000
@@ -94,34 +96,13 @@ export class LiveHistoryReader {
     return this.imageRows.get(JSON.stringify([id, path]))
   }
 
-  private rememberImages(id: string, entry: Entry, index: number) {
-    for (const { path } of toolImages(entry)) {
+  private rememberImages(id: string, blocks: readonly Entry[], start: number) {
+    if (!hostClient().startsWith("gateway:desktop:")) return
+    for (const [offset, entry] of blocks.entries()) for (const { path } of toolImages(entry)) {
       const key = JSON.stringify([id, path])
       this.imageRows.delete(key)
-      this.imageRows.set(key, index)
+      this.imageRows.set(key, start + offset)
       if (this.imageRows.size > IMAGE_ROWS) this.imageRows.delete(this.imageRows.keys().next().value!)
-    }
-  }
-
-  private pageBlocks(view: View): HistoryBlocks {
-    const live = blocksOf(view)
-    if (!hostClient().startsWith("gateway:desktop:")) return live
-    const rows = view.snapshot.base && coveredAttachments(view.snapshot.base)
-    return {
-      length: live.length,
-      at: index => {
-        const entry = live.at(index)
-        if (entry) this.rememberImages(view.id, entry, index)
-        return entry
-      },
-      before: (index, covered) => live.before(index, covered),
-      saved: (entry, index) => {
-        const row = rows?.get(index)
-        if (row === undefined) return entry
-        const preview = retainedPreview(entry, live.at(row))
-        this.rememberImages(view.id, preview, row)
-        return preview
-      },
     }
   }
 
@@ -263,7 +244,9 @@ export class LiveHistoryReader {
     }
     this.touchView(token, view, passive)
     this.pruneSoon()
-    return historyCapture(token, view.snapshot, this.versions, from, this.pageBlocks(view))
+    const page = historyCapture(token, view.snapshot, this.versions, from, blocksOf(view))
+    if (page.history) this.rememberImages(view.id, page.blocks, page.history.blockStart)
+    return page
   }
 
   async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication, grant?: FinGrant): Promise<LiveHistoryChunk> {
@@ -355,8 +338,9 @@ export class LiveHistoryReader {
           // Another read of this page may have prepended it meanwhile.
           if (view.snapshot.base === base) view.snapshot = { ...view.snapshot, base: merged.base }
         }
-        value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
-          : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view))
+        value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, blocksOf(view))
+          : historyPage(input.token, view.snapshot, input.before, this.versions, blocksOf(view))
+        this.rememberImages(id, value.blocks, value.history.blockStart)
       }
       else if (input.kind === "original") value = await this.original(view.snapshot, blocksOf(view), input.at)
       else if (input.at.kind === "live") {

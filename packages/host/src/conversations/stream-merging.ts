@@ -5,15 +5,6 @@ import type { LiveRequest } from "../contracts/live-conversations.js"
 import { mergeStreamSteps, recordSpanSteps, type StreamMerge } from "@mako/sessions/stream-merge"
 import { atOnce, type Steps } from "@mako/sessions/slices"
 
-// Each merge gets its own reference. Reusing or paging the entries leaves these coordinates intact.
-// Coordinates only locate the matching journal row. They never authorize serving a file.
-export const IMAGE_ROWS = 512
-const attachmentRows = new WeakMap<ThreadPage["ref"], Map<number, number>>()
-
-export function coveredAttachments(base: ThreadPage): ReadonlyMap<number, number> | undefined {
-  return attachmentRows.get(base.ref)
-}
-
 export interface MergedBase {
   base: ThreadPage
   /** The merge of the base's live part with the blocks it covers; absent when they weren't merged. */
@@ -80,16 +71,9 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
   if (covered <= 0 || start === undefined || start < base.start)
     return { base: entries === base.entries ? base : { ...base, entries }, ...at }
   const from = Math.min(start - base.start, entries.length)
-  const rows = new Map<number, number>()
-  const merge = yield* mergeStreamSteps(entries.slice(from), blocks.slice(0, covered), streamDifferences(base.ref.harness), cutOff,
-    (index, row) => {
-      rows.set(base.start + from + index, row)
-      if (rows.size > IMAGE_ROWS) rows.delete(rows.keys().next().value!)
-    })
-  const ref = rows.size ? { ...base.ref } : base.ref
-  if (rows.size) attachmentRows.set(ref, rows)
+  const merge = yield* mergeStreamSteps(entries.slice(from), blocks.slice(0, covered), streamDifferences(base.ref.harness), cutOff)
   return {
-    base: { ...base, ref, entries: from ? [...entries.slice(0, from), ...merge.entries] : merge.entries },
+    base: { ...base, entries: from ? [...entries.slice(0, from), ...merge.entries] : merge.entries },
     merge,
     ...at,
   }

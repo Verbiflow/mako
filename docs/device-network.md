@@ -210,13 +210,6 @@ sync** to stop automatic preparation for that project here. The choice persists 
 and applies to this account and device. Re-enable it from the same menu. Neither action deletes files,
 withdraws an existing conversation share or grants new access.
 
-When a listed Thread is no longer shared, another recently active Session can independently
-confirm the same project for setup, **Start here** and grouping. It must be on the same account
-and device at the exact published project folder. The desktop skips known refusals locally.
-During automatic preparation it stops after three distinct owner refusals for the current
-placements. Only a definitive refusal before any checkout work can advance to another Session.
-This never opens the refused Thread or redirects its messages, Files, Changes or worktree.
-
 **By project** groups a published project and its verified local checkout under the local heading.
 Each Thread keeps its device badge, worktree and destination for Files and Changes. **+** starts a
 local draft and still offers the other device. The desk checks plausible pairs at idle. A folder name

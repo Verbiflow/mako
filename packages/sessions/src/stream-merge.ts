@@ -180,8 +180,7 @@ export function finished<Result>(steps: Steps<Result>): Result {
 const ITEMS_PER_STEP = 256
 
 /** `mergeStream` as `Steps`: the same merge, stopping every `ITEMS_PER_STEP` items. */
-export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Entry[], differences: readonly StreamDifference[] = [], cutOff?: ReadonlySet<string>,
-  onAttachments?: (merged: number, streamed: number) => void): Steps<StreamMerge> {
+export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Entry[], differences: readonly StreamDifference[] = [], cutOff?: ReadonlySet<string>): Steps<StreamMerge> {
   const cut = cutOffEntries(stream, cutOff)
   const left = yield* units(record)
   const right = yield* units(stream)
@@ -279,12 +278,6 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     }
   /** An item that moved across a steered prompt, where a declared steer's order explains it. */
   const acrossSteer = (at: number, streamed: number) => steerOrder && steers.some(([inRecord, inStream]) => (inRecord > at) !== (inStream > streamed))
-  // Keep the alignment available to a host paging large tool results without putting row numbers on entries.
-  const appendPair = (a: Unit, b: Unit) => {
-    const entry = stream[b.from]!
-    if (onAttachments && entry.type === "tool" && entry.attachments?.length) onAttachments(entries.length, b.from)
-    entries.push(...merged(record, a, stream, b))
-  }
   const fromRecord = (index: number) => {
     const a = left[index]!
     const pair = partner.get(index)
@@ -295,7 +288,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     }
     const b = right[pair.stream]!
     if (pair.kind !== "paired" && !(pair.kind === "order" && acrossSteer(index, pair.stream))) note(pair.kind, a, b)
-    appendPair(a, b)
+    entries.push(...merged(record, a, stream, b))
   }
   const fromStream = (index: number) => {
     const b = right[index]!
@@ -313,7 +306,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     if (step.kind === "same") {
       const b = right[step.stream]!
       streamAt = b.to
-      appendPair(left[step.record]!, b)
+      entries.push(...merged(record, left[step.record]!, stream, b))
       start++
       continue
     }

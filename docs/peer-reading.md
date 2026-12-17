@@ -335,11 +335,6 @@ open descriptor. A tool naming a file, an input or output string, and a link alo
 The owner rejects links on disk and files over 256 KiB. The same publication and placement checks
 run before and after the read.
 
-Once the native record covers live blocks, the merge keeps up to 512 matched attachment row
-positions with the in-memory history. A desktop preview can substitute a journal image for
-large inline bytes the page would otherwise omit. The completed call ID, attachment position,
-MIME type and content hash must agree. The native record and its full detail stay intact.
-
 For older journals the owner remembers up to 512 block positions from the pages it served.
 Each read checks the current row again. Without a position it checks only the last 80 blocks,
 with a 2 MiB budget on disk. No migration or background scan is needed.
