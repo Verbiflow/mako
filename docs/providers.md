@@ -2078,24 +2078,10 @@ provably gone: its lock is free and, on Linux, its pid is no longer the
 process that started then. A capture still running, in this process or
 another, keeps its chunks; one that finds a held chunk such an intent
 stored, or a sweep found unnamed, claims it in the transaction that finds
-it. A capture that found a chunk held earlier checks the drop generation
-before continuing (`RecordStore.slice`).
-
-The repack checks up to 1,024 candidates at a time. It reads versions
-and stages each page outside the write lock. Under the lock, it checks
-SQLite's `data_version` and judges the page again if another connection
-committed a change, including a new claim. Each drop records where to
-scrub the deleted bytes and raises the generation in the same commit.
-Between pages it releases the writer and yields to
-captures. An import can name a held chunk without claiming it, so a new
-version makes the repack read the versions again once. Further changes
-or a new capture still writing between pages leave the rest for the
-next pass. Only a completed pass clears abandoned intents and records
-the sweep time. After an interruption the next pass can finish the
-remaining drops and scrub the entries already committed. It clears the
-scrub list in pages after syncing the packs.
-
-`tsx scripts/records.ts orphans` shows, read only, each unnamed chunk's bytes,
+it, so the drop, which reads the versions without the lock and judges under
+it, never takes a chunk named meanwhile, and what a capture found held
+earlier meets the drop generation (`RecordStore.slice`). `tsx
+scripts/records.ts orphans` shows, read only, each unnamed chunk's bytes,
 intent and why the next repack drops it or not, each intent's owner, and
 the packs' dead space; `records.ts repack` says what it dropped (`--sweep`
 sweeps now). Then it trims the newest pack, which compaction never
@@ -2107,9 +2093,8 @@ finishes it the next time. `test/record-orphans.mjs` kills captures (SIGKILL, in
 processes of their own) at each step of their writes and repacks at each
 of theirs (the trim included), and `npm run bench:orphans -- --store <a bench:backfill --keep
 store>` measures it: on 380,000 chunks (840 MiB of packs) a sweep reads
-every version in 1.2 s without the lock. Before paging, dropping 3,300 chunks
-a killed capture and deleted sessions left held the store's turn 42 ms.
-It lays out quiet sessions that live capture scattered, several to a pack. It
+every version in 1.2 s without the lock, and dropping 3,300 chunks a killed
+capture and deleted sessions left held the store's turn 42 ms. It lays out quiet sessions that live capture scattered, several to a pack. It
 compacts packs under half live. Copies go to temporary files and the index
 switches in short turns, so a crash at any step loses nothing. `tsx
 scripts/records.ts backfill` compares the rail with the store's stamps and
@@ -2554,13 +2539,9 @@ one Mako's log has stopped, failed or uncertain, `cutOffRequests`).
 A copy the journal keeps is a row per entry (`base_entries`), written by
 identity: a history read again keeps the objects of the entries that say the
 same (`sharedEntries`), so a turn writes, weighs and holds only what it
-added. Reading a covered history back from its source still advances the view
-and checks the record. It leaves no new rows to reclaim on close. A queued
-turn or switch starts writing the rows in slices (`stageBase`, `writeAhead`)
-so the turn can name them without writing them all at once. A native refresh
-that needs a new copy does the same and checks that the conversation
-hasn't changed during the write. Existing rows stay available while the
-journal is open. Compaction drops the ones no longer named once it closes.
+added. While the journal keeps no copy its rows stay, written ahead between
+other work (`stageBase`, `writeAhead`), so the next turn names them without
+writing them; the compaction drops them once the journal closes.
 `npm run bench:live-read` fails if reading a huge conversation holds the
 event loop. A journal read in a slice at a time (`LiveRecords.loadSliced`, as a
 window or a notice reads a conversation not in memory) has its rows read
@@ -2609,13 +2590,9 @@ reports) on a scratch host.
 
 The host doesn't hold a conversation's history whole, running or not: its
 finished entries are paged (`packages/host/src/conversations/paged-entries.ts`).
-The journal holds every live block as a row and each entry of a history
-it needs to keep (`base_entries`, kept or written ahead). For a restored
-history with no rows, only a sweep that reaches long fields opens an
-anonymous SQLite database with a small page cache. Those entries read from
-it until the journal commits their rows or the last paged entry goes. This
-keeps the same memory budget without expanding the journal on a read.
-A paged entry keeps its short fields (type, id, request, status, a call's
+The journal holds every live block as a row and, while the conversation is
+open, every entry of its history (`base_entries`, kept or written ahead), so
+a paged entry keeps its short fields (type, id, request, status, a call's
 name, a stream's or record's place) and reads its long ones back from its
 row when something reads them. It is still an entry: JSON, spreads, deep
 equality and every reader see what they saw, so nothing that reads history

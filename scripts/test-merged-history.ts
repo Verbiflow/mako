@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { DatabaseSync } from "node:sqlite"
 import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -90,56 +89,6 @@ const expected: Entry[] = [
   { type: "text", id: "t1", text: "Looking at them.", record: { ranges: [[90, 180]] }, stream: frames(200, 300) },
   { type: "tool", id: "call_1", name: "Bash", status: "completed", input: "{\"command\":\"git status\"}", output: "clean", record: { ranges: [[180, 300]] }, stream: frames(300, 400) },
 ]
-
-/** A foreground read still restores the resident and polls still verify the record. Neither needs a copy. */
-async function foregroundReads(id: string) {
-  const rows = () => {
-    const db = new DatabaseSync(join(root, `${id}.sqlite`), { readOnly: true })
-    try {
-      return db.prepare("SELECT count(*) AS n FROM base_entries").get()?.n
-    } finally {
-      db.close()
-    }
-  }
-  assert.equal(rows(), expected.length, "the importing host stopped before reclaiming its copy")
-  const reader = new LiveHistoryReader()
-  const owner = new LiveConversations({
-    root, appPath: root, driver: () => undefined, emit: () => {},
-    historyLoaded: key => reader.loaded(key), historyReleased: key => reader.released(key),
-    historyShown: key => reader.shown(key), history: async at => at === path ? page() : null,
-  })
-  const reclaim = mock.method(JournalReclaims.prototype, "reclaim")
-  const read = (prior?: LiveSnapshot) => reader.read(id, {
-    kind: "snapshot", wide: true,
-    ...prior?.history && { epoch: prior.epoch, ifCurrent: { token: prior.history.token, revision: prior.revision } },
-  }, () => owner.windowSnapshot(id), passive => owner.coldView(id, { passive }))
-  try {
-    let prior: LiveSnapshot | undefined
-    for (let round = 0; round < 3; round++) {
-      assert.match((await read(prior)).data, /Review the changes/, "a released token gets a fresh capture")
-      const full = await owner.refreshedSnapshot(id)
-      assert.deepEqual(full?.base?.entries, expected)
-      assert.equal(owner.letGo(id), false, "a foreground reader pins its resident")
-      const captured = await read()
-      const view: LiveSnapshot = JSON.parse(captured.data)
-      assert.ok(view.history && view.revision > (prior?.revision ?? 0))
-      assert.match((await read(view)).data, /"kind":"unchanged"/)
-      prior = view
-      await new Promise<void>(resolve => setImmediate(resolve))
-      assert.equal(rows(), round === 0 ? expected.length : 0)
-      reader.released(id)
-      assert.ok(owner.letGo(id))
-      await owner.journalsCompacted()
-      assert.equal(rows(), 0)
-      assert.equal(reclaim.mock.callCount(), 1, "only the rows left by the importing host need reclaiming")
-    }
-    console.log("PASS: a foreground reopen restores the current merged history without writing another copy")
-  } finally {
-    reclaim.mock.restore()
-    reader.released(id)
-    await owner.stop()
-  }
-}
 
 /** Repeating a peer read of the same covered history used to stage the whole base again on every load. */
 async function passiveReads(id: string) {
@@ -281,7 +230,6 @@ try {
   await readBack.refreshedSnapshot(held)
   assert.deepEqual(readBack.snapshot(held)!.base!.entries, expected, "read back from its session, merged as before")
   await readBack.stop()
-  await foregroundReads(held)
   await passiveReads(held)
   console.log("PASS: the host shows the record merged with its stream on refresh, on reload, for an earlier build's journal and read back from a held source; one undeclared difference logged once with both sides by harness and version")
 

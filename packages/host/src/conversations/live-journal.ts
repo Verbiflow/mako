@@ -1435,19 +1435,14 @@ export class LiveJournal implements Sleeper {
 
   /**
    * Pages the entries of `entries[from, to)` whose row holds them, in place,
-   * as `pageBlocks` does. Until a turn needs a copy, the sweep can page
-   * long fields of a restored history without growing the journal.
+   * as `pageBlocks` does; an entry no row holds yet (written ahead later, or
+   * not at all while the base comes from its source unread) stays.
    */
   pageBase(entries: Entry[], from: number, to: number, until: number, inlineChars?: number): number {
     let at = from
     for (; at < to && performance.now() < until; at++) {
       const entry = entries[at]!
-      if (this.closed) break
-      if (this.baseRows[at] !== entry) {
-        if (this.rowsNamed === false && !this.staging && !this.baseRowsCut && !this.baseRows.length)
-          entries[at] = this.pager.page(entry, "temporary", at, inlineChars)
-        continue
-      }
+      if (this.closed || this.baseRows[at] !== entry) continue
       const paged = this.pager.page(entry, "base", at, inlineChars)
       entries[at] = paged
       this.baseRows[at] = paged
@@ -1828,15 +1823,7 @@ export class LiveJournal implements Sleeper {
       if (written) this.forgetBaseRows()
       throw new JournalWriteError(error)
     }
-    // Restoring a covered history advances the view, but no turn needs its own copy yet. Writing one on
-    // every read doubled the journal until close, when the compactor removed exactly what the read wrote.
-    // Keep legacy whole copies and rows already in use up to date. A queued turn or switch starts the
-    // sliced write before dispatch waits for it, whether the queue or the history arrived first.
-    if (!this.rowsNamed && next.base && (this.staging || this.baseRowsCut || storedBase(next) ||
-      next.session.status === "running" || next.session.status === "starting" ||
-      next.requests.some(request => request.status === "queued" || request.status === "dispatching") ||
-      next.control?.transfers.some(transfer => transfer.state.kind === "queued" || transfer.state.kind === "preparing")))
-      this.stageBase(next.base)
+    if (!this.rowsNamed && next.base) this.stageBase(next.base)
   }
 
   /**
@@ -1892,7 +1879,6 @@ export class LiveJournal implements Sleeper {
     this.stopStaging()
     this.stagedBase = undefined
     for (const [index, entry] of write.rows) this.baseRows[index] = entry
-    this.pager.baseWritten()
     this.baseRows.length = write.length
     this.baseRowsCut = true
   }
@@ -2008,7 +1994,6 @@ export class LiveJournal implements Sleeper {
         setImmediate(() => this.stageSlice())
         return
       }
-      this.pager.baseWritten()
       this.baseRows.length = entries.length
       this.baseRowsCut = true
       this.stagedBase = staging.base

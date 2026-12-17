@@ -4,7 +4,6 @@ import { mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { mock } from "node:test"
 import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
@@ -262,20 +261,13 @@ async function keepsRows() {
     journal.close()
     assert.equal(rows(), 0, "closed with no copy, the journal drops the rows")
 
-    // Restoring the view needs no copy. A queued turn still gets the rows before dispatch.
+    // Opened again, the history read from its session is written ahead, a slice at a time, before a turn needs it.
     const reopened = new LiveJournal(f.journals, id)
     const read = reopened.read()!
     assert.equal(read.base, null, "the base is read from its session")
     const fromSession = { ...covered, base: grown, revision: 6 }
     reopened.commit(fromSession, { ...covered, base: null })
-    assert.equal(reopened.writtenAhead(), undefined)
-    assert.equal(rows(), 0, "a read leaves no rows for compaction")
-    const queued: LiveSnapshot = { ...fromSession, revision: 7, requests: [{ id: randomUUID(), status: "queued", text: "continue", attachments: [] }] }
-    reopened.commit(queued, fromSession)
-    const ready = reopened.writtenAhead()
-    assert.ok(ready, "dispatch waits for the sliced write")
-    await ready
-    assert.equal(rows(), grown.entries.length, "the rows are written ahead")
+    await waitFor(() => rows() === grown.entries.length, "the rows are written ahead")
     // Let go by the host, the compaction drops them off its thread.
     const reclaims = new JournalReclaims()
     await reopened.close((path) => reclaims.reclaim(path))
@@ -351,25 +343,7 @@ async function readsGrowth() {
     const second = f.host()
     second.snapshot(id)
     await waitFor(() => second.snapshot(id)?.base?.entries.length === 6, "the session's newer turns are read")
-    const original = second.snapshot(id)!.base!
-    f.native.page = pageOf(f.path, ["one more ask", "one more answer"])
-    const writeAhead = LiveJournal.prototype.writeAhead
-    const stage = mock.method(LiveJournal.prototype, "writeAhead", async function (this: LiveJournal, page: ThreadPage) {
-      await writeAhead.call(this, page)
-      assert.ok(second.recordNote(id, "A local change", "while the refreshed copy was being prepared"))
-    })
-    try {
-      const newer = await second.refreshedSnapshot(id)
-      assert.equal(stage.mock.callCount(), 1, "a changed native record prepares its copy in slices")
-      assert.deepEqual(newer?.base, original, "a refresh can't replace the history continued by a concurrent change")
-      assert.equal(newer?.blocks.at(-1)?.type, "event")
-    } finally {
-      stage.mock.restore()
-    }
     await second.stop()
-    const third = f.host()
-    assert.deepEqual(third.snapshot(id)?.base, original, "the journal kept the exact history the edit continued")
-    await third.stop()
     console.log("PASS: growth outside Mako is read back")
   } finally {
     await f.cleanup()

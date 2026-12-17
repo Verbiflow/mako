@@ -13,7 +13,7 @@ import { capturedThread } from "./live-context.js"
 import { copiedBaseBytesSteps, journalIds, LiveJournal, type ColdJournal } from "./live-journal.js"
 import { activeBinding, bindingPath, conversationControl, noteCarriedFolders, residentOf, type Dependencies, type LiveAccess, type Resident } from "./live-runtime.js"
 import { captureNativeHistory, nativeHistoryRevision, withSeed } from "./native-history.js"
-import { baseKeptBecause, baseKeptOnceHeld, baseUnread, samePlace, sourceOfPage, spanIds, spanOf, storedBase } from "./base-source.js"
+import { baseKeptBecause, baseKeptOnceHeld, baseUnread, samePlace, sourceOfPage, spanIds, spanOf } from "./base-source.js"
 import { cutOffRequests, firstLiveStartSteps, mergedBaseSteps } from "./stream-merging.js"
 import { sameEntries, samePage, sharedEntries } from "./shared-entries.js"
 import { forkHistory } from "./live-forks.js"
@@ -1008,22 +1008,15 @@ export class LiveSources {
         // What the history said before keeps its objects, so the journal writes, the weights measure and the views
         // hold only the turns it gained, and nothing below compares it whole on one stretch of the loop.
         const refreshed = merged && (base ? { ...merged.base, entries: await sharedEntries(base.entries, merged.base.entries) } : merged.base)
-        const current = () => this.access.resident(id) === resident && resident.snapshot === before &&
-          resident.generation === generation && (completing || (!resident.opening && !resident.transferring)) && !this.access.admission.closed
-        if (refreshed && current() &&
+        if (refreshed && this.access.resident(id) === resident &&
+            resident.snapshot === before && resident.generation === generation &&
+            (completing || (!resident.opening && !resident.transferring)) && !this.access.admission.closed &&
             ((before.baseCoveredBlocks ?? 0) !== covered || before.baseSupplied !== baseSupplied || !base || !samePage(base, refreshed))) {
           // The journal keeps a new reading until the record store holds what
           // it adds (`holdBase`); the same history, moved or decoded by
           // another build, is still the one it holds.
           const sameHistory = base !== null && (before.baseCoveredBlocks ?? 0) === covered && sameEntries(base.entries, refreshed.entries)
-          const next = { ...before, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
-          // An idle read no longer stages the history. A changed record can be the first work that needs
-          // a copy, so give it the same sliced write as a turn and check ownership again after yielding.
-          if (before.baseSource && storedBase(next)) {
-            await resident.journal.writeAhead(refreshed)
-            if (!current()) return this.access.stamp(resident.snapshot)
-          }
-          resident.snapshot = next
+          resident.snapshot = { ...before, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
           this.access.flush(resident)
           if (completing) { completion?.applied(); if (recovering) recovery?.applied() }
           // A block the record held before was compared then; the record standing alone is one finding.

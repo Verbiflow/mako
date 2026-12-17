@@ -3,9 +3,7 @@ import { existsSync, readdirSync, statSync } from "node:fs"
 import { open, rename, rm, type FileHandle } from "node:fs/promises"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
-import { SqliteBusy } from "./providers/sqlite-busy.js"
 import { deadEntry, ENTRY_HEADER_BYTES, HASH_BYTES, PACK_LIMIT, packEntry, packName, type ChunkCodec, type Packs } from "./record-chunks.js"
 import { droppable, OWNERS, ownerLockPath } from "./record-intents.js"
 import { probeLock, takeLock } from "./record-locks.js"
@@ -28,8 +26,8 @@ import { declareStoreFormat } from "./store-format.js"
  *    chunk found unnamed and left so for an hour. Never one a capture in
  *    progress may still name, in this process or another. Versions are
  *    read without the lock; a capture naming a chunk meanwhile claims it in
- *    its own transaction. The write lock covers checking and dropping
- *    one page at a time. `forget`, the drop and a sweep that finds a new unnamed chunk
+ *    its own transaction, and the write lock is held only to judge and drop
+ *    the rest. `forget`, the drop and a sweep that finds a new unnamed chunk
  *    each raise a generation: a capture that found a chunk held in an
  *    earlier slice and hasn't named it yet starts over
  *    (`RecordStore.slice`), and stores it again.
@@ -94,15 +92,13 @@ const FEW_RUNS = 4
 /** The mark (`marks`) that says a session was laid out at this many versions, the newest captured then. */
 const GROUPED = "grouped"
 const TEMPORARY = /^repack-.*\.tmp$/
-/** Pages of candidates, scrub entries and chunk locations. */
 const PAGE = 1024
-const WRITE_WAIT_MS = 60_000
 /** A batch switches once it has copied this much: the turn it takes moves a bounded number of chunks. */
 const BATCH_BYTES = 256 * 1024 * 1024
 /** Chunks moved in one turn of the switch. */
 const SWITCH_ROWS = 2048
 
-export type RepackStep = "dropping" | "dropped" | "copied" | "placed" | "switched" | "trimming"
+export type RepackStep = "dropped" | "copied" | "placed" | "switched" | "trimming"
 
 export interface RepackOptions {
   /** A session is grouped once no version of it is newer than this. */
@@ -139,7 +135,7 @@ export interface OrphanCounts {
   sweep: boolean
   /** Reading the versions into the named set, without the lock. */
   scanMs: number
-  /** Total time judging and dropping under the store's turn, across pages. */
+  /** The store's turn held to judge and drop. */
   turnMs: number
   /** Unnamed chunks found. */
   unnamed: number
@@ -177,7 +173,7 @@ export interface RepackReport {
   packBytesBefore: number
   packBytesAfter: number
   ms: number
-  /** The longest write transaction under the store's turn, including commit. */
+  /** The longest the store's turn was held for one switch. */
   longestTurnMs: number
   orphans: OrphanCounts
   /** The newest pack's tail past its last indexed entry, truncated (`trimNewest`). */
@@ -210,7 +206,6 @@ const SessionSchema = z.lazy(() => z.object({ id: z.number(), versions: z.number
 const PackLiveSchema = z.lazy(() => z.object({ pack: z.number(), live: z.number() }))
 const ScrubSchema = z.lazy(() => z.object({ pack: z.number(), offset: z.number(), stored: z.number() }))
 const ValueSchema = z.lazy(() => z.object({ value: z.string() }))
-const DataVersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
 
 export async function repackStore(parts: RepackParts, options: RepackOptions = {}): Promise<RepackReport> {
   const started = Date.now()
@@ -248,7 +243,7 @@ class Repack {
     this.folder = join(parts.folder, "packs")
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite")
     // Its own connection: its temporary tables and reads never join a capture's transaction on the store's.
-    this.db = new DatabaseSync(join(parts.folder, "records.sqlite"), { timeout: WRITE_WAIT_MS })
+    this.db = new DatabaseSync(join(parts.folder, "records.sqlite"), { timeout: 60_000 })
     declareStoreFormat(this.db, parts.format)
     this.db.exec(`
       CREATE TEMP TABLE IF NOT EXISTS repack_order (n INTEGER PRIMARY KEY, hash BLOB NOT NULL);
@@ -340,36 +335,21 @@ class Repack {
   }
 
   /** `work` under the store's turn and its write lock, in one transaction. */
-  private async locked<T>(work: () => Promise<T>): Promise<T> {
-    // Another connection may be waiting for this loop to finish its capture.
-    // Give the turn back on a busy BEGIN. Never retry work or a commit.
-    const started = Date.now()
-    for (let wait = 1; ; wait = Math.min(wait * 2, 20)) {
-      const done = await this.parts.turn(async () => {
-        const taken = Date.now()
-        this.db.exec("PRAGMA busy_timeout = 0")
-        try {
-          this.db.exec("BEGIN IMMEDIATE")
-        } catch (error) {
-          if (SqliteBusy.safeParse(error).success && Date.now() - started < WRITE_WAIT_MS) return null
-          throw error
-        } finally {
-          this.db.exec(`PRAGMA busy_timeout = ${WRITE_WAIT_MS}`)
-        }
-        try {
-          const result = await work()
-          this.db.exec("COMMIT")
-          return { result }
-        } catch (error) {
-          if (this.db.isTransaction) this.db.exec("ROLLBACK")
-          throw error
-        } finally {
-          this.report.longestTurnMs = Math.max(this.report.longestTurnMs, Date.now() - taken)
-        }
-      })
-      if (done) return done.result
-      await delay(wait)
-    }
+  private locked<T>(work: () => Promise<T>): Promise<T> {
+    return this.parts.turn(async () => {
+      const taken = Date.now()
+      this.db.exec("BEGIN IMMEDIATE")
+      try {
+        const result = await work()
+        this.db.exec("COMMIT")
+        return result
+      } catch (error) {
+        if (this.db.isTransaction) this.db.exec("ROLLBACK")
+        throw error
+      } finally {
+        this.report.longestTurnMs = Math.max(this.report.longestTurnMs, Date.now() - taken)
+      }
+    })
   }
 
   /**
@@ -378,11 +358,11 @@ class Repack {
    * something to find: chunks `forget` left, an intent whose capture failed
    * or whose owner is gone, unnamed chunks past their grace, or a sweep due
    * (`SWEEP_MS`). The lock is taken to judge what the read left, as the
-   * store stands then, one page per transaction. A capture that found a
-   * dropped chunk held before then starts over, since each page raises the
-   * generation (`RecordStore.slice`). Only the last page clears abandoned
-   * intents and marks a completed sweep. A crash leaves every committed
-   * drop in scrub_entries and the remaining candidates for the next pass.
+   * store stands then, and drop it in one transaction: a capture that named
+   * a chunk since claimed it in its own transaction (`RecordStore.storeChunk`),
+   * and one that found it held before then starts over, since the drop
+   * raises the generation (`RecordStore.slice`). Chunks stored during the
+   * read wait for the next repack.
    */
   private async drop(): Promise<void> {
     const counts = this.report.orphans
@@ -397,133 +377,71 @@ class Repack {
     if (!sweep && !forgotten && !abandoned.length && !due) return
     // The candidates `forget` had left by now: one it adds while the versions are read waits for the next repack.
     this.db.exec(`
-      CREATE TEMP TABLE orphan_listed (hash BLOB PRIMARY KEY) WITHOUT ROWID;
-      INSERT INTO orphan_listed (hash) SELECT hash FROM orphans;
-      CREATE TEMP TABLE orphan_cleared (id INTEGER PRIMARY KEY);
-      CREATE TEMP TABLE orphan_drop (hash BLOB PRIMARY KEY) WITHOUT ROWID;
-      CREATE TEMP TABLE orphan_new (hash BLOB PRIMARY KEY) WITHOUT ROWID;
+      CREATE TEMP TABLE IF NOT EXISTS orphan_listed (hash BLOB PRIMARY KEY) WITHOUT ROWID;
+      DELETE FROM orphan_listed; INSERT INTO orphan_listed (hash) SELECT hash FROM orphans;
+    `)
+    const scanned = Date.now()
+    this.db.exec(`
+      CREATE TEMP TABLE IF NOT EXISTS orphan_cleared (id INTEGER PRIMARY KEY);
+      DELETE FROM orphan_cleared;
     `)
     const clearing = this.db.prepare("INSERT INTO orphan_cleared (id) VALUES (?)")
     for (const id of abandoned) clearing.run(id)
-    // intentStandings reads in increasing order and ids are never reused.
-    const lastIntent = [...standings.keys()].at(-1) ?? 0
-    const started = this.db.prepare("SELECT 1 FROM intents WHERE id > ? AND ended IS NULL LIMIT 1")
-    const revision = this.db.prepare("PRAGMA data_version")
-    const dataVersion = () => DataVersionSchema.parse(revision.get()).data_version
+    // Not sweeping: only what `forget` left, what failed or dead captures stored, and what has waited out its grace.
+    counts.unnamed = listUnnamed(this.db, sweep ? undefined : `
+      SELECT hash FROM orphans UNION SELECT hash FROM chunks WHERE intent IN (SELECT id FROM orphan_cleared)
+      UNION SELECT hash FROM unnamed WHERE since <= ${Math.floor(now - grace)}`)
     counts.scanned = true
     counts.sweep = sweep
-    // Imports can name an existing chunk without claiming it. If a version
-    // arrived since the scan, look again once. A busy store keeps the rest
-    // for the next pass rather than scanning all its versions over and over.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const scanned = Date.now()
-      const versions = this.meta(VERSIONS_ADDED)
-      // A retry must not drop a chunk first seen in this pass, even at zero grace.
-      const cutoff = attempt ? Math.min(now - grace, now - 1) : now - grace
-      const remaining = listUnnamed(this.db, sweep ? undefined : `
-        SELECT hash FROM orphans UNION SELECT hash FROM chunks WHERE intent IN (SELECT id FROM orphan_cleared)
-        UNION SELECT hash FROM unnamed WHERE since <= ${Math.floor(cutoff)}`)
-      counts.unnamed = this.report.dropped + remaining
-      counts.running = 0
-      counts.waiting = 0
-      counts.scanMs += Date.now() - scanned
-      // Keep the judge's pack-order sort local to a page. The pending set is
-      // already indexed by hash, so advancing needs no offset or second copy.
-      if (remaining > PAGE) {
-        this.db.exec(`
-          ALTER TABLE temp.orphan_unnamed RENAME TO orphan_pending;
-          CREATE TEMP VIEW orphan_unnamed AS SELECT hash FROM orphan_pending ORDER BY hash LIMIT ${PAGE};
-        `)
-        await nextTurn()
-      }
-      for (let left = remaining; ; left -= PAGE) {
-        const last = left <= PAGE
-        // Judging touches only temporary tables. Check the connection's
-        // data_version under the writer lock before trusting those results.
-        // Any intervening commit, even an intent change with no new version,
-        // means judging this page again with the lock held.
-        const observed = dataVersion()
-        const prepared = this.judgePage(standings, cutoff)
-        const outcome = await this.locked(async () => {
-          // Don't make a long capture that started between pages restart
-          // with each new drop generation. Its intent goes with its stamp.
-          if ((left < remaining || attempt > 0) && started.get(lastIntent)) return "yield"
-          if (this.meta(VERSIONS_ADDED) !== versions) return "changed"
-          const judging = Date.now()
-          const page = observed === dataVersion() ? prepared : this.judgePage(standings, cutoff)
-          this.dropPage(page.tally, now)
-          this.report.droppedBytes += page.bytes
-          if (last) {
-            this.clearCandidates()
-            if (sweep) this.setMeta(SWEPT, String(now))
-            counts.intentsCleared = abandoned.length
-          }
-          counts.turnMs += Date.now() - judging
-          return "committed"
-        })
-        if (outcome === "yield") return
-        if (outcome === "changed") break
-        if (last) {
-          this.options.step?.("dropped")
-          if (onMac()) await this.clearOwnerLocks()
-          return
-        }
-        this.options.step?.("dropping")
-        this.db.exec("DELETE FROM orphan_pending WHERE hash IN (SELECT hash FROM orphan_unnamed)")
-        await nextTurn()
-      }
-      if (remaining > PAGE) this.db.exec("DROP VIEW orphan_unnamed; DROP TABLE orphan_pending")
-      await nextTurn()
-    }
-  }
-
-  private judgePage(standings: Parameters<typeof judgeUnnamed>[1], cutoff: number) {
-    let bytes = 0
-    this.db.exec("DELETE FROM orphan_drop; DELETE FROM orphan_new")
-    const dropping = this.db.prepare("INSERT INTO orphan_drop (hash) VALUES (?)")
-    const first = this.db.prepare("INSERT INTO orphan_new (hash) VALUES (?)")
-    const tally = { running: 0, forgotten: 0, abandoned: 0, unnamed: 0, waiting: 0 } satisfies Record<OrphanVerdict, number>
-    for (const chunk of judgeUnnamed(this.db, standings, cutoff)) {
-      tally[chunk.verdict] += 1
-      if (DROPPED_VERDICTS.has(chunk.verdict)) {
-        dropping.run(chunk.hash)
-        bytes += chunk.stored
-      } else if (chunk.verdict === "waiting" && chunk.since === null) first.run(chunk.hash)
-    }
-    return { tally, bytes }
-  }
-
-  private dropPage(tally: Record<OrphanVerdict, number>, now: number): void {
-    const counts = this.report.orphans
-    // Commit each scrub location with its index deletion. Remove the matching
-    // candidates here so the final turn doesn't have to clear every drop.
+    counts.scanMs = Date.now() - scanned
     this.db.exec(`
-      INSERT OR IGNORE INTO scrub_entries (pack, offset, stored) SELECT pack, offset, stored FROM chunks WHERE hash IN (SELECT hash FROM orphan_drop);
-      DELETE FROM chunks WHERE hash IN (SELECT hash FROM orphan_drop);
-      DELETE FROM orphans WHERE hash IN (SELECT hash FROM orphan_drop);
-      DELETE FROM unnamed WHERE hash IN (SELECT hash FROM orphan_drop);
-      DELETE FROM intent_claims WHERE hash IN (SELECT hash FROM orphan_drop);
+      CREATE TEMP TABLE IF NOT EXISTS orphan_drop (hash BLOB PRIMARY KEY) WITHOUT ROWID;
+      CREATE TEMP TABLE IF NOT EXISTS orphan_new (hash BLOB PRIMARY KEY) WITHOUT ROWID;
+      DELETE FROM orphan_drop; DELETE FROM orphan_new;
     `)
-    const found = Number(this.db.prepare("INSERT OR IGNORE INTO unnamed (hash, since) SELECT hash, ? FROM orphan_new").run(now).changes)
-    const dropped = tally.forgotten + tally.abandoned + tally.unnamed
-    if (dropped + found > 0) this.setMeta(DROPPED, String(Number(this.meta(DROPPED) ?? "0") + 1))
-    counts.forgotten += tally.forgotten
-    counts.abandoned += tally.abandoned
-    counts.swept += tally.unnamed
-    counts.running += tally.running
-    counts.waiting += tally.waiting
-    this.report.dropped += dropped
-  }
-
-  private clearCandidates(): void {
-    this.db.exec(`
-      DELETE FROM orphans AS t WHERE NOT EXISTS (SELECT 1 FROM chunks c WHERE c.hash = t.hash)
-        OR (EXISTS (SELECT 1 FROM orphan_listed l WHERE l.hash = t.hash) AND EXISTS (SELECT 1 FROM orphan_named n WHERE n.hash = t.hash));
-      DELETE FROM unnamed AS t WHERE EXISTS (SELECT 1 FROM orphan_named n WHERE n.hash = t.hash) OR NOT EXISTS (SELECT 1 FROM chunks c WHERE c.hash = t.hash);
-      DELETE FROM intent_claims AS t WHERE EXISTS (SELECT 1 FROM orphan_named n WHERE n.hash = t.hash) OR NOT EXISTS (SELECT 1 FROM chunks c WHERE c.hash = t.hash)
-        OR EXISTS (SELECT 1 FROM orphan_cleared d WHERE d.id = t.intent);
-      DELETE FROM intents WHERE id IN (SELECT id FROM orphan_cleared);
-    `)
+    await this.locked(async () => {
+      const judging = Date.now()
+      const dropping = this.db.prepare("INSERT INTO orphan_drop (hash) VALUES (?)")
+      const first = this.db.prepare("INSERT INTO orphan_new (hash) VALUES (?)")
+      const tally = { running: 0, forgotten: 0, abandoned: 0, unnamed: 0, waiting: 0 } satisfies Record<OrphanVerdict, number>
+      let bytes = 0
+      for (const chunk of judgeUnnamed(this.db, standings, now - grace)) {
+        tally[chunk.verdict] += 1
+        if (DROPPED_VERDICTS.has(chunk.verdict)) {
+          dropping.run(chunk.hash)
+          bytes += chunk.stored
+        } else if (chunk.verdict === "waiting" && chunk.since === null) first.run(chunk.hash)
+      }
+      // Where their bytes lie, to overwrite once this commits: what the person deleted, or a capture left, leaves the disk, not only the index.
+      this.db.exec(`
+        INSERT OR IGNORE INTO scrub_entries (pack, offset, stored) SELECT pack, offset, stored FROM chunks WHERE hash IN (SELECT hash FROM orphan_drop);
+        DELETE FROM chunks WHERE hash IN (SELECT hash FROM orphan_drop);
+        DELETE FROM orphans AS t WHERE NOT EXISTS (SELECT 1 FROM chunks c WHERE c.hash = t.hash)
+          OR (EXISTS (SELECT 1 FROM orphan_listed l WHERE l.hash = t.hash) AND EXISTS (SELECT 1 FROM orphan_named n WHERE n.hash = t.hash));
+        DELETE FROM unnamed AS t WHERE EXISTS (SELECT 1 FROM orphan_named n WHERE n.hash = t.hash) OR NOT EXISTS (SELECT 1 FROM chunks c WHERE c.hash = t.hash);
+        DELETE FROM intent_claims AS t WHERE EXISTS (SELECT 1 FROM orphan_named n WHERE n.hash = t.hash) OR NOT EXISTS (SELECT 1 FROM chunks c WHERE c.hash = t.hash)
+          OR EXISTS (SELECT 1 FROM orphan_cleared d WHERE d.id = t.intent);
+        DELETE FROM intents WHERE id IN (SELECT id FROM orphan_cleared);
+      `)
+      const found = Number(this.db.prepare("INSERT OR IGNORE INTO unnamed (hash, since) SELECT hash, ? FROM orphan_new").run(now).changes)
+      // A chunk dropped, or newly found unnamed: a capture that found it held in an earlier slice starts over, and stores or claims it again.
+      if (tally.forgotten + tally.abandoned + tally.unnamed + found > 0) {
+        this.setMeta(DROPPED, String(Number(this.meta(DROPPED) ?? "0") + 1))
+      }
+      // Only a look at every chunk counts as a sweep: one at the candidates alone leaves the next sweep due.
+      if (sweep) this.setMeta(SWEPT, String(now))
+      counts.forgotten = tally.forgotten
+      counts.abandoned = tally.abandoned
+      counts.swept = tally.unnamed
+      counts.running = tally.running
+      counts.waiting = tally.waiting
+      counts.intentsCleared = abandoned.length
+      this.report.dropped += tally.forgotten + tally.abandoned + tally.unnamed
+      this.report.droppedBytes += bytes
+      counts.turnMs = Date.now() - judging
+    })
+    this.options.step?.("dropped")
+    if (onMac()) await this.clearOwnerLocks()
   }
 
   /**
@@ -629,31 +547,29 @@ class Repack {
    * took them with it. The space returns when the pack is compacted.
    */
   private async scrub(): Promise<void> {
-    const listed = this.db.prepare("SELECT pack, offset, stored FROM scrub_entries WHERE (pack, offset) > (?, ?) ORDER BY pack, offset LIMIT ?")
+    const listed = this.db.prepare("SELECT pack, offset, stored FROM scrub_entries WHERE pack > ? OR (pack = ? AND offset > ?) ORDER BY pack, offset LIMIT ?")
     let after = { pack: -1, offset: -1 }
-    const pages: { pack: number; offset: number }[] = []
+    const done: { pack: number; offset: number }[] = []
     // One pack open at a time, synced once its entries are overwritten.
     const target = new ScrubTarget(this.folder)
     try {
       for (;;) {
-        const rows = ScrubSchema.array().parse(listed.all(after.pack, after.offset, PAGE))
+        const rows = ScrubSchema.array().parse(listed.all(after.pack, after.pack, after.offset, PAGE))
         if (!rows.length) break
         for (const row of rows) {
           if (await target.overwrite(row.pack, row.offset - ENTRY_HEADER_BYTES, deadEntry(row.stored))) this.report.scrubbedBytes += ENTRY_HEADER_BYTES + row.stored
+          done.push(row)
         }
         after = rows.at(-1)!
-        pages.push(after)
       }
     } finally {
       await target.close()
     }
-    // Only the repack holding repack.lock adds entries. Once every pack
-    // has synced, forget one ordered prefix at a time, yielding between them.
-    const forget = this.db.prepare("DELETE FROM scrub_entries WHERE (pack, offset) <= (?, ?)")
-    for (const page of pages) {
-      await this.locked(async () => forget.run(page.pack, page.offset))
-      await nextTurn()
-    }
+    if (!done.length) return
+    await this.locked(async () => {
+      const forget = this.db.prepare("DELETE FROM scrub_entries WHERE pack = ? AND offset = ?")
+      for (const row of done) forget.run(row.pack, row.offset)
+    })
   }
 
   /** 3. Each pack below the newest that is mostly dead, its live chunks copied out in order. */

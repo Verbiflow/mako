@@ -60,33 +60,27 @@ for (const readBack of [false, true]) {
 // A journal whose history's entries were paged, closed with nothing else holding them, goes.
 const root = mkdtempSync(join(tmpdir(), "mako-pager-release-"))
 try {
-  for (const restored of [false, true]) {
-    const id = randomUUID()
-    const journal = new LiveJournal(join(root, "journal"), id)
-    let compactions = 0
-    let released = false
-    ;(() => {
-      const page: ThreadPage = {
-        ref: { harness: "test-provider", nativeId: "native-1", path: join(root, "session.jsonl"), title: "A session", cwd: "/tmp" },
-        entries: Array.from({ length: 40 }, (_, index): Entry => ({ type: "text", id: `entry-${index}`, text: `${text}${index}` })),
-        start: 0, total: 40, hasEarlier: false,
-      }
-      const snapshot: LiveSnapshot = {
-        session: { id, harness: "test-provider", cwd: "/tmp", status: "ready", connection: "disconnected", modes: [], currentMode: null, configOptions: [] },
-        revision: 1, createdAt: 1, base: page, blocks: [], permissions: [], requests: [],
-        ...restored && { baseSource: { harness: page.ref.harness, nativeId: page.ref.nativeId, path: page.ref.path } },
-      }
-      journal.commit(snapshot)
-      journal.pageBase(page.entries, 0, page.entries.length, Infinity)
-      assert.ok(page.entries.every(isPaged))
-      assert.equal(page.entries[3]!.type === "text" && page.entries[3]!.text.length, text.length + 1, "read back once")
-      void journal.close(() => { compactions++ })
-      assert.deepEqual({ ...page.entries[8]! }, { type: "text", id: "entry-8", text: `${text}8` })
-    })()
-    void journal.released().then(() => { released = true })
-    assert.ok(await settles(() => released), "a closed journal whose paged history nothing else holds is released")
-    assert.equal(compactions, 0, "paging alone leaves no journal rows to reclaim")
-  }
+  const id = randomUUID()
+  const journal = new LiveJournal(join(root, "journal"), id)
+  let released = false
+  ;(() => {
+    const page: ThreadPage = {
+      ref: { harness: "test-provider", nativeId: "native-1", path: join(root, "session.jsonl"), title: "A session", cwd: "/tmp" },
+      entries: Array.from({ length: 40 }, (_, index): Entry => ({ type: "text", id: `entry-${index}`, text: `${text}${index}` })),
+      start: 0, total: 40, hasEarlier: false,
+    }
+    const snapshot: LiveSnapshot = {
+      session: { id, harness: "test-provider", cwd: "/tmp", status: "ready", connection: "disconnected", modes: [], currentMode: null, configOptions: [] },
+      revision: 1, createdAt: 1, base: page, blocks: [], permissions: [], requests: [],
+    }
+    journal.commit(snapshot)
+    journal.pageBase(page.entries, 0, page.entries.length, Infinity)
+    assert.ok(page.entries.every(isPaged))
+    assert.equal(page.entries[3]!.type === "text" && page.entries[3]!.text.length, text.length + 1, "read back once")
+    journal.close()
+  })()
+  void journal.released().then(() => { released = true })
+  assert.ok(await settles(() => released), "a closed journal whose paged history nothing else holds is released")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

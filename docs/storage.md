@@ -325,10 +325,9 @@ record before releasing it and resumes interrupted work after a restart.
 A provider can remove its own original only if it supports restoring the same
 Session. The Cursor SDK path checks the installed runtime against recorded
 writer evidence and compares an isolated reconstruction with the live store
-under locks. A worker compares checkpoints and updates the shared index in
-one transaction, including large event histories. The daemon rechecks the
-recovery proof before the worker can commit and again before it can remove
-the original file. Busy, ambiguous or
+under locks. A worker compares checkpoints. An agent whose own reconstructed
+index exceeds 8 MiB stays local to limit the time spent changing the shared
+index. This limit does not apply to restoring an agent. Busy, ambiguous or
 unsupported stores stay in place. Shared Devin databases and Mako's own
 conversation journals stay local.
 
