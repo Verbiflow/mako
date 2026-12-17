@@ -31,7 +31,8 @@ import { beginDelivery, commandId, deliveryState, durableAttachments, hasMessage
 /** A conversation ID alone cannot authorize an unsent message after another sign-in or a change of owner. */
 export function remoteDestination(id: string): string | undefined {
   const live = acpStore.get().conversations[id]
-  if (live?.kind !== "live" || !live.elsewhere) return
+  if (live?.kind !== "live") return
+  if (!live.elsewhere) return live.draftKey.startsWith("journal:") ? live.draftKey : undefined
   const state = cloudAccountStore.get().account?.state
   const sender = state?.status === "signed-in" ? [state.account.id, state.device.id] : undefined
   return JSON.stringify([sender, live.threadId, live.sessionId, live.elsewhere])

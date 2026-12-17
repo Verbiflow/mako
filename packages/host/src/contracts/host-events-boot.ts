@@ -69,7 +69,7 @@ export interface ExternalThreadActivity {
 }
 
 /** Local access changes travel only with the listing event. A verified new head sends null. */
-export type LiveListing = LiveSummary & { readRefusal?: import("./host-connection.js").PeerRefusal | null }
+export type LiveListing = LiveSummary & { separateDraft?: true; readRefusal?: import("./host-connection.js").PeerRefusal | null }
 
 export type HostEventBody =
   | { type: "view-hint"; hint: import("./view-hints.js").ViewHint }
