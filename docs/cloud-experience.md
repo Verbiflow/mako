@@ -51,25 +51,13 @@ The record, `DeviceCheckpoint` in `@mako/protocol/device-checkpoints`:
 | `base` | The pushed commit its delta starts from, and a ref on the remote that holds it |
 | `checkpoint` | The first repository's bundle (`MoveCheckpoint`) |
 | `others` | A project folder's other repositories (`QuietRepository`), as a going-away note names them |
-| `project`, `projectFrom` | The enclosing worktree on the machine and the project or worktree it mirrors on the device |
+| `project`, `projectFrom` | A project-folder Thread: the worktree its own branch would be (`plannedCheckout`) |
 | `changed`, `unpushed` | How many files and commits it holds, for the words |
 | `left` | What stayed on the device and why (`MoveLeft`: too large, a secret's name, not pushed with LFS) |
 | `sessions` | Each Session at its generation, and the turn that was running, if one was (`SavedConversation.turn`) |
 
 A project-folder Thread's checkpoint holds only its own changes, read from the attribution journal
 (`captureThreadCheckpoint`), as its going-away note does today; it never carries another Thread's edits.
-
-For a Thread already in a linked project worktree, a change in any repository needs the complete group.
-The host checks the registered folders against both project layouts and verifies each Git worktree and origin.
-It screens each index, working tree and unpushed history under the same checkpoint policy. Even a clean sibling
-supplies its exact HEAD and branch. Each bundle has its own temporary folder. The host publishes the record only
-after all bundles are acknowledged. A project opt-out or a secret in any unpushed commit holds the whole group back.
-
-Recovery checks the full ordered list prepared by the machine and validates every bundle before changing a checkout.
-A missing repository, a changed sibling origin or local edits stop recovery. Retries identify the whole group.
-The existing cloud project format needs absolute POSIX paths and supports at most 32 repositories. A Thread in
-several linked worktrees stays on its device at sleep or shutdown because the single-checkout standby cannot
-represent it. An explicit move still takes all repositories. These checks add no checkpoint trigger or permission.
 
 ### When
 

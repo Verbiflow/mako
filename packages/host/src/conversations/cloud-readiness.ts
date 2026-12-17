@@ -6,7 +6,7 @@ import { z } from "zod"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
-import { QuietRepositorySchema, type QuietRepository } from "@mako/protocol/handoff"
+import type { QuietRepository } from "@mako/protocol/handoff"
 import { withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -125,8 +125,6 @@ export type ReadyPlan = {
   paths: string[]
   harness: string
   planned?: true
-  /** All registered members, in primary-first order, for a project already on its own branch. */
-  worktrees?: { root: string; members: { path: string; repoRoot: string; url: string; branch?: string }[] }
   repositories?: { root: string; branch: string; folder?: string; url?: string }[]
   /** A project folder of several repositories: its project worktree, around `folder` (the first one's), where its Sessions work. */
   project?: string
@@ -339,14 +337,16 @@ export class CloudReadiness {
   /**
    * The other repositories a going-away names for a Thread in a project folder: each but the first with the checkpoint
    * the cloud acknowledged of it, where it sits in the Thread's folder and its GitHub repository. One without a place or
-   * a GitHub repository makes the whole project unsafe to restore. Each names no branch
+   * a GitHub repository can't be laid out on a machine, so it isn't named; its changes stay here. Each names no branch
    * to clone: the Thread's own is the one its move would make, new and on no remote, so the machine clones the default,
    * as it does the first's, and lays the checkpoint on the Thread's branch, which the checkpoint names.
    */
   async noteOthers(thread: string): Promise<QuietRepository[]> {
     const entry = (await this.#load())[thread]
-    return (entry?.acknowledged ?? []).slice(1).map(each =>
-      QuietRepositorySchema.parse({ path: each.folder, url: each.url, checkpoint: each.checkpoint }))
+    return (entry?.acknowledged ?? []).slice(1).flatMap((each) => {
+      const url = each.url && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(each.url) ? each.url : undefined
+      return each.folder && url ? [{ path: each.folder, url, checkpoint: each.checkpoint }] : []
+    })
   }
 
   /**
@@ -496,8 +496,6 @@ export class CloudReadiness {
       this.#sayOnce(working.thread, "a Thread at work isn't kept ready to move", errorMessage({ error }))
       return
     }
-    // Standby sends a single whole checkout. It cannot stand in for a project checkpoint.
-    if (plan.worktrees) return
     const entries = await this.#load()
     let entry = entries[plan.thread]
     if (!entry || !sameFolder(entry.folder, plan.folder) || !sameRepository(entry.repository, plan.repository)) {
@@ -556,12 +554,11 @@ export class CloudReadiness {
     if (cause === "end") await waitAtMost(ledger.heard(plan.repositories.map((each) => each.root)), END_HEARD_MS)
     const fingerprints = new Map<string, string>()
     let sent: string | undefined
-    const acknowledged: Acknowledged[] = []
+    const acknowledged = [...entry.acknowledged ?? []]
     for (const { root, branch, folder, url } of plan.repositories) {
       const fingerprint = `${branch}\n${await ledger.fingerprint(root, thread)}`
-      const kept = entry.acknowledged?.find(each => each.root === root && each.folder === folder && each.url === url)
-      if (cause !== "end" && kept && last?.fingerprints.get(root) === fingerprint) {
-        acknowledged.push(kept)
+      const kept = acknowledged.findIndex((each) => each.root === root)
+      if (cause !== "end" && kept >= 0 && last?.fingerprints.get(root) === fingerprint) {
         fingerprints.set(root, fingerprint)
         continue
       }
@@ -570,11 +567,12 @@ export class CloudReadiness {
       try {
         const capture = this.#options.capture ?? captureThreadCheckpoint
         const taken = await capture({ git: this.#options.git, ledger, thread, repoRoot: root, branch, folder: scratch })
-        if (kept?.checkpoint.sha256 === taken.checkpoint.sha256) acknowledged.push(kept)
-        else {
+        if (kept < 0 || acknowledged[kept]!.checkpoint.sha256 !== taken.checkpoint.sha256) {
           await account.sendCheckpoint(entry.cloudThread, taken.checkpoint, taken.file)
           const now: Acknowledged = { root, checkpoint: taken.checkpoint, unpushed: taken.unpushed, left: taken.left, versions: taken.versions, ...folder && { folder }, ...url && { url }, at: Date.now() }
-          acknowledged.push(now)
+          if (kept >= 0) acknowledged[kept] = now
+          else acknowledged.push(now)
+          entry.acknowledged = acknowledged
           sent ??= taken.checkpoint.sha256
           hostLog("readiness", "a Thread's own changes went to the cloud", {
             thread,
@@ -593,8 +591,6 @@ export class CloudReadiness {
         await this.#disk(rm(scratch, { recursive: true, force: true }))
       }
     }
-    // A deadline or a failed second send must leave the last complete group intact.
-    entry.acknowledged = acknowledged
     this.#captured.set(thread, { at: Date.now(), fingerprints })
     return sent
   }

@@ -274,16 +274,6 @@ test("a project folder: each repository's own checkpoint, only the one that chan
   assert.deepEqual((await settling(w.readiness.acknowledged("local-1")))?.acknowledged.map((each) => each.root), ["/project/api", "/project/web"])
 })
 
-test("a deadline between project sends never names the first repository alone", async () => {
-  const w = world({ roots: ["/project/api", "/project/web"], sendMs: 300 })
-  w.readiness.wrote("c-1")
-  await pass(AFTER_WRITE_MS + 450)
-  assert.equal(w.sent.length, 1)
-  assert.equal(await settling(w.readiness.noteCheckpoint("local-1")), undefined)
-  await pass(400)
-  assert.equal((await settling(w.readiness.noteCheckpoint("local-1")))?.sha256, w.sent[0]?.sha256)
-})
-
 test("with handing off on sleep off, a write captures nothing", async () => {
   const w = world()
   w.disable()
