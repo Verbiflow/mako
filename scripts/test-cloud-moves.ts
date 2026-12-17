@@ -787,10 +787,10 @@ async function checkpointProject() {
 }
 
 /** A Fin's parent is itself a linked project. Neither marker alone proves which repositories it belongs to. */
-async function nestedCheckpointProject() {
+async function nestedCheckpointProject(inside: string) {
   if (process.platform === "win32") return
   let service: ThreadWorktreeService
-  const s = setup("nested-checkpoints", { make: base => ({
+  const s = setup("nested-checkpoints-" + inside, { make: base => ({
     ...base, checkout: id => service.threadCheckout(id),
     session: id => {
       const session = base.session(id)
@@ -801,7 +801,7 @@ async function nestedCheckpointProject() {
   }) })
   const source = join(s.folder, "source")
   for (const name of ["api", "web"]) {
-    const path = join(source, name)
+    const path = join(source, inside, name)
     sh(root, "clone", "-q", join(s.folder, "remote.git"), path)
     sh(path, "remote", "set-url", "origin", "https://github.com/example/" + name)
   }
@@ -817,7 +817,8 @@ async function nestedCheckpointProject() {
   const parent = await create(parentId, source, "parent")
   const child = await create(s.conversation, parent.path, "child")
   assert.equal(child.project, parent.path)
-  const api = join(child.path, "api"), web = join(child.path, "web")
+  assert.equal(readFileSync(join(child.path, PROJECT_CHECKOUT_FILE), "utf8"), projectCheckoutText(inside ? parent.path : source))
+  const api = join(child.path, inside, "api"), web = join(child.path, inside, "web")
   writeFileSync(join(web, "a.txt"), "new")
   const records: DeviceCheckpoint[] = []
   const sent: string[] = []
@@ -837,7 +838,7 @@ async function nestedCheckpointProject() {
   })
   const plan = await s.moves.readyPlan(s.conversation)
   assert.equal(plan.folder, api)
-  for (excluded of [source, join(source, "web"), parent.path, join(parent.path, "api")]) await checkpoints.sweep()
+  for (excluded of [source, join(source, inside, "web"), parent.path, join(parent.path, inside, "api")]) await checkpoints.sweep()
   assert.equal(sent.length, 0)
   excluded = undefined
   const marker = join(parent.path, PROJECT_CHECKOUT_FILE)
@@ -846,14 +847,14 @@ async function nestedCheckpointProject() {
   await checkpoints.sweep()
   assert.equal(sent.length, 0)
   writeFileSync(marker, saved)
-  const backlink = join(sh(join(parent.path, "web"), "rev-parse", "--absolute-git-dir"), "gitdir")
+  const backlink = join(sh(join(parent.path, inside, "web"), "rev-parse", "--absolute-git-dir"), "gitdir")
   const original = readFileSync(backlink)
   writeFileSync(backlink, join(web, ".git"))
   await checkpoints.sweep()
   assert.equal(sent.length, 0, "a valid child cannot stand in for its parent's backlink")
   writeFileSync(backlink, original)
   const rows = s.threads.worktrees()
-  const duplicate = rows.find(row => row.path === join(parent.path, "web"))!
+  const duplicate = rows.find(row => row.path === join(parent.path, inside, "web"))!
   const ambiguous = mock.method(s.threads, "worktrees", () => [...rows, duplicate])
   try {
     await checkpoints.sweep()
@@ -866,14 +867,15 @@ async function nestedCheckpointProject() {
   assert.equal(records[0]?.project, child.path)
   assert.equal(records[0]?.checkpoint.branch, "child")
   assert.equal(records[0]?.others?.[0]?.path, web)
-  excluded = join(source, "web")
+  excluded = join(source, inside, "web")
   checkpoints.started(s.conversation)
   await checkpoints.sweep()
   assert.deepEqual(dropped, [s.thread])
 }
 
 try {
-  await nestedCheckpointProject()
+  await nestedCheckpointProject("")
+  await nestedCheckpointProject("packages")
   await checkpointProject()
   for (const scenario of [...admissionFailures, "default", "missing-default", "named", "mixed", "missing-name", "wrong-name", "wrong-harness", "expired", "changed",
     "all", "four", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in", "stage-failed", "slow-stage"] as const) {

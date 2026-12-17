@@ -62,7 +62,8 @@ A project-folder Thread's checkpoint holds only its own changes, read from the a
 For a Thread already in a linked project worktree, a change in any repository needs the complete group.
 The host checks the registered folders against both project layouts and verifies each Git worktree and origin.
 When a parent is itself a linked project, the host follows its registered slots back to the original project.
-Each level must agree on the parent, relative paths, project marker, Git backlinks and origins. Ambiguous
+Each level must agree on the parent, relative paths, project marker, Git backlinks and origins. If all slots
+are in subfolders, the marker names the immediate parent. Otherwise it names the original project. Ambiguous
 or missing parents, cycles and chains beyond 16 linked parents stop capture. Opting out at any level applies
 to the whole group, including a repeat of its record when a turn starts.
 It screens each index, working tree and unpushed history under the same checkpoint policy. Even a clean sibling

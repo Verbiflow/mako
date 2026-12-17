@@ -594,7 +594,10 @@ export class CloudCheckpoints {
       await checkProjectSource(source, groups.at(-2)?.root ?? plan.project)
       let here = plan.project
       for (const group of groups) {
-        await checkProjectLinks({ root: source.root, members: group.members }, here, groups.length > 1 ? "required" : "optional")
+        // ThreadWorktreeService.homeOf follows a project through its direct children. With all
+        // slots deeper, the marker names the registered immediate parent instead of the original.
+        const root = group.members.some(row => dirname(row.path) === here) ? source.root : group.root
+        await checkProjectLinks({ root, members: group.members }, here, groups.length > 1 ? "required" : "optional")
         const found = await discoverRepositories(here)
         if (found.limited || found.roots.length !== members.length ||
             group.members.some(member => !found.roots.includes(member.path))) throw new Error("The project worktrees changed during capture.")
