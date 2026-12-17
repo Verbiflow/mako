@@ -212,7 +212,7 @@ export class ReadingCopies {
         const records = this.#views.stamp(path)
         if (!records) throw new Error("The Session is not available to read.")
         const stamp = `${records}\n${this.#views.translator(session.harness)}`
-        const copied = this.#copied.get(key) ?? await this.#fromFile(key, file)
+        const copied = this.#copied.get(key) ?? await this.#fromFile(session, file)
         if (copied?.stamp !== stamp) await this.#copy({ ...session, path }, key, file, stamp, signal)
         if (this.#copied.get(key)?.stamp !== stamp) throw new Error("The Session changed while it was being read.")
       },
@@ -369,7 +369,7 @@ export class ReadingCopies {
       if (!records) continue
       const stamp = `${records}\n${this.#views.translator(session.harness)}`
       const file = copyFile(this.#folder, session.harness, session.nativeId)
-      const copied = this.#copied.get(key) ?? (await this.#fromFile(key, file))
+      const copied = this.#copied.get(key) ?? (await this.#fromFile(session, file))
       if (copied?.stamp === stamp) continue
       const now = this.#now()
       // One at work, or worked in today, goes again within seconds of a change: a turn that just ended is the one another
@@ -394,7 +394,7 @@ export class ReadingCopies {
         const stamp = this.#views.stamp(path)
         if (!stamp) return true
         const key = keyOf(session)
-        const copied = this.#copied.get(key) ?? await this.#fromFile(key, copyFile(this.#folder, session.harness, session.nativeId))
+        const copied = this.#copied.get(key) ?? await this.#fromFile(session, copyFile(this.#folder, session.harness, session.nativeId))
         return copied?.stamp === `${stamp}\n${this.#views.translator(session.harness)}`
       })
       if (this.#scope !== scope) return
@@ -427,15 +427,17 @@ export class ReadingCopies {
     this.#wake = { timer }
   }
 
-  async #fromFile(key: string, file: string): Promise<Copied | undefined> {
+  async #fromFile(session: Pick<Wanted, "harness" | "nativeId">, file: string): Promise<Copied | undefined> {
+    // A display file can outlive its capture. A matching header alone would leave nothing for the uploader.
+    if (!this.#uploads?.held(session.harness, session.nativeId)) return undefined
     // Written and not yet captured (the capture failed, or the host stopped between them): its header's stamp is the
     // Session's, but the store, and so the account, holds the copy before. Written and captured again at its turn.
     if (await stat(uncapturedMark(file)).then(() => true, () => false)) return undefined
     const header = await readCopyHeader(file)
-    if (!header) return undefined
+    if (!header || header.harness !== session.harness || header.nativeId !== session.nativeId) return undefined
     const bytes = (await stat(file).catch(() => null))?.size ?? 0
     const copied = { stamp: header.stamp, at: header.at, bytes }
-    this.#copied.set(key, copied)
+    this.#copied.set(keyOf(session), copied)
     return copied
   }
 
@@ -474,11 +476,13 @@ export class ReadingCopies {
     // one go held it 1 to 7 s. The source stays open through the last slice even if a newer view replaces it.
     const frames = this.#frames
     const slices = async function* () {
-      for (let start = 0; start < view.total; start += COPY_SLICE_ENTRIES) {
-        const lines = await view.json(start, Math.min(view.total, start + COPY_SLICE_ENTRIES), frames)
+      for (let start = 0; start < header.total; start += COPY_SLICE_ENTRIES) {
+        const end = Math.min(header.total, start + COPY_SLICE_ENTRIES)
+        const lines = await view.json(start, end, frames)
+        if (lines.length !== end - start) throw new Error("A page of the Session was incomplete.")
         // Stopping ends the write before its head goes: one written in place keeps the head before, out of date.
         if (stopped()) throw new Error("stopped")
-        if (lines.length) yield lines.flatMap((line) => [line, NEWLINE])
+        yield lines.flatMap((line) => [line, NEWLINE])
       }
       if (stopped()) throw new Error("stopped")
     }

@@ -223,6 +223,14 @@ The owner also requests a reading copy for each eligible Session it can still lo
 Both forms require the same native Session claim and the matching destination. An original without a
 readable path can still go. Settings › Maintenance shows progress for originals.
 
+A journal can have several native bindings. Its history listing names the current one.
+The owner also queues earlier bindings by their own last activity when the catalog
+confirms the same Session, Thread and parent. The current account must claim each
+identity separately. An archive, a move, a changed path or a retired record cannot
+supply an earlier binding for upload. A display file without a captured version is
+drawn again. The writer checks each page against the number of entries it requested
+before publishing a new copy.
+
 Live work goes first, then the rest of the window. Older work follows in activity order, newest first.
 Capturing an old transcript today leaves its place unchanged. Originals without activity evidence follow
 dated work. A new capture during a background push lets the rest of that pass go before it goes again.

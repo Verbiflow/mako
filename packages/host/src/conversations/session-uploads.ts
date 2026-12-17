@@ -87,7 +87,8 @@ export function uploadScope(
   const rosters = new Map<string, ReportedSession>()
   const parents = new Map<string, number>()
   const listed = new Set(rows.map(row => row.session))
-  for (const row of inventory ? [...rows, ...inventory.unlisted] : rows) {
+  const owned = inventory ? [...rows, ...inventory.unlisted] : rows
+  for (const row of owned) {
     if (row.fins || hasOwnerRoster(row)) rosters.set(row.thread, row)
     if (!row.nativeId) continue
     const key = `${row.harness}\n${row.nativeId}`
@@ -99,6 +100,10 @@ export function uploadScope(
     if (tier && path) parents.set(row.thread, at)
     ranked.push({ key, harness: row.harness, nativeId: row.nativeId, thread: row.thread, path, tier, at, moved })
   }
+  // The Thread store remembers every binding of a Fin. Only its current work may use the live lane.
+  const earlier = new Set<string>()
+  for (const row of inventory?.archive ?? []) if (row.parent && row.readingPath && row.nativeId)
+    earlier.add(`${row.harness}\n${row.nativeId}`)
   for (const thread of new Set([...parents.keys(), ...rosters.keys()])) {
     const children = agents.get(thread)
     if (!children) continue
@@ -108,8 +113,9 @@ export function uploadScope(
     for (const { harness, nativeId } of children) {
       if (!nativeId) continue
       const key = `${harness}\n${nativeId}`
+      if (earlier.has(key)) continue
       const ref = finOf?.(thread, harness, nativeId)
-      if (inventory && (!inventory.natives.has(key) || (ref?.sessionId && inventory.natives.get(key) !== ref.sessionId))) continue
+      if (inventory && (!inventory.natives.has(key) || (finOf && inventory.natives.get(key) !== ref?.sessionId))) continue
       const fin = ref && fins.get(ref.threadId)
       if (!fin && complete) continue
       // A legacy roster may have no activity for this child. It can follow a recent parent, never inherit busy.
@@ -120,19 +126,25 @@ export function uploadScope(
       ranked.push({ key, harness, nativeId, path, thread, tier, at, moved: at })
     }
   }
-  // A nested Fin may have no parent in the rail. The owner can still supply a
-  // reading copy after checking today's placement and the exact published Session.
+  // A nested Fin, older binding or standalone Session may have no rail row of its own.
+  // Check the current placement again because the archive only refreshes on a whole report.
   if (inventory?.archive?.length) {
     const known = new Set(ranked.map(row => row.key))
-    for (const { session, harness, nativeId, thread, activityAt, parent } of inventory.archive) {
+    const journals = new Map(owned.map(row => [row.session, row]))
+    for (const { session, harness, nativeId, thread, activityAt, parent, readingPath, conversation, generation } of inventory.archive) {
       if (!nativeId) continue
       const key = `${harness}\n${nativeId}`
       if (known.has(key) || inventory.natives.get(key) !== session) continue
+      if (readingPath && !parent) {
+        const held = journals.get(session)
+        if (!held || held.conversation !== conversation || held.generation !== generation || held.thread !== thread ||
+            held.move || held.state === "moving") continue
+      }
       const fin = parent && finOf?.(parent.thread, harness, nativeId)
       if (parent && (fin?.threadId !== thread || fin.sessionId !== session)) continue
       const path = parent ? fin?.path : pathOf(harness, nativeId)
       const at = Date.parse(activityAt)
-      if (!path || !Number.isFinite(at)) continue
+      if (!path || (readingPath && path !== readingPath) || !Number.isFinite(at)) continue
       ranked.push({ key, harness, nativeId, thread, path, at, moved: at })
     }
   }
@@ -176,7 +188,7 @@ export class SessionUploads {
   /** The catalog's status as it last answered: a read that fails, as one the catalog's process is too busy to answer in time, shows and hides nothing. */
   #catalog: CatalogSyncStatus | null = null
   /** The scope as last worked out, with what it was made from. */
-  #looked: { at: number; until: number; scope: SyncScope; rows: readonly ReportedSession[]; power: PowerReading; version: string; natives?: ReadonlyMap<string, string> } | undefined
+  #looked: { at: number; until: number; scope: SyncScope; rows: readonly ReportedSession[]; power: PowerReading; version: string; natives?: ReadonlyMap<string, string>; archive?: readonly ArchiveSource[] } | undefined
   /**
    * Failures already logged, by when they began and what: the catalog keeps each Session's newest until it's pushed,
    * and one tried again keeps when it began (`since`), so it's logged once rather than at every try.
@@ -270,11 +282,12 @@ export class SessionUploads {
     const looked = this.#looked
     const now = this.#sources.now()
     const natives = this.#sources.natives?.()
+    const archive = this.#sources.archive?.()
     if (looked && now >= looked.at && now < looked.until && version !== undefined && looked.rows === rows &&
-        looked.power === power && looked.version === version && looked.natives === natives &&
+        looked.power === power && looked.version === version && looked.natives === natives && looked.archive === archive &&
         (!natives || (looked.scope.inventory?.enrollment === enrollment && looked.scope.inventory?.copies === links.copies.id && looked.scope.inventory.originals === links.originals.id))) return looked.scope
     const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), now, this.#sources.agents?.(), this.#sources.fins?.(),
-      natives && { natives, enrollment, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive: this.#sources.archive?.() })
+      natives && { natives, enrollment, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive })
     const scopeKey = JSON.stringify(scope)
     if (scopeKey !== this.#scopeKey) {
       await this.#sources.scope(scope)
@@ -285,7 +298,7 @@ export class SessionUploads {
         hostLog("sync", scope.paused ? "catching up waits: on a low battery or in Low Power Mode" : "catching up goes on", { sessions: scope.sessions.length })
       }
     }
-    this.#looked = version === undefined ? undefined : { at: now, until: nextSyncChange(rows, now, true), scope, rows, power, version, natives }
+    this.#looked = version === undefined ? undefined : { at: now, until: nextSyncChange(rows, now, true), scope, rows, power, version, natives, archive }
     return scope
   }
 

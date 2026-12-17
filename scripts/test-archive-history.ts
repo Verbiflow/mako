@@ -7,7 +7,7 @@ import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { historyAccess } from "@mako/host/conversations/history-access"
 import { nativeConversation, ownedSessions, ReportWindow, type ReportSources } from "@mako/host/conversations/session-report"
 import { QuietSessions } from "@mako/host/conversations/quiet-sessions"
-import { uploadScope } from "@mako/host/conversations/session-uploads"
+import { SessionUploads, uploadScope } from "@mako/host/conversations/session-uploads"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { readArchive } from "@mako/host/usage/archive-reader"
 import { encodeChunkPack } from "@mako/protocol/records"
@@ -248,4 +248,140 @@ test("a selected display copy reads backwards without pulling originals, and rev
   assert.equal(await first.earlier(), null)
   corrupt = true
   await assert.rejects(open(), /hash names/)
+})
+
+test("older bindings of a published journal have one display path each without changing its history row", () => {
+  const now = Date.now()
+  const session = SessionIdSchema.parse(randomUUID())
+  const thread = ThreadIdSchema.parse(randomUUID())
+  const conversation = randomUUID()
+  const age = (n: number) => new Date(now - SYNC_WINDOW_MS - n * 1000).toISOString()
+  const refs = Array.from({ length: 158 }, (_, n) => ({
+    sessionId: session, threadId: thread, path: "/fixture/" + n, harness: n < 75 ? harness : "test-beta",
+    nativeId: String(n), updatedAt: age(n),
+  }))
+  const key = (ref: typeof refs[number]) => ref.harness + "\n" + ref.nativeId
+  const invalid = [
+    { archived: true }, { archived: true, cold: true }, { nativeArchived: true }, { copyOnly: true as const },
+    { sessionId: SessionIdSchema.parse(randomUUID()) }, { threadId: ThreadIdSchema.parse(randomUUID()) },
+    { parent: { thread: randomUUID(), session: randomUUID() } },
+  ]
+  const excluded = invalid.map((change, n) => ({ ...refs[0]!, nativeId: "reject-" + n, path: "/fixture/reject-" + n, ...change }))
+  const all = [...refs, ...excluded]
+  const current = refs.at(-1)!
+  const paths = new Map(all.map(ref => [key(ref), ref.path]))
+  const natives = new Map(all.map(ref => [key(ref), session]))
+  const window = new ReportWindow([refs[4]!], paths)
+  const hidden = new Set<string>()
+  let elsewhere = false
+  let moved = false
+  let reads = 0
+  const sources: ReportSources = {
+    publication: { review: true, sessions: new Set([session]), threads: new Set([thread]), conversations: new Set([conversation]), natives },
+    archive: {
+      parent: () => undefined,
+      native: missing => {
+        reads++
+        const picked = window.olderPaths(missing)
+        return all.filter(ref => picked.has(ref.path))
+      },
+    },
+    summaries: () => [{
+      session: { id: conversation, nativeId: current.nativeId, harness: current.harness, cwd: "/fixture", status: "ready",
+        connection: "connected", modes: [], currentMode: null, configOptions: [] },
+      createdAt: now - 2 * SYNC_WINDOW_MS, revision: 1, nativePaths: all.map(ref => ref.path),
+      nativeIds: all.map(ref => ({ provider: ref.harness, nativeId: ref.nativeId })),
+    }],
+    now: () => now, native: () => window.rows, work: () => [], activity: () => undefined, hidden: () => hidden,
+    lastMoved: () => undefined, placement: () => ({ thread, session }),
+    executions: ids => new Map(ids.map(id => [id, { state: elsewhere ? "elsewhere" : "here", generation: 1,
+      owner: { kind: "device", device: DeviceIdSchema.parse(device) } }])),
+    titles: () => new Map(), waitingOn: () => undefined,
+  }
+  let activity = now - 1000
+  const scope = () => {
+    let archive: Parameters<QuietSessions["update"]>[2]
+    let unlisted: ReturnType<typeof ownedSessions> = []
+    const rows = ownedSessions({ ...sources, lastMoved: () => activity, unlisted: rest => { unlisted = rest } }, (_quiet, history, readings) => {
+      assert.deepEqual(history?.map(row => row.nativeId), hidden.size || elsewhere ? [] : [current.nativeId])
+      archive = readings
+    })
+    return uploadScope(rows, { onBattery: false, lowPower: false, percent: undefined },
+      (name, id) => moved ? "/another" : window.path(name, id), now, new Map(), undefined,
+      { natives, copies: "copies", originals: "originals", unlisted, archive })
+  }
+  const first = scope()
+  assert.deepEqual(first.sessions.map(row => row.nativeId), [current.nativeId])
+  const expected = refs.slice(0, -1).map(ref => ({ key: key(ref), path: ref.path }))
+  assert.equal(first.inventory?.readings?.length, expected.length)
+  assert.deepEqual(first.inventory?.readings, expected)
+  assert.equal(reads, 1)
+  const executions = sources.executions
+  sources.executions = () => new Map()
+  assert.deepEqual(scope().inventory?.readings, [], "a claimed binding still needs a current local execution")
+  sources.executions = executions
+  activity = now - 2 * SYNC_WINDOW_MS
+  const expired = scope()
+  assert.equal(expired.sessions.length, 0)
+  assert.deepEqual(expired.inventory?.readings, [...expected, { key: key(current), path: current.path }])
+  activity = now - 1000
+  natives.delete(key(refs[1]!))
+  assert.deepEqual(scope().inventory?.readings, expected.filter(row => row.key !== key(refs[1]!)))
+  moved = true
+  assert.deepEqual(scope().inventory?.readings, [])
+  moved = false
+  hidden.add(threadArchiveKey({ kind: "live", id: conversation }))
+  assert.deepEqual(scope().inventory?.readings, [])
+  hidden.clear()
+  elsewhere = true
+  assert.deepEqual(scope().inventory?.readings, [])
+})
+
+test("a changed history inventory takes effect even with the same live list, destinations and version", async () => {
+  const session = randomUUID()
+  const nativeId = randomUUID()
+  const key = harness + "\n" + nativeId
+  const item = { nativeId, session, thread: randomUUID(), harness, generation: 1, conversation: nativeConversation(session),
+    kind: "native" as const, activityAt: new Date(Date.now() - SYNC_WINDOW_MS - 1).toISOString() }
+  let archive = [item]
+  const rows: ReturnType<typeof ownedSessions> = []
+  const natives = new Map([[key, session]])
+  const paths: string[][] = []
+  const copies = { id: "copies", base: "https://example.com", authorization: randomUUID() }
+  const uploads = new SessionUploads({
+    rows: () => rows, archive: () => archive, natives: () => natives, path: () => "/fixture/older",
+    scopeVersion: () => "one", links: async () => ({ state: "on", copies, originals: { ...copies, id: "originals" } }),
+    power: async () => ({ onBattery: false, lowPower: false, percent: undefined }),
+    scope: async scope => { paths.push(scope.inventory?.readings?.map(row => row.path) ?? []) },
+    copies: async () => {}, originals: async () => {}, status: async () => null, now: Date.now, backfill: async () => undefined,
+  })
+  await uploads.tick()
+  archive = []
+  await uploads.tick()
+  archive = [{ ...item, session: randomUUID() }]
+  await uploads.tick()
+  archive = [item]
+  await uploads.tick()
+  assert.deepEqual(paths, [["/fixture/older"], [], ["/fixture/older"]])
+})
+
+test("a working Fin never promotes its previous binding or one without a placed Session", () => {
+  const now = Date.now()
+  const activityAt = new Date(now).toISOString()
+  const parent = { thread: randomUUID(), session: randomUUID() }
+  const child = { thread: randomUUID(), session: randomUUID() }
+  const roster = [{ ...parent, generation: 1, conversation: randomUUID(), harness, createdAt: activityAt,
+    activityAt, state: "idle" as const, fins: [{ thread: child.thread, name: "Fin", harness,
+      state: { kind: "working" as const }, startedAt: activityAt }] }]
+  const refs = ["current", "prior", "missing"].map(nativeId => ({ nativeId, harness }))
+  const earlier = { ...child, parent, generation: 1, conversation: randomUUID(), harness, nativeId: "prior",
+    activityAt: new Date(now - 2 * SYNC_WINDOW_MS).toISOString(), readingPath: "/fixture/prior" }
+  const scope = uploadScope(roster, { onBattery: true, lowPower: false, percent: 90 }, () => undefined, now,
+    new Map([[parent.thread, refs]]), (_, _harness, id) => ({
+      path: "/fixture/" + id, threadId: child.thread, sessionId: id === "missing" ? undefined : child.session,
+    }), { copies: "copies", originals: "originals", unlisted: [], archive: [earlier],
+      natives: new Map(refs.map(ref => [harness + "\n" + ref.nativeId, child.session])) })
+  assert.deepEqual(scope.sessions.map(row => row.nativeId), ["current"])
+  assert.equal(scope.inventory?.history, "paused")
+  assert.deepEqual(scope.inventory?.readings?.map(row => row.path), [earlier.readingPath])
 })
