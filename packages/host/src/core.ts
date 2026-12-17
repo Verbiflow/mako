@@ -65,6 +65,7 @@ import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
+import { PEER_FILES_DENIED } from "./contracts/host-connection.js"
 import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
@@ -86,7 +87,7 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, digestFollowsReadings, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, setUpBuild, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice, DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf, macIdleSeconds, readMacBanners } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, DesktopHistory, type CloudAccount, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, digestFollowsReadings, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, setUpBuild, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice, DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf, macIdleSeconds, readMacBanners } from "./usage/index.js"
 import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, ToolDelivery, PendingNotes, WriteHolds, harnessCloud, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineDesktopAnswer, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
@@ -108,7 +109,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyProject, conversationShown, finAsking, ownedSessions, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyProject, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, accountMcpServers, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, accountRulesRoot, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
@@ -1073,6 +1074,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const quietSessions = new QuietSessions(() => late.cloud, (folder) => historyProject(checkoutRepositories, folder))
   // Replace the same Threads as the live list. The upload inventory also needs activity outside its cut.
   const unlisted = new Map<string, ReturnType<typeof ownedSessions>>()
+  let archiveReadings: ArchiveSource[] = []
   // Incremental reports select the same account as the whole inventory.
   const reportedRows = (conversations?: ReadonlySet<string>, paths?: ReadonlySet<string>) => {
     const live = late.conversations?.live
@@ -1086,7 +1088,18 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     if (conversations && !affected) return undefined
     const only = affected?.only
     const allowed = deviceInventory ? publication() : undefined
+    const state = late.cloud?.sessionAccount?.()?.state
     const make = () => ownedSessions({
+      archive: !only && deviceInventory && state?.status === "signed-in" && state.account.entitlements.includes("cloud") ? {
+        native: missing => {
+          const paths = window.olderPaths(missing)
+          return paths.size ? catalog.reviewRows(paths) : []
+        },
+        parent: thread => {
+          const edge = store.edges().of(thread)
+          if (listedUnderApex(edge) && !edge.placed) return { thread: edge.parent, session: edge.parentSession }
+        },
+      } : undefined,
       publication: allowed,
       unlisted: deviceInventory ? rows => {
         if (affected) for (const thread of affected.threads) unlisted.delete(thread)
@@ -1131,8 +1144,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       roster: (id) => late.conversations?.agents?.roster(id),
       apex: (thread, id) => late.conversations?.apexes?.listed(thread, id),
       now: Date.now,
-    }, only || config.machineAgentFd !== undefined ? undefined : (quiet) => {
-      void quietSessions.update(quiet, allowed?.review).catch(() => hostWarn("history", "Older Session metadata will be checked again on the next full report."))
+    }, only || config.machineAgentFd !== undefined ? undefined : (quiet, archive) => {
+      archiveReadings = archive?.filter(row => row.parent || row.kind === "native") ?? []
+      void quietSessions.update(quiet, allowed?.review, archive).catch(() => hostWarn("history", "Older Session metadata will be checked again on the next full report."))
     })
     // The folders a whole making asks for are the ones read again (`listing`); a few rows' making leaves them as they are.
     const rows = only ? make() : repositories.listing(make)
@@ -1246,6 +1260,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     uploads = new SessionUploads({
       rows: () => sessions.listed(),
       unlisted: () => [...unlisted.values()].flat(),
+      archive: () => archiveReadings,
       enrollment,
       natives: () => publication().natives,
       path: (harness, nativeId) => reportWindow().path(harness, nativeId),
@@ -1274,7 +1289,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       hold: (path) => catalog.hold(path),
       backfill: () => readBackfill(records),
       now: Date.now,
-      statusChanged: () => {
+      statusChanged: status => {
+        if (status.state === "synced" && status.lastSuccessAt && quietSessions.uploaded(status.lastSuccessAt)) sessions.changed()
         void late.turnOn?.changed()
         viewHints.changed("sync", ["status"])
       },
@@ -4395,6 +4411,17 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     if (!store || !current || !publicationOwner()) return
     return { store, enrollment: current, published: publication(), hidden: threads.archives.hidden(), summary: (id: string) => live.listedOne(id) }
   }
+  const desktopHistory = new DesktopHistory({
+    cloud: () => deviceInventory ? late.cloud : undefined,
+    listed: () => cloudConversations?.listedRows() ?? [],
+    folder: client => {
+      const tab = workspaceClients.opened(client)?.active
+      return tab?.elsewhere ? undefined : tab?.workspace
+    },
+    project: folder => historyProject(checkoutRepositories, folder),
+  })
+  desktopHistory.declare(methods)
+
   const reading = new ReadingPublisher({
     cloud: deviceInventory ? late.cloud : undefined, access: peerHistory, reported: () => sessions.listed(),
     listed: () => cloudConversations?.listedRows() ?? [], stopping: shell.stopping.signal,
@@ -4409,6 +4436,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareReadingSettings(methods, reading, scheduleReading)
   if (deviceInventory) {
     const stop = late.cloud?.onThreadListings?.(notice => {
+      if (desktopHistory.invalidate(notice)) emit({ type: "cloud-history-invalidated" })
       if (notice === "linked" || notice !== "account-changed" && "event" in notice && notice.event.type === "sessions-listed")
         scheduleReading()
     })
@@ -4429,7 +4457,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     ...deviceInventory && { peerHistory },
     workspacePermission: async (device, thread, digest, proof) => {
-      const denied = "Check file access in Settings → Devices on the computer running this Thread."
+      const denied = PEER_FILES_DENIED
       if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) throw new Error(denied)
       for (const signed of [proof?.auth, proof?.hybrid]) {
         if (signed && (signed.cert.issuer.kind !== "device" || signed.cert.issuer.device !== device)) throw new Error(denied)
@@ -4895,6 +4923,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       workspaceMovers.outputHints?.reconcile()
       shell.terminals.current()?.release(client)
       remoteTerminals?.released(client)
+      desktopHistory.disconnect(client)
       cloudConversations?.disconnected(client)
       void workspaceClients.release(client)
     },

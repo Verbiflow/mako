@@ -281,6 +281,7 @@ const reads = [
   "mako:cloud-turn-on-check",
   /** May refresh the connection token, which another caller would have refreshed the same way. */
   "mako:cloud-devices",
+  "mako:cloud-history",
   "mako:cloud-browser-sessions",
   /** The account's shared Threads as it lists them. */
   "mako:shares",

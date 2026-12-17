@@ -232,6 +232,9 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
   })
   return {
     lifecycle,
-    dispose: stopTicking,
+    dispose() {
+      stopTicking()
+      return updates.stop()
+    },
   }
 }

@@ -186,7 +186,7 @@ export async function cancelQueuedEdit(key: string): Promise<QueuedEdit | undefi
  */
 export async function saveQueuedEdit(edit: QueuedEdit, text: string, attachments: PromptAttachment[] | undefined, over?: string): Promise<void> {
   try {
-    await editQueuedPrompt(edit.target, { id: edit.requestId, text: over ?? edit.expectedText }, { kind: "edit", text, ...(attachments && { attachments }) })
+    await editQueuedPrompt(edit.target, { id: edit.requestId, text: over ?? edit.expectedText }, { kind: "edit", text, ...(attachments && { attachments }) }, edit.waiting)
   } catch (error) {
     await readQueueAgain(edit.target)
     throw error

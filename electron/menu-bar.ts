@@ -93,7 +93,11 @@ export class MenuBar {
     if (revision !== this.revision || !this.tray) return
     this.reachable = lifecycle !== null
     if (lifecycle) this.lifecycle = lifecycle
-    else this.dependencies.missed(this.lifecycle?.operation)
+    else {
+      // A missed lifecycle read can quit a menu-only desk and dispose its tray synchronously.
+      this.dependencies.missed(this.lifecycle?.operation)
+      if (!this.tray) return
+    }
     const look = menuBarLook(this.lifecycle, this.reachable)
     const key = `${look.working}|${look.tooltip}`
     if (key === this.look) return

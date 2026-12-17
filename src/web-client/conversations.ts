@@ -30,7 +30,7 @@ import { stepHeard } from "./moves"
 import { accountListStore } from "./account-list"
 import type { WebSession } from "./threads"
 import { webHarnessDescriptors } from "./descriptors"
-import type { CopyAnswer } from "@mako/host/contracts/copy-history"
+import { copyRefusals, queueOnly, type CopyAnswer } from "@mako/host/contracts/copy-history"
 import { WebCopies } from "./copies"
 import { note } from "./probe"
 import { heardWebPlan, webApexesStore, webPlanOf } from "./apexes"
@@ -231,11 +231,12 @@ export class WebConversations {
       how.copy = true
       return this.#fromCopy(row, channel, args)
     }
+    if (queueOnly(channel, args)) throw new Error(copyRefusals.returned)
     try {
       if (channel === "mako:read-live-file") return await this.#readable(conversation, await this.call(conversation, channel, args))
       return await this.call(conversation, channel, args)
     } catch (error) {
-      if (!(error instanceof OwnerUnavailableError) || !row || !mac) throw error
+      if (!(error instanceof OwnerUnavailableError) || error.unconfirmed || !row || !mac) throw error
       this.#asleep.set(mac, Date.now() + ASLEEP_MS)
       CONSOLE_LOG.info("a Mac is off; its conversation is read from its copy", { conversation, mac, channel })
       this.#watchForWaking(mac)

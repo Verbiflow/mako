@@ -1,3 +1,5 @@
+import { useCloudHistory } from "@/state/cloud-account"
+import { search } from "@/state/search"
 import { useRailProjects, setProjectHidden, togglePinnedProject } from "@/state/rail-projects"
 import { pinnedRowKeys } from "@/state/rail-pins"
 import { useHarnessIdentity } from "@/lib/harness-label"
@@ -1249,6 +1251,7 @@ export function FolderMenuItems({ folder, closed, hidden, movable, onToggle, onN
 }) {
   // A window that routes reaches the folder's computer through its Sessions alone: no app setup, no editor of its own.
   const routed = useWindowRoutes((state) => state.routes !== null)
+  const cloud = useCloudHistory()
   return (
     <>
       {onNew ? (
@@ -1259,6 +1262,11 @@ export function FolderMenuItems({ folder, closed, hidden, movable, onToggle, onN
       {onPin ? (
         <MenuItem onSelect={onPin}>
           {folder.pinned ? <PinOffIcon className="size-3.5" /> : <PinIcon className="size-3.5" />}{folder.pinned ? "Unpin project" : "Pin project"}
+        </MenuItem>
+      ) : null}
+      {cloud && folder.current && !routed && !folder.remote ? (
+        <MenuItem onSelect={() => search.history(folder.cwd)}>
+          <SearchIcon className="size-3.5" />Project Cloud history
         </MenuItem>
       ) : null}
       <MenuItem onSelect={onToggle}>

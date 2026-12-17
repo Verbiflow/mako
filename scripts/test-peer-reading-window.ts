@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
+import { withHostClient } from "@mako/host/base/host-client"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { peerPage, peerSnapshot, type PeerReadingRow } from "@mako/host/conversations/peer-reading-page"
 import { PeerReadingStore, readingId } from "@mako/host/conversations/peer-reading-store"
@@ -14,7 +15,8 @@ import { setImmediate as turn } from "node:timers/promises"
 import { PeerReadingWindow, type PeerReadingOptions } from "@mako/host/conversations/peer-reading-window"
 import { CopyHistory, type CopyCapture } from "@mako/host/contracts/copy-history"
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
-import { readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
+import { HistoryRecords } from "@mako/host/contracts/history-pages"
+import { LIVE_HISTORY_CHUNK_CHARS, LiveHistoryReadSchema, readHistoryParts, type LiveHistoryRead, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 
 function folder(t: TestContext) {
   const path = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "peer-reading-"))
@@ -182,6 +184,108 @@ test("a malformed cursor or a never-ending multipart answer cannot advance the c
   assert.equal(calls, 8)
 })
 
+test("interrupted peer pages cannot exhaust the owner or replace a window's pinned answer", async () => {
+  const row = listed()
+  const source = snapshot(row)
+  source.blocks = [{ type: "text", text: "x".repeat(600_000) }]
+  const owner = new LiveHistoryReader()
+  const read = (input: LiveHistoryRead) => owner.read(row.conversation, LiveHistoryReadSchema.parse(input), async () => source)
+  const active = await read({ kind: "snapshot", wide: true })
+  assert.ok(active.next)
+  const interrupted = new Error("peer disconnected")
+  let abandoned = ""
+  for (let attempt = 0; attempt < 40; attempt++) {
+    await assert.rejects(peerPage(row, undefined, async input => {
+      if (input.kind === "part") throw interrupted
+      const first = await read(input)
+      abandoned ||= first.record
+      return first
+    }), interrupted)
+  }
+  await assert.rejects(read({ kind: "part", record: abandoned, offset: active.next }), /expired/)
+  const part = { kind: "part" as const, record: active.record, offset: active.next }
+  await assert.rejects(owner.read("other", part, async () => source), /expired/)
+  const last = await read(part)
+  assert.equal(last.next, null)
+  assert.deepEqual(await read(part), last)
+  const entry = (await peerPage(row, undefined, read))?.entries[0]
+  assert.ok(entry?.type === "text" && entry.text === "x".repeat(600_000))
+})
+
+test("a passive earlier page obeys both limits, releases its last part and cannot cross conversations", async () => {
+  const row = listed()
+  const source = snapshot(row)
+  source.blocks.unshift({ type: "text", text: "界".repeat(710_000) })
+  const owner = new LiveHistoryReader()
+  const read = (input: LiveHistoryRead) => owner.read(row.conversation, input, async () => source)
+  const first = await peerPage(row, undefined, read)
+  assert.ok(first?.next)
+  assert.equal(await peerPage(row, first.next, read), undefined)
+  const earlier = { ...first.next, passive: "peer" as const }
+  assert.equal((await read(earlier)).next, null)
+  const current = { ...source, revision: 2, blocks: [{ type: "text" as const, text: "x".repeat(600_000) }] }
+  const page = await owner.read(row.conversation, { kind: "snapshot", wide: true, passive: "peer" }, async () => current)
+  assert.ok(page.next)
+  const part = { kind: "part" as const, record: page.record, offset: page.next }
+  await assert.rejects(owner.read("other", part, async () => current), /expired/)
+  assert.equal((await read(part)).next, null)
+  await assert.rejects(read(part), /expired/)
+})
+
+test("a replay behind the part cache cannot reopen a finished read and a serialization failure frees its slot", async () => {
+  const records = new HistoryRecords()
+  const input = { kind: "snapshot" as const }
+  const value = { type: "text" as const, text: "x".repeat(8 * LIVE_HISTORY_CHUNK_CHARS) }
+  const first = records.open("one", value)
+  records.part("one", first.record, 8 * LIVE_HISTORY_CHUNK_CHARS)
+  assert.deepEqual(records.part("one", first.record, 0), first)
+  const invalid = { ...value, at: Number.NaN }
+  const failed = records.open("one", invalid)
+  assert.throws(() => records.part("one", failed.record, 8 * LIVE_HISTORY_CHUNK_CHARS), /JSON/)
+  assert.equal(records.holds("one", failed.record), false)
+  const wait = Promise.withResolvers<null>()
+  const pending = Array.from({ length: 32 }, () => records.read("one", input, false, () => wait.promise))
+  wait.resolve(null)
+  await Promise.all(pending)
+})
+
+test("simultaneous gateway reads reserve capacity before capture and leave room for local windows", async () => {
+  const row = listed()
+  const source = snapshot(row)
+  source.blocks = [{ type: "text", text: "x".repeat(300_000) }]
+  const owner = new LiveHistoryReader()
+  const wait = Promise.withResolvers<void>()
+  let opened = 0
+  const read = (input: LiveHistoryRead) => owner.read(row.conversation, input, async () => {
+    opened++
+    await wait.promise
+    return source
+  })
+  const gateway = (input: LiveHistoryRead) => withHostClient("gateway:desktop:peer", () => read(input))
+  const old = Promise.allSettled(Array.from({ length: 40 }, () => gateway({ kind: "snapshot" })))
+  const local = Promise.all(Array.from({ length: 4 }, () => read({ kind: "snapshot" })))
+  await assert.rejects(read({ kind: "snapshot" }), /still finishing/)
+  assert.equal(opened, 32)
+  wait.resolve()
+  const remote = await old
+  const windows = await local
+  assert.equal(remote.filter(reply => reply.status === "fulfilled").length, 28)
+  for (const reply of remote) {
+    if (reply.status === "rejected") assert.match(String(reply.reason), /still finishing/)
+    else {
+      assert.ok(reply.value.next)
+      assert.equal((await gateway({ kind: "part", record: reply.value.record, offset: reply.value.next })).next, null)
+    }
+  }
+  for (const frame of windows) {
+    assert.ok(frame.next)
+    assert.equal((await read({ kind: "part", record: frame.record, offset: frame.next })).next, null)
+  }
+  const failed = new Error("capture failed")
+  for (let i = 0; i < 40; i++)
+    await assert.rejects(owner.read(row.conversation, { kind: "snapshot" }, async () => { throw failed }), failed)
+  assert.ok(await peerPage(row, undefined, gateway))
+})
 
 function clock(t: TestContext) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_800_000_000_000 })

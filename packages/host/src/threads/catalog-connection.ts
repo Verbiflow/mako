@@ -27,7 +27,7 @@ export interface ReaderExit {
 export async function connectOnDemandCatalog(signal: AbortSignal, { script, identity, start = true, writer, onStart, onExit }: { script: string; identity: string; start?: boolean; writer?: string | undefined; onStart?: () => void; onExit?: (exit: ReaderExit) => void }): Promise<DaemonClient | null> {
   const { socket } = onDemandCatalogPaths(identity)
   const connect = async () => {
-    const client = await connectDaemon(socket, 500).catch(() => null)
+    const client = await connectDaemon(socket, undefined, { probeMs: 500 }).catch(() => null)
     if (!client) return null
     if (signal.aborted || daemonIsForeign(client.stats, script, identity)) {
       client.close()

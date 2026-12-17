@@ -504,7 +504,7 @@ export class AgentHost implements GitTab {
   }
 
   async pushGit(cause: "index" | "workspace" = "workspace"): Promise<void> {
-    if (!this.foreground) return
+    if (!this.foreground || this.elsewhereFolder?.gitRefused?.()) return
     const generation = ++this.gitPushGeneration
     const workspace = this.workspace
     try {
@@ -512,7 +512,7 @@ export class AgentHost implements GitTab {
       if (generation === this.gitPushGeneration && this.workspace === workspace && this.foreground) this.emit({ type: "git", git, cause, elsewhere: this.elsewhereFolder?.conversation })
     } catch (error) {
       if (generation !== this.gitPushGeneration || this.workspace !== workspace || !this.foreground) return
-      // The next change reads Git again; the panel keeps what it last showed.
+      // Transient failures can try again on the next change. A refusal waits for an access check.
       hostWarn("git", "the workspace's status couldn't be read", { error: error instanceof Error ? error.message : String(error) })
     }
   }

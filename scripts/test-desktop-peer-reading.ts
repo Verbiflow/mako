@@ -21,13 +21,17 @@ import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRunti
 import { Git } from "@mako/git"
 import { readSignedFile } from "@mako/host/workspaces/file-readers"
 import { MediaRenditions } from "@mako/host/workspaces/media-renditions"
+import { AgentHost } from "@mako/host/workspaces/agent-host"
+import { childBackend } from "@mako/host/workspaces/watch-backend"
 import { ArtifactPreviews, ConversationFiles, OwnedFiles } from "@mako/host/workspaces/index"
 import { TurnMedia } from "@mako/host/media/index"
 import { PeerArtifacts } from "@mako/host/conversations/peer-artifacts"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
-import { AdmissionRefusedError } from "@mako/host/contracts/host-connection"
+import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
+import { AdmissionRefusedError, PEER_FILES_DENIED, PEER_REFUSALS } from "@mako/host/contracts/host-connection"
+import { QueuedPromptEditSchema } from "@mako/host/contracts/live-queue"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
 import { ACTIVITY_REPORT_MS, ownedSessions, SessionPublisher, withThreadNames, type SessionLink } from "@mako/host/conversations/session-report"
@@ -37,6 +41,7 @@ import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
+import { transcriptOwner } from "../src/state/transcript-owner"
 import { acpStore } from "../src/state/acp-state"
 import { continueNoticeChoice } from "../src/state/cloud-continues"
 import { overviewChildren } from "../src/state/apex-overview"
@@ -50,6 +55,7 @@ const unexpected = async () => assert.fail("unexpected write, hosted copy or mac
 async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
+  checkout?: string
   harness?: string
   olderRoster?: boolean
   includeChildren?: boolean
@@ -105,6 +111,10 @@ async function pair(t: TestContext, count = 1, options: {
   const row = rows.find(item => item.conversation === parent)!
   const sibling = rows.find(item => item.conversation === older)!
   assert.ok(row && sibling)
+  if (options.checkout) {
+    row.project = { folder: "/home/example/store" }
+    row.folder = options.checkout
+  }
   const catalog = new Map([["listed-parent", false]])
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
@@ -118,9 +128,10 @@ async function pair(t: TestContext, count = 1, options: {
   const events: RuntimeEvent[] = []
   const operations: { op: string; passive: boolean }[] = []
   const eventsFor = new Map<string, (notice: AccountListNotice) => void>()
+  const queued: LiveSnapshot["requests"] = []
   const page = (listed: ListedSession): LiveSnapshot => ({
     ...listedSummary(listed, "Studio", undefined), accountListed: undefined, elsewhere: undefined, fins: undefined,
-    epoch: state.epoch, revision: state.revision, requests: [], permissions: [], base: null,
+    epoch: state.epoch, revision: state.revision, requests: queued, permissions: [], base: null,
     blocks: options.long && listed.conversation === parent
       ? Array.from({ length: 161 }, (_, index) => ({ type: "text", text: "part-" + index, id: "reply-" + index }))
       : [{ type: "text", text: state.text + listed.conversation, id: "answer" }],
@@ -285,6 +296,23 @@ async function pair(t: TestContext, count = 1, options: {
         await state.before(id)
         return encodeRuntimeValue(file)
       }
+      if (channel === "mako:peer-workspace") {
+        const request = hostCallSchema(channel).parse(args)[0]
+        const listing = state.rows.find(item => item.session === request.source.session)
+        assert.ok(listing)
+        assert.equal(request.source.thread, listing.thread)
+        assert.equal(request.cwd, listing.folder)
+        await state.before(channel)
+        return encodeRuntimeValue({ cwd: listing.folder, ahead: 0, behind: 0, files: [] })
+      }
+      if (channel === "mako:live-edit-queued") {
+        if (hidden.has(threadArchiveKey({ kind: "live", id }))) throw new AdmissionRefusedError(PEER_REFUSALS.sharing)
+        const edit = QueuedPromptEditSchema.parse(args[1])
+        const request = queued.find(item => item.id === edit.requestId)
+        assert.ok(request && request.text === edit.expectedText && edit.change.kind === "edit")
+        request.text = edit.change.text
+        return encodeRuntimeValue(value)
+      }
       if (channel === "mako:live-prompt") {
         prompts.push(args)
         return encodeRuntimeValue(undefined)
@@ -356,7 +384,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { home, prompts, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { home, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -1000,6 +1028,98 @@ test("a cold reader keeps only authorized pages on a broken link and rejoins sev
   assert.deepEqual(d.state.waiting, [message])
 })
 
+test("a confirmed peer head rebinds a workspace opened under a persisted refusal", async t => {
+  const cwd = "/home/example/checkouts/fix"
+  const d = await pair(t, 1, { checkout: cwd, busy: true })
+  await d.filled()
+  const id = d.row.conversation
+  const child = d.agents[0]!.child
+  const fin = { ...d.row, harness: "claude", thread: child.thread, session: child.session, conversation: child.conversation,
+    fins: undefined, folder: cwd + "-fin" }
+  d.state.rows.push(fin)
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /no longer shared/)
+  d.state.unreachable = true
+  await d.restart()
+  const summary = d.router.summaries().find(s => s.session.id === id)!
+  assert.ok(summary.rail?.source)
+  listLive([summary])
+  t.after(() => unlistLive([id]))
+  const workspace = await d.router.folder(id, cwd)
+  assert.ok(workspace)
+  let attempts = 0
+  const tab = new AgentHost("viewer", () => {}, {
+    git: new Git(), previews: new ArtifactPreviews(() => []), watch: childBackend(), attachments: d.root,
+  })
+  t.after(() => tab.dispose())
+  await tab.setCwd(cwd, { ...workspace, call: (...args) => { attempts++; return workspace.call(...args) } })
+  const read = (channel: string) => tab.elsewhere!.call(channel, [])
+  for (const channel of ["mako:git-status", "mako:list-files"]) await assert.rejects(read(channel), /no longer shared/)
+  for (let n = 0; n < 422; n++) tab.elsewhereChanged(id)
+  assert.equal(attempts, 2, "a refused workspace must not read Git again on every burst")
+  assert.ok(!d.calls.includes("mako:peer-workspace"))
+  const other = await d.router.folder(fin.conversation, fin.folder)
+  assert.ok(other)
+  await other.call("mako:git-status", [])
+  const wrong = await d.router.folder(fin.conversation, cwd)
+  assert.ok(wrong)
+  await assert.rejects(wrong.call("mako:list-files", []), /workspace changed/)
+  assert.equal(workspace.gitRefused?.(), true, "a Fin's successful read cannot renew its parent's access")
+  const cursor = d.events.length
+  d.hidden.clear()
+  d.state.unreachable = false
+  const snapshot = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+  applyLiveSnapshot(snapshot, undefined, undefined, true)
+  assert.ok(acpStore.get().conversations[id]?.hydrated)
+  const before = transcriptOwner(id)
+  await t.waitFor(() => assert.ok(accessNotices(d.events.slice(cursor)).some(s => s.readRefusal === null)))
+  const notice = accessNotices(d.events.slice(cursor)).find(s => s.readRefusal === null)!
+  assert.equal(acpStore.get().conversations[id]?.cwd, cwd)
+  const source = notice.rail!.source!
+  for (const changed of [{ device: randomUUID() }, { account: "other" }, { generation: source.generation + 1 }]) {
+    listLive([{ ...notice, rail: { ...notice.rail, source: { ...source, ...changed } } }])
+  }
+  listLive([{ ...notice, session: { ...notice.session, cwd: cwd + "-other" } }])
+  assert.equal(transcriptOwner(id), before, "a different placement cannot renew an open workspace")
+  listLive([notice])
+  assert.notEqual(transcriptOwner(id), before, "the live transcript must not retain a refused workspace")
+  await tab.pushGit()
+  await read("mako:list-files")
+  assert.equal(d.calls.filter(call => call === "mako:peer-workspace").length, 3)
+
+  // A Git result already on the wire cannot undo either kind of withdrawal.
+  for (const denial of ["files", "history"]) {
+    const sent = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<void>()
+    d.state.before = async channel => {
+      if (channel !== "mako:peer-workspace") return
+      sent.resolve()
+      await reply.promise
+    }
+    const late = read("mako:git-status")
+    await sent.promise
+    if (denial === "files") {
+      d.state.before = async () => { throw new Error(PEER_FILES_DENIED) }
+      await assert.rejects(read("mako:list-files"), /Check file access/)
+      d.state.before = async () => {}
+    } else {
+      d.hidden.add(threadArchiveKey({ kind: "live", id }))
+      await assert.rejects(d.bridge.liveRead(id, { kind: "snapshot" }), /no longer shared/)
+      assert.equal(workspace.gitRefused?.(), true)
+      d.hidden.clear()
+      await d.bridge.liveRead(id, { kind: "snapshot" })
+      await t.waitFor(() => assert.equal(workspace.gitRefused?.(), false))
+    }
+    reply.resolve()
+    await assert.rejects(late, denial === "files" ? /Check file access/ : /workspace changed/)
+    if (denial === "files") {
+      assert.equal(workspace.gitRefused?.(), true)
+      await read("mako:git-status")
+      assert.equal(workspace.gitRefused?.(), false, "explicit status can confirm restored file access")
+    }
+  }
+})
+
 test("an explicit owner refusal closes one saved view until fresh authority returns", async t => {
   const d = await pair(t, 0)
   await d.filled()
@@ -1309,15 +1429,76 @@ test("a verified owner read replaces a selected copy while the account still say
   const restored = d.events.slice(cursor).flatMap(event => event.type === "live-listed" ?
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
   assert.deepEqual(restored.map(row => [row.session.id, row.quietSince, row.quietWhy]), [[id, undefined, undefined]])
+  // A status frame at the same revision can arrive while the first page is still on the wire.
+  d.state.before = async () => {
+    await t.waitFor(() => assert.ok(d.watched.has(id)))
+    d.batch(d.state.epoch, true)
+    await t.waitFor(() => assert.ok(d.events.slice(cursor).some(event => event.type === "live-batch")))
+  }
   const read = await d.bridge.liveRead(id, { kind: "snapshot", epoch: copy.epoch })
   assert.ok(read.data.includes("returned"))
   assert.ok(!read.data.includes('"copy":'))
-  await t.waitFor(() => assert.ok(d.watched.has(id)))
+  const request = randomUUID()
+  await d.bridge.livePrompt(id, request, "New live message", [])
+  assert.deepEqual(d.prompts.map(args => args[1]), [request])
   assert.deepEqual(d.state.waiting, [])
   d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
   const before = d.operations.length
   assert.ok((await d.bridge.liveSnapshot(id))?.copy)
   assert.equal(d.operations.length, before, "a later sleep retires the proof")
+})
+
+test("an active copy follows a returning owner across another reconnect without upgrading queued text", async t => {
+  const d = await pair(t, 0, { queue: true })
+  await d.filled()
+  await d.offline()
+  const id = d.row.conversation
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: (run: () => void) => run() })
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: d.bridge } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame")
+    unlistLive([id, d.sibling.conversation])
+  })
+  listLive(d.router.summaries())
+  acpStore.set({ activeKey: id })
+  assert.ok(await hydrateLive(id))
+  const copy = acpStore.get().conversations[id]
+  assert.ok(copy?.kind === "live" && copy.copy)
+  await d.online(false)
+  for (const text of ["rejoined", "still here"]) {
+    d.state.text = text
+    d.state.revision++
+    const cursor = d.events.length
+    d.notice("linked")
+    await t.waitFor(() => assert.deepEqual(returnedReaders(d.events.slice(cursor)), [id]))
+    for (const event of d.events.slice(cursor)) if (event.type === "live-listed") {
+      const listing = decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload)
+      listLive(listing.summaries, listing.ownerBack)
+    }
+    await t.waitFor(() => {
+      const current = acpStore.get().conversations[id]
+      assert.ok(current?.kind === "live" && current.hydrated && !current.copy && !current.readRefusal)
+      assert.equal(current.quietSince, undefined)
+      assert.ok(JSON.stringify(current.blocks).includes(text))
+    })
+    assert.equal(d.router.summaries().find(row => row.session.id === id)?.quietSince, undefined)
+    assert.ok(d.router.summaries().find(row => row.session.id === d.sibling.conversation)?.quietSince)
+  }
+  const waiting = randomUUID()
+  await withHostClient("other", () => d.bridge.livePrompt(id, waiting, "Wait", [], undefined, "queue"))
+  const edit = await withHostClient("other", () => d.bridge.liveEditQueued(id,
+    { requestId: waiting, expectedText: "Wait", change: { kind: "edit", text: "Still waiting" } }, "queue"))
+  assert.equal(edit.requests[0]?.text, "Still waiting")
+  assert.notEqual(edit.requests[0]?.id, waiting)
+  assert.ok(!d.calls.includes("mako:live-edit-queued"))
+  const live = randomUUID()
+  await d.bridge.livePrompt(id, live, "Send", [])
+  assert.deepEqual(d.state.waiting.map(item => item.id), [edit.requests[0]?.id])
+  assert.deepEqual(d.prompts.map(args => args[1]), [live])
+  d.change({ type: "device-quiet", deviceId: d.mac, since: null })
+  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Late", [], undefined, "queue"), /reconnected/)
+  assert.equal(d.prompts.length, 1)
 })
 
 test("a passive proof while still listed as quiet never turns a queue request into a live send", async t => {
@@ -1336,6 +1517,25 @@ test("a passive proof while still listed as quiet never turns a queue request in
   assert.equal(receipt.status, "queued")
   assert.deepEqual(d.state.waiting.map(item => item.id), [requestId])
   assert.equal(d.operations.length, before)
+  const queued = randomUUID()
+  d.queued.push({ id: queued, text: "Original", attachments: [], status: "queued" })
+  await d.bridge.liveRead(id, { kind: "snapshot" })
+  const change = (text: string) => d.bridge.liveEditQueued(id, { requestId: queued, expectedText: "Original", change: { kind: "edit", text } })
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(change("Denied"), /no longer shared/)
+  await assert.rejects(withHostClient("other", () => change("Second window")), /no longer shared/)
+  await assert.rejects(d.bridge.livePrompt(id, randomUUID(), "Draft", []), /refresh|no longer shared/i)
+  assert.equal(d.queued[0]?.text, "Original")
+  assert.equal(d.calls.filter(channel => channel === "mako:live-edit-queued").length, 1)
+  d.hidden.clear()
+  const page = await d.bridge.liveRead(id, { kind: "snapshot" })
+  assert.ok(page.data.includes("first"))
+  const live = randomUUID()
+  assert.equal((await change("Revised")).requests[0]?.text, "Revised")
+  assert.equal(d.calls.filter(channel => channel === "mako:live-edit-queued").length, 2)
+  await d.bridge.livePrompt(id, live, "Shared again", [])
+  assert.deepEqual(d.prompts.map(args => args[1]), [live])
+  assert.deepEqual(d.state.waiting.map(item => item.id), [requestId])
 })
 
 test("a later sleep announcement wins over an in-flight owner check", async t => {

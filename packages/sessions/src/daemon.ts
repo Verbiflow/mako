@@ -773,19 +773,23 @@ export async function pingDaemon(
   return stats
 }
 
+const REQUEST_TIMEOUT_MS = 3000
+
+/** A short discovery probe covers connection and the first ping only. */
 export async function connectDaemon(
   socketPath = daemonSocketPath(),
-  timeoutMs = 3000
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  { probeMs = timeoutMs }: { probeMs?: number } = {}
 ): Promise<DaemonClient> {
   // Windows: only the pipe this family's server published now, once it has proved itself (`private-pipe.ts`).
-  if (onWindows() && isPipeFamily(socketPath)) return connectProvenDaemon(socketPath, timeoutMs)
+  if (onWindows() && isPipeFamily(socketPath)) return connectProvenDaemon(socketPath, timeoutMs, probeMs)
   const socket = createConnection(socketPath)
   socket.setNoDelay(true)
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error("The sync daemon did not answer")),
-        timeoutMs
+        probeMs
       )
       socket.once("connect", () => {
         clearTimeout(timer)
@@ -802,7 +806,8 @@ export async function connectDaemon(
         MAX_RESPONSE_FRAME_BYTES,
         "The sync daemon response was too large"
       ),
-      timeoutMs
+      timeoutMs,
+      probeMs
     )
   } catch (error) {
     socket.destroy()
@@ -810,7 +815,7 @@ export async function connectDaemon(
   }
 }
 
-async function connectProvenDaemon(family: string, timeoutMs: number): Promise<DaemonClient> {
+async function connectProvenDaemon(family: string, timeoutMs: number, probeMs: number): Promise<DaemonClient> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const connecting = connectFamily(family)
   const socket = await Promise.race([
@@ -820,12 +825,12 @@ async function connectProvenDaemon(family: string, timeoutMs: number): Promise<D
         // Proof can finish after the caller gave up. Don't leave an idle client attached to the daemon.
         void connecting.then((late) => late.destroy(), () => {})
         reject(new Error("The sync daemon did not answer"))
-      }, timeoutMs)
+      }, probeMs)
     }),
   ]).finally(() => clearTimeout(timer))
   socket.setNoDelay(true)
   try {
-    return await connectDaemonLink(socketLink(socket, MAX_RESPONSE_FRAME_BYTES, "The sync daemon response was too large"), timeoutMs)
+    return await connectDaemonLink(socketLink(socket, MAX_RESPONSE_FRAME_BYTES, "The sync daemon response was too large"), timeoutMs, probeMs)
   } catch (error) {
     socket.destroy()
     throw error
@@ -835,7 +840,7 @@ async function connectProvenDaemon(family: string, timeoutMs: number): Promise<D
 /** The client end of `serveCatalogOnPort`. */
 export function connectDaemonPort(
   port: DaemonPort,
-  timeoutMs = 3000
+  timeoutMs = REQUEST_TIMEOUT_MS
 ): Promise<DaemonClient> {
   return connectDaemonLink(portLink(port, MAX_RESPONSE_FRAME_BYTES), timeoutMs)
 }
@@ -845,7 +850,8 @@ const HELD_LATE_MS = 100
 
 async function connectDaemonLink(
   link: DaemonLink,
-  timeoutMs: number
+  timeoutMs: number,
+  probeMs = timeoutMs
 ): Promise<DaemonClient> {
   let nextId = 1
   const pending = new Map<number, PendingRequest>()
@@ -981,10 +987,10 @@ async function connectDaemonLink(
     return setTimeout(fire, requestTimeout)
   }
 
-  const requestPing = (): Promise<DaemonStats> =>
+  const requestPing = (deadline = timeoutMs): Promise<DaemonStats> =>
     new Promise((resolve, reject) => {
       const id = nextId++
-      const timer = requestTimer(id, reject)
+      const timer = requestTimer(id, reject, deadline)
       pending.set(id, { kind: "ping", resolve, reject, timer })
       send({ id, op: "ping" })
     })
@@ -1176,7 +1182,7 @@ async function connectDaemonLink(
     })
 
   try {
-    const stats = await requestPing()
+    const stats = await requestPing(probeMs)
     return {
       stats,
       refresh: requestPing,

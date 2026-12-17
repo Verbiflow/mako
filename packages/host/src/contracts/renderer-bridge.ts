@@ -1,3 +1,4 @@
+import type { CloudHistoryAnswer, CloudHistoryRequest } from "./cloud-history.js"
 import type { ProjectHere, ProjectPreview, ProjectRequest } from "./synced-project.js"
 import type { DeviceMcpAct, DeviceMcpRow } from "./device-mcp.js"
 import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
@@ -575,8 +576,8 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<LiveSnapshot>("mako:live-capture", id, path),
     liveTransfer: (id: string, input: TransferInput) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-transfer", id, input),
-    liveEditQueued: (id: string, input: QueuedPromptEdit) =>
-      invokeTrustedHost<LiveSnapshot>("mako:live-edit-queued", id, input),
+    liveEditQueued: (id: string, input: QueuedPromptEdit, intent?: "queue") =>
+      invokeTrustedHost<LiveSnapshot>("mako:live-edit-queued", id, input, ...intent ? [intent] : []),
     liveClearQueue: (id: string) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-clear-queue", id),
     liveSignInReadiness: (id: string) =>
@@ -621,16 +622,10 @@ export function createMakoBridge(transport: BridgeTransport) {
       requestId: string,
       text: string,
       attachments?: PromptAttachment[],
-      tuning?: SessionSettings
+      tuning?: SessionSettings,
+      intent?: "queue"
     ) =>
-      invokeTrustedHost<LiveRequest>(
-        "mako:live-prompt",
-        id,
-        requestId,
-        text,
-        attachments,
-        tuning
-      ),
+      invokeTrustedHost<LiveRequest>("mako:live-prompt", id, requestId, text, attachments, tuning, ...intent ? [intent] : []),
     /** A message whose history its provider refused goes on in a new session on the same harness and account, the conversation handed over; null when it can't now. */
     liveContinueWithHistory: (id: string, requestId: string) => invokeTrustedHost<LiveSnapshot | null>("mako:live-continue-with-history", id, requestId),
     liveHoldUntil: (id: string, requestId: string, input: { after: string; at: number }) =>
@@ -786,6 +781,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     simulatorsWatch: (input: SimulatorsWatchInput) => invokeTrustedHost<SimulatorsWatchResult>("mako:simulators-watch", { kind: "person" }, input),
     cloudSignIn: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-in"),
     cloudSignInCancel: () => invokeTrustedHost<CloudAccount>("mako:cloud-sign-in-cancel"),
+    cloudHistory: (request: CloudHistoryRequest) => invokeTrustedHost<CloudHistoryAnswer>("mako:cloud-history", request),
     cloudDevices: () => invokeTrustedHost<{ devices: CloudDevice[]; current: string }>("mako:cloud-devices"),
     cloudDeviceRemove: (id: string) => invokeTrustedHost<CloudAccount>("mako:cloud-device-remove", id),
     /** Wakes one of the account's devices asleep, from this Mac or the device on its network, and waits for it to answer (`@mako/protocol/wake`). */

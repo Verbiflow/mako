@@ -48,7 +48,7 @@ const server = await createServer({
   logLevel: "silent",
   define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true", "import.meta.env.MAKO_SHARED_RUNTIME": "true", "import.meta.env.MAKO_CLIENT_PROFILE": JSON.stringify(profile), "import.meta.env.MAKO_SOURCE_ROOT": JSON.stringify(root) },
   plugins: [webHostProxy(location.socket, { refuse: fixtureDeskRefusal })],
-  server: { host: "127.0.0.1", port: 0 },
+  server: { host: "127.0.0.1", port: Number(process.env.MAKO_THREAD_PORT ?? 0), strictPort: true },
 })
 await server.listen()
 const url = server.resolvedUrls.local[0]
@@ -210,6 +210,13 @@ for (const channel of ["mako:live-start", "mako:lifecycle-command", "mako:list-m
     assert.equal(await savedAutomations(), automations, "No desk window wrote automations")
     assert.equal(await outcome("window.mako.threads()"), "ran", "An agent views window can read")
     assert.deepEqual((await socketCall(call("mako:terminal-list"))).value, [], "No desk window started a terminal")
+    if (process.platform === "win32") {
+      await evaluate("document.documentElement.classList.toggle('light')")
+      await evaluate("new Promise(resolve => requestAnimationFrame(() => resolve(true)))")
+      assert.equal(await outcome("window.mako.threads()"), "ran")
+      const log = await readFile(join(`${dataRoot}-ui-agent-views`, "logs", "desktop.log"), "utf8")
+      assert.doesNotMatch(log, /title[ -]?bar overlay.*not enabled/i)
+    }
     await send("Target.closeTarget", { targetId })
     assert.equal(host.exitCode, null, `The fixture host stayed up: ${output.slice(-2000)}`)
     const started = (await readFile(join(dataRoot, "logs", "host.log"), "utf8")).match(/agent views app started pid=(\d+)/)

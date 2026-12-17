@@ -68,6 +68,20 @@ gets a newest read at most every ten seconds. After 32 newest reads an older pag
 A disconnected device waits for a link event. An expired older cursor can reacquire the newest
 page once. Restart resumes a partial copy only when the epoch, revision and newest page still match.
 
+A background snapshot or earlier request carries the optional `passive: "peer"` hint. The
+owner frames one bounded page before sending it. An empty end frame means the page did
+not fit. Project history uses `passive: "project"` for its four smaller frames. The hint
+confers no access. Each part still needs the same conversation and the usual owner checks.
+Older owners ignore the hint, so readers enforce their limits on every reply.
+
+The owner reserves capacity before opening a journal. Of 32 concurrent reads, the last
+four are available to local windows even when older peers leave reads unfinished.
+A bounded page releases its reservation before the first reply. Only unsent frames
+remain, consumed once in order. At most eight such tails use spare capacity, each under
+2 MiB of JSON. Pressure drops the least recently used tail first. A disconnect therefore
+cannot hold a read slot or displace a foreground stream. A missing tail follows the usual
+expired-read path. A window can still request its own parts ahead and repeat them.
+
 The separate SQLite file is capped at 512 MiB, plus SQLite's temporary rollback journal. Older
 reads stop at half capacity to reserve room for newest pages. A copy holds at most 64 pages and
 4 MiB of display data, with 512 KiB per page. Excess history stays with the owner. No unexpired
@@ -181,10 +195,17 @@ An offline open shows the last saved page and may trail the last text seen live.
 that never overlap online cannot exchange new text through this local cache.
 
 A device can answer before the account clears its quiet notice. One passive Session check per
-unreachable owner can resume reads for that connection and that notice. A newer quiet event or
-a route change retires the answer. It gives no permission to send or repeat a message. Focus
-renewals alone cannot prove the owner is back. Desktops refuse focus and history lookups that
-come back to their sender when their listings disagree.
+unreachable owner can resume reads for that connection and that notice. Only a fresh foreground
+page from the authorized owner restores live delivery for the Session it identifies. A sibling,
+a focus renewal or the check alone cannot do that. A new link checks open readers again even
+when the listing did not change. A newer quiet notice or a route change retires the answer.
+Desktops refuse focus and history lookups that come back to their sender when their listings disagree.
+
+Text composed for the account queue keeps that intent through the outbox and the local host
+call. Edits to a waiting message also stay with the account. A refresh in another window
+cannot turn either into a live request. When the queue is no longer available, an unsent
+message waits for the person to choose Send now. A missing reply still requires a receipt.
+The queue intent stays local and never goes to the owner.
 
 Leaving the window releases its copy handles. Returning to a copy reads the selected Session
 once. While the owner is back but its transcript has yet to arrive, Refresh retries the read
@@ -305,3 +326,70 @@ The optional HTTP resource at `/v1/sessions/retained` uses the schemas in
 `@mako/protocol/retained-history`. Older desktops send no requests to it and a
 404 leaves the existing path intact. No existing link frame or daemon wire changed.
 Run `npx tsx scripts/test-retained-history.ts` for disjoint desktop schedules.
+
+## Cloud history beyond the recent window
+
+A paired desktop can ask for an account page of up to 20 backed Sessions in descending
+activity order. Ties use the Session ID. Use the returned cursor even for an empty page,
+because a withdrawal can hide the last candidates. A second query can name a parent Thread
+and Session to page through its local Fins, including the next level of a nested tree.
+Recent Sessions can also have a copy. Match them by Session when combining the two lists.
+Neither the recent list nor the desktop cache grows with the account's history.
+
+A Cloud desktop reports eligible coordinates on its full inventory, including recent work
+so a copy can be found after the desktop sleeps. It sends no title, prompt or local path
+to this index. Without a corresponding reading copy, a Session is a gap. The owner checks
+up to 32 gaps again after successful sync or on a slow sweep. Discovery needs both a
+completed copy and an acknowledged inventory entry. An owner that went offline before
+either step must finish when it returns. Earlier versions can still publish quiet project
+rows. The optional desktop HTTP resource at `/v1/sessions/history/desktop` and a capability
+header on the heads response leave the runtime link and older readers unchanged.
+
+A journal row names the active harness record. A standalone native row names that record
+directly. Both read the display entries drawn from the backed record. Only those entries
+are available, so a journal can have additional local content. Originals support restoration
+and have a separate upload policy. The short-lived copies described above keep their own
+consent and expiry.
+
+The host checks the selected Session before and after each slice. It reads the first chunk
+and up to two tail chunks, then up to two earlier chunks per request. The continuation
+stays in the host with the same enrollment, placement, inventory revision and copy version.
+A change ends that read. There is no background download or execution permission.
+
+Run `npx tsx scripts/test-archive-history.ts` for the inventory and bounded read cases.
+
+The owner reuses the report window’s path index when finding older Sessions.
+Only missing, published identities require a catalog lookup. An older standalone
+Session or nested Fin may need a reading copy even when its parent has no rail
+row. Those extra copies share the paced history queue. The owner checks the Fin’s
+current parent and Session before queuing it. Repeated status notifications for
+the same completed upload do not trigger new full reports.
+
+### Reading older history on the desktop
+
+On a connected Cloud desktop, open Search and choose **Cloud history**. For the current
+local project, its menu also offers **Project Cloud history**. The host resolves the open
+folder to the same repository and subfolder key used at publication. A matching name or
+a path from another device never selects a folder. Use **All projects** for copies without
+a repository key. The owner can be asleep. The reader needs an account connection.
+
+This search starts only on request. It shows the newest saved Sessions first, including
+recent ones with a copy. A matching recent Session can supply a title. Otherwise the list
+uses repository, device, harness, time and a short Session identifier. The filter searches
+loaded labels, not message bodies. **Show older** follows the account cursor. A click can
+pass up to eight empty or filtered pages before offering another click. **Fins** lists the
+selected Thread and Session's saved children. A Fin can have Fins of its own.
+A saved Fin without a repository key can appear under its verified parent
+in project results. A Fin with a different key stays out of those results.
+
+Open a result to read saved message text. **Load earlier messages** prepends older text.
+Attachments, commands and file links are inert. Search never selects a live conversation,
+attaches a draft or permits a send. The seven-day desktop reader continues independently.
+While Search stays open, the window keeps up to six message views. Returning to a view
+checks its exact account entry again without reading record chunks if it is unchanged.
+Closing Search discards the views. A changed placement, removed device or gap in account
+events can end a search. Refresh to discover what is still available. An older host without
+the desktop history method leaves regular Search available.
+
+Run `npx tsx scripts/test-desktop-cloud-history.ts` for desktop authorization and paging
+and `npm run test:account-threads-ui` for the mock desk.

@@ -627,6 +627,8 @@ export interface LiveAccess {
   request(id: string, requestId: string): LiveRequest | undefined
   /** Keeps a new conversation, its journal already written. */
   add(resident: Resident): void
+  /** Fill a missing page solely from the whole record the journal already names. */
+  restoreBase(resident: Resident, base: ThreadPage): void
   control(resident: Resident): ConversationControl
   /** A checkpoint can release its move hold after the journal commits and before readers see the batch. */
   flush(resident: Resident, committed?: () => void): void

@@ -285,6 +285,8 @@ async function checkWindow() {
     assert.match(await evaluate(`document.querySelector('textarea').placeholder`), /Draft a message until access returns/)
     assert.doesNotMatch(await evaluate("document.body.innerText"), /Conversation could not refresh|Two decoder fixtures changed/)
     assert.ok(await evaluate("Boolean(document.querySelector('[data-access-closed]'))"))
+    const changeCount = "document.querySelector('[data-surface-id=changes] [data-tab-reading]')?.textContent"
+    assert.equal(await evaluate(changeCount), undefined, "a refusal hides the previous workspace's count")
     await capture("studio-access-window")
 
     // Refresh reads only the selected Session. Its owner now answers and the copy controls go away.
@@ -332,6 +334,46 @@ async function checkWindow() {
     assert.equal(await evaluate("window.studioReads"), 1)
     assert.equal(await evaluate("document.querySelector('textarea').value"), "Keep this draft")
     await capture("studio-restored-window")
+
+    // On restart the host can remember a refusal that this window never displayed.
+    // A matching owner confirmation must reopen both panels without refreshing history.
+    const source = { account: "example", device: crypto.randomUUID(), conversation: STUDIO, thread: identity.threadId, session: identity.sessionId, generation: 1 }
+    const bound = { ...returning, rail: { ...returning.rail, source } }
+    await evaluate(`(() => {
+      const {gitStatus, filesFolders} = window.mako
+      window.allowed = false
+      window.statusReads = 0
+      window.mako.gitStatus = async () => {
+        window.statusReads++
+        if (!window.allowed) throw new Error("This conversation is no longer shared by this device.")
+        return gitStatus()
+      }
+      window.mako.filesFolders = async (...args) => {
+        if (!window.allowed) throw new Error("This conversation is no longer shared by this device.")
+        return filesFolders(...args)
+      }
+      return true
+    })()`)
+    await hostEvent({ type: "live-listed", summaries: [bound] })
+    await until(`document.body.innerText.includes('Refresh Thread')`, "a separate workspace access check")
+    assert.doesNotMatch(await evaluate("document.body.innerText"), /no longer shared by this device/)
+    assert.match(await evaluate("document.body.innerText"), /Waiting on CI\./)
+    await capture("workspace-check")
+    const historyReads = await evaluate("window.studioReads")
+    const panel = name => evaluate(`import('/src/state/stage.ts').then(({stage}) => stage.open("${name}"))`)
+    await panel("files")
+    await until(`document.body.innerText.includes('Refresh Thread')`, "Files closed with Changes")
+    await evaluate("window.allowed = true")
+    await hostEvent({ type: "live-listed", summaries: [{ ...bound, readRefusal: null }] })
+    await until(`document.querySelector('#files-rows')?.innerText.includes("README.md")`, "the same checkout reopened automatically")
+    await capture("workspace-files")
+    await panel("changes")
+    await until(`Boolean(document.querySelector('[data-changes-header]'))`, "Changes reopened automatically")
+    assert.equal(await evaluate(changeCount), "4")
+    await capture("workspace-changes")
+    assert.equal(await evaluate("window.statusReads"), 2, "one new status request")
+    assert.equal(await evaluate("window.studioReads"), historyReads, "no additional history request")
+    assert.equal(await evaluate("document.querySelector('textarea').value"), "Keep this draft")
 
     // Reading a closed journal must leave the account row in its own project.
     await hostEvent({ type: "live-batch", batch: { id: STUDIO, epoch: live.epoch, revision: live.revision + 1, sessionChanges: { status: "closed" }, updates: [] } })
@@ -534,7 +576,7 @@ async function checkWindow() {
       await evaluate(`${match}.click()`)
       await settle()
       if (mode === "missing") {
-        await until(`${transcript}?.includes("Reading this Thread from Studio") && !!peer.release`, "first read despite an early status")
+        await until(`${transcript}?.includes("Loading history from Studio") && !!peer.release`, "first read despite an early status")
         await evaluate("peer.release()")
       }
       assert.equal(await evaluate(`document.querySelector('[data-harness-install], [data-provider-connection], [data-runtime-version-notice]') === null`), true, harness)
@@ -638,6 +680,63 @@ async function checkWindow() {
     await open(remote, receipts, "Studio note")
     await capture("collision-remote")
     console.log("Account Threads UI: independent history and unsent drafts for two journals with one ID")
+  }
+  {
+    // Cloud history opens in Search, even with the owner asleep and no live Thread selected.
+    await navigate(window, `${base}?mock&cloud=signed-in&invited&events`)
+    await projectRail(300)
+    await evaluate(`(async () => {
+      const { cloudAccountStore } = await import('/src/state/cloud-account.ts')
+      const account = cloudAccountStore.get().account
+      cloudAccountStore.set({ account: { ...account, state: { ...account.state, account: { ...account.state.account, entitlements: ["cloud"] } } } })
+      const row = (id, age) => ({ id, session: id, project: "github.com/example/studio", owner: "Studio laptop", harness: "codex", activity: Date.now() - age * 86400000 })
+      window.historyCalls = []
+      window.mako.cloudHistory = async request => {
+        historyCalls.push(request.kind)
+        switch (request.kind) {
+          case "start": return { kind: "list", rows: [row("ca245bf1", 9), row("bbc12675", 14)], next: "next" }
+          case "more": return { kind: "list", rows: [row("bbc12675", 14), row("d3c4c596", 45)] }
+          case "fins": return { kind: "list", rows: [row("ab992703", 10)] }
+          case "open": return request.cached ? { kind: "current" } : { kind: "page", lines: [{ type: "text", text:
+            request.id === "ab992703" ? "The contrast check passed for both themes." : "The new layout keeps keyboard focus on the selected result. Both themes passed the contrast check." }], version: "recent", earlier: true }
+          case "earlier": return { kind: "page", lines: [{ type: "user", text: "Check the new layout in light and dark mode." }], version: "complete", earlier: false }
+        }
+      }
+    })()`)
+    await click('[data-rail-top-row="view.command-palette"]')
+    await until("!!document.querySelector('[data-palette-footer] button')")
+    await settle()
+    const action = (text) => evaluate(`[...document.querySelectorAll('[data-search-view] button')].find(el => el.innerText === ${JSON.stringify(text)}).click()`)
+    assert.deepEqual(await evaluate("historyCalls"), [])
+    await click("[data-palette-footer] button")
+    await until("document.querySelectorAll('[data-history-row]').length === 2")
+    await action("Show older")
+    await until("document.querySelectorAll('[data-history-row]').length === 3")
+    await capture("history-threads")
+    await click("[data-history-row] button")
+    await until("document.querySelector('[data-history-page]')?.innerText.includes('keyboard focus')")
+    await action("Load earlier messages")
+    const ordered = `document.querySelector('[data-history-page] p')?.innerText.startsWith('Check the new layout')`
+    await until(ordered)
+    await capture("history-earlier")
+    const back = '[aria-label="Back to results"]'
+    await click(back)
+    await until("document.querySelector('[data-history-row]')")
+    await click("[data-history-row] button")
+    await until(ordered)
+    await click(back)
+    await until("document.querySelector('[data-history-row]')")
+    await action("Fins")
+    await until("document.querySelectorAll('[data-history-row]').length === 1")
+    await click("[data-history-row] button")
+    await until("document.querySelector('[data-history-page]')?.innerText.includes('both themes')")
+    await capture("history-fin")
+    assert.deepEqual(await evaluate("historyCalls"), ["start", "more", "open", "earlier", "open", "fins", "open"])
+    await hostEvent({ type: "cloud-history-invalidated" })
+    await until("!document.querySelector('[data-cloud-history]')")
+    await evaluate(`(async () => { delete window.mako.cloudHistory; (await import('/src/state/search.ts')).search.history() })()`)
+    await until(`document.querySelector('[data-cloud-history] [role=alert]')?.innerText.includes('refresh')`)
+    console.log("Cloud history: on demand, exact Sessions, cached return, earlier messages, Fins, invalidation and older host")
   }
   clearTimeout(watchdog)
   app.exit(0)

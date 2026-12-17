@@ -261,6 +261,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       return set({ status: "signing-in", url: "http://127.0.0.1:8787/sign-in?request=mock", startedAt: new Date().toISOString() })
     },
     cloudSignInCancel: async () => (account.state.status === "signing-in" ? signedOut() : account),
+    cloudHistory: async () => ({ kind: "unavailable" } as const),
     cloudDevices: async () => ({ devices: [thisMac, ...others], current: thisMac.id }),
     // Sent from this Mac, Studio answers three seconds later (its link up), or never under `wake=fail`.
     wakeDevice: async (device: string): Promise<WakeWaited> => {

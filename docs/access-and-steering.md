@@ -379,7 +379,9 @@ For local follow-ups, `agents_send` returns the request ID and, when known, how 
 continued. `reuse` uses the running session, `reopen` resumes it and `fresh` starts a session with
 the Thread's transcript. A queued or uncertain delivery can still be pending. Check the Fin's report
 before sending more work. If the session cannot open, the refusal explains why. Stop on a Fin row
-applies only to the attempt shown when the press began.
+applies only to the attempt shown when the press began. If its device is unreachable,
+Mako keeps one pending stop across restarts. Further attempts leave that record
+unchanged until the device answers.
 
 When a local supervisor finishes, the nearest surviving Thread sees its helpers' unanswered
 decisions at the next prompt. Use the helper's exact Thread ID as `to` and the report ID as
@@ -822,8 +824,19 @@ between two sweeps is named in the log as a bug. A host whose heap crosses
 `HEAP_PRESSURE` says so once with that readout and writes it whole to
 `logs/memory-pressure.json` (`base/heap-watch.ts`), because an out-of-memory
 report has no JavaScript stack. `scripts/test-live-conversations.ts`
-(`bulkLoadsAreNamed`) holds the report and the lifecycle to loading nothing;
+(`bulkLoadsAreNamed` and `coldAccountReport`) checks the lifecycle and the
+desktop publisher with a cold roster larger than the link carries.
 `scripts/test-event-loop.ts` holds a run's name to the run.
+
+The Session report and the background work that builds the same rows read
+an agent's saved ask from the listing (`askedListing`). Answering it opens
+the conversation. Checking an idle Fin for a permission or question leaves
+its last use time alone, so a busy parent cannot keep every child resident.
+A report about an interrupted turn stands only while the exact request is
+still stranded. The host keeps that request ID when it releases a conversation.
+For a previous host's cut or unfinished queue, the first such check reads
+the ordered requests and control without the transcript and applies the same
+restart rules as opening the conversation. A change in memory is read directly.
 
 The report reads the Thread store once for all its rows: who executes each
 Session (`ThreadStore.executionsOf`) and each Thread's name (`titlesOf`), one

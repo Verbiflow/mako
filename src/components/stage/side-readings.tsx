@@ -3,6 +3,7 @@ import { agentsRowReading, agentsRowWords } from "@/state/agents-offered"
 import { useControlPreview } from "@/state/control-preview"
 import { useSession } from "@/state/session"
 import { shallowEqual } from "@/state/store"
+import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { TabReading } from "@/components/stage/side-tab"
 import { changesReading, controlReading, type TabReadingWords } from "@/lib/side-tab-words"
 
@@ -20,7 +21,10 @@ export function ControlReading() {
 
 /** How many files the working tree has changed, quietly; the panel's own header says the lines. */
 export function ChangesReading() {
-  const files = useSession((state) => state.git?.files.length ?? 0)
+  const focus = useWorkspaceFocus()
+  const refused = useAcp(state => activeLiveAcp(state)?.readRefusal)
+  const files = useSession(state => state.elsewhere === focus.elsewhere && state.git?.cwd === focus.cwd ? state.git?.files.length ?? 0 : 0)
+  if (refused || !focus.ready || (focus.off && focus.peer)) return null
   return shown(changesReading(files))
 }
 

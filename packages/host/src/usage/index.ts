@@ -157,3 +157,4 @@ function planRefused(error: string | undefined, evidence: Parameters<typeof clas
   const kind = classifyProviderFailure(error, undefined, evidence).kind
   return LIMIT_FAILURES.has(kind) && (kind !== "rate-limited" || limitKind(error, Date.now(), undefined, evidence) === "plan")
 }
+export { DesktopHistory } from "./desktop-history.js"

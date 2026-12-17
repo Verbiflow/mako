@@ -715,7 +715,8 @@ export type ListedRail = Pick<ReportedSession, "project" | "worktree" | "lineage
 // Live batches carry the Session's cwd. Only the owner's listing says which project and branch that checkout belongs to.
 export function sameListedFolder(left: ListedRail | undefined, right: ListedRail | undefined): boolean {
   return left?.project?.folder === right?.project?.folder && left?.worktree?.branch === right?.worktree?.branch &&
-    left?.source?.device === right?.source?.device && left?.source?.generation === right?.source?.generation && left?.source?.account === right?.source?.account
+    left?.source?.thread === right?.source?.thread && left?.source?.session === right?.source?.session &&
+    left?.source?.conversation === right?.source?.conversation && left?.source?.device === right?.source?.device && left?.source?.generation === right?.source?.generation && left?.source?.account === right?.source?.account
 }
 
 /**

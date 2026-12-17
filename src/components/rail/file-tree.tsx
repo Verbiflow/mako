@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react"
 import { FolderIcon } from "lucide-react"
 import { FilesBrowser } from "@/components/files/files-browser"
-import { Blank } from "@/components/ui/kit"
+import { Blank, MendLine } from "@/components/ui/kit"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { workspaceFiles } from "@/state/file-tree"
 import { setPref, usePrefs } from "@/state/prefs"
@@ -22,6 +22,7 @@ export function FileTree() {
   const active = useViewer((state) => state.path)
   // Git's view of the folder moves with every change the watcher hears: the open folders are read again then.
   const gitChanged = useSession((state) => state.git)
+  const failure = useSession(state => state.gitFailure)
   const transition = useWorkspaceTransition(state => state)
   const owner = focus.elsewhere ? focus.identity : undefined
   const source = useMemo(() => (focus.cwd ? workspaceFiles(focus.cwd, owner) : undefined), [focus.cwd, owner])
@@ -32,6 +33,7 @@ export function FileTree() {
 
   if (transition.kind === "failed") return <Blank icon={<FolderIcon />} title="Couldn’t open this folder" body={transition.message}
     action={<button type="button" className="pressable text-ui underline" onClick={() => void actions.openWorkspace(transition.cwd, focus.elsewhere)}>Retry project</button>} />
+  if (focus.ready && focus.peer && failure?.workspace) return <MendLine mend={failure} className="p-3" />
   if (!source && focus.elsewhere) return <Blank icon={<FolderIcon />} title="Folder unavailable" body="Reopen this Thread once its computer shares the project." />
   if (!focus.ready || !source) {
     return <Blank icon={<FolderIcon />} title="Opening the project's files" body={focus.cwd} />
