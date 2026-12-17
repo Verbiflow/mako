@@ -11,9 +11,18 @@ import { grokProcessProbe } from "@mako/host/harnesses/grok/process-probe"
 import { createCodexProcessProbe } from "@mako/host/harnesses/codex/process-probe"
 import { cursorProcessProbe } from "@mako/host/harnesses/cursor/process-probe"
 import { fileResumeEvidence, resumeVerdict } from "@mako/host/harnesses/native-continuation"
+import { parentOfAncestor } from "@mako/host/base/path-style"
 
 const codexProcessProbe = createCodexProcessProbe()
 const run = promisify(execFile)
+
+assert.equal(parentOfAncestor("C:\\Users\\someone\\.claude\\projects\\work\\id.jsonl", "projects"), "C:\\Users\\someone\\.claude")
+assert.equal(parentOfAncestor("d:\\projects\\account/projects\\work/id.jsonl", "projects"), "D:\\projects\\account")
+assert.equal(parentOfAncestor("\\\\server\\share\\account\\sessions\\work\\id\\updates.jsonl", "sessions"), "\\\\server\\share\\account")
+assert.equal(parentOfAncestor("D:\\sessions\\work\\id\\updates.jsonl", "sessions"), "D:\\")
+assert.equal(parentOfAncestor("/Users/someone\\projects\\work/id.jsonl", "projects"), undefined)
+assert.equal(parentOfAncestor("/Users/someone/projects-old/work/id.jsonl", "projects"), undefined)
+assert.equal(parentOfAncestor("relative/projects/work/id.jsonl", "projects"), undefined)
 
 /**
  * Node under another name, a native executable that stays up. macOS kills a copy whose signature no longer matches
@@ -39,11 +48,17 @@ try {
   const binding = { id, provider: "claude", nativeId: id, path, coveredBlocks: 0, includesBase: false }
   const probe = claudeProcessProbeFor(join(root, "unrelated-default-home"))
   assert.equal((await resumeVerdict(binding, probe)).kind, "held", "custom-account registry owns its source even when the default registry is absent")
+  const alternate = path.replaceAll("\\", "/")
+  assert.equal((await resumeVerdict({ ...binding, path: alternate }, probe)).kind, "held")
+  assert.equal((await resumeVerdict({ ...binding, path: join(root, "unknown", id) }, probe)).kind, "unavailable")
+  await rm(join(profile, "sessions", "active.json"))
+  assert.equal((await resumeVerdict(binding, probe)).kind, "resumable", "the same binding may reopen after the registered process leaves")
   await writeFile(join(profile, "sessions", "active.json"), JSON.stringify({ pid: process.pid }))
   assert.equal((await resumeVerdict(binding, probe)).kind, "unavailable", "an unidentifiable live record is incomplete evidence, not an empty registry")
   await writeFile(join(profile, "sessions", "active.json"), JSON.stringify({ sessionId: id, pid: process.pid, state: "working" }))
   // A record listed and then removed, as Claude Code removes its own as it exits, is a process that ended.
-  await symlink(join(profile, "sessions", "removed-since-listing"), join(profile, "sessions", "ended.json"))
+  await symlink(join(profile, "sessions", "removed-since-listing"), join(profile, "sessions", "ended.json"),
+    process.platform === "win32" ? "junction" : "file")
   assert.equal((await resumeVerdict(binding, probe)).kind, "held", "a record gone since the listing doesn't hide the live one")
   await rm(join(profile, "sessions", "ended.json"))
   await writeFile(join(profile, "sessions", "exited.json"), JSON.stringify({ sessionId: "another-session", pid: 2 ** 22 - 3, state: "working", startedAt: Date.now() }))
@@ -78,32 +93,36 @@ try {
     assert.equal((await resumeVerdict({ ...binding, provider: "cursor", path: cursorPath }, cursorProcessProbe)).kind, "held", "SDK stores outside cursor-agent roots cannot evade source-scoped ownership observation")
     child.kill("SIGTERM")
     await once(child, "exit")
-    await writeFile(join(grok, "active_sessions.json"), "[]")
-    const unrelated = join(root, "Grok Bot")
-    await standIn(unrelated)
-    child = spawn(unrelated, STAY, { stdio: "ignore" })
-    await once(child, "spawn")
-    assert.equal((await resumeVerdict({ ...binding, provider: "grok", path: grokPath }, grokProcessProbe)).kind, "resumable", "an unrelated Grok Bot prefix match is not a CLI owner")
-    child.kill("SIGTERM")
-    await once(child, "exit")
-    const grokExecutable = join(root, "grok-native")
-    await standIn(grokExecutable)
-    const spawnedAt = Date.now()
-    child = spawn(grokExecutable, STAY, { stdio: "ignore", detached: true })
-    await once(child, "spawn")
-    assert.equal((await resumeVerdict({ ...binding, provider: "grok", path: grokPath }, grokProcessProbe)).kind, "unavailable", "an unregistered live Grok process cannot be cleared by an empty registry")
-    // An agent a Mako host recorded with the session it holds (`readMakoProcesses`), as another host's discovery is:
-    // another session's or none isn't an unknown owner, the target's holds it, and a pid now running something else isn't it.
-    const grokBinding = { ...binding, provider: "grok", path: grokPath }
-    const recorded = (pid: number, session: string | null, startedAt = spawnedAt) => () => new Map([[pid, { session, startedAt, observed: false, host: process.pid }]])
-    const inspect = (mako: ReturnType<typeof recorded>) => fileResumeEvidence(grokProcessProbe).inspect(grokBinding, mako)
-    assert.equal((await inspect(recorded(child.pid!, "another-session"))).kind, "available", "a Mako host's agent on another session doesn't hide whether the target is free")
-    assert.equal((await inspect(recorded(child.pid!, null))).kind, "available", "a Mako host's discovery holds no session")
-    assert.equal((await inspect(recorded(child.pid!, id))).kind, "held", "a Mako host's agent on the target holds it")
-    assert.equal((await inspect(recorded(child.pid!, null, spawnedAt - 3_600_000))).kind, "unavailable", "a recorded pid that now runs a process born otherwise isn't the recorded one")
-    assert.equal((await inspect(recorded(child.pid! + 1, null))).kind, "unavailable", "a Grok process no Mako host recorded is still unknown")
-    child.kill("SIGTERM")
-    await once(child, "exit")
+  }
+
+  await writeFile(join(grok, "active_sessions.json"), "[]")
+  const unrelated = join(root, process.platform === "win32" ? "Grok Bot.exe" : "Grok Bot")
+  await standIn(unrelated)
+  child = spawn(unrelated, STAY, { stdio: "ignore" })
+  await once(child, "spawn")
+  assert.equal((await resumeVerdict({ ...binding, provider: "grok", path: grokPath }, grokProcessProbe)).kind, "resumable", "an unrelated Grok Bot prefix match is not a CLI owner")
+  child.kill("SIGTERM")
+  await once(child, "exit")
+  const grokExecutable = join(root, process.platform === "win32" ? "grok.exe" : "grok-native")
+  await standIn(grokExecutable)
+  const spawnedAt = Date.now()
+  child = spawn(grokExecutable, STAY, { stdio: "ignore", detached: true })
+  await once(child, "spawn")
+  assert.equal((await resumeVerdict({ ...binding, provider: "grok", path: grokPath }, grokProcessProbe)).kind, "unavailable", "an unregistered live Grok process cannot be cleared by an empty registry")
+  // An agent a Mako host recorded with the session it holds (`readMakoProcesses`), as another host's discovery is:
+  // another session's or none isn't an unknown owner, the target's holds it, and a pid now running something else isn't it.
+  const grokBinding = { ...binding, provider: "grok", path: grokPath }
+  const recorded = (pid: number, session: string | null, startedAt = spawnedAt) => () => new Map([[pid, { session, startedAt, observed: false, host: process.pid }]])
+  const inspect = (mako: ReturnType<typeof recorded>) => fileResumeEvidence(grokProcessProbe).inspect(grokBinding, mako)
+  assert.equal((await inspect(recorded(child.pid!, "another-session"))).kind, "available", "a Mako host's agent on another session doesn't hide whether the target is free")
+  assert.equal((await inspect(recorded(child.pid!, null))).kind, "available", "a Mako host's discovery holds no session")
+  assert.equal((await inspect(recorded(child.pid!, id))).kind, "held", "a Mako host's agent on the target holds it")
+  assert.equal((await inspect(recorded(child.pid!, null, spawnedAt - 3_600_000))).kind, "unavailable", "a recorded pid that now runs a process born otherwise isn't the recorded one")
+  assert.equal((await inspect(recorded(child.pid! + 1, null))).kind, "unavailable", "a Grok process no Mako host recorded is still unknown")
+  child.kill("SIGTERM")
+  await once(child, "exit")
+  assert.equal((await resumeVerdict(grokBinding, grokProcessProbe)).kind, "resumable", "the CLI owner exited")
+  if (process.platform !== "win32") {
     // A native binary under its wrapper: placed by the wrapper's record, which leads the process group Mako started.
     const wrapperAt = Date.now()
     child = spawn("/bin/sh", ["-c", '"$0" "$@"; :', grokExecutable, ...STAY], { stdio: "ignore", detached: true })

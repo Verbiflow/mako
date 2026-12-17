@@ -65,6 +65,19 @@ export function nameOf(path: string): string {
   return windowsStyle(path) ? win32.basename(path) : posix.basename(path)
 }
 
+/** Find the parent of the nearest named ancestor without interpreting a
+ * backslash in a Unix file name as a separator. */
+export function parentOfAncestor(path: string, name: string): string | undefined {
+  if (!absolutePath(path)) return
+  let folder = folderOf(kept(path))
+  for (;;) {
+    const parent = folderOf(folder)
+    if (parent === folder) return
+    if (nameOf(folder) === name) return parent
+    folder = parent
+  }
+}
+
 /** `folder` with these names after it, as Node joins them. */
 export function joined(folder: string, ...names: string[]): string {
   return windowsStyle(folder) ? win32.join(folder, ...names) : posix.join(folder, ...names)
