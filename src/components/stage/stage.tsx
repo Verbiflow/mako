@@ -355,7 +355,8 @@ const CompanionBody = memo(function CompanionBody({
   const off = focus.off
   // The computer that has the conversation's folder is off. What the panels read of that folder before it went stays
   // (design.md, State), under one line of how old it is; read never, they say once that it shows when it's back.
-  const kept = useSession((state) => Boolean(off && state.git?.cwd === focus.cwd && state.elsewhere === focus.elsewhere))
+  // A saved peer transcript has no current permission to reopen the file tree behind a disabled panel.
+  const kept = useSession((state) => Boolean(off && !focus.peer && state.git?.cwd === focus.cwd && state.elsewhere === focus.elsewhere))
   const why = useAcp(state => {
     const active = activeAcp(state)
     if (active?.kind === "live" && active.readRefusal) return "refused"

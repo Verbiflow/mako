@@ -379,7 +379,7 @@ export class Repository {
     const worktree = comparison.kind !== "commit"
     const commit = comparison.kind === "worktree" || /^[0-9a-f]{40,64}$/.test(comparison.oid)
     // A worktree side is current only while a watcher reports its changes; a commit never changes.
-    const cacheable = commit && (!worktree || this.watched)
+    const cacheable = commit && (!worktree || (this.watched && !comparison.read))
     const key = `${comparison.kind === "worktree" ? "w" : comparison.kind === "since" ? `s${comparison.oid}` : comparison.oid}\0${path}${from === path ? "" : `\0${from}`}`
     const cached = cacheable ? this.previews.get(key) : undefined
     if (cached) return cached.preview

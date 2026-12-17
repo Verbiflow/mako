@@ -200,7 +200,7 @@ export type HostEventBody =
   | { type: "messages"; messages: ChatMessage[] }
   | { type: "stream"; message: ChatMessage | null }
   | { type: "tree"; tree: TreeNode[]; leafId: string | null }
-  | { type: "git"; git: GitStatus; cause?: "index" | "workspace" }
+  | { type: "git"; git: GitStatus; elsewhere?: string; cause?: "index" | "workspace" }
   | { type: "capabilities"; capabilities: Capabilities }
   /** One provider's discovery finished; window-wide, keyed by the workspace it ran in. */
   | { type: "harness-profile"; profile: HarnessProfile; cwd?: string }

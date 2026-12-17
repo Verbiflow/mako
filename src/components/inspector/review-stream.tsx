@@ -154,7 +154,7 @@ function sameLoaded(left: Loaded, right: Loaded): boolean {
  * transcript asked to review (`reviewTurn`) is the scope until the person
  * picks another one here.
  */
-export function ReviewStream({ files, workspace, staged, onReviewInCenter }: { files: readonly GitFile[]; workspace: string; staged: number; onReviewInCenter: () => void }) {
+export function ReviewStream({ files, workspace, staged, onReviewInCenter, away }: { away?: boolean; files: readonly GitFile[]; workspace: string; staged: number; onReviewInCenter: () => void }) {
   // A scope belongs to the repository it was chosen in.
   const [chosen, setChosen] = useState<{ workspace: string; scope: Scope }>({ workspace, scope: UNCOMMITTED })
   const requested = useReviewScope((state) => requestedTurn(state.requested, workspace))
@@ -215,11 +215,11 @@ export function ReviewStream({ files, workspace, staged, onReviewInCenter }: { f
   const steps = at !== -1 && turns.length > 1 ? <TurnSteps number={turns[at]!.number} count={turns.length} prompt={turns[at]!.scope.prompt} onStep={stepTurn} /> : null
 
   const picker = <ScopePicker scope={scope} workspace={workspace} onChoose={choose} />
-  const bar = scope.kind === "turn" ? <TurnBar scope={scope} only={only} onOnly={(on) => setOnlyFor(on ? key : null)} steps={steps} /> : null
+  const bar = scope.kind === "turn" ? <TurnBar away={away} scope={scope} only={only} onOnly={(on) => setOnlyFor(on ? key : null)} steps={steps} /> : null
   if (shown === undefined || (scope.kind === "since" && shown && !base)) return <ScopeMessage picker={picker} bar={bar} text="Reading…" />
   if (shown === null) return <ScopeMessage picker={picker} bar={bar} text={unreadScope(scope)} />
   if (shown.length === 0 && scope.kind === "turn") return <ScopeMessage picker={picker} bar={bar} text="That turn changed no files." />
-  return <ReviewFiles key={JSON.stringify([workspace, key, only])} files={shown} workspace={workspace} staged={scope.kind === "uncommitted" ? staged : 0} scope={scope} picker={picker} bar={bar} load={load} writers={writers} only={only} onReviewInCenter={onReviewInCenter} onStepTurn={offered ? stepFromKeys : undefined} focusOnMount={keyed === key} />
+  return <ReviewFiles away={away} key={JSON.stringify([workspace, key, only])} files={shown} workspace={workspace} staged={scope.kind === "uncommitted" ? staged : 0} scope={scope} picker={picker} bar={bar} load={load} writers={writers} only={only} onReviewInCenter={onReviewInCenter} onStepTurn={offered ? stepFromKeys : undefined} focusOnMount={keyed === key} />
 }
 
 /**
@@ -1003,7 +1003,7 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
                   root={workspace}
                   load={load}
                   base={base}
-                  discardable={scope.kind === "uncommitted"}
+                  discardable={!away && scope.kind === "uncommitted"}
                   only={only}
                   unsure={unsure.get(file.path)}
                   away={away}

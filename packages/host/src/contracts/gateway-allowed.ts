@@ -1,5 +1,37 @@
 import { conversationCalls } from "./conversation-calls.js"
 
+// Only a hosted machine has a single home checkout. Older desktops must not land on a peer's default folder.
+export const MACHINE_WORKSPACE_CALLS = [
+  "mako:list-files",
+  "mako:files-folders",
+  "mako:files-find",
+  "mako:files-grep",
+  "mako:read-file",
+  "mako:search",
+  "mako:git-status",
+  "mako:git-diff",
+  "mako:git-diff-all",
+  "mako:git-log",
+  "mako:git-commit-files",
+  "mako:git-commit-file-diff",
+  "mako:git-commit-diff-all",
+  "mako:git-changed-since",
+  "mako:git-since-diff",
+  "mako:git-default-branch",
+  "mako:git-remote",
+  "mako:git-select-repository",
+  "mako:git-doctor",
+  "mako:git-stage",
+  "mako:git-unstage",
+  "mako:git-stage-all",
+  "mako:git-unstage-all",
+  "mako:git-init",
+  "mako:git-discard",
+  "mako:git-restore-discarded",
+  "mako:git-commit",
+  "mako:git-push",
+]
+
 /**
  * What a window asks of a cloud Thread's folder that only a cloud machine answers through the gateway: a shell there, its
  * pull requests and its changes for a commit draft this Mac writes. A Mac's own windows open its shells and run its `gh`; another device of
@@ -7,6 +39,7 @@ import { conversationCalls } from "./conversation-calls.js"
  * machine's), so allowing them here opens nothing on a person's computer.
  */
 const CLOUD_MACHINE_CALL_LIST = [
+  ...MACHINE_WORKSPACE_CALLS,
   "mako:terminal-list",
   "mako:terminal-create",
   "mako:terminal-read",
@@ -140,6 +173,7 @@ const ALLOWED: readonly string[] = [
   "mako:place-checkout",
   // Only the published project of a Session still owned here. The local checkout action stays off the gateway.
   "mako:project-source",
+  "mako:peer-workspace",
   // What another device's composer offers for a Thread it starts here: this device's harnesses, models and accounts.
   "mako:place-harnesses",
   // Another of the person's devices' place picker updating this one (its Update <device>): this device looks for its
@@ -158,36 +192,7 @@ const ALLOWED: readonly string[] = [
   // The place picker of a Thread a Mac runs, on the web app, the phone and another Mac's desk: what a move of it to
   // another device would meet, weighed by the host that runs it before anything moves.
   "mako:thread-move-check",
-  // A window looking at a conversation whose folder is a cloud machine's (`ELSEWHERE_CALLS`, `ELSEWHERE_APP_CALLS`):
-  // its files and its Git there, and its app; `mako:read-file` is confined as a conversation's read is.
-  "mako:list-files",
-  "mako:files-folders",
-  "mako:files-find",
-  "mako:files-grep",
-  "mako:read-file",
-  "mako:search",
-  "mako:git-status",
-  "mako:git-diff",
-  "mako:git-diff-all",
-  "mako:git-log",
-  "mako:git-commit-files",
-  "mako:git-commit-file-diff",
-  "mako:git-commit-diff-all",
-  "mako:git-changed-since",
-  "mako:git-since-diff",
-  "mako:git-default-branch",
-  "mako:git-remote",
-  "mako:git-select-repository",
-  "mako:git-doctor",
-  "mako:git-stage",
-  "mako:git-unstage",
-  "mako:git-stage-all",
-  "mako:git-unstage-all",
-  "mako:git-init",
-  "mako:git-discard",
-  "mako:git-restore-discarded",
-  "mako:git-commit",
-  "mako:git-push",
+  // The app a Thread runs on its computer.
   "mako:thread-app",
   "mako:thread-app-start",
   "mako:thread-app-stop",

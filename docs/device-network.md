@@ -54,6 +54,15 @@ A new worktree’s owner includes its project and branch with the start reply so
 existing Thread immediately. If the account has already listed that Session, the listing takes precedence.
 Only a listing supplies a source for another project start. Equal folder names alone never group Threads.
 
+A paired desktop reads Files and Changes on the Session’s current computer, including on Free.
+The owner checks the published project, Session generation, journal, worktree and device file access.
+A transcript or a saved page alone grants no workspace access. The viewer asks for one folder listing
+at a time. Selecting a repository affects only this view. Make edits and Git changes on the owner.
+Worktree diffs use a checked file handle. Open large patches and linked files on the owner too.
+If the Thread moves, reopen it from the sidebar. An older owner needs an update before it can answer
+the optional `host.peer-workspace` read. The operation name is additive on the existing host link.
+Unknown calls fail closed. The viewer never retries against a default folder.
+
 A definite refusal keeps the first message editable for that account, device and project. If the reply was
 lost, the desktop checks the original receipt, including after restart, before offering another send.
 

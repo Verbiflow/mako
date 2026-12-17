@@ -12,12 +12,11 @@ import { rank as rankFiles } from "@/lib/fuzzy"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { githubRepository } from "@mako/host/contracts/projects"
 import type { FileFindResults } from "@mako/host/contracts/file-index"
-import { actions, useCanChooseFolder, useSession } from "@/state/session"
+import { actions, useCanChooseFolder } from "@/state/session"
 import { prefsStore } from "@/state/prefs"
 import { openProjectPalette } from "@/state/open-project"
 import { openProjectSettings } from "@/state/project-settings"
 import { useWorkspaceFiles } from "@/state/files"
-import { workspaceFiles } from "@/state/file-tree"
 import { viewer } from "@/state/viewer"
 import { search } from "@/state/search"
 import { usePullRequestSearch } from "@/state/pull-request-search"
@@ -570,23 +569,22 @@ interface FileRows {
 
 function useFileItems(active: boolean, term: string): FileRows {
   const index = useWorkspaceFiles(active)
-  const cwd = useSession((state) => state.meta?.cwd)
-  const finder = useMemo(() => (cwd ? workspaceFiles(cwd) : undefined), [cwd])
+  const finder = index.source
   const [found, setFound] = useState<FileFindResults & { root: string }>()
   useEffect(() => {
-    if (!active || !term || !finder || !cwd) return
+    if (!active || !term || !finder) return
     let current = true
     void finder.find(term, 60).then((next) => {
-      if (current) setFound({ ...next, root: cwd })
+      if (current) setFound({ ...next, root: finder.key })
     }, () => undefined)
     return () => {
       current = false
     }
-  }, [active, term, finder, cwd])
+  }, [active, term, finder])
   const items = useMemo((): PaletteItem[] => {
     if (!active) return []
     const ordered = term
-      ? found && found.root === cwd && found.query === term
+      ? found && found.root === finder?.key && found.query === term
         ? found.hits.map((hit) => hit.path)
         : rankFiles(index.files, term, (file) => file.path).slice(0, 60).map((file) => file.path)
       : [...index.files].sort((a, b) => Number(Boolean(b.changed)) - Number(Boolean(a.changed))).slice(0, 60).map((file) => file.path)
@@ -606,6 +604,6 @@ function useFileItems(active: boolean, term: string): FileRows {
         run: () => void viewer.open(path),
       }
     })
-  }, [active, term, found, cwd, index.files])
+  }, [active, term, found, finder, index.files])
   return { items, status: index.kind === "loading" ? "loading" : index.kind === "failed" ? "failed" : "ready", ...(index.kind === "failed" && { error: index.error }) }
 }

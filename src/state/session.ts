@@ -15,6 +15,7 @@ import { keepAwake } from "@/state/keep-awake"
 import { revealWorkedProject } from "@/state/rail-projects"
 import { revealFolder } from "@/state/rail-ranks"
 import { playFeedback } from "@/state/feedback"
+import { transcriptOwner } from "./transcript-owner"
 import { workspaceTransitionStore } from "@/state/workspace-transition"
 import { applyThreadArchives, threadLifecycle } from "@/state/thread-lifecycle"
 import { applyThreadGroupChange, loadThreadGroups } from "@/state/thread-groups"
@@ -143,6 +144,7 @@ export interface SessionStore {
   gitFailure?: Mend & { transient: boolean }
   /** The cloud conversation whose folder the workspace is, read on its machine; none for a folder on this Mac. */
   elsewhere?: string
+  workspaceOwner?: number
   models: ModelInfo[]
   capabilities: Capabilities
   platform: ProcessPlatform | "unknown"| "unknown"
@@ -624,7 +626,7 @@ function absorb(id: string, event: HostEvent) {
       writeCache(id, { tree: event.tree })
       break
     case "git":
-      if (entry.meta?.cwd !== event.git.cwd) return
+      if (event.elsewhere || entry.meta?.cwd !== event.git.cwd) return
       writeCache(id, { git: event.git })
       break
     case "capabilities":
@@ -703,7 +705,7 @@ function applyToActive(event: HostEvent) {
       store.set({ tree: event.tree })
       break
     case "git":
-      if (store.get().meta?.cwd !== event.git.cwd) return
+      if (store.get().meta?.cwd !== event.git.cwd || store.get().elsewhere !== event.elsewhere) return
       if (readingGit?.()) gitRefreshGeneration++
       store.set({ git: event.git, gitFailure: undefined })
       // The agent just wrote something. If it wrote the file you happen to be
@@ -876,9 +878,9 @@ function adoptState(next: SessionState) {
   }
 }
 
-function adoptSnapshot(next: TabSnapshot, elsewhere?: string) {
+function adoptSnapshot(next: TabSnapshot, elsewhere?: string, workspaceOwner?: number) {
   store.set({
-    elsewhere,
+    elsewhere, workspaceOwner,
     meta: next.session.meta,
     messages: reconcileMessages(store.get().messages, next.session.messages),
     tree: next.session.tree,
@@ -1025,7 +1027,8 @@ export const actions = {
     const cwd = store.get().meta?.cwd
     try {
       const bridge = getMako()
-      if (cwd) await bridge.setCwd(cwd, store.get().elsewhere)
+      // A remote placement must be reopened from the fresh listing. A missing owner must not block boot.
+      if (cwd && !store.get().elsewhere) await bridge.setCwd(cwd)
       const boot = await bridge.boot()
       if (epoch !== connectionEpoch) return
       if (store.get().phase !== "ready") {
@@ -1042,10 +1045,10 @@ export const actions = {
       if (store.get().meta?.cwd === cwd) {
         hydrate(boot.tabs, boot.activeTabId)
         const active = boot.tabs.find((tab) => tab.id === boot.activeTabId)
-        if (active) store.set({ meta: active.session.meta, git: active.git, capabilities: active.capabilities, models: boot.models })
+        if (active && !store.get().elsewhere) store.set({ meta: active.session.meta, git: active.git, capabilities: active.capabilities, models: boot.models })
       }
       hostConnectionStore.set({ kind: "connected" })
-      void actions.refreshGit()
+      if (!store.get().elsewhere) void actions.refreshGit()
       void providers.loadAll()
       void providers.loadRuntimeUpdates()
       void threads.load()
@@ -1434,6 +1437,9 @@ export const actions = {
    */
   async openWorkspace(folder: string, elsewhere?: string) {
     const mine = ++workspaceGeneration
+    const owner = elsewhere ? transcriptOwner(elsewhere).generation : undefined
+    const remote = elsewhere || store.get().elsewhere
+    if (remote) viewer.close()
     workspaceTransitionStore.set({ kind: "loading", cwd: folder })
     store.set({ git: undefined, gitFailure: undefined })
     let next: TabSnapshot
@@ -1444,10 +1450,10 @@ export const actions = {
       return
     }
     if (mine !== workspaceGeneration) return
-    adoptSnapshot(next, elsewhere)
+    if (!remote) viewer.close()
+    adoptSnapshot(next, elsewhere, owner)
     workspaceTransitionStore.set({ kind: "ready" })
     void actions.refreshGit()
-    viewer.close()
     void actions.refreshModels()
   },
 
@@ -1547,6 +1553,7 @@ export const actions = {
     store.set({ gitFailure: undefined })
     try {
       const git = await getMako().gitStatus()
+      if (current() && owner && git.cwd !== store.get().meta?.cwd) throw new Error("This Thread’s folder changed. Reopen it from the sidebar.")
       if (current()) store.set({ git })
     } catch (error) {
       if (!current() || (owner && holdCloud(owner, { error }))) return
@@ -1555,7 +1562,7 @@ export const actions = {
       const retry = mend(line, error, "Refresh changes", () => {
         if (current()) void actions.refreshGit()
       })
-      store.set({ gitFailure: { ...retry, transient } })
+      store.set({ ...(owner && !transient && { git: undefined }), gitFailure: { ...retry, transient } })
     } finally {
       if (readingGit === current) readingGit = undefined
     }
