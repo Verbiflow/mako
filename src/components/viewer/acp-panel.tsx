@@ -6,6 +6,7 @@ import { useHarnessIdentity, useHarnessLabels } from "@/lib/harness-label"
 import { everyWhileShown } from "@/lib/window-shown"
 import { quietly } from "@/lib/quiet-retry"
 import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
+import { promptAuthors } from "@/state/person-prompts"
 import { carriedHistories, promptDelivery, recoveriesByPlace, makoPrompts, turnStops } from "@/state/prompt-delivery"
 import { FailureRow } from "@/components/transcript/failure-row"
 import { FailedRequestsContext } from "@/components/transcript/failed-requests"
@@ -270,6 +271,7 @@ function Blocks({ starting = false, continued = false, compact = false }: { star
     () => recovering ? recoveriesByPlace({ blocks, history: earlierRequests ? { earlierRequests } : undefined, requests, copy }) : NO_RECOVERIES,
     [recovering, blocks, earlierRequests, requests, copy]
   )
+  const authors = useKeptEntries(useMemo(() => promptAuthors(requests), [requests]), Object.is)
   const madeByMako = useKeptEntries(useMemo(() => makoPrompts(requests), [requests]))
   const carried = useKeptEntries(useMemo(() => carriedHistories(requests), [requests]))
   const askedAt = useKeptEntries(useMemo(() => new Map(requests.flatMap((request) => (request.createdAt === undefined ? [] : [[request.id, request.createdAt] as const]))), [requests]), Object.is)
@@ -310,6 +312,7 @@ function Blocks({ starting = false, continued = false, compact = false }: { star
       streamingId={running ? lastExchangeId : undefined}
       interruptedRequests={interruptedRequests}
       makoPrompts={madeByMako}
+      promptAuthors={authors}
       carriedHistories={carried}
       askedAt={askedAt}
       sentId={sentId}

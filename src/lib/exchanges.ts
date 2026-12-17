@@ -32,6 +32,8 @@ export interface Exchange {
   id: string
   /** A released body keeps its navigator label and place until it reloads. */
   unloaded?: string
+  /** Only a released turn opened by the person keeps a navigator label. */
+  unloadedPrompt?: string
   /** The user's message, absent for anything the agent said unprompted. */
   prompt?: ChatMessage
   /**
@@ -661,7 +663,7 @@ const labels = new WeakMap<Exchange, string>()
  * session of long pasted prompts kept megabytes of labels for the navigator alone.
  */
 export const PROMPT_LABEL_CHARS = 512
-const label = (text: string) => text.slice(0, PROMPT_LABEL_CHARS * 4).replace(/\s+/g, " ").trim().slice(0, PROMPT_LABEL_CHARS)
+export const shortPromptLabel = (text: string) => text.slice(0, PROMPT_LABEL_CHARS * 4).replace(/\s+/g, " ").trim().slice(0, PROMPT_LABEL_CHARS)
 
 export function promptLabel(exchange: Exchange): string {
   let label = labels.get(exchange)
@@ -670,15 +672,15 @@ export function promptLabel(exchange: Exchange): string {
 }
 
 function labelOf(exchange: Exchange): string {
-  if (exchange.unloaded !== undefined) return label(exchange.unloaded)
-  if (exchange.run) return label(exchange.run.label)
+  if (exchange.unloaded !== undefined) return shortPromptLabel(exchange.unloaded)
+  if (exchange.run) return shortPromptLabel(exchange.run.label)
   const direct = exchange.direct?.note
-  if (direct?.direct) return label(`To ${direct.direct.to}: ${direct.body ?? ""}`)
+  if (direct?.direct) return shortPromptLabel(`To ${direct.direct.to}: ${direct.body ?? ""}`)
   const cause = !exchange.prompt ? exchange.opener?.note?.cause : undefined
   if (cause) return eventLabel(causeWords(cause))
   const opening = exchange.prompt ?? exchange.opener
   const text = opening ? textOf(opening.blocks) : ""
-  const line = label(text)
+  const line = shortPromptLabel(text)
   if (line) return line
   return exchange.response.length > 0 ? "Agent turn" : "Empty turn"
 }
