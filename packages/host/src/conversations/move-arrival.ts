@@ -5,6 +5,10 @@ import { stoppingSignal } from "../base/host-stopping.js"
 import { createWriteStream, existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { createHash } from "node:crypto"
+import { realPath } from "../base/real-folders.js"
+import { nameKey } from "../base/portable-names.js"
+import { within } from "../base/path-style.js"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { heavy } from "../base/heavy-packages.js"
@@ -26,7 +30,7 @@ import { HandoffSchema, type Handoff } from "../contracts/thread-execution.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { CloudRepositorySchema } from "../contracts/cloud-threads.js"
-import { type BeforeReplacement, applyMoveCheckpoint, checkMoveBundle, prepareMoveCheckpoint, captureMoveCheckpoint, type OpenedCarry, openCarry, placeOutside, checkProjectFiles, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
+import { verifyReturningWorktree, type BeforeReplacement, applyMoveCheckpoint, checkMoveBundle, prepareMoveCheckpoint, captureMoveCheckpoint, type OpenedCarry, openCarry, placeOutside, checkProjectFiles, placeProjectFiles, verifyMoveCheckpoint, type CarriedNotes } from "../workspaces/index.js"
 import { sendCheckpoint } from "./machine-saves.js"
 import { checkoutSpaceFailure } from "./placed-checkouts.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -163,6 +167,8 @@ export async function openArriving(
 }
 
 export type MoveArrivalDeps = {
+  /** The complete set the machine agreed to prepare before a project checkpoint arrives. */
+  preparedProject?: { folder: string; repositories: NonNullable<MoveReadyInput["repositories"]> }
   git: Git
   /** The account supplies definitions only. Credentials remain with the destination's own store. */
   refreshMcp?(): Promise<void>
@@ -293,7 +299,7 @@ export type MoveReadyWire = z.input<typeof MoveReadyInputSchema>
  * Waits for the clone, which the machine makes as it boots. `carry`: this machine takes a move's carry.
  */
 export async function readyForMove(
-  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm" | "refreshMcp"> & Partial<Pick<MoveArrivalDeps, "carryTree" | "records" | "stage" | "ahead" | "clone" | "launching" | "signedIn" | "takeFin" | "installed">>,
+  deps: Pick<MoveArrivalDeps, "workspaceSettled" | "warm" | "refreshMcp" | "preparedProject"> & Partial<Pick<MoveArrivalDeps, "carryTree" | "records" | "stage" | "ahead" | "clone" | "launching" | "signedIn" | "takeFin" | "installed">>,
   input: MoveReadyInput
 ): Promise<{ folder: string; carry?: true; tree?: true; promptActor: true; promptHold: true; account: true; nativeGroup?: Record<string, string>; missingSignIns?: string[] }> {
   // Fetch beside the checkout. Only a successful refresh may start a harness against the local definitions.
@@ -301,8 +307,15 @@ export async function readyForMove(
   const settled = await deps.workspaceSettled()
   if ("problem" in settled) throw new Error(`The cloud machine couldn't make this Thread's folder: ${settled.problem}`)
   if (settled.path !== input.folder) throw new Error(`This machine's folder is ${settled.path}, not the move's ${input.folder}.`)
+  delete deps.preparedProject
   const others = input.repositories ?? []
   if (others.length) {
+    const slots: string[] = []
+    for (const path of [input.folder, ...others.map(other => other.path)]) {
+      const slot = nameKey(realPath(path))
+      if (slots.some(other => within(other, slot) || within(slot, other))) throw new Error("Choose separate folders for each repository.")
+      slots.push(slot)
+    }
     const clone = deps.clone
     if (!clone) throw new Error("This machine can't clone a project's other repositories.")
     const began = performance.now()
@@ -331,6 +344,7 @@ export async function readyForMove(
   // session's open here takes the account it's pinned to, so it runs on that account's sign-in, asked for by name.
   const nativeGroup = deps.takeFin && deps.installed && launches.every(({ harness }) => deps.signedIn?.(harness) === true)
     ? Object.fromEntries(launches.map(({ harness }) => [harness, deps.installed?.(harness)?.version ?? ""])) : undefined
+  if (others.length) deps.preparedProject = { folder: settled.path, repositories: structuredClone(others) }
   return { folder: settled.path, carry: true, ...nativeGroup && { nativeGroup }, promptActor: true, promptHold: true, account: true, ...missingSignIns.length && { missingSignIns }, ...deps.carryTree && { tree: true as const } }
 }
 
@@ -387,7 +401,7 @@ async function pulledAhead(deps: Pick<MoveArrivalDeps, "ahead">, folder: string)
   deps.ahead?.delete(folder)
 }
 
-const ArrivedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), at: z.number(), tree: z.literal(true).optional(), start: MoveCheckpointSchema.optional() }))
+const ArrivedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), project: z.string().optional(), at: z.number(), tree: z.literal(true).optional(), start: MoveCheckpointSchema.optional() }))
 /** The checkout staged ahead of a move's hand-over, by its checkpoint's hash. */
 const StagedMarkSchema = z.lazy(() => z.object({ move: z.uuid(), sha256: z.string(), at: z.number() }))
 
@@ -609,7 +623,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "bundle" | "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "deviceCheckouts">
+export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "preparedProject" | "bundle" | "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "deviceCheckouts">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -638,6 +652,16 @@ export async function applyArrivalCheckout(
 ): Promise<{ checkout: MoveArrival["checkout"]; carried?: MoveArrival["carried"]; tree?: MoveTree; start?: MoveCheckpoint }> {
   const gitDir = (await deps.git.output(input.folder, ["rev-parse", "--path-format=absolute", "--git-dir"])).trim()
   const mark = join(gitDir, `mako-move-${input.move}.json`)
+  const prepared = deps.preparedProject
+  const others = input.others ?? []
+  if (others.length || (prepared && !input.carry && !input.restoring)) {
+    if (!prepared || input.carry || deps.deviceCheckouts || prepared.folder !== input.folder ||
+        others.length !== prepared.repositories.length || prepared.repositories.some(({ path, url, branch }, at) =>
+          others[at]?.path !== path || others[at].url !== url || others[at].branch !== branch))
+      throw new Error("The checkpoint doesn't match the prepared project. Prepare every repository again.")
+    await verifyReturningWorktree(deps.git, input.folder, input.folder)
+    for (const { path, url } of others) await verifyReturningWorktree(deps.git, path, path, url)
+  }
   if (!input.checkpoint) {
     if (deps.deviceCheckouts) throw new Error("A device move needs its checkpoint.")
     if (input.carry || input.others?.length) throw new Error("A carry, or another repository's checkout, comes with a checkout, and this arrival has none.")
@@ -652,7 +676,9 @@ export async function applyArrivalCheckout(
   let carried: MoveArrival["carried"]
   let tree: MoveTree | undefined
   const arrived = existsSync(mark) ? ArrivedMarkSchema.parse(JSON.parse(await readFile(mark, "utf8"))) : undefined
-  if (arrived && (arrived.move !== input.move || arrived.sha256 !== checkpoint.sha256)) throw new Error("The saved arrival names a different checkout.")
+  // The primary can be identical while another repository has changed since a previous attempt.
+  const project = others.length ? createHash("sha256").update(JSON.stringify([input.folder, checkpoint, others])).digest("hex") : undefined
+  if (arrived && (arrived.move !== input.move || arrived.sha256 !== checkpoint.sha256 || arrived.project !== project)) throw new Error("The saved arrival names a different checkout.")
   if (!arrived) {
     const stagedMark = join(gitDir, `mako-stage-${input.move}.json`)
     const staged = !deps.deviceCheckouts && existsSync(stagedMark) ? StagedMarkSchema.safeParse(JSON.parse(await readFile(stagedMark, "utf8"))).data : undefined
@@ -675,19 +701,19 @@ export async function applyArrivalCheckout(
         if (!deps.bundle) await rm(file)
         return contents
       }))
-      const others = [...opened?.carry.repositories.slice(1) ?? [], ...input.others ?? []]
       const members: MoveCarryRepository[] = [
         { path: input.folder, checkpoint },
-        ...others.map((other) => ({ ...other, path: deps.here?.(other.path) ?? other.path })),
+        ...others,
+        ...(opened?.carry.repositories.slice(1) ?? []).map((other) => ({ ...other, path: deps.here?.(other.path) ?? other.path })),
       ]
-      await applyRepositories(deps, link, members, file, unchanged, !!staged, timed)
+      await applyRepositories(deps, link, members, file, { unchanged, staged: !!staged, quietProject: !!project }, timed)
       if (opened) {
         await deps.deviceCheckouts?.placing()
         const placed = await timed("carry", () => part("What it carries couldn't be placed here", () => placeCarry(deps, input, opened, gitDir)))
         carried = placed.carried
         tree = placed.tree
       }
-      await writeFileAtomically(mark, JSON.stringify(ArrivedMarkSchema.parse({ move: input.move, sha256: checkpoint.sha256, at: Date.now(), ...tree && { tree: true } })))
+      await writeFileAtomically(mark, JSON.stringify(ArrivedMarkSchema.parse({ move: input.move, sha256: checkpoint.sha256, project, at: Date.now(), ...tree && { tree: true } })))
     } catch (error) {
       const space = error instanceof Error && checkoutSpaceFailure(error.message)
       if (space) throw new Error(space, { cause: error })
@@ -724,7 +750,8 @@ async function checkCarry(deps: ArrivalCheckoutDeps, { carry, project, home }: O
 /** Import each bundle into its own Git object store, reusing one scratch file. No checkout changes until
  * every member can be read, and a return proves every old checkout again after the downloads. */
 async function applyRepositories(
-  deps: ArrivalCheckoutDeps, link: RecordsLink, members: MoveCarryRepository[], file: string, unchanged: boolean, staged: boolean,
+  deps: ArrivalCheckoutDeps, link: RecordsLink, members: MoveCarryRepository[], file: string,
+  { unchanged, staged, quietProject }: { unchanged: boolean; staged: boolean; quietProject: boolean },
   timed: <Value>(part: string, work: () => Promise<Value>) => Promise<Value>
 ): Promise<void> {
   const device = deps.deviceCheckouts
@@ -738,18 +765,19 @@ async function applyRepositories(
     const before = await device?.check(member, "inspect")
     if (before === "applied" || at === 0 && unchanged) continue
     if (!existsSync(path)) {
-      if (device || !url || !deps.clone) throw new Error(`${path} isn't on this machine, and it can't be cloned here.`)
+      if (device || quietProject || !url || !deps.clone) throw new Error(`${path} isn't on this machine, and it can't be cloned here.`)
       await deps.clone({ path, url, ...branch && { branch } })
     }
     const prepare = async () => {
       const bundle = await timed("checkpointRead", () => readCheckpoint(deps, link, checkpoint, file))
-      return prepareMoveCheckpoint(deps.git, path, bundle, checkpoint, { before, peer: !!deps.bundle, replace: !!before || at !== 0 || staged })
+      return prepareMoveCheckpoint(deps.git, path, bundle, checkpoint, { before, peer: !!deps.bundle, replace: !!before || (!quietProject && (at !== 0 || staged)) })
     }
     const apply = at === 0 ? await prepare() : await part("One of the project's other repositories couldn't be prepared (" + path + ")", prepare)
     pending.set(path, apply)
     if (!deps.bundle) await rm(file)
   }
   if (device) for (const member of members) await device.check(member, "inspect")
+  if (quietProject) for (const { path, url } of members) await verifyReturningWorktree(deps.git, path, path, url)
   if (pending.size > 1) for (const apply of pending.values()) await apply.check()
   for (const member of members) {
     const apply = pending.get(member.path)

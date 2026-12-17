@@ -1,6 +1,8 @@
 import type { ThreadStore } from "../threads/index.js"
 import { callDigest, type CarriedAuth } from "@mako/protocol/device-trust"
 import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
+import { memberPath, projectMembers } from "./placed-checkouts.js"
+import { checkProjectSlots } from "./device-project.js"
 import { MoveBases, moveHistory, moveAccount, moveProject, temporaryMove, TransferScope } from "./move-bytes.js"
 import { isDeepStrictEqual } from "node:util"
 import { cloudFinThread, CloudFinMoveSchema, CloudFinStartSchema, finMoveDigest, finMoveOp, type CloudFinStatus } from "@mako/protocol/cloud-fins"
@@ -17,7 +19,7 @@ import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { encodeOperation, type ThreadFileHistory } from "@mako/protocol"
-import { autoContinueOp, type QuietNote } from "@mako/protocol/handoff"
+import { autoContinueOp, QUIET_OTHERS_MAX, QuietProjectSchema, type QuietNote } from "@mako/protocol/handoff"
 import type { ContinueState, ListedContinue } from "@mako/protocol/continues"
 import { MOVE_HANDOFF_BYTES, MOVE_CHECKPOINT_MAX_BYTES, DEVICE_MOVES_TRANSFER, DEVICE_MOVES_PROJECTS, MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveHandOverRequest, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
 import { RecordHoldingsSchema, describeSync, withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
@@ -443,7 +445,7 @@ export type CloudMovesOptions = {
   /** Resident or listed session metadata only: planning never loads or flushes a conversation journal. */
   session(conversationId: string): Pick<LiveSnapshot["session"], "harness" | "nativeId" | "nativePath" | "cwd" | "currentMode" | "title" | "settings"> | undefined
   /** The Thread's own checkout here, its worktree (a folder of them, one a repository, in a project of several); undefined for a Thread in the main checkout. */
-  checkout(conversationId: string): { path: string; worktrees: Array<{ path: string }>; project?: string } | undefined
+  checkout(conversationId: string): { path: string; worktrees: Array<{ path: string; repoRoot?: string }>; project?: string } | undefined
   /**
    * Moves the Thread of a conversation in the main checkout onto its own branch, as "Move to its own branch" does,
    * taking only its own changes; answers the conversation that goes on there (itself, or its fork). `asItself`: the
@@ -724,6 +726,16 @@ function movedOutcome(plan: Plan): ThreadMoveOutcome {
 
 const RECOVERY_STEP = { kind: "unsettled", reason: "Contact Mako support to recover this move." } as const
 
+/** A project must fit the existing note whole, with each repository in the same slot on both sides. */
+function checkCheckpointProject(project: string, source: string, members: { path: string; repoRoot: string; url: string }[]) {
+  const slots = projectMembers(project, members).map(member => member.path)
+  checkProjectSlots(slots)
+  if (members.length < 2 || members.length > QUIET_OTHERS_MAX + 1 ||
+      members.some((member, at) => memberPath(source, member.repoRoot) !== slots[at]) ||
+      !QuietProjectSchema.safeParse(project).success || !QuietProjectSchema.safeParse(source).success)
+    throw new Error("This project layout cannot be restored from a cloud checkpoint.")
+}
+
 export class CloudMoves {
   readonly #options: CloudMovesOptions
   /** Moves running in this host, by id: a repeat of one joins it. */
@@ -953,17 +965,47 @@ export class CloudMoves {
     // A Thread in the main checkout is kept ready where its move would put it: the worktree it goes onto first, as named
     // now, which its move makes unless something takes the name meanwhile. Nothing is there yet, so no checkout goes
     // ahead; the move sends its own. That worktree's branch is new, with no upstream, so the cloud clones the default.
-    if (this.#options.ownBranch && this.#options.planned && !this.#options.checkout(conversationId)) {
+    const selected = this.#options.checkout(conversationId)
+    if (this.#options.ownBranch && this.#options.planned && !selected) {
       const weighed = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, "later")
       const planned = await this.#options.planned(conversationId)
       if (!planned) throw new Error("The worktree its own branch would have can't be named now, so it isn't kept ready.")
-      const { url } = await this.#options.repositoryOf(planned.repository)
       // Each repository with where its worktree would be and its GitHub repository: a going-away names the others so.
       const repositories = await Promise.all(planned.repositories.map(async ({ root, folder }) => ({ root, folder, branch: planned.branch, url: (await this.#options.repositoryOf(root)).url })))
-      return { thread: weighed.thread, folder: planned.folder, repository: { url }, paths: weighed.sessions.map((session) => session.path), harness: weighed.sessions[0]?.harness ?? "", planned: true, repositories, ...planned.project && { project: planned.project, ...planned.projectFrom && { projectFrom: planned.projectFrom } } }
+      const first = repositories[0]
+      if (!first || first.root !== planned.repository || first.folder !== planned.folder)
+        throw new Error("The project’s first repository changed before capture.")
+      if (planned.project || repositories.length > 1) {
+        if (!planned.project || !planned.projectFrom) throw new Error("The checkpoint needs the original project folder.")
+        checkCheckpointProject(planned.project, planned.projectFrom, repositories.map(row => ({ path: row.folder, repoRoot: row.root, url: row.url })))
+      }
+      return { thread: weighed.thread, folder: planned.folder, repository: { url: first.url }, paths: weighed.sessions.map((session) => session.path), harness: weighed.sessions[0]?.harness ?? "", planned: true, repositories, ...planned.project && { project: planned.project, ...planned.projectFrom && { projectFrom: planned.projectFrom } } }
     }
     const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" })
-    return { checkPlace: () => this.#checkPlace(plan), thread: plan.thread, folder: plan.folder, repository: plan.repository, paths: plan.sessions.map((session) => session.path), harness: plan.sessions[0]?.harness ?? "", ...plan.project && { project: plan.project, projectFrom: plan.project } }
+    const ready: ReadyPlan = { checkPlace: () => this.#checkPlace(plan), thread: plan.thread, folder: plan.folder, repository: plan.repository, paths: plan.sessions.map((session) => session.path), harness: plan.sessions[0]?.harness ?? "" }
+    const changed = "Restore the Thread’s original project worktrees before continuing."
+    if (!selected) throw new Error(changed)
+    if (!plan.project) {
+      if (selected.path !== plan.folder || selected.worktrees.some(row => row.path !== plan.folder)) throw new Error(changed)
+      return ready
+    }
+    const project = plan.project
+    const members = [{ path: plan.folder, ...plan.repository }, ...plan.others]
+    if (!selected.project || selected.path !== project || selected.worktrees.length !== members.length) throw new Error(changed)
+    const worktrees = members.map(({ path, url, branch }) => {
+      const repoRoot = selected.worktrees.find(row => row.path === path)?.repoRoot
+      if (!repoRoot) throw new Error(changed)
+      return { path, repoRoot, url, branch }
+    })
+    checkCheckpointProject(project, selected.project, worktrees)
+    const checkPlace = () => {
+      this.#checkPlace(plan)
+      const current = this.#options.checkout(conversationId)
+      if (current?.path !== project || current.project !== selected.project || current.worktrees.length !== worktrees.length ||
+          worktrees.some(member => !current.worktrees.some(row => row.path === member.path && row.repoRoot === member.repoRoot))) throw new Error(changed)
+    }
+    checkPlace()
+    return { ...ready, checkPlace, project, projectFrom: project, worktrees: { root: selected.project, members: worktrees } }
   }
 
   /**
@@ -977,6 +1019,9 @@ export class CloudMoves {
     const threads = this.#options.threads()
     const thread = threads?.journalPlacement(conversationId)?.thread
     if (!threads || !thread) throw new Error(localWords("It isn't in this Mac's Threads, so nothing could continue it elsewhere."))
+    // Never park a project on a standby that can restore just its first checkout.
+    const own = this.#options.checkout(conversationId)
+    if (own?.worktrees.some(row => row.path !== own.path)) throw new Error("Move this project explicitly to take all its worktrees.")
     const move = namedUuid(`mako going away\0${goingAway}\0${thread}`)
     const conversations = this.#conversationsOf(thread, conversationId)
     const paused: Paused[] = []
