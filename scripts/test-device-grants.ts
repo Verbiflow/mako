@@ -45,6 +45,7 @@ import type { Json } from "@mako/protocol"
 
 const root = mkdtempSync(join(tmpdir(), "mako-device-grants-"))
 const servers: Server[] = []
+const operations: DeviceOperations[] = []
 const ENV = "https://cloud.example"
 const ACCOUNT = "acct-proof"
 let clock = Date.parse("2026-12-02T12:00:00Z")
@@ -182,7 +183,9 @@ function device(id: string, name: string, on = account, pinned: readonly Platfor
     },
     stop: async () => undefined,
   }
-  const host = new RemoteControlHost(sessions, () => name, { access, trust, operations: new DeviceOperations(join(folder, "operations.sqlite")) })
+  const store = new DeviceOperations(join(folder, "operations.sqlite"))
+  operations.push(store)
+  const host = new RemoteControlHost(sessions, () => name, { access, trust, operations: store })
   return { id, name, access, trust, host, ran }
 }
 
@@ -876,5 +879,6 @@ try {
   console.log("device grants: ok")
 } finally {
   for (const server of servers) server.close()
+  for (const store of operations) store.close()
   rmSync(root, { recursive: true, force: true })
 }
