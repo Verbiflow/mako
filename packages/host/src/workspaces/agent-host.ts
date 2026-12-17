@@ -509,7 +509,7 @@ export class AgentHost implements GitTab {
     const workspace = this.workspace
     try {
       const git = await this.gitStatus()
-      if (generation === this.gitPushGeneration && this.workspace === workspace && this.foreground) this.emit({ type: "git", git, cause })
+      if (generation === this.gitPushGeneration && this.workspace === workspace && this.foreground) this.emit({ type: "git", git, cause, elsewhere: this.elsewhereFolder?.conversation })
     } catch (error) {
       if (generation !== this.gitPushGeneration || this.workspace !== workspace || !this.foreground) return
       // The next change reads Git again; the panel keeps what it last showed.

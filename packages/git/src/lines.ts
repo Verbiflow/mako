@@ -1,3 +1,4 @@
+import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import { join } from "node:path"
 import type { Git } from "./run.js"
@@ -80,7 +81,8 @@ export async function untrackedLines(root: string, paths: readonly string[]): Pr
 }
 
 async function fileLines(path: string): Promise<LineCount> {
-  const handle = await open(path, "r").catch(() => null)
+  // An untracked link is not its target. Counting it must never open a file outside the checkout.
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null)
   if (!handle) return null
   try {
     const info = await handle.stat()

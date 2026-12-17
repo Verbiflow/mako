@@ -59,7 +59,7 @@ export async function projectOrigins(git: Git, folder: string): Promise<ProjectP
 }
 
 /** Only a published Session can name the project. Resolve a split through its actual worktree owner. */
-export async function readProjectSource(git: Git, access: () => PeerHistoryAccess | undefined, store: ThreadStore, request: ProjectRequest) {
+export async function withPublishedProject<T>(access: () => PeerHistoryAccess | undefined, store: ThreadStore, request: ProjectRequest, read: (cwd: string, place: string) => Promise<T>) {
   const { source, folder } = request
   if (!hostClient().startsWith("gateway:desktop:")) throw new Error(changed)
   const check = () => {
@@ -71,15 +71,22 @@ export async function readProjectSource(git: Git, access: () => PeerHistoryAcces
     if (execution?.state !== "here" || execution.generation !== source.generation) throw new Error(changed)
     const made = store.worktrees()
     const found = worktreeIn(made, cwd)
-    if (found && found.worktree.thread !== store.placeOf(placed.thread)) throw new Error(changed)
+    const place = store.placeOf(placed.thread)
+    if (found && found.worktree.thread !== place) throw new Error(changed)
     if ((found ? projectFolderOf(found, cwd, made) : cwd) !== folder) throw new Error(changed)
+    return { cwd, place }
   }
   return readPeerHistory(access, source.conversation, async () => {
-    check()
-    const result = await projectOrigins(git, folder)
-    check()
+    const { cwd, place } = check()
+    const result = await read(cwd, place)
+    const after = check()
+    if (after.cwd !== cwd || after.place !== place) throw new Error(changed)
     return result
   })
+}
+
+export function readProjectSource(git: Git, access: () => PeerHistoryAccess | undefined, store: ThreadStore, request: ProjectRequest) {
+  return withPublishedProject(access, store, request, () => projectOrigins(git, request.folder))
 }
 
 export async function projectHere(git: Git, checkouts: PlacedCheckouts, request: ProjectRequest, approved: ProjectPreview | undefined,

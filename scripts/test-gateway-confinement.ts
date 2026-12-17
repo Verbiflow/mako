@@ -111,6 +111,9 @@ try {
       methods.handle(channel, (() => { ran.push(channel) }) as never)
       await assert.rejects(withHostClient("gateway:web:phone", () => methods.invoke(channel, [key], "gateway:web:phone")), new RegExp(GATEWAY_REFUSED))
     }
+    for (const channel of ["mako:git-status", "mako:git-stage", "mako:read-file", "mako:files-folders"]) {
+      await assert.rejects(methods.invoke(channel, [], "gateway:desktop:viewer"), new RegExp(GATEWAY_REFUSED))
+    }
     assert.deepEqual(ran, [], "and no handler ran")
     // An answer's embed (`embedded`) is kept only for this Mac's own windows: another device can't have a key kept by
     // naming it, through a `.png` link, as embedded media.

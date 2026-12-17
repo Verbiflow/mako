@@ -474,6 +474,7 @@ export const HOST_CHANNELS = [
   "mako:pause-all",
   "mako:pause-all-resume",
   "mako:pause-all-state",
+  "mako:peer-workspace",
   "mako:pick-folder",
   "mako:place-checkout",
   "mako:place-harnesses",

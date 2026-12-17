@@ -5,6 +5,7 @@ export interface WorkspaceFocus {
   title?: string
   identity: string
   ready: boolean
+  peer?: boolean
   /** The cloud conversation whose folder `cwd` is, read on its machine. Two of one repository share a path, never this. */
   elsewhere?: string
   /**
@@ -26,13 +27,15 @@ export function workspaceFocusOf({
   live,
   liveThreadPath,
   sessionElsewhere,
+  sessionOwner,
 }: {
   sessionCwd?: string
   /** The cloud conversation the workspace's folder was opened for, if any. */
   sessionElsewhere?: string
+  sessionOwner?: number
   sessionTitle?: string
   viewing?: { path: string; cwd?: string; title?: string }
-  live?: { id: string; cwd: string; title?: string; elsewhere?: boolean; startingOnDevice?: boolean; off?: string }
+  live?: { owner?: number; id: string; cwd: string; title?: string; elsewhere?: boolean; startingOnDevice?: boolean; off?: string }
   liveThreadPath?: string
 }): WorkspaceFocus {
   const viewingOwnsFocus = Boolean(
@@ -53,7 +56,13 @@ export function workspaceFocusOf({
   const off = !viewingOwnsFocus ? live?.off : undefined
   // A folder on a computer that's off isn't opened: there's nothing to read it with until it's back.
   const focus: WorkspaceFocus = { cwd, title, identity, ready: Boolean(off) || !cwd || (cwd === sessionCwd && elsewhere === sessionElsewhere) }
-  if (elsewhere) focus.elsewhere = elsewhere
+  if (elsewhere) {
+    focus.elsewhere = elsewhere
+    if (!off && live?.owner !== undefined) {
+      focus.identity += ":" + live.owner
+      if (cwd && live.owner !== sessionOwner) focus.ready = false
+    }
+  }
   if (off) focus.off = off
   return focus
 }

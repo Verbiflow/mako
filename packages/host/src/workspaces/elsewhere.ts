@@ -1,3 +1,4 @@
+import { MACHINE_WORKSPACE_CALLS } from "../contracts/gateway-allowed.js"
 import { decodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import { repositoryKey } from "../contracts/project-pulls.js"
 import { z } from "zod"
@@ -22,33 +23,7 @@ export type ElsewhereFolder = {
 
 /** What a window reads and changes in its folder, answered by the host that has it. */
 export const ELSEWHERE_CALLS: ReadonlySet<string> = new Set([
-  "mako:list-files",
-  "mako:files-folders",
-  "mako:files-find",
-  "mako:files-grep",
-  "mako:read-file",
-  "mako:search",
-  "mako:git-status",
-  "mako:git-diff",
-  "mako:git-diff-all",
-  "mako:git-log",
-  "mako:git-commit-files",
-  "mako:git-commit-file-diff",
-  "mako:git-commit-diff-all",
-  "mako:git-changed-since",
-  "mako:git-since-diff",
-  "mako:git-default-branch",
-  "mako:git-remote",
-  "mako:git-select-repository",
-  "mako:git-doctor",
-  "mako:git-stage",
-  "mako:git-unstage",
-  "mako:git-stage-all",
-  "mako:git-unstage-all",
-  "mako:git-discard",
-  "mako:git-restore-discarded",
-  "mako:git-commit",
-  "mako:git-push",
+  ...MACHINE_WORKSPACE_CALLS,
   // Its pull requests, from its machine's own GitHub access. A commit message is drafted here, by this Mac's model, from
   // what the machine reads of its changes (`GitDrafting.commitMessageFrom`).
   "mako:github-status",
