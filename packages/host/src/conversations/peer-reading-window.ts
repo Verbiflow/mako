@@ -319,13 +319,25 @@ export class PeerReadingWindow {
     catch { /* A missing or full local store must never fail a foreground open. */ }
   }
 
+  /** A newer passive answer can overtake a live one even before its listing arrives. */
+  current(row: PeerReadingRow, page: { epoch: string; revision: number }): boolean {
+    const job = this.#jobs.get(readingId(row))
+    if (!job || !job.row.online || job.recheck || job.failed || due(job.row) <= Date.now() ||
+        readingRevision(job.row) !== readingRevision(row)) return false
+    return !job.latest || olderLiveVersion(page, job.latest) === false
+  }
+
   /** Only contiguous saved pages are advertised. Never consult a transport, including on a miss. */
-  async capture(key: PeerReadingKey, conversation: CopyConversation): Promise<PeerCapture | null> {
+  async capture(key: PeerReadingKey, conversation: CopyConversation, preview = false): Promise<PeerCapture | null> {
     const id = readingId(key)
     const job = this.#jobs.get(id)
     if (!job || job.row.rosterOnly || !this.#allowed(job) || conversation.conversationId !== key.conversation || conversation.harness !== key.harness) return null
     const head = this.#store.head(id)
     if (!head) return null
+    if (preview && (!job.row.online || !head.epoch || !head.total || due(job.row) <= Date.now() ||
+        head.revision !== readingRevision(job.row) || job.failed || job.recheck ||
+        (job.row.displayRevision !== undefined && head.version !== job.row.displayRevision) ||
+        (job.latest && (head.epoch !== job.latest.epoch || head.version !== job.latest.revision)))) return null
     const first = this.#store.page(id, key, head, head.total, COPY_PAGE)
     if (!first) return null
     const source: CopySource = {
@@ -335,7 +347,7 @@ export class PeerReadingWindow {
     // The scheduler can finish at a budget limit while the owner's cursor still points farther back.
     if (head.blocks > 0 || head.base > 0) snapshot.copy = { at: head.at, partial: true }
     snapshot.epoch = `peer-${head.stamp}-${head.total}`
-    this.#held.add(id)
+    if (!preview) this.#held.add(id)
     return { source, snapshot, journal: { epoch: head.epoch, revision: head.version } }
   }
 

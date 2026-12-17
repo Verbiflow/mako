@@ -102,7 +102,7 @@ export function useCopyLine() {
     const active = activeAcp(state)
     if (active?.kind !== "live" || !active.copy) return undefined
     return {
-      at: active.copy.at, partial: active.copy.partial, missing: !active.copy.partial && !active.base && !active.blocks.length,
+      at: active.copy.at, preview: active.copy.preview, partial: active.copy.partial, missing: !active.copy.partial && !active.base && !active.blocks.length,
       refresh: refreshingCopy(active) ? active.key : undefined,
       draftOnly: draftOnlyCopy(active), where: active.elsewhere, seenAt: active.quietSince, activityAt: active.movedAt, why: active.quietWhy,
     }
@@ -110,7 +110,7 @@ export function useCopyLine() {
   if (!copy) return undefined
   const device = copy.where ?? "Its computer"
   const line = copy.refresh
-    ? { title: `Waiting for this Thread on ${device}`, fix: "Your draft stays here.", description: undefined }
+    ? { title: copy.preview ? `Showing a saved copy while checking with ${device}` : `Waiting for this Thread on ${device}`, fix: "Your draft stays here.", description: undefined }
     : quietLine({ name: device, ...(!copy.missing && { copyAt: copy.at }), ...(copy.why && { why: copy.why }), ...(copy.seenAt !== undefined && { seenAt: copy.seenAt }), ...(copy.activityAt !== undefined && { activityAt: copy.activityAt }) })
   const earlier = copy.partial ? `Earlier messages are on ${device}.` : undefined
   const draft = copy.refresh ? line.fix : copy.draftOnly ? `Keep a draft here and send it when ${device} reconnects.` : undefined
