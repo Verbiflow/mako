@@ -202,6 +202,34 @@ function capture(cache: PeerReadingWindow, row: PeerReadingRow): Promise<CopyCap
   return cache.capture(row, { conversationId: row.conversation, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0 })
 }
 
+test("passive heads follow current activity across unordered listings and late updates", async t => {
+  const advance = clock(t)
+  const hour = 3600_000
+  const ago = (hours: number) => ({ ...listed(), activity: Date.now() - hours * hour })
+  const oldest = ago(144)
+  const recent = ago(1)
+  const working: PeerReadingRow = { ...ago(3), busy: true }
+  const middle = ago(48)
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async key => {
+      calls.push(key.conversation)
+      return undefined
+    },
+  })
+  for (const row of [oldest, ago(180), middle, recent, working]) cache.update(row)
+  await advance()
+  assert.deepEqual(calls, [working.conversation])
+  await advance(250)
+  assert.equal(calls[1], recent.conversation)
+  cache.update({ ...oldest, activity: Date.now(), revision: "two" })
+  await advance(250)
+  await advance(250)
+  await advance(250)
+  assert.deepEqual(calls, [working, recent, oldest, middle].map(row => row.conversation))
+})
+
 test("12 unopened device conversations including a Fin page back through CopyHistory after offline restart", async (t) => {
   const advance = clock(t)
   const path = folder(t)

@@ -58,7 +58,10 @@ cannot grant access. It has no machine route, archive client, provider, credenti
 
 ## Bounds and failure behavior
 
-The scheduler admits 8,192 rows. It starts at most four pages per second, with two reads in
+The scheduler admits 8,192 rows. Pending first pages for working or waiting Sessions come first.
+Within each group the most recently active Thread goes first, even if its listing arrived last.
+An update can change the order while a page is waiting. Equal priorities keep their order.
+The scheduler starts at most four pages per second, with two reads in
 flight and at most one per device. Received payload bytes delay subsequent pages at 512 KiB/s.
 A page can burst up to eight frames and 2 MiB of accepted JSON. A continuously changing conversation
 gets a newest read at most every ten seconds. After 32 newest reads an older page gets a turn.
