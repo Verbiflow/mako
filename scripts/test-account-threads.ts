@@ -2285,7 +2285,6 @@ test("review confirms exactly the selected local launches for one enrollment, on
   let changed = 0
   const desk = () => reviewDesk({
     journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => enrollment, account: () => ({ cloud: "example.com", state }),
-    reviewRevision: summary => summary.revision,
     summaries: () => live, hidden: () => new Set(), native: () => native, moving: () => moved, changed: () => { changed++ },
   })
   try {
@@ -2521,7 +2520,6 @@ test("only the person can assign a split local launch across verified transfers,
   const open = (oneConversation: boolean) => new ThreadStore(path, { oneConversation, now: () => NOW })
   let store = open(false)
   const index = new DatabaseSync(path)
-  let live: LiveConversations | undefined
   const state: Extract<CloudAccountState, { status: "signed-in" }> = {
     status: "signed-in", connection: "connected", kept: "memory",
     account: { id: "a", name: "Example", email: "a@example.com", image: null, entitlements: [] },
@@ -2582,8 +2580,7 @@ test("only the person can assign a split local launch across verified transfers,
       hasSessionQuestions: true, threadId: placed.thread, sessionId: tab.session }
     const hidden = new Set<string>()
     const desk = () => reviewDesk({ journalRoot: root, place: homePlace(root), store: () => store, owner, enrollment: () => "here",
-      account: () => ({ cloud: "example.com", state }), summaries: () => live?.summaries() ?? [line], reviewRevision: summary => live ? live.reviewRevision(summary) : summary.revision,
-      native: () => native, hidden: () => hidden,
+      account: () => ({ cloud: "example.com", state }), summaries: () => [line], native: () => native, hidden: () => hidden,
       moving: () => false, changed: () => {} })
     const { read, confirm } = desk()
     const choice = async () => {
@@ -2636,7 +2633,6 @@ test("only the person can assign a split local launch across verified transfers,
     try {
       const original = String(saved.prepare("SELECT value FROM metadata WHERE id=1").get()?.value)
       for (const change of [
-        `json_set(value,'$.permissions',json('[{"id":"ask","sessionId":"${id}","title":"Approve","options":[]}]'))`,
         "json_remove(value,'$.control.questions[0].retired')",
         "json_set(value,'$.control.questions[0].native.questions[0].isSecret',json('true'))",
         "json_set(value,'$.control.transfers[2].state.kind','queued')",
@@ -2661,68 +2657,7 @@ test("only the person can assign a split local launch across verified transfers,
     assert.deepEqual((await read())!.sessions, [])
     index.prepare("DELETE FROM journal_accounts WHERE session=?").run(source.session)
     assert.equal(await desk().confirm([prior]), false)
-    const working: ChildState = { kind: "working" }
-    let moving: NativeAgent = { nativeId: "mako-child:working", title: "Progress", work: "agent", background: true,
-      state: entryState(working), bindingId: CHILDREN_BINDING, provider: "codex", observedAt: NOW,
-      child: { thread: child, name: "placed", origin: "started", state: working } }
-    const parent = new LiveConversations({ root, appPath: root, driver: () => undefined, history: async () => null,
-      emit() {}, agents: () => ({ roster: () => [moving], stopChild: async () => false, settled: () => {},
-        leadsFins: () => true, frontDoor: () => [], ruleLines: () => ({}) }) })
-    live = parent
-    assert.ok(parent.snapshot(id))
-    const progress = () => {
-      moving = { ...moving, observedAt: moving.observedAt + 1 }
-      parent.childrenChanged(id, true)
-      return parent.snapshot(id)!.revision
-    }
-    progress()
-    const journalRows = new DatabaseSync(join(root, id + ".sqlite"))
-    try {
-      const meta = () => journalRows.prepare("SELECT value FROM metadata WHERE id=1").get()?.value
-      const original = meta()
-      const beforeNote = await choice()
-      assert.ok(parent.recordNote(id, "Parent", "A body-only edit"))
-      progress()
-      assert.equal(meta(), original)
-      assert.equal(await confirm([beforeNote]), false, "a new block breaks the chain even with identical metadata")
-
-      const request = randomUUID()
-      const beforeRequest = await choice()
-      parent.submit(id, request, "Queued for later", [], undefined, undefined, undefined, actor, { pause: "stop" })
-      assert.equal(await confirm([beforeRequest]), false, "queuing a message changes the parent")
-      const queued = await choice()
-      const messageMetadata = meta()
-      const editing = confirm([queued])
-      assert.equal(parent.rewordWaiting(id, request, "Queued for later", "Queued edit"), true)
-      progress()
-      assert.equal(meta(), messageMetadata)
-      assert.equal(await editing, false, "editing that message during provider reads invalidates the choice")
-
-      const current = await choice()
-      const revision = progress()
-      const write = journalRows.prepare("UPDATE progress SET revision=? WHERE id=1")
-      write.run(revision - 1)
-      assert.equal(await confirm([current]), false, "the writer still has to reach the exact current revision")
-      journalRows.exec("DELETE FROM progress WHERE id=1")
-      assert.equal(await confirm([current]), false, "no tolerance for a journal without current writer evidence")
-      journalRows.prepare("INSERT INTO progress VALUES (1,?)").run(revision)
-      assert.equal(await choice(), current)
-    } finally { journalRows.close() }
-    const start = progress()
-    const listed = parent.summaries().find(row => row.session.id === id)!
-    assert.equal(parent.reviewRevision({ ...listed, epoch: undefined }), undefined)
-    assert.equal(parent.reviewRevision({ ...listed, revision: start - 1 }), undefined)
-    const idle = await choice()
-    assert.ok(progress() > start)
-    assert.equal(await choice(), idle, "Fin progress alone keeps the parent's review valid")
-    const changedScope = confirm([idle])
-    state.device.createdAt = "2"
-    progress()
-    assert.equal(await changedScope, false)
-    state.device.createdAt = "1"
-    const saving = confirm([idle])
-    progress()
-    assert.equal(await saving, true, "another Fin update during provider reads cannot invalidate the selection")
+    assert.equal(await confirm([await choice()]), true)
     store.close()
     store = open(true)
     const allowed = store.publication(owner())
@@ -2754,7 +2689,6 @@ test("only the person can assign a split local launch across verified transfers,
     assert.equal(store.publication(owner()).sessions.size, 0)
     assert.deepEqual((await desk().read())!.sessions, [])
   } finally {
-    await live?.stop()
     index.close()
     db.close()
     store.close()

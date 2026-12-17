@@ -54,7 +54,7 @@ import { QueuedPromptEditSchema, type QueuedPromptEdit } from "../contracts/live
 import { digestAsks, edgeStopped } from "../contracts/agents.js"
 import { childStateOf, finGroup, openAsk, DIGEST_WAITS, rollup, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
 import { latestPendingQuestion, retireQuestionsForInput, type PendingAsk } from "../contracts/live-questions.js"
-import { isActiveNativeAgent, isBusyProviderWork, sameProviderWork, withChildren } from "../contracts/native-agents.js"
+import { isActiveNativeAgent, isBusyProviderWork, withChildren } from "../contracts/native-agents.js"
 import type { ProviderResidencySnapshot } from "../contracts/provider-residency.js"
 import type { ContextBreakdown, LivePermissionResponse, LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
 import { signInPause } from "../contracts/sign-in-hold.js"
@@ -206,9 +206,6 @@ export class LiveConversations {
   private readonly assets: LiveAssets
   private readonly threads: LiveThreads
   private readonly records: LiveRecords
-  // Only takeChildren can begin a run of roster changes. Replacing a snapshot for
-  // any other reason loses the proof, as does unloading it or restarting the host.
-  private readonly rosterRevisions = new WeakMap<LiveSnapshot, number>()
   private readonly checkpoints: LiveCheckpoints
   private readonly counts: LiveTurnChanges
   private readonly turnReview: LiveTurnReview
@@ -2875,31 +2872,13 @@ export class LiveConversations {
     return true
   }
 
-  /** The revision a local review can bind to. A pending edit might not yet have
-   * changed the listing or the journal. Refuse it even if both still agree. */
-  reviewRevision(summary: LiveSummary): number | undefined {
-    if (summary.epoch !== this.epoch) return
-    const resident = this.records.get(summary.session.id)
-    if (!resident) return summary.revision
-    const { snapshot, journalSnapshot, storageFault, updates } = resident
-    if (storageFault || updates.length || !journalSnapshot || journalSnapshot.revision !== summary.revision ||
-      snapshot.revision !== summary.revision || this.records.isReleased(resident)) return
-    const revision = this.rosterRevisions.get(snapshot)
-    return snapshot === journalSnapshot ? revision ?? summary.revision : revision
-  }
-
   /** Whether the roster took a change of its children. */
   private takeChildren(resident: Resident): boolean {
     const agents = this.dependencies.agents?.()?.roster(resident.snapshot.session.id)
     if (!agents) return false
     const nativeAgents = withChildren(resident.snapshot.nativeAgents, agents)
     if (nativeAgents === resident.snapshot.nativeAgents) return false
-    const previous = resident.snapshot
-    resident.snapshot = { ...previous, nativeAgents }
-    const revision = this.rosterRevisions.get(previous) ?? (previous === resident.journalSnapshot ? previous.revision : undefined)
-    // A full roster can displace provider work. That changes the saved parent.
-    if (revision !== undefined && sameProviderWork(previous.nativeAgents, nativeAgents))
-      this.rosterRevisions.set(resident.snapshot, revision)
+    resident.snapshot = { ...resident.snapshot, nativeAgents }
     return true
   }
 
@@ -3220,12 +3199,6 @@ export class LiveConversations {
       activityAt: resident.activityAt,
     }
     resident.journal.commit(snapshot, previous, previous.blocks === resident.snapshot.blocks ? delivery.grown : undefined)
-    // Streaming updates are applied outside the snapshot. Never carry review
-    // evidence across a coalesced delta, a missed revision or a failed write.
-    const reviewed = this.rosterRevisions.get(resident.snapshot)
-    if (reviewed !== undefined && !recoveringStorage && !resident.updates.length && snapshot.blocks === previous.blocks &&
-      snapshot.activityAt === previous.activityAt && snapshot.revision === previous.revision + 1)
-      this.rosterRevisions.set(snapshot, reviewed)
     if (snapshot.requests !== previous.requests || snapshot.control !== previous.control) this.armWakes(sooner(wakeAt(snapshot.requests), transferDue(snapshot.control)))
     if (snapshot.requests !== previous.requests) this.folderHolds.sync(resident)
     resident.flushedAt = performance.now()

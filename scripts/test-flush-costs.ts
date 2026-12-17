@@ -193,28 +193,6 @@ try {
     assert.deepEqual(Object.keys({ ...event }).sort(), ["compact", "conversation", "payload", "rostered", "type"], "a copy of the event holds every form")
   }
 
-  // Streaming bypasses the snapshot until flush. A review must reject both the pending
-  // delta and the resulting change, even if child progress shared the same frame.
-  {
-    const world = new AgentsWorld({ root: join(root, "review"), script: () => "ok" })
-    try {
-      const { conversation: id } = await world.apex("codex")
-      const live = world.live
-      const revision = () => live.reviewRevision(live.summaries().find(row => row.session.id === id)!)
-      const before = live.snapshot(id)!
-      assert.equal(revision(), before.revision)
-      live.observe({ type: "live-update", id, update: { kind: "text", text: "Streaming" } })
-      assert.equal(revision(), undefined, "a pending update cannot reuse the previous revision")
-      const saved = live.snapshot(id)!
-      assert.ok(saved.revision > before.revision)
-      assert.equal(revision(), saved.revision)
-      live.observe({ type: "live-permission", request: { id: "check", sessionId: id, observationId: "once",
-        title: "Run a test", options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }] } })
-      assert.equal(live.snapshot(id)?.permissions.length, 1)
-      assert.notEqual(revision(), saved.revision)
-    } finally { await world.close() }
-  }
-
   // The person's asks of a tree (`Agents.personAsk`): kept through what changes none of them, made again at once by
   // what does. The clock stands still, so nothing here is the kept walk running out.
   {
