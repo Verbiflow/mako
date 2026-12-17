@@ -3,8 +3,9 @@ import { createHash, randomUUID } from "node:crypto"
 import { test } from "node:test"
 import { DeviceIdSchema } from "@mako/host/contracts/thread-execution"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
-import { ownedSessions, type ReportSources } from "@mako/host/conversations/session-report"
+import { ownedSessions, ReportWindow, type ReportSources } from "@mako/host/conversations/session-report"
 import { QuietSessions } from "@mako/host/conversations/quiet-sessions"
+import { uploadScope } from "@mako/host/conversations/session-uploads"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { readArchive } from "@mako/host/usage/archive-reader"
 import { encodeChunkPack } from "@mako/protocol/records"
@@ -32,8 +33,13 @@ test("a Cloud inventory precedes feed expiry and includes authorized nested Fins
     },
     archive: {
       parent: thread => parents.get(thread),
-      native: () => [{ path: "/fixture/old", sessionId: native.session, threadId: native.thread, harness, nativeId: native.nativeId,
-        updatedAt: new Date(now - SYNC_WINDOW_MS - 1).toISOString() }],
+      native: missing => {
+        const key = (r: typeof root) => harness + "\n" + r.nativeId
+        const window = new ReportWindow([], new Map([[key(native), "/fixture/old"], [key(root), "/fixture/open"]]))
+        assert.deepEqual(window.olderPaths(missing), new Set(["/fixture/old"]))
+        return [{ path: "/fixture/old", sessionId: native.session, threadId: native.thread, harness, nativeId: native.nativeId,
+          updatedAt: new Date(now - SYNC_WINDOW_MS - 1).toISOString() }]
+      },
     },
     summaries: () => [root, child, grandchild, denied].map(r => ({
       session: { id: r.conversation, nativeId: r.nativeId, harness, cwd: "/fixture", status: "ready",
@@ -52,8 +58,20 @@ test("a Cloud inventory precedes feed expiry and includes authorized nested Fins
     publishHistory: async page => ({ revision: writes.push(HistoryWriteSchema.parse(page)), held: page.rows.map(r => r.session) }),
   }), async () => undefined)
   let sent: Promise<void> | undefined
-  const sweep = () => ownedSessions(sources, (quiet, all) => { sent = inventory.update(quiet, false, all) })
-  assert.deepEqual(sweep().map(r => r.session), [root.session])
+  let archive: Parameters<QuietSessions["update"]>[2]
+  const sweep = () => ownedSessions(sources, (quiet, all) => {
+    archive = all
+    sent = inventory.update(quiet, false, all)
+  })
+  const feed = sweep()
+  assert.deepEqual(feed.map(r => r.session), [root.session])
+  const uploads = (moved = false) => uploadScope(feed, { onBattery: false, lowPower: false, percent: undefined },
+    (_, id) => id === native.nativeId ? "/fixture/old" : undefined, now, new Map(), (parent, _, id) => {
+      if (id === grandchild.nativeId && parent === child.thread && !moved)
+        return { threadId: grandchild.thread, sessionId: grandchild.session, path: "/fixture/leaf" }
+    }, { natives: sources.publication!.natives, copies: "copies", originals: "originals", unlisted: [], archive })
+  assert.deepEqual(uploads().inventory?.readings?.map(r => r.path), ["/fixture/leaf", "/fixture/old"])
+  assert.deepEqual(uploads(true).inventory?.readings?.map(r => r.path), ["/fixture/old"])
   await sent
   const saved = writes[0]!.rows
   assert.deepEqual(saved.map(r => r.session), visible.map(r => r.session))
@@ -65,6 +83,7 @@ test("a Cloud inventory precedes feed expiry and includes authorized nested Fins
   await sent
   assert.equal(writes.length, 1, "expiry changes only the feed")
   sources.publication = { ...sources.publication!, natives: new Map() }
+  assert.deepEqual(uploads().inventory?.readings, [])
   sweep()
   await sent
   assert.deepEqual(writes[1]?.withdrawn, visible.map(r => r.session))
@@ -80,18 +99,21 @@ test("a late upload gets a bounded recheck and an older service only receives pr
       accountId: () => account, deviceId: async () => device,
       historyHeads: async check => {
         probes.push(check.rows.length)
-        return { revision: writes.length, held: check.rows.map(r => r.session), desktop }
+        return { revision: writes.length, held: probes.length > 2 ? check.rows.map(r => r.session) : [], desktop }
       },
       publishHistory: async body => ({ revision: writes.push(body), held: writes.length === 1 ? [] : [page.session] }),
     }), async () => undefined)
     await inventory.update([], false, [page])
     assert.equal(writes[0]?.rows.length, desktop ? 1 : 0)
-    assert.equal(inventory.uploaded(), desktop)
-    assert.equal(inventory.uploaded(), false)
+    assert.equal(inventory.uploaded(10), desktop)
+    assert.equal(inventory.uploaded(10), false)
     await inventory.update([], false, [page])
-    assert.deepEqual(probes, desktop ? [0, 1] : [0])
+    assert.equal(inventory.uploaded(10), false, "status changes without a new upload do not request another full report")
+    assert.equal(inventory.uploaded(11), desktop)
+    await inventory.update([], false, [page])
+    assert.deepEqual(probes, desktop ? [0, 1, 1] : [0])
     assert.equal(writes.length, desktop ? 2 : 1)
-    assert.equal(inventory.uploaded(), false)
+    assert.equal(inventory.uploaded(12), false)
   }
 })
 

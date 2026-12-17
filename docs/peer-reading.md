@@ -336,3 +336,10 @@ stays in the host with the same enrollment, placement, inventory revision and co
 A change ends that read. There is no background download or execution permission.
 
 Run `npx tsx scripts/test-archive-history.ts` for the inventory and bounded read cases.
+
+The owner reuses the report window’s path index when finding older Sessions.
+Only missing, published identities require a catalog lookup. An older standalone
+Session or nested Fin may need a reading copy even when its parent has no rail
+row. Those extra copies share the paced history queue. The owner checks the Fin’s
+current parent and Session before queuing it. Repeated status notifications for
+the same completed upload do not trigger new full reports.

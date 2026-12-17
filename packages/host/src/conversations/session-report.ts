@@ -46,7 +46,7 @@ export type ReportSources = {
   /** The owner keeps the remainder for uploads, including Fins and Sessions without a project. */
   unlisted?(rows: ReportedSession[]): void
   archive?: {
-    native(): readonly NativeRow[]
+    native(missing: ReadonlySet<string>): readonly NativeRow[]
     parent(thread: ThreadId): ArchiveSession["parent"]
   }
   /** Every conversation this host has, loaded or not (`LiveConversations.summaries`). */
@@ -298,8 +298,10 @@ function archiveSources(sources: ReportSources, rows: ReportedSession[], childre
   }
   // The common case has a journal for every authorized native identity. Only consult the existing
   // catalog beyond the rail when it can contribute an otherwise missing Session.
-  if ([...publication.natives.values()].some(session => !seen.has(session))) {
-    for (const ref of archive.native()) {
+  const missing = new Set<string>()
+  for (const [key, session] of publication.natives) if (!seen.has(session)) missing.add(key)
+  if (missing.size) {
+    for (const ref of archive.native(missing)) {
       const { harness, nativeId, path, updatedAt } = ref
       if (!ref.sessionId || seen.has(ref.sessionId) || publication.natives.get(`${harness}\n${nativeId}`) !== ref.sessionId ||
         !updatedAt || opened.has(path) || ref.archived || ref.copyOnly || ref.nativeArchived || !listedAsThread(ref) ||
@@ -770,6 +772,15 @@ export class ReportWindow {
     const ref = this.native(harness, nativeId)
     if (!ref) return this.#olderPaths?.get(`${harness}\n${nativeId}`)
     return ref.archived || ref.nativeArchived || ref.copyOnly || internalReviewSession(ref) ? undefined : ref.path
+  }
+
+  olderPaths(missing: ReadonlySet<string>): Set<string> {
+    const paths = new Set<string>()
+    for (const key of missing) {
+      const path = this.#olderPaths?.get(key)
+      if (path && !this.#natives.has(key)) paths.add(path)
+    }
+    return paths
   }
 
   hasPath(path: string): boolean {

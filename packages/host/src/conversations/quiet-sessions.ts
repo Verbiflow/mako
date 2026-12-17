@@ -42,6 +42,7 @@ export class QuietSessions {
   #nextCheck = 0
   readonly #projects = new Map<string, string | undefined>()
   #desktop = false
+  #probedThrough = 0
   #probeDue = false
   #pending?: { account: string; rows: ReportedSession[]; archive?: ArchiveSource[]; preserve: boolean; enrollment?: string }
   #writing?: Promise<void>
@@ -53,8 +54,10 @@ export class QuietSessions {
   }
 
   /** An upload can finish just after a missing-head check. Ask the next full report for one fresh page. */
-  uploaded(): boolean {
-    if (!this.#desktop || !this.#missing.size || this.#probeDue) return false
+  uploaded(at: number): boolean {
+    if (!this.#desktop || !this.#missing.size || at <= this.#probedThrough) return false
+    this.#probedThrough = at
+    if (this.#probeDue) return false
     this.#probeDue = true
     return true
   }
@@ -83,6 +86,7 @@ export class QuietSessions {
         this.#interrupted = undefined
         this.#missing.clear()
         this.#desktop = false
+        this.#probedThrough = 0
         this.#probeDue = false
         this.#nextCheck = 0
       }
