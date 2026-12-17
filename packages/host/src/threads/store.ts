@@ -1403,17 +1403,16 @@ export class ThreadStore {
   /** A legacy tab was allocated before it had a Thread of its own. Its receipt names the old
    * container, not a right to read the original Session that stayed there. A worktree can
    * legitimately replace thread_places. Only the migration and original operation prove lineage. */
-  private reviewSplits(owner: string) {
-    const rows = this.sql(`SELECT x.thread_id AS thread, x.session_id AS session, x.from_thread AS source, sibling.id AS sibling, o.id AS operation,
+  private splitLaunch(session: SessionId, thread: ThreadId, owner: string) {
+    const found = this.sql(`SELECT x.from_thread AS source, sibling.id AS sibling, o.id AS operation,
         CASE WHEN sibling.origin='started' THEN (SELECT conversation_id FROM journals WHERE session_id=sibling.id) END AS siblingJournal,
         o.at, x.position, x.split_at AS splitAt, o.digest
       FROM thread_splits x JOIN threads t ON t.id=x.thread_id JOIN threads old ON old.id=x.from_thread
       JOIN memberships m ON m.thread_id=x.thread_id AND m.session_id=x.session_id
       JOIN sessions s ON s.id=x.session_id JOIN journals j ON j.session_id=s.id
       JOIN memberships kept ON kept.thread_id=x.from_thread JOIN sessions sibling ON sibling.id=kept.session_id
-      JOIN (SELECT id, actor, at, result, digest, json_extract(result,'$.session') AS allocated
-        FROM operations WHERE kind='create-session' GROUP BY allocated HAVING count(*)=1) o ON o.allocated=s.id
-      WHERE x.position>0 AND m.position=0
+      JOIN operations o ON o.kind='create-session' AND json_extract(o.result,'$.session')=s.id
+      WHERE x.thread_id=? AND x.session_id=? AND x.position>0 AND m.position=0
         AND old.owner_id=t.owner_id AND old.merged_into IS NULL AND t.created_at=s.created_at
         AND (sibling.origin='imported' OR (sibling.origin='started' AND
           (SELECT count(*) FROM journals WHERE session_id=sibling.id)=1))
@@ -1422,112 +1421,80 @@ export class ThreadStore {
         AND t.created_by=? AND o.actor=? AND s.created_by=o.actor AND m.added_by=o.actor
         AND s.created_at<=o.at AND m.added_at<=o.at AND o.at<=j.created_at AND j.registered_at<=x.split_at
         AND json_extract(o.result,'$.thread')=old.id
-        AND s.id NOT IN (SELECT session_id FROM thread_splits GROUP BY session_id HAVING count(*)>1)
+        AND (SELECT count(*) FROM operations WHERE kind='create-session' AND json_extract(result,'$.session')=s.id)=1
+        AND (SELECT count(*) FROM thread_splits WHERE session_id=s.id)=1
         AND NOT EXISTS (SELECT 1 FROM thread_splits WHERE thread_id=old.id OR (from_thread=old.id AND position=x.position AND thread_id<>t.id))
         AND NOT EXISTS (SELECT 1 FROM thread_places WHERE thread_id=t.id AND
           (why<>'split' OR place_thread<>old.id OR (from_thread IS NOT NULL AND from_thread<>old.id)))
-        AND old.id NOT IN (SELECT merged_into FROM threads WHERE merged_into IS NOT NULL)
-        AND sibling.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM threads WHERE merged_into=old.id)
+        AND NOT EXISTS (SELECT 1 FROM sessions WHERE merged_into=sibling.id)
         AND NOT EXISTS (SELECT 1 FROM thread_parents WHERE child_thread IN (t.id,old.id))
         AND NOT EXISTS (SELECT 1 FROM apexes WHERE thread_id IN (t.id,old.id))
         AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id IN (t.id,old.id))
-        AND t.id NOT IN (SELECT thread FROM session_reservations)
-        AND old.id NOT IN (SELECT thread FROM session_reservations)
-        AND sibling.id NOT IN (SELECT session FROM session_reservations)
-        AND old.id NOT IN (SELECT thread FROM journal_accounts WHERE owner<>?)
-        AND sibling.id NOT IN (SELECT session FROM journal_accounts WHERE owner<>?)`)
-      .all(JSON.stringify({ kind: "service", name: "migration" }), JSON.stringify(this.person()), owner, owner)
-    const splits = new Map<SessionId, NonNullable<ReviewCandidate["split"]>>()
-    for (const found of rows) {
-      const source = ThreadIdSchema.parse(found.source)
-      const sibling = SessionIdSchema.parse(found.sibling)
-      const session = SessionIdSchema.parse(found.session)
-      if (splitThreadId(source, session) !== found.thread ||
-        found.digest !== operationDigest("create-session", { thread: source }, this.person())) continue
-      splits.set(session, { source, sibling, siblingJournal: found.siblingJournal === null ? undefined : String(found.siblingJournal),
-        operation: String(found.operation), at: Number(found.at), position: Number(found.position), splitAt: Number(found.splitAt) })
-    }
-    return splits
-  }
-
-  /** A tab needs its own allocation. Read the operations once for all tabs, never once per Session. */
-  private reviewTabs() {
-    const rows = this.sql(`SELECT m.session_id, p.from_thread, o.digest FROM operations o
-      CROSS JOIN memberships m ON m.session_id=json_extract(o.result,'$.session')
-      JOIN thread_places p ON p.thread_id=m.thread_id AND p.thread_id=json_extract(o.result,'$.thread')
-      WHERE o.kind='create-session' AND p.why='new' AND p.from_thread IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM thread_splits WHERE thread_id=p.thread_id)
-        AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id IN (p.thread_id,p.from_thread))
-      GROUP BY m.session_id HAVING count(*)=1`).all()
-    return new Map(rows.map(row => [String(row.session_id), row]))
+        AND NOT EXISTS (SELECT 1 FROM session_reservations WHERE thread IN (t.id,old.id) OR session=sibling.id)
+        AND NOT EXISTS (SELECT 1 FROM journal_accounts WHERE (thread=old.id OR session=sibling.id) AND owner<>?)`)
+      .get(thread, session, JSON.stringify({ kind: "service", name: "migration" }), JSON.stringify(this.person()), owner)
+    if (!found) return
+    const source = ThreadIdSchema.parse(found.source)
+    const sibling = SessionIdSchema.parse(found.sibling)
+    const execution = this.executionState(sibling)
+    if (execution.state !== "here" || execution.generation !== 1 || splitThreadId(source, session) !== thread ||
+      found.digest !== operationDigest("create-session", { thread: source }, this.person())) return
+    return { source, sibling, siblingJournal: found.siblingJournal === null ? undefined : String(found.siblingJournal),
+      operation: String(found.operation), at: Number(found.at), position: Number(found.position), splitAt: Number(found.splitAt) }
   }
 
   /** A finished shell discovery can be independent of its parent. Require the local
    * catalog identity AgentRuns adopted and no journal, delegation or owner of its own. */
-  private separateDiscoveries(edges: ThreadEdges) {
-    const separate = new Set<string>()
-    if (this.self.kind !== "device" || !edges.all.some(edge => edge.origin === "discovered")) return separate
-    // Each discovery already needs exactly one locator and source of its own. A second
-    // occurrence anywhere is a conflict. Build those keys once, including other devices.
-    const rows = this.sql(`SELECT p.child_thread, p.op, p.created_at, p.closed_at, p.run_harness, p.run_native_id FROM thread_parents p
-      CROSS JOIN threads t ON t.id=p.child_thread
-      CROSS JOIN memberships m ON m.thread_id=t.id AND m.position=0 CROSS JOIN sessions s ON s.id=m.session_id
-      CROSS JOIN executions e ON e.session_id=s.id
-      CROSS JOIN locators l INDEXED BY locators_session ON l.session_id=s.id AND l.harness=p.run_harness AND l.native_id=p.run_native_id
-      CROSS JOIN sources src ON src.session_id=s.id AND src.device_id=l.device_id AND src.harness=l.harness AND src.key=l.native_id
-      LEFT JOIN (
-        SELECT harness,native_id FROM native_claims
-        UNION SELECT harness,native FROM journal_natives
-        UNION SELECT harness,native_id FROM locators WHERE native_id IS NOT NULL GROUP BY harness,native_id HAVING count(*)>1
-        UNION SELECT harness,key FROM sources GROUP BY harness,key HAVING count(*)>1
-      ) conflict ON conflict.harness=l.harness AND conflict.native_id=l.native_id
-      WHERE p.run_native_id IS NOT NULL AND p.closed_at IS NOT NULL AND conflict.native_id IS NULL
+  private separateDiscovery(edge: ThreadParent): boolean {
+    const { run } = edge
+    if (edge.origin !== "discovered" || edge.remote || edge.placed || edge.closedAt === undefined ||
+      !run?.nativeId || !run.ended || run.ended.kind === "unknown" || run.stopping || run.device !== this.deviceId ||
+      edge.startedBy.kind !== "agent" || edge.startedBy.session !== edge.parentSession ||
+      edge.op !== `discovered:${run.harness}:${run.nativeId}` || this.self.kind !== "device") return false
+    return Boolean(this.sql(`SELECT 1 FROM thread_parents p
+      JOIN threads t ON t.id=p.child_thread
+      JOIN memberships m ON m.thread_id=t.id AND m.position=0 JOIN sessions s ON s.id=m.session_id
+      JOIN executions e ON e.session_id=s.id
+      JOIN locators l ON l.session_id=s.id AND l.harness=p.run_harness AND l.native_id=p.run_native_id
+      JOIN sources src ON src.session_id=s.id AND src.device_id=l.device_id AND src.harness=l.harness AND src.key=l.native_id
+      WHERE p.child_thread=? AND p.op=? AND p.created_at=? AND p.closed_at=? AND p.run_harness=? AND p.run_native_id=?
         AND t.owner_id=? AND t.merged_into IS NULL AND s.origin='imported' AND s.merged_into IS NULL AND s.parent_session IS NULL
         AND l.origin='catalog' AND l.device_id=? AND e.owner_kind='device' AND e.owner_id=? AND e.generation=1 AND e.move_id IS NULL
         AND (SELECT count(*) FROM memberships WHERE thread_id=t.id)=1
         AND (SELECT count(*) FROM locators WHERE session_id=s.id)=1
         AND (SELECT count(*) FROM sources WHERE session_id=s.id)=1
-        AND s.id NOT IN (SELECT session_id FROM native_claims)
+        AND NOT EXISTS (SELECT 1 FROM native_claims WHERE session_id=s.id OR (harness=l.harness AND native_id=l.native_id))
+        AND NOT EXISTS (SELECT 1 FROM locators WHERE harness=l.harness AND native_id=l.native_id AND session_id<>s.id)
+        AND NOT EXISTS (SELECT 1 FROM sources WHERE harness=l.harness AND key=l.native_id AND session_id<>s.id)
         AND NOT EXISTS (SELECT 1 FROM journals WHERE session_id=s.id)
-        AND t.id NOT IN (SELECT thread FROM journal_accounts) AND s.id NOT IN (SELECT session FROM journal_accounts)
-        AND t.id NOT IN (SELECT thread FROM session_reservations) AND s.id NOT IN (SELECT session FROM session_reservations)
+        AND NOT EXISTS (SELECT 1 FROM journal_natives WHERE harness=l.harness AND native=l.native_id)
+        AND NOT EXISTS (SELECT 1 FROM journal_accounts WHERE thread=t.id OR session=s.id)
+        AND NOT EXISTS (SELECT 1 FROM session_reservations WHERE thread=t.id OR session=s.id)
         AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id=t.id)
         AND NOT EXISTS (SELECT 1 FROM thread_parents WHERE parent_thread=t.id)
-        AND s.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
-        AND s.id NOT IN (SELECT parent_session FROM sessions WHERE parent_session IS NOT NULL)
-        AND t.id NOT IN (SELECT merged_into FROM threads WHERE merged_into IS NOT NULL)`)
-      .all(this.localPrincipal, this.deviceId, this.self.device)
-    for (const row of rows) {
-      const edge = edges.of(String(row.child_thread))
-      const run = edge?.run
-      if (edge?.origin !== "discovered" || edge.remote || edge.placed || edge.closedAt !== row.closed_at ||
-        edge.createdAt !== row.created_at || !run?.nativeId || !run.ended || run.ended.kind === "unknown" ||
-        run.stopping || run.device !== this.deviceId || run.harness !== row.run_harness || run.nativeId !== row.run_native_id ||
-        edge.startedBy.kind !== "agent" || edge.startedBy.session !== edge.parentSession ||
-        edge.op !== row.op || edge.op !== `discovered:${run.harness}:${run.nativeId}`) continue
-      separate.add(edge.child)
-    }
-    return separate
+        AND NOT EXISTS (SELECT 1 FROM sessions WHERE merged_into=s.id OR parent_session=s.id)
+        AND NOT EXISTS (SELECT 1 FROM threads WHERE merged_into=t.id)`)
+      .get(edge.child, edge.op, edge.createdAt, edge.closedAt, run.harness, run.nativeId, this.localPrincipal, this.deviceId, this.self.device))
   }
 
   /** On request only. Review one local launch at a time, even when it started Fins. */
   reviewCandidates(owner: string): ReviewCandidate[] {
     if (!this.writable || !owner) return []
-    // Start with a binding and seek its locator by Session. A device-first plan
-    // compared each locator against every undisputed identity in the catalog.
-    const rows = this.sql(`SELECT j.conversation_id AS conversation, s.id AS session, t.id AS thread, s.origin, t.revision, t.title,
+    const rows = this.sql(`WITH bindings AS (
+        SELECT session_id, harness, native_id FROM locators
+        UNION SELECT session_id, harness, native_id FROM native_claims
+        UNION SELECT session_id, harness, key FROM sources
+      ), unique_bindings AS (
+        SELECT *, count(*) OVER (PARTITION BY session_id) AS identities,
+          count(*) OVER (PARTITION BY harness, native_id) AS claims FROM bindings
+      )
+      SELECT j.conversation_id AS conversation, s.id AS session, t.id AS thread, s.origin, t.revision, t.title,
         n.harness, n.native, l.path, b.identities, x.thread_id AS split
       FROM journals j JOIN sessions s ON j.session_id=s.id JOIN memberships m ON m.session_id=s.id
       JOIN threads t ON t.id=m.thread_id JOIN journal_natives n ON n.conversation=j.conversation_id
-      JOIN (
-        SELECT *, count(*) OVER (PARTITION BY session_id) AS identities,
-          count(*) OVER (PARTITION BY harness, native_id) AS claims FROM (
-            SELECT session_id, harness, native_id FROM locators
-            UNION SELECT session_id, harness, native_id FROM native_claims
-            UNION SELECT session_id, harness, key FROM sources
-          )
-      ) b ON b.session_id=s.id AND b.harness=n.harness AND b.native_id=n.native
-      CROSS JOIN locators l INDEXED BY locators_session ON l.session_id=b.session_id AND l.harness=b.harness AND l.native_id=b.native_id
+      JOIN unique_bindings b ON b.session_id=s.id AND b.harness=n.harness AND b.native_id=n.native
+      JOIN locators l ON l.session_id=s.id AND l.harness=n.harness AND l.native_id=n.native
       LEFT JOIN thread_splits x ON x.thread_id=t.id
       WHERE b.claims=1 AND s.parent_session IS NULL AND l.device_id=?
         AND ((x.thread_id IS NULL AND b.identities=1 AND s.origin='new'
@@ -1551,10 +1518,9 @@ export class ThreadStore {
         AND n.conversation NOT IN (SELECT conversation FROM journal_accounts)
         AND s.id NOT IN (SELECT session FROM journal_accounts) AND t.id NOT IN (SELECT thread FROM journal_accounts)
       ORDER BY s.id,n.harness,n.native`).all(this.deviceId, this.localPrincipal)
-    if (!rows.length) return []
-    const grouped = new Map<SessionId, typeof rows>()
+    const grouped = new Map<string, typeof rows>()
     for (const row of rows) {
-      const key = SessionIdSchema.parse(row.session)
+      const key = String(row.session)
       const group = grouped.get(key)
       if (group) group.push(row)
       else grouped.set(key, [row])
@@ -1574,18 +1540,17 @@ export class ThreadStore {
       if (edge) blocked.add(edge.parent)
     }
     const splitBlocked = new Set(blocked)
-    const discoveries = this.separateDiscoveries(edges)
     const shadows = new Set(this.sql(`SELECT child_thread FROM thread_parents p
       WHERE NOT EXISTS (SELECT 1 FROM memberships WHERE thread_id=p.child_thread)
-        AND p.child_thread NOT IN (SELECT thread FROM journal_accounts)
-        AND p.child_thread NOT IN (SELECT thread FROM session_reservations)`).all().map(row => String(row.child_thread)))
+        AND NOT EXISTS (SELECT 1 FROM journal_accounts WHERE thread=p.child_thread)
+        AND NOT EXISTS (SELECT 1 FROM session_reservations WHERE thread=p.child_thread)`).all().map(row => String(row.child_thread)))
     for (const row of this.sql(`SELECT child_thread, parent_thread, p.run_harness, p.run_native_id, x.session_id AS splitSession,
         (SELECT session_id FROM memberships WHERE thread_id=p.parent_thread AND position=0) AS originalSession
       FROM thread_parents p LEFT JOIN thread_splits x ON x.thread_id=p.parent_thread ORDER BY child_thread`).all()) {
       const child = String(row.child_thread)
       const parent = String(row.parent_thread)
       const edge = edges.of(child)
-      const discovery = edge && !row.splitSession && edge.parentSession === row.originalSession && discoveries.has(child)
+      const discovery = edge && !row.splitSession && edge.parentSession === row.originalSession && this.separateDiscovery(edge)
       const start = edge?.origin === "started" && !edge.remote && !edge.run && row.run_harness === null && row.run_native_id === null
       if (!edge || edge.parent !== parent || (!discovery && !start) ||
         (row.splitSession && edge.parentSession !== row.splitSession) || (edge.placed && !shadows.has(child))) {
@@ -1616,18 +1581,6 @@ export class ThreadStore {
       const edge = edges.of(thread)
       if (edge) blocked.add(edge.parent)
     }
-    const splits = rows.some(row => row.split) ? this.reviewSplits(owner) : undefined
-    const tabs = rows.some(row => !row.split && row.origin === "new") ? this.reviewTabs() : undefined
-    // Only an exact, independently published parent can qualify a Fin. Rebuild this
-    // evidence inside confirmSessions, where executionsOf also bypasses its cache.
-    const parents = new Set(edges.all.map(edge => edge.parentSession).filter(session => allowed.sessions.has(session)))
-    const ownedParents = new Map(this.sql(`SELECT m.session_id, m.thread_id FROM memberships m JOIN sessions s ON s.id=m.session_id
-      WHERE s.merged_into IS NULL AND m.session_id IN (SELECT value FROM json_each(?))`)
-      .all(JSON.stringify([...parents])).map(row => [String(row.session_id), row.thread_id]))
-    const needed = new Set(grouped.keys())
-    for (const parent of parents) needed.add(parent)
-    if (splits) for (const split of splits.values()) needed.add(split.sibling)
-    const executions = this.executionsOf(needed)
     const candidates: ReviewCandidate[] = []
     for (const entries of grouped.values()) {
       const first = entries[0]!
@@ -1636,19 +1589,25 @@ export class ThreadStore {
       if ((first.split ? splitBlocked : blocked).has(row.thread)) continue
       const records = entries.map(entry => ReviewRecordSchema.parse(entry))
       if (new Set(records.map(record => JSON.stringify([record.harness, record.native]))).size !== entries.length) continue
-      const execution = executions.get(row.session)
-      if (execution?.state !== "here" || execution.generation !== 1) continue
+      const execution = this.executionState(row.session)
+      if (execution.state !== "here" || execution.generation !== 1) continue
       const edge = edges.of(row.thread)
-      if (edge && (ownedParents.get(edge.parentSession) !== edge.parent || executions.get(edge.parentSession)?.state !== "here")) continue
+      if (edge && (!allowed.sessions.has(edge.parentSession) || this.sessionPlacement(edge.parentSession)?.thread !== edge.parent ||
+        this.executionState(edge.parentSession).state !== "here")) continue
       let source: ThreadId | undefined
-      const split = first.split ? splits?.get(row.session) : undefined
+      const split = first.split ? this.splitLaunch(row.session, row.thread, owner) : undefined
       if (first.split) {
         if (!split || edge || splitBlocked.has(split.source)) continue
-        const sibling = executions.get(split.sibling)
-        if (sibling?.state !== "here" || sibling.generation !== 1) continue
         source = split.source
       } else if (row.origin === "new") {
-        const place = tabs?.get(row.session)
+        // A tab is a separate decision. Require the exact source of its allocation, never the shared place.
+        const place = this.sql(`SELECT p.from_thread, o.digest FROM thread_places p
+          JOIN operations o ON o.kind='create-session' AND json_extract(o.result,'$.session')=?
+            AND json_extract(o.result,'$.thread')=p.thread_id
+          WHERE p.thread_id=? AND p.why='new' AND p.from_thread IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM thread_splits WHERE thread_id=p.thread_id)
+            AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id IN (p.thread_id,p.from_thread))
+          GROUP BY p.thread_id HAVING count(*)=1`).get(row.session, row.thread)
         if (!place) continue
         source = ThreadIdSchema.parse(place.from_thread)
         if (!allowed.threads.has(source) || blocked.has(source) ||

@@ -142,12 +142,6 @@ It asks the harness reader for the current record when review opens and again fo
 on confirmation. A database entry needs its own identity and revision. Review also checks the physical files
 the reader follows, including write logs. A missing or ambiguous record stays local.
 
-Each pass checks identities across the whole catalog, including other devices. The host looks up
-locators by Session and batches the checks for discoveries, tab allocations, parent membership and
-execution. It repeats the checks under the Thread store write lock on confirmation. A new conflict
-on a nested Fin can still invalidate an ancestor's selection. Run `npx tsx scripts/test-session-review-load.ts`
-to measure both passes and the longest event loop delay with a large synthetic catalog.
-
 Codex can update other Sessions in its shared index while the reader checks a rollout. When the
 primary key identifies one row naming that rollout, review reads the whole row before the provider
 reads the file and again at the final check. The rollout stamp, index and write log identities and

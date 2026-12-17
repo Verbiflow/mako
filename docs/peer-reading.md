@@ -69,14 +69,8 @@ A disconnected device waits for a link event. An expired older cursor can reacqu
 page once. Restart resumes a partial copy only when the epoch, revision and newest page still match.
 
 A background snapshot or earlier request carries the optional `passive: "peer"` hint. The
-owner frames one bounded page after applying publication rules. It sends the entries and
-cursor coordinates the copy needs, plus identity and Fin standing on the newest page.
-A large queue, completed requests or detailed reports cannot crowd out that page. If
-the entries themselves exceed the limit, the same reply can carry a complete roster
-alone. It must pass the same identity, freshness and membership checks. It cannot replace
-a transcript, restore access to a refused page or supply files. An empty end frame means
-neither answer fit. Older readers accept the reduced page and discard a standalone roster
-that lacks a transcript. Project history uses `passive: "project"` for its four smaller frames. The hint
+owner frames one bounded page before sending it. An empty end frame means the page did
+not fit. Project history uses `passive: "project"` for its four smaller frames. The hint
 confers no access. Each part still needs the same conversation and the usual owner checks.
 Older owners ignore the hint, so readers enforce their limits on every reply.
 
@@ -116,9 +110,7 @@ their masked names and basic standing beside their routes. It checks the origina
 membership, listing time, exact owner, grant and seven-day route lifetime before adding them
 to the local Overview. A lookup of one Fin cannot extend this proof. If an older owner omits
 a name or standing, the verified member still counts but gets no invented row. Without a full
-proof the compact listing stands alone. A route proves only that direct Fin. A Fin’s own
-children need an independently listed parent before the viewer can fetch them.
-If open Fins keep the Thread on its device, the notice
+proof the compact listing stands alone. If open Fins keep the Thread on its device, the notice
 uses the verified roster to count them and omits the number when details are incomplete.
 Only the live owner can supply actions. Without a
 readable page, a listed Session can still show its account queue. A Fin known only from the

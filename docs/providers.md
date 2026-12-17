@@ -1652,13 +1652,8 @@ listed. The person's layers and lessons follow the account (`RulesAccount`, `too
 ten-minute look with skills and MCP servers, never on a turn's path): a project is named by its repository
 (`@mako/protocol/account-rules`, `projectKey`), so a clone at another path or on another Mac reads the same; each
 entry the later edit wins, a removal stays one, and a folder with no GitHub remote keeps its own here
-(`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project).
-Each time the host checks those bindings, `Apexes.ruleFolders` keeps every path named by a rule or lesson. It
-looks up local Sessions in the worktree index and adds the first path to each remaining project folder. It resolves
-each distinct spelling once per check, so many Fins can share a project without repeating filesystem calls. The
-next check reads the worktrees, folder identities and Git remotes afresh in case a folder changed hands.
-
-The person's own instruction files (each harness's for every project, `HarnessConcepts.instructions.user`) reach cloud Threads only once
+(`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project). The person's own
+instruction files (each harness's for every project, `HarnessConcepts.instructions.user`) reach cloud Threads only once
 they turn on Settings › Rules & skills's "Your instruction files in the cloud": a move or a Fin carries them (`home/`), and the
 account keeps the same set, sealed under a key of the account, for Threads started in the cloud
 (`@mako/protocol/account-home`, `CloudGlobalInstructions.sync`). The Mac sends it only when its digest changed, at a

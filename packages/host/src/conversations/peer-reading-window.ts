@@ -578,7 +578,7 @@ export class PeerReadingWindow {
       // equal answer cannot replace a withdrawal, even when it arrives last.
       if (job.latest && job.latest.epoch === epoch && job.latest.revision === revision &&
           (read === undefined || job.latest.read === undefined || read <= job.latest.read)) return
-      if (!page.rosterOnly) this.confirmAccess(row)
+      this.confirmAccess(row)
       job.latest = { epoch, revision, read }
       if (foreground) {
         job.recheck = false

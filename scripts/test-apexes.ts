@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs"
-import { mock } from "node:test"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
@@ -33,7 +32,7 @@ import { lessonsForTurn, type Memory } from "@mako/host/contracts/memory"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import type { LiveStartOptions, LiveSummary } from "@mako/host/contracts/live-conversations"
+import type { LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import { Apexes, type ApexLive, type ApexesDeps } from "@mako/host/conversations/apexes"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { HELD_BY_TABLE, ThreadStore, type JournalFacts } from "@mako/host/threads/store"
@@ -341,38 +340,6 @@ try {
   symlinkSync(folder, alias)
   assert.equal(service.personLayers(alias).memories.length, 1, "the folder's lessons, spelled another way")
   assert.match(service.standing(mobile.conversation, new Set())["rules:folder"]!, /Run npm test -w app first/)
-
-  // Following rules checks the same folders again after the account answers. Hundreds of Sessions in a Fin's
-  // worktree should cost one lookup of the project's identity, and a changed symlink must be seen on the next pass.
-  {
-    const parent = join(root, "parent")
-    const fin = join(root, "fin")
-    const branch = { branch: "topic", base: "main" }
-    store.attachWorktree({ ...branch, thread: ThreadIdSchema.parse(mobile.thread), path: parent, repoRoot: elsewhere, project: elsewhere })
-    store.attachWorktree({ ...branch, thread: ThreadIdSchema.parse(inPlace.thread), path: fin, repoRoot: parent, project: parent })
-    const row = (cwd: string): LiveSummary => ({
-      session: { id: randomUUID(), cwd, harness: "codex", status: "ready", connection: "connected", modes: [], currentMode: null, configOptions: [] },
-      revision: 1, createdAt: clock,
-    })
-    const missing = join(root, "gone")
-    const link = join(root, "project-link")
-    symlinkSync(folder, link)
-    const rows = [row(missing), { ...row(notCheckout), elsewhere: "another device" }]
-    for (let i = 0; i < 128; i += 1) rows.push(row(link), row(fin))
-    const rules = new Apexes({ ...deps, live: { ...deps.live, listed: () => rows } })
-    const lookups = mock.method(realpathSync, "native")
-    try {
-      assert.deepEqual(rules.ruleFolders(), [folder, missing, elsewhere])
-      assert.ok(lookups.mock.callCount() <= 5, `one per path plus the missing folder's parent, saw ${lookups.mock.callCount()}`)
-      unlinkSync(link)
-      symlinkSync(elsewhere, link)
-      assert.deepEqual(rules.ruleFolders(), [folder, missing, link])
-    } finally {
-      lookups.mock.restore()
-      store.detachWorktree(fin)
-      store.detachWorktree(parent)
-    }
-  }
 
   // Gathering: one moves in; every refusal reads in Mako's words.
   const plain = thread("codex", folder, "Fix the login crash")
