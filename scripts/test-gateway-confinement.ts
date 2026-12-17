@@ -1,13 +1,13 @@
 import "./lib/scratch-git.mjs"
 // What another device may ask of a host through the gateway: only the calls its clients send (`GATEWAY_ALLOWED`), and
 // of those, any that names a path reads only the Thread's folders, after symlinks, never a folder of keys, through the
-// descriptor it verified. Each path-reading channel is tried with a key and a `.png` symlink to it.
+// descriptor it verified. Each path-reading channel is tried with a key and a link to it.
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join, parse } from "node:path"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { Git } from "@mako/git"
@@ -31,6 +31,16 @@ import type { Entry } from "@mako/sessions/entries"
 
 const attachmentPreview = z.object({ contents: z.literal("attachment"), previewUrl: z.string() })
 const run = promisify(execFile)
+// A directory junction exercises real link resolution on Windows without requiring Developer Mode.
+async function linkToFile(file: string, link: string): Promise<string> {
+  if (process.platform === "win32") {
+    await symlink(dirname(file), link, "junction")
+    return join(link, basename(file))
+  }
+  await symlink(file, link)
+  return link
+}
+
 const scratch = await realpath(await mkdtemp(join(tmpdir(), "mako-gateway-confinement-")))
 try {
   const root = join(scratch, "project")
@@ -43,7 +53,8 @@ try {
   await writeFile(join(root, "notes.md"), "The Thread's notes")
   await writeFile(join(dataDir, "out.md"), "The Thread's data")
   // The two ways a key is reached from inside: a `.png` link to it in the folder, and a `.ssh` folder inside the root.
-  await symlink(key, join(root, "shot.png"))
+  const linkedKey = await linkToFile(key, join(root, "shot.png"))
+  assert.equal(await realpath(linkedKey), key)
   await mkdir(join(root, ".ssh"))
   await writeFile(join(root, ".ssh", "id_rsa"), "PRIVATE KEY IN THE REPO")
   const git = new Git()
@@ -57,7 +68,7 @@ try {
   const keyed = (path: string) => [
     [key, "the key, by its absolute path"],
     ["~/.ssh/id_rsa", "~/.ssh/id_rsa"],
-    [join(path, "shot.png"), "a .png symlink to the key"],
+    [linkedKey, "a link to the key"],
     [join(path, ".ssh", "id_rsa"), "a key in a .ssh folder inside the Thread's folder"],
   ] as const
 
@@ -122,6 +133,7 @@ try {
         withheld(read, `read-live-file${purpose ? " (preview)" : ""}: ${why}`)
       }
     }
+    files.close()
   }
 
   // mako:read-file (a cloud folder's read, a window's workspace): the same confinement.
@@ -140,8 +152,13 @@ try {
     const home = join(scratch, "home")
     await mkdir(join(home, "project"), { recursive: true })
     await writeFile(join(home, "diary.md"), "Private")
-    assert.deepEqual(await confinedRoots([home, scratch, "/"], home), [], "the home folder, its parent and / are no root")
-    assert.deepEqual(await confinedRoots([join(home, "project")], home), [join(await (await import("node:fs/promises")).realpath(home), "project")], "a folder below it is")
+    assert.deepEqual(await confinedRoots([home, scratch, parse(home).root], home), [], "home, its parent and the volume root are excluded")
+    const project = join(home, "project")
+    const roots = await confinedRoots([project], home)
+    assert.deepEqual(roots, [await realpath(project)], "a folder below it is allowed")
+    const linked = await linkToFile(join(home, "diary.md"), join(project, "link"))
+    assert.equal(await realpath(linked), join(home, "diary.md"))
+    assert.equal(await openConfined(linked, roots), undefined, "a link cannot extend a project to its parent")
     assert.equal(await openConfined(join(home, "diary.md"), await confinedRoots([home], home)), undefined)
   }
 
@@ -149,11 +166,14 @@ try {
   {
     assert.ok(secretPath("/Users/me/.ssh/id_rsa") && secretPath("/Users/me/.aws/credentials") && secretPath("/Users/me/.gnupg/x") && secretPath("/Users/me/Library/Keychains/login.keychain-db"))
     assert.ok(!secretPath("/Users/me/project/sshd.md"))
+    assert.ok(secretPath("C:/Users/me/.SSH/id_rsa"))
+    assert.ok(secretPath(String.raw`C:\Users\me\.aws\credentials`))
+    assert.ok(secretPath(String.raw`\\server\share\.gnupg\key`))
     const roots = await confinedRoots([root])
     const opened = await openConfined(join(root, "notes.md"), roots)
     assert.ok(opened, "a file in the folder opens")
     await opened!.handle.close()
-    assert.equal(await openConfined(join(root, "shot.png"), roots), undefined, "a link out of the folder doesn't")
+    assert.equal(await openConfined(linkedKey, roots), undefined, "a link out of the folder doesn't")
   }
 
   // Off the allowlist: every call no other device's client sends is refused through the gateway, by name and unrun.
@@ -174,7 +194,7 @@ try {
     assert.deepEqual(ran, [], "and no handler ran")
     // An answer's embed (`embedded`) is kept only for this Mac's own windows: another device can't have a key kept by
     // naming it, through a `.png` link, as embedded media.
-    const embedded = [{ callId: "answer:m1", path: join(root, "shot.png"), evidence: "embedded", endedAt: Date.now() }]
+    const embedded = [{ callId: "answer:m1", path: linkedKey, evidence: "embedded", endedAt: Date.now() }]
     const asked = fromHostOperation(toHostOperation("mako:resolve-turn-media", hostCallInput([embedded], false), { id: randomUUID(), target: { kind: "runtime", runtimeId: "laptop" }, actor: { kind: "client", client: "web", deviceId: "phone" }, correlationId: "c", attempt: 1 }))
     assert.ok(asked.kind === "refused" && asked.problem.type.endsWith("forbidden"), "an embedded check from another device is refused")
     await assert.rejects(methods.invoke("mako:resolve-turn-media", [embedded], "gateway:web:phone"), new RegExp(GATEWAY_REFUSED))
@@ -285,8 +305,10 @@ try {
     await writeFile(copy, Buffer.alloc(33, 9))
     withheld(await phone("c1", copy), "a replaced copy no longer satisfies the conversation's grant", PEER_FILES_DENIED)
     await rm(copy)
-    await symlink(home, copy)
-    withheld(await phone("c1", copy), "a link cannot turn a grant for the copy into a grant for its source", PEER_FILES_DENIED)
+    const linkedSource = await linkToFile(home, copy)
+    assert.equal(await realpath(linkedSource), home)
+    withheld(await phone("c1", linkedSource), "a link cannot turn a grant for the copy into a grant for its source", PEER_FILES_DENIED)
+    files.close()
     media.close()
   }
 

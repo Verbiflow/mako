@@ -101,6 +101,10 @@ transcript grants no access to the current file. The owner answers `mako:read-li
 without searching the checkout, Git root or Thread data folder. A remote attachment preview
 covers only that file. A saved gallery page can also load the assets kept in its own folder.
 
+The receiving host resolves links before checking workspace roots. It excludes the home
+folder and its ancestors, filesystem roots, Windows drive roots and network share roots.
+An ordinary project folder below one of these roots can still be shared.
+
 When the person opens a link with no saved copy, a desktop asks for the file inside the
 listed checkout through `mako:peer-workspace`. Folder listings, name searches and text searches
 use that same [verified desktop access](device-network.md). Automatic previews and link detection

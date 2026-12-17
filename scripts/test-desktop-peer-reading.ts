@@ -250,13 +250,16 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const home = await launch(mac)
   let readOutput: (id: string, path: string, purpose?: "preview") => ReturnType<ConversationFiles["read"]> = unexpected
+  // Register before the pair's cleanup, even when the test opens the media database later.
+  let outputMedia: TurnMedia | undefined
+  t.after(() => outputMedia?.close())
   const output = async (beforeSnapshot?: () => Promise<void>) => {
     const cwd = join(root, "project")
     const data = (thread: string) => join(root, "evidence", thread)
     await mkdir(cwd)
     let at = Date.now()
     const media = new TurnMedia(join(root, "media"), () => at++)
-    t.after(() => media.close())
+    outputMedia = media
     const files = new ConversationFiles(new Git(), new ArtifactPreviews(() => []))
     const snapshot = page(row)
     snapshot.nativeAgents = { agents: [...agents], limited: false }
