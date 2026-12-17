@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import { setImmediate as nextTurn } from "node:timers/promises"
 import { DatabaseSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import { zstdDecompressSync } from "node:zlib"
@@ -9,7 +8,7 @@ import { CopyHeaderSchema } from "./copy-reader.js"
 import { checkStoredChunk } from "./record-chunks.js"
 import type { ColdMark, RecordStore } from "./record-store.js"
 import { RecordSync } from "./record-sync.js"
-import { inSlices, SLICE_MS, type Steps } from "./slices.js"
+import { inSlices, type Steps } from "./slices.js"
 
 type Session = { harness: string; nativeId: string }
 type Check = () => boolean
@@ -42,7 +41,7 @@ export class ColdManifest {
     this.#count++
   }
 
-  *digest(head: Pick<RecordBundle, "harness" | "nativeId" | "layout">): Steps<string> {
+  *digest(head: Omit<RecordBundle, "units">): Steps<string> {
     if (!this.#count) throw new Error("There are no versions to recover.")
     const hash = createHash("sha256").update(JSON.stringify([head.harness, head.nativeId, head.layout]))
     let index = 0
@@ -59,18 +58,12 @@ export class ColdManifest {
 
 /** Read the bodies, including chunks this disk already holds. Existence in the remote index alone is insufficient. */
 async function checkChunks(remote: RecordRemote, hashes: string[], current: Check, consume?: (bytes: Uint8Array) => void): Promise<void> {
-  let until = performance.now() + SLICE_MS
   for (let at = 0; at < hashes.length;) {
     requireCurrent(current)
     const pack = await remote.readChunks(hashes.slice(at, at + Math.min(128, RECORD_ASK_HASHES)))
     if (!pack.length) throw new Error("The account lacks a chunk.")
     requireCurrent(current)
     for (const chunk of pack) {
-      if (performance.now() >= until) {
-        await nextTurn()
-        requireCurrent(current)
-        until = performance.now() + SLICE_MS
-      }
       if (chunk.hash !== hashes[at++]) throw new Error("The account returned a different chunk.")
       const body = Buffer.from(chunk.body.buffer, chunk.body.byteOffset, chunk.body.byteLength)
       checkStoredChunk(Buffer.from(chunk.hash, "hex"), { ...chunk, body })
@@ -138,15 +131,14 @@ async function checkOriginals(remote: RecordRemote, { harness, nativeId }: Sessi
           page.bundle.nativeId !== nativeId || (layout && !isDeepStrictEqual(layout, page.bundle.layout)))
         throw new Error("The account did not return the complete session.")
       layout = page.bundle.layout
-      await inSlices(addPage(manifest, page.bundle), SLICE_MS, () => !current())
+      await inSlices(addPage(manifest, page.bundle))
       if (pages) pages.prepare("INSERT INTO pages VALUES (?, ?)").run(after, JSON.stringify(page))
       else await checkChunks(remote, recordChunks(page.bundle.units.flatMap(unit => unit.versions)), current)
       if (!page.more) {
         pages?.prepare("INSERT INTO pages VALUES (?, NULL)").run(page.through)
-        return await inSlices(manifest.digest(page.bundle), SLICE_MS, () => !current())
+        return await inSlices(manifest.digest(page.bundle))
       }
       after = page.through
-      await nextTurn()
     }
   } finally {
     manifest.close()
@@ -154,7 +146,7 @@ async function checkOriginals(remote: RecordRemote, { harness, nativeId }: Sessi
 }
 
 export async function verifyCold(store: RecordStore, remote: RecordRemote, session: Session, current: Check): Promise<string> {
-  const local = await inSlices(store.coldDigest(session.harness, session.nativeId, true), SLICE_MS, () => !current())
+  const local = await inSlices(store.coldDigest(session.harness, session.nativeId, true))
   if (local !== await checkOriginals(remote, session, current)) throw new Error("The account doesn't hold every version of these records.")
   return local
 }
@@ -202,7 +194,7 @@ export async function recoverCold(store: RecordStore, remote: RecordRemote, mark
       }
       if (held.size) throw new Error("Incomplete session.")
     }
-    if (await inSlices(store.coldDigest(harness, nativeId), SLICE_MS, () => !current()) !== digest) throw new Error("The recovered session differs from the account.")
+    if (await inSlices(store.coldDigest(harness, nativeId)) !== digest) throw new Error("The recovered session differs from the account.")
   } finally {
     pages.close()
   }

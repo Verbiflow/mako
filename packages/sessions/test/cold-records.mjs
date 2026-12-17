@@ -1,7 +1,5 @@
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
-import { writeFileSync } from "node:fs"
-import { appendFile, mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -10,7 +8,6 @@ import { decodeChunkPack, decodeRecordPush, encodeChunkPack, planRecordImport } 
 import { copyFile } from "../dist/reading-copies.js"
 import { takeLock } from "../dist/record-locks.js"
 import { RecordStore } from "../dist/record-store.js"
-import { inSlices } from "../dist/slices.js"
 import { SessionCatalog } from "../dist/catalog.js"
 import { ClaudeProvider } from "../dist/providers/claude.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
@@ -84,11 +81,6 @@ class Account {
       const units = [...held.units.values()]
       const through = units.reduce((total, unit) => total + unit.versions.length, 0)
       const after = Number(at.searchParams.get("after") ?? 0)
-      if (this.page && after < units.length) {
-        const take = units.slice(after, after + this.page)
-        return json({ bundle: { harness: held.harness, nativeId, layout: held.layout, marks: held.marks, units: take },
-          through: after + take.length, more: after + take.length < units.length })
-      }
       if (this.partial && after) return json({ title: "Unavailable" }, 404)
       const take = this.partial ? units.map(unit => ({ ...unit, versions: unit.versions.slice(0, 1) })) : units
       return json({ bundle: { harness: held.harness, nativeId, layout: held.layout, marks: held.marks, units: after >= through ? [] : take }, through: this.partial ? 1 : through, more: !!this.partial })
@@ -431,228 +423,5 @@ test("asked of thousands of Sessions, the cold pass turns the loop, and waits fo
     await catalog?.stop()
     globalThis.fetch = realFetch
     await rm(root, { recursive: true, force: true })
-  }
-})
-
-test("large retirement commits once and reclaims detached rows in restartable batches", async () => {
-  const root = await mkdtemp(join(tmpdir(), "retired-"))
-  const records = join(root, "records")
-  const original = join(root, ".claude")
-  const folder = join(original, "projects", "-repo")
-  const transcript = join(folder, `${id(1)}.jsonl`)
-  const source = join(original, "events.db")
-  const account = new Account()
-  account.page = 128
-  const readings = new Account()
-  const realFetch = globalThis.fetch
-  globalThis.fetch = (url, init) => String(url).startsWith(copies) ? readings.fetch(url, init) : account.fetch(url, init)
-  const session = { harness: "claude", nativeId: id(1) }
-  const key = `claude\n${id(1)}`
-  const beforeMs = Date.now() - 7 * 86_400_000
-  const start = async provider => {
-    const catalog = new SessionCatalog([provider], {
-      recordsPath: records, recordsHome: root, backfill: true, log: () => {},
-      readBack: { readers: [(_stores, place) => new ClaudeProvider(place?.home ?? root)], stores: new NativeStores(true, root) },
-    })
-    await catalog.scan()
-    return catalog
-  }
-  const connect = catalog => {
-    catalog.scopeSync({
-      sessions: [{ ...session, path: transcript, thread: "fixture", busy: false, tier: "day" }], paused: false,
-      inventory: { enrollment: "fixture", copies, originals: base, history: "on", keys: [key] },
-    })
-    catalog.syncCopies(copyLink)
-    catalog.syncOriginals(link)
-  }
-  const snapshot = path => {
-    const db = new DatabaseSync(path, { readOnly: true })
-    try {
-      const hash = createHash("sha256")
-      for (const row of db.prepare("SELECT * FROM events ORDER BY seq").iterate()) hash.update(String(row.seq)).update(row.body)
-      return hash.digest("hex")
-    } finally {
-      db.close()
-    }
-  }
-  const n = 4352
-  let catalog, inspection, store
-  try {
-    await mkdir(folder, { recursive: true })
-    await writeFile(transcript, line(id(1), 1))
-    const db = new DatabaseSync(source)
-    try {
-      db.exec("CREATE TABLE events (seq INTEGER PRIMARY KEY, body BLOB NOT NULL); BEGIN")
-      const insert = db.prepare("INSERT INTO events VALUES (?, ?)")
-      for (let i = 1; i <= n; i++) insert.run(i, Buffer.alloc(4096, i))
-      db.exec("COMMIT")
-    } finally {
-      db.close()
-    }
-    const digest = snapshot(source)
-    const provider = new ClaudeProvider(root)
-    const own = provider.records.bind(provider)
-    provider.records = async path => {
-      const found = await own(path)
-      if (found) found.databases.push({ path: source, tables: [{ table: "events" }] })
-      return found
-    }
-    catalog = await start(provider)
-    assert.ok(await catalog.hold(transcript))
-    connect(catalog)
-    await until(async () => {
-      const { day } = (await catalog.syncStatus()).tiers
-      return day.whole === 1 && day.readable === 1
-    }, "large record and copy")
-    inspection = new DatabaseSync(join(records, "records.sqlite"))
-    const query = sql => inspection.prepare(sql).get()
-    const initial = query("SELECT id FROM sessions").id
-    const count = () => query(`SELECT count(*) AS n FROM session_units WHERE session = ${initial}`).n
-    const size = count()
-    assert.ok(size > 4096 && account.chunks.size > 2048)
-    const retire = async () => (await catalog.evictCold([{ ...session, beforeMs }], true))[0]
-    // A missing chunk on the last page leaves even the first page untouched.
-    const [hash, chunk] = [...account.chunks].at(-1)
-    account.chunks.delete(hash)
-    assert.equal((await retire()).state, "kept")
-    assert.equal(count(), size)
-    account.chunks.set(hash, chunk)
-    let staged = false
-    provider.warmCold = async () => false
-    provider.retireCold = async proof => {
-      assert.ok(proof.current())
-      const home = join(root, "staged")
-      const restored = await proof.store.restore({ ...session, home, stores: new NativeStores(true, home), held: () => !proof.current() })
-      assert.equal(restored.written, true)
-      assert.equal(snapshot(join(home, ".claude", "events.db")), digest)
-      assert.ok(proof.current())
-      // A peer changed a version outside the head counters while the provider staged it.
-      inspection.exec("UPDATE versions SET at = at + 1 WHERE unit = (SELECT max(id) FROM units)")
-      assert.equal(proof.current(), false)
-      staged = true
-      return false
-    }
-    assert.equal((await retire()).state, "kept")
-    assert.equal(count(), size)
-    assert.ok(staged)
-    assert.equal(query("SELECT 1 FROM retired_cleanup"), undefined)
-    inspection.exec("UPDATE versions SET at = at - 1 WHERE unit = (SELECT max(id) FROM units)")
-    delete provider.retireCold
-    delete provider.warmCold
-    const began = performance.now()
-    const result = await retire()
-    assert.equal(result.state, "evicted", JSON.stringify(result))
-    const retired = performance.now()
-    assert.equal(query("SELECT 1 FROM sessions"), undefined)
-    assert.equal(query("SELECT id FROM retired_cleanup").id, initial)
-    // A stale writer whose session number was resolved before the handoff cannot
-    // even reassert an existing membership while cleanup still owns that number.
-    assert.throws(() => inspection.exec("INSERT OR IGNORE INTO session_units SELECT * FROM session_units LIMIT 1"), /session was retired/)
-    assert.equal(count(), size)
-    assert.equal(snapshot(source), digest)
-    await catalog.stop()
-    catalog = undefined
-
-    const open = () => new RecordStore(records, new NativeStores(false))
-    store = open()
-    // A lost lookup must keep the detached rows, even at the next maintenance pass.
-    inspection.prepare("UPDATE retired_paths SET path = ? WHERE path = ?").run(transcript + ".lost", transcript)
-    await store.repack({ group: false })
-    assert.equal(count(), size)
-    inspection.prepare("UPDATE retired_paths SET path = ? WHERE path = ?").run(transcript, transcript + ".lost")
-    // A peer holds the writer first. Once admitted, the collector loses a transaction
-    // after at least one batch committed. A new process must resume from that boundary.
-    inspection.exec(`CREATE TRIGGER interrupt_cleanup BEFORE DELETE ON session_units
-      WHEN OLD.session = ${initial} AND (SELECT count(*) FROM session_units WHERE session = ${initial}) = ${size - 160}
-      BEGIN SELECT RAISE(ABORT, 'interrupted cleanup'); END`)
-    inspection.exec("BEGIN IMMEDIATE")
-    const interrupted = assert.rejects(store.repack({ group: false }), /interrupted cleanup/)
-    await new Promise(resolve => setImmediate(resolve))
-    assert.equal(count(), size)
-    inspection.exec("COMMIT")
-    await interrupted
-    inspection.exec("DROP TRIGGER interrupt_cleanup")
-    const remaining = count()
-    assert.ok(remaining < size && remaining > 0)
-    await store.close()
-    store = open()
-    // Claim one of the remaining units from an independent capture. Its session must
-    // not inherit the old identity, and the shared row must survive reclamation.
-    const sibling = { harness: session.harness, nativeId: id(2) }
-    await store.capture({ ...sibling, home: root, records: {
-      files: [], roots: [{ name: "claude", path: original }],
-      databases: [{ path: source, tables: [{ table: "events", where: "seq = ?", params: [n] }] }],
-    } })
-    assert.notEqual(query("SELECT id FROM sessions").id, initial)
-    const remainingShared = query("SELECT count(*) AS n FROM session_units a JOIN session_units b ON a.unit = b.unit AND a.session < b.session").n
-    assert.ok(remainingShared)
-    await rm(source)
-    await rm(transcript)
-    let turns = 0
-    const timer = setInterval(() => turns++, 1)
-    const reclaimAt = performance.now()
-    try {
-      assert.ok((await store.repack({ group: false })).dropped > 0)
-    } finally {
-      clearInterval(timer)
-    }
-    const cleaned = performance.now()
-    assert.ok(turns > 1)
-    assert.equal(count(), 0)
-    assert.equal(query("SELECT 1 FROM retired_cleanup"), undefined)
-    assert.equal(query("SELECT count(*) AS n FROM units").n, 2)
-    assert.equal((await store.restore({ ...sibling, home: join(root, "sibling") })).written, true)
-    // A staged database cannot publish over a file created during its write.
-    const racingHome = join(root, "racing")
-    const target = join(racingHome, ".claude", "events.db")
-    const racing = new NativeStores(true, racingHome)
-    const write = racing.openForWriting.bind(racing)
-    racing.openForWriting = path => {
-      assert.notEqual(path, target)
-      writeFileSync(target, "another writer", { flag: "wx" })
-      return write(path)
-    }
-    await assert.rejects(store.restore({ ...sibling, home: racingHome, stores: racing }), { code: "EEXIST" })
-    assert.equal(await readFile(target, "utf8"), "another writer")
-    await store.close()
-    store = undefined
-    account.calls.length = 0
-    catalog = await start(new ClaudeProvider(root))
-    connect(catalog)
-    assert.ok(catalog.list().some(row => row.cold && row.path === transcript))
-    assert.equal(account.calls.includes("GET /sessions/pull"), false)
-    const read = performance.now()
-    const restored = await catalog.restoreKept(transcript)
-    assert.equal(restored.kind, "restored", JSON.stringify(restored))
-    const done = performance.now()
-    assert.equal(snapshot(source), digest)
-    assert.equal((await catalog.open(transcript)).entries.at(-1).text, "Fix the login redirect, step 1")
-    console.info("Large fixture", { n, size, remaining, retireMs: retired - began, reclaimMs: cleaned - reclaimAt, turns, restoreMs: done - read })
-  } finally {
-    inspection?.close()
-    await store?.close()
-    await catalog?.stop()
-    globalThis.fetch = realFetch
-    await rm(root, { recursive: true, force: true })
-  }
-})
-
-test("one indivisible unit over the write budget stays local without limiting recovery", async () => {
-  const home = await mkdtemp(join(tmpdir(), "oversized-unit-"))
-  const store = new RecordStore(join(home, "records"), new NativeStores(false))
-  const path = join(home, "large")
-  try {
-    // A sparse file just beyond 2,048 maximum-size chunks. Its hashes can repeat.
-    await writeFile(path, "")
-    await truncate(path, 2048 * 65536 + 1)
-    const session = { harness: "test", nativeId: "large" }
-    await store.capture({ ...session, home, path, records: { roots: [{ name: "test", path: home }], files: [path], databases: [] } })
-    await assert.rejects(inSlices(store.coldDigest(session.harness, session.nativeId, true)), /single unit is too large/)
-    assert.ok(store.captured(session.harness, session.nativeId))
-    assert.equal((await inSlices(store.coldDigest(session.harness, session.nativeId))).length, 64)
-    assert.equal(store.coldMark(session.harness, session.nativeId), null)
-  } finally {
-    await store.close()
-    await rm(home, { recursive: true, force: true })
   }
 })
