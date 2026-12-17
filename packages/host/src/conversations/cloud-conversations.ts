@@ -3,9 +3,13 @@ import { PlacedViews, viewAddress } from "./placed-views.js"
 import { peerGrant, type PeerHistoryAccess } from "./peer-history-access.js"
 import type { CarriedAuth } from "@mako/protocol/device-trust"
 import { peerWorkspaceRead, workspaceChanged, workspaceDigest } from "./peer-workspace.js"
+import type { Git } from "@mako/git"
+import { worktreeActivity } from "../contracts/sync-window.js"
+import { snapshotReply } from "./worktree-snapshot.js"
+import { WorktreeCopies, type WorktreeProjects, type WorktreeTarget } from "./worktree-copies.js"
+import type { PeerWorkspaceRead, ProjectRequest } from "../contracts/synced-project.js"
 import type { RecentProjects } from "./recent-projects.js"
 import type { LiveListing } from "../contracts/host-events-boot.js"
-import type { ProjectRequest } from "../contracts/synced-project.js"
 import { HostCallInputs } from "../contracts/host-call-inputs.js"
 import { prepareFiles, type UploadCall } from "./prompt-files.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
@@ -22,7 +26,7 @@ import type { ThreadDesktop, ThreadMachine } from "@mako/protocol/machine-time"
 import type { CloudMachineTimeView, CloudThreadMachineView } from "../contracts/cloud-machines.js"
 import { ControlActivitySchema } from "@mako/control-runtime/preview-contracts"
 import { z } from "zod"
-import { LISTED_FINS, type ArchivedThread, type ListedSession, type ReportedSession } from "@mako/protocol/thread-listing"
+import { LISTED_FINS, LISTED_PER_OWNER, type ArchivedThread, type ListedSession, type ReportedSession } from "@mako/protocol/thread-listing"
 import { attentionFact } from "@mako/protocol/attention"
 import { CLOUD_FOLDER_WHERE, listedContinueChoice, listedOwner, listedPromptedAt, listedSummary, listedApexOf } from "../contracts/listed-conversations.js"
 import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
@@ -265,6 +269,9 @@ const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema)
 const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema }))
 
 export type CloudConversationsOptions = {
+  holdsWorktreeValue?(bytes: Buffer): boolean
+  workspaceKnown?(account: string, local: string): boolean
+  workspaceGrant?(source: ProjectRequest["source"], local: string): { id: string; expires: number } | undefined
   signWorkspace?(device: string, call: { thread: string; action: string; digest: string }): Promise<CarriedAuth | undefined>
   /** The Mako account, once its domain is loaded. */
   account(): CloudAccount | undefined
@@ -558,6 +565,8 @@ export class CloudConversations {
   /** A listed session's capture on its device, in flight or done, by conversation (`#captureListed`). */
   readonly #capturing = new Map<string, Promise<void>>()
   readonly #reading?: DesktopPeerReading
+  readonly #copies?: WorktreeCopies
+  #projects?: WorktreeProjects
   readonly #finIndex: PeerFinIndex
   readonly #expanded = new Map<string, { until: number; timer: NodeJS.Timeout }>()
   readonly #rosters = new WeakMap<Entry, RosterStamp & { generation: number }>()
@@ -641,6 +650,7 @@ export class CloudConversations {
           if (path && path.length > 2) this.#finIndex.forget(path[0].conversation, path[1].thread)
           else this.#finIndex.descendants(id)
         }
+        if (readRefusal) this.refreshWorktrees()
         const entry = this.#entries.get(id)
         if (!entry) return
         const workspace = this.#workspaceReads.has(entry)
@@ -687,8 +697,107 @@ export class CloudConversations {
         }
       },
     })
+    if (this.#reading && options.peerFolder && options.workspaceGrant) this.#copies = new WorktreeCopies({
+      folder: options.peerFolder,
+      allowed: target => {
+        const row = this.#list.sessions().get(target.source.session)
+        const current = row && this.#worktreeTarget(row)
+        return !!current && current.local === target.local && current.grant === target.grant && current.expires === target.expires &&
+          current.cwd === target.cwd && current.folder === target.folder && current.activity === target.activity &&
+          current.branch === target.branch && current.source.account === target.source.account &&
+          current.source.thread === target.source.thread && current.source.conversation === target.source.conversation &&
+          current.source.generation === target.source.generation && current.source.device === target.source.device
+      },
+      holds: options.holdsWorktreeValue,
+      fetch: request => this.#fetchWorktree(request),
+    })
     this.controlPreviews = new CloudControlPreviews({ session: async () => (await this.#connected()).session })
     options.readings?.listFrom(() => this.#list.sessions().values())
+  }
+
+  /** An owner enforces its own settings even if it cannot cache a peer's worktree. */
+  registerWorktreeProjects(git: Git, links: WorktreeProjects) {
+    this.#projects = links
+    if (!this.#copies) return
+    links.signal().addEventListener("abort", this.#projectChanged, { once: true })
+    this.#copies.register(git, links)
+    this.refreshWorktrees()
+  }
+
+  readonly #projectChanged = () => {
+    if (this.#closed) return
+    this.#projects?.signal().addEventListener("abort", this.#projectChanged, { once: true })
+    this.#copies?.invalidate()
+    this.refreshWorktrees()
+  }
+
+  async worktreePermission({ source, folder }: ProjectRequest) {
+    const links = this.#projects
+    if (!links) return () => false
+    const signal = links.signal()
+    const enabled = await links.enabled(source.account, source.device, source.device, folder)
+    return () => enabled && !signal.aborted
+  }
+
+  #worktreeTarget(row: ListedSession): WorktreeTarget | undefined {
+    const local = this.#device, account = this.#accountId, folder = row.project?.folder
+    if (!local || !account || !folder || !row.worktree || !row.folder || row.move || row.capture ||
+        row.state === "moving" || this.#closed || this.#repairThrough || row.runsOn.kind !== "device" || !this.#reading) return
+    const device = row.runsOn.deviceId, id = this.#views.id(row)
+    const reading = this.#reading.current(id)
+    if (!reading || !this.#reading.authorized(reading) || reading.parent || reading.device !== device ||
+        reading.session !== row.session || reading.generation !== row.generation || reading.thread !== row.thread) return
+    try { this.#reading.checkRefusal(id) } catch { return }
+    const source = { account, device, thread: row.thread, session: row.session, conversation: row.conversation, generation: row.generation }
+    const grant = this.#options.workspaceGrant?.(source, local)
+    if (grant) return { source, local, folder, cwd: row.folder, activity: worktreeActivity(row), branch: row.worktree.branch, grant: grant.id, expires: grant.expires }
+  }
+
+  /** Listing and grant changes are the only scheduling edges. Quiet peers are never asked to wake. */
+  refreshWorktrees(): void {
+    if (!this.#copies || !this.#list.known || this.#closed || this.#repairThrough) return
+    if (!this.#accountId || !this.#device || this.#options.workspaceKnown?.(this.#accountId, this.#device) === false) return
+    const targets = new Map<string, WorktreeTarget>()
+    const counts = new Map<string, number>()
+    for (const row of this.#list.sessions().values()) {
+      if (row.runsOn.kind !== "device" || row.runsOn.deviceId === this.#device) continue
+      const device = row.runsOn.deviceId
+      counts.set(device, (counts.get(device) ?? 0) + 1)
+      const target = this.#worktreeTarget(row)
+      if (!target) continue
+      const key = JSON.stringify([device, row.thread, target.folder, target.cwd, target.branch, target.grant])
+      const old = targets.get(key)
+      if (!old || old.activity < target.activity || old.activity === target.activity && old.source.session > row.session)
+        targets.set(key, target)
+    }
+    const complete = this.#completeListing && !this.#pendingCatalog.size && ![...counts.values()].some(n => n >= LISTED_PER_OWNER)
+    const deferred = () => hostWarn("cloud-conversations", "could not prepare recent worktrees")
+    try {
+      void this.#copies.listed([...targets.values()], complete, device => !this.#list.quietSince(device) && !this.#peers.get("d-" + device)?.off)?.catch(deferred)
+    } catch { deferred() }
+  }
+
+  async #fetchWorktree(request: PeerWorkspaceRead) {
+    const { source } = request
+    const local = await this.projectDevice(request)
+    const action = "mako:peer-workspace"
+    const proof = await this.#options.signWorkspace?.(source.device, { thread: source.thread, action, digest: await workspaceDigest(request) })
+    const row = this.#list.sessions().get(source.session)
+    const entry = row && this.#entries.get(this.#views.id(row))
+    if (!entry || entry.runtime !== "d-" + source.device || !proof || (proof.hybrid ?? proof.auth)?.grant?.id !== request.args[0] ||
+        await this.projectDevice(request) !== local) throw new Error(workspaceChanged)
+    const session = await this.#connected()
+    const value = await this.#call(entry, action, [request, proof], true)
+    if (session !== this.#session || this.#entries.get(entry.conversationId) !== entry || await this.projectDevice(request) !== local)
+      throw new Error(workspaceChanged)
+    return snapshotReply.parse(decodeRuntimeValue(value))
+  }
+
+  /** Local, read-only access to an exact published revision. No live read, checkout or implicit move. */
+  savedWorktree(session: string) {
+    const row = this.#list.sessions().get(session)
+    const target = row && this.#worktreeTarget(row)
+    return target && this.#copies?.open(target)
   }
 
   revoked(device: string): void {
@@ -1367,6 +1476,7 @@ export class CloudConversations {
     peer.direct = direct
     if (direct === "removed") {
       this.#reading?.revoke(runtime.slice(2))
+      this.refreshWorktrees()
       this.#recentRows()
       peer.off?.readers.clear()
       const displaced = new Set<string>()
@@ -2110,6 +2220,8 @@ export class CloudConversations {
     this.#resetDeferred()
     for (const { timer } of this.#expanded.values()) clearTimeout(timer)
     this.#expanded.clear()
+    this.#projects?.signal().removeEventListener("abort", this.#projectChanged)
+    this.#copies?.close()
     this.#reading?.close()
     this.#ownerCheck.close()
     this.#options.account()?.checkAccountWaiting?.()
@@ -3929,6 +4041,7 @@ export class CloudConversations {
     const relisted = new Set(listed.map((summary) => summary.session.id))
     const gone = unlisted.filter((id) => !relisted.has(id))
     this.#publishListings(listed)
+    this.refreshWorktrees()
     if (gone.length) this.#options.emit(encodeRuntimeEvent({ type: "live-unlisted", ids: gone }))
     if (listed.length || gone.length) hostLog("cloud-conversations", "the account's list changed what's listed here", { listed: listed.length, unlisted: gone.length, moved: unlisted.length - gone.length })
   }

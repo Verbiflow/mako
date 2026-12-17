@@ -55,6 +55,7 @@ const unexpected = async () => assert.fail("unexpected write, hosted copy or mac
 async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
+  snapshot?: true | "base"
   checkout?: string
   members?: string[]
   harness?: string
@@ -124,6 +125,8 @@ async function pair(t: TestContext, count = 1, options: {
     row.project = { folder: "/home/example/store" }
     row.folder = options.checkout
   }
+  const snapshot = options.snapshot && await (await import("./lib/paired-worktree.js")).pairedWorktree(root, row, mac, windows, options.snapshot === "base")
+  if (snapshot) t.after(snapshot.close)
   const catalog = new Map([["listed-parent", false]])
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
@@ -217,6 +220,7 @@ async function pair(t: TestContext, count = 1, options: {
   const launch = async (local: string) => {
     const cloud = account(local)
     const router = new CloudConversations({
+      ...snapshot && snapshot.options,
       account: () => cloud, file: join(root, local, "conversations.json"), emit: (event) => events.push(event),
       keepsNative: (_harness, id) => catalog.get(id), nativeChangedMs: 0,
       peerHistory: () => local === mac && state.enrolled ? {
@@ -227,6 +231,7 @@ async function pair(t: TestContext, count = 1, options: {
       } : undefined,
       repositoryOf: unexpected, peerFolder: join(root, local), copies: { page: unexpected },
     })
+    if (snapshot && options.snapshot === "base") router.registerWorktreeProjects(snapshot.git, local === mac ? snapshot.ownerLinks : snapshot.links)
     await router.start()
     return router
   }
@@ -343,7 +348,8 @@ async function pair(t: TestContext, count = 1, options: {
         return encodeRuntimeValue(file)
       }
       if (channel === "mako:peer-workspace") {
-        const request = hostCallSchema(channel).parse(args)[0]
+        const [request, proof] = hostCallSchema(channel).parse(args)
+        if (snapshot) return encodeRuntimeValue(await snapshot.read(request, proof))
         const listing = state.rows.find(item => item.session === request.source.session)
         assert.ok(listing)
         assert.equal(request.source.thread, listing.thread)
@@ -444,7 +450,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -3063,4 +3069,65 @@ for (const change of ["clock", "display revision"]) test(`a new listing ${change
   assert.equal(d.listedFins(), 102)
   await open()
   assert.deepEqual((await d.bridge.liveSnapshot(id))?.copy, before.copy)
+})
+
+test("a paired desktop prepares a signed worktree before opening and can read it after the owner goes offline", async t => {
+  const d = await pair(t, 0, { snapshot: true })
+  const open = () => d.router.savedWorktree(d.row.session)
+  await t.waitFor(() => {
+    const held = open()
+    assert.ok(held)
+    held.close()
+  }, { timeout: 10_000 })
+  const reads = () => d.operations.filter(op => op.op === "host.peer-workspace")
+  assert.deepEqual(reads(), [{ op: "host.peer-workspace", passive: true }])
+  await d.offline()
+  const held = open()
+  assert.ok(held)
+  assert.equal(held.read("", "work", "work")?.bytes.toString(), "dirty")
+  assert.equal(held.read("", "work", "index")?.bytes.toString(), "staged")
+  assert.equal(held.read("", "new", "work")?.bytes.toString(), "untracked")
+  assert.equal(reads().length, 1)
+  assert.ok(d.snapshot)
+  d.snapshot.revoke()
+  d.router.refreshWorktrees()
+  assert.throws(() => held.read("", "work", "work"))
+  held.close()
+  assert.equal(open(), undefined)
+})
+
+test("a signed Git inventory reopens offline against the exact local receipt", async t => {
+  const d = await pair(t, 0, { snapshot: "base" })
+  assert.ok(d.snapshot)
+  const { links, destination, project, ownerLinks } = d.snapshot
+  const open = () => d.router.savedWorktree(d.row.session)
+  const ready = () => t.waitFor(() => {
+    const view = open()
+    assert.ok(view?.members[0]?.base)
+    view.close()
+  }, { timeout: 10_000 })
+  await ready()
+  const reads = () => d.operations.filter(op => op.op === "host.peer-workspace")
+  assert.deepEqual(reads(), Array.from({ length: 2 }, () => ({ op: "host.peer-workspace", passive: true })))
+  const allowed = await d.home.worktreePermission(project)
+  assert.ok(allowed())
+  const pause = ownerLinks.sync({ account: "a", device: d.mac, roots: [{ device: d.mac, folder: project.folder }] }, false)
+  assert.ok(!allowed())
+  await pause
+  assert.ok(!(await d.home.worktreePermission(project))())
+  await ownerLinks.sync({ account: "a", device: d.mac, roots: [{ device: d.mac, folder: project.folder }] }, true)
+  assert.ok(!allowed(), "re-enabling cannot revive the earlier permission")
+  await d.offline()
+  await ready()
+  const view = open()!
+  assert.equal((await view.readFile("", "unchanged", "work"))?.bytes.toString(), "shared")
+  assert.equal(view.read("", "work", "index")?.bytes.toString(), "staged")
+  assert.equal(view.read("", "work", "work")?.bytes.toString(), "dirty")
+  assert.equal(await readFile(join(destination, "unchanged"), "utf8"), "local edits")
+  assert.equal(reads().length, 2)
+  const disabled = links.sync({ account: "a", device: d.windows, roots: [{ device: d.windows, folder: destination }] }, false)
+  await assert.rejects(view.readFile("", "unchanged", "work"))
+  view.close()
+  await disabled
+  assert.equal(open(), undefined)
 })
