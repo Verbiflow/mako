@@ -1,5 +1,5 @@
 import { ScanOptions as ScratchScan } from "./device-transfer-scratch.js"
-import { ScratchCopy, ScratchList, ScratchPage } from "@mako/control/control"
+import { NativeScreenshotOptionsSchema, ScratchCopy, ScratchList, ScratchPage, WindowControlTargetSchema } from "@mako/control/control"
 import { copyScratch, ScratchEndpoint, type Estimate, type ScratchProgress } from "./device-transfer-copy.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { setTimeout as delay } from "node:timers/promises"
@@ -70,6 +70,17 @@ function answeredWords(device: string, state: "allowed" | "denied" | "gone"): st
 }
 /** A calling Thread's session on this device closes after this long unused. */
 const REMOTE_IDLE_MS = 10 * 60_000
+
+// Only these reads can finish without leaving a target, recording or input state behind.
+// The worker validates the individual options. Even a screenshot must stay inline.
+const ObserverRead = z.lazy(() => z.union([
+  z.object({ action: z.literal("status") }).strict(),
+  z.object({ action: z.literal("targets"), kind: z.literal("apps"), all: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal("targets"), kind: z.literal("windows"), pid: z.number().int().positive() }).strict(),
+  z.object({ action: z.enum(["observe", "appshot"]), target: WindowControlTargetSchema }).catchall(z.json()),
+  z.object({ action: z.literal("capture"), target: WindowControlTargetSchema, options: NativeScreenshotOptionsSchema.refine(options => options.screenshot_out_file === undefined) }).strict(),
+]))
+const ObserverCall = z.lazy(() => z.object({ action: z.literal("device-call"), observer: ObserverRead }).strict())
 
 /** Control actions that only look: served whatever the caller's access. The rest act. */
 const LOOKS = new Set(["status", "help", "capabilities", "targets", "observe", "events", "capture", "appshot", "approval", "device-receipt"])
@@ -146,6 +157,8 @@ const FilesSchema = z.lazy(() => z.discriminatedUnion("op", [
 export interface RemoteSessions {
   start(binding: string): Promise<void>
   running(binding: string): boolean
+  /** A private session for one read. An uncertain read keeps its exact launch until ordinary expiry. */
+  observe?(binding: string, command: JsonObject, signal: AbortSignal, check: CheckAccess, uncertain: (current: () => boolean) => void): Promise<JsonValue>
   call(binding: string, command: JsonObject, signal: AbortSignal): Promise<JsonValue>
   stop(binding: string): Promise<void>
 }
@@ -289,7 +302,10 @@ export class RemoteControlHost {
     const deviceTool = action === "mcp-call" || (action === "device-receipt" && command.effect === "mcp-call")
     const mcp = deviceTool ? DeviceMcpCommand.safeParse(action === "mcp-call" ? command : command.request).data : undefined
     const opening = action === "xfer-plan" || action === "xfer-manifest"
-    if (ticket && !opening && !deviceEffect(command)) throw new Error("This call cannot carry a device ticket.")
+    // Older receivers reject ticketed reads here, before touching or starting a persistent session.
+    const read = ticket && !opening && !deviceEffect(command)
+    const observation = read && !ticket.key && !ticket.turn ? ObserverRead.safeParse(command).data : undefined
+    if (read && !observation) throw new Error("This call cannot carry a device ticket.")
     if (ticket && ticket.expires <= Date.now()) throw new Error("The device call expired before it started.")
     const began = performance.now()
     const from: DeviceAuditEntry["from"] = via.startsWith("cloud:") ? "cloud" : "device"
@@ -373,7 +389,8 @@ export class RemoteControlHost {
         throw new Error(`${this.#device()} refused it (${trusted.refusal}): ${trusted.why}`)
       }
     }
-    const account = (step || opening) && this.#parts.trust?.operationIdentity ? await this.#transferAccount() : undefined
+    const account = observation && ticket ? await this.#deviceAccount(ticket.device)
+      : (step || opening) && this.#parts.trust?.operationIdentity ? await this.#deviceAccount() : undefined
     const transfer = step ? this.#ownStep(binding, action, command, account, caller.tier) : undefined
     if (step && !transfer) {
       audit("refused", { why: "not its own" })
@@ -417,15 +434,28 @@ export class RemoteControlHost {
     // A fresh signature on a step cannot revive a plan opened under a revoked grant.
     const check = async (effect = false) => {
       if (shared) await shared.check(effect)
-      if (account && account !== await this.#transferAccount()) throw new Error("The device account changed.")
+      if (account && account !== await this.#deviceAccount()) throw new Error("The device account changed.")
       if ((await this.#parts.access?.setting())?.elsewhere === false) throw new Error("This device stopped taking calls from elsewhere.")
       for (const held of [transfer?.grant, grant]) {
         if (held && this.#parts.trust?.operationAllowed?.(held) === false) throw new Error("The device grant expired or was revoked.")
       }
       signal.throwIfAborted()
     }
-    this.#touch(binding)
     try {
+      if (observation && ticket) {
+        const observer = `observer:${await callDigest([account, via, caller.thread])}`
+        const verify = async () => {
+          await check()
+          if (ticket.expires <= Date.now()) throw new Error("The observer expired.")
+        }
+        await verify()
+        if (!this.#sessions.observe) throw new Error("This device cannot start an observer.")
+        const value = await this.#sessions.observe(observer, observation, signal, verify, current => this.#touch(observer, current))
+        await check()
+        audit("done")
+        return value
+      }
+      this.#touch(binding)
       if (step || opening || action === "exec" || action.startsWith("exec-")) await check()
       const runs = shared ? { ...command, connection: shared.identity } : withoutReason(command)
       const execute = () => {
@@ -476,9 +506,9 @@ export class RemoteControlHost {
     return withArtifacts(await this.#sessions.call(binding, command, signal))
   }
 
-  async #transferAccount() {
+  async #deviceAccount(device?: string) {
     const facts = await this.#parts.trust?.operationIdentity?.()
-    if (!facts) throw new Error("Cannot verify the device account.")
+    if (!facts || (device && device !== facts.device)) throw new Error("Cannot verify the device account.")
     return callDigest([facts.env, facts.account, facts.device])
   }
 
@@ -646,10 +676,11 @@ export class RemoteControlHost {
     return { path, bytes: bytes.length }
   }
 
-  #touch(binding: string): void {
+  #touch(binding: string, current?: () => boolean): void {
     clearTimeout(this.#idle.get(binding))
     const timer = setTimeout(() => {
       this.#idle.delete(binding)
+      if (current && !current()) return
       // A command runs on unread: its Thread may come back to it later. Connections close as their own idle says.
       this.#tunnels.closeOwner(binding)
       for (const [id, transfer] of this.#transfers) if (transfer.binding === binding) this.#forgetTransfer(id)
@@ -849,7 +880,7 @@ export interface ListedDevice {
   lastSeen?: string
 }
 
-type Delivery = { key?: string; expires?: number; request?: string }
+type Delivery = { observer?: boolean; key?: string; expires?: number; request?: string }
 const DeviceOptions = z.lazy(() => z.object({
   key: z.string().min(1).max(200).optional(),
   waitFor: z.number().int().positive().max(DEVICE_OPERATION_MS).optional(),
@@ -1109,16 +1140,18 @@ export class RemoteControl {
   async call(conversationId: string, name: string, input: JsonObject, signal: AbortSignal): Promise<JsonValue> {
     signal.throwIfAborted()
     const eligible = input.action === "mcp-call" || input.action === "exec" || input.action === "push" || input.action === "pull" || input.action === "net-open" || (input.action === "files" && input.op === "put")
-    if (input.action === "device-call" || input.action === "wake-peer") throw new Error("This is a host operation.")
+    // The SDK can request a single read, never supply a ticket or choose a binding.
+    const observer = input.action === "device-call" ? ObserverCall.safeParse(input).data?.observer : undefined
+    if ((input.action === "device-call" && !observer) || input.action === "wake-peer") throw new Error("This is a host operation.")
     const { key, waitFor } = eligible ? DeviceOptions.parse(input) : {}
     if (input.action === "pull" && key) throw new Error("A pull has no device write to key.")
     const request = this.#deps.activeRequest?.(conversationId) ?? undefined
-    const delivery: Delivery = { key, request, expires: waitFor && this.#now() + waitFor }
+    const delivery: Delivery = { observer: !!observer, key, request, expires: waitFor && this.#now() + waitFor }
     const command = eligible ? Object.fromEntries(Object.entries(structuredClone(input)).filter(([field]) => field !== "key" && field !== "waitFor")) : input
     if (input.action === "mcp-call" && (!key?.trim() || waitFor || !DeviceMcpCommand.safeParse(command).success))
       throw new Error("Name a shared MCP server and tool, its simple arguments, a reason and a unique non-secret key.")
     const within = waitFor ? AbortSignal.any([signal, AbortSignal.timeout(waitFor)]) : signal
-    return this.#call(conversationId, name, command, signal, within, delivery)
+    return this.#call(conversationId, name, observer ?? command, signal, within, delivery)
   }
 
   async #call(conversationId: string, name: string, command: JsonObject, signal: AbortSignal, within: AbortSignal, delivery: Delivery): Promise<JsonValue> {
@@ -1316,12 +1349,12 @@ export class RemoteControl {
       // Never use the journal ID, title or access tier as the cloud Thread's authority on the receiving device.
       signed = { thread, label: thread, tier: "ask" }
     }
-    const protect = (opening && delivery.expires) || (effect && (device.operations || delivery.key || delivery.expires))
+    const protect = delivery.observer || (opening && delivery.expires) || (effect && (device.operations || delivery.key || delivery.expires))
     let command = plain
     const admission = delivery.expires && protect
       ? AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, delivery.expires - this.#now()))]) : signal
     if (protect) {
-      if (device.operations === false) throw new Error("Update Mako on that device before using a key or waiting for it.")
+      if (device.operations === false) throw new Error(delivery.observer ? "Update Mako on that device before using an observer." : "Update Mako on that device before using a key or waiting for it.")
       const bound = await untilStopped(Promise.resolve(this.#deps.apiRunRefusal?.(conversationId, device)), admission)
       if (bound) throw new Error(bound)
       const id = await callDigest(["operation", randomUUID()])
@@ -1340,7 +1373,7 @@ export class RemoteControl {
     if (cloudTool && delivery.request !== this.#deps.activeRequest?.(conversationId)) throw new Error("The cloud turn changed. Nothing ran.")
     // Device lookup and signing can outlive a turn, including one the person stopped.
     const input = plain.action === "dispatch" || plain.action === "native" || plain.action === "page"
-    if (input && delivery.request && delivery.request !== this.#deps.activeRequest?.(conversationId))
+    if ((input || delivery.observer) && delivery.request && delivery.request !== this.#deps.activeRequest?.(conversationId))
       throw new Error("The calling turn ended. No input was sent to the device.")
     if (input || protect || String(plain.action).startsWith("xfer-")) {
       this.#checkCaller(conversationId, caller, delivery)

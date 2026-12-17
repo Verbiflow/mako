@@ -64,6 +64,22 @@ releases its browser tabs. Passive previews receive no credit for input or a
 later popup. The device audit records the calling Thread. A picker records a
 person acting, without assigning a viewer identity.
 
+For isolated checks, `control.device(name).observer()` uses a fresh worker
+per native read. The receiving host reserves an observer binding for the
+calling place and Thread. Overlapping reads on that binding fail. A successful
+read sends the existing session `stop` request to that exact launch and waits
+for exit. A lost worker reply leaves the launch on normal idle expiry. Late
+cleanup checks the launch again. No observer call touches the persistent
+session's timer, jobs, transfers or tunnels. A command alone starts no UI
+worker, but it can keep an existing persistent session alive.
+
+The link version stays the same. This is an opt-in use of the existing
+`device-call` ticket for a read with no operation key or turn receipt. The
+sender constructs the ticket and both hosts restrict the enclosed action.
+An older sender refuses the reserved operation and a receiver that knows
+tickets but predates observers refuses a ticket on a read. There is no retry
+as ordinary control. See [the SDK example](local-control-api.md).
+
 Cancelling before the sender forwards a call prevents delivery. Once it has
 left, cancelling the wait cannot establish that the other device stopped.
 That device has its own deadline. If a UI reply is lost or an error from the
