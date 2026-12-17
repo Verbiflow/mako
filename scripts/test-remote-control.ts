@@ -1,4 +1,3 @@
-import "./test-device-observer.ts"
 import "./test-device-browser.ts"
 import "./test-device-mcp.ts"
 import "./test-device-operations.ts"

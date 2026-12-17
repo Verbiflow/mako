@@ -157,7 +157,6 @@ export interface SessionStore {
 
 const empty: Capabilities = { tools: [], commands: [], skills: [] }
 let workspaceGeneration = 0
-let openingWorkspace: { folder: string; elsewhere: string; owner: number; generation: number; done: Promise<void> } | undefined
 let gitRefreshGeneration = 0
 let readingGit: (() => boolean) | undefined
 
@@ -1446,35 +1445,26 @@ export const actions = {
    * so its files and Git are read on its machine.
    */
   async openWorkspace(folder: string, elsewhere?: string) {
-    const owner = elsewhere ? transcriptOwner(elsewhere).generation : undefined
-    const pending = openingWorkspace
-    if (pending && pending.generation === workspaceGeneration && pending.folder === folder &&
-        pending.elsewhere === elsewhere && pending.owner === owner) return pending.done
     const mine = ++workspaceGeneration
-    const bind = async () => {
-      const current = () => mine === workspaceGeneration && (!elsewhere || transcriptOwner(elsewhere).generation === owner)
-      const remote = elsewhere || store.get().elsewhere
-      if (remote) viewer.close()
-      workspaceTransitionStore.set({ kind: "loading", cwd: folder })
-      store.set({ git: undefined, gitFailure: undefined })
-      let next: TabSnapshot
-      try {
-        next = await getMako().setCwd(folder, elsewhere)
-      } catch (error) {
-        if (current()) workspaceTransitionStore.set({ kind: "failed", cwd: folder, message: error instanceof Error ? error.message : "The project could not be opened." })
-        return
-      }
-      if (!current()) return
-      if (!remote) viewer.close()
-      adoptSnapshot(next, elsewhere, owner)
-      workspaceTransitionStore.set({ kind: "ready" })
-      void actions.refreshGit()
-      void actions.refreshModels()
+    const owner = elsewhere ? transcriptOwner(elsewhere).generation : undefined
+    const current = () => mine === workspaceGeneration && (!elsewhere || transcriptOwner(elsewhere).generation === owner)
+    const remote = elsewhere || store.get().elsewhere
+    if (remote) viewer.close()
+    workspaceTransitionStore.set({ kind: "loading", cwd: folder })
+    store.set({ git: undefined, gitFailure: undefined })
+    let next: TabSnapshot
+    try {
+      next = await getMako().setCwd(folder, elsewhere)
+    } catch (error) {
+      if (current()) workspaceTransitionStore.set({ kind: "failed", cwd: folder, message: error instanceof Error ? error.message : "The project could not be opened." })
+      return
     }
-    const done = bind()
-    if (elsewhere && owner !== undefined) openingWorkspace = { folder, elsewhere, owner, generation: mine, done }
-    try { await done }
-    finally { if (openingWorkspace?.generation === mine) openingWorkspace = undefined }
+    if (!current()) return
+    if (!remote) viewer.close()
+    adoptSnapshot(next, elsewhere, owner)
+    workspaceTransitionStore.set({ kind: "ready" })
+    void actions.refreshGit()
+    void actions.refreshModels()
   },
 
   /**

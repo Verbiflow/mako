@@ -2,8 +2,7 @@ import type { Json } from "@mako/protocol"
 import { hostWarn } from "../base/host-log.js"
 import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
-import { HISTORY_READ_EXPIRED } from "../contracts/history-pages.js"
-import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
+import { isHistoryExpired, olderLiveVersion, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
 import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 import { PeerReadingStore, readingId, readingRevision } from "./peer-reading-store.js"
@@ -58,9 +57,9 @@ interface Job {
   since: number
   started?: number
   earlier?: { input: Earlier; stamp: string }
-  failed?: "read" | "expiredEarlier"
+  failed?: boolean
   recheck?: boolean
-  reopened?: "earlier" | "head"
+  reopened?: boolean
   latest?: Stamp
   rosterRevision?: string
 }
@@ -76,9 +75,6 @@ export class PeerReadingWindow {
   #heads = new Set<Job>()
   #rankHeads = false
   readonly #older = new Set<Job>()
-  // A renewed cursor cannot survive another lap of the same backlog. Rotate renewed
-  // copies together on older turns, still under the page, byte and per-copy limits.
-  readonly #resuming = new Set<Job>()
   readonly #foreground = new Map<Job, Observation>()
   readonly #held = new Set<string>()
   readonly #working = new Set<string>()
@@ -168,13 +164,13 @@ export class PeerReadingWindow {
     if (job.running && (job.earlier || !row.live || live && live.epoch !== row.live.epoch ||
         job.row.revision !== row.revision || job.row.activity !== row.activity || job.row.busy !== row.busy))
       job.running.abort()
-    job.reopened = undefined
+    job.reopened = false
     job.pendingHeads = undefined
     const previous = job.row
     job.row = row
     job.earlier = undefined
     this.#jobs.set(id, job)
-    this.#dequeueOlder(job)
+    this.#older.delete(job)
     this.#foreground.delete(job)
     if (row.online) this.#queueHead(job, previous)
     else {
@@ -224,7 +220,7 @@ export class PeerReadingWindow {
       const dropped = this.#foreground.keys().next().value!
       this.#foreground.delete(dropped)
       // Keep existing work. Only an idle copy needs a replacement for the missed observation.
-      if (!dropped.running && !this.#older.has(dropped) && !this.#resuming.has(dropped) && !this.#heads.has(dropped)) {
+      if (!dropped.running && !this.#older.has(dropped) && !this.#heads.has(dropped)) {
         dropped.recheck = true
         this.#queueHead(dropped)
       }
@@ -239,10 +235,10 @@ export class PeerReadingWindow {
     for (const job of this.#jobs.values()) {
       if (!job.row.online || (device && job.row.device !== device)) continue
       if (job.failed || job.running || job.earlier) {
-        job.reopened = undefined
+        job.reopened = false
         job.running?.abort()
         job.earlier = undefined
-        this.#dequeueOlder(job)
+        this.#older.delete(job)
         this.#queueHead(job)
       }
     }
@@ -268,9 +264,9 @@ export class PeerReadingWindow {
     job.running?.abort()
     job.since = this.#issued
     job.earlier = undefined
-    job.failed = "read"
+    job.failed = true
     this.#foreground.delete(job)
-    this.#dequeueOlder(job)
+    this.#older.delete(job)
     this.#heads.delete(job)
     this.#held.delete(job.id)
     this.#prune = 0
@@ -343,7 +339,7 @@ export class PeerReadingWindow {
     const head = this.#store.head(id)
     if (!head) return null
     if (preview && (!job.row.online || !head.epoch || !head.total || due(job.row) <= Date.now() ||
-        head.revision !== readingRevision(job.row) || job.failed === "read" || job.recheck ||
+        head.revision !== readingRevision(job.row) || job.failed || job.recheck ||
         (job.row.displayRevision !== undefined && head.version !== job.row.displayRevision) ||
         (job.latest && (head.epoch !== job.latest.epoch || head.version !== job.latest.revision)))) return null
     const first = this.#store.page(id, key, head, head.total, COPY_PAGE)
@@ -383,7 +379,7 @@ export class PeerReadingWindow {
   #forget(job: Job): void {
     this.#jobs.delete(job.id)
     this.#heads.delete(job)
-    this.#dequeueOlder(job)
+    this.#older.delete(job)
     this.#held.delete(job.id)
     this.#working.delete(job.id)
     this.#foreground.delete(job)
@@ -410,11 +406,6 @@ export class PeerReadingWindow {
       }
     }, Math.max(0, Math.min(SYNC_WINDOW_MS + 1, at - Date.now())))
     this.#timer.unref()
-  }
-
-  #dequeueOlder(job: Job): void {
-    this.#resuming.delete(job)
-    this.#older.delete(job)
   }
 
   #queueHead(job: Job, previous?: PeerReadingRow): void {
@@ -467,9 +458,7 @@ export class PeerReadingWindow {
     // Each turn examines only a slice of a restored backlog, even when every revision is already on disk.
     let examined = 0
     // Even a constantly changing list eventually lets a pinned older cursor advance.
-    const queues = this.#headsRead >= 32
-      ? [this.#resuming, this.#older, this.#heads]
-      : [this.#heads, this.#resuming, this.#older]
+    const queues = this.#headsRead >= 32 ? [this.#older, this.#heads] : [this.#heads, this.#older]
     for (const queue of queues) {
       for (const job of queue) {
         const { device } = job.row
@@ -540,10 +529,10 @@ export class PeerReadingWindow {
         if (!current()) return
       }
       if (page) this.#accept(job, page, job.headRead)
-      else job.failed = "read"
+      else job.failed = true
     } catch (error) {
       if (current()) {
-        job.failed = "read"
+        job.failed = true
         const refusal = error instanceof Error && peerReadRefusal(error.message)
         if (refusal) {
           // A newer foreground answer may already be waiting for its scheduler turn.
@@ -552,12 +541,8 @@ export class PeerReadingWindow {
           if (current()) this.refused(row, refusal)
         } else if (error instanceof RuntimeDisconnectedError) this.#paused.add(row.device)
         // A backlog can outlive the owner's view. Reacquire once, without restarting an operation.
-        else if ((earlier || multipart) && error instanceof Error && isHistoryExpired(error)) {
-          // Losing an older part does not invalidate the saved newest page. It can still
-          // preview while the live read confirms it, never answer an unchanged check.
-          if (earlier && (error.message === HISTORY_VIEW_EXPIRED || error.message === HISTORY_READ_EXPIRED)) job.failed = "expiredEarlier"
-          if (job.reopened) return
-          job.reopened = earlier ? "earlier" : "head"
+        else if ((earlier || multipart) && !job.reopened && error instanceof Error && isHistoryExpired(error)) {
+          job.reopened = true
           job.earlier = undefined
           this.#queueHead(job)
         }
@@ -604,7 +589,7 @@ export class PeerReadingWindow {
         job.running?.abort()
         if (job.recheck) this.#queueHead(job)
         else this.#heads.delete(job)
-        this.#dequeueOlder(job)
+        this.#older.delete(job)
         job.earlier = undefined
       }
       // Owner evidence stands independently of the disk budget or a failed write. Reconciliation
@@ -612,7 +597,7 @@ export class PeerReadingWindow {
       if (page.roster && (!row.parent || row.branch && !foreground)) this.#options.roster?.(row, page.roster, job.latest)
       if (job.row !== row || !this.#allowed(job)) return
     }
-    job.failed = undefined
+    job.failed = false
     if (row.rosterOnly) {
       job.rosterRevision = readingRevision(row)
       return
@@ -624,13 +609,12 @@ export class PeerReadingWindow {
     }
     catch {
       // A failed body transaction leaves the prior generation and future roster reads available.
-      job.failed = "read"
+      job.failed = true
       return
     }
     if (saved?.next && !job.recheck) {
       job.earlier = { input: saved.next, stamp: saved.stamp }
-      if (job.reopened === "earlier") this.#resuming.add(job)
-      else this.#older.add(job)
+      this.#older.add(job)
     } else job.earlier = undefined
   }
 }

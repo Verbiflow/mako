@@ -2,7 +2,6 @@ import { ControlFault } from "@mako/control/control/fault"
 import type { ControlAgentOperation } from "@mako/control-runtime/mcp"
 import type { ToolSteps } from "../contracts/tool-steps.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
-import { untilStopped } from "../base/host-stopping.js"
 import { hostWarn } from "../base/host-log.js"
 import {
   ControlWorkers,
@@ -64,43 +63,15 @@ export class ControlSessions {
 
   /** The account authorized a call on this device. Its worker has no local conversation or onward device access. */
   remote(service: () => Awaited<ReturnType<typeof startControlService>> | undefined, enabled: () => boolean): RemoteSessions {
-    const start = (binding: string) => {
-      const control = service()
-      return this.start(binding, async signal => control?.remoteBrowser(binding, () => {
-        signal.throwIfAborted()
-        if (!enabled()) throw new Error("This device stopped taking calls from elsewhere.")
-      }), () => control?.revoke(binding, binding))
-    }
     return {
-      start: async binding => { await start(binding) },
-      running: binding => this.running(binding),
-      observe: async (binding, command, signal, check, uncertain) => {
-        // start reserves a fresh binding synchronously and refuses overlap. No other call
-        // can borrow this launch, even if a later observer reuses the same name.
-        const launch = await start(binding)
-        const session = this.sessions.get(binding)?.session
-        if (!session || session.launch !== launch) throw new Error("The observer ended during startup.")
-        const current = () => this.get(binding) === launch
-        let submitted = false
-        try {
-          await check()
-          if (!current()) throw new Error("The observer ended before the read.")
-          submitted = true
-          const value = await session.request({ method: "call", command }, signal)
-          // Let this worker end its own transport. Never send a stop to a
-          // binding by name, or start another worker to clean up a lost call.
-          if (!current()) throw new Error("The observer ended during the read.")
-          await session.request({ method: "stop" }, signal)
-          if (await untilStopped(session.exited, signal) !== "stopped") throw new Error("The observer did not confirm shutdown.")
-          return value
-        } catch (error) {
-          if (current()) {
-            if (!submitted || (error instanceof ControlFault && error.outcome === "not-dispatched")) await this.stop(binding)
-            else uncertain(current)
-          }
-          throw error
-        }
+      start: async (binding) => {
+        const control = service()
+        await this.start(binding, async signal => control?.remoteBrowser(binding, () => {
+          signal.throwIfAborted()
+          if (!enabled()) throw new Error("This device stopped taking calls from elsewhere.")
+        }), () => control?.revoke(binding, binding))
       },
+      running: binding => this.running(binding),
       call: (binding, command, signal) => this.call(binding, command, signal),
       stop: binding => this.stop(binding),
     }

@@ -24,8 +24,7 @@ try {
 }
 
 async function verifyWorkspace(scratch: string) {
-  const commands: string[] = []
-  const git = new Git({ trace: trace => commands.push(trace.command) })
+  const git = new Git()
   const files = new ConversationFiles(git, new ArtifactPreviews(() => []))
   try {
     const folder = join(scratch, "project")
@@ -79,24 +78,12 @@ async function verifyWorkspace(scratch: string) {
     await assert.rejects(read("mako:git-status"))
     await withHostClient("gateway:desktop:viewer", async () => {
       const start = performance.now()
-      const report = (operation: string, began: number) => {
-        const runs = commands.splice(0)
-        const statuses = runs.filter(command => command === "status").length
-        if (operation !== "Files") assert.equal(statuses, 2, "one scan per repository")
-        console.log(operation, { ms: Math.round(performance.now() - began), git: runs.length, statuses })
-      }
       assert.match(JSON.stringify(await read("mako:files-folders", [["", "web site"]])), /web site/)
-      report("Files", start)
       assert.match(JSON.stringify(await read("mako:read-file", ["web site/work"])), /dirty/)
       const select = async (root: string) => {
-        commands.length = 0
-        const began = performance.now()
         const selected = await read("mako:git-select-repository", [cwd, root], { root })
         assert.partialDeepStrictEqual(selected, { root })
-        report("Select", began)
-        const refresh = performance.now()
         assert.partialDeepStrictEqual(await read("mako:git-status", [], { root }), { root })
-        report("Status", refresh)
         return selected
       }
       await select(join(cwd, "app"))

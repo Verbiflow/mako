@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
-import { dirname, join, relative, resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 import { createServer } from "vite"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -11,6 +11,7 @@ import { hostChannels } from "@mako/host/contracts/host-call-inputs"
 import { socketCalls } from "@mako/host/contracts/client-calls"
 import { fixtureDeskRefusal } from "@mako/host/contracts/fixture-desk-policy"
 import { holdHostLease } from "@mako/host/base/host-idle"
+import { join } from "node:path"
 import { devHostBuild } from "@mako/host/base/dev-host-build"
 import { webHostProxy } from "./web-dev-proxy.mjs"
 import { DeskClients } from "@mako/host/base/desk-clients"
@@ -18,7 +19,6 @@ import { manualDevUpdates } from "./dev-updates.mjs"
 import { buildPreload } from "../scripts/build-preload.mjs"
 import { createHash } from "node:crypto"
 import { publishDevRendererRegistration } from "@mako/host/control/dev-renderer-registration"
-import { checkPreview, hostInput, inspectBuild, rebuild, verifyPreviewBuild } from "../scripts/lib/desk-iteration.mjs"
 import { replaceDevHost } from "./dev-host-replacement.mjs"
 
 // ORCA: Electron-based hosts leak this. If it stays set, Electron boots as Node
@@ -29,7 +29,6 @@ const require = createRequire(import.meta.url)
 const electronPath = require("electron")
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const web = process.argv.includes("--web")
-const iterate = process.argv.includes("--iterate")
 const hot = process.argv.includes("--hot")
 // Development gets its own host by default. Sharing the installed app's host
 // means every "Restart Mako" here drops the calls of the desk you actually use,
@@ -38,7 +37,6 @@ const shared = process.argv.includes("--shared")
 // A fixture desk is a web page on a profile of its own whose host refuses every
 // write, provider call and process, for agents to look at the interface with.
 const fixture = process.argv.includes("--fixture")
-const preview = iterate && shared
 if (fixture && shared) throw new Error("A fixture desk never uses the installed app's host; drop --shared.")
 // A terminal inside a Mako host inherits the host's launch variables. If they
 // leak into this launcher, `npm run dev` attaches to that host instead of the
@@ -46,7 +44,6 @@ if (fixture && shared) throw new Error("A fixture desk never uses the installed 
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 delete env.MAKO_FIXTURE_DESK
-if (!preview) delete env.MAKO_PREVIEW_HOST
 if (!shared && env.MAKO_WEB_SOCKET) {
   for (const key of ["MAKO_DATA_ROOT", "MAKO_WEB_SOCKET", "MAKO_HOST_EXECUTABLE", "MAKO_CLIENT_ID", "VITE_DEV_SERVER_URL"])
     delete env[key]
@@ -59,16 +56,10 @@ if (fixture) {
 }
 const profile = fixture ? fixtureProfile(root, env) : env.MAKO_PROFILE || (process.argv.includes("--sandbox") ? `sandbox-${checkout}` : shared ? undefined : "dev")
 const dataRoot = runtimeDataRoot(appDataFolder(), { ...env, MAKO_PROFILE: profile })
-if (iterate) {
-  if (fixture || web || !hot || shared !== Boolean(env.MAKO_PREVIEW_HOST)) throw new Error("Use scripts/desk-iterate.mjs for a desktop preview")
-  checkPreview(env, profile, dataRoot)
-}
 const runtimeEnv = { ...env, MAKO_PROFILE: profile }
 if (fixture) runtimeEnv.MAKO_FIXTURE_DESK = "1"
 const startRuntime = () => ensureRuntime({ dataRoot, executable: electronPath, args: [root], cwd: root, env: runtimeEnv })
-let runtime = preview
-  ? await import("../dist-electron/preview-host.js").then(({ previewHost }) => previewHost(env.MAKO_PREVIEW_HOST))
-  : await startRuntime()
+let runtime = await startRuntime()
 const socket = runtime.socket
 // The host survives the launcher. Method names alone cannot detect a changed
 // implementation, so compare executable content before serving the renderer.
@@ -78,10 +69,7 @@ const missingOn = (info) =>
 const needsRestart = (info) => missingOn(info).length > 0 ||
   (expectedBuild !== undefined && info.devBuild !== expectedBuild) ||
   (fixture && info.fixture !== true)
-if (iterate) {
-  const expected = preview && runtime.info.devBuild ? devHostBuild(root) : expectedBuild
-  verifyPreviewBuild(runtime.info, require("../package.json").version, expected, missingOn(runtime.info))
-} else if (needsRestart(runtime.info)) {
+if (needsRestart(runtime.info)) {
   if (!shared) {
     console.warn(`[mako-client] Replacing host ${runtime.info.pid} with the build from ${root}. Running work is allowed to finish.`)
     const replacement = await replaceDevHost({
@@ -118,13 +106,12 @@ if (fixture) await noteFixtureCheckout(dataRoot, root)
 // A profile host stops itself once nothing has used it for a while. This
 // launcher is a user, even between page loads, so it holds a lease keyed by
 // its own pid; a crashed launcher's lease expires with it.
-const releaseLease = profile && !preview ? await holdHostLease(runtime.directory) : null
-const cacheDirectory = iterate ? join(env.HOME, "vite") : await mkdtemp(join(tmpdir(), "mako-vite-"))
+const releaseLease = profile ? await holdHostLease(runtime.directory) : null
+const cacheDirectory = await mkdtemp(join(tmpdir(), "mako-vite-"))
 const server = await createServer({
   cacheDir: cacheDirectory,
-  ...(iterate && { envFile: false }),
   define: { "import.meta.env.MAKO_MANUAL_RELOAD": JSON.stringify(!hot), "import.meta.env.MAKO_SHARED_RUNTIME": "true", "import.meta.env.MAKO_CLIENT_PROFILE": JSON.stringify(profile ?? ""), "import.meta.env.MAKO_SOURCE_ROOT": JSON.stringify(root) },
-  plugins: preview ? [] : [webHostProxy(socket, { ...fixture && { refuse: fixtureDeskRefusal }, clients: new DeskClients() }), ...(!hot ? [manualDevUpdates()] : [])],
+  plugins: [webHostProxy(socket, { ...fixture && { refuse: fixtureDeskRefusal }, clients: new DeskClients() }), ...(!hot ? [manualDevUpdates()] : [])],
   root,
   server: {
     host: "127.0.0.1",
@@ -138,10 +125,10 @@ server.printUrls()
 const url = server.resolvedUrls?.local[0]
 if (!url) {
   await server.close()
-  if (!iterate) await rm(cacheDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  await rm(cacheDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   throw new Error("Vite did not expose a local development URL")
 }
-const removeDevRendererRegistration = preview ? null : publishDevRendererRegistration(
+const removeDevRendererRegistration = publishDevRendererRegistration(
   runtime.directory,
   {
     profile: profile ?? "default",
@@ -153,8 +140,7 @@ const removeDevRendererRegistration = preview ? null : publishDevRendererRegistr
 // The renderer hot-reloads through Vite; the host cannot. Keeping the host
 // build watcher includes the shared Node packages, so their edits are on disk when the
 // window says "rebuilt", and Restart Mako loads it without leaving the desk.
-// Iteration instead waits for the private host to exit before writing any output.
-const compiler = iterate ? null : spawn(
+const compiler = spawn(
   process.execPath,
   [
     join(root, "node_modules", "typescript", "bin", "tsc"),
@@ -166,16 +152,15 @@ const compiler = iterate ? null : spawn(
   { stdio: "inherit", cwd: root }
 )
 // The preload is one bundled script (renderers are sandboxed); rebuild it too.
-const stopPreloadBuild = iterate ? null : await buildPreload({ watch: true })
+const stopPreloadBuild = await buildPreload({ watch: true })
 
 const desktopEnvironment = {
   ...env,
-  ...(preview && { MAKO_PREVIEW_INSTANCE: runtime.info.instanceId }),
   VITE_DEV_SERVER_URL: url,
   MAKO_PROFILE: profile,
   MAKO_DATA_ROOT: dataRoot,
 }
-console.log(`[mako-client] ${preview ? "Shared preview" : fixture ? `Fixture desk ${profile}; writes, provider calls and processes are refused` : profile ? `Profile ${profile}` : "Installed app's shared host"} · host ${runtime.info.pid} · ${hot ? "automatic hot updates" : "manual reload"} · ${url}`)
+console.log(`[mako-client] ${fixture ? `Fixture desk ${profile}; writes, provider calls and processes are refused` : profile ? `Profile ${profile}` : "Installed app's shared host"} · host ${runtime.info.pid} · ${hot ? "automatic hot updates" : "manual reload"} · ${url}`)
 let child
 let stopping = false
 
@@ -185,7 +170,6 @@ function launch() {
     cwd: root,
     env: desktopEnvironment,
   })
-  if (iterate) console.log(`[desk] Electron ${child.pid} · host ${runtime.info.pid} · build ${runtime.info.devBuild ?? runtime.info.version}`)
   child.on("exit", (code, signal) => {
     void stop(signal ? 1 : (code ?? 0))
   })
@@ -197,36 +181,17 @@ async function stop(code, signal) {
   if (child && child.exitCode === null && child.signalCode === null) {
     child.kill(signal ?? "SIGTERM")
   }
-  if (compiler && compiler.exitCode === null && compiler.signalCode === null) {
+  if (compiler.exitCode === null && compiler.signalCode === null) {
     compiler.kill("SIGTERM")
   }
-  await stopPreloadBuild?.()
+  await stopPreloadBuild()
   await server.close()
-  removeDevRendererRegistration?.()
+  removeDevRendererRegistration()
   await releaseLease?.()
-  if (!iterate) await rm(cacheDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  await rm(cacheDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   process.exitCode = code
 }
 
-if (iterate) {
-  server.watcher.on("all", (event, file) => {
-    const path = relative(root, file)
-    if (!stopping && hostInput(path)) {
-      if (preview) {
-        console.warn(`[desk] ${path} needs a separate build. Run without --shared to test host changes.`)
-        void stop(1)
-        return
-      }
-      console.log(`[desk] ${event} ${path} · rebuilding preview`)
-      void stop(rebuild)
-    }
-  })
-  // Close the gap between the compiler's last read and Vite starting its watcher.
-  if (inspectBuild(root) !== env.MAKO_PREVIEW_INPUTS) {
-    console.warn("[desk] Host inputs changed before the preview opened.")
-    await stop(preview ? 1 : rebuild)
-  }
-}
-if (!stopping && !web && !fixture) launch()
+if (!web && !fixture) launch()
 process.once("SIGINT", () => void stop(130, "SIGINT"))
 process.once("SIGTERM", () => void stop(143, "SIGTERM"))

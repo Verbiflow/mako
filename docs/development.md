@@ -70,10 +70,6 @@ to arrive than it does here, and two processes' doings come in either order. The
 
 ## Working on the UI
 
-For a Mac desktop preview with hot updates, see [Desktop iteration](desktop-iteration.md).
-Its explicit `--shared` mode requires an already running host and leaves its
-lifecycle to the installed desk.
-
 `npm run dev` (or `npm run web`) attaches a local web UI to the `dev` profile's
 persistent host, starting it if absent; `npm run desktop` attaches a desktop
 client to that same host. The installed app runs its own host on the default

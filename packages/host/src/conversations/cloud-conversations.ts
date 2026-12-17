@@ -2686,24 +2686,8 @@ export class CloudConversations {
     const checkout = cwd ?? listed?.folder
     let root: string | undefined
     let selection = 0
-    // Only this opening can share its initial status. It also chooses the first member,
-    // so competing requests would invalidate each other as soon as the first answered.
-    const pending = new Set<{
-      version: number
-      access: object
-      session: Connection | undefined
-      client: string
-      passive: boolean | undefined
-      result: Promise<{ value: EncodedValue }>
-    }>()
     return {
       conversation: conversationId,
-      gitPending: () => {
-        for (const read of pending) {
-          if (read.version === selection && read.access === this.#workspaceReads.get(owner) && read.session === this.#session)
-            return read.result
-        }
-      },
       where: owner.runtime ? owner.summary?.elsewhere ?? "another computer" : CLOUD_FOLDER_WHERE,
       gitRefused: () => !!this.#workspaceReads.get(owner)?.refusal,
       call: async (channel, args, how) => {
@@ -2715,11 +2699,8 @@ export class CloudConversations {
           const project = { source, folder }
           const git = channel.startsWith("mako:git-")
           const selecting = channel === "mako:git-select-repository"
-          const checking = channel === "mako:git-status"
-          const initial = root
           if (selecting) ++selection
           const version = selection
-          const moved = () => git && (version !== selection || (!checking && !selecting && root !== initial))
           const access = this.#workspaceReads.get(entry) ?? { refusal: undefined }
           this.#workspaceReads.set(entry, access)
           const refused = (cause: unknown): never => {
@@ -2736,55 +2717,39 @@ export class CloudConversations {
             await this.projectDevice(project).catch(refused)
             if ((bound && !this.#reading?.authorized(bound)) ||
                 this.#entries.get(conversationId) !== entry || this.#list.sessions().get(source.session)?.folder !== checkout ||
-                entry.runtime !== "d-" + source.device || moved()) throw new Error(workspaceChanged)
+                entry.runtime !== "d-" + source.device || (git && version !== selection)) throw new Error(workspaceChanged)
             const latest = this.#workspaceReads.get(entry)
             if (latest !== access) throw new Error(latest?.refusal ?? workspaceChanged)
           }
           await current()
-          const target = selecting ? this.#inputs.of(channel).parse(args)[1] : initial
+          const target = selecting ? this.#inputs.of(channel).parse(args)[1] : root
           const request = { ...project, cwd: checkout, channel, args: WorkspaceArgs.parse(args.filter(arg => arg !== undefined)),
             ...(target && git && { root: target }) }
-          const read = async () => {
-            const action = "mako:peer-workspace"
-            const proof = await this.#options.signWorkspace?.(source.device, { thread: source.thread, action, digest: await workspaceDigest(request) })
+          const action = "mako:peer-workspace"
+          const proof = await this.#options.signWorkspace?.(source.device, { thread: source.thread, action, digest: await workspaceDigest(request) })
+          await current()
+          const session = await this.#connected()
+          let value: EncodedValue
+          try {
+            value = await this.#call(entry, action, proof ? [request, proof] : [request], how?.passive)
+          } catch (error) {
             await current()
-            const session = await this.#connected()
-            let value: EncodedValue
-            try {
-              value = await this.#call(entry, action, proof ? [request, proof] : [request], how?.passive)
-            } catch (error) {
-              await current()
-              if (error instanceof Error && error.message === "This host has no such call: host.peer-workspace")
-                throw new Error("Update Mako on the computer running this Thread to browse its workspace.", { cause: error })
-              return refused(error)
-            }
-            await current()
-            if (session !== this.#session || moved()) throw new Error(workspaceChanged)
-            if (selecting || checking) {
-              // The first status also selects a member. Its diffs must stay on that member.
-              const status = WorkspaceSelection.parse(decodeRuntimeValue(value))
-              if (status.cwd !== checkout || (target && status.root !== target)) throw new Error(workspaceChanged)
-              const member = status.repositories?.some(row => row.root === status.root) ? status.root : undefined
-              // An independent caller can discover the same first member. Only
-              // an explicit selection or a different answer invalidates a status.
-              if (checking && initial !== root && member !== root) throw new Error(workspaceChanged)
-              access.refusal = undefined
-              if (selecting) ++selection
-              root = member
-            }
-            return { value: channel === "mako:read-file" ? ownerFileRead({ kind: "device", deviceId: source.device }, value) : value }
+            if (error instanceof Error && error.message === "This host has no such call: host.peer-workspace")
+              throw new Error("Update Mako on the computer running this Thread to browse its workspace.", { cause: error })
+            return refused(error)
           }
-          if (!checking) return read()
-          const client = hostClient()
-          const session = this.#session
-          const passive = how?.passive
-          for (const active of pending) {
-            if (active.version === version && active.access === access && active.session === session &&
-                active.client === client && active.passive === passive) return active.result
+          await current()
+          if (session !== this.#session) throw new Error(workspaceChanged)
+          if (selecting || channel === "mako:git-status") {
+            // The first status also selects a member. Its diffs must stay on that member.
+            const status = WorkspaceSelection.parse(decodeRuntimeValue(value))
+            if (status.cwd !== checkout || (target && status.root !== target)) throw new Error(workspaceChanged)
+            access.refusal = undefined
+            const member = status.repositories?.some(row => row.root === status.root) ? status.root : undefined
+            if (selecting || root !== member) ++selection
+            root = member
           }
-          const active = { version, access, session, client, passive, result: read().finally(() => { pending.delete(active) }) }
-          pending.add(active)
-          return active.result
+          return { value: channel === "mako:read-file" ? ownerFileRead({ kind: "device", deviceId: source.device }, value) : value }
         }
         if (!entry) {
           // Back on this Mac, in the folder it moved from, which a moved Thread's machine had at the same path.

@@ -171,10 +171,6 @@ function device(id: string, name: string, on = account, pinned: readonly Platfor
   const sessions: RemoteSessions = {
     start: async () => undefined,
     running: () => true,
-    observe: async (_binding, command, _signal, check) => {
-      await check()
-      return { action: String(command.action) }
-    },
     call: async (_binding, command) => {
       ran.push(String(command.action))
       return { ok: true }
@@ -373,13 +369,6 @@ try {
 
   // Both the ticket and the enclosed command are signed. A second delivery needs a fresh signature.
   const ticket = { id: "a".repeat(43), device: mac.id, expires: Date.now() + 60_000, key: "b".repeat(43) }
-  const observer = { action: "device-call", command: { action: "targets", kind: "apps" }, ticket: { device: mac.id, expires: ticket.expires, id: "c".repeat(43) } }
-  {
-    const call = await cloudCall(machine, mac, observer)
-    await assert.rejects(mac.host.run("cloud:t-cloud", { ...caller, ...call.carried }, { ...observer, command: { action: "status" } }, AbortSignal.timeout(5_000)), /request-mismatch/)
-    assert.deepEqual(await call.run(), { action: "targets" })
-    await assert.rejects(call.run(), /request-replayed/)
-  }
   const ticketed = { action: "device-call", command: { action: "page", name: "test" }, ticket }
   {
     const before = mac.ran.length
@@ -570,7 +559,6 @@ try {
     const asked = prompts.length
     await assert.rejects(call.run(), /grant-revoked/)
     await assert.rejects((await cloudCall(machine, mac, ticketed)).run(), /grant-revoked/)
-    await assert.rejects((await cloudCall(machine, mac, observer)).run(), /grant-revoked/)
     assert.equal(prompts.length, asked, "not asked again")
     clock += 31_000
     await assert.rejects((await cloudCall(machine, mac, { action: "observe" })).run(), /grant-revoked/)

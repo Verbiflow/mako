@@ -30,25 +30,9 @@ const service = await startControlService(browsers, (conversation, binding) => {
     return remote.call(id, name, asked, signal)
   },
 })
-const observing = Promise.withResolvers<void>()
-const resumeObserver = Promise.withResolvers<void>()
-const sessions = new ControlSessions(async binding => {
-  if (binding.startsWith("observer:")) {
-    observing.resolve()
-    await resumeObserver.promise
-  }
-  return undefined
-}, undefined, new ControlWorkers({ cleanup: { scope: "owned", root } }))
+const sessions = new ControlSessions(async () => undefined, undefined, new ControlWorkers({ cleanup: { scope: "owned", root } }))
 const access = new DeviceAccess(root)
-const host = new RemoteControlHost(sessions.remote(() => service, () => access.elsewhere()), () => "studio", {
-  access,
-  trust: {
-    operationIdentity: async () => ({ env: "test", account: "one", device: "destination" }),
-    check: async () => ({ run: true, trust: "free" }),
-    approve: async () => ({ run: false, why: "not approved" }),
-    asked: () => "gone",
-  },
-})
+const host = new RemoteControlHost(sessions.remote(() => service, () => access.elsewhere()), () => "studio", { access })
 const command = z.record(z.string(), z.json())
 const signal = AbortSignal.timeout(30_000)
 const caller = { thread: "one", label: "Test", tier: "full" } as const
@@ -122,22 +106,6 @@ try {
   assert.equal(fixture.targets.size, 1)
   await sessions.start("local", service.mint("source", "local"), () => service.revoke("source", "local"))
   assert.equal(tab.target.kind, "page")
-  // A normal session owns a tab and another Thread has a live worker. A verifier
-  // must leave both alone, even when its own read is still starting.
-  await sessions.call("local", { action: "status" }, signal)
-  const beforeObserver = (await sessions.processes()).bindings
-  const observer = throughWorker(signal).observer()
-  const started = performance.now()
-  const read = observer.status()
-  await untilStopped(observing.promise, signal)
-  const during = (await sessions.processes()).bindings
-  assert.equal(Object.keys(during).length, Object.keys(beforeObserver).length + 1)
-  await assert.rejects(remote.call("source", "studio", { action: "device-call", observer: { action: "status" } }, signal), /already running/)
-  assert.deepEqual((await sessions.processes()).bindings, during)
-  resumeObserver.resolve()
-  assert.equal(command.parse(await read).version, 2)
-  assert.deepEqual((await sessions.processes()).bindings, beforeObserver)
-  console.log(`An isolated observer read and worker exit took ${Math.round(performance.now() - started)} ms including a concurrent refusal. Other bindings survived.`)
   const peer = throughWorker(signal).tab(tab.target)
   const inputs = () => fixture.calls.filter(c => c.method === "Input.dispatchKeyEvent").map(c => c.params.type)
   const { kind: _kind, ...lease } = tab.target
@@ -187,9 +155,6 @@ try {
   onCancel = cancelled.resolve
   const stopped = assert.rejects(throughWorker(stop.signal).tab(tab.target).pressKey("Enter"), { outcome: "unknown" })
   await untilStopped(held.dispatched, signal)
-  const active = (await sessions.processes()).bindings
-  await remote.call("source", "studio", { action: "device-call", observer: { action: "status" } }, signal)
-  assert.deepEqual((await sessions.processes()).bindings, active, "no change during key-down")
   stop.abort()
   await stopped
   await untilStopped(cancelled.promise, signal)
@@ -210,7 +175,6 @@ try {
   await refused
   assert.deepEqual(inputs(), before, "the receiving device switched off while the input check was pending")
   await assert.rejects(client.browsers(), /turned that off/)
-  await assert.rejects(observer.status(), /turned that off/)
   await assert.rejects(sessions.call(binding, { action: "targets", kind: "browsers" }, signal), /stopped taking calls/)
   await access.set(true)
   const checking = fixture.holdNextProof()
@@ -225,8 +189,6 @@ try {
   // The turn ended during signing. No call should reach the account link.
   endWhileSigning = true
   const input = { action: "dispatch", target: { kind: "window", pid: 41, window_id: 7 }, operation: { kind: "press-key", key: "Enter" } }
-  await assert.rejects(observer.status(), /calling turn ended/)
-  turn = "active"
   await assert.rejects(remote.call("source", "studio", input, signal), /calling turn ended/)
   assert.equal(forwarded, 3)
 
@@ -245,7 +207,6 @@ try {
   }
   console.log("Receiving switch and session Stop each blocked delayed input. Remote discovery, task ownership, denied relay and tab cleanup passed")
 } finally {
-  resumeObserver.resolve()
   remote.close()
   host.close()
   await sessions.close()

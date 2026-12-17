@@ -95,7 +95,6 @@ function cloud(label: string, kind: "plan" | "own-branch" | "fork", failure?: { 
       execution: () => undefined,
       moveStatus: () => undefined,
       assertMovePlace: later,
-      worktrees: later,
       person: later,
     }),
     checkout: () => undefined,

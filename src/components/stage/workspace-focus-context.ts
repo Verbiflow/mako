@@ -28,13 +28,11 @@ export function workspaceFocusOf({
   liveThreadPath,
   sessionElsewhere,
   sessionOwner,
-  switching,
 }: {
   sessionCwd?: string
   /** The cloud conversation the workspace's folder was opened for, if any. */
   sessionElsewhere?: string
   sessionOwner?: number
-  switching?: boolean
   sessionTitle?: string
   viewing?: { path: string; cwd?: string; title?: string }
   live?: { owner?: number; id: string; cwd: string; title?: string; elsewhere?: boolean; startingOnDevice?: boolean; off?: string }
@@ -67,9 +65,6 @@ export function workspaceFocusOf({
       if (cwd && live.owner !== sessionOwner) focus.ready = false
     }
   }
-  // Returning to A before B answers still requires rebinding A. The session
-  // snapshot may say A while the host has already started switching to B.
-  if (switching && cwd && live && !off) focus.ready = false
   if (off) focus.off = off
   return focus
 }

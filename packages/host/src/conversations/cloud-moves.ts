@@ -38,8 +38,7 @@ import { executionRefusal, ExecutionOwnerSchema, HandoffSchema, MoveIdSchema, Ru
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import { carryError, captureCarry, captureMoveCheckpoint, readOutside, readProjectFiles, type CarriedNotes, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
-import { worktreeCheckout, type ThreadWorktree } from "../contracts/thread-worktrees.js"
-import type { ReadyPlan, ReadyProject, TakenReady } from "./cloud-readiness.js"
+import type { ReadyPlan, TakenReady } from "./cloud-readiness.js"
 import type { ThreadHarnessCheck } from "../contracts/cloud-harnesses.js"
 import { PlaceReachSchema, type DeviceMoveCheck } from "../contracts/device-move-check.js"
 import { placeHarnessBlock, PlaceHarnessesSchema, type PlaceHarnessBlock } from "../contracts/place-harnesses.js"
@@ -403,7 +402,7 @@ export type CloudMovesOptions = {
   joinedAway?(session: string, op: string): void
   /** Since when a Session waits for the account's word after a going-away the account took (`AwayNotes.holds`): its parked turns don't go on here meanwhile. */
   awayHeld?(session: string): number | undefined
-  threads(): Pick<ThreadStore, "assertMovePlace" | "worktrees"> & {
+  threads(): Pick<ThreadStore, "assertMovePlace"> & {
     journalPlacement(conversationId: string): { thread: ThreadId; session: SessionId } | undefined
     threadSessions(thread: ThreadId): Array<{ session: SessionId; journals: string[]; natives: Array<{ harness: string; nativeId: string }> }>
     execution(session: SessionId): SessionExecution | undefined
@@ -737,32 +736,6 @@ function checkCheckpointProject(project: string, source: string, members: { path
     throw new Error("This project layout cannot be restored from a cloud checkpoint.")
 }
 
-/** Follow only registered project checkouts. A marker alone never chooses a repository or an opt-out scope. */
-function checkpointParents(project: ReadyProject, rows: ThreadWorktree[]): ReadyProject[] {
-  const parents: ReadyProject[] = []
-  const seen = new Set<string>()
-  let current = project
-  for (;;) {
-    const here = current.root
-    const found = rows.filter(row => worktreeCheckout(row) === here)
-    const first = found[0]
-    if (!first) return parents
-    const changed = "Restore the Thread’s original parent worktrees before continuing."
-    if (seen.has(here) || parents.length >= 16 || found.length !== current.members.length ||
-        found.some(row => row.project !== first.project || row.thread !== first.thread)) throw new Error(changed)
-    seen.add(here)
-    const members = current.members.map(({ repoRoot: path, url }) => {
-      const match = found.find(row => row.path === path)
-      if (!match) throw new Error(changed)
-      return { path, url, repoRoot: match.repoRoot }
-    })
-    checkCheckpointProject(here, first.project, members)
-    const parent = { root: first.project, members, owner: first.thread }
-    parents.push(parent)
-    current = parent
-  }
-}
-
 export class CloudMoves {
   readonly #options: CloudMovesOptions
   /** Moves running in this host, by id: a repeat of one joins it. */
@@ -1025,22 +998,14 @@ export class CloudMoves {
       return { path, repoRoot, url, branch }
     })
     checkCheckpointProject(project, selected.project, worktrees)
-    const linked = { root: selected.project, members: worktrees }
-    const parentsOf = () => {
-      const store = this.#options.threads()
-      if (!store) throw new Error(changed)
-      return checkpointParents(linked, store.worktrees())
-    }
-    const parents = parentsOf()
     const checkPlace = () => {
       this.#checkPlace(plan)
       const current = this.#options.checkout(conversationId)
       if (current?.path !== project || current.project !== selected.project || current.worktrees.length !== worktrees.length ||
-          !isDeepStrictEqual(parentsOf(), parents) ||
           worktrees.some(member => !current.worktrees.some(row => row.path === member.path && row.repoRoot === member.repoRoot))) throw new Error(changed)
     }
     checkPlace()
-    return { ...ready, checkPlace, project, projectFrom: project, worktrees: { ...linked, parents } }
+    return { ...ready, checkPlace, project, projectFrom: project, worktrees: { root: selected.project, members: worktrees } }
   }
 
   /**

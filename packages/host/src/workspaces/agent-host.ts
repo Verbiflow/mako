@@ -69,7 +69,6 @@ export class AgentHost implements GitTab {
   private sessionName: string | undefined
   /** Set while this tab's folder is a conversation's on another host: nothing of it is read or watched here. */
   private elsewhereFolder: ElsewhereFolder | undefined
-  private changedDuring: ReturnType<NonNullable<ElsewhereFolder["gitPending"]>>
 
   constructor(id: string, emit: (event: HostEvent) => void, services: TabServices) {
     const cwd = homedir()
@@ -335,20 +334,7 @@ export class AgentHost implements GitTab {
 
   /** Its folder elsewhere may have changed (its conversation's agent worked): its Git is read again, there. */
   elsewhereChanged(conversation: string): void {
-    const folder = this.elsewhereFolder
-    if (folder?.conversation !== conversation || !this.foreground || folder.gitRefused?.()) return
-    const pending = folder.gitPending?.()
-    if (!pending) return void this.pushGit()
-    // Coalesce activity behind a slow peer read. Its completion must not refresh
-    // a different tab or resurrect a refused request.
-    if (this.changedDuring === pending) return
-    this.changedDuring = pending
-    const generation = this.gitPushGeneration
-    void pending.then(() => {
-      if (generation === this.gitPushGeneration && this.elsewhereFolder === folder) void this.pushGit()
-    }, () => {}).finally(() => {
-      if (this.changedDuring === pending) this.changedDuring = undefined
-    })
+    if (this.elsewhereFolder?.conversation === conversation) void this.pushGit()
   }
 
   async listFiles(): Promise<WorkspaceFile[]> {

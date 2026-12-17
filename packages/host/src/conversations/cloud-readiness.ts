@@ -114,13 +114,6 @@ const sameRepository = (left: CloudRepository, right: CloudRepository) => left.u
 export type TakenReady = { cloudThread: string; checkpoint?: string }
 
 /** What a move of a Thread would carry, read as its plan reads it: refused when it couldn't move. */
-/** A linked project and the source each of its slots was made from, in primary-first order. */
-export type ReadyProject = {
-  owner?: string
-  root: string
-  members: { path: string; repoRoot: string; url: string; branch?: string }[]
-}
-
 /** `planned`: a Thread in the main checkout, kept ready at the worktree its move would make, which isn't there yet. */
 /** `repositories`: with `planned`, the main checkout's repositories it works in and the branch its move would make. */
 export type ReadyPlan = {
@@ -133,7 +126,7 @@ export type ReadyPlan = {
   harness: string
   planned?: true
   /** All registered members, in primary-first order, for a project already on its own branch. */
-  worktrees?: ReadyProject & { parents?: ReadyProject[] }
+  worktrees?: { root: string; members: { path: string; repoRoot: string; url: string; branch?: string }[] }
   repositories?: { root: string; branch: string; folder?: string; url?: string }[]
   /** A project folder of several repositories: its project worktree, around `folder` (the first one's), where its Sessions work. */
   project?: string

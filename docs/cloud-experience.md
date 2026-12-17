@@ -61,23 +61,9 @@ A project-folder Thread's checkpoint holds only its own changes, read from the a
 
 For a Thread already in a linked project worktree, a change in any repository needs the complete group.
 The host checks the registered folders against both project layouts and verifies each Git worktree and origin.
-When a parent is itself a linked project, the host follows its registered slots back to the original project.
-Each level must agree on the parent, relative paths, project marker, Git backlinks and origins. If all slots
-are in subfolders, the marker names the immediate parent. Otherwise it names the original project. Ambiguous
-or missing parents, cycles and chains beyond 16 linked parents stop capture. Opting out at any level applies
-to the whole group, including a repeat of its record when a turn starts.
 It screens each index, working tree and unpushed history under the same checkpoint policy. Even a clean sibling
 supplies its exact HEAD and branch. Each bundle has its own temporary folder. The host publishes the record only
 after all bundles are acknowledged. A project opt-out or a secret in any unpushed commit holds the whole group back.
-
-Before sending a new group the host checks each repository again after the last bundle is packed. It compares
-the branch, HEAD, remote tips, exclusions and both screened trees. In a shared project it checks the Thread's
-attribution journal and Git history again. A mismatch stops publication and keeps the previous record for
-the next sweep. These checks do not lock out editors or provide an atomic filesystem snapshot.
-
-The host remembers acknowledged trees for up to 50 Threads. A clean sibling at the same commit can reuse
-its bundle. A dirty sibling must match both trees before reuse. Equal hashes within a group upload once.
-A missing bundle forces a fresh capture while retaining the prior record and its Session holds.
 
 Recovery checks the full ordered list prepared by the machine and validates every bundle before changing a checkout.
 A missing repository, a changed sibling origin or local edits stop recovery. Retries identify the whole group.
@@ -89,9 +75,8 @@ represent it. An explicit move still takes all repositories. These checks add no
 
 - **After a turn's writes**: 5 s after the last tool call that wrote (`CAPTURE_AFTER_WRITE_MS`), so a burst of edits
   makes one; at most every 30 s while the turn runs; at once when the turn ends.
-- **After a change from outside a turn** (the person's editor, a `git commit` in a terminal): every 15 minutes,
-  check up to 50 eligible Threads active in the last seven days. The newest reported activity goes first.
-  Queued turn starts, turn ends and shutdown requests take priority. Threads sharing a folder keep separate records.
+- **After a change from outside a turn** (the person's editor, a `git commit` in a terminal): the worktree watcher's
+  fingerprint is read at most every 5 minutes (`STILL_KEPT_MS`) for Threads that keep one.
 - **On sleep, shutdown and quit**: inside the sleep hold (`SLEEP_HOLD_MS`, 25 s), what is pending is captured and sent
   first, newest change first, before the going-away note. A Thread already sent at its current fingerprint costs
   nothing there.
@@ -113,8 +98,7 @@ One uploader per Mac (`CloudCheckpoints`), beside the readiness rounds:
 - **Increments for large deltas** (second step, built if staging's numbers ask for it): a delta over 4 MB is sent as a
   thin bundle against the Thread's previous checkpoint, a chain of at most 8 on one whole bundle, sent whole again
   once the increments pass half its size.
-- **A budget per Mac** of 200 MiB an hour for background uploads. A group must fit before the first upload.
-  Bytes sent still count if publication stops. Turn boundaries and shutdown can exceed this allowance.
+- **A budget per Mac**: 200 MB an hour. Past it, only turn ends and the sleep flush send, and Diagnostics says so.
 - **Paused** in Low Power Mode, on battery under 20% (`base/power.ts`), and on a network macOS marks expensive or
   constrained (a phone's hotspot, Low Data Mode). The sleep flush still sends on battery; a metered network still
   doesn't.

@@ -16,8 +16,6 @@ export type ElsewhereFolder = {
   where: string
   /** A stream update cannot restore access. Skip automatic status reads until the owner confirms it. */
   gitRefused?(): boolean
-  /** Activity after a status started needs a fresh read once it finishes. */
-  gitPending?(): Promise<{ value: EncodedValue }> | undefined
   /**
    * A host call answered in that folder by the host that has it when the call is made, with its answer as that host
    * encoded it; `here` once the folder is this Mac's again (its Thread came back), for this host to answer.

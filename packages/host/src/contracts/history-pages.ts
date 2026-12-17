@@ -424,8 +424,6 @@ function peerHead(view: LiveSnapshot, grant?: FinGrant) {
     sessionId, threadId, epoch, revision, nativeAgents: nativeAgents && { limited: nativeAgents.limited, agents } }
 }
 
-export const HISTORY_READ_EXPIRED = "This history read expired. Open the conversation again to refresh it."
-
 /** Only a new request can capture a value. Parts address that same answer. */
 export type HistoryRequest = Exclude<LiveHistoryRead, { kind: "part" }>
 /** What a history read answers: a snapshot, a page, an entry whole, or the record an entry was read from. */
@@ -441,8 +439,6 @@ interface HistoryRecord {
   /** Rereading a part moves the cursor without reopening a completed record. */
   completed?: number
   recent: Map<number, LiveHistoryChunk>
-  /** Offsets in recent that a speculative request passed before their own requests arrived. */
-  skipped?: Set<number>
   used: number
 }
 
@@ -552,7 +548,7 @@ export class HistoryRecords {
       return frame
     }
     const record = this.#records.get(key)
-    if (!record || record.id !== id) throw new Error(HISTORY_READ_EXPIRED)
+    if (!record || record.id !== id) throw new Error("This history read expired. Open the conversation again to refresh it.")
     return this.#part(key, record, offset)
   }
 
@@ -567,12 +563,6 @@ export class HistoryRecords {
     while (this.#pages.size > MAX_RECORDS) this.#pages.delete(this.#pages.keys().next().value!)
     for (const [key, value] of this.#records) if (now - value.used > IDLE_MS) this.#records.delete(key)
     const completed = [...this.#records].filter(([, value]) => value.completed !== undefined).sort((a, b) => a[1].used - b[1].used)
-    // The newest answer always stays. Reaching the end out of order can leave earlier
-    // requests in transit. Give those priority over replays within the remaining budget.
-    const newest = completed.pop()
-    if (!newest) return
-    completed.sort((a, b) => Number(!!a[1].skipped?.size) - Number(!!b[1].skipped?.size))
-    completed.push(newest)
     let bytes = 0
     for (const [index, [key, record]] of completed.reverse().entries()) {
       const weight = record.completed! * 2
@@ -586,16 +576,10 @@ export class HistoryRecords {
       throw new Error("Invalid history read position")
     record.used = Date.now()
     const cached = record.recent.get(offset)
-    if (cached) {
-      record.skipped?.delete(offset)
-      return cached
-    }
+    if (cached) return cached
     // A window asks for the next parts before the last arrives (`HISTORY_PARTS_IN_FLIGHT`): one ahead of this read's
     // place moves the place there, keeping each part it passes for the ask that's on its way.
-    while (offset > record.offset && !record.next.done) {
-      if (record.completed === undefined) (record.skipped ??= new Set()).add(record.offset)
-      this.#take(key, record)
-    }
+    while (offset > record.offset && !record.next.done) this.#take(key, record)
     // Past the end: the answer was shorter than the window guessed. It reads this empty last part and drops it.
     if (record.next.done && offset >= record.offset) return { record: key, offset, data: "", total: record.offset, next: null }
     if (offset !== record.offset) {
@@ -631,11 +615,7 @@ export class HistoryRecords {
     const chunk: LiveHistoryChunk = { record: key, offset, data, total,
       next: record.next.done ? null : record.offset, ahead: true }
     record.recent.set(offset, chunk)
-    if (record.recent.size > HISTORY_PARTS_IN_FLIGHT + 2) {
-      const oldest = record.recent.keys().next().value!
-      record.recent.delete(oldest)
-      record.skipped?.delete(oldest)
-    }
+    if (record.recent.size > HISTORY_PARTS_IN_FLIGHT + 2) record.recent.delete(record.recent.keys().next().value!)
     return chunk
   }
 }
