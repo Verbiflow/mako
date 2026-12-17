@@ -102,8 +102,11 @@ four conversations kept resident because a window recently read them.
 
 The separate SQLite file is capped at 512 MiB, plus SQLite's temporary rollback journal. Older
 reads stop at half capacity to reserve room for newest pages. A copy holds at most 64 pages and
-4 MiB of display data, with 512 KiB per page. Excess history stays with the owner. No unexpired
-copy is evicted to make space. The store retains message text, plans and display markers.
+4 MiB of display data, with 512 KiB per page. A copy is complete only when the owner has
+no earlier page. If a limit stops the read, the saved suffix stays readable and marked partial.
+Restarting or reconnecting does not retry the same copy at its limit. A new revision can
+start a new copy. No unexpired copy is evicted to make space. The store retains message text,
+plans and display markers.
 Original records, raw tool inputs and outputs, attachments, queued requests, controls and
 routing proofs stay out of display pages. Pruning reclaims at most one copy per event loop turn.
 
@@ -156,12 +159,18 @@ path. An independent listing, withdrawal, move, conflict or refusal retires depe
 routes and their open copies. A refusal during a nested read can concern any hop, so
 the viewer retires that direct branch.
 
-A new listing time alone cannot confirm a Fin beyond the first hundred. The desktop immediately
-closes its views, cancels pending reads and withholds its history and outputs, even across restart.
-An unexpired copy can wait on disk while the owner is offline. One complete parent page can
-confirm the same placement, membership and unchanged work for all of those Fins. An incomplete
-answer leaves them inaccessible. A withdrawal, conflicting placement, changed work or lost grant
-retires the old copy. Reconfirmation never extends the original activity time.
+A change to the listing time or the parent’s display revision suspends Fins beyond the first
+hundred. The desktop immediately closes their views, cancels pending reads and withholds their
+history and outputs, even across restart. If only those fields changed, an unexpired copy can
+wait on disk. A fresh complete parent roster must confirm the same placement, membership and
+unchanged idle work before the desktop can reuse it. An older or incomplete answer cannot
+release it. A withdrawal, conflicting placement, changed work or lost grant retires the old
+copy. Reconfirmation never extends the original activity time.
+
+While suspended, an idle Fin with no children can keep its next page cursor in memory, off
+the read queue. After confirmation it keeps its place in the rotation and can continue from
+the same saved page without reading the head again. A restart loses the cursor. A branch
+must prove its children again.
 
 The desktop compares the newest activity in a Thread with the current time. Listing, opening,
 and pinning the Thread never renew its history. A working or waiting Session keeps its own
