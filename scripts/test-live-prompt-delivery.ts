@@ -5,7 +5,7 @@ import { writeMessage } from "@mako/sessions/context-wire"
 import { registeredHarnessIds } from "./registered-harnesses.ts"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { threadHistoryTools } from "@mako/host/conversations/thread-history"
@@ -305,7 +305,8 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
 // and one that refuses because the provider was running a turn it had lost
 // shows that turn: neither message fails, and neither is shown twice.
 {
-  const home = mkdtempSync(join(tmpdir(), "mako-delivery-running-"))
+  // Confined reads resolve the file first. Use the same root even when the system temp folder is a symlink.
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "mako-delivery-running-")))
   const root = join(home, "conversations")
   const id = randomUUID()
   let emit: (event: LiveDriverEvent) => void = () => {}
