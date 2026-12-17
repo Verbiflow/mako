@@ -172,7 +172,9 @@ export class PlacedCheckouts {
         return this.deps.desktop?.() === desktop && !preparation.signal?.aborted
       }
       if (!await current()) return { refused: "The project changed. Reopen it and check its repositories." }
-      const grant = github && typeof preparation.canClone === "object" ? this.explicit(repositories.map(row => row.remote), async id => id === preview.device && await current()) : undefined
+      const permission = preparation.canClone
+      const grant = github && permission && permission !== "public"
+        ? this.explicit(repositories.map(row => row.remote), async id => id === preview.device && await current()) : undefined
       const access = { ...grant, current: grant?.current ?? current, preparation }
       const first = repositories[0]!
       const result = await (first.path ? this.findProject(name, repositories, access) : this.find(first.remote, access))
@@ -386,7 +388,7 @@ export class PlacedCheckouts {
         // A separately linked account can be absent from the cached sign-in. Pin the
         // first verified identity across all private members of this checkout.
         const permission = preparation?.canClone
-        let githubId = typeof permission === "object" ? permission.githubId : null
+        let githubId = permission && permission !== "public" ? permission.githubId : null
         const confirm = (id: string) => (githubId ??= id) === id
         // Keep approved reads serial. For independent clones mapLimit drains both writers before cleanup.
         await mapLimit(members, access ? 1 : 2, async ({ path: relative, remote }) => {
