@@ -1,3 +1,5 @@
+import { projectLinks, useProjectLinks } from "./project-links"
+import { worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { useMemo } from "react"
 import { threadFolderKey, type FolderMap, type ProjectRow } from "@/lib/thread-folders"
 import { railAcpStore, useRailAcp } from "@/state/acp-state"
@@ -60,25 +62,35 @@ export function projectThreads(refs: readonly ProjectRow[], live: readonly Proje
   }
 }
 
+function linkedFolders(map: FolderMap, linked: ReadonlyMap<string, string>): FolderMap {
+  return linked.size ? Object.assign((path: string) => map(path), { linked }) : map
+}
+
+function heading(path: string) {
+  return projectLinks.get().paths.get(worktreePathKey(path)) ?? path
+}
+
 export function currentProjects() {
-  return projectThreads(threadsStore.get().threads, selectAcpPresence(railAcpStore.get()), worktreesStore.get().folderMap)
+  return projectThreads(threadsStore.get().threads, selectAcpPresence(railAcpStore.get()), linkedFolders(worktreesStore.get().folderMap, projectLinks.get().rows))
 }
 
 /** Reuse the rail's unfiltered lists. No lookup waits on the host or needs a repository scan. */
 export function useRailProjects() {
   const refs = useThreads((state) => state.threads)
   const live = useRailAcp(selectAcpPresence)
-  const folderMap = useWorktrees((state) => state.folderMap)
+  const map = useWorktrees((state) => state.folderMap)
+  const linked = useProjectLinks(state => state.rows)
+  const folderMap = useMemo(() => linkedFolders(map, linked), [map, linked])
   const pins = usePrefs((prefs) => prefs.railProjectPins)
   const hidden = usePrefs((prefs) => prefs.railHiddenProjects)
   const slots = usePrefs((prefs) => prefs.railProjectSlots)
   const localPins = usePrefs((prefs) => prefs.pinnedProjects)
   const localHidden = usePrefs((prefs) => prefs.hiddenProjects)
   return useMemo(() => {
-    if (!pins.length && !hidden.length && !slots.length) return { pinnedProjects: localPins, hiddenProjects: localHidden, slots }
+    if (!linked.size && !pins.length && !hidden.length && !slots.length) return { folderMap, pinnedProjects: localPins, hiddenProjects: localHidden, slots }
     const projects = projectThreads(refs, live, folderMap)
-    return { pinnedProjects: projects.paths(pins, localPins), hiddenProjects: projects.paths(hidden, localHidden), slots: projects.order(slots) }
-  }, [refs, live, folderMap, pins, hidden, slots, localPins, localHidden])
+    return { folderMap, pinnedProjects: projects.paths(pins, localPins.map(heading)), hiddenProjects: projects.paths(hidden, localHidden.map(heading)), slots: projects.order(slots) }
+  }, [refs, live, linked, folderMap, pins, hidden, slots, localPins, localHidden])
 }
 
 function chooseProject(path: string, name: "railProjectPins" | "railHiddenProjects", chosen?: boolean) {
@@ -87,11 +99,11 @@ function chooseProject(path: string, name: "railProjectPins" | "railHiddenProjec
   if (chosen === false && !prefs[name].length && !prefs[local].length) return
   const projects = currentProjects()
   const remaining = prefs[name].filter((id) => projects.folder(id) !== path)
-  const here = prefs[local].includes(path)
+  const here = prefs[local].some(key => heading(key) === path)
   const there = remaining.length !== prefs[name].length
   if (chosen === (here || there)) return
   if (here || there) {
-    if (here) setPref(local, prefs[local].filter((key) => key !== path))
+    if (here) setPref(local, prefs[local].filter((key) => heading(key) !== path))
     if (there) setPref(name, remaining)
     return
   }

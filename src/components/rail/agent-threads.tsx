@@ -108,7 +108,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "@/components/ui/menu"
-import { useKeepWorktreeSummaries, useWorktrees } from "@/state/worktrees"
+import { useKeepWorktreeSummaries } from "@/state/worktrees"
 import { cn } from "@/lib/utils"
 import { Blank } from "@/components/ui/kit"
 import { formatChord } from "@/extend/commands"
@@ -282,7 +282,7 @@ export function AgentThreads() {
     () => canonicalThreadRefs(nativeRefs, owners, localPins),
     [nativeRefs, owners, localPins]
   )
-  const { pinnedProjects, hiddenProjects, slots } = useRailProjects()
+  const { folderMap, pinnedProjects, hiddenProjects, slots } = useRailProjects()
   // How the person arranged the Apexes (folders, the sort): the rows glide when it changes, and ⌘1–9 count afresh.
   const apexPlaces = usePrefs((prefs) => prefs.railApexes)
   const [showHidden, setShowHidden] = useState(false)
@@ -308,7 +308,7 @@ export function AgentThreads() {
   // The folders' order is caught only where folders show: one caught under a search holds the rows alone.
   const [hold, setHold] = useState<{ ranks: RailRanks; times: RailTimes; folderRanks: FolderRanks | null } | null>(null)
   const focus = useWorkspaceFocus()
-  const listedProject = useRailAcp((state) => focus.elsewhere ? state.conversations[focus.elsewhere]?.rail?.project?.folder ?? focus.cwd : undefined)
+  const listedProject = useRailAcp((state) => focus.elsewhere ? folderMap.linked?.get(focus.elsewhere) ?? state.conversations[focus.elsewhere]?.rail?.project?.folder ?? focus.cwd : undefined)
   const cwd = listedProject ?? focus.cwd
   const now = useLiveTime()
 
@@ -522,7 +522,6 @@ export function AgentThreads() {
     return true
   })
   const shownTimes = hold?.times ?? rowTimes
-  const folderMap = useWorktrees((state) => state.folderMap)
   const grouped = useMemo(
     () =>
       byProject

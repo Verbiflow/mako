@@ -673,6 +673,7 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<CloudPrepareOutcome>("mako:cloud-prepare", cwd, composingMs, launch),
     /** What a cloud start of `folder` starts from and leaves here, read as Cloud is chosen and again as its Git changes. */
     cloudStartPlan: (folder: string) => invokeTrustedHost<CloudStartPlan>("mako:cloud-start-plan", folder),
+    projectLink: (request: ProjectRequest, local: string) => invokeTrustedHost<boolean>("mako:project-link", request, local),
     projectHere: (request: ProjectRequest, approved?: ProjectPreview) => invokeTrustedHost<ProjectHere>("mako:project-here", request, approved),
     folderRemote: (folder: string) => invokeTrustedHost<string | null>("mako:folder-remote", folder),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),

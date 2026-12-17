@@ -142,6 +142,44 @@ async function checkWindow() {
   const row = `[...document.querySelectorAll('[data-thread-row]')].find(row => row.innerText.includes(${JSON.stringify(title)}))`
 
   {
+    await navigate(window, `${base}?mock&cloud=signed-in&invited&events&paired`)
+    await projectRail(350)
+    const folder = "D:\\Users\\someone\\.mako\\projects\\api"
+    const session = { ...listed("running").session, id: crypto.randomUUID(), title: "Verify the Windows build", cwd: "D:\\Worktrees\\release" }
+    const source = { account: "u1", device: crypto.randomUUID(), generation: 1, conversation: session.id, thread: crypto.randomUUID(), session: crypto.randomUUID() }
+    const summary = { session, threadId: source.thread, sessionId: source.session, revision: 1, createdAt: Date.now(), accountListed: true,
+      elsewhere: "Build box", rail: { project: { folder }, source } }
+    await evaluate(`(() => {
+      window.linkReads = []
+      window.mako.projectLink = (request, local) => {
+        window.linkReads.push([request.folder, local])
+        return new Promise(resolve => window.confirmLink = resolve)
+      }
+      return true
+    })()`)
+    await hostEvent({ type: "live-listed", summaries: [summary] })
+    const group = '[data-project-section="/Users/you/api"]'
+    const headings = 'document.querySelectorAll(\'[data-project-name="api"]\').length'
+    await until(`${headings} === 2 && Boolean(window.confirmLink)`, "separate roots until confirmed")
+    await capture("separate", ["[data-project-name=api]"])
+    assert.deepEqual(await evaluate("window.linkReads"), [[folder, "/Users/you/api"]])
+    await evaluate("window.confirmLink(true)")
+    await until(`${headings} === 1 && Boolean(document.querySelector('${group} [data-elsewhere=device]'))`, "one heading with owner badge")
+    await settle()
+    assert.match(await evaluate(`document.querySelector('${group}').innerText`), /Verify the Windows build/)
+    assert.doesNotMatch(await evaluate(`document.querySelector('${group} [data-folder-toggle]').innerText`), /#1|Build box/)
+    await capture("joined", [group])
+    await click(group + ' [aria-label="New thread in api"]')
+    await until(`import('/src/state/run-place.ts').then(({runPlaceStore}) => runPlaceStore.get().project?.local === "/Users/you/api")`)
+    const route = await evaluate(`import('/src/state/run-place.ts').then(({runPlaceStore}) => runPlaceStore.get().project?.devices[0])`)
+    assert.equal(await evaluate(`import('/src/state/run-place.ts').then(({runPlaceStore}) => runPlaceStore.get().device)`), undefined)
+    assert.equal(route.folder, folder)
+    assert.deepEqual(route.source, source)
+    assert.equal(await evaluate("window.linkReads.length"), 1)
+    console.log("Project heading verified, correct device badge and both original destinations")
+  }
+
+  {
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events`)
     await projectRail(264)
     assert.equal(await evaluate(`Boolean(${row})`), false, "not listed before the account says so")

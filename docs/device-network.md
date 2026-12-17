@@ -122,6 +122,18 @@ looking for a local checkout, before each clone or signed read and again before 
 A move can use a grant for a fresh clone. If an existing checkout lacks a commit its own Git cannot fetch,
 the sending device supplies the missing history.
 
+**By project** groups a published project and its verified local checkout under the local heading.
+Each Thread keeps its device badge, worktree and destination for Files and Changes. **+** starts a
+local draft and still offers the other device. The desk checks plausible pairs at idle. A folder name
+can narrow the search but cannot establish a match. Both desktops must confirm the current account,
+placement and the complete set of relative repository paths and origins. **Open here** saves a local
+digest of the account, both devices and roots, and that set. Earlier versions had no receipt. For those
+openings only a unique matching pair with one checkout in Mako’s managed projects folder qualifies.
+An ambiguous match, unavailable source or older peer leaves separate headings. Linking does not
+prepare a checkout, transfer files or change a Thread’s permissions.
+
+The desk-only `mako:project-link` uses an optional form of the published project read to compare digests.
+An unsupported reply cannot confirm a match. The original one-argument request is unchanged.
 The desk-only `mako:project-here` and peer read `mako:project-source` use the existing host-call envelope.
 An older owner can still take the ordinary start. An unsupported preview leaves the folder choice available.
 The optional listed source stays on the requesting desktop and is removed from the ordinary start sent over the link.

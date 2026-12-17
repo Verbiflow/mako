@@ -2,7 +2,8 @@ import { copyRefusals } from "../contracts/copy-history.js"
 import type { Json } from "@mako/protocol"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
 import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest } from "../contracts/synced-project.js"
-import { projectHere, readProjectSource } from "./synced-project.js"
+import { ProjectLinks } from "./project-links.js"
+import { projectHere, readProjectSource, withPublishedProject } from "./synced-project.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import type { JsonValue } from "../contracts/json.js"
 import { cloudFinLimits } from "./fin-capacity.js"
@@ -19,7 +20,7 @@ import { edgeStopped, FIN_WORD, type LimitNoticeChoice, type LimitWaitChoice, ty
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
 import { runsInCloud } from "../contracts/cloud-placement.js"
-import { GATEWAY_CLIENT, hostClient, hostHistoryPaging, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, hostHistoryPaging, hostSocketCall, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
 import { markedOrOwned, markedProcesses } from "../base/marked-processes.js"
 import { SESSION_VARIABLE } from "../contracts/agent-tools.js"
@@ -240,6 +241,7 @@ export interface Conversations {
    * another device starts here, works.
    */
   checkouts: PlacedCheckouts
+  projectLinks: ProjectLinks
   /** A folder's `origin` remote, undefined outside a repository or where it has none. */
   folderRemote(folder: string): Promise<string | undefined>
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
@@ -1050,6 +1052,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     history,
     route: (channel, args) => shared ? shared.route(channel, args) : Promise.resolve({ handled: false }),
     checkouts,
+    projectLinks: new ProjectLinks(environment.userRoot),
     folderRemote,
     harnessLabel: (harness) => harnessLabel(host, harness),
     nativeRouting: () => nativeRoutingReadings(host),
@@ -1086,7 +1089,8 @@ export interface ConversationMethodsDeps {
   syncedProject?: {
     git: Git
     destination(request: ProjectRequest): Promise<string>
-    read(request: ProjectRequest): Promise<Json | undefined>
+    read(request: ProjectRequest, identity?: "candidate" | "paired"): Promise<Json | undefined>
+    local(folder: string): boolean
     current(request: ProjectRequest, cwd?: string): Promise<boolean>
   }
   /** The current account's publication on a personal device. */
@@ -1597,17 +1601,32 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
       current: async () => await project.current(request, request.cwd) && live.session(request.source.conversation)?.cwd === request.cwd,
     })
   })
-  methods.handle("mako:project-source", async (request: ProjectRequest) => {
+  methods.handle("mako:project-source", async (request: ProjectRequest, identity?: "candidate" | "paired") => {
     const project = deps.syncedProject
     if (!project || !await project.current(request) || !deps.peerHistory || !threads.store) throw new Error("The project is no longer available.")
-    const members = await readProjectSource(project.git, deps.peerHistory, threads.store, request)
+    const members = identity
+      ? await withPublishedProject(deps.peerHistory, threads.store, request, () =>
+        conversations.projectLinks.identity(project.git, request.folder, identity === "candidate"))
+      : await readProjectSource(project.git, deps.peerHistory, threads.store, request)
     if (!await project.current(request)) throw new Error("The project’s device changed.")
     return members
+  })
+  methods.handle("mako:project-link", async (request: ProjectRequest, local: string) => {
+    const project = deps.syncedProject
+    if (!project || hostClient().startsWith("gateway:") || hostSocketCall()?.sessionProof || !project.local(local)) return false
+    const matched = await conversations.projectLinks.matches(project.git, local, request,
+      () => project.destination(request), mode => project.read(request, mode)).catch(() => false)
+    return matched && project.local(local)
   })
   methods.handle("mako:project-here", async (request: ProjectRequest, approved?: ProjectPreview) => {
     const project = deps.syncedProject
     if (!project) throw new Error("Reconnect the project’s device to check its repositories.")
-    return projectHere(project.git, conversations.checkouts, request, approved, () => project.destination(request), () => project.read(request))
+    const result = await projectHere(project.git, conversations.checkouts, request, approved, () => project.destination(request), () => project.read(request))
+    if (approved && "folder" in result) {
+      await conversations.projectLinks.remember(request, approved, result.folder).catch(() =>
+        hostWarn("threads", "The project opened but its sidebar grouping could not be saved."))
+    }
+    return result
   })
   /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
   methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)

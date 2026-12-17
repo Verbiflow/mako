@@ -4,7 +4,7 @@ import type { LinkedCheckout } from "@mako/host/contracts/checkout-heads"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { threadList, withListedRef } from "@mako/host/contracts/thread-list"
 import type { WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
-import { pathInside, plainPath, projectEnd, projectFolder, projectFolderOf, worktreeAt as worktreeByPass, worktreeIn } from "@mako/host/contracts/worktree-paths"
+import { pathInside, plainPath, projectEnd, projectFolder, projectFolderOf, worktreePathKey, worktreeAt as worktreeByPass, worktreeIn } from "@mako/host/contracts/worktree-paths"
 import { workspaceName } from "../src/lib/format"
 import { coldBefore, folderIsCold, groupThreadFolders, listedThreadFolders, threadFolderKey, visibleThreadFolders, type FolderMap, type ThreadFolder, type ThreadFolderActivity } from "../src/lib/thread-folders"
 import type { ThreadRef } from "../src/lib/types"
@@ -417,6 +417,29 @@ test("a new worktree and its listed sibling share one device project without mer
   assert.equal(current.key, workspace)
   assert.equal(current.remote, elsewhere)
   assert.deepEqual(current.rows, [started, listed])
+})
+
+test("a verified pair has one selected, pinned heading and keeps each row on its original checkout", () => {
+  const roots = ["/Users/someone/shop", "C:\\Users\\someone\\.mako\\projects\\shop"]
+  for (const home of roots) {
+    const local = row("local", 1, home)
+    const remote = presence("remote", "/trees/fix", "running", 2, { workspace: roots.find(root => root !== home), elsewhere: "Other device" })
+    const unrelated = presence("other", "/srv/shop", "ready", 3, { elsewhere: "Other device" })
+    const key = worktreePathKey(home)
+    const folderMap = Object.assign(() => undefined, { linked: new Map([[remote.key, key]]) })
+    const folders = groupThreadFolders({
+      refs: [local], live: [remote, unrelated], listedProject: key, currentCwd: remote.cwd,
+      pinnedThreads: [], pinnedFolders: [home], sortBy: "recent", folderMap,
+    })
+    assert.equal(folders.length, 2)
+    const joined = folders.find(group => group.current)!
+    assert.ok(joined.pinned)
+    assert.equal(joined.key, key)
+    assert.equal(joined.running, 1)
+    assert.equal(joined.remote, undefined)
+    assert.deepEqual(joined.rows, [remote, local])
+    assert.equal(remote.cwd, "/trees/fix")
+  }
 })
 
 test("a project checkout on another OS is found by its full path in both the list and its index", () => {

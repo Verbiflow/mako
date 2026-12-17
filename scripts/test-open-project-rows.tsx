@@ -29,6 +29,7 @@ import { changeWithAgent } from "../src/state/recipe-change"
 import { startThreadFromIssue } from "../src/components/pulls/start-from-issue"
 import { chatFoldersStore } from "../src/state/chat-folders"
 import { tabsStore } from "../src/state/tabs"
+import { projectLinks } from "../src/state/project-links"
 import { threadsStore } from "../src/state/thread-store"
 import { acp } from "../src/state/acp"
 import { openConversation, routeWindow } from "../src/state/window-routes"
@@ -319,6 +320,43 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   acpStore.set({ conversations: { remote: first, second } })
   assert.equal(listedProject("/project/0"), undefined, "removed projects never survive a queued rebuild")
   assert.ok(idle)
+  const home = "D:\\Users\\someone\\.mako\\projects\\simulator"
+  const here = { ...recent[0]!.latest!, cwd: home }
+  const reads: string[] = []
+  let answer = Promise.resolve(true)
+  Object.assign(window.mako!, {
+    projectLink: (request: { folder: string }, local: string) => {
+      assert.equal(request.folder, foreign)
+      reads.push(local)
+      return answer
+    },
+  })
+  threadsStore.set({ threads: [here] })
+  const drain = async () => {
+    while (idle) step(20)
+    await Promise.resolve()
+  }
+  await drain()
+  assert.deepEqual(reads, [home], "one comparison for the two remote worktrees")
+  assert.equal(projectLinks.get().rows.size, 2)
+  const joined = listedProject(home)
+  assert.equal(joined?.local, home)
+  assert.equal(joined?.devices[0]?.folder, foreign)
+  assert.equal(joined?.devices.length, 1)
+  threadsStore.set({ threads: [here, { ...here, cwd: "D:/another/simulator" }] })
+  await drain()
+  assert.equal(projectLinks.get().rows.size, 0, "ambiguous local copies stay separate")
+  const delayed = Promise.withResolvers<boolean>()
+  answer = delayed.promise
+  threadsStore.set({ threads: [here] })
+  await drain()
+  assert.equal(reads.length, 2)
+  cloudAccountStore.set({ account })
+  delayed.resolve(true)
+  await drain()
+  assert.equal(projectLinks.get().rows.size, 0, "withdrawn account cannot publish a late link")
+  threadsStore.set({ threads: [] })
+  cloudAccountStore.set({ account: signedIn })
   stopPreparing()
   mock.timers.reset()
   assert.equal(idle, undefined, "leaving the window cancels queued preparation")

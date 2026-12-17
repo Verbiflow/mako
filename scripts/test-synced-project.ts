@@ -8,6 +8,7 @@ import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import type { ProjectPreview } from "@mako/host/contracts/synced-project"
 import { CheckoutRepositories } from "@mako/host/conversations/listed-repositories"
+import { ProjectLinks } from "@mako/host/conversations/project-links"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { projectHere, projectOrigins, readProjectSource } from "@mako/host/conversations/synced-project"
 
@@ -176,7 +177,7 @@ try {
   }
 
   const approved: string[] = []
-  const projects = join(scratch, "approved")
+  const projects = join(scratch, "approved", "projects")
   let account = source.account
   let placed = true
   let afterRead: (() => void) | undefined
@@ -250,6 +251,44 @@ try {
   assert.deepEqual(readdirSync(projects), ["source"])
   assert.deepEqual(await check(expected), copies[0])
   assert.equal(localGit(join(projects, "source", "web"), "config", "--local", "--get-regexp", "^remote\\.origin\\.url").trim(), "remote.origin.url https://github.com/example/web")
+  // Each device computes its own evidence. Reversing the view cannot swap, skip or add a slot.
+  const original = new ProjectLinks(join(scratch, "original-host"))
+  const receiving = new ProjectLinks(join(scratch, "approved"))
+  const copy = join(projects, "source")
+  const reverse = { source: { ...source, device: "here" }, folder: copy }
+  const fromOriginal = () => original.identity(git, request.folder, false)
+  const fromCopy = () => receiving.identity(git, copy, true)
+  const forward = () => receiving.matches(git, copy, request, device, fromOriginal)
+  const backward = () => original.matches(git, request.folder, reverse, async () => source.device, fromCopy)
+  const before = git.calls
+  const began = performance.now()
+  assert.ok(await forward(), "a managed clone from before receipts")
+  assert.ok(await backward(), "the source sees the same pair")
+  assert.equal(git.calls - before, 8, "one origin per slot, per device and comparison")
+  console.log("Verified headings, both directions", (performance.now() - began).toFixed(1), "ms")
+  const unrelated = join(scratch, "unrelated", "source")
+  for (const member of ["api", "web"]) init(unrelated, member)
+  assert.equal(await original.matches(git, unrelated, request, device, fromOriginal), false, "independent checkout with the same name and slots")
+  assert.equal(await receiving.matches(git, copy, request, device, read), false, "older peer gave no grouping evidence")
+  await receiving.remember(request, expected, copy)
+  assert.ok(await forward())
+  assert.ok(await backward())
+  assert.equal(await receiving.matches(git, copy, { ...request, source: { ...source, account: "other" } }, device, fromOriginal), false)
+  assert.equal(await receiving.matches(git, copy, request, async () => "replacement", fromOriginal), false)
+  assert.equal(await receiving.matches(git, copy, { ...request, folder: join(scratch, "unrelated", "source") }, device, fromOriginal), false)
+  let enrolled = true
+  assert.equal(await receiving.matches(git, copy, request, async () => enrolled ? "here" : "other", () => {
+    enrolled = false
+    return fromOriginal()
+  }), false)
+  const member = join(copy, "api")
+  localGit(member, "remote", "set-url", "origin", "https://github.com/example/changed")
+  assert.equal(await forward(), false)
+  assert.equal(await backward(), false)
+  localGit(member, "remote", "set-url", "origin", "https://github.com/example/api")
+  const keepCopy = dirtyCheckout(member)
+  assert.ok(await forward())
+  keepCopy()
   localGit(web, "remote", "set-url", "origin", "https://github.com/example/changed")
   await assert.rejects(check(expected), /project changed/)
   assert.deepEqual(approved, expected.repositories.map(row => row.remote))

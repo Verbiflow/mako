@@ -4,6 +4,8 @@ import type { ListedProjectSource } from "@mako/host/contracts/live-conversation
 import { projectFolder, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { acpStore, railAcpStore, type AcpConversation, type AcpState } from "./acp-state"
 import { cloudAccountStore } from "./cloud-account"
+import { candidates, checkProjectLinks, projectLinks } from "./project-links"
+import { worktreesStore } from "./worktrees"
 import { threadsStore } from "./thread-store"
 
 export interface ProjectDevice {
@@ -91,7 +93,8 @@ interface Entry {
 }
 
 /** Yield during discovery too, so even one project with a long history can give way to a click. */
-function* recentProjects(rows: AcpState["conversations"], account: Account, threads: readonly ThreadRef[], now: number) {
+function* recentProjects(rows: AcpState["conversations"], account: Account, threads: readonly ThreadRef[], now: number, matching: ReturnType<typeof candidates>) {
+  const { folderMap } = worktreesStore.get()
   const groups = new Map<string, Group>()
   const get = (key: string) => {
     let found = groups.get(key)
@@ -103,6 +106,10 @@ function* recentProjects(rows: AcpState["conversations"], account: Account, thre
     const row = rows[id]!
     const key = worktreePathKey(row.elsewhere ? row.rail?.project?.folder ?? row.cwd : row.cwd)
     include(get(key), key, row, account)
+    if (row.elsewhere) {
+      const place = owner(row, account)
+      if (place) matching.listed(place, row.key)
+    } else if (row.kind === "live" && row.cwd) matching.local(folderMap(row.cwd) ?? row.cwd)
     // A worktree spelling must still block fallback to an unrelated local folder on a cold or warm click.
     if (row.elsewhere && worktreePathKey(row.cwd) !== key) get(worktreePathKey(row.cwd)).listed = true
     if (++count % 256 === 0) yield
@@ -110,6 +117,7 @@ function* recentProjects(rows: AcpState["conversations"], account: Account, thre
   for (const thread of threads) {
     const root = nativeRoot(thread)
     if (root) {
+      if (!thread.workspaceMissing) matching.local(folderMap(root) ?? root)
       const target = get(worktreePathKey(root))
       target.local ??= root
       target.at = Math.max(target.at, Date.parse(thread.updatedAt ?? thread.startedAt ?? "") || 0)
@@ -149,15 +157,23 @@ export function prepareRecentProjects() {
     ordered.length = 0
     warm.clear()
   }
+  const links = checkProjectLinks()
+  let mapping = worktreesStore.get().folderMap
   const change = () => {
     const next = cloudAccountStore.get().account?.state
-    if (rows === railAcpStore.get().conversations && threads === threadsStore.get().threads && next === account) return
+    if (rows === railAcpStore.get().conversations && threads === threadsStore.get().threads && next === account && mapping === worktreesStore.get().folderMap) return
+    mapping = worktreesStore.get().folderMap
+    if (account?.status !== "signed-in" || next?.status !== "signed-in" || next.connection !== "connected" ||
+        account.account.id !== next.account.id || account.device.id !== next.device.id ||
+        !links.current(place => availableProject(place, railAcpStore.get(), next))) links.clear()
     clear()
     rows = railAcpStore.get().conversations
     threads = threadsStore.get().threads
     account = next
     if (!globalThis.requestIdleCallback || account?.status !== "signed-in") return
-    const work = recentProjects(rows, account, threads, Date.now())
+    const matching = candidates()
+    const device = account.device.id
+    const work = recentProjects(rows, account, threads, Date.now(), matching)
     const prepare = (deadline: IdleDeadline) => {
       pending = undefined
       const start = performance.now()
@@ -165,6 +181,7 @@ export function prepareRecentProjects() {
         const entry = work.next()
         if (entry.done) {
           expire()
+          void links.check(device, matching.pairs())
           return
         }
         if (entry.value) {
@@ -176,9 +193,20 @@ export function prepareRecentProjects() {
     }
     pending = requestIdleCallback(prepare)
   }
-  const stop = [railAcpStore.subscribe(change), threadsStore.subscribe(change), cloudAccountStore.subscribe(change)]
+  let checked = Date.now()
+  const refresh = () => {
+    if (Date.now() - checked < 60_000) return
+    checked = Date.now()
+    links.recheck()
+    rows = undefined
+    change()
+  }
+  const stop = [railAcpStore.subscribe(change), threadsStore.subscribe(change), cloudAccountStore.subscribe(change), worktreesStore.subscribe(change)]
+  globalThis.window?.addEventListener?.("focus", refresh)
   change()
   return () => {
+    globalThis.window?.removeEventListener?.("focus", refresh)
+    links.clear()
     for (const unsubscribe of stop) unsubscribe()
     clear()
   }
@@ -186,6 +214,11 @@ export function prepareRecentProjects() {
 
 export function listedProject(folder: string): SyncedProject | undefined {
   const key = worktreePathKey(folder)
+  const links = projectLinks.get().projects.get(key)
+  if (links?.length) {
+    const current = links.filter(item => availableProject(item.place, acpStore.get(), cloudAccountStore.get().account?.state))
+    if (current.length) return { folder, local: current[0]!.local, devices: current.map(item => item.place) }
+  }
   const cached = warm.get(key)
   if (cached && cached.until >= Date.now()) return cached.project && { ...cached.project, folder }
   const target = group()

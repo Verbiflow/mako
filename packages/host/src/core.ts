@@ -4449,7 +4449,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       syncedProject: {
         git,
         destination: request => cloudConversations.projectDevice(request),
-        read: request => devicesLink.call({ kind: "device", device: request.source.device, name: request.source.device }, "mako:project-source", deviceCallArgs([request])),
+        local: folder => sessions.listed()?.some(row => row.project?.folder === folder && !row.move && row.state !== "moving") === true,
+        read: (request, identity) => devicesLink.call({ kind: "device", device: request.source.device, name: request.source.device }, "mako:project-source", deviceCallArgs(identity ? [request, identity] : [request])),
         current: async ({ source, folder }, cwd) => await late.cloud?.deviceId() === source.device && late.cloud?.accountId?.() === source.account && sessions.listed()?.some(row =>
           row.project?.folder === folder && (cwd === undefined || row.folder === cwd) &&
           row.session === source.session && row.thread === source.thread && row.conversation === source.conversation && row.generation === source.generation && !row.move && row.state !== "moving") === true,
