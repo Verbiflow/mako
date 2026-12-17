@@ -7,6 +7,8 @@ import { PrincipalIdSchema, SessionIdSchema } from "@mako/host/contracts/thread-
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
 import type { Entry } from "@mako/sessions/entries"
 import { navigatorPrompts } from "../src/components/transcript/navigator-prompts"
+import { writeFile } from "../src/lib/context/kinds"
+import { writeMessage } from "../src/lib/context/wire"
 import { entriesToMessages } from "../src/lib/entry-messages"
 import { PROMPT_LABEL_CHARS, toExchanges, type Exchange } from "../src/lib/exchanges"
 import { promptAuthors } from "../src/state/person-prompts"
@@ -86,4 +88,37 @@ assert.equal(paged.adjacent(id("first"), -1), id("earlier"))
 assert.equal(paged.active(id("joined")), id("joined"))
 const opener: Exchange = { id: "background", opener: { role: "system", id: "bg", blocks: [{ type: "text", text: "Job finished" }] }, system: [], response: [] }
 assert.equal(navigatorPrompts([opener, ...turns.slice(2, 4)]).prompts.length, 0)
-console.log("Prompt authors, folded words, jumps, paging and released turns passed.")
+// The context block can be longer than a label. Read it before clipping, and only after separating the person's part.
+const file = { n: 1, ...writeFile({ name: "session.txt", mimeType: "text/plain", path: "/fixture/session.txt" }) }
+const attached = (body: string) => writeMessage({ body, items: [file] })
+const pasted = 'Explain <mako_context version="1"> and </mako_context>.'
+const withContext = [
+  user("file", attached("Check this file.")),
+  user("only", attached("")),
+  user("combined", attached("Compare these.") + foldedSeparator("fins", 20) + report),
+  user("forwarded", passedOn("the lead") + "\n" + attached("Read the log.") + "\n\n" + PASSED_ON_NOTE + "\nAgent notes."),
+  user("literal", attached(pasted)),
+  user("quoted", writeMessage({ body: attached("Quoted example"), items: [] })),
+  user("plain", "An example:\n<mako_context version=\"1\">\nmy text\n</mako_context>"),
+  user("end", "Done."),
+]
+const expected = ["Check this file.", "session.txt", "Compare these.", "Read the log.", pasted,
+  attached("Quoted example").replace(/\s+/g, " "), 'An example: <mako_context version="1"> my text </mako_context>', "Done."]
+const withAuthors = promptAuthors([
+  request("file", { actor: person }), request("only", { actor: person }),
+  request("combined", { actor: person, joined: [{ id: "news", at: 20 }] }),
+  request("forwarded", { actor: agent }),
+])
+const attachedTurns = project(withContext)
+const navigated = navigatorPrompts(attachedTurns, withAuthors)
+assert.deepEqual(navigated.prompts.map(prompt => prompt.label), expected)
+assert.equal(navigated.adjacent(id("file"), 1), id("only"))
+const saved = toExchanges(entriesToMessages(withContext, { kind: "saved", start: 0, provider: "claude" }).messages)
+assert.deepEqual(navigatorPrompts(saved).prompts.map(prompt => prompt.label), expected)
+const cold = historyTurns(attachedTurns, withContext, 0, [], 0, withAuthors)
+const unloaded = releasedExchanges(project(releaseEntries(withContext, 0, cold, "blocks")), cold)
+assert.deepEqual(navigatorPrompts(unloaded).prompts, navigated.prompts)
+const direct = { to: "build", fin: uuid, request: "send", received: "receive", delivery: "turn", at: 10 } as const
+const routed = toExchanges([{ role: "system", id: "direct", blocks: [], note: { label: "Direct", body: attached("Open the file."), direct } }])
+assert.deepEqual(navigatorPrompts(routed).prompts, [{ id: "direct", label: "To build: Open the file." }])
+console.log("Prompt authors, attached context, folded words, jumps, paging and released turns passed.")

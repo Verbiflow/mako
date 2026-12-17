@@ -3,7 +3,7 @@ import { mailWords } from "@mako/host/contracts/apex-mail-words"
 import { automationTaskWords } from "@mako/host/contracts/automation-task-words"
 import { agentWords } from "@mako/host/contracts/children"
 import { foldedParts, type LiveRequest } from "@mako/host/contracts/live-conversations"
-import { isContinuation, promptLabel, resumedAccount, shortPromptLabel, type Exchange } from "@/lib/exchanges"
+import { attachedPromptWords, isContinuation, promptLabel, resumedAccount, shortPromptLabel, type Exchange } from "@/lib/exchanges"
 import { textOf } from "@/lib/format"
 import type { ChatMessage } from "@/lib/types"
 import { savedMakoPrompt } from "@/state/prompt-delivery"
@@ -51,7 +51,7 @@ function readLabel(prompt: ChatMessage, author?: Author): string | undefined {
     else if (agent || author === "agent" || first.startsWith(APEX_NOTE_PREFIX) || mailWords(first) ||
       automationTaskWords(first) || savedMakoPrompt(first)) return undefined
   }
-  if (words) return shortPromptLabel(words)
+  if (words) return shortPromptLabel(attachedPromptWords(words))
   const attachment = prompt.blocks.find(block => block.type === "attachment")
   return attachment ? shortPromptLabel(attachment.name) || "Attachment" : undefined
 }
