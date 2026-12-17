@@ -552,9 +552,6 @@ export class CloudConversations {
   #completeListing = false
   #recent?: RecentProjects
   #awaitingRoster = true
-  // A stream can overtake the roster read. Remember only the last uninterrupted
-  // range, so a missing change can never count as a complete project listing.
-  #projectEvents?: { after: number; seq: number }
   /** The archived cloud Threads last told of (`archivedChanged`), by their account and IDs. */
   #archivedKey: string | undefined
   /** The account whose list was read last: its archived Threads are the ones told of. */
@@ -2110,7 +2107,6 @@ export class CloudConversations {
 
   #suspendProjects(): void {
     this.#awaitingRoster = true
-    this.#projectEvents = undefined
     this.#recent?.clear()
   }
 
@@ -2119,7 +2115,7 @@ export class CloudConversations {
     const account = this.#accountId
     const device = this.#device
     const reading = this.#reading
-    if (this.#closed || this.#awaitingRoster || !account || !device ||
+    if (this.#closed || this.#awaitingRoster || !this.#completeListing || !account || !device ||
         !reading?.sameProfile(account, device)) return this.#recent.clear()
     const eligible: ListedSession[] = []
     for (const row of rows ?? this.#list.sessions().values()) {
@@ -3678,9 +3674,6 @@ export class CloudConversations {
         this.#ownerCheck.away("gap")
         return void this.#readList()
       }
-      const tail = this.#projectEvents
-      if (tail && heard.seq === tail.seq + 1) tail.seq = heard.seq
-      else this.#projectEvents = { after: heard.seq - 1, seq: heard.seq }
       this.#options.readings?.listHeard(heard.seq)
       if (heard.event.type === "sessions-listed") for (const row of heard.event.sessions) if (row.changedAt) this.#options.readings?.listChanged(row.changedAt)
       const named = this.#named(heard)
@@ -3780,18 +3773,11 @@ export class CloudConversations {
           this.#continuable = blocked === undefined
           const previous = new Set(this.#list.allWaiting().keys())
           const firstList = !this.#list.known
-          const changed = this.#list.listed(listings)
-          const membership = !!devices && devices.current === deviceId && devices.devices.every(device => !!device.kind)
-          this.#completeListing = membership && this.#list.seq === listings.seq
-          // AccountSessions merges later events into the snapshot. Project setup
-          // can use that exact result without changing history's deletion rules.
-          const tail = this.#projectEvents
-          const roster = this.#completeListing || (membership && !!tail && tail.after <= listings.seq && tail.seq === this.#list.seq)
-          if (!roster) this.#suspendProjects()
-          if (this.#recent && this.#awaitingRoster) hostLog("project-sync", "Project roster", {
-            state: !membership ? "membership-unconfirmed" : !roster ? "incomplete" : this.#completeListing ? "current" : "caught-up",
-          })
-          if (changed || firstList || this.#reading) this.#reconcile()
+          if (this.#list.listed(listings) || firstList || this.#reading) {
+            this.#completeListing = !!devices && devices.current === deviceId && devices.devices.every(device => !!device.kind) &&
+              this.#list.seq === listings.seq
+            this.#reconcile()
+          }
           else this.#archivedNow()
           for (const peer of this.#peers.values()) for (const entry of peer.off?.readers ?? []) {
             const session = entry.summary?.sessionId
@@ -3804,7 +3790,7 @@ export class CloudConversations {
           this.#ownerCheck.read(generation, this.#heldQuiet())
           if (devices && devices.current === deviceId) {
             this.#reading?.reconnect()
-            if (this.#awaitingRoster && roster) {
+            if (this.#awaitingRoster && this.#completeListing) {
               this.#awaitingRoster = false
               this.#recentRows()
             }

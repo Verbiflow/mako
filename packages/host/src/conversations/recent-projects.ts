@@ -1,6 +1,5 @@
 import { REQUEST_SKEW_MS } from "@mako/protocol/device-trust"
 import type { ListedSession } from "@mako/protocol/thread-listing"
-import { hostLog } from "../base/host-log.js"
 import { absolutePath } from "../base/path-style.js"
 import type { ProjectRequest } from "../contracts/synced-project.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
@@ -146,9 +145,6 @@ export class RecentProjects {
         this.#ranked = undefined
       }
     }
-    if (!only) hostLog("project-sync", "Recent project inventory", {
-      projects: this.#projects.size, pending: this.#pending.size, sessions: this.#conversations.size,
-    })
     this.#schedule()
   }
 

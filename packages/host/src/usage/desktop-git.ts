@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { checkoutFailure, isolatedProjectGit, populateProjectClone, projectClone } from "../base/project-clone.js"
-import { hostLog } from "../base/host-log.js"
 import { belowAgents } from "../base/background-priority.js"
 import { resolveExecutable } from "../base/executable.js"
 import { Git } from "@mako/git"
@@ -18,8 +17,6 @@ export type DesktopGitInput = {
   commit?: string
   /** Only the headless project preparation path supplies a cancellation signal. */
   signal?: AbortSignal
-  /** The project's identity check, before signing any repository grant. Host only. */
-  confirm?(githubId: string): boolean
 }
 export type DesktopGitSigner = (scope: DesktopGitScope) => Promise<DesktopGitGrant | undefined>
 
@@ -45,26 +42,20 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
   let made = false
   let cloned = false
   let failure: string | undefined
-  let stage = "enrollment"
   try {
     if (!await access.current()) return false
-    stage = "identity"
     const githubId = await access.identity()
-    if (!githubId || (input.confirm && !input.confirm(githubId)) || !await access.current()) return false
-    stage = "signature"
+    if (!githubId || !await access.current()) return false
     const grant = await access.sign({ account, device, repository, githubId })
     if (!grant || !await access.current()) return false
-    stage = "folder"
     await mkdir(folder, { mode: 0o700 })
     made = true
     if (!await access.current()) return false
-    stage = "grant"
     const read = await access.spend(grant)
     if (!read || read.account !== account || read.device !== device || read.githubId !== githubId ||
       read.nonce !== grant.nonce || read.repository !== repository || Date.parse(read.expiresAt) <= Date.now()) return false
     try {
       if (!await access.current()) return false
-      stage = "clone"
       await clone(git, folder, repository, read.token, input.signal)
     } finally {
       // Each clone gets its own installation token. GitHub's expiry bounds it if the network has gone away.
@@ -74,14 +65,12 @@ export async function desktopGitRead(input: DesktopGitInput, access: DesktopGitA
       }).catch(() => undefined)
     }
     // A long clone may outlive a sign-out or a change to the linked GitHub account.
-    stage = "revalidation"
     cloned = await access.current() && await access.identity() === githubId && await access.current()
     return cloned
   } catch (error) {
     // Only known local failures may leave this boundary. A raw cause could include the authorization header.
     if (error instanceof Error) failure = checkoutFailure(error.message)
   } finally {
-    if (!cloned && input.signal && !input.signal.aborted) hostLog("project-sync", "Private read stopped", { stage })
     if (made && !cloned) await rm(folder, { recursive: true, force: true })
   }
   if (failure) throw new Error(failure)

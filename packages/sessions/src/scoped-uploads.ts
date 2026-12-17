@@ -1,12 +1,12 @@
 import { InstalledReadingSchema } from "./record-writers.js"
 import { AsyncLocalStorage } from "node:async_hooks"
-import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises"
+import { setTimeout as delay } from "node:timers/promises"
 import { recordsOverHttp } from "@mako/protocol/records-http"
 import type { LinkCredential } from "./link-credential.js"
 import { GatewayHttpError, describeGatewayFailure } from "@mako/protocol/gateway-http"
 import { CHUNK_HEADER_BYTES, RECORD_ASK_HASHES, currentVersions, type PackedChunk, type RecordHoldings, type RecordRemote } from "@mako/protocol/records"
 import { z } from "zod"
-import type { CapturedBytes, CaptureHeads, RecordStore } from "./record-store.js"
+import type { CapturedBytes, RecordStore } from "./record-store.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { RecordSync, RecordSyncConflictError, describeSync, refusedBy } from "./record-sync.js"
 import { inSlices } from "./slices.js"
@@ -436,7 +436,7 @@ export class ScopedUploads {
     store: RecordStore,
     remote: RecordRemote,
     log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void,
-    options: { now?: () => number; bytesPerSecond?: number; work?: WorkUnderWay; pushName?: string; budget?: UploadBudget; history?: HistoryPace | HistoryLane; prepare?: PrepareCopy; initialHeads?: CaptureHeads; windowReady?: () => boolean } = {}
+    options: { now?: () => number; bytesPerSecond?: number; work?: WorkUnderWay; pushName?: string; budget?: UploadBudget; history?: HistoryPace | HistoryLane; prepare?: PrepareCopy; windowReady?: () => boolean } = {}
   ) {
     this.#work = options.work
     this.#pushName = options.pushName ?? "push"
@@ -456,10 +456,6 @@ export class ScopedUploads {
     const history = options.history
     const lane = history instanceof HistoryLane ? history : history && new HistoryLane(history)
     this.#prepare = options.prepare
-    if (options.initialHeads) {
-      this.#heads = options.initialHeads.heads
-      this.#through = options.initialHeads.through
-    }
     this.#windowReady = options.windowReady
     this.#history = lane && { lane, sync: new RecordSync(store, pacedRemote(remote, lane.pace.bytesPerSecond, Date.now, lane), { ...own, uploads: 1, ...budget && { budget } }) }
     // A budget that sheds holds back new pushes (`#pump`); they start once it stops.
@@ -642,18 +638,6 @@ export class ScopedUploads {
       }
     }
     if (short) this.#pump()
-  }
-
-  /** Forget the local receipt with the copy. SQLite can reuse capture
-   * numbers from the end of the table after the newest session goes. */
-  droppedCopy(harness: string, nativeId: string): void {
-    const key = keyOf({ harness, nativeId })
-    this.#heads?.delete(key)
-    this.#pushed?.delete(key)
-    this.#retries.delete(key)
-    this.#failures.delete(key)
-    this.#stale.delete(key)
-    this.#through = Math.min(this.#through, this.#store.captureThrough())
   }
 
   /** Whether the store holds the session at all (captured, or for originals taken by the backfill). */
@@ -1032,9 +1016,6 @@ export class ScopedUploads {
         if (!head) throw new Error("The reading copy is not available yet.")
       }
       const report = await (history && this.#history ? this.#history.sync : session.busy ? this.#urgent : this.#paced).push(session.harness, session.nativeId)
-      // Timing-only captures leave the content already held. Without a
-      // network wait their receipt writes can chain through a whole window.
-      if (this.#prepare && !report.requests) await nextTurn()
       if (signal.aborted) return
       const at = this.#now()
       await this.#store.notePushed(this.#remote.id, session.harness, session.nativeId, head, at)

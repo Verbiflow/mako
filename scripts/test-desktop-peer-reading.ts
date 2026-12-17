@@ -3319,19 +3319,12 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
   const newest = { ...d.sibling, thread: ThreadIdSchema.parse(randomUUID()), folder: d.row.folder, project: d.row.project, worktree: d.row.worktree,
     activityAt: new Date(d.now).toISOString(), changedAt: new Date(d.now).toISOString() }
   const denied = { folder: project.folder, source: { ...project.source, thread: newest.thread, conversation: newest.conversation, session: newest.session } }
-  // A viewer-owned empty Session still carries the other platform's project path.
-  const stale: ListedSession = { ...newest, thread: ThreadIdSchema.parse(randomUUID()), session: SessionIdSchema.parse(randomUUID()),
-    conversation: randomUUID(), runsOn: { kind: "device", deviceId: d.windows }, folder: project.folder, worktree: undefined }
-  d.state.rows = [stale, newest, d.row]
-  d.change({ type: "sessions-listed", sessions: [stale, newest] })
-  // A newer event lands while the snapshot is in flight on the receiving desktop.
-  d.state.beforeList = async () => d.change({ type: "messages-waiting", session: stale.session, messages: [] })
+  d.state.rows = [newest, d.row]
+  d.change({ type: "sessions-listed", sessions: [newest] })
   if (stored) {
     d.hidden.add(threadArchiveKey({ kind: "live", id: newest.conversation }))
     await assert.rejects(d.bridge.liveRead(newest.conversation, { kind: "snapshot" }), /no longer shared/)
-  }
-  await d.restart()
-  if (stored) {
+    await d.restart()
     await assert.rejects(d.router.projectDevice(denied), /no longer shared/)
   }
   publisher = new SessionPublisher({
@@ -3350,20 +3343,6 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
     channel.call({ kind: "device", device: d.mac, name: "Owner" }, "mako:project-source", deviceCallArgs(mode ? [request, mode] : [request]))
   const local = join(d.root, "viewer-links", "projects")
   let clones = 0
-  let privateReads = 0
-  // A linked desktop can have a live installation grant without a GitHub sign-in ID.
-  const desktop = {
-    deviceId: async () => d.windows, accountId: () => "a",
-    desktopGitRead: async ({ remote, folder, confirm }: { remote: string; folder: string; confirm?(id: string): boolean }, current: () => Promise<boolean>) => {
-      assert.equal(remote, "https://github.com/example/engine")
-      assert.ok(confirm?.("123"))
-      assert.ok(await current())
-      privateReads++
-      localGit(d.root, "clone", "-q", fixture.main, folder)
-      localGit(folder, "remote", "set-url", "origin", remote)
-      return true
-    },
-  }
   const run = git.run.bind(git)
   git.run = async options => {
     if (options.args[0] !== "clone") return run(options)
@@ -3371,7 +3350,6 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
     assert.equal(remote, "https://github.com/example/engine")
     const folder = options.args.at(-1)!
     clones++
-    if (!stored) throw new Error("Private repository")
     const result = await run({ ...options, args: [...options.args.slice(0, -2), fixture.main, folder],
       env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } })
     localGit(folder, "remote", "set-url", "origin", remote)
@@ -3391,7 +3369,7 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
         return send(mode, request)
       },
       changed: id => { assert.equal(id, project.source.conversation); changed++ },
-    }, links, new PlacedCheckouts({ git, projects: local, known: () => ["/Users/someone/old/project"], desktop: () => desktop }))
+    }, links, new PlacedCheckouts({ git, projects: local, known: () => [] }))
     const prepare = sync.prepare.bind(sync)
     sync.prepare = async (...args) => {
       try { return await prepare(...args) } finally { completed++ }
@@ -3428,9 +3406,7 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
     await t.waitFor(() => assert.equal(completed, 2))
     t.mock.timers.tick(500)
   }
-  await t.waitFor(() => assert.equal(completed, 3), { timeout: 4000 })
-  assert.equal(privateReads, stored ? 0 : 1)
-  assert.equal(changed, 1)
+  await t.waitFor(() => assert.equal(changed, 1), { timeout: 4000 })
   assert.equal(clones, 1)
   const found = () => links.resolve(git, "", project, destination, send, () => [])
   assert.equal(await found(), join(local, "engine"))
@@ -3450,7 +3426,6 @@ for (const stored of [true, false]) test(`paired project setup skips a ${stored 
   assert.equal(await found(), join(local, "engine"))
   assert.equal(clones, 1)
   assert.deepEqual(await stamps(), before, "restart revalidates without rewriting the receipt")
-  assert.equal(privateReads, stored ? 0 : 1)
   assert.deepEqual(await restarted.source(denied), project)
   assert.deepEqual(await restarted.here(denied), { folder: join(local, "engine") })
   assert.equal(clones, 1)

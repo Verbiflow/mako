@@ -92,10 +92,6 @@ const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units
 const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "retired", "remote-whole", "unit-changes", "retired-cleanup"]
 /** Captures a store reads through to find a session's while they aren't indexed (`capturesFound`): a few milliseconds. */
 const UNINDEXED_CAPTURES = 20_000
-const CAPTURE_PAGE = 8_192
-const CopyHeadSchema = z.lazy(() => z.object({ session: z.number(), capture: z.number() }))
-const CopySessionSchema = z.lazy(() => z.object({ id: z.number(), harness: z.string(), nativeId: z.string() }))
-const CaptureIdsSchema = z.lazy(() => z.object({ ids: z.string() }))
 const LastCaptureSchema = z.lazy(() => z.object({ last: z.number().nullable() }))
 /** A session's change count and the count a remote was found holding it whole at (`RecordStore.pushState`). */
 const PushStateSchema = z.lazy(() => z.object({ changes: z.number().nullable(), whole: z.number().nullable() }).optional())
@@ -1513,17 +1509,10 @@ export class RecordStore {
     await this.capturing.get(`${harness}\n${nativeId}`)?.catch(() => undefined)
     return this.serially(async () => {
       const session = this.sessionId(harness, nativeId, false)
-      // Find the copy's diagnostic rows before taking the writer. If another
-      // process changed the store during the walk, discard the entire plan.
-      const scan = this.newestOnly && session !== null && !this.capturesFound()
-      const stamp = scan ? this.writerStamp() : undefined
-      const ids = scan ? await inSlices(this.copyCaptureIds(session)) : undefined
       await beginWriting(this.db, STORE_WRITE_WAIT_MS)
       try {
-        if (stamp !== undefined && (stamp !== this.writerStamp() || this.sessionId(harness, nativeId, false) !== session))
-          throw new Error("The copy store changed during cleanup.")
         this.clearCold(harness, nativeId)
-        const dropped = session === null ? { units: 0, versions: 0 } : this.dropSession(session, ids)
+        const dropped = session === null ? { units: 0, versions: 0 } : this.dropSession(session)
         this.db.exec("COMMIT")
         return dropped
       } catch (error) {
@@ -1537,7 +1526,7 @@ export class RecordStore {
    * In the write transaction under way: the session's units no other session shares, with every version, and every
    * row that names it, its chunks left to the repack (`forget`).
    */
-  private dropSession(session: number, captureIds?: readonly string[]): DroppedSession {
+  private dropSession(session: number): DroppedSession {
     // Each of the session's units that no other session names, found by the unit index, not by listing every other session's units.
     const own = "SELECT su.unit FROM session_units su WHERE su.session = ?1 AND NOT EXISTS (SELECT 1 FROM session_units o WHERE o.unit = su.unit AND o.session != ?1)"
     // What the dropped versions named is a candidate for the repack to drop, once it finds no other version names it.
@@ -1549,28 +1538,10 @@ export class RecordStore {
     const versions = Number(this.prepared(`DELETE FROM versions WHERE unit IN (${own})`).run(session).changes)
     const units = Number(this.prepared(`DELETE FROM units WHERE id IN (${own})`).run(session).changes)
     // What remotes are known to hold of it goes too: a session made later may be given its number again.
-    if (captureIds) {
-      const remove = this.prepared("DELETE FROM captures WHERE session = ? AND id IN (SELECT value FROM json_each(?))")
-      for (const page of captureIds) remove.run(session, page)
-    } else this.prepared("DELETE FROM captures WHERE session = ?").run(session)
-    for (const table of ["session_units", "session_paths", "child_paths", "marks", "remote_pushed", "remote_session_units", "remote_sessions", "remote_whole", "session_changes", "session_unit_changes"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
+    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions", "remote_whole", "session_changes", "session_unit_changes"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
     this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
     this.raiseDropGeneration()
     return { units, versions }
-  }
-
-  /** Only the selected copy's IDs cross into the write transaction. Keep
-   * each list encoded for SQLite to look up by primary key at deletion. */
-  private *copyCaptureIds(session: number): Steps<string[]> {
-    const through = LastCaptureSchema.parse(this.prepared("SELECT max(id) AS last FROM captures").get()).last ?? 0
-    const pages: string[] = []
-    const find = this.prepared("SELECT json_group_array(id) AS ids FROM captures WHERE id BETWEEN ? AND ? AND session = ?")
-    for (const [first, last] of capturePages(this.db, through)) {
-      const { ids } = CaptureIdsSchema.parse(find.get(first, last, session))
-      if (ids !== "[]") pages.push(ids)
-      yield
-    }
-    return pages
   }
 
   /** A capture that saw a chunk held before it became a candidate must start over. */
@@ -2773,45 +2744,6 @@ export class RecordStore {
     })
   }
 
-  /**
-   * Large display stores can predate indexing. Read one committed snapshot
-   * on its own connection so no writer or export waits for the next turn.
-   * Once every session has a head, earlier pages cannot change the answer.
-   */
-  *initialCopyHeads(): Steps<CaptureHeads> {
-    const read = new DatabaseSyncConstructor(join(this.folder, "records.sqlite"), { readOnly: true })
-    try {
-      read.exec("BEGIN")
-      const through = LastCaptureSchema.parse(read.prepare("SELECT max(id) AS last FROM captures").get()).last ?? 0
-      const heads = new Map<string, number>()
-      const pending = new Map<number, string>()
-      for (const row of read.prepare("SELECT id, harness, native_id AS nativeId FROM sessions WHERE layout IS NOT NULL ORDER BY id").iterate()) {
-        const { id, harness, nativeId } = CopySessionSchema.parse(row)
-        const key = `${harness}\n${nativeId}`
-        heads.set(key, 0)
-        pending.set(id, key)
-        if (!(heads.size % 256)) yield
-      }
-      const page = read.prepare("SELECT session, max(id) AS capture FROM captures WHERE id BETWEEN ? AND ? GROUP BY session")
-      for (const [first, last] of capturePages(read, through)) {
-        let count = 0
-        for (const row of page.iterate(first, last)) {
-          if (++count % 256 === 0) yield
-          const { session, capture } = CopyHeadSchema.parse(row)
-          const key = pending.get(session)
-          if (key === undefined) continue
-          heads.set(key, capture)
-          pending.delete(session)
-        }
-        if (!pending.size) break
-        yield
-      }
-      return { heads, through }
-    } finally {
-      read.close()
-    }
-  }
-
   private initialHeads(through: number) {
     // The originals backfill builds this index. Look up just the last row of each Session.
     // A reading-copy store can lack it. Group that store once to avoid a scan per Session.
@@ -2840,7 +2772,7 @@ export class RecordStore {
     const read = this.committedConnection().db
     read.exec("BEGIN")
     try {
-      const through = this.captureThrough()
+      const through = z.object({ id: z.number().nullable() }).parse(this.committedRead("SELECT max(id) AS id FROM captures").get()).id ?? 0
       const found = after > 0
         ? this.committedRead("SELECT s.harness, s.native_id AS nativeId, max(c.id) AS capture FROM captures c JOIN sessions s ON s.id = c.session WHERE c.id > ? AND c.id <= ? GROUP BY c.session").all(after, through)
         : this.initialHeads(through)
@@ -2849,11 +2781,6 @@ export class RecordStore {
     } finally {
       read.exec("COMMIT")
     }
-  }
-
-  /** The largest committed row number can fall when the newest copy goes cold. */
-  captureThrough(): number {
-    return LastCaptureSchema.parse(this.committedRead("SELECT max(id) AS last FROM captures").get()).last ?? 0
   }
 
   /** Cleanup looks at a handful of Sessions. Only read their own receipts. */
@@ -5290,16 +5217,6 @@ async function sameBytes(left: AsyncIterable<Buffer>, right: AsyncIterable<{ byt
     return Boolean((await theirs.next()).done)
   } finally {
     await theirs.return?.(undefined)
-  }
-}
-
-/** Bound each query by primary key and seek past holes left by older cleanups. */
-function* capturePages(db: DatabaseSync, through: number): Generator<[number, number]> {
-  const previous = db.prepare("SELECT max(id) AS last FROM captures WHERE id < ?")
-  while (through > 0) {
-    const first = Math.max(1, through - CAPTURE_PAGE + 1)
-    yield [first, through]
-    through = LastCaptureSchema.parse(previous.get(first)).last ?? 0
   }
 }
 

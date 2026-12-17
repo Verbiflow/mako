@@ -4,13 +4,11 @@ import { createReadStream } from "node:fs"
 import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { createInterface } from "node:readline"
-import { setImmediate as nextTurn } from "node:timers/promises"
 import { z } from "zod"
 import { recordsOverHttp } from "@mako/protocol/records-http"
 import type { ThreadRef } from "./format.js"
 import { NativeStores } from "./read-only-sqlite.js"
-import { inSlices, SLICE_MS } from "./slices.js"
-import { RecordStore, type CaptureHeads } from "./record-store.js"
+import { RecordStore } from "./record-store.js"
 import { statRecord } from "./record-files.js"
 import { placeCopy, writeCopy, type WrittenCopy } from "./copy-writes.js"
 import type { RecordRemote, RecordsLink } from "./record-sync.js"
@@ -135,7 +133,6 @@ export class ReadingCopies {
   #store: RecordStore | null = null
   #uploads: ScopedUploads | null = null
   #link: LinkCredential | null = null
-  #opening?: Promise<void>
   #scope: SyncScope | null = null
   /** What each Session's copy was last written from, by `<harness>\n<native id>`; read from the files after a restart. */
   readonly #copied = new Map<string, Copied>()
@@ -191,57 +188,23 @@ export class ReadingCopies {
   /** Where copies go (this device's records in the account); null stops. A renewed credential goes on where it was. */
   link(link: RecordsLink | null): void {
     const held = this.#link
-    if (link && held && held.current.id === link.id && held.current.base === link.base) {
+    if (link && held && this.#uploads && held.current.id === link.id && held.current.base === link.base) {
       held.current = link
       return
     }
     this.#uploads?.stop()
     this.#uploads = null
     this.#link = null
-    this.#opening = undefined
     if (this.#timer) clearInterval(this.#timer)
     this.#timer = undefined
     if (this.#wake) clearTimeout(this.#wake.timer)
     this.#wake = undefined
     if (!link || this.#stopped) return
-    this.#link = new LinkCredential(link, this.#linkDue)
+    const store = this.#open()
+    const remote = new LinkCredential(link, this.#linkDue)
     this.#windowReady = false
-    this.#timer = setInterval(() => {
-      if (!this.#uploads) this.#connect()
-      else {
-        this.#uploads.look()
-        this.#look()
-      }
-    }, LOOK_EVERY_MS)
-    this.#timer.unref?.()
-    this.#connect()
-  }
-
-  /** A missing head makes a matching display file look uncaptured. Keep
-   * drawing and sending paused until the whole snapshot is ready. */
-  #connect(): void {
-    const remote = this.#link
-    if (!remote || this.#opening) return
-    const connect = async () => {
-      const store = this.#open()
-      if (store.capturesFound()) return this.#start(store, remote)
-      await nextTurn()
-      if (this.#link !== remote) return
-      const heads = await inSlices(store.initialCopyHeads(), SLICE_MS, () => this.#link !== remote)
-      if (this.#link === remote) this.#start(store, remote, heads)
-    }
-    this.#opening = connect()
-      .catch((error: Error) => {
-        if (this.#link === remote) this.#log("warn", "copies couldn't read the store", { error: error.message })
-      })
-      .finally(() => {
-        if (this.#link === remote) this.#opening = undefined
-      })
-  }
-
-  #start(store: RecordStore, remote: LinkCredential, initialHeads?: CaptureHeads): void {
     this.#uploads = new ScopedUploads(store, this.#remote(remote), this.#log, {
-      initialHeads, bytesPerSecond: COPIES_BYTES_PER_SECOND, pushName: "push copy", work: this.#work, budget: this.#budget,
+      bytesPerSecond: COPIES_BYTES_PER_SECOND, pushName: "push copy", work: this.#work, budget: this.#budget,
       now: this.#now, history: this.#history, windowReady: () => this.#windowReady,
       prepare: async (session, path, signal) => {
         const key = keyOf(session)
@@ -254,14 +217,21 @@ export class ReadingCopies {
         if (this.#copied.get(key)?.stamp !== stamp) throw new Error("The Session changed while it was being read.")
       },
     })
+    this.#link = remote
     if (this.#scope) this.#uploads.scope(this.#scope)
+    // The uploads look too, not only after a copy: a push waiting to go again goes on time, and a wake is seen (`SLEPT_MS`).
+    this.#timer = setInterval(() => {
+      this.#uploads?.look()
+      this.#look()
+    }, LOOK_EVERY_MS)
+    this.#timer.unref?.()
     this.#look()
   }
 
   /** Pin the exact destination for the duration of a cold check. A renewal keeps its identity. */
   verification(harness: string, nativeId: string) {
     const link = this.#link
-    if (!link || !this.#uploads) return null
+    if (!link) return null
     const current = () => link === this.#link && !this.#drawing.has(keyOf({ harness, nativeId })) && !this.#uploads?.pushing(harness, nativeId)
     return { remote: this.#remote(link), base: link.current.base, current }
   }
@@ -292,18 +262,15 @@ export class ReadingCopies {
    */
   async drop(harness: string, nativeId: string): Promise<void> {
     if (this.#stopped) return
-    // Keep the display file if the store changed under cleanup. A leftover
-    // file after a successful commit cannot count as held without its head.
-    await this.#open().forget(harness, nativeId)
-    this.#uploads?.droppedCopy(harness, nativeId)
-    this.#copied.delete(keyOf({ harness, nativeId }))
+    const key = keyOf({ harness, nativeId })
+    this.#copied.delete(key)
     const file = copyFile(this.#folder, harness, nativeId)
     await Promise.all([rm(file, { force: true }), rm(uncapturedMark(file), { force: true })])
+    await this.#open().forget(harness, nativeId)
   }
 
   /** Once the look under way and the pushes it started have settled. */
   async settled(): Promise<void> {
-    while (this.#opening) await this.#opening
     while (this.#looking) await this.#looking
     await this.#uploads?.settled()
     await this.#tidying

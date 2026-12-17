@@ -14,8 +14,6 @@ import type { ProjectLinks } from "./project-links.js"
 import { RecentProjects } from "./recent-projects.js"
 import { prepareSyncedProject, projectHere, readProjectSource, withPublishedProject } from "./synced-project.js"
 
-type Preflight = "publication" | "connection" | "foreground" | "withheld"
-
 const unavailable = "The project is no longer available."
 
 function withheld(error: Error) {
@@ -80,9 +78,7 @@ export class ProjectSync {
         const folder = await this.prepare(request, { current, signal, retry(reason) {
           pending = reason === "withheld" ? "withheld" : "retry"
           hostLog("project-sync", "Project preflight deferred", { reason })
-        } }).catch(() => {
-          if (!signal.aborted) hostLog("project-sync", "Project preparation stopped", { stage: "placement-or-policy" })
-        })
+        } })
         return pending ?? !!folder
       },
     })
@@ -170,7 +166,7 @@ export class ProjectSync {
         if (!initial) return project.read(request)
         initial = false
         return repositories
-      }, github)
+      })
       if (approved && "folder" in result) {
         const now = project.account()
         const identity = github && now?.status === "signed-in" && now.account.githubId === github ? github : null
@@ -184,7 +180,7 @@ export class ProjectSync {
     }
   }
 
-  async prepare(request: ProjectRequest, recent?: { current(): boolean; signal: AbortSignal; retry?(reason: Preflight): void }) {
+  async prepare(request: ProjectRequest, recent?: { current(): boolean; signal: AbortSignal; retry?(reason: "publication" | "connection" | "foreground" | "withheld"): void }) {
     const { source, folder } = request
     const { desktop, links } = this
     const policy = links.signal()
@@ -205,42 +201,32 @@ export class ProjectSync {
     await destination()
     // The helper also reads the source again after cloning. Only the first read can schedule another attempt.
     let initial = true
-    let stage = "owner"
-    const defer = (reason: Preflight) => {
-      stage = "deferred"
-      recent?.retry?.(reason)
-    }
     const result = await prepareSyncedProject(desktop.git, this.checkouts, request, destination,
       async () => {
         const preflight = initial
         initial = false
-        if (!preflight) stage = "verification"
         try {
           const reply = await desktop.read(request, "sync")
           if (!isJsonObject(reply)) return
           if (preflight && recent?.signal.aborted && (reply.publicationPending === true || Array.isArray(reply.sync))) {
-            defer("foreground")
+            recent.retry?.("foreground")
             return
           }
           if (reply.publicationPending === true) {
-            if (preflight && valid()) defer("publication")
+            if (preflight && valid()) recent?.retry?.("publication")
             return
           }
-          if (preflight && Array.isArray(reply.sync)) stage = "checkout"
           return reply.sync
         } catch (error) {
           if (!preflight || !recent || !valid()) return
           if (error instanceof RuntimeDisconnectedError) {
-            if (!error.unconfirmed) defer("connection")
-          } else if (error instanceof Error && withheld(error)) defer("withheld")
+            if (!error.unconfirmed) recent.retry?.("connection")
+          } else if (error instanceof Error && withheld(error)) recent.retry?.("withheld")
           return
         }
       }, preview => links.approved(request, preview, state.account.githubId, recent ? "recent" : "preview"), active)
     if (!result || !await links.enabled(source.account, device, device, result.folder) ||
-        !await links.automatic(request, device, result.folder, result.repositories, state.account.githubId)) {
-      if (recent && stage !== "deferred" && !active.aborted) hostLog("project-sync", "Project preparation stopped", { stage: result ? "mapping" : stage })
-      return
-    }
+        !await links.automatic(request, device, result.folder, result.repositories, state.account.githubId)) return
     await destination()
     await links.remember(request, { device, repositories: result.repositories, github: false }, result.folder)
     if (!valid()) return

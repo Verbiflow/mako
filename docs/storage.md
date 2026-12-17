@@ -243,15 +243,8 @@ confirmed captures after a restart.
 
 Mako keeps its own records of captured Sessions. The first upload pass reads the
 latest committed capture for each Session. It looks up the last row in the
-Session index when present. A large reading-copy store without that index
-reads one committed snapshot in pages, newest first, yielding between groups
-of pages. It waits for the full result before deciding which copies need a
-redraw. Later passes read only the changes since that snapshot.
-
-When a reading copy goes cold, Mako finds its capture rows in pages before
-taking the SQLite writer lock. If the store changed during the search, cleanup
-leaves the copy in place. Removing the newest capture can let SQLite reuse its
-number, so the uploader forgets the local receipt and checks where to resume.
+Session index when present. A store awaiting indexing or keeping reading copies
+groups its captures once. Later passes read only the changes since that snapshot.
 
 After the configured number of quiet days, records and worktrees qualify for
 separate checks. The records pass checks each Session independently. Its newest
