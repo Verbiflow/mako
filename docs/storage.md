@@ -108,21 +108,30 @@ belonging to different accounts withholds the group from both accounts.
 Work from before ownership was recorded, work started signed out, conflicting identities and unverified imports stay on disk pending review. The host sends only attributable changes while evidence is incomplete. It withholds replacement lists that could remove earlier entries from other devices. This does not assign old work to anyone or remove existing backups. There is no automatic import.
 
 On a connected desktop, Settings › Devices & sync › Local Sessions opens a local review. Nothing starts selected.
-An inactive local launch needs one journal and no existing owner. Ordinarily it needs one undisputed
-native record. A separate Thread started with `+` can qualify once its original Thread belongs to this
+An inactive local launch needs one journal and no existing owner. A Thread or Fin started here needs
+an undisputed local catalog identity and journal path for each native record. Review follows accepted
+transfers in order from the original launch to the active binding, including reconnects and returns.
+Some switches queue their own transcript for the next turn. A consumed merge marker on a local
+start must match that transfer's request, source and complete manifest. Pending or unrelated merges
+stay local. A separate Thread started with `+` can qualify once its original Thread belongs to this
 account. Adding the original leaves earlier tabs for separate review.
 
-Older builds kept tabs together before splitting them into Threads. A fresh tab beside an imported Session
-can have a local creation receipt even when the imported Session has no account. Review verifies the
-person's original allocation, the migration's exact source and resulting Thread, and the first launch.
-A local Fin attached to the imported Session stays with it and does not block review of the separate
+Older builds kept tabs together before splitting them into Threads. A fresh tab beside an imported
+Session or a local start with one journal can have its own receipt even when the original Session
+has no account. Review verifies the person's original allocation, the migration's exact source and
+resulting Thread, and the first launch.
+A local Fin attached to the original Session stays with it and does not block review of the separate
 tab. An attachment that names the wrong Session or a conflicting account still blocks review.
 Taking a worktree of its own can remove a tab's shared place. The split record still identifies it.
 Every additional native record must match a distinct binding reached by an accepted transfer in the
 same journal. A resume from another source, incomplete handoff, unanswered or secret question blocks
 review. Dismissing a question alone is insufficient. The journal must record its retirement or all answers.
 
-Confirmation permanently assigns only the selected Session to the displayed account. The imported Session
+An ended run discovered in a shell can stay separate from its parent's review. It must be closed,
+identify the exact local parent Session and have its own matching catalog record with no journal,
+owner, move or children. The run stays unshared.
+
+Confirmation permanently assigns only the selected Session to the displayed account. The original Session
 and all Fins keep their own permissions. A placed Fin without a local Session cannot supply ownership
 or receive it from its parent. Peer history omits unshared Fins and retired questions. Review an eligible
 older local Fin separately after its exact parent Session belongs to this account. A change to a direct
