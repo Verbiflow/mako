@@ -567,61 +567,6 @@ async function checkWindow() {
     console.log("Account Threads UI: live and saved history without local harnesses, denial and recovery with a draft")
   }
 
-  {
-    // Two owners can publish the same journal ID. The owner still answers with that ID.
-    await navigate(window, `${base}?mock&cloud=signed-in&invited&events`)
-    await projectRail(300)
-    const id = crypto.randomUUID()
-    const session = crypto.randomUUID()
-    const view = "peer-view:" + session + ":" + "a".repeat(64) + ":" + id
-    const local = {
-      ...listed("ready"), elsewhere: undefined, threadId: crypto.randomUUID(), sessionId: crypto.randomUUID(),
-      session: { ...listed("ready").session, id, cwd: "/Users/you/ledger", title: "Audit local totals" },
-    }
-    const remote = {
-      ...local, accountListed: true, elsewhere: "Studio", threadId: crypto.randomUUID(), sessionId: session,
-      session: { ...local.session, id: view, title: "Check remote receipts", harness: "antigravity" },
-    }
-    const snapshot = (row, text) => ({
-      ...row, session: { ...row.session, id }, permissions: [], requests: [], revision: 2, epoch: "desk", base: null,
-      blocks: [{ type: "user", id: "question", text: row.session.title }, { type: "text", id: "answer", text }],
-    })
-    const receipts = "I checked all nine receipts on Studio."
-    const totals = "The local totals are balanced."
-    const answers = { [id]: snapshot(local, totals), [view]: snapshot(remote, receipts) }
-    await evaluate(`(async () => {
-      const { providerStore } = await import('/src/state/providers.ts')
-      const store = providerStore.get()
-      providerStore.set({ availability: { ...store.availability, antigravity: false },
-        profiles: { ...store.profiles, antigravity: { provider: 'antigravity', available: false, models: [] } } })
-      const original = window.mako.liveSnapshot
-      const answers = ${JSON.stringify(answers)}
-      window.mako.liveSnapshot = async key => answers[key] ?? original(key)
-    })()`)
-    await hostEvent({ type: "live-listed", summaries: [local, remote] })
-    const open = async (row, text, draft) => {
-      const match = `[...document.querySelectorAll('[data-thread-row]')].find(r => r.innerText.includes(${JSON.stringify(row.session.title)}))`
-      await until(`Boolean(${match})`, row.session.title)
-      await settle()
-      await evaluate(`${match}.click()`)
-      const transcript = "document.querySelector('[data-live-conversation]')?.innerText"
-      await until(`${transcript}?.includes(${JSON.stringify(text)})`, text)
-      await settle()
-      assert.equal((await evaluate(transcript)).includes(text === totals ? receipts : totals), false)
-      assert.equal(await evaluate("document.querySelector('textarea').value"), draft)
-    }
-    await open(local, totals, "")
-    await evaluate("document.querySelector('textarea').focus()")
-    await page.insertText("Local note")
-    await open(remote, receipts, "")
-    await evaluate("document.querySelector('textarea').focus()")
-    await page.insertText("Studio note")
-    await open(local, totals, "Local note")
-    await capture("collision-local")
-    await open(remote, receipts, "Studio note")
-    await capture("collision-remote")
-    console.log("Account Threads UI: independent history and unsent drafts for two journals with one ID")
-  }
   clearTimeout(watchdog)
   app.exit(0)
 }

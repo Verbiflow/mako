@@ -27,7 +27,7 @@ const shutdownRequest = z.lazy(() => z.object({ type: z.literal("app-shutdown"),
 type WireValue = z.infer<ReturnType<typeof z.json>>
 type SharedSnapshot = LiveSnapshot | WireValue
 /** A routed call's value comes as its owner encoded it, and goes on to the caller unread. */
-export type ConversationRoutingResult = { handled: false; local?: true } | { handled: true; value: EncodedValue }
+export type ConversationRoutingResult = { handled: false } | { handled: true; value: EncodedValue }
 interface Peer {
   ids: Set<string>
   stop?: () => void

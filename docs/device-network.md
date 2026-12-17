@@ -28,13 +28,9 @@ move to the cloud carries is [cloud-experience.md](cloud-experience.md). This pa
 The account lists Sessions. Desktop calls name a conversation, and two independent journals can have the
 same conversation ID. The desktop checks its journal's Thread and Session before routing. A matching move
 still follows its owner. A conflicting device's listing cannot replace a local journal or direct that device's
-forwarded call into it. Each remote desktop Session with a conflicting ID has its own viewer address,
-bound to the account, device, generation, Thread, Session, harness and journal. Both desktops need to
-recognize these addresses. The owner checks its current listing and sharing permission before dispatch.
-A viewer remembers a digest of the conflict so a relist or restart cannot redirect an old tab or attach an
-ambiguous draft. It leaves the old draft in place. Display pages, subscriptions and waiting messages still
-use the original journal and owner. Two conflicting Sessions on the same publishing device cannot be
-distinguished on its event stream and are withheld. A transfer in progress cannot authorize a new address.
+forwarded call into it. With no local placement to distinguish two Sessions, the desktop withholds that
+row and refuses calls for it. Open each Thread on its own device. A viewer that had already opened one
+Session can follow it again when the listing is unambiguous. Its tab cannot switch to the other Session.
 
 On the desktop, opening a listed Thread uses its conversation ID. A project's **+** opens a fresh composer tab.
 The destination under the message starts on this computer for a local project. For a project listed only on

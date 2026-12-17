@@ -1774,7 +1774,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         workStarted: (_conversationId, threadId, carrier) => doneEndsAtWork({ store: threads.store, emit }, threadId, carrier),
         threads: () => threads.store ?? undefined,
         returning: (cloudThread) => late.cloudReturns?.returning(cloudThread),
-        peerHistory: () => peerHistory(),
         hasJournal: id => !!late.conversations?.live.session(id),
         keepsNative: (harness, nativeId, folder) => catalog.keepsNative(harness, nativeId, folder),
         // A message that waited in the account for one of this Mac's Sessions while it was off: sent here now, under
@@ -4859,7 +4858,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         }
       }
       const cloud = await cloudConversations?.route(channel, args)
-      return cloud?.handled || cloud?.local ? cloud : opened.route(channel, args)
+      return cloud?.handled ? cloud : opened.route(channel, args)
     },
     presentHistory: (value) => opened.history.present(value),
     file: (request, client = "web") => withHostClient(client, () => readWindowFile(request, withHost, renditions, owned)),

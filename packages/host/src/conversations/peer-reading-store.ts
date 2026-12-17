@@ -1,4 +1,3 @@
-import { journalId } from "../contracts/placed-view.js"
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -55,7 +54,7 @@ function digest(value: string | (string | number | undefined)[]): string {
 
 export function readingId(key: PeerReadingKey): string {
   const { account, device, generation, thread, session, conversation, harness, nativeId, parent } = key
-  return digest([account, device, generation, thread, session, journalId(conversation), harness, nativeId, parent?.thread, parent?.session, parent?.conversation])
+  return digest([account, device, generation, thread, session, conversation, harness, nativeId, parent?.thread, parent?.session, parent?.conversation])
 }
 
 export function readingRevision(row: PeerReadingRow): string {

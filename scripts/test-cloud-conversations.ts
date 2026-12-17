@@ -776,22 +776,6 @@ test("a new Thread started here on another device starts in that device's checko
   assert.equal(corrected.rail?.project?.folder, "/home/ana/renamed")
   assert.equal(corrected.rail?.source?.conversation, corrected.session.id)
   assert.deepEqual(calls.map(call => call.channel), Array(3).fill("mako:live-start"))
-
-  // The same folders on another desktop cannot lend their Files or Changes to this Session.
-  const other = { ...listed, session: randomUUID(), thread: randomUUID(), runsOn: { kind: "device" as const, deviceId: randomUUID() } }
-  for (const listener of listeners) listener({ seq: 3, event: { type: "sessions-listed", sessions: [other] } })
-  await assert.rejects(workspace.call("mako:git-status", []), AdmissionRefusedError)
-  const view = router.summaries().find(item => item.sessionId === listed.session)
-  assert.ok(view && view.session.id !== listed.conversation)
-  const resolved = await router.folder(view.session.id)
-  assert.ok(resolved)
-  calls.length = 0
-  await resolved.call("mako:files-folders", [[""]])
-  await resolved.call("mako:git-status", [])
-  assert.deepEqual(calls.map(item => hostCallSchema("mako:peer-workspace").parse(item.args)[0].source), [source, source])
-  for (const listener of listeners) listener({ seq: 4, event: { type: "sessions-unlisted", sessions: [listed.session] } })
-  await assert.rejects(resolved.call("mako:git-status", []), AdmissionRefusedError)
-  assert.equal(calls.length, 2)
 })
 
 for (const matches of [true, false])
@@ -2609,86 +2593,6 @@ test("a quiet device's rows are listed as it left them, but none at work or wait
   assert.deepEqual(states().slice(0, 2), [["ready", undefined], ["ready", undefined]], "and quiet again")
 })
 
-for (const harness of ["codex", "claude"])
-  test(`three desktops can open each independent journal with one ID, second harness ${harness}`, async () => {
-    const { gateway, account } = await cloudMachine()
-    const id = randomUUID()
-    const now = Date.now() - 8 * 86400_000
-    const at = new Date(now).toISOString()
-    const device = () => ({ id: randomUUID(), name: "Desktop", kind: "desktop" })
-    const devices = [device(), device(), device()]
-    const owners = devices.slice(0, 2).map(({ id: deviceId }, i) => {
-      const store = new ThreadStore(join(scratch, deviceId + ".sqlite"), { now: Date.now, realPath: path => path })
-      after(() => store.close())
-      const provider = i ? harness : "codex"
-      const placement = store.registerJournal({ conversationId: id, createdAt: now, harness: provider, bindings: [] }, store.person())
-      const row: ListedSession = {
-        ...placement, conversation: id, harness: provider, state: "idle", generation: 1,
-        runsOn: { kind: "device", deviceId }, createdAt: at, activityAt: at, listedAt: at,
-      }
-      const snapshot: LiveSnapshot = {
-        session: { id, harness: provider, cwd: CLONE, status: "closed", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
-        threadId: row.thread, sessionId: row.session, revision: 1, createdAt: now, base: null, requests: [], permissions: [],
-        blocks: [{ type: "text", id: "answer", text: "Report " + i }],
-      }
-      return { store, row, snapshot }
-    })
-    const sessions = owners.map(owner => owner.row)
-    const desks = await Promise.all(devices.map(async ({ id: current }, i) => {
-      const owner = owners[i]
-      const client = await gateway.connectClient({ kind: "client", client: "desktop", deviceId: current })
-      const { router } = conversations({
-        ...account, deviceId: async () => current, cloudBlocked: async () => "no-cloud",
-        sessionEnrollment: () => current, currentDevice: () => ({ account: "account", device: current, origin: "https://example.com", revision: 1 }),
-        devices: async () => ({ current, devices }), session: () => sessionOf(client),
-        sessionListings: async () => ({ sessions: i % 2 ? sessions.slice().reverse() : sessions, seq: 1 }),
-        onThreadListings: () => () => {},
-      }, join(scratch, current, "routes.json"), undefined, undefined, undefined, {
-        threads: () => owner?.store, peerFolder: join(scratch, current),
-        peerHistory: () => owner && {
-          enrollment: current, store: owner.store, hidden: new Set(), summary: key => key === id ? owner.snapshot : undefined,
-          published: { threads: new Set([owner.row.thread]), sessions: new Set([owner.row.session]), conversations: new Set([id]), natives: new Map(), review: false },
-        },
-      })
-      await router.start()
-      const list = () => router.summaries(owner && [owner.snapshot])
-      await until("both journals", () => list().length === 2)
-      const dispatched: unknown[][] = []
-      if (owner) {
-        const runtime = await serveHostThroughGateway(await gateway.connectRuntime(), {
-          runtimeId: "d-" + current, build: "test",
-          invoke: (channel, args, caller = "web") => withHostClient(caller, async () => {
-            assert.ok(channel === "mako:live-snapshot" || channel === "mako:live-prompt")
-            const parsed = hostCallSchema(channel).parse(args)
-            assert.deepEqual(await router.route(channel, parsed), { handled: false, local: true })
-            assert.equal(parsed[0], id)
-            dispatched.push(parsed)
-            return encodeRuntimeValue(channel === "mako:live-snapshot" ? owner.snapshot : undefined)
-          }),
-        })
-        after(() => runtime.close())
-      }
-      return { router, list, dispatched }
-    }))
-    await Promise.all(desks.flatMap(({ router, list }) => list().filter(item => item.elsewhere).map(async item => {
-      const key = item.session.id
-      const target = owners.find(owner => owner.row.session === item.sessionId)!
-      const result = await router.route("mako:live-snapshot", [key])
-      assert.ok(result.handled)
-      assert.deepEqual(decodeRuntimeValue(result.value), { ...target.snapshot, session: { ...target.snapshot.session, id: key } })
-    })))
-    const viewer = desks[2]!
-    assert.equal(new Set(viewer.list().map(row => row.session.id)).size, 2)
-    for (const [i, owner] of owners.entries()) {
-      const key = viewer.list().find(row => row.sessionId === owner.row.session)!.session.id
-      const request = randomUUID()
-      await viewer.router.route("mako:live-prompt", [key, request, "Continue", []])
-      assert.deepEqual(desks[i]!.dispatched.map(args => args.slice(0, 2)), [[id], [id], [id, request]])
-      await assert.rejects(withHostClient("gateway:desktop:" + devices[2]!.id, () =>
-        desks[1 - i]!.router.route("mako:live-prompt", [key, request, "Wrong owner", []])), AdmissionRefusedError)
-    }
-  })
-
 test("two owners keep unrelated journals with one conversation ID and a third desktop never guesses", async () => {
   const { account } = await cloudMachine()
   const id = randomUUID()
@@ -2735,17 +2639,14 @@ test("two owners keep unrelated journals with one conversation ID and a third de
     ["mako:thread-watched", [id, true]], ["mako:live-state", [id]], ["mako:read-live-file", [id, CLONE]],
     ["mako:live-prompt", [id, randomUUID(), "test", []]], ["mako:live-cancel", [id]],
   ]
-  for (const rows of [[b.row, a.row], [a.row, b.row]]) for (const [mine, other] of [[a, b], [b, a]] as const) {
-    const { router, change, sent } = await open(rows, mine)
+  for (const [mine, other] of [[a, b], [b, a]] as const) {
+    const { router, change, sent } = await open([a.row, b.row], mine)
     const local: LiveSummary = {
       session: { id, harness: mine.row.harness, nativeId: mine.row.nativeId, cwd: CLONE, status: "closed",
         connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
       threadId: mine.row.thread, sessionId: mine.row.session, revision: 1, createdAt: Date.parse(now),
     }
-    assert.deepEqual(router.summaries([local]).filter(summary => summary.session.id === id), [{ ...local, separateDraft: true }])
-    const remote = router.summaries([local]).find(item => item.sessionId === other.row.session)
-    assert.ok(remote?.elsewhere && remote.session.id !== id, "the other owner's Session has a separate address")
-    assert.equal(router.listedRow(remote.session.id)?.conversation, id)
+    assert.deepEqual(router.summaries([local]).filter(summary => summary.session.id === id), [local])
     assert.equal(router.has(id), false, "a remote row would replace the local journal at boot")
     assert.equal(router.listedRow(id)?.session, mine.row.session)
     await assert.rejects(router.cloudThreadOf({ conversationId: id, sessionId: other.row.session }), AdmissionRefusedError)
@@ -2762,7 +2663,6 @@ test("two owners keep unrelated journals with one conversation ID and a third de
     change({ seq: 3, event: { type: "sessions-listed", sessions: [{ ...other.row, state: "working" }] } })
     assert.equal(router.has(id), false)
     assert.deepEqual(sent, [])
-    if (rows[0] === b.row) continue
     // A matching move may route this same journal elsewhere despite the unrelated row.
     const target = { kind: "device" as const, device: DeviceIdSchema.parse(marker.runsOn.deviceId) }
     const move = MoveIdSchema.parse(randomUUID())
@@ -2776,17 +2676,8 @@ test("two owners keep unrelated journals with one conversation ID and a third de
     assert.ok(away?.elsewhere && away.sessionId === mine.row.session)
     assert.equal(router.listedRow(id)?.session, mine.row.session)
   }
-  const addresses = new Map<string, string>()
   for (const rows of [[a.row, b.row], [b.row, a.row]]) {
     const { router, sent } = await open(rows)
-    for (const row of rows) {
-      const target = router.summaries().find(item => item.sessionId === row.session)
-      assert.ok(target && target.session.id !== id)
-      assert.equal(router.listedRow(target.session.id)?.session, row.session)
-      assert.equal(target.session.id, addresses.get(row.session) ?? target.session.id)
-      addresses.set(row.session, target.session.id)
-    }
-    assert.equal(new Set(addresses.values()).size, 2)
     assert.equal(router.has(id), false)
     assert.equal(router.listedRow(id), undefined)
     await assert.rejects(router.cloudThreadOf({ conversationId: id }), AdmissionRefusedError)
@@ -2807,9 +2698,7 @@ test("two owners keep unrelated journals with one conversation ID and a third de
   assert.deepEqual(sent, [])
   change({ seq: 4, event: { type: "sessions-listed", sessions: [a.row] } })
   change({ seq: 5, event: { type: "sessions-unlisted", sessions: [b.row.session] } })
-  assert.equal(router.summaries().find(row => row.sessionId === a.row.session)?.session.id, addresses.get(a.row.session))
-  assert.equal(router.has(id), false, "never give the old address to either survivor")
-  await assert.rejects(router.route("mako:live-state", [addresses.get(b.row.session)]), AdmissionRefusedError)
+  assert.equal(router.summaries().find(row => row.session.id === id)?.sessionId, a.row.session)
 })
 
 for (const via of ["gateway", "direct"]) {

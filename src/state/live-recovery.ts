@@ -1,4 +1,3 @@
-import { placedView } from "@mako/host/contracts/placed-view"
 import { cloudHold, cloudRecovery, releaseCloud } from "./cloud-recovery"
 import { isHostReadTimeout } from "@/lib/quiet-retry"
 import { rosterChildren } from "@mako/host/contracts/children"
@@ -1113,16 +1112,8 @@ export function hydrateLiveSummaries(
  * reconnect's read again. Boot and a reconnect select and open after; a listing selects nothing.
  */
 function admitLiveSummaries(summaries: LiveListing[], mode: "boot" | "reconnect" | "listing"): void {
-  // Quarantine an old bare draft without moving or erasing it. A late collision can
-  // arrive by itself while the local composer is already mounted.
-  const split = new Set<string>()
-  for (const summary of summaries) {
-    const address = placedView(summary.session.id)
-    if (address) split.add(address.conversation)
-    else if (summary.separateDraft) split.add(summary.session.id)
-  }
   // One change to the store for the whole list (`admitAcpConversations`), said while the door is open for each of them.
-  receiveLiveList([...summaries.map((summary) => summary.session.id), ...split], () => admitAcpConversations(() => {
+  receiveLiveList(summaries.map((summary) => summary.session.id), () => admitAcpConversations(() => {
     for (const summary of summaries) {
       if (summary.readRefusal !== undefined) {
         accessChanged(summary, summary.readRefusal)
@@ -1130,14 +1121,6 @@ function admitLiveSummaries(summaries: LiveListing[], mode: "boot" | "reconnect"
       }
       const said: Received = { from: "said", revision: summary.revision, ...(summary.epoch && { epoch: summary.epoch }) }
       receiveLive(summary.session.id, said, () => admitSummary(summary, mode === "reconnect" || (mode === "listing" && !rosterOnly(summary))))
-    }
-    for (const id of split) {
-      const local = acpStore.get().conversations[id]
-      if (local?.kind === "live" && !local.elsewhere && local.draftKey === id) {
-        receiveLive(id, { from: "answer" }, () => replaceAcpConversation(id, {
-          ...local, draftKey: "journal:" + JSON.stringify([local.threadId, local.sessionId, id]),
-        }))
-      }
     }
   }))
 }
@@ -1253,7 +1236,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
   replaceAcpConversation(summary.session.id, {
     kind: "live",
     key: summary.session.id,
-    draftKey: previous?.draftKey ?? summary.session.id,
+    draftKey: summary.session.id,
     session: summary.session,
     hasSessionQuestions: summary.hasSessionQuestions,
     harness: summary.session.harness,
