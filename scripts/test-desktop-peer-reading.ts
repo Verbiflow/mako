@@ -16,7 +16,7 @@ import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { withHostClient } from "@mako/host/base/host-client"
 import { compactLiveBatch, isCompactBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import { LiveHistoryReadSchema, readHistoryParts } from "@mako/host/contracts/live-history"
+import { LiveHistoryReadSchema, readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { Git } from "@mako/git"
@@ -26,8 +26,10 @@ import { AgentHost } from "@mako/host/workspaces/agent-host"
 import { childBackend } from "@mako/host/workspaces/watch-backend"
 import { ArtifactPreviews, ConversationFiles, OwnedFiles } from "@mako/host/workspaces/index"
 import { TurnMedia } from "@mako/host/media/index"
+import { mergedBase } from "@mako/host/conversations/stream-merging"
+import { turnMedia } from "@mako/sessions/turn-media"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
-import { imageReference, toolImageMime } from "@mako/host/conversations/tool-images"
+import { imageReference, retainedPreview, toolImageMime } from "@mako/host/conversations/tool-images"
 import { assetDigest } from "@mako/host/contracts/retained-image"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
 import { PeerArtifacts } from "@mako/host/conversations/peer-artifacts"
@@ -75,7 +77,7 @@ async function pair(t: TestContext, count = 1, options: {
   smallTree?: boolean
   giantEntry?: boolean
   includeChildren?: boolean
-  publishOutputs?: (media: TurnMedia, row: ListedSession, root: string, blocks: LiveSnapshot["blocks"]) => Promise<void>
+  publishOutputs?: (media: TurnMedia, row: ListedSession, root: string, blocks: LiveSnapshot["blocks"], snapshot: LiveSnapshot) => Promise<void>
   mixed?: boolean; old?: boolean; busy?: boolean | "waiting"; oldChildren?: boolean; native?: boolean; long?: boolean; queue?: boolean
 } = {}) {
   const root = await mkdtemp(join(await realpath(tmpdir()), "desktop-reading-"))
@@ -312,11 +314,11 @@ async function pair(t: TestContext, count = 1, options: {
       [view.session.harness + "\n" + view.session.nativeId, view.sessionId!])), review: false,
   }
   if (publishing && options.publishOutputs) {
-    await options.publishOutputs(publishing.media, row, root, publishing.snapshot.blocks)
+    await options.publishOutputs(publishing.media, row, root, publishing.snapshot.blocks, publishing.snapshot)
     if (options.includeChildren) for (const { child } of agents) {
       const listed = { ...row, thread: child.thread, session: child.session, conversation: child.conversation, harness: "claude" }
       const view = page(listed)
-      await options.publishOutputs(publishing.media, listed, root, view.blocks)
+      await options.publishOutputs(publishing.media, listed, root, view.blocks, view)
       published.set(child.conversation, view)
     }
   }
@@ -697,6 +699,72 @@ test("desktop tool images survive an old journal and an offline restart without 
   await assert.rejects(d.bridge.readLiveFile(id, imageReference(paths[0]!)))
 })
 
+test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {
+  const jpeg = await sharp({ create: { width: 480, height: 300, channels: 3, background: "#326678" } }).jpeg().toBuffer()
+  const paths: string[] = []
+  const entries: LiveSnapshot["blocks"] = []
+  const d = await pair(t, 1, { harness: "claude", publishOutputs: async (_, row, root, blocks, snapshot) => {
+    blocks.length = 0
+    for (let i = 0; i < 583; i++) {
+      if (i % 3 === 0 || i < 15) blocks.push({ type: "event", label: "Progress" })
+      if (i >= 370 && i < 375) {
+        const bytes = Buffer.concat([jpeg], 63000 + (i - 370) * 17000)
+        const { entry, attachment, path } = toolImage(root, bytes)
+        paths.push(path)
+        blocks.push(entry)
+        entries.push({ ...entry, attachments: [{ ...attachment, source: { kind: "inline", data: bytes.toString("base64") } }] })
+      } else {
+        const event = { type: "event" as const, id: String(i), label: "Step " + i }
+        entries.push(event)
+        blocks.push(event)
+      }
+    }
+    assert.equal(blocks.length, 788)
+    snapshot.baseCoveredBlocks = blocks.length
+    snapshot.baseLiveStart = 0
+    snapshot.base = mergedBase({ ref: { harness: "claude", nativeId: "session", path: "fixture" },
+      start: 0, total: entries.length, hasEarlier: false, entries }, blocks, blocks.length, 0).base
+    const writer = new LiveJournal(join(root, "conversations"), row.conversation)
+    try { writer.commit(snapshot) } finally { writer.close() }
+  } })
+  const id = d.row.conversation
+  const read = async () => {
+    const first = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+    assert.ok(first.history)
+    const token = first.history.token
+    let before = first.history.before
+    const all = [...first.base?.entries ?? []]
+    while (before) {
+      const input = { kind: "earlier" as const, token, before }
+      const page = await readHistoryParts<LiveHistoryPage>(input, part => d.bridge.liveRead(id, part))
+      all.unshift(...page.base?.entries ?? [])
+      before = page.history.before
+    }
+    return all
+  }
+  const began = performance.now()
+  const live = await read()
+  const ms = performance.now() - began
+  const media = turnMedia(live, "claude")
+  assert.equal(live.length, 583)
+  assert.deepEqual(media.map(item => item.path), paths)
+  assert.ok(!JSON.stringify(live).includes(jpeg.toString("base64").slice(0, 128)))
+  assert.ok(entries.some(entry => entry.type === "tool" && entry.attachments?.[0]?.source.kind === "inline"))
+  await d.filled(10)
+  d.state.cold = true
+  for (const path of paths) {
+    assert.ok(d.reader.imageRow(id, path)! > 400)
+    assert.equal((await d.bridge.readLiveFile(id, path, "preview")).generatedSha256, assetDigest(path))
+  }
+  await d.offline()
+  const calls = d.calls.length
+  const saved = turnMedia(await read(), "claude")
+  assert.deepEqual(saved.map(item => item.path), paths.map(imageReference))
+  for (const item of saved) assert.ok((await d.bridge.readLiveFile(id, item.path!)).previewUrl)
+  assert.equal(d.calls.length, calls)
+  t.diagnostic(JSON.stringify({ ms, saved: saved.length, calls: d.calls.length - calls }))
+})
+
 test("a previously paged tool image rechecks one old journal row, never treating its position as a grant", async t => {
   const d = await pair(t)
   const { root, snapshot, read } = await d.output()
@@ -737,6 +805,14 @@ test("only verified inline tool results can leave their conversation", async t =
   const id = d.row.conversation
   const bytes = Buffer.from("ffd8ffe000104a464946", "hex")
   const { assets, entry, path, attachment } = toolImage(root, bytes)
+  const native = { ...entry, attachments: [{ ...attachment, source: { kind: "inline" as const, data: bytes.toString("base64") } }] }
+  for (const unrelated of [
+    { ...entry, id: "other" }, { ...entry, status: "failed" }, { ...entry, unfinished: true as const },
+    { ...entry, attachments: [{ ...attachment, mimeType: "image/png" }] },
+    { ...entry, attachments: [{ ...attachment, source: { kind: "file" as const, path, originalPath: path } }] },
+    { ...entry, attachments: [attachment, attachment] },
+    { ...toolImage(root, Buffer.concat([bytes, bytes])).entry, id: entry.id },
+  ]) assert.equal(retainedPreview(native, unrelated), native)
   const lookup = (file = path) => withHostClient("gateway:desktop:fixture", () => read(id, file, "preview"))
   snapshot.blocks.push({ type: "text", text: `![](${path})` }, { type: "tool", status: "completed", id: "guess", input: path, output: path })
   assert.ok((await lookup()).withheld)

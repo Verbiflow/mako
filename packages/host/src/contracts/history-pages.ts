@@ -47,6 +47,8 @@ export class HistoryVersions {
 export interface HistoryBlocks {
   readonly length: number
   at(index: number): Entry | undefined
+  /** The owner can substitute retained references for inline bytes before a saved preview is measured. */
+  saved?(entry: Entry, index: number): Entry
   before(index: number, covered: number): PageCounts
 }
 
@@ -119,7 +121,7 @@ export function historyPage(token: string, source: LiveSnapshot, before: LiveHis
   if (blockStart === covered) {
     while (baseStart > baseOrigin && entries.length + blocks.length < PAGE_ITEMS) {
       const original = source.base!.entries[baseStart - baseOrigin - 1]!
-      const preview = previewSaved(original)
+      const preview = previewSaved(live.saved?.(original, baseStart - 1) ?? original)
       const entry = preview.type === "tool" && isPartial(preview) ? { ...preview, historyVersion: versions.of(original) } : preview
       const size = JSON.stringify(entry).length
       if (entries.length + blocks.length > 0 && chars + size > PAGE_CHARS) break
