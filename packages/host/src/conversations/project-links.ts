@@ -31,7 +31,7 @@ export class ProjectLinks {
   }
 
   private saving = Promise.resolve()
-  private revision = 0
+  private policyLifetime = new AbortController()
   private published: { folders: Iterable<string>; profile: string; keys: Map<string, string> } | undefined
 
   private indexed(folders: Iterable<string>, account: string, device: string) {
@@ -56,11 +56,16 @@ export class ProjectLinks {
     return new Set(pausedKeys.parse(JSON.parse(stored)))
   }
 
+  /** A checkout or worktree captures this before its first permission check. */
+  signal() {
+    return this.policyLifetime.signal
+  }
+
   async enabled(account: string, device: string, owner: string, folder: string) {
-    const revision = this.revision
+    const lifetime = this.signal()
     await this.saving
     const paused = await this.paused(account, device)
-    return revision === this.revision && !paused.has(key(account, owner, folder))
+    return !lifetime.aborted && !paused.has(key(account, owner, folder))
   }
 
   async sync(scope: ProjectSyncScope, enabled?: boolean) {
@@ -72,7 +77,6 @@ export class ProjectLinks {
       const paused = await this.paused(account, device)
       return keys.every(id => !paused.has(id))
     }
-    this.revision++
     const saving = this.saving.then(async () => {
       const paused = await this.paused(account, device)
       for (const id of keys) {
@@ -84,6 +88,9 @@ export class ProjectLinks {
       await writeFileAtomically(file, JSON.stringify([...paused]), { mode: 0o600 })
     })
     this.saving = saving.catch(() => {})
+    const previous = this.policyLifetime
+    this.policyLifetime = new AbortController()
+    previous.abort()
     await saving
     return enabled
   }

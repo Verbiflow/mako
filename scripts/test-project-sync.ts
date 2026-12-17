@@ -66,7 +66,12 @@ try {
     }
     const checking = sync.prepare(request, () => true).catch(() => undefined)
     await entered.promise
-    await sync.setting(scope, false)
+    const pending = links.signal()
+    const off = sync.setting(scope, false)
+    assert.equal(pending.aborted, true, "the worktree and project gates close before the write")
+    await off
+    assert.equal(links.signal().aborted, false)
+    assert.equal(await links.enabled(source.account, scope.device, source.device, request.folder), false)
     resume.resolve()
     assert.equal(await checking, undefined)
     connected = false
