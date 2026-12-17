@@ -2,9 +2,8 @@ import { lstat, stat } from "node:fs/promises"
 import { isAbsolute, join, sep } from "node:path"
 import type { Git, PreviewReader } from "@mako/git"
 import { callDigest, CarriedAuthSchema, type CarriedAuth } from "@mako/protocol/device-trust"
-import { PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED as workspaceChanged } from "../contracts/host-connection.js"
+import { PEER_FILES_DENIED } from "../contracts/host-connection.js"
 import { hostClient } from "../base/host-client.js"
-import { hostLog } from "../base/host-log.js"
 import { onWindows } from "../base/platform.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import type { JsonValue } from "../contracts/json.js"
@@ -17,7 +16,7 @@ import { confinedRoots, openConfined, secretPath, verifyReturningWorktree, type 
 import type { PeerHistoryAccess } from "./peer-history-access.js"
 import { withPublishedProject } from "./synced-project.js"
 
-export { workspaceChanged }
+export const workspaceChanged = "The remote workspace changed. Reopen the Thread from the sidebar."
 export type WorkspacePermission = (device: string, thread: string, digest: string, proof?: CarriedAuth) => Promise<() => Promise<boolean>>
 
 export function workspaceDigest({ source, folder, cwd, root, channel, args }: PeerWorkspaceRead) {
@@ -103,31 +102,24 @@ interface WorkspaceOwner {
   permission: WorkspacePermission
 }
 
-// The remote caller gets the same refusal for every check. Keep only the failing
-// step with the owner's call correlation so diagnosing it never needs a path.
-function changed(check: string, cause?: unknown) {
-  hostLog("peer-workspace", "the workspace check failed", { check })
-  return new Error(workspaceChanged, { cause })
-}
-
 async function checkout(cwd: string) {
   const [actual] = await confinedRoots([cwd])
-  if (!actual || secretPath(actual) || folderKey(actual) !== folderKey(cwd)) throw changed("checkout")
+  if (!actual || secretPath(actual)) throw new Error(workspaceChanged)
+  if (folderKey(actual) !== folderKey(cwd)) throw new Error(workspaceChanged)
   const info = await stat(actual, { bigint: true })
-  if (!info.isDirectory()) throw changed("directory")
+  if (!info.isDirectory()) throw new Error(workspaceChanged)
   return [actual, info.dev, info.ino].join("\n")
 }
 
 export async function readPeerWorkspace(request: PeerWorkspaceRead, proof: JsonValue | undefined, owner: WorkspaceOwner) {
   const { channel, source, cwd, root } = request
   const caller = hostClient()
-  if (!caller.startsWith("gateway:desktop:") || !peerWorkspaceRead(channel) || !linkableLocalFolder(cwd, onWindows()))
-    throw changed("request")
-  if (!await owner.current()) throw changed("listing")
+  if (!caller.startsWith("gateway:desktop:") || !peerWorkspaceRead(channel) || !linkableLocalFolder(cwd, onWindows()) || !await owner.current())
+    throw new Error(workspaceChanged)
   const device = caller.slice("gateway:desktop:".length)
   if (!device || device === source.device) throw new Error(PEER_FILES_DENIED)
   return withPublishedProject(owner.access, owner.store, request, async (actual, place) => {
-    if (cwd !== actual) throw changed("session folder")
+    if (cwd !== actual) throw new Error(workspaceChanged)
     const allowed = await owner.permission(device, source.thread, await workspaceDigest(request), proof === undefined ? undefined : CarriedAuthSchema.parse(proof))
     if (!await allowed() || !await owner.current()) throw new Error(PEER_FILES_DENIED)
     const before = await checkout(cwd)
@@ -135,25 +127,25 @@ export async function readPeerWorkspace(request: PeerWorkspaceRead, proof: JsonV
     const registered = members()
     for (const row of registered) {
       if (row.thread !== place || !pathInside(checkoutOf(row), cwd) ||
-          !linkableLocalFolder(row.path, onWindows()) || !linkableLocalFolder(row.repoRoot, onWindows())) throw changed("worktree placement")
+          !linkableLocalFolder(row.path, onWindows()) || !linkableLocalFolder(row.repoRoot, onWindows())) throw new Error(workspaceChanged)
       try { await verifyReturningWorktree(owner.git, row.path, row.repoRoot) }
-      catch (cause) { throw changed("worktree registration", cause) }
+      catch (cause) { throw new Error(workspaceChanged, { cause }) }
     }
     const registeredRoot = (path: string) => !registered.length || registered.some(row => folderKey(row.path) === folderKey(path))
-    if (root && !registeredRoot(root)) throw changed("registered root")
+    if (root && !registeredRoot(root)) throw new Error(workspaceChanged)
     const git = new WorkspaceGit(owner.git, cwd)
     // A folder inside an unrelated parent repository must not expose its ancestor's files.
     const repository = await owner.git.openRepository(cwd)
-    if (repository && folderKey(repository.root) !== folderKey(cwd)) throw changed("repository boundary")
+    if (repository && folderKey(repository.root) !== folderKey(cwd)) throw new Error(workspaceChanged)
     const selecting = channel === "mako:git-select-repository"
     if (selecting) {
       const [folder, selected] = hostCallSchema(channel).parse(request.args)
-      if (folder !== cwd || root !== selected) throw changed("selection")
+      if (folder !== cwd || root !== selected) throw new Error(workspaceChanged)
     }
     const selected = root ? await git.selectRepository(cwd, root) : undefined
-    if (root && selected?.root !== root) throw changed("selected root")
+    if (root && selected?.root !== root) throw new Error(workspaceChanged)
     const answer = selected && (selecting || channel === "mako:git-status") ? selected : await reads[channel](request, git, owner.files)
-    if (channel.startsWith("mako:git-") && git.target !== cwd && !registeredRoot(git.target)) throw changed("target")
+    if (channel.startsWith("mako:git-") && git.target !== cwd && !registeredRoot(git.target)) throw new Error(workspaceChanged)
     if (JSON.stringify(members()) !== JSON.stringify(registered) || await checkout(cwd) !== before || !await owner.current() || !await allowed()) throw new Error(PEER_FILES_DENIED)
     return answer
   })

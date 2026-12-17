@@ -2227,8 +2227,6 @@ test("every Session the account lists is listed here, unopened and waking nothin
   assert.equal(shown(studioConversation)?.threadTitle, "Webhook retries", "a followed conversation's Thread is named as the list says")
   assert.deepEqual(told("live-listed").at(-1)?.summaries.map((summary: { session: { id: string }; threadTitle?: string }) => [summary.session.id, summary.threadTitle]), [[studioConversation, "Webhook retries"]], "and windows are told")
   assert.deepEqual(shown(studioConversation)?.session, followedBefore?.session, "what its batches said stands")
-  assert.equal(told("live-listed").at(-1)?.summaries[0]?.railOnly, true, "only this event updates the rail")
-  assert.equal(Object.hasOwn(shown(studioConversation)!, "railOnly"), false, "another window still needs a full listing")
 
   // The Studio's Session moved to the cloud: it leaves the Studio, and is listed where it runs now.
   say({ seq: 10, event: { type: "sessions-listed", sessions: [row(studioConversation, { kind: "cloud", threadId: theirs }, "idle", { generation: 3, session: onStudio("idle").session })] } })

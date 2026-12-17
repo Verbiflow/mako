@@ -4,7 +4,6 @@ import { peerGrant, type PeerHistoryAccess } from "./peer-history-access.js"
 import type { CarriedAuth } from "@mako/protocol/device-trust"
 import { peerWorkspaceRead, workspaceChanged, workspaceDigest } from "./peer-workspace.js"
 import type { RecentProjects } from "./recent-projects.js"
-import type { LiveListing } from "../contracts/host-events-boot.js"
 import type { ProjectRequest } from "../contracts/synced-project.js"
 import { HostCallInputs } from "../contracts/host-call-inputs.js"
 import { prepareFiles, type UploadCall } from "./prompt-files.js"
@@ -3814,7 +3813,7 @@ export class CloudConversations {
       }
     }
     for (const id of wanted.keys()) this.#startedOn.delete(id)
-    const listed: LiveListing[] = []
+    const listed: LiveSummary[] = []
     const everyRow = [...this.#list.sessions().values()]
     const quiet = this.#list.quiet()
     for (const [id, { row, threadId, runtime, where, quietSince, archived }] of wanted) {
@@ -3884,8 +3883,7 @@ export class CloudConversations {
         if (summary.threadTitle === undefined) delete named.threadTitle
         else named.threadTitle = summary.threadTitle
         known.summary = named
-        // This is a hint for this event only. A later window still boots from the full row.
-        listed.push({ ...named, railOnly: true })
+        listed.push(named)
         continue
       }
       if (known?.summary && known.nativeId === row.nativeId && JSON.stringify(known.summary) === JSON.stringify(summary)) continue

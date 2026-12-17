@@ -44,7 +44,7 @@ import { receiveControlActivity } from "@/state/control-preview"
 import { receiveControlPointer } from "@/state/control-pointer"
 import { hostConnectionStore, hostDisconnected } from "@/state/host-connection"
 import { hostWords, mend, type Mend } from "@/lib/mend"
-import { isHostReconnectingError, PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED, peerReadRefusal } from "@mako/host/contracts/host-connection"
+import { isHostReconnectingError, PEER_FILES_DENIED, peerReadRefusal } from "@mako/host/contracts/host-connection"
 import { UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
 import { bootMachine } from "@mako/host/contracts/desktop-boot"
 import { localProjectPath } from "@mako/host/contracts/local-folder"
@@ -1572,8 +1572,7 @@ export const actions = {
   async refreshGit(reason?: "focus") {
     const owner = store.get().elsewhere
     if (owner && (cloudHold(owner) || transcriptOwner(owner).generation !== store.get().workspaceOwner)) return
-    const failure = store.get().gitFailure
-    if (workspaceTransitionStore.get().kind !== "ready" || (reason === "focus" && (readingGit?.() || failure?.workspace || failure?.line === PEER_WORKSPACE_CHANGED))) return
+    if (workspaceTransitionStore.get().kind !== "ready" || (reason === "focus" && (readingGit?.() || store.get().gitFailure?.workspace))) return
     const current = beginGitRead()
     readingGit = current
     store.set({ gitFailure: undefined })
@@ -1591,8 +1590,6 @@ export const actions = {
       const line = sharing ? "Check access to this Thread’s workspace." : workspace ? PEER_FILES_DENIED : transient ? "Couldn’t refresh changes." : words
       const retry = mend(line, error, sharing ? "Refresh Thread" : workspace ? "Check access" : "Refresh changes", async () => {
         if (!current()) return
-        // A stale selection belongs to the old opening. Recheck the folder before choosing a member again.
-        if (owner && folder && words === PEER_WORKSPACE_CHANGED) return actions.openWorkspace(folder, owner)
         if (!sharing) return actions.refreshGit()
         if (acpStore.get().activeKey !== owner || !await hydrateLive(owner)) return
         // A confirmation notice may already have rebound every panel.

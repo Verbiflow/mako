@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { Git } from "@mako/git"
-import { followHostLog } from "@mako/host/base/host-log"
 import { withHostClient } from "@mako/host/base/host-client"
 import { readPeerWorkspace } from "@mako/host/conversations/peer-workspace"
 import { ArtifactPreviews } from "@mako/host/workspaces/artifact-previews"
@@ -51,7 +50,6 @@ async function verifyWorkspace(scratch: string) {
       linkedFile = "web site/other/outside.txt"
     }
     const published = { threads: new Set([source.thread]), sessions: new Set([source.session]), conversations: new Set([source.conversation]), natives: new Map() }
-    let listed = true
     let actual = cwd
     let allowed = true
     let checks = 0
@@ -68,7 +66,7 @@ async function verifyWorkspace(scratch: string) {
         store: store as never,
         // SAFETY: the synthetic Session has its live folder, publication and placement and no native ID.
         access: () => ({ store, published, enrollment: "live", hidden: new Set(), summary: () => ({ session: { cwd: actual } }) }) as never,
-        current: async () => listed,
+        current: async () => true,
         permission: async (device, thread) => {
           assert.equal(device, "viewer")
           assert.equal(thread, source.thread)
@@ -115,19 +113,10 @@ async function verifyWorkspace(scratch: string) {
       await assert.rejects(read("mako:git-status", [], { root: join(first, "app") }))
       await assert.rejects(read("mako:git-status", [], { source: { ...source, generation: 1 } }))
       await assert.rejects(read("mako:git-stage", [["new"]]))
-      const refused: string[] = []
-      const stop = followHostLog(line => { if (line.scope === "peer-workspace") refused.push(String(line.fields?.check)) })
-      listed = false
-      commands.length = 0
-      for (const channel of ["mako:git-status", "mako:list-files"]) await assert.rejects(read(channel), /workspace changed/)
-      assert.equal(commands.length, 0, "a listing mismatch stops before any Git process")
-      listed = true
       const member = rows.find(row => row.path === second)!
       const original = member.repoRoot
       member.repoRoot = join(folder, "app")
       await assert.rejects(read("mako:git-status"), /workspace changed/)
-      stop()
-      assert.deepEqual(refused, ["listing", "listing", "worktree placement"])
       member.repoRoot = original
       const plain = join(scratch, "notes")
       await mkdir(plain)

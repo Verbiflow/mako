@@ -1314,11 +1314,11 @@ test("concurrent peer status reads agree on the first member and respect explici
       held.resolve()
       await release.promise
     }
-    const late = tab.gitStatus()
+    const late = status()
     await held.promise
     for (let n = 0; n < 100; n++) tab.elsewhereChanged(d.row.conversation)
     if (change === "select") {
-      const chosen = await tab.elsewhere!.call("mako:git-select-repository", [cwd, members[1]])
+      const chosen = await workspace.call("mako:git-select-repository", [cwd, members[1]])
       assert.ok(chosen !== "here")
       assert.partialDeepStrictEqual(decodeRuntimeValue(chosen.value), { root: members[1] })
     }
@@ -1329,70 +1329,12 @@ test("concurrent peer status reads agree on the first member and respect explici
       await tab.pushGit()
     }
     release.resolve()
-    if (change === "select") {
-      await assert.rejects(late, /workspace changed/)
-      assert.equal(tab.elsewhere?.gitRefused?.(), false, "the late failure belongs to the previous selection")
-    } else await late
+    if (change === "select") await assert.rejects(late, /workspace changed/)
+    else await late
     if (change === "activity") await t.waitFor(() => assert.equal(count(), before + 2))
     await new Promise<void>(resolve => setImmediate(resolve))
     assert.equal(count(), before + 2, change)
   }
-})
-
-test("an active peer keeps its selected repository across listings and stops automatic reads on a changed workspace", async t => {
-  const cwd = "/home/example/project"
-  const members = [cwd + "/api", cwd + "/web"]
-  const d = await pair(t, 0, { checkout: cwd, members, busy: true })
-  await d.filled()
-  const id = d.row.conversation
-  const events: HostEvent[] = []
-  const tab = new AgentHost("viewer", event => events.push(event), {
-    git: new Git(), previews: new ArtifactPreviews(() => []), watch: childBackend(), attachments: d.root,
-  })
-  t.after(() => tab.dispose())
-  const open = async () => {
-    const folder = await d.router.folder(id, cwd)
-    assert.ok(folder)
-    await tab.setCwd(cwd, folder)
-  }
-  await open()
-  const count = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
-  const select = () => tab.elsewhere!.call("mako:git-select-repository", [cwd, members[1]])
-  await select()
-  const listed = (n: number) => d.change({ type: "sessions-listed", sessions: [{ ...d.row, changedAt: new Date(d.now + n).toISOString() }] })
-  d.state.before = async channel => { if (channel === "mako:peer-workspace") listed(1) }
-  await tab.pushGit()
-  assert.partialDeepStrictEqual(events.at(-1), { type: "git", git: { root: members[1] } })
-  const before = count()
-  // An older owner returns only the sentence, with no structured error code.
-  d.state.before = async channel => {
-    if (channel === "mako:peer-workspace") throw new Error("The remote workspace changed. Reopen the Thread from the sidebar.")
-  }
-  await tab.pushGit()
-  for (let n = 2; n <= 67; n++) {
-    listed(n)
-    tab.elsewhereChanged(id)
-    await new Promise<void>(resolve => setImmediate(resolve))
-    await tab.elsewhere!.gitPending?.()?.catch(() => {})
-  }
-  console.log("67 separated changes with an invalid workspace", { calls: count() - before })
-  assert.equal(count() - before, 1)
-  await assert.rejects(tab.gitStatus(), /remote workspace changed/, "explicit reads still report the refusal")
-  d.state.before = async () => {}
-  await select()
-  await tab.pushGit()
-  assert.equal(count() - before, 4, "a fresh selection checks the owner and restores status")
-  d.state.before = async () => { throw new Error("The remote workspace changed. Reopen the Thread from the sidebar.") }
-  await assert.rejects(tab.elsewhere!.call("mako:git-status", []), /remote workspace changed/)
-  await tab.pushGit()
-  assert.equal(count() - before, 5, "a window's initial status also stops background reads")
-  await open()
-  d.state.before = async () => { throw new Error("temporary failure") }
-  await tab.pushGit()
-  d.state.before = async () => {}
-  await tab.pushGit()
-  assert.equal(count() - before, 7, "a new opening starts fresh and a transient error can recover")
-  assert.partialDeepStrictEqual(events.at(-1), { type: "git", git: { root: members[0] } })
 })
 
 test("a confirmed peer head rebinds a workspace opened under a persisted refusal", async t => {
