@@ -16,6 +16,7 @@ import { constants } from "node:buffer"
 import { createHash } from "node:crypto"
 import { statSync } from "node:fs"
 import { open, stat } from "node:fs/promises"
+import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { Entry, NativeRecordSample, UnreadRecord } from "./format.js"
 import type { RecordRef } from "./entries.js"
@@ -581,9 +582,9 @@ export async function walkFiles(
     }
     await Promise.all(
       entries.map(async (entry) => {
-        const path = `${dir}/${entry.name}`
-        if (entry.isDirectory()) return visit(path, depth + 1)
-        if (entry.isFile() && matches(entry.name)) found.push(path)
+        // The catalog and the reading-copy queue key the same file by its native path.
+        if (entry.isDirectory()) return visit(join(dir, entry.name), depth + 1)
+        if (entry.isFile() && matches(entry.name)) found.push(join(dir, entry.name))
       })
     )
   }

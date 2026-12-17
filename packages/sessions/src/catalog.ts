@@ -29,6 +29,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import {
   parseCache,
   CATALOG_CACHE_VERSION,
+  nativeTranscriptPath,
   type CacheEntry,
 } from "./catalog-cache.js"
 import { translatorBuilds } from "./translator.js"
@@ -2638,7 +2639,8 @@ export class SessionCatalog {
    * here, so the session is the one listed, held, sent and restored under the root's name. A path already under a root,
    * or one under none read through its links, stays as it is.
    */
-  private listedPath(path: string): string {
+  private listedPath(asked: string): string {
+    const path = nativeTranscriptPath(asked)
     if (this.ownerOf(path)) return path
     return underRoots(path, this.providers.flatMap((provider) => provider.roots())) ?? path
   }
