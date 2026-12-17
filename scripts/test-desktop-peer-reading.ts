@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
+import sharp from "sharp"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -25,8 +26,16 @@ import { AgentHost } from "@mako/host/workspaces/agent-host"
 import { childBackend } from "@mako/host/workspaces/watch-backend"
 import { ArtifactPreviews, ConversationFiles, OwnedFiles } from "@mako/host/workspaces/index"
 import { TurnMedia } from "@mako/host/media/index"
+import { LiveAssets } from "@mako/host/conversations/live-assets"
+import { imageReference, toolImageMime } from "@mako/host/conversations/tool-images"
+import { assetDigest } from "@mako/host/contracts/retained-image"
+import { reduceLiveUpdates } from "@mako/sessions/live-content"
 import { PeerArtifacts } from "@mako/host/conversations/peer-artifacts"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
+import { localGit } from "./lib/synced-project.js"
+import { placeLink, deviceCallArgs } from "@mako/host/conversations/place-link"
+import { desktopProjectSource, ProjectSync, publishedProject } from "@mako/host/conversations/project-sync"
+import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
 import { peerLocation, readPeerChunk, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
@@ -56,6 +65,7 @@ async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
   snapshot?: true | "base"
+  projectPublisher?: () => SessionPublisher | undefined
   checkout?: string
   members?: string[]
   harness?: string
@@ -265,6 +275,8 @@ async function pair(t: TestContext, count = 1, options: {
     } : undefined
     const artifacts = new PeerArtifacts({
       access, fin: (id, thread) => peerLocation(access, id, finLocation(row, agents, thread)),
+      toolImage: (id, path) => id === parent ? toolImageMime(join(root, "conversations"), id, path, reader.imageRow(id, path),
+        state.cold ? undefined : snapshot.blocks) : undefined,
       shown: (id, path) => { checked.push(path); return media.shownFile(id, path) },
       data, hide: value => value.replaceAll("private marker", "masked"), snapshot: async id => { await beforeSnapshot?.(); return id === parent ? snapshot : undefined },
     })
@@ -346,6 +358,13 @@ async function pair(t: TestContext, count = 1, options: {
         const file = await readOutput(id, String(args[1]), args[2] === "preview" ? "preview" : undefined)
         await state.before(id)
         return encodeRuntimeValue(file)
+      }
+      if (channel === "mako:project-source" && snapshot) {
+        const [request, mode] = hostCallSchema(channel).parse(args)
+        return encodeRuntimeValue(await desktopProjectSource({
+          git: snapshot.git,
+          current: async target => publishedProject(target, state.account, mac, options.projectPublisher?.()?.listed()),
+        }, snapshot.ownerLinks, snapshot.access, snapshot.store, request, mode))
       }
       if (channel === "mako:peer-workspace") {
         const [request, proof] = hostCallSchema(channel).parse(args)
@@ -450,7 +469,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { account, snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -608,6 +627,145 @@ test("only an older account echo from the same owner and placement can call for 
   announce(d.row)
   d.state.enrolled = false
   assert.equal(d.home.listingBehind(report), undefined)
+})
+
+function toolImage(root: string, bytes: Buffer) {
+  const assets = new LiveAssets(join(root, "conversations", "assets"))
+  const [entry] = reduceLiveUpdates([], assets.prepare({
+    kind: "tool", title: "Take a screenshot", id: randomUUID(), status: "completed",
+    attachments: [{ type: "attachment", name: "image", mimeType: "image/jpeg", source: { kind: "inline", data: bytes.toString("base64") } }],
+  }))
+  assert.ok(entry?.type === "tool")
+  const attachment = entry.attachments?.[0]
+  assert.ok(attachment?.source.kind === "file")
+  return { assets, entry, attachment, path: attachment.source.path }
+}
+
+test("desktop tool images survive an old journal and an offline restart without an owner path in the copy", async t => {
+  const jpeg = await sharp({ create: { width: 480, height: 300, channels: 3, background: "#347890" } }).jpeg().toBuffer()
+  const images = [63000, 77000, 96000, 112000, 134000].map(size => Buffer.concat([jpeg], size))
+  const paths: string[] = []
+  const d = await pair(t, 1, { publishOutputs: async (_, row, root, blocks) => {
+    for (const bytes of images) {
+      const { entry, path } = toolImage(root, bytes)
+      blocks.push(entry)
+      paths.push(path)
+    }
+    const writer = new LiveJournal(join(root, "conversations"), row.conversation)
+    try { writer.commit({ ...listedSummary(row, "Studio", undefined), requests: [], base: null, permissions: [], blocks }) }
+    finally { writer.close() }
+  } })
+  const id = d.row.conversation
+  await d.filled()
+  assert.ok(!JSON.stringify(d.saved()).includes("conversations"))
+  const before = d.state.bytes
+  const start = performance.now()
+  const previews = await Promise.all(paths.flatMap(path => Array.from({ length: 3 }, () => d.bridge.readLiveFile(id, path, "preview"))))
+  const liveMs = performance.now() - start
+  const wire = d.state.bytes - before
+  assert.equal(d.calls.filter(channel => channel === "mako:read-live-file").length, 5)
+  for (const [i, bytes] of images.entries()) {
+    const expected = createHash("sha256").update(bytes).digest("hex")
+    assert.equal(assetDigest(paths[i]!.replaceAll("/", "\\")), expected)
+    assert.equal(previews[3 * i]?.generatedSha256, expected)
+    assert.equal(previews[3 * i]?.previewUrl, "data:image/jpeg;base64," + bytes.toString("base64"))
+  }
+  d.state.cold = true
+  const reopened = performance.now()
+  for (const [i, path] of paths.entries()) assert.equal((await d.bridge.readLiveFile(id, path, i ? "preview" : undefined)).previewUrl, previews[3 * i]?.previewUrl)
+  const coldMs = performance.now() - reopened
+  await d.offline()
+  const calls = d.calls.length
+  const offline = await d.bridge.liveSnapshot(id)
+  const references = offline?.base?.entries.flatMap(entry => entry.type === "tool" ? entry.attachments ?? [] : [])
+  assert.equal(references?.length, 5)
+  const began = performance.now()
+  for (const [i, path] of paths.entries()) {
+    assert.deepEqual(references?.[i]?.source, { kind: "file", path: imageReference(path) })
+    assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, previews[3 * i]?.previewUrl)
+    assert.equal((await d.bridge.readLiveFile(id, path)).previewUrl, previews[3 * i]?.previewUrl)
+  }
+  t.diagnostic(JSON.stringify({ liveMs, wire, coldMs, offlineMs: performance.now() - began, additionalCalls: d.calls.length - calls }))
+  assert.equal(d.calls.length, calls)
+  await assert.rejects(d.bridge.readLiveFile(d.sibling.conversation, imageReference(paths[0]!)))
+  await assert.rejects(d.bridge.readLiveFile(id, imageReference(paths[0]! + "x")))
+  const db = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"))
+  try { db.prepare("UPDATE output_bytes SET content=zeroblob(length(content)) WHERE sha=?").run(assetDigest(paths[0]!)!) }
+  finally { db.close() }
+  await assert.rejects(d.bridge.readLiveFile(id, imageReference(paths[0]!)), /isn’t saved/)
+  d.state.enrolled = false
+  await assert.rejects(d.bridge.readLiveFile(id, imageReference(paths[0]!)))
+})
+
+test("a previously paged tool image rechecks one old journal row, never treating its position as a grant", async t => {
+  const d = await pair(t)
+  const { root, snapshot, read } = await d.output()
+  const id = d.row.conversation
+  const folder = join(root, "conversations")
+  const { entry, path } = toolImage(root, Buffer.from("ffd8ffe000104a464946", "hex"))
+  snapshot.blocks = [entry, ...Array.from({ length: 160 }, (_, i) => ({ type: "text" as const, text: String(i) }))]
+  const writer = new LiveJournal(folder, id)
+  try { writer.commit(snapshot) } finally { writer.close() }
+  d.state.cold = true
+  const lookup = () => withHostClient("gateway:desktop:fixture", () => read(id, path, "preview"))
+  assert.ok((await lookup()).withheld, "no walk back to a row the peer hasn't seen")
+  const journal = ColdJournal.open(folder, id)
+  assert.ok(journal)
+  const reader = d.reader
+  reader.released(id)
+  try {
+    const first = withHostClient("gateway:desktop:fixture", () =>
+      reader.capture(journal.snapshot, undefined, { journal, snapshot: journal.snapshot, still: () => true }))
+    assert.ok(first.history)
+    const token = first.history.token
+    assert.equal(reader.imageRow(id, path), undefined)
+    await withHostClient("gateway:desktop:fixture", () => reader.read(id, {
+      kind: "range", token, from: { blocks: 0, base: 0 }, to: { blocks: 1, base: 0 },
+    }, unexpected))
+    const index = reader.imageRow(id, path)
+    assert.equal(index, 0)
+    assert.ok((await lookup()).previewUrl)
+    assert.equal(toolImageMime(folder, id, path, index, [{ type: "text", text: path }]), undefined)
+  } finally {
+    reader.released(id)
+  }
+})
+
+test("only verified inline tool results can leave their conversation", async t => {
+  const d = await pair(t)
+  const { root, snapshot, read, artifacts } = await d.output()
+  const id = d.row.conversation
+  const bytes = Buffer.from("ffd8ffe000104a464946", "hex")
+  const { assets, entry, path, attachment } = toolImage(root, bytes)
+  const lookup = (file = path) => withHostClient("gateway:desktop:fixture", () => read(id, file, "preview"))
+  snapshot.blocks.push({ type: "text", text: `![](${path})` }, { type: "tool", status: "completed", id: "guess", input: path, output: path })
+  assert.ok((await lookup()).withheld)
+  snapshot.blocks.push(...reduceLiveUpdates([], assets.prepare({ kind: "tool", title: "By name", id: "guess2", status: "completed", attachments: [attachment] })))
+  assert.ok((await lookup()).withheld)
+  snapshot.blocks.push({ ...entry, status: "refused" }, { ...entry, attachments: [{ ...attachment, mimeType: "image/png" }] })
+  assert.ok((await lookup()).withheld)
+  snapshot.blocks.pop()
+  snapshot.blocks.push(entry)
+  assert.ok((await lookup()).previewUrl)
+  assert.ok((await withHostClient("gateway:web:fixture", () => read(id, path))).withheld)
+  assert.ok((await lookup(path.replace("assets", "assets/../assets"))).withheld)
+  const large = toolImage(root, Buffer.concat([bytes, Buffer.alloc(256 * 1024)]))
+  snapshot.blocks.push(large.entry)
+  assert.ok((await lookup(large.path)).withheld)
+  const other = join(root, "unrelated")
+  await link(path, other)
+  assert.ok((await lookup()).withheld)
+  await rm(path)
+  await symlink(other, path)
+  assert.ok((await lookup()).withheld)
+  await rm(path)
+  await writeFile(path, Buffer.concat([bytes, bytes]))
+  assert.ok((await lookup()).withheld)
+  await writeFile(path, bytes)
+  const reading = withHostClient("gateway:desktop:fixture", () => artifacts.lookup(id, path, "preview")!())
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(reading, /no longer shared/)
+  await assert.rejects(lookup(), /no longer shared/)
 })
 
 test("free desktop opens unread parent, second Session and overflow Fin offline after restart", async (t) => {
@@ -3073,6 +3231,94 @@ for (const change of ["clock", "display revision"]) test(`a new listing ${change
   assert.equal(d.listedFins(), 102)
   await open()
   assert.deepEqual((await d.bridge.liveSnapshot(id))?.copy, before.copy)
+})
+
+test("paired project preparation survives the owner's first empty publication window", async t => {
+  let publisher: SessionPublisher | undefined
+  const d = await pair(t, 0, { snapshot: true, busy: true, projectPublisher: () => publisher })
+  const fixture = d.snapshot!
+  await d.filled()
+  const { project, links, git } = fixture
+  publisher = new SessionPublisher({
+    enrollment: () => d.mac,
+    rows: () => [d.row],
+    schedule: () => {},
+  })
+  t.after(() => publisher?.close())
+  assert.equal(publishedProject(project, "a", d.mac, []), false, "an empty inventory is a refusal")
+  assert.equal(publishedProject(project, "a", d.windows, undefined), false)
+  assert.equal(publishedProject(project, "another", d.mac, undefined), false)
+  assert.equal(publishedProject(project, "a", d.mac, [{ ...d.row, generation: project.source.generation + 1 }]), false)
+  const channel = placeLink(() => d.account(d.windows))
+  t.after(() => channel.close())
+  const send = (mode?: "candidate" | "paired" | "sync") =>
+    channel.call({ kind: "device", device: d.mac, name: "Owner" }, "mako:project-source", deviceCallArgs([project, mode]))
+  const local = join(d.root, "viewer-links", "projects")
+  let clones = 0
+  const run = git.run.bind(git)
+  git.run = async options => {
+    if (options.args[0] !== "clone") return run(options)
+    const remote = options.args.at(-2)!
+    assert.equal(remote, "https://github.com/example/engine")
+    const folder = options.args.at(-1)!
+    clones++
+    const result = await run({ ...options, args: [...options.args.slice(0, -2), fixture.main, folder],
+      env: { ...options.env, GIT_ALLOW_PROTOCOL: "file" } })
+    localGit(folder, "remote", "set-url", "origin", remote)
+    return result
+  }
+  let changed = 0
+  let completed = 0
+  const destination = () => d.router.projectDevice(project)
+  const start = () => {
+    const sync = new ProjectSync({
+      git, destination, current: async () => false, folders: () => [],
+      // SAFETY: only the enrolled desktop fields consumed during project preparation.
+      account: () => ({ status: "signed-in", connection: "connected", account: { id: "a" }, device: { id: d.windows } }) as never,
+      watch: recent => d.router.watchRecentProjects(recent),
+      read: async (request, mode) => {
+        assert.deepEqual(request, project)
+        return send(mode)
+      },
+      changed: id => { assert.equal(id, project.source.conversation); changed++ },
+    }, links, new PlacedCheckouts({ git, projects: local, known: () => [] }))
+    const prepare = sync.prepare.bind(sync)
+    sync.prepare = async (...args) => {
+      try { return await prepare(...args) } finally { completed++ }
+    }
+    sync.refresh()
+    t.after(() => sync.close())
+    return sync
+  }
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() })
+  const first = start()
+  t.mock.timers.tick(1)
+  await t.waitFor(() => assert.equal(completed, 1))
+  assert.equal(clones, 0)
+  assert.equal(changed, 0)
+  assert.equal(d.calls.filter(name => name === "mako:project-source").length, 1)
+  assert.equal(publisher.listed(), undefined)
+  publisher.report({ link: await createFakeGateway().connectRuntime(), served: {
+    version: LINK_VERSION, live: () => true, ephemeral: () => true, sessions: () => true,
+  } })
+  assert.equal(publisher.listed()?.length, 1)
+  t.mock.timers.tick(30_000)
+  await t.waitFor(() => assert.equal(changed, 1), { timeout: 4000 })
+  assert.equal(clones, 1)
+  const found = () => links.resolve(git, "", project, destination, send, () => [])
+  assert.equal(await found(), join(local, "engine"))
+  const receipts = join(d.root, "viewer-links", "project-links")
+  const stamps = async () => Promise.all((await readdir(receipts, { recursive: true })).sort().map(async path =>
+    (await stat(join(receipts, path), { bigint: true })).mtimeNs))
+  const before = await stamps()
+  assert.ok(before.length)
+  first.close()
+  start()
+  t.mock.timers.tick(1)
+  await t.waitFor(() => assert.equal(changed, 2))
+  assert.equal(await found(), join(local, "engine"))
+  assert.equal(clones, 1)
+  assert.deepEqual(await stamps(), before, "restart revalidates without rewriting the receipt")
 })
 
 test("a paired desktop prepares a signed worktree before opening and can read it after the owner goes offline", async t => {

@@ -369,10 +369,12 @@ export class PeerReadingWindow {
         head.revision !== readingRevision(job.row) || job.failed === "read" || job.recheck ||
         (job.row.displayRevision !== undefined && head.version !== job.row.displayRevision) ||
         (job.latest && (head.epoch !== job.latest.epoch || head.version !== job.latest.revision)))) return null
-    const first = this.#store.page(id, key, head, head.total, COPY_PAGE)
+    const page = (before: number, limit: number) => this.#store.page(id, key, head, before, limit,
+      head.revision === readingRevision(job.row) ? this.#options.enrollment?.() : undefined)
+    const first = page(head.total, COPY_PAGE)
     if (!first) return null
     const source: CopySource = {
-      page: async (before, limit) => this.#allowed(job) ? this.#store.page(id, key, head, before ?? head.total, limit) : null,
+      page: async (before, limit) => this.#allowed(job) ? page(before ?? head.total, limit) : null,
     }
     const snapshot = copySnapshot(conversation, copyThreadPage(first, `copy:${key.conversation}`))
     // The scheduler can finish at a budget limit while the owner's cursor still points farther back.

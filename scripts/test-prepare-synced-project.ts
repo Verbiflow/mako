@@ -210,6 +210,17 @@ try {
     assert.deepEqual(grants, [])
     assert.deepEqual(git.remote, [api])
     linkedId = "123"
+    const normal = sync.desktop.read
+    let responses = 0
+    let retries = 0
+    sync.desktop.read = async (...args) => ++responses === 1 ? normal(...args) : { publicationPending: true }
+    assert.equal(await sync.prepare(request, { current: () => true, signal: new AbortController().signal, retry: () => { retries++ } }), undefined)
+    assert.equal(responses, 2)
+    assert.equal(retries, 0, "losing publication after the clone cannot request another checkout")
+    assert.deepEqual(grants, [api, web])
+    assert.deepEqual(readdirSync(join(home, "projects")), [])
+    grants.length = 0
+    sync.desktop.read = normal
     const ready = await background()
     assert.ok(ready)
     assert.deepEqual(grants, [api, web])

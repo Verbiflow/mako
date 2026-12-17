@@ -110,8 +110,8 @@ the saved suffix stays readable and marked partial.
 Restarting or reconnecting does not retry the same copy at its limit. A new revision can
 start a new copy. No unexpired copy is evicted to make space. The store retains message text,
 plans and display markers.
-Original records, raw tool inputs and outputs, attachments, queued requests, controls and
-routing proofs stay out of display pages. Pruning reclaims at most one copy per event loop turn.
+Original records, raw tool inputs and outputs, attachment bytes and source paths, queued requests,
+controls and routing proofs stay out of display pages. Pruning reclaims at most one copy per event loop turn.
 
 Removing a copy clears its refusal and retires its pages in one transaction. A competing
 writer can prevent that commit. A reader already holding an older database open can also
@@ -326,6 +326,25 @@ wait and serves opens first. A reply from before a live batch cannot replace a n
 The displayed content can be the original output even when the path now contains something else.
 A page opens in a sandbox with only inline assets. A Markdown report cannot open local files or
 load images beside it.
+
+A completed tool call can return an inline JPEG, PNG, GIF or WebP. The owner saves those bytes
+under their SHA-256 in the conversation asset store. The file may have no extension. For a peer
+preview or open, the owner matches the exact local path and stored name to the tool attachment
+in this conversation’s journal, checks the file type from its bytes and verifies the hash on the same
+open descriptor. A tool naming a file, an input or output string, and a link alone grant no access.
+The owner rejects links on disk and files over 256 KiB. The same publication and placement checks
+run before and after the read.
+
+For older journals the owner remembers up to 512 block positions from the pages it served.
+Each read checks the current row again. Without a position it checks only the last 80 blocks,
+with a 2 MiB budget on disk. No migration or background scan is needed.
+
+A reading page can hold up to 16 opaque image references per call. The viewer recognizes both
+Windows and Mac separators and hashes the exact path as the owner spelled it. A visible preview
+can fill a reference with verified bytes under the passive limits below. The gallery reuses the
+preview while the same owner serves it. A copy shows only references with a matching local
+grant. Opening one checks the grant and bytes again without contacting the owner. These reads use
+the existing file response and add no fields to the wire.
 
 A parent can also open a local Fin’s reported document, screenshot or PDF when both conversations
 are still shared. The recorded notice must match the Session in the parent’s current roster.

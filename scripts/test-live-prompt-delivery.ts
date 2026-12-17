@@ -5,7 +5,7 @@ import { writeMessage } from "@mako/sessions/context-wire"
 import { registeredHarnessIds } from "./registered-harnesses.ts"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { threadHistoryTools } from "@mako/host/conversations/thread-history"
@@ -305,7 +305,9 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
 // and one that refuses because the provider was running a turn it had lost
 // shows that turn: neither message fails, and neither is shown twice.
 {
-  const root = mkdtempSync(join(tmpdir(), "mako-delivery-running-"))
+  // Confined reads resolve the file first. Use the same root even when the system temp folder is a symlink.
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "mako-delivery-running-")))
+  const root = join(home, "conversations")
   const id = randomUUID()
   let emit: (event: LiveDriverEvent) => void = () => {}
   let state: LiveSessionState
@@ -455,11 +457,19 @@ for (const provider of [...registeredHarnessIds(), "seventh-fixture"]) {
       emit({ type: "live-session", session: { ...state!, status: "ready" } })
       await tick()
     }
+    emit({ type: "live-update", id, update: { kind: "tool", id: "capture", title: "Capture", status: "completed",
+      attachments: [{ type: "attachment", name: "image", mimeType: "image/jpeg", source: { kind: "inline", data: "/9j/4A==" } }] } })
+    const last = owner.snapshot(id)?.blocks.at(-1)
+    const source = last?.type === "tool" && last.attachments?.[0]?.source
+    assert.ok(source && source.kind === "file")
+    assert.equal(owner.keptPrompt(id, source.path), false)
+    assert.equal(owner.toolImage(id, source.path), "image/jpeg")
+    assert.equal(owner.toolImage(randomUUID(), source.path), undefined)
     console.log("Prompt delivery: fresh and resumed images reach the harness once and stay out of receipts, batches and journal rows")
   } finally {
     await stopped(owner)
     threads.close()
-    rmSync(root, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
   }
   console.log("Prompt delivery: a lost reply during a running turn settles with it; a refusal behind a running turn waits and is shown once")
 }
