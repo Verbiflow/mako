@@ -113,21 +113,7 @@ try {
   const nodeMode = host(standInWrapping(alone, "helper"))
   assert.equal((await nodeMode.secrets.read("saved-key", "cursor"))?.value, "cursor-key", "a host with no desktop reads its own item")
   assert.equal(alone.reads, 1)
-  assert.equal(await nodeMode.handover.wanted(), false, "a host with its own wrap spares an updated desktop a Keychain prompt")
-
-  const restarted = standInKeychain(Object.fromEntries(alone.items))
-  const successor = host(standInWrapping(restarted, "helper"), Date.now() + 5_000)
-  const reading = successor.secrets.read("saved-key", "cursor")
-  assert.deepEqual(await Promise.all([successor.handover.wanted(), successor.handover.wanted()]), [false, false])
-  assert.equal((await reading)?.value, "cursor-key")
-  assert.deepEqual([restarted.reads, restarted.writes], [1, 0], "concurrent attaches use only the Helper's existing item")
-
-  const missing = standInKeychain()
-  assert.equal(await host(standInWrapping(missing, "helper")).handover.wanted(), true)
-  assert.deepEqual([missing.reads, missing.writes], [1, 0], "a missing item asks the desktop without trying another binary's item")
-  const other = standInKeychain(Object.fromEntries(chain.items))
-  assert.equal(await host(standInWrapping(other, "other")).handover.wanted(), true)
-  assert.equal(other.reads, 0, "without its own wrap the host waits for the desktop")
+  assert.equal(await nodeMode.handover.wanted(), true, "a desktop still hands its key over, so a successor needn't ask")
 
   const late = standInKeychain(Object.fromEntries(chain.items))
   const lapsed = host(standInWrapping(late, "helper"), Date.now() + 100)

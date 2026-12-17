@@ -157,10 +157,9 @@ try {
   await writeFile(dataKeyPath(olderRoot), JSON.stringify({ format: 1, id: keyId(olderKey), wrapped: olderSafeStorage.seal(olderKey.toString("base64")).toString("base64") }))
   await fileSecrets(join(olderRoot, "secrets"), aesSealer({ available: async () => true, key: async () => olderKey })).write("saved-key", "cursor", "from-an-older-build")
   const updatedSocket = socketAt("updated")
-  const updatedChain = standInKeychain()
-  const newHelper = () => openHostSecrets({ userRoot: olderRoot, wrapping: standInWrapping(updatedChain, "helper"), safeStorage: NO_SAFE_STORAGE, legacy: [] })
-  const updated = newHelper()
+  const updated = openHostSecrets({ userRoot: olderRoot, ...nodeMode, legacy: [] })
   await serve(updatedSocket, updated.handover)
+  const updatedChain = standInKeychain()
   const updatedDesktop = new SecretKeyLink(() => updatedSocket, dataKeyPath(olderRoot), { wrapping: standInWrapping(updatedChain, "desktop"), safeStorage: olderSafeStorage })
   links.push(updatedDesktop)
   assert.equal(await updatedDesktop.attached(), "handed")
@@ -169,23 +168,6 @@ try {
   assert.equal(moved.format, 2, "the desktop moved the store as it opened it")
   assert.notEqual(moved.id, keyId(olderKey), "the desktop rotated the data key")
   assert.equal("wrapped" in moved, false, "no safeStorage copy is left")
-
-  // After an in-place rebuild the desktop has the same path but macOS can require
-  // approval for its new code hash. The unchanged Helper has its own item.
-  await until("the Helper saved its own wrap", async () =>
-    JSON.parse(await readFile(dataKeyPath(olderRoot), "utf8")).wraps.length === 2)
-  const rebuiltSocket = socketAt("rebuilt")
-  const restarted = newHelper()
-  await serve(rebuiltSocket, restarted.handover)
-  const rebuiltDesktop = standInKeychain()
-  rebuiltDesktop.refuse = true
-  const legacyReads = olderSafeStorage.decrypts
-  assert.equal(await handOverSecretKey(rebuiltSocket, dataKeyPath(olderRoot), {
-    wrapping: standInWrapping(rebuiltDesktop, "desktop"), safeStorage: olderSafeStorage,
-  }), "not-wanted")
-  assert.equal(rebuiltDesktop.reads, 0)
-  assert.equal(olderSafeStorage.decrypts, legacyReads)
-  assert.equal((await restarted.secrets.read("saved-key", "cursor"))?.value, "from-an-older-build")
 
   // Another process rotates the store under a host it was handed to: the host is stale, says so at once, and the
   // desktop waiting on the socket hands the new key over within moments. No secret waits out the grace, one after another.

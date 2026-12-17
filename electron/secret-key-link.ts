@@ -71,8 +71,8 @@ async function offer(socket: string, keyPath: string, keys: DesktopKeys): Promis
 
 /**
  * Hands the host on `socket` the data key, unwrapped through this process's
- * keychain, when the host has no usable wrap of its own.
- * Makes the key when the store has none, and
+ * keychain, when the host asks for it: a host under the Helper in Node mode
+ * would have to ask the person. Makes the key when the store has none, and
  * moves one an older build wrapped with `safeStorage` to AES-256-GCM.
  */
 export async function handOverSecretKey(socket: string, keyPath: string, keys: DesktopKeys): Promise<SecretKeyHandoverResult> {
@@ -81,7 +81,7 @@ export async function handOverSecretKey(socket: string, keyPath: string, keys: D
 
 /**
  * The desktop's side of the handover for as long as it runs. A window
- * attaching checks whether a handover is needed. Between attaches a held request
+ * attaching hands the key over at once. Between attaches a held request
  * answers the moment a host asks, so a host that starts with no window open
  * (a successor after a restart, or after a crash) gets its key too. Watching
  * never starts a host and never counts as one of its clients. After the

@@ -8,13 +8,11 @@ Every secret the host keeps (harness sign-ins, saved API keys, Mako's own sign-i
 `<userRoot>/secrets` (`base/secrets.ts`), sealed with AES-256-GCM under one 256-bit data key. The data key's file
 (`base/data-key.ts`, format 2) wraps it with AES-256-GCM once for each binary that opens the store, under that
 binary's own 256-bit wrapping key, 32 random bytes in a keychain item it made itself (`<app> Wrapping Key`, account a
-hash of its path, see `base/wrapping-keys.ts`). A macOS local rebuild can change the desktop's code hash and
-prompt for Keychain access again even when its path and signing certificate are unchanged. Mako Helper often
-keeps its code hash. When a desktop attaches, the host first tries its own existing wrap of a fully migrated store.
-It checks the current key generation before waking readers. If that succeeds, the desktop skips both its Keychain
-item and legacy Safe Storage. First use, migration and recovery still use the desktop handover (`/secret-key`).
-The host then saves its own wrap for future launches. A locked Keychain or changed Helper can still require
-macOS approval. Each item is read once per process. A refusal holds for the process. Making a
+hash of its path: `base/wrapping-keys.ts`). macOS reads an item without asking only for the binary that made it, so
+Mako, Mako Helper, and Electron and Node in development each read their own and never prompt for another's, unless
+they have never held the key any other way; the first time one does, it wraps the key for itself. The desktop opens
+the key and hands it to its host (`/secret-key`), and the host, handed it, wraps it for itself behind the answer, so
+on its own later it reads its own item. Each item is read once per process; a refusal holds for the process. Making a
 binary's key takes a lock in the home (`~/.mako/locks`), since the keychain can't add an item only if it is absent and
 a second writer would replace the first's key; every change to the data key's file is made under its own lock from
 what it holds then, so racing hosts keep each other's wraps. A file holds 16 wraps at most; removing a wrap at the cap

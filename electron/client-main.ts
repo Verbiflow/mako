@@ -800,7 +800,7 @@ async function start() {
   const opening = openWindow({ id: first })
   opening.catch(() => undefined)
   runtime = await attaching
-  // A host without its own usable wrap needs the desktop before a window reads a secret.
+  // Before any window reads a secret: the host runs as Node, and its keychain reads would ask the person.
   secretKeys = new SecretKeyLink(() => runtime.socket, dataKeyPath(userRootFor({ dataRoot, appData: app.getPath("appData"), home: homedir() })), { wrapping: desktopWrappingKeys(app.getName()), safeStorage: electronSafeStorage() })
   await secretKeys.attached()
   attachHost()

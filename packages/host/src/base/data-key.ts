@@ -195,8 +195,6 @@ export interface WrappedKeyInput {
 export type Guarded<T> = { done: true; value: T } | { done: false }
 
 export interface WrappedKey extends SecretKey {
-  /** Read only this binary's existing wrap of a fully migrated store. The caller clears the result. */
-  openOwn(): Promise<Buffer | null>
   withLock<T>(work: () => Promise<T>, needsKey?: boolean): Promise<T>
   /**
    * Runs a record change sealed under `expected` (any key, when `null`) so no rotation or key change can cross it.
@@ -482,14 +480,6 @@ export function wrappedKey(path: string, { wrapping, safeStorage, migrate, check
 
   return {
     available: () => wrapping.available(),
-    async openOwn() {
-      const file = await keyFile.read()
-      if (file?.format !== 2 || file.rotation?.state !== "complete") return null
-      const entry = file.wraps.find(item => item.holder === wrapping.holder)
-      if (!entry || !(await wrapping.available())) return null
-      const key = await wrapping.read(wrapping.holder)
-      return key && unwrap(entry, key, file.id)
-    },
     async withLock(work, needsKey = true) {
       for (;;) {
         // The key is opened, or made, before anything else; then only checked to be the file's still.
@@ -531,8 +521,8 @@ export interface HandedKey extends SecretKey {
 }
 
 /**
- * The data key supplied by the desktop or opened from the host's own wrap.
- * It is kept in this process's
+ * The data key handed over by the desktop app, whose keychain access asks
+ * nothing, to a host in Node mode, which would. It is kept in this process's
  * memory only, and never made here: the process that hands it over makes it
  * if the store has none. Each use checks it is still the file's key (a stat);
  * when another process has changed the store, it is dropped and those

@@ -14,8 +14,8 @@ const KEY_BYTES = 32
  * one per binary that opens the store, each kept in a keychain item that
  * binary made itself.
  *
- * A local rebuild can change the code hash macOS associated with an item,
- * even when the executable path stays the same. Mako runs as several binaries:
+ * macOS reads an item without asking only for the binary that made it (and
+ * those the person chose "Always Allow" for). Mako runs as several binaries:
  * Mako for the desktop, Mako Helper for a host in Node mode, Electron and
  * Node in development. With one item, every binary but its maker would ask
  * the person. With one each, a binary reads its own without a prompt, and

@@ -113,9 +113,7 @@ async function check(): Promise<void> {
     await readBack(fileSecrets(join(root, "secrets"), aesSealer(key)), expected, report)
   } else if (step === "host-alone") {
     // A host with no desktop: no handover to wait for, and no safeStorage either.
-    const restarted = openHostSecrets({ userRoot: root, wrapping: host.wrapping, safeStorage: NO_SAFE_STORAGE, legacy: [] })
-    report.wanted = await restarted.handover.wanted()
-    await readBack(restarted.secrets, expected, report)
+    await readBack(openHostSecrets({ userRoot: root, wrapping: host.wrapping, safeStorage: NO_SAFE_STORAGE, legacy: [] }).secrets, expected, report)
   } else if (step === "legacy-read") {
     const legacy = [{
       path: (kind: string, name: string) => kind === "saved-key" && name === "proof-legacy" ? legacyFile : null,
